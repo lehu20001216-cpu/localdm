@@ -139,6 +139,45 @@ void main() {
     expect(state.immersive, isFalse);
   });
 
+  testWidgets('竖屏轻点页面中间收起控件，再点一下调回来', (tester) async {
+    final state = await pump(tester, const Size(820, 1180), {'stage': 'inGame', 'section': 'book', 'page': '1', 'text': '0'});
+    // 页面还绑了双击放大，单击要等过了双击判定时间（300ms）才算数。
+    await tester.tapAt(const Offset(410, 600));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(state.immersive, isTrue);
+    await tester.tapAt(const Offset(410, 600));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(state.immersive, isFalse);
+  });
+
+  testWidgets('手册横屏翻页收起控件后，左上角按钮同样能调回', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'handbook'});
+    await tester.tapAt(const Offset(1160, 400));
+    await tester.pumpAndSettle();
+    expect(state.immersive, isTrue);
+    await tester.tap(find.byTooltip('显示导航和控件'));
+    await tester.pumpAndSettle();
+    expect(state.immersive, isFalse);
+  });
+
+  testWidgets('文字版滚动后记下读到哪，重新进文字版回到同一处', (tester) async {
+    final state = await pump(tester, const Size(820, 1180), {'stage': 'inGame', 'section': 'book', 'page': '1', 'opened': '12', 'text': '1'});
+    expect(state.textOffset, 0);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -3000));
+    await tester.pumpAndSettle();
+    expect(state.textOffset, greaterThan(0));
+  });
+
+  testWidgets('阅读设置面板里的行距和字号都在电脑端允许的范围内', (tester) async {
+    // 电脑端只认行距 1.75 / 1.95 / 2.2、字号 16–26，超出的重开 App 后会被改回去。
+    await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'book', 'sheet': 'reading'});
+    await tester.pump(const Duration(milliseconds: 600));
+    final spacing = tester.widget<SegmentedButton<double>>(find.byType(SegmentedButton<double>));
+    expect([for (final s in spacing.segments) s.value], [1.75, 1.95, 2.2]);
+    final font = tester.widgetList<Slider>(find.byType(Slider)).singleWhere((s) => s.min == 16); // 另一条是翻页滑条
+    expect(font.max, 26.0);
+  });
+
   testWidgets('横屏滑条一格是两页：手册 4 页拖到第二格就到第 3–4 页', (tester) async {
     final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'handbook'});
     final slider = tester.widget<Slider>(find.byType(Slider));

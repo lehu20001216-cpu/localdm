@@ -53,8 +53,8 @@ Future<void> showReadingSheet(BuildContext context) => _sheet(context, (context)
               child: Slider(
                 value: app.fontSize,
                 min: 16,
-                max: 28,
-                divisions: 6,
+                max: 26,
+                divisions: 5,
                 label: '${app.fontSize.round()}',
                 onChanged: (v) => app.updateReading(() => app.fontSize = v),
               ),
@@ -67,9 +67,9 @@ Future<void> showReadingSheet(BuildContext context) => _sheet(context, (context)
           '文字行距',
           SegmentedButton<double>(
             segments: const [
-              ButtonSegment(value: 1.6, label: Text('紧')),
+              ButtonSegment(value: 1.75, label: Text('紧')),
               ButtonSegment(value: 1.95, label: Text('标准')),
-              ButtonSegment(value: 2.3, label: Text('松')),
+              ButtonSegment(value: 2.2, label: Text('松')),
             ],
             selected: {app.lineSpacing},
             onSelectionChanged: (v) => app.updateReading(() => app.lineSpacing = v.first),

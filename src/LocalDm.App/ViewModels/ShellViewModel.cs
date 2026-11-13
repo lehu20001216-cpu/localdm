@@ -133,6 +133,7 @@ public sealed class ShellViewModel : ObservableObject
         if (_wizard is not null)
         {
             _library.ImportRequested += (_, _) => _ = ShowImportAsync();
+            _library.ResumeImportRequested += (_, _) => Current = _wizard;
             _wizard.CloseRequested += (_, _) => Current = _library;
             _library.FlowRefineRequested += (_, row) => _ = RefineFlowAsync(row);
             _wizard.PackageBuilt += (_, package) => ImportCompleted?.Invoke(this, package);

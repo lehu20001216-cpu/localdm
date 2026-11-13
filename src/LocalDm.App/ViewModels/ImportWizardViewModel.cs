@@ -766,7 +766,8 @@ public sealed class ImportWizardViewModel : ObservableObject
                 .Select(page => page.Text)
                 .ToArray();
 
-            await DraftFlowAsync();
+            await DraftFlowAsync(_extractionCts.Token);
+            _extractionCts.Token.ThrowIfCancellationRequested();
             Step = ImportWizardStep.Flow;
             Status = DraftFailureReason is null
                 ? "流程由 AI 起草，请逐条确认；带剧情的提示会显示「已隐藏」。"
@@ -795,7 +796,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     }
 
     /// <summary>起草流程并按剧透检查标出要重写的条目。</summary>
-    private async Task DraftFlowAsync()
+    private async Task DraftFlowAsync(CancellationToken cancellationToken)
     {
         ClearFlowSteps();
         DraftFailureReason = null;
@@ -836,7 +837,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             return;
         }
 
-        var result = await _drafter.DraftAsync(input, modelId, CancellationToken.None);
+        var result = await _drafter.DraftAsync(input, modelId, cancellationToken);
         DraftAttempts = result.Attempts;
         if (!result.Succeeded)
         {
@@ -1114,6 +1115,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             Layering = new ScriptLayering
             {
                 OrganizerGroup = OrganizerGroupName,
+                GroupKinds = Groups.ToDictionary(row => row.Name, row => row.Kind.ToString(), StringComparer.Ordinal),
                 PublicPages = [],
                 TruthPages = truthPages,
                 IgnoredPages = ignoredPages,
@@ -1243,7 +1245,11 @@ public sealed class ImportWizardViewModel : ObservableObject
         foreach (var group in scan.Groups)
         {
             var row = new ImportGroupRow(group);
-            if (string.Equals(group.Name, flow.Layering.OrganizerGroup, StringComparison.Ordinal))
+            if (flow.Layering.GroupKinds.TryGetValue(group.Name, out var saved) && Enum.TryParse<ScriptGroupKind>(saved, out var savedKind))
+            {
+                row.Kind = savedKind;
+            }
+            else if (string.Equals(group.Name, flow.Layering.OrganizerGroup, StringComparison.Ordinal))
             {
                 row.Kind = ScriptGroupKind.Organizer;
             }

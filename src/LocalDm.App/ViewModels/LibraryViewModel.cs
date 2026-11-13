@@ -28,10 +28,15 @@ public sealed class LibraryViewModel : ObservableObject
         ImportCommand = new RelayCommand(
             () => { ImportRequested?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; },
             () => !IsImporting);
+        ResumeImportCommand = new RelayCommand(
+            () => { ResumeImportRequested?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; });
     }
 
     /// <summary>打开导入向导。导入进行中再点也是回到向导，不会开第二个。</summary>
     public event EventHandler? ImportRequested;
+
+    /// <summary>导入进行中从剧本库回到向导：只切回去，不重置向导。</summary>
+    public event EventHandler? ResumeImportRequested;
 
     /// <summary>「重新整理流程」：带着这一行回到向导弹 ④，不重新识别。</summary>
     public event EventHandler<LibraryPackageRow>? FlowRefineRequested;
@@ -59,6 +64,8 @@ public sealed class LibraryViewModel : ObservableObject
     public void SetImporting(string? text) => ImportingText = text ?? string.Empty;
 
     public RelayCommand ImportCommand { get; }
+
+    public RelayCommand ResumeImportCommand { get; }
 
     /// <summary>「重新整理流程」：带着这一行回到向导第 ④ 步，不重新识别。</summary>
     public void RequestFlowRefine(LibraryPackageRow row)
@@ -257,7 +264,9 @@ public sealed class LibraryViewModel : ObservableObject
         AllPackages = all;
         foreach (var row in all
                      .GroupBy(r => (r.Title, r.PlayerCount))
-                     .Select(g => g.OrderByDescending(r => int.TryParse(r.Version, out var v) ? v : 0).First())
+                     .Select(g => g.OrderByDescending(r => int.TryParse(r.Version, out var v) ? v : 0)
+                         .ThenByDescending(r => File.GetLastWriteTimeUtc(r.FilePath)) // shortcut: 建包写死版本 "1"，靠文件时间分新旧；要改名拷贝包文件时再给包加递增序号
+                         .First())
                      .OrderBy(r => r.Title, StringComparer.Ordinal))
         {
             Packages.Add(row);
@@ -282,27 +291,6 @@ public sealed class LibraryViewModel : ObservableObject
         return Task.CompletedTask;
     }
 
-    /// <summary>兼容旧调用：直接设置一个包列表。</summary>
-    public void SetPackages(IEnumerable<ScriptPackage> packages)
-    {
-        Packages.Clear();
-        foreach (var package in packages)
-        {
-            Packages.Add(new LibraryPackageRow(
-                package.PackageId,
-                package.Title,
-                package.PlayerCount,
-                package.Version,
-                package.Validation == PackageValidationState.Ready ? "可以开局" : "需要复核",
-                package.Validation == PackageValidationState.Ready,
-                package.Spans.Count,
-                string.Empty,
-                package));
-        }
-
-        HasPackages = Packages.Count > 0;
-        Selected = Packages.FirstOrDefault();
-    }
 }
 
 public sealed record LibraryPackageRow(

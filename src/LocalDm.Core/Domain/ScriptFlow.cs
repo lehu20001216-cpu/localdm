@@ -158,6 +158,9 @@ public sealed record ScriptLayering
     /// <summary>组织者手册所在的导入目录名，例如「组织」。</summary>
     public string? OrganizerGroup { get; init; }
 
+    /// <summary>导入时确认过的每个分组的类别（分组名 → 类别名），重新整理流程时照原样恢复；旧流程文件没有这项。</summary>
+    public IReadOnlyDictionary<string, string> GroupKinds { get; init; } = new Dictionary<string, string>();
+
     /// <summary>可以上公共屏幕的页（开场信等）。</summary>
     public IReadOnlyList<int> PublicPages { get; init; } = [];
 

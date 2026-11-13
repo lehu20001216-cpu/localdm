@@ -709,8 +709,32 @@ class ModeSwitch extends StatelessWidget {
 
 /// 文字重排：字号行距可调，一行不超过约 34 个字。只显示已翻开的原稿页上的内容。
 /// 长按一段跳到它所在的原稿页核对。
-class TextReader extends StatelessWidget {
+class TextReader extends StatefulWidget {
   const TextReader({super.key});
+
+  @override
+  State<TextReader> createState() => _TextReaderState();
+}
+
+class _TextReaderState extends State<TextReader> {
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // 回到上次读到的位置：按占全文的比例定位。shortcut: 比例不是精确字数，字号变了会差几行，要精确再按段落编号记。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final off = AppScope.of(context).textOffset;
+      if (off > 0) _scroll.jumpTo(_scroll.position.maxScrollExtent * off / 10000);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -737,7 +761,14 @@ class TextReader extends StatelessWidget {
         ),
       ),
       Expanded(
-        child: ListView(
+        child: NotificationListener<ScrollEndNotification>(
+          onNotification: (n) {
+            final m = n.metrics;
+            if (m.maxScrollExtent > 0) app.saveTextOffset((m.pixels / m.maxScrollExtent * 10000).round().clamp(0, 10000));
+            return false;
+          },
+          child: ListView(
+          controller: _scroll,
           padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 32),
           children: [
             for (final ch in app.book.chapters)
@@ -779,6 +810,7 @@ class TextReader extends StatelessWidget {
               ),
             ),
           ],
+        ),
         ),
       ),
     ]);

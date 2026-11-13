@@ -33,13 +33,15 @@ class Catalog {
         generation = j['generation'] as int? ?? 0,
         roles = [for (final r in j['roles'] as List) Role.fromJson(r)],
         cards = [for (final c in j['cards'] as List) ClueCard.fromJson(c)],
-        claimedRoles = {for (final r in j['claimedRoles'] as List) r as String};
+        claimedRoles = {for (final r in j['claimedRoles'] as List) r as String},
+        mine = j['mine'] as String?;
   final String storyTitle;
   final String storyState; // None / Preparing / Ready
   final int generation;
   final List<Role> roles;
   final List<ClueCard> cards;
   final Set<String> claimedRoles;
+  final String? mine; // 本设备持有的角色，空串是没有；旧版电脑端不带这个字段
 }
 
 class Block {

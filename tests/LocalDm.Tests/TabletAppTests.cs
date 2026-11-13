@@ -116,6 +116,14 @@ public sealed class TabletAppTests : IDisposable
             HttpStatusCode.Conflict,
             (await second.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
 
+        // 目录里的 mine 是「本设备自己持有的角色」：claimedRoles 是全体占用，分不出是不是自己的。
+        using (var mineFirst = System.Text.Json.JsonDocument.Parse(await first.GetStringAsync("/tablet/catalog", ct)))
+        using (var mineSecond = System.Text.Json.JsonDocument.Parse(await second.GetStringAsync("/tablet/catalog", ct)))
+        {
+            Assert.Equal("role-1", mineFirst.RootElement.GetProperty("mine").GetString());
+            Assert.Equal(string.Empty, mineSecond.RootElement.GetProperty("mine").GetString());
+        }
+
         // 先到者仍持有该角色，原稿页照常可取。
         var page = await first.GetByteArrayAsync("/tablet/role/source", ct);
         Assert.Equal(400, SyntheticPng.Decode(page).Width);

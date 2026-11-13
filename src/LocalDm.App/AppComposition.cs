@@ -236,8 +236,6 @@ public sealed class AppComposition : IDisposable
             }
         };
 
-        _currentSettings = settings;
-
         await shell.InitializeAsync(cancellationToken);
 
         // 找出一局没走完的存档并给出「继续这一局」入口：
@@ -354,11 +352,6 @@ public sealed class AppComposition : IDisposable
 
         return null;
     }
-
-    /// <summary>最近一次读到的设置；主持页每次发送前重新读取，避免使用过期 model ID。</summary>
-    public ToolSettings CurrentToolSettings => _currentSettings ?? ToolSettings.Default;
-
-    private ToolSettings? _currentSettings;
 
     /// <summary>软件启动后调一次：起平板服务，并在后台给已有剧本包补平板材料（读旁路文件，没有才准备）。</summary>
     public async Task StartTabletAsync()

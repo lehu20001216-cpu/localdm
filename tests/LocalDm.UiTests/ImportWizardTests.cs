@@ -343,6 +343,15 @@ public sealed class ImportWizardTests
                 // 导入中的那行字：列表里看得见「正在导入：第 N/M 页」。
                 library.SetImporting("正在导入：第 1/4 页");
                 Assert.True(library.IsImporting);
+                // 导入中「导入新剧本」灰掉，但「回到导入」必须能点，并且不走会重置向导的那个事件。
+                Assert.False(library.ImportCommand.CanExecute(null));
+                Assert.True(library.ResumeImportCommand.CanExecute(null));
+                var resumed = 0;
+                var restarted = 0;
+                library.ResumeImportRequested += (_, _) => resumed++;
+                library.ImportRequested += (_, _) => restarted++;
+                library.ResumeImportCommand.Execute(null);
+                Assert.Equal((1, 0), (resumed, restarted));
                 library.SetImporting(null);
                 Assert.False(library.IsImporting);
             }
@@ -408,6 +417,26 @@ public sealed class ImportWizardTests
             Assert.Equal("进入第二轮搜证", saved.Steps[1].AdvanceLabel);
             Assert.Equal("公开结局", saved.Steps[2].RevealLabel);
             Assert.Equal(flow.Steps.Select(step => step.StepId), saved.Steps.Select(step => step.StepId));
+        });
+    }
+
+    [Fact]
+    public async Task Refining_a_flow_restores_the_group_kinds_the_user_confirmed()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var story = NewStory(root.Path);
+            var flow = FlowWithEveryField();
+            flow = flow with { Layering = flow.Layering! with { GroupKinds = new Dictionary<string, string> { ["书房"] = "Ignore" } } };
+            var (package, packagePath, _) = await BuildPackageAsync(root.Path, story, flow);
+
+            var wizard = NewWizard(root.Path);
+            await wizard.OpenExistingFlowAsync(package, ImportWizardViewModel.LoadSavedFlow(packagePath));
+
+            // 「书房」按名字猜是线索卡，但导入时人工改成了不进包，重新整理流程后不能被猜回去。
+            Assert.Equal(ScriptGroupKind.Ignore, wizard.Groups.Single(group => group.Name == "书房").Kind);
+            Assert.Equal(ScriptGroupKind.Organizer, wizard.Groups.Single(group => group.Name == "组织").Kind);
         });
     }
 

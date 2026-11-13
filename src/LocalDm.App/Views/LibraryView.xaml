@@ -41,7 +41,7 @@
                     <TextBlock x:Name="ImportingLabel" Grid.Column="0" Text="{Binding ImportingText}"
                                Style="{StaticResource ChatMeta}" VerticalAlignment="Center" />
                     <Button x:Name="BackToImportButton" Grid.Column="1" Content="回到导入"
-                            Command="{Binding ImportCommand}" Style="{StaticResource QuietButton}"
+                            Command="{Binding ResumeImportCommand}" Style="{StaticResource QuietButton}"
                             Padding="{StaticResource PadButton}" Margin="16,0,0,0" />
                 </Grid>
             </Border>

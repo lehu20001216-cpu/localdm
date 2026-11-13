@@ -44,6 +44,7 @@ class AppState extends ChangeNotifier {
   bool textMode = false;
   bool immersive = false; // 阅读时隐藏导航栏与控件
   double fontSize = 19;
+  int textOffset = 0; // 文字版读到的位置：占全文的万分之几，字号变了也能回到大致同处
   double lineSpacing = 1.95;
   NightMode night = NightMode.dim;
   ThemeModePref themePref = ThemeModePref.dark;
@@ -192,8 +193,8 @@ class AppState extends ChangeNotifier {
         } else {
           _leaveRole(Stage.pickRole);
         }
-      } else if (stage == Stage.inGame && !catalog.claimedRoles.contains(myRoleId)) {
-        _leaveRole(Stage.pickRole); // 电脑上释放了这个角色
+      } else if (stage == Stage.inGame && (catalog.mine == null ? !catalog.claimedRoles.contains(myRoleId) : catalog.mine != myRoleId)) {
+        _leaveRole(Stage.pickRole); // 电脑上释放了这个角色，或已被别的设备认走
       }
       if (!identical(api, this.api)) return;
       if (stage == Stage.inGame) await _pollTable(api);
@@ -240,6 +241,7 @@ class AppState extends ChangeNotifier {
     myRoleId = null;
     openedPages = 0;
     page = 1;
+    textOffset = 0;
     ui = TableUi.waiting();
     stage = next;
   }
@@ -256,8 +258,10 @@ class AppState extends ChangeNotifier {
     if (handbookPageCount == 0 && section == Section.handbook) {
       section = Section.book;
     }
-    final settings = (await api.json('/tablet/role/progress'))?['settings'] as Map<String, dynamic>?;
+    final progress = await api.json('/tablet/role/progress');
+    final settings = progress?['settings'] as Map<String, dynamic>?;
     if (!identical(api, this.api)) return false;
+    textOffset = (progress?['characterOffset'] as num?)?.toInt() ?? 0;
     if (settings != null) {
       fontSize = (settings['fontSize'] as num).toDouble();
       lineSpacing = double.tryParse(settings['lineSpacing'] as String) ?? lineSpacing;
@@ -364,13 +368,18 @@ class AppState extends ChangeNotifier {
   /// 阅读进度存到电脑上：杀掉 App 再开，从 /tablet/role/progress 取回。
   void _saveProgress() {
     api?.post('/tablet/role/progress', {
-      'characterOffset': 0,
+      'characterOffset': textOffset,
       'fontSize': fontSize.round(),
       'lineSpacing': lineSpacing.toString(),
       'focusMode': false,
       'preferText': textMode,
       'sourcePageNumber': page,
     }).ignore();
+  }
+
+  void saveTextOffset(int v) {
+    textOffset = v;
+    _saveProgress();
   }
 
   void updateReading(VoidCallback change) {

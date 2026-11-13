@@ -131,7 +131,7 @@ public static class TabletWebHost
 
         // 图片走 HTTP 响应，不 Base64 进连接消息；按 ID 解析，不按名称拼路径。
         // 同时给出「已被认领的角色」清单：真实设备上要能看到别人占了哪个角色。
-        app.MapGet("/tablet/catalog", (ITabletContent content, TabletSpikeState state) => Results.Json(new
+        app.MapGet("/tablet/catalog", (ITabletContent content, TabletSpikeState state, HttpContext context) => Results.Json(new
         {
             storyTitle = content.StoryTitle,
             storyState = content.StoryState.ToString(),
@@ -139,6 +139,8 @@ public static class TabletWebHost
             roles = content.Roles,
             cards = content.Cards,
             claimedRoles = state.ClaimedRoles,
+            // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
+            mine = TabletSessions.KeyFor(context) is { } key ? state.Session(key).RoleId ?? string.Empty : string.Empty,
         }));
 
         // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
