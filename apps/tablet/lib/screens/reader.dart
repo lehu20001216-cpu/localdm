@@ -105,6 +105,11 @@ class _PageReaderState extends State<PageReader> {
   bool? _spread;
   bool _zoomed = false;
   bool _seeking = false;
+  (Offset, DateTime)? _edgeDown;
+  DateTime _edgeTurnedAt = DateTime(0);
+
+  /// 边缘轻点刚翻过页：下面那页自己的轻点（收起控件、打开全屏）这次不再响应。
+  bool get _edgeJustTurned => DateTime.now().difference(_edgeTurnedAt) < const Duration(milliseconds: 600);
 
   @override
   void dispose() {
@@ -162,7 +167,7 @@ class _PageReaderState extends State<PageReader> {
       );
     } else {
       final page = _Page(key: ValueKey('page-$p'), asset: widget.asset(p), page: p, available: app.pageCached(p), night: app.night);
-      child = spread ? GestureDetector(onTap: () => _openViewer(p), child: page) : page;
+      child = spread ? GestureDetector(onTap: () => _edgeJustTurned ? null : _openViewer(p), child: page) : page;
     }
     // 翻开那一下：盖页淡出、原稿轻微放大淡入。
     return AnimatedSwitcher(
@@ -205,7 +210,7 @@ class _PageReaderState extends State<PageReader> {
               if (spread) {
                 final pages = [first, if (first + 1 <= widget.pageCount) first + 1];
                 return GestureDetector(
-                  onTap: app.toggleImmersive, // 只有点到两页之外的空白才会到这里
+                  onTap: () => _edgeJustTurned ? null : app.toggleImmersive(), // 只有点到两页之外的空白才会到这里
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -216,7 +221,7 @@ class _PageReaderState extends State<PageReader> {
                 );
               }
               return _ZoomablePage(
-                onTap: app.toggleImmersive,
+                onTap: () => _edgeJustTurned ? null : app.toggleImmersive(),
                 onZoomChanged: (z) {
                   if (z != _zoomed) setState(() => _zoomed = z);
                 },
@@ -226,10 +231,27 @@ class _PageReaderState extends State<PageReader> {
             },
           ),
           // 左右翻页区：各占 18% 宽；放大时让给平移。
-          if (!_zoomed) ...[
-            Positioned(left: 0, top: 0, bottom: 0, width: c.maxWidth * 0.18, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _turn(-1))),
-            Positioned(right: 0, top: 0, bottom: 0, width: c.maxWidth * 0.18, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _turn(1))),
-          ],
+          // 用 Listener 不进手势竞争：从这里起手的滑动、按住拆封照样传到下面；轻点立即翻页，不等双击判定。
+          if (!_zoomed)
+            for (final delta in [-1, 1])
+              Positioned(
+                left: delta < 0 ? 0 : null,
+                right: delta > 0 ? 0 : null,
+                top: 0,
+                bottom: 0,
+                width: c.maxWidth * 0.18,
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (e) => _edgeDown = (e.position, DateTime.now()),
+                  onPointerUp: (e) {
+                    final down = _edgeDown;
+                    _edgeDown = null;
+                    if (down == null || (e.position - down.$1).distance > 12 || DateTime.now().difference(down.$2) > const Duration(milliseconds: 400)) return;
+                    _edgeTurnedAt = DateTime.now();
+                    _turn(delta);
+                  },
+                ),
+              ),
           if (app.immersive && spread)
             Positioned(
               top: 0,

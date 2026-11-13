@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -244,60 +243,4 @@ class _Corners extends CustomPainter {
 
   @override
   bool shouldRepaint(_Corners old) => old.color != color;
-}
-
-/// iPad 首次连接局域网前，先说清为什么要授权，再弹系统框（原型用同样样式的对话框代替）。
-class LocalNetworkScreen extends StatelessWidget {
-  const LocalNetworkScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    final denied = app.stage == Stage.localNetworkDenied;
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-
-    Future<void> ask() async {
-      final allowed = await showCupertinoDialog<bool>(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          title: const Text('“绘合·Paletale”想要查找并连接到本地网络上的设备'),
-          content: const Text('用来连接同一 Wi-Fi 下的主持电脑，读取你的角色本和线索卡。'),
-          actions: [
-            CupertinoDialogAction(onPressed: () => Navigator.pop(context, false), child: const Text('不允许')),
-            CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context, true), child: const Text('好')),
-          ],
-        ),
-      );
-      app.go(allowed == true ? Stage.waitingStory : Stage.localNetworkDenied);
-    }
-
-    return SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(denied ? Icons.wifi_off_rounded : Icons.wifi_find_rounded, size: 72, color: scheme.primary),
-            const SizedBox(height: 24),
-            Text(denied ? '没有本地网络权限，连不上电脑' : '下一步要允许访问本地网络',
-                textAlign: TextAlign.center, style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 16),
-            Text(
-              denied
-                  ? '打开「设置 › 隐私与安全性 › 本地网络」，把「绘合·Paletale」的开关打开，再回到这里。'
-                  : 'iPad 会弹出一个系统提示。请点「好」，否则 App 找不到同一 Wi-Fi 下的主持电脑。',
-              textAlign: TextAlign.center,
-              style: text.titleMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.6),
-            ),
-            const SizedBox(height: 32),
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(220, 56)),
-              onPressed: denied ? () => app.go(Stage.waitingStory) : ask,
-              child: Text(denied ? '打开设置' : '继续'),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
 }

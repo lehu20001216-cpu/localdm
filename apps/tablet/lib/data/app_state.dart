@@ -8,7 +8,7 @@ import 'api.dart';
 import 'models.dart';
 
 /// App 从打开到进入本局要经过的几步。每一步都是一整屏，不在同一页里插提示。
-enum Stage { connect, localNetwork, localNetworkDenied, waitingStory, preparing, pickRole, inGame }
+enum Stage { connect, waitingStory, preparing, pickRole, inGame }
 
 enum NightMode { off, dim, invert }
 
@@ -135,11 +135,13 @@ class AppState extends ChangeNotifier {
     _nextSequence = 0;
     _sessionId = null;
     _generation = null;
+    online = false; // 第一次问到电脑之前不说「已连上」
+    reconnectAttempt = 0;
     stage = Stage.waitingStory;
     notifyListeners();
     _poller?.cancel();
-    await _poll();
-    _poller = Timer.periodic(pollEvery, (_) => _poll());
+    await poll();
+    _poller = Timer.periodic(pollEvery, (_) => poll());
   }
 
   /// 断开当前电脑，回到扫码/输地址页。
@@ -159,7 +161,8 @@ class AppState extends ChangeNotifier {
 
   bool _polling = false;
 
-  Future<void> _poll() async {
+  @visibleForTesting
+  Future<void> poll() async {
     final api = this.api;
     if (api == null || _polling) return;
     _polling = true;
@@ -237,7 +240,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _leaveRole(Stage next) {
-    if (stage == Stage.connect || stage == Stage.localNetwork || stage == Stage.localNetworkDenied) return;
+    if (stage == Stage.connect) return;
     myRoleId = null;
     openedPages = 0;
     page = 1;
@@ -292,31 +295,43 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// POST /tablet/claim：被别人抢先时返回 false（接口 409 TAKEN）。
-  Future<bool> claim(String roleId) async {
+  /// POST /tablet/claim：成功返回 null，否则返回给玩家看的原因。
+  /// 网络断在半路时电脑可能已经记下认领：这个角色在选角页仍可点（见 [ownsOrFree]），再点一次就进得去。
+  Future<String?> claim(String roleId) async {
     final api = this.api;
     if (api != null) {
-      final response = await api.post('/tablet/claim?roleId=${Uri.encodeQueryComponent(roleId)}');
-      catalog.claimedRoles.add(roleId);
-      final ok = response.statusCode == 200 && await _loadBook(api);
-      if (ok) stage = Stage.inGame;
-      notifyListeners();
-      return ok;
+      try {
+        final response = await api.post('/tablet/claim?roleId=${Uri.encodeQueryComponent(roleId)}');
+        if (response.statusCode == 409) {
+          catalog.claimedRoles.add(roleId);
+          notifyListeners();
+          return '刚被别人选走了，换一个吧';
+        }
+        if (response.statusCode != 200 || !await _loadBook(api)) return '没选上，请再点一次';
+        stage = Stage.inGame;
+        notifyListeners();
+        return null;
+      } catch (_) {
+        return '没连上电脑，请再点一次';
+      }
     }
     await Future<void>.delayed(const Duration(milliseconds: 450));
     if (nextClaimTaken || catalog.claimedRoles.contains(roleId)) {
       nextClaimTaken = false;
       catalog.claimedRoles.add(roleId);
       notifyListeners();
-      return false;
+      return '刚被别人选走了，换一个吧';
     }
     catalog.claimedRoles.add(roleId);
     myRoleId = roleId;
     openedPages = 0;
     stage = Stage.inGame;
     notifyListeners();
-    return true;
+    return null;
   }
+
+  /// 选角页上能点的角色：没人认领，或电脑记着就是本设备的。
+  bool ownsOrFree(String roleId) => !catalog.claimedRoles.contains(roleId) || catalog.mine == roleId;
 
   /// POST /tablet/say：频次、字数、主持忙等规则都由电脑判（ADR 0007），这里只把电脑给的文案带回去。
   Future<({bool ok, String message})> say(String text) async {

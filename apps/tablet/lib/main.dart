@@ -69,7 +69,6 @@ class RootScreen extends StatelessWidget {
     final app = AppScope.of(context);
     final screen = switch (app.stage) {
       Stage.connect => const ConnectScreen(),
-      Stage.localNetwork || Stage.localNetworkDenied => const LocalNetworkScreen(),
       Stage.waitingStory || Stage.preparing => const WaitingScreen(),
       Stage.pickRole => const RolePickScreen(),
       Stage.inGame => const Shell(),
@@ -81,7 +80,7 @@ class RootScreen extends StatelessWidget {
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 280),
           switchInCurve: Curves.easeOutCubic,
-          child: KeyedSubtree(key: ValueKey(app.stage == Stage.localNetworkDenied ? Stage.localNetwork : app.stage), child: screen),
+          child: KeyedSubtree(key: ValueKey(app.stage), child: screen),
         ),
         if (app.showDebug) const DebugHandle(),
       ]),

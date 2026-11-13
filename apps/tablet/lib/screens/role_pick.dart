@@ -46,7 +46,7 @@ class RolePickScreen extends StatelessWidget {
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 16,
                   childAspectRatio: 1.2, // 4–6 个角色在 iPad 横屏一屏放下，不用滚
-                  children: [for (final r in app.catalog.roles) _RoleTile(role: r, taken: app.catalog.claimedRoles.contains(r.roleId))],
+                  children: [for (final r in app.catalog.roles) _RoleTile(role: r, taken: !app.ownsOrFree(r.roleId))],
                 ),
               ),
             ),
@@ -124,10 +124,10 @@ class _RoleTile extends StatelessWidget {
       ),
     );
     if (go != true) return;
-    final ok = await app.claim(role.roleId);
-    if (!ok) {
+    final failure = await app.claim(role.roleId);
+    if (failure != null) {
       HapticFeedback.heavyImpact();
-      messenger.showSnackBar(SnackBar(content: Text('「${role.displayName}」刚被别人选走了，换一个吧')));
+      messenger.showSnackBar(SnackBar(content: Text('「${role.displayName}」$failure')));
     }
   }
 }

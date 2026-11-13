@@ -184,7 +184,22 @@ class _HostStatus extends StatefulWidget {
 }
 
 class _HostStatusState extends State<_HostStatus> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat();
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+
+  // 只在朗读时转：一直 repeat 的话停在这页就一直出帧，一局几小时很费电。
+  void _sync() => widget.speaking ? _c.repeat() : _c.stop();
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_HostStatus old) {
+    super.didUpdateWidget(old);
+    if (old.speaking != widget.speaking) _sync();
+  }
 
   @override
   void dispose() {

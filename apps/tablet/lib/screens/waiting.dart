@@ -64,7 +64,9 @@ class WaitingScreen extends StatelessWidget {
                   style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 14),
               Text(
-                  !app.online
+                  !app.online && app.reconnectAttempt == 0
+                      ? '正在连 ${app.serverAddress}…'
+                      : !app.online
                       ? (offlineIos
                           ? '连不上 ${app.serverAddress}。请确认同一 Wi-Fi，并在 iPad「设置 › 隐私与安全性 › 本地网络」里打开「绘合·Paletale」开关，或点左上角换电脑。'
                           : '连不上 ${app.serverAddress}。请确认平板和电脑在同一 Wi-Fi，或点左上角重新扫码。')

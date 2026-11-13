@@ -165,8 +165,12 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>日志里只记设备键前 6 位：够区分设备，又不把整个 Cookie 写进文件。</summary>
-    private static string Short(string key) => key.Length > 6 ? key[..6] : key;
+    /// <summary>日志里只记设备编号前 6 位：够区分设备，又不把整个键写进文件。App 键的「app-」前缀不占这 6 位。</summary>
+    private static string Short(string key)
+    {
+        var id = key.StartsWith("app-", StringComparison.Ordinal) ? key[4..] : key;
+        return id.Length > 6 ? id[..6] : id;
+    }
 
     public sealed class SessionEntry
     {

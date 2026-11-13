@@ -54,6 +54,13 @@ void main() {
     expect(state.immersive, isTrue);
   });
 
+  testWidgets('竖屏从右边缘起手往左滑也能翻页', (tester) async {
+    final state = await pump(tester, const Size(820, 1180), {'stage': 'inGame', 'section': 'book', 'page': '1', 'text': '0', 'opened': '5'});
+    await tester.dragFrom(const Offset(780, 600), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(state.page, 2);
+  });
+
   testWidgets('横屏一次显示两页，右侧翻页跳两页', (tester) async {
     final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'book', 'page': '1', 'text': '0'});
     await tester.tapAt(const Offset(1160, 400));
@@ -232,6 +239,17 @@ void main() {
     state.update(() => state.hostSpeaking = true);
     await tester.pump();
     expect(find.byTooltip('停止朗读'), findsOneWidget);
+  });
+
+  testWidgets('主持说完回到空闲后，公开对话页不再持续出帧', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'talk'});
+    state.update(() => state.hostSpeaking = true);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    state.update(() => state.hostSpeaking = false);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.binding.transientCallbackCount, 0);
   });
 
   testWidgets('没有原稿图的角色本：文字版不受翻开限制，全部显示', (tester) async {

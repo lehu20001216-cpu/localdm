@@ -43,7 +43,6 @@ class DebugPanel extends StatelessWidget {
           const _Header('打开 App 之后的每一步'),
           for (final (s, label) in [
             (Stage.connect, '首次：扫码连接电脑'),
-            (Stage.localNetwork, 'iPad：本地网络授权'),
             (Stage.waitingStory, '等主持人选剧本'),
             (Stage.preparing, '材料准备中'),
             (Stage.pickRole, '选角色'),
