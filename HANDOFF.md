@@ -6,11 +6,10 @@
   - `d76014d` 单页全屏可左右滑页；横屏翻页收起控件后，左上角菜单按钮能调回导航栏（用户在 iPad 上撞到：全屏滑不动、左栏调不出来，只能重启 App）。
   - `77ec95d` sol 整仓审查 7 项：平板阅读设置取值与电脑端一致（行距 1.75/1.95/2.2，字号 16–26）；目录接口新增 `mine`，认领归属按本设备核对；文字版记住位置（按占全文万分比）；导入中「回到导入」可点且不清向导；重新整理流程恢复分组类别（`ScriptLayering.GroupKinds`）；起草请求响应取消；剧本库同版本按包文件写入时间选最新。
 - 测试：flutter 27 项、.NET 485 + 68 项全过（6 项是授权跳过的语音用例）。
-- 新 ipa：已推送 main，GitHub 工作流 run `43389610250` 构建中（约 4 分钟）。
+- 新 ipa：已推送 main，GitHub 工作流 run `43389610250` 构建成功，已下载到 `artifacts/ipa/20261113/localdm-tablet-unsigned.ipa`（13.7 MB，含上面两个提交；`artifacts/` 被 git 忽略）。
 
 ## 下一步
-1. 下载 ipa 并装 iPad：
-   `gh run download 43389610250 -n localdm-tablet-ipa -D artifacts/ipa/localdm-tablet-ipa`，再用 iloader 装。
+1. 用 iloader 把上面那个 ipa 装到 iPad（旧包在 `artifacts/ipa/localdm-tablet-ipa/`，别搞混）。
 2. 真机回测清单：单页全屏左右滑、横屏收起后点左上角调回、公开对话页发言条（电脑端收到、主持有回应）、电脑「重新开始本局」后平板退回选角页、文字版读到中段后重开 App、阅读设置选「紧/松」后重开。
 3. 回测发现的问题记在这里，不要靠记忆。
 
