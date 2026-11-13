@@ -138,8 +138,16 @@ class _PageReaderState extends State<PageReader> {
       opaque: false,
       transitionDuration: const Duration(milliseconds: 260),
       reverseTransitionDuration: const Duration(milliseconds: 200),
-      pageBuilder: (context, a, _) => FadeTransition(opacity: a, child: PageViewer(asset: widget.asset(p), page: p)),
+      pageBuilder: (context, a, _) => FadeTransition(
+        opacity: a,
+        child: PageViewer(asset: widget.asset, page: p, lastPage: widget.openedPages ?? widget.pageCount, onPage: _followViewer),
+      ),
     ));
+  }
+
+  /// 全屏里滑到哪一页，关掉后阅读页就停在哪一页。
+  void _followViewer(int p) {
+    if (mounted && _spread != null && _pages?.hasClients == true) _pages!.jumpToPage(_viewOf(p));
   }
 
   Widget _pageOrCover(AppState app, int p, {required bool spread}) {
@@ -222,6 +230,19 @@ class _PageReaderState extends State<PageReader> {
             Positioned(left: 0, top: 0, bottom: 0, width: c.maxWidth * 0.18, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _turn(-1))),
             Positioned(right: 0, top: 0, bottom: 0, width: c.maxWidth * 0.18, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _turn(1))),
           ],
+          if (app.immersive && spread)
+            Positioned(
+              top: 0,
+              left: 0,
+              child: SafeArea(
+                child: IconButton(
+                  tooltip: '显示导航和控件',
+                  color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  icon: const Icon(Icons.menu_rounded),
+                  onPressed: () => app.toggleImmersive(false),
+                ),
+              ),
+            ),
           _ReaderChrome(
             visible: !app.immersive,
             title: widget.title,
@@ -248,7 +269,7 @@ class _PageReaderState extends State<PageReader> {
 
 /// 竖屏单页：双击放大到点击处 2.5 倍，双指 1–4 倍。
 class _ZoomablePage extends StatefulWidget {
-  const _ZoomablePage({required this.child, required this.onTap, required this.onZoomChanged, required this.zoomEnabled});
+  const _ZoomablePage({super.key, required this.child, required this.onTap, required this.onZoomChanged, required this.zoomEnabled});
   final Widget child;
   final VoidCallback onTap;
   final ValueChanged<bool> onZoomChanged;
@@ -301,19 +322,30 @@ class _ZoomablePageState extends State<_ZoomablePage> with SingleTickerProviderS
   }
 }
 
-/// 横屏点开的单页全屏：黑底，只有这一页；双击/双指放大，下拉或点关闭回去。
+/// 横屏点开的单页全屏：黑底，只有这一页；左右滑到上一页/下一页（只到已翻开的页），
+/// 双击/双指放大，下拉或点关闭回去。
 class PageViewer extends StatefulWidget {
-  const PageViewer({super.key, required this.asset, required this.page});
-  final ImageProvider asset;
-  final int page;
+  const PageViewer({super.key, required this.asset, required this.page, required this.lastPage, required this.onPage});
+  final ImageProvider Function(int page) asset;
+  final int page; // 点开时的那一页
+  final int lastPage; // 能滑到的最后一页
+  final ValueChanged<int> onPage;
 
   @override
   State<PageViewer> createState() => _PageViewerState();
 }
 
 class _PageViewerState extends State<PageViewer> {
+  late final _pages = PageController(initialPage: widget.page - 1);
+  late int _page = widget.page;
   double _drag = 0;
   bool _zoomed = false;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -336,15 +368,28 @@ class _PageViewerState extends State<PageViewer> {
           child: Stack(children: [
             Transform.translate(
               offset: Offset(0, _drag),
-              child: _ZoomablePage(
-                onTap: () {},
-                zoomEnabled: true,
-                onZoomChanged: (z) {
-                  if (z != _zoomed) setState(() => _zoomed = z);
+              child: PageView.builder(
+                controller: _pages,
+                itemCount: widget.lastPage,
+                physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+                onPageChanged: (i) {
+                  setState(() {
+                    _page = i + 1;
+                    _zoomed = false;
+                  });
+                  widget.onPage(_page);
                 },
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Center(child: _Page(asset: widget.asset, page: widget.page, available: true, night: app.night)),
+                itemBuilder: (context, i) => _ZoomablePage(
+                  key: ValueKey('viewer-${i + 1}'),
+                  onTap: () {},
+                  zoomEnabled: true,
+                  onZoomChanged: (z) {
+                    if (i + 1 == _page && z != _zoomed) setState(() => _zoomed = z);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Center(child: _Page(asset: widget.asset(i + 1), page: i + 1, available: app.pageCached(i + 1), night: app.night)),
+                  ),
                 ),
               ),
             ),
@@ -361,7 +406,7 @@ class _PageViewerState extends State<PageViewer> {
             Positioned(
               top: 18,
               right: 24,
-              child: Text('第 ${widget.page} 页', style: TextStyle(color: Colors.white.withValues(alpha: 0.75), fontSize: 15)),
+              child: Text('第 $_page 页', style: TextStyle(color: Colors.white.withValues(alpha: 0.75), fontSize: 15)),
             ),
           ]),
         ),

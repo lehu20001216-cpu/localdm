@@ -103,6 +103,42 @@ void main() {
     expect(tester.widget<PageViewer>(find.byType(PageViewer)).page, 1);
   });
 
+  testWidgets('单页全屏里能左右滑到别的页，关掉后阅读页停在看到的那一页', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'page': '1', 'opened': '12', 'text': '0'});
+    await tester.tapAt(const Offset(420, 400));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(PageViewer), const Offset(-700, 0));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(PageViewer), const Offset(-700, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('第 3 页'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PageViewer), findsNothing);
+    expect(state.page, 3);
+  });
+
+  testWidgets('单页全屏只能滑到已翻开的页', (tester) async {
+    await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'page': '1', 'opened': '2', 'text': '0'});
+    await tester.tapAt(const Offset(420, 400));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      await tester.drag(find.byType(PageViewer), const Offset(-700, 0));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('第 2 页'), findsOneWidget);
+  });
+
+  testWidgets('横屏翻页收起控件后，左上角按钮能把导航栏调回来', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'book', 'page': '1', 'text': '0'});
+    await tester.tapAt(const Offset(1160, 400));
+    await tester.pumpAndSettle();
+    expect(state.immersive, isTrue);
+    await tester.tap(find.byTooltip('显示导航和控件'));
+    await tester.pumpAndSettle();
+    expect(state.immersive, isFalse);
+  });
+
   testWidgets('横屏滑条一格是两页：手册 4 页拖到第二格就到第 3–4 页', (tester) async {
     final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'handbook'});
     final slider = tester.widget<Slider>(find.byType(Slider));
