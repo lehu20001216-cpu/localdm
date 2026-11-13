@@ -12,7 +12,7 @@
 - 测试：flutter 34 项全过；本轮 .NET 只改了日志截取，提交前 hook 会跑两套测试。
 
 ## 下一步
-1. 推送 main，等 `.github/workflows/tablet-ipa.yml` 出新 ipa，下载到 `artifacts/ipa/<日期>/`，用 iloader 装 iPad（`artifacts/ipa/20261113/` 那个不含本轮修复）。
+1. 用 iloader 把 `artifacts/ipa/20261113b/localdm-tablet-ipa/localdm-tablet-unsigned.ipa` 装到 iPad（run `43393010966` 构建，含 `1baffe9`；`artifacts/ipa/20261113/` 那个是旧的）。
 2. 真机回测清单：普通阅读页从右边缘往左滑能翻页；边缘轻点翻页不顺带收起或打开全屏；单页全屏左右滑；横屏收起后点左上角调回；公开对话页发言（电脑收到、主持有回应）；电脑「重新开始本局」后平板退回选角页；文字版读到中段后重开 App；阅读设置选「紧/松」后重开。
 3. 回测发现的问题记在这里，不要靠记忆。
 
