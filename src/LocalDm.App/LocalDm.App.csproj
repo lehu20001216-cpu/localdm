@@ -47,4 +47,14 @@
     <Copy SourceFiles="@(TabletHostScript)" DestinationFolder="$(PublishDir)wwwroot\_framework" />
   </Target>
 
+  <Target Name="PublishFlutterWebApp" AfterTargets="Publish"
+          Condition="Exists('..\..\apps\tablet\build\web\index.html')">
+    <ItemGroup>
+      <FlutterWebAssets Include="..\..\apps\tablet\build\web\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FlutterWebAssets)"
+          DestinationFiles="@(FlutterWebAssets->'$(PublishDir)wwwroot\app\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

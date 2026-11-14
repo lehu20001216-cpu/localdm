@@ -1,6 +1,6 @@
 # 0012 平板做成原生 App：Flutter 一套代码出 apk 和 ipa，仍走同一局域网
 
-日期 2026-10-25，2026-10-28 修订第 2、3、4 条。状态：方向已由用户确认，App 已实现并接入真实接口（见 `docs/plans/2026-10-25-tablet-flutter-prototype.md` §8）；真实 iPad 与安卓平板实测未做。本文件不含剧本正文、卡面或真相。
+日期 2026-10-25，2026-10-28 修订第 2、3、4 条，2026-11-14 确认长期保留网页端作后备并统一为 Flutter 网页版。状态：方向已由用户确认，App 已实现并接入真实接口（见 `docs/plans/2026-10-25-tablet-flutter-prototype.md` §8）；真实 iPad 与安卓平板实测未做。本文件不含剧本正文、卡面或真相。
 
 ## 背景
 试玩记录 `docs/playtest/2026-10-25-real-four-player-issues.md` 第 6 条给出三个动机：全屏、常亮、Cookie 丢失。现状（`src/LocalDm.Tablet`）：电脑内嵌 Blazor Server，局域网 HTTP，端口优先 5188、被占时随机回退；设备身份是浏览器 Cookie（`TabletSessions.cs`，`MaxAge` 1 天）；认领状态只在电脑内存（`TabletSpikeState.cs`）。
@@ -15,6 +15,7 @@
 5. **不上架、不买苹果开发者账号**：
    - 安卓：Windows 本机编译 apk，直接发给朋友。
    - iPad：仓库是公开的，用 GitHub Actions 免费的 macOS 机器执行 `flutter build ios --release --no-codesign`，打包成未签名 ipa；ipa 发在 GitHub Releases；**每个玩家在自己电脑上装 [iloader](https://github.com/nab138/iloader)（Windows 需 iTunes、数据线），用自己的免费 Apple ID 签名，装到自己的 iPad**。用户确认大家都有电脑、会操作。
+6. **网页端长期保留作后备，并统一为 Flutter 网页版**（2026-11-14 用户确认）：为装不了原生 App 的平板保留浏览器备用方案，直接使用 Flutter 编译出的同款网页版（`/app/`）作为默认网页端，浏览器访问根路径 `/` 自动跳转至 `/app/` 并同源直连电脑（不触发相机扫码权限框），同时随 Windows 发布包内嵌到 `wwwroot/app`。
 
 ## 设计细节（待用户确认）
 1. **设备身份改成 App 自己的设备编号。** App 首次启动生成随机编号存在本机，每个请求带请求头 `X-LocalDm-Device`；电脑端优先认请求头，没有时仍认 Cookie，网页客户端不受影响。杀掉 App、隔天再开都还是同一台设备，Cookie 丢失问题消失。
@@ -26,7 +27,7 @@
 
 ## 待确认问题
 1. 主持语音推到平板，一期做不做？同屋多台同时播会有回声；建议一期只用电脑播放，平板播放和远程阶段一起做。
-2. 现有平板网页保留作后备（没装 App 的设备扫码还能用），还是删掉？建议保留，删除也是额外工作。
+2. （已于 2026-11-14 确认，见决定 6：保留网页端作后备，并统一使用 Flutter 编译出的 `/app/` 网页版并打进发布包 `wwwroot/app`。）
 3. App 在本机缓存角色本和卡面图片吗？缓存翻页更快，但散局后图片留在朋友的平板上。建议只缓存在内存里，释放角色或退出 App 就清掉。
 4. 电脑重启后认领会丢（状态只在内存），要不要持久化？
 5. 实测设备：iPad 型号与 iPadOS 版本、安卓平板型号与系统版本。

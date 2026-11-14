@@ -281,6 +281,16 @@ void main() {
     expect(state.myRoleId, isNull);
   });
 
+  test('connect() 同步切到等待页，首帧不挂扫码页', () async {
+    final state = AppState();
+    await state.load();
+    final connecting = state.connect('pc:5188');
+    expect(state.stage, Stage.waitingStory);
+    expect(state.online, isFalse);
+    await state.disconnect();
+    await connecting;
+  });
+
   test('TabletApi.close() 与 AppState.dispose() 关闭底层 client', () async {
     var closed = false;
     final inner = MockClient((_) async => http.Response('', 404));

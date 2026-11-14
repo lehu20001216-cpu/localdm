@@ -54,9 +54,15 @@ public static class TabletWebHost
             {
                 context.Response.Headers.CacheControl = "no-store";
             }
-            if (context.Request.Path == "/" && TabletSessions.KeyFor(context) is null)
+            if ((context.Request.Path == "/" || context.Request.Path.StartsWithSegments("/app"))
+                && TabletSessions.KeyFor(context) is null)
             {
                 TabletSessions.Issue(context);
+            }
+            if (context.Request.Path.Equals("/app", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.Redirect("/app/" + context.Request.QueryString);
+                return;
             }
             await next(context);
         });
@@ -90,11 +96,28 @@ public static class TabletWebHost
         }
 
         // 平板 App 的网页版（apps/tablet 用 --base-href /app/ 构建）同源托管在 /app/，不用开跨域。
-        // shortcut: 只在源码目录里找构建产物，发布包不带；要给朋友用网页版时再打进 publish。
-        if (FindFlutterWebBuild() is { } flutterWeb)
+        if (FindFlutterWebBuild(builder.Environment.ContentRootPath) is { } flutterWeb)
         {
-            app.UseDefaultFiles(new DefaultFilesOptions { RequestPath = "/app", FileProvider = new PhysicalFileProvider(flutterWeb) });
-            app.UseStaticFiles(new StaticFileOptions { RequestPath = "/app", FileProvider = new PhysicalFileProvider(flutterWeb) });
+            var flutterProvider = new PhysicalFileProvider(flutterWeb);
+            app.UseDefaultFiles(new DefaultFilesOptions { RequestPath = "/app", FileProvider = flutterProvider });
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                RequestPath = "/app",
+                FileProvider = flutterProvider,
+                ServeUnknownFileTypes = true,
+                DefaultContentType = "application/octet-stream",
+                OnPrepareResponse = context =>
+                {
+                    var extension = Path.GetExtension(context.File.Name);
+                    if (extension.Equals(".html", StringComparison.OrdinalIgnoreCase)
+                        || extension.Equals(".js", StringComparison.OrdinalIgnoreCase)
+                        || extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
+                        || extension.Equals(".wasm", StringComparison.OrdinalIgnoreCase))
+                    {
+                        context.Context.Response.Headers.CacheControl = "no-cache";
+                    }
+                },
+            });
         }
 
         // 释放角色：让别的会话可以认领；同时清掉本会话的阅读状态。
@@ -482,8 +505,17 @@ public static class TabletWebHost
         }
     }
 
-    private static string? FindFlutterWebBuild()
+    private static string? FindFlutterWebBuild(string contentRoot)
     {
+        foreach (var root in new[] { contentRoot, AppContext.BaseDirectory })
+        {
+            var published = Path.Combine(root, "wwwroot", "app");
+            if (File.Exists(Path.Combine(published, "index.html")))
+            {
+                return published;
+            }
+        }
+
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
             var build = Path.Combine(dir.FullName, "apps", "tablet", "build", "web");

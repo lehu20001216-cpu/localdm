@@ -132,13 +132,8 @@ class AppState extends ChangeNotifier {
     api?.close();
     api = null;
 
-    final deviceId = await TabletApi.deviceId();
-    if (token != _connectToken) return;
-    await TabletApi.saveAddress(trimmed);
-    if (token != _connectToken) return;
-
+    // 同步切到等待页：让网页版首帧直接画等待页，不挂载扫码框触发相机权限弹窗。
     serverAddress = trimmed;
-    api = TabletApi(Uri.parse('http://$trimmed/'), deviceId);
     showDebug = false;
     page = 1;
     handbookPage = 1;
@@ -154,6 +149,13 @@ class AppState extends ChangeNotifier {
     reconnectAttempt = 0;
     stage = Stage.waitingStory;
     notifyListeners();
+
+    final deviceId = await TabletApi.deviceId();
+    if (token != _connectToken) return;
+    await TabletApi.saveAddress(trimmed);
+    if (token != _connectToken) return;
+
+    api = TabletApi(Uri.parse('http://$trimmed/'), deviceId);
     await poll();
     if (token != _connectToken) return;
     _poller?.cancel();

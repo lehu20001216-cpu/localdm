@@ -16,24 +16,49 @@ class TabletApi {
 
   Map<String, String> get _headers => {'X-LocalDm-Device': device};
 
-  /// 首次启动生成 32 位随机编号存在本机（网页版存在浏览器里）。
+  static String? _memoryDevice;
+  static String? _memoryAddress;
+
+  /// 首次启动生成 32 位随机编号存在本机（网页版存在浏览器里；无痕模式禁用存储时退回内存）。
   static Future<String> deviceId() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString('device');
-    if (saved != null) return saved;
-    final random = Random.secure();
-    final fresh = List.generate(32, (_) => random.nextInt(16).toRadixString(16)).join();
-    await prefs.setString('device', fresh);
-    return fresh;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString('device');
+      if (saved != null) return saved;
+      final fresh = _memoryDevice ??= _newDeviceId();
+      await prefs.setString('device', fresh);
+      return fresh;
+    } catch (_) {
+      return _memoryDevice ??= _newDeviceId();
+    }
   }
 
-  static Future<String?> savedAddress() async => (await SharedPreferences.getInstance()).getString('address');
+  static String _newDeviceId() {
+    final random = Random.secure();
+    return List.generate(32, (_) => random.nextInt(16).toRadixString(16)).join();
+  }
 
-  static Future<void> saveAddress(String address) async =>
-      (await SharedPreferences.getInstance()).setString('address', address);
+  static Future<String?> savedAddress() async {
+    try {
+      return (await SharedPreferences.getInstance()).getString('address');
+    } catch (_) {
+      return _memoryAddress;
+    }
+  }
 
-  static Future<void> clearAddress() async =>
-      (await SharedPreferences.getInstance()).remove('address');
+  static Future<void> saveAddress(String address) async {
+    _memoryAddress = address;
+    try {
+      await (await SharedPreferences.getInstance()).setString('address', address);
+    } catch (_) {}
+  }
+
+  static Future<void> clearAddress() async {
+    _memoryAddress = null;
+    try {
+      await (await SharedPreferences.getInstance()).remove('address');
+    } catch (_) {}
+  }
 
   Future<http.Response> get(String path) =>
       _client.get(base.resolve(path), headers: _headers).timeout(const Duration(seconds: 6));

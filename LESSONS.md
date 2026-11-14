@@ -29,3 +29,7 @@
 - `<Trigger Property="Tag" Value="True">` 对绑定来的 bool 永远不触发 → Tag 是 object，"True" 被当字符串比较 → 用 `<Trigger.Value><sys:Boolean>True</sys:Boolean></Trigger.Value>`。
 - 自绘 ComboBox 模板后可编辑下拉框（设置页模型 ID）打不了字 → 模板里少了 `PART_EditableTextBox` → 补上并按 `IsEditable` 切换显示。
 - UI 测试截图只渲染窗口内容：控件本身透明底时截出来是白底，看着像配色坏了 → 截图前给被测控件设 `Background`，真实软件里它铺在主窗口底色上。
+- 后台批处理脚本与长时下载，Python 输出缓冲导致 task log 长期为空 → 误判为假死或超时 → 运行 Python 长任务带 `-u` 或显式 `flush=True`；大批量文件探查查固定注册表或短路径，严禁跨盘深层递归 Get-ChildItem。
+- 平板旁路清单 `assets/<包>.tablet.json` 被换回旧内容 → 两个软件实例同时开着，旧代码那个启动时后台补材料，比新代码晚写完就覆盖了 → 改准备逻辑后只开一个实例（先关旧的），清单不对就删掉它让新代码重新准备，核对卡数。
+- 第二个软件实例一开就退、没有 crash.log → 推测：平板服务端口被已开的实例占着（未核实）→ 先关掉已开的那个再启动。
+- 剧本的组织者手册里可能只有真相和结局，流程写在角色本末尾 → 起草器只读手册，会编出一套流程 → 导入后对照角色本里的「第 N 步」核对环节，不对就改 `.flow.json` 再点「重新整理流程」。

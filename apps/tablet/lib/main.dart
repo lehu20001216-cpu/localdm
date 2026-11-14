@@ -18,13 +18,16 @@ void main() async {
   await state.load();
   final link = Uri.base.queryParameters;
   state.applyLink(link);
-  runApp(TabletApp(state: state));
   // 电脑上的平板服务托管的网页版（/app/）同源直连；装在平板上的 App 连上次存下的地址。
   // 带原型网址参数（stage=…）时留在原型假数据里。
+  // 在 runApp 前发起 connect：它会同步切到等待页，避免网页端首帧挂出扫码相机请求权限。
+  Future<void>? connecting;
   if (!link.containsKey('stage')) {
     final address = kIsWeb && Uri.base.path.startsWith('/app') ? Uri.base.authority : kIsWeb ? null : await TabletApi.savedAddress();
-    if (address != null) await state.connect(address);
+    if (address != null) connecting = state.connect(address);
   }
+  runApp(TabletApp(state: state));
+  await connecting;
 }
 
 /// 让任意一屏都能拿到 AppState，并在它变化时重建。

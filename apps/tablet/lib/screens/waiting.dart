@@ -17,7 +17,8 @@ class WaitingScreen extends StatelessWidget {
     final statusText = app.online
         ? '已连上 ${app.serverAddress}${app.showDebug ? '（原型假地址）' : ''}'
         : '正在连接 ${app.serverAddress}…';
-    final offlineIos = !app.online && defaultTargetPlatform == TargetPlatform.iOS;
+    final webBackup = kIsWeb && !app.showDebug;
+    final offlineIos = !webBackup && !app.online && defaultTargetPlatform == TargetPlatform.iOS;
     return SafeArea(
       child: Stack(children: [
         Positioned(
@@ -40,12 +41,14 @@ class WaitingScreen extends StatelessWidget {
                 ]),
               ),
             ),
-            const SizedBox(width: 12),
-            TextButton.icon(
-              icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-              label: const Text('换电脑'),
-              onPressed: () => app.disconnect(),
-            ),
+            if (!webBackup) ...[
+              const SizedBox(width: 12),
+              TextButton.icon(
+                icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                label: const Text('换电脑'),
+                onPressed: () => app.disconnect(),
+              ),
+            ],
           ]),
         ),
         Center(
@@ -67,9 +70,11 @@ class WaitingScreen extends StatelessWidget {
                   !app.online && app.reconnectAttempt == 0
                       ? '正在连 ${app.serverAddress}…'
                       : !app.online
-                      ? (offlineIos
-                          ? '连不上 ${app.serverAddress}。请确认同一 Wi-Fi，并在 iPad「设置 › 隐私与安全性 › 本地网络」里打开「绘合·Paletale」开关，或点左上角换电脑。'
-                          : '连不上 ${app.serverAddress}。请确认平板和电脑在同一 Wi-Fi，或点左上角重新扫码。')
+                      ? (webBackup
+                          ? '连不上 ${app.serverAddress}。请确认平板和电脑在同一 Wi-Fi，恢复后会自动重连。'
+                          : offlineIos
+                              ? '连不上 ${app.serverAddress}。请确认同一 Wi-Fi，并在 iPad「设置 › 隐私与安全性 › 本地网络」里打开「绘合·Paletale」开关，或点左上角换电脑。'
+                              : '连不上 ${app.serverAddress}。请确认平板和电脑在同一 Wi-Fi，或点左上角重新扫码。')
                       : preparing
                           ? '线索卡和角色本正在整理，几秒后自动进入选角色。'
                           : '电脑上一打开剧本，这里会自动变成选角色，不用做任何事。',

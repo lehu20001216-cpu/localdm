@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../data/app_state.dart';
@@ -245,8 +246,10 @@ class OfflineBanner extends StatelessWidget {
                           style: TextStyle(color: scheme.onSurface, fontSize: 15)),
                     ),
                     TextButton(
-                        onPressed: () => app.api == null ? app.setOnline(true) : app.disconnect(),
-                        child: const Text('重新扫码')),
+                        onPressed: () => app.api == null
+                            ? app.setOnline(true)
+                            : (kIsWeb && !app.showDebug ? app.refreshNow() : app.disconnect()),
+                        child: Text(kIsWeb && !app.showDebug ? '重试' : '重新扫码')),
                   ]),
                 ),
               ),

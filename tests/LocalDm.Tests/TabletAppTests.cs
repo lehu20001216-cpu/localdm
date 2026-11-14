@@ -2,7 +2,9 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text;
+using LocalDm.Tablet;
 
 namespace LocalDm.Tests;
 
@@ -199,10 +201,88 @@ public sealed class TabletAppTests : IDisposable
 
         var html = await client.GetStringAsync("/", ct);
         Assert.Contains("blazor.web.js", html, StringComparison.Ordinal);
-        Assert.Contains("blazor.web.js", html, StringComparison.Ordinal);
+        Assert.Contains("/app/", html, StringComparison.Ordinal);
         Assert.Equal(
             HttpStatusCode.OK,
             (await client.GetAsync("/_framework/blazor.web.js", ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Flutter_web_backup_app_and_shader_assets_are_served()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var emptyRoot = Path.Combine(Path.GetTempPath(), "localdm-flutter-repo-" + Guid.NewGuid().ToString("N"));
+        var publishedRoot = Path.Combine(Path.GetTempPath(), "localdm-flutter-pub-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(emptyRoot);
+        Directory.CreateDirectory(Path.Combine(publishedRoot, "wwwroot", "app"));
+        await File.WriteAllTextAsync(Path.Combine(publishedRoot, "wwwroot", "app", "index.html"), "<!-- published-app -->", ct);
+        await File.WriteAllTextAsync(Path.Combine(publishedRoot, "wwwroot", "app", "test.frag"), "void main() {}", ct);
+
+        try
+        {
+            var repoPort = FreePort();
+            var repoApp = TabletWebHost.Create(
+                new SwitchableTabletContent(),
+                new EmptyPublicFeedSource(),
+                ["--urls", $"http://127.0.0.1:{repoPort}"],
+                emptyRoot);
+            await repoApp.StartAsync(ct);
+            try
+            {
+                using var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false };
+                using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{repoPort}") };
+
+                using var noSlash = await client.GetAsync("/app?stage=inGame", ct);
+                Assert.Equal(HttpStatusCode.Redirect, noSlash.StatusCode);
+                Assert.Equal("/app/?stage=inGame", noSlash.Headers.Location?.ToString());
+
+                using var indexResponse = await client.GetAsync("/app/", ct);
+                Assert.Equal(HttpStatusCode.OK, indexResponse.StatusCode);
+                Assert.Contains("flutter_bootstrap.js", await indexResponse.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+                Assert.Contains(
+                    indexResponse.Headers.GetValues("Set-Cookie"),
+                    c => c.StartsWith(TabletSessions.CookieName + "=", StringComparison.Ordinal));
+
+                using var fragResponse = await client.GetAsync("/app/assets/shaders/ink_sparkle.frag", ct);
+                Assert.Equal(HttpStatusCode.OK, fragResponse.StatusCode);
+            }
+            finally
+            {
+                await repoApp.StopAsync(ct);
+                await repoApp.DisposeAsync();
+            }
+
+            var pubPort = FreePort();
+            var pubApp = TabletWebHost.Create(
+                new SwitchableTabletContent(),
+                new EmptyPublicFeedSource(),
+                ["--urls", $"http://127.0.0.1:{pubPort}"],
+                publishedRoot);
+            await pubApp.StartAsync(ct);
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{pubPort}") };
+                Assert.Equal("<!-- published-app -->", await client.GetStringAsync("/app/", ct));
+                using var frag = await client.GetAsync("/app/test.frag", ct);
+                Assert.Equal(HttpStatusCode.OK, frag.StatusCode);
+                Assert.Equal("void main() {}", await frag.Content.ReadAsStringAsync(ct));
+            }
+            finally
+            {
+                await pubApp.StopAsync(ct);
+                await pubApp.DisposeAsync();
+            }
+        }
+        finally
+        {
+            foreach (var dir in new[] { emptyRoot, publishedRoot })
+            {
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+            }
+        }
     }
 
     [Fact]
@@ -469,6 +549,15 @@ public sealed class TabletAppTests : IDisposable
     }
 
     private static int PortOf(TabletBlazorHost host) => host.Port;
+
+    private static int FreePort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
 
     private static string RepoRoot(string projectFileName)
     {

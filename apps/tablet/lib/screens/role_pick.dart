@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,11 +25,12 @@ class RolePickScreen extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(child: Text('《${app.catalog.storyTitle}》', style: text.titleMedium?.copyWith(color: scheme.primary))),
-            TextButton.icon(
-              icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-              label: const Text('换电脑'),
-              onPressed: () => app.disconnect(),
-            ),
+            if (!kIsWeb || app.showDebug)
+              TextButton.icon(
+                icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                label: const Text('换电脑'),
+                onPressed: () => app.disconnect(),
+              ),
           ]),
           const SizedBox(height: 6),
           Text('选你的角色', style: text.displaySmall?.copyWith(fontWeight: FontWeight.w600)),
