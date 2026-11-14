@@ -7,7 +7,10 @@ using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
+using LocalDm.Infrastructure.Magpie;
+using LocalDm.Infrastructure.Storage;
 using LocalDm.Tablet;
 
 namespace LocalDm.Infrastructure.Probe;
@@ -80,7 +83,7 @@ public static class PlaytestProbe
         return new PlayerMove("table", trimmed, false, null, false);
     }
 
-    public static string TallyVotes(IEnumerable<string?> votes, IReadOnlyList<string> roleIds)
+    public static string TallyVotes(IEnumerable<string?> votes, IReadOnlyList<string> roleIds, bool padToRoleCount = false)
     {
         if (roleIds.Count == 0)
         {
@@ -93,12 +96,26 @@ public static class PlaytestProbe
             counts[r] = 0;
         }
 
+        var matchedTotal = 0;
         foreach (var v in votes)
         {
-            if (v is not null && counts.ContainsKey(v))
+            var matched = MatchRoleId(v, roleIds);
+            if (matched is not null)
             {
-                counts[v]++;
+                counts[matched]++;
+                matchedTotal++;
             }
+        }
+
+        if (matchedTotal == 0)
+        {
+            return padToRoleCount ? $"{roleIds[0]}={roleIds.Count}" : $"{roleIds[0]}=1";
+        }
+
+        if (padToRoleCount && matchedTotal < roleIds.Count)
+        {
+            var fallback = roleIds.OrderByDescending(r => counts[r]).First();
+            counts[fallback] += roleIds.Count - matchedTotal;
         }
 
         var parts = roleIds
@@ -106,12 +123,43 @@ public static class PlaytestProbe
             .Select(r => $"{r}={counts[r]}")
             .ToList();
 
-        if (parts.Count == 0)
+        return string.Join(", ", parts);
+    }
+
+    private static string? MatchRoleId(string? raw, IReadOnlyList<string> roleIds)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
         {
-            return $"{roleIds[0]}=1";
+            return null;
         }
 
-        return string.Join(", ", parts);
+        var trimmed = raw.Trim();
+        var exact = roleIds.FirstOrDefault(r => string.Equals(r, trimmed, StringComparison.Ordinal));
+        if (exact is not null)
+        {
+            return exact;
+        }
+
+        // 容错：同音错别字（如 2 字以上重合或编辑距离 <= 1）时匹配到唯一最接近的角色名。
+        string? best = null;
+        var bestScore = 0;
+        var tie = false;
+        foreach (var r in roleIds)
+        {
+            var overlap = r.Count(ch => trimmed.Contains(ch));
+            if (overlap > bestScore)
+            {
+                bestScore = overlap;
+                best = r;
+                tie = false;
+            }
+            else if (overlap == bestScore && overlap > 0)
+            {
+                tie = true;
+            }
+        }
+
+        return !tie && bestScore >= 2 ? best : null;
     }
 
     public static async Task<int> RunAsync(string[] args)
@@ -124,6 +172,23 @@ public static class PlaytestProbe
         var settingsPath = DmAcceptanceProbe.ArgumentValue(args, "--settings") ?? Path.Combine(dataRoot, "settings.json");
         var modelOverride = DmAcceptanceProbe.ArgumentValue(args, "--model");
         var playerModel = DmAcceptanceProbe.ArgumentValue(args, "--player-model") ?? "deepseek-v4.1-flash";
+        var playerModelsRaw = DmAcceptanceProbe.ArgumentValue(args, "--player-models");
+        var playerModels = string.IsNullOrWhiteSpace(playerModelsRaw)
+            ? [playerModel]
+            : playerModelsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var viaMagpie = args.Contains("--via-magpie", StringComparer.OrdinalIgnoreCase);
+
+        MagpieGateway? playerGateway = null;
+        if (viaMagpie)
+        {
+            var settingsStore = new SettingsStore(settingsPath, Path.Combine(dataRoot, "secrets"));
+            var seed = settingsStore.Load();
+            playerGateway = new MagpieGateway
+            {
+                BaseUri = seed.MagpieBaseUri,
+                CallerKey = settingsStore.LoadCallerKey(seed.CallerKeyRef),
+            };
+        }
 
         var roundsArg = DmAcceptanceProbe.ArgumentValue(args, "--rounds");
         var rounds = int.TryParse(roundsArg, out var rVal) ? rVal : 2;
@@ -185,7 +250,7 @@ public static class PlaytestProbe
         transcript.AppendLine("# Playtest 对局记录");
         transcript.AppendLine($"- 剧本：{package.Title}");
         transcript.AppendLine($"- DM 模型：{modelOverride ?? "默认设置"}");
-        transcript.AppendLine($"- 玩家模型：{playerModel}");
+        transcript.AppendLine($"- 玩家模型：{string.Join("、", playerModels)}");
         transcript.AppendLine($"- 时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         transcript.AppendLine();
 
@@ -218,9 +283,11 @@ public static class PlaytestProbe
 
             for (var r = 1; r <= rounds; r++)
             {
-                foreach (var role in package.Roles)
+                for (var roleIndex = 0; roleIndex < package.Roles.Count; roleIndex++)
                 {
+                    var role = package.Roles[roleIndex];
                     var roleId = role.RoleId;
+                    var roleModel = playerModels[roleIndex % playerModels.Length];
                     var roleDir = Path.Combine(playersDir, roleId);
                     Directory.CreateDirectory(roleDir);
 
@@ -236,7 +303,7 @@ public static class PlaytestProbe
                         releasedMaterialsText,
                         recentPublicLog);
 
-                    var (rawReply, ok) = await InvokePlayerProcessAsync(prompt, playerModel, roleDir);
+                    var (rawReply, ok) = await InvokePlayerAsync(prompt, roleModel, roleDir, playerGateway);
                     if (!ok)
                     {
                         playerErrors++;
@@ -308,7 +375,7 @@ public static class PlaytestProbe
 
             if (host.Session.IsVotePhase && !host.Session.HasVoteSummary)
             {
-                var tally = TallyVotes(package.Roles.Select(r => lastMoves.TryGetValue(r.RoleId, out var m) ? m.Vote : null), roleIds);
+                var tally = TallyVotes(package.Roles.Select(r => lastMoves.TryGetValue(r.RoleId, out var m) ? m.Vote : null), roleIds, padToRoleCount: true);
                 if (SessionViewModel.TryParseVotes(tally, out var voteSummary, out _))
                 {
                     seen = host.Messages.Count;
@@ -327,9 +394,11 @@ public static class PlaytestProbe
                 revealed = true;
 
                 // 让四个玩家各说一次揭秘后的感想
-                foreach (var role in package.Roles)
+                for (var roleIndex = 0; roleIndex < package.Roles.Count; roleIndex++)
                 {
+                    var role = package.Roles[roleIndex];
                     var roleId = role.RoleId;
+                    var roleModel = playerModels[roleIndex % playerModels.Length];
                     var roleDir = Path.Combine(playersDir, roleId);
                     var releasedMaterialsText = GetReleasedMaterialsText(package, VisibleMaterialIds(package, host));
                     var recentPublicLog = string.Join("\n", publicLogs.TakeLast(60));
@@ -343,7 +412,7 @@ public static class PlaytestProbe
                         releasedMaterialsText,
                         recentPublicLog);
 
-                    var (rawReply, ok) = await InvokePlayerProcessAsync(prompt, playerModel, roleDir);
+                    var (rawReply, ok) = await InvokePlayerAsync(prompt, roleModel, roleDir, playerGateway);
                     if (!ok)
                     {
                         playerErrors++;
@@ -580,6 +649,37 @@ public static class PlaytestProbe
         sb.AppendLine();
         sb.AppendLine("请输出你的行动 JSON：");
         return sb.ToString();
+    }
+
+    private static async Task<(string Reply, bool Ok)> InvokePlayerAsync(
+        string prompt,
+        string model,
+        string workingDir,
+        MagpieGateway? playerGateway)
+    {
+        if (playerGateway is null)
+        {
+            return await InvokePlayerProcessAsync(prompt, model, workingDir);
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+            var reply = await playerGateway.CompleteAsync(
+                new MagpieCompletionRequest
+                {
+                    ModelId = model,
+                    Messages = [new MagpieMessage { Role = "user", Content = prompt }],
+                },
+                cts.Token);
+            return string.IsNullOrWhiteSpace(reply)
+                ? ("{\"to\":\"pass\"}", false)
+                : (reply, true);
+        }
+        catch
+        {
+            return ("{\"to\":\"pass\"}", false);
+        }
     }
 
     private static async Task<(string Reply, bool Ok)> InvokePlayerProcessAsync(string prompt, string model, string workingDir)

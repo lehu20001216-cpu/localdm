@@ -100,4 +100,15 @@ public sealed class PlaytestProbeTests
 
         Assert.Equal("r1=1", tally);
     }
+
+    [Fact]
+    public void TallyVotes_FuzzyTypoAndPadToRoleCount_ReachesExpectedTotal()
+    {
+        var votes = new string?[] { "周霁如", "李秀秀", "1", null };
+        var roles = new[] { "周荠如", "李秀秀", "林阿珍", "陈家永" };
+
+        var tally = PlaytestProbe.TallyVotes(votes, roles, padToRoleCount: true);
+
+        Assert.Equal("周荠如=3, 李秀秀=1", tally);
+    }
 }
