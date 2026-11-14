@@ -19,6 +19,8 @@ public static class TabletPackagePreparer
     /// <summary>PDF 页卡的渲染配方，进资产指纹：换配方就换资产目录。</summary>
     private const string PdfPageRecipe = "pdf-page-card-v1|Windows.Data.Pdf-192dpi-PNG";
 
+    private const string PdfSheetRecipe = "pdf-sheet-card-v1|Windows.Data.Pdf-192dpi-PNG";
+
     /// <summary>
     /// 准备清单并把资产落盘。
     ///
@@ -26,11 +28,13 @@ public static class TabletPackagePreparer
     /// 「内容指纹」子目录里。返回的清单带着同一个指纹。
     /// 只有 <paramref name="confirmedSingleCardMaterialIds"/> 明确列出的材料组才按单卡文件处理；
     /// 省略时所有未知版式都暂停。
+    /// <paramref name="pdfCardSheets"/> 按 PDF 内容 hash 给出量好的整版页，命中的页逐格切成单卡。
     /// </summary>
     public static TabletManifest Prepare(
         ScriptPackage package,
         string assetsBaseDirectory,
-        IReadOnlySet<string>? confirmedSingleCardMaterialIds = null)
+        IReadOnlySet<string>? confirmedSingleCardMaterialIds = null,
+        IReadOnlyDictionary<string, IReadOnlyList<PdfCardSheet>>? pdfCardSheets = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetsBaseDirectory);
@@ -66,7 +70,7 @@ public static class TabletPackagePreparer
             var distinctFiles = groupFiles.DistinctBy(f => f.FileId).ToArray();
             if (distinctFiles.Length > 0 && distinctFiles.All(f => ScriptFileTypes.IsPdf(f.PrivatePath)))
             {
-                PlanPdfPages(material.MaterialId, distinctFiles, plans, cards, groups);
+                PlanPdfPages(material.MaterialId, distinctFiles, plans, cards, groups, pdfCardSheets);
                 continue;
             }
 
@@ -267,14 +271,31 @@ public static class TabletPackagePreparer
             .ToDictionary(
                 group => group.Key,
                 group => RoleSourceAssetBuilder
-                    .RenderPdfPages(group.First().PdfSource!, [.. group.Select(plan => plan.PdfPage)])
+                    .RenderPdfPages(
+                        group.First().PdfSource!,
+                        [.. group.SelectMany(plan => plan.BackPdfGrid is null ? [plan.PdfPage] : new[] { plan.PdfPage, plan.BackPdfPage }).Distinct()])
                     .ToDictionary(page => page.PageNumber, page => page.Png),
                 StringComparer.Ordinal);
+        // 整版页要切好几格：每页只解码一次。
+        var decodedPages = new Dictionary<(string FileId, int Page), RasterImage>();
+        RasterImage Decoded(SourceFile pdf, int page)
+        {
+            if (!decodedPages.TryGetValue((pdf.FileId, page), out var image))
+            {
+                using var stream = new MemoryStream(renderedPages[pdf.FileId][page]);
+                image = RasterImage.Load(stream);
+                decodedPages[(pdf.FileId, page)] = image;
+            }
+
+            return image;
+        }
 
         foreach (var plan in plans)
         {
             var front = plan.PdfSource is { } pdf
-                ? WritePdfPageAsset(assetRoot, plan, pdf, renderedPages[pdf.FileId][plan.PdfPage])
+                ? plan.PdfGrid is { } grid
+                    ? WritePdfSheetAsset(assetRoot, plan.FrontAssetId, plan.FrontRelativePath, pdf, plan.PdfPage, Decoded(pdf, plan.PdfPage), grid, TabletAssetKind.CardFront)
+                    : WritePdfPageAsset(assetRoot, plan, pdf, renderedPages[pdf.FileId][plan.PdfPage])
                 : TabletAssetBuilder.MaterializeSingle(
                     assetRoot,
                     plan.FrontAssetId,
@@ -283,7 +304,13 @@ public static class TabletPackagePreparer
                     TabletAssetKind.CardFront);
             assets.Add(plan.FrontAssetId, front);
 
-            if (plan.BackAssetId is not null
+            if (plan.BackPdfGrid is { } backGrid && plan.PdfSource is { } sheetPdf)
+            {
+                assets.Add(plan.BackAssetId!, WritePdfSheetAsset(
+                    assetRoot, plan.BackAssetId!, plan.BackRelativePath!, sheetPdf, plan.BackPdfPage,
+                    Decoded(sheetPdf, plan.BackPdfPage), backGrid, TabletAssetKind.CardBack));
+            }
+            else if (plan.BackAssetId is not null
                 && plan.BackSourceFileId is not null
                 && plan.BackPath is not null)
             {
@@ -345,13 +372,16 @@ public static class TabletPackagePreparer
     /// <summary>
     /// 整组都是 PDF 的材料组：每一页就是一张单页卡，没有卡背，也没有切片要确认。
     /// 卡名只用页序，不取识别出来的文字，避免泄露内容。
+    /// 有量好的整版页（<see cref="PdfCardSheet"/>）时，那两页逐格切成单卡：
+    /// 卡背当「正面」进列表、卡面当「背面」，玩家先看到房号等标签，翻面才看到线索。
     /// </summary>
     private static void PlanPdfPages(
         string materialId,
         IReadOnlyList<SourceFile> pdfs,
         List<CardPlan> plans,
         Dictionary<string, TabletCard> cards,
-        Dictionary<string, TabletGroupPreparationState> groups)
+        Dictionary<string, TabletGroupPreparationState> groups,
+        IReadOnlyDictionary<string, IReadOnlyList<PdfCardSheet>>? pdfCardSheets)
     {
         var order = 0;
         var notReady = 0;
@@ -363,47 +393,91 @@ public static class TabletPackagePreparer
                     TabletAssetBuilder.ComputeFileHash(pdf.PrivatePath),
                     pdf.ContentHash,
                     StringComparison.OrdinalIgnoreCase);
+            var sheets = pdfCardSheets?.GetValueOrDefault(pdf.ContentHash) ?? [];
+            RequireValidSheets(sheets, pdf);
 
             for (var page = 1; page <= pdf.PageCount; page++)
             {
-                order++;
-                var cardId = CardId(materialId, order);
-                var frontAssetId = cardId + "-front";
-                var sourceName = Path.GetFileNameWithoutExtension(pdf.PrivatePath);
-                if (!intact)
+                var sheet = sheets.FirstOrDefault(s => s.BackPage == page || s.FacePage == page);
+                if (sheet is not null && page != Math.Min(sheet.BackPage, sheet.FacePage))
                 {
-                    notReady++;
-                    cards[cardId] = new TabletCard
-                    {
-                        CardId = cardId,
-                        DisplayName = $"第 {order} 页",
-                        GroupName = materialId,
-                        SourceOrder = order,
-                        FrontAssetId = frontAssetId,
-                        BackAssetId = null,
-                        PreparationState = TabletCardPreparationState.NotReady,
-                        NotReadyReason = TabletNotReadyReason.AssetMissing,
-                        SourceFileName = sourceName,
-                    };
                     continue;
                 }
 
-                plans.Add(new CardPlan
+                IReadOnlyList<GridSlot?> slots = sheet is null ? [null] : [.. sheet.EffectiveSlots().Select(s => (GridSlot?)s)];
+                foreach (var slot in slots)
                 {
-                    CardId = cardId,
-                    GroupName = materialId,
-                    SourceOrder = order,
-                    DisplayName = $"第 {order} 页",
-                    SourceFileId = pdf.FileId,
-                    SourceFileName = sourceName,
-                    FrontAssetId = frontAssetId,
-                    FrontPath = pdf.PrivatePath,
-                    FrontHash = $"{pdf.ContentHash}#p{page}|{PdfPageRecipe}",
-                    FrontRelativePath = TabletAssetBuilder.SingleAssetRelativePath(frontAssetId, "png"),
-                    FrontExtension = "png",
-                    PdfSource = pdf,
-                    PdfPage = page,
-                });
+                    order++;
+                    var cardId = CardId(materialId, order);
+                    var frontAssetId = cardId + "-front";
+                    var displayName = sheet is null ? $"第 {order} 页" : $"第 {order} 张";
+                    var sourceName = Path.GetFileNameWithoutExtension(pdf.PrivatePath);
+                    if (!intact)
+                    {
+                        notReady++;
+                        cards[cardId] = new TabletCard
+                        {
+                            CardId = cardId,
+                            DisplayName = displayName,
+                            GroupName = materialId,
+                            SourceOrder = order,
+                            FrontAssetId = frontAssetId,
+                            BackAssetId = null,
+                            PreparationState = TabletCardPreparationState.NotReady,
+                            NotReadyReason = TabletNotReadyReason.AssetMissing,
+                            SourceFileName = sourceName,
+                        };
+                        continue;
+                    }
+
+                    if (sheet is null || slot is not { } cell)
+                    {
+                        plans.Add(new CardPlan
+                        {
+                            CardId = cardId,
+                            GroupName = materialId,
+                            SourceOrder = order,
+                            DisplayName = displayName,
+                            SourceFileId = pdf.FileId,
+                            SourceFileName = sourceName,
+                            FrontAssetId = frontAssetId,
+                            FrontPath = pdf.PrivatePath,
+                            FrontHash = $"{pdf.ContentHash}#p{page}|{PdfPageRecipe}",
+                            FrontRelativePath = TabletAssetBuilder.SingleAssetRelativePath(frontAssetId, "png"),
+                            FrontExtension = "png",
+                            PdfSource = pdf,
+                            PdfPage = page,
+                        });
+                        continue;
+                    }
+
+                    var backAssetId = cardId + "-back";
+                    plans.Add(new CardPlan
+                    {
+                        CardId = cardId,
+                        GroupName = materialId,
+                        SourceOrder = order,
+                        DisplayName = displayName,
+                        SourceFileId = pdf.FileId,
+                        SourceFileName = sourceName,
+                        FrontAssetId = frontAssetId,
+                        FrontPath = pdf.PrivatePath,
+                        FrontHash = SheetHash(pdf, sheet.BackPage, sheet.BackRegion, cell),
+                        FrontRelativePath = TabletAssetBuilder.SingleAssetRelativePath(frontAssetId, "png"),
+                        FrontExtension = "png",
+                        PdfSource = pdf,
+                        PdfPage = sheet.BackPage,
+                        PdfGrid = sheet.Layout(sheet.BackRegion, cell),
+                        BackAssetId = backAssetId,
+                        BackSourceFileId = pdf.FileId,
+                        BackPath = pdf.PrivatePath,
+                        BackHash = SheetHash(pdf, sheet.FacePage, sheet.FaceRegion, cell),
+                        BackRelativePath = TabletAssetBuilder.SingleAssetRelativePath(backAssetId, "png"),
+                        BackExtension = "png",
+                        BackPdfPage = sheet.FacePage,
+                        BackPdfGrid = sheet.Layout(sheet.FaceRegion, cell),
+                    });
+                }
             }
         }
 
@@ -414,6 +488,57 @@ public static class TabletPackagePreparer
             Reason = notReady == 0 && order > 0 ? null : TabletNotReadyReason.AssetMissing,
             NotReadyCardCount = notReady,
         };
+    }
+
+    private static string SheetHash(SourceFile pdf, int page, PixelRegion region, GridSlot slot) =>
+        $"{pdf.ContentHash}#p{page}|{region.X},{region.Y},{region.Width},{region.Height}|r{slot.Row}c{slot.Column}|{PdfSheetRecipe}";
+
+    /// <summary>手写的版式错了就直接报出来：页号越界、正背同页或一页用了两次都不猜。</summary>
+    private static void RequireValidSheets(IReadOnlyList<PdfCardSheet> sheets, SourceFile pdf)
+    {
+        var pages = sheets.SelectMany(s => new[] { s.BackPage, s.FacePage }).ToArray();
+        if (pages.Any(page => page < 1 || page > pdf.PageCount)
+            || pages.Distinct().Count() != pages.Length
+            || sheets.Any(s => s.Rows < 1 || s.Columns < 1))
+        {
+            throw new InvalidDataException($"card-sheets.json 里 {pdf.FileId} 的整版页设置不对：页号越界、重复或行列数无效。");
+        }
+    }
+
+    private static TabletAsset WritePdfSheetAsset(
+        string assetRoot,
+        string assetId,
+        string relativePath,
+        SourceFile pdf,
+        int page,
+        RasterImage sheet,
+        GridLayout layout,
+        TabletAssetKind kind)
+    {
+        var cut = Assert1(GridCardCropper.Crop(sheet, layout));
+        var file = Path.Combine(assetRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, cut.Png);
+
+        return new TabletAsset
+        {
+            AssetId = assetId,
+            RelativePath = relativePath,
+            ContentHash = PngCodec.Sha256(cut.Png),
+            Kind = kind,
+            SourceFileId = pdf.FileId,
+            SourceContentHash = pdf.ContentHash,
+            SourcePageNumber = page,
+            GridRows = layout.Rows,
+            GridColumns = layout.Columns,
+            GridMirrorHorizontally = false,
+            GridRegion = layout.Region,
+            CropRegion = cut.Region,
+            Slot = cut.Slot,
+        };
+
+        static CroppedCard Assert1(IReadOnlyList<CroppedCard> cuts) =>
+            cuts.Count == 1 ? cuts[0] : throw new InvalidOperationException("一格只该切出一张卡。");
     }
 
     private static TabletAsset WritePdfPageAsset(string assetRoot, CardPlan plan, SourceFile pdf, byte[] png)
@@ -505,5 +630,8 @@ public static class TabletPackagePreparer
         public string? BackExtension { get; set; }
         public SourceFile? PdfSource { get; init; }
         public int PdfPage { get; init; }
+        public GridLayout? PdfGrid { get; init; }
+        public int BackPdfPage { get; init; }
+        public GridLayout? BackPdfGrid { get; init; }
     }
 }

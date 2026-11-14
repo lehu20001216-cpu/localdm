@@ -22,9 +22,15 @@ public static class GridCardCropper
     public static IReadOnlyList<CroppedCard> Crop(string imagePath, GridLayout layout)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(imagePath);
+        return Crop(RasterImage.Load(imagePath), layout);
+    }
+
+    /// <summary>同上，输入是已经解码的整版图。</summary>
+    public static IReadOnlyList<CroppedCard> Crop(RasterImage sheet, GridLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
         ArgumentNullException.ThrowIfNull(layout);
 
-        var sheet = RasterImage.Load(imagePath);
         var slots = layout.EffectiveSlots();
         var crops = new List<CroppedCard>(slots.Count);
         foreach (var physicalSlot in slots)
@@ -158,6 +164,12 @@ public sealed class RasterImage
         }
 
         using var stream = File.OpenRead(path);
+        return Load(stream);
+    }
+
+    /// <summary>用 WIC 解码内存里的图片（PDF 页渲染出来的 PNG 不落临时文件）。</summary>
+    public static RasterImage Load(Stream stream)
+    {
         var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(
             stream,
             System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,

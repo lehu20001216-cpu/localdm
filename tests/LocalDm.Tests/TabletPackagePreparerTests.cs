@@ -95,6 +95,63 @@ public sealed class TabletPackagePreparerTests : IDisposable
     }
 
     [Fact]
+    public void A_pdf_back_and_face_sheet_is_cut_into_single_cards_with_the_label_side_listed_first()
+    {
+        // 一页卡背、一页卡面的整版拍照：按量好的版式逐格切开，同一槽位配成一张卡。
+        var pdfPath = Path.Combine(_root, "sheet.pdf");
+        PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+        var package = CreatePackage(("round", "1.png", 1));
+        var pdf = package.SourceFiles[0] with
+        {
+            FileId = "pdf-file",
+            PrivatePath = pdfPath,
+            ContentHash = TabletAssetBuilder.ComputeFileHash(pdfPath),
+            PageCount = 2,
+        };
+        var span = package.Spans[0] with { FileId = pdf.FileId };
+        package = package with
+        {
+            SourceFiles = [pdf],
+            Spans = [span],
+            Materials = [package.Materials[0] with { SourceSpanIds = [span.SpanId] }],
+        };
+        var sheet = new PdfCardSheet
+        {
+            BackPage = 1,
+            FacePage = 2,
+            Rows = 2,
+            Columns = 2,
+            BackRegion = new PixelRegion(0, 0, 400, 600),
+            FaceRegion = new PixelRegion(20, 20, 400, 600),
+            Slots = [new GridSlot(0, 0), new GridSlot(0, 1), new GridSlot(1, 0)],
+        };
+
+        var manifest = TabletPackagePreparer.Prepare(
+            package,
+            Path.Combine(_root, "assets"),
+            pdfCardSheets: new Dictionary<string, IReadOnlyList<PdfCardSheet>> { [pdf.ContentHash] = [sheet] });
+
+        Assert.True(manifest.Groups["round"].IsReady);
+        var cards = manifest.Cards.Values.OrderBy(c => c.SourceOrder).ToArray();
+        Assert.Equal(["第 1 张", "第 2 张", "第 3 张"], cards.Select(c => c.DisplayName));
+        Assert.All(cards, card =>
+        {
+            Assert.Equal(TabletCardPreparationState.Ready, card.PreparationState);
+            // 列表先显示印着标签的卡背，翻面才看到线索。
+            var listed = manifest.Assets[card.FrontAssetId];
+            var flipped = manifest.Assets[card.BackAssetId!];
+            Assert.Equal(1, listed.SourcePageNumber);
+            Assert.Equal(2, flipped.SourcePageNumber);
+            Assert.Equal(listed.Slot, flipped.Slot);
+            Assert.Equal(200, listed.CropRegion!.Value.Width);
+            Assert.Equal(300, listed.CropRegion!.Value.Height);
+        });
+        Assert.Equal(new GridSlot(1, 0), manifest.Assets[cards[2].BackAssetId!].Slot);
+        Assert.Equal(new PixelRegion(20, 320, 200, 300), manifest.Assets[cards[2].BackAssetId!].CropRegion);
+        Assert.Equal(6, manifest.Assets.Values.Count(a => a.Kind is TabletAssetKind.CardFront or TabletAssetKind.CardBack));
+    }
+
+    [Fact]
     public void Confirmed_single_card_group_materializes_its_card()
     {
         var package = CreatePackage(("clues", "1.png", 7));

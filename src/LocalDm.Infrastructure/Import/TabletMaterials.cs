@@ -8,7 +8,7 @@ namespace LocalDm.Infrastructure.Import;
 /// 保证一本剧本有可分发的平板清单，且不生成新版本、不改包标识。
 /// 清单已写在包里就直接用；否则读 assets/&lt;包标识&gt;.tablet.json；都没有才现场准备并存成这个旁路文件。
 /// 导入时调一次，旧包在软件启动后台补一次，以后每次开局只是读文件。
-/// ponytail: 按「一张卡一个文件」整组确认；整版多卡的剧本要人逐组确认版式，那一步还没有界面。
+/// ponytail: 按「一张卡一个文件」整组确认；整版多卡的 PDF 靠资产目录里手写的 card-sheets.json 给版式（见 <see cref="PdfCardSheet"/>），向导里还没有确认界面。
 /// </summary>
 public static class TabletMaterials
 {
@@ -35,7 +35,7 @@ public static class TabletMaterials
             }
 
             var confirmed = package.Materials.Select(m => m.MaterialId).ToHashSet(StringComparer.Ordinal);
-            var manifest = TabletPackagePreparer.Prepare(package, assetsDir, confirmed);
+            var manifest = TabletPackagePreparer.Prepare(package, assetsDir, confirmed, PdfCardSheet.LoadAll(assetsDir));
             Directory.CreateDirectory(assetsDir);
             File.WriteAllText(sidecar, JsonSerializer.Serialize(manifest, Options));
             return package with { Tablet = manifest };
