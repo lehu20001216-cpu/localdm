@@ -19,8 +19,9 @@
     <SolidColorBrush x:Key="AvatarWash" Color="#FF34302A" />
     <SolidColorBrush x:Key="Ink" Color="#FFECE5D8" />
     <SolidColorBrush x:Key="InkSoft" Color="#FFB5AC9C" />
-    <SolidColorBrush x:Key="Muted" Color="#FFA59C8C" />
+    <SolidColorBrush x:Key="Muted" Color="#FFABA292" />
     <SolidColorBrush x:Key="Rule" Color="#FF3E3931" />
+    <SolidColorBrush x:Key="BorderInteractive" Color="#FF5E574B" />
     <SolidColorBrush x:Key="Silver" Color="#FF8C8475" />
     <SolidColorBrush x:Key="Seal" Color="#FFF2B35E" />
     <SolidColorBrush x:Key="SealHover" Color="#FFF6C47F" />

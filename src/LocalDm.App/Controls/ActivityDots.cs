@@ -54,7 +54,7 @@ public sealed class ActivityDots : Decorator
         nameof(DotBrush),
         typeof(Brush),
         typeof(ActivityDots),
-        new FrameworkPropertyMetadata(Brushes.Black, FrameworkPropertyMetadataOptions.AffectsRender, OnDotBrushChanged));
+        new FrameworkPropertyMetadata(Brushes.Transparent, FrameworkPropertyMetadataOptions.AffectsRender, OnDotBrushChanged));
 
     /// <summary>颜色变了要同步到每个点上：否则 Style 里的 Setter 只改了属性，点本身还是旧色。</summary>
     private static void OnDotBrushChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

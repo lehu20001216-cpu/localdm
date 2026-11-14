@@ -25,11 +25,16 @@ public sealed class ThemeContrastTests
         ("Muted", "PaperDeep", "面板里的说明、禁用按钮字"),
         ("Muted", "PaperDim", "卡片里的说明、禁用按钮字"),
         ("Muted", "Bubble", "气泡里的时间"),
+        ("Muted", "SealWash", "禁用主按钮字"),
+        ("Silver", "Paper", "次要边框与图标"),
+        ("Silver", "PaperDim", "卡片内次要边框与图标"),
         ("Seal", "Paper", "强调字"),
         ("Seal", "PaperDeep", "当前环节"),
         ("Seal", "PaperDim", "卡片里的强调字"),
         ("OnSeal", "Seal", "主按钮字"),
         ("OnSeal", "SealHover", "悬停中的主按钮字"),
+        ("SealHover", "AvatarWash", "悬停主色与压暗底"),
+        ("SealHover", "SealWash", "悬停主色与浅琥珀底"),
         ("OnSealWash", "SealWash", "暂停横幅、选中的导航项"),
         ("Ink", "SealWash", "暂停横幅正文"),
         ("SealDeep", "Paper", "警告与拒绝原因"),
@@ -60,6 +65,35 @@ public sealed class ThemeContrastTests
             }
 
             Assert.True(failures.Count == 0, $"{palette} 对比度不足：\n" + string.Join("\n", failures));
+            return Task.CompletedTask;
+        });
+    }
+
+    [Theory]
+    [InlineData("Palette.Dark.xaml")]
+    [InlineData("Palette.Light.xaml")]
+    public async Task BorderInteractive_meets_non_text_contrast(string palette)
+    {
+        await WpfRunner.RunAsync(() =>
+        {
+            var dict = new ResourceDictionary
+            {
+                Source = new Uri($"pack://application:,,,/LocalDm;component/Themes/{palette}"),
+            };
+            Assert.True(dict.Contains("BorderInteractive"), $"{palette} 缺少 BorderInteractive 画刷");
+            var border = Color(dict, "BorderInteractive");
+            var backs = new[] { "Paper", "PaperDeep", "PaperDim" };
+            var failures = new List<string>();
+            foreach (var back in backs)
+            {
+                var ratio = Contrast(border, Color(dict, back));
+                if (ratio < 2.2)
+                {
+                    failures.Add($"BorderInteractive/{back} = {ratio:0.00}");
+                }
+            }
+
+            Assert.True(failures.Count == 0, $"{palette} 交互边框对比度不足（<2.2:1）：\n" + string.Join("\n", failures));
             return Task.CompletedTask;
         });
     }

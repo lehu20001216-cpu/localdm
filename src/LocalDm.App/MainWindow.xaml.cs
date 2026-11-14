@@ -199,11 +199,23 @@ public partial class MainWindow
             return;
         }
 
+        var dialog = CreateTabletJoinDialog(tablet);
+        dialog.ShowDialog();
+    }
+
+    public Window CreateTabletJoinDialog(TabletJoinViewModel tablet)
+    {
         var dialog = new Window
         {
             Title = "平板入口",
             Owner = this,
-            Content = new TabletJoinPanel { DataContext = tablet },
+            Content = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = new TabletJoinPanel { DataContext = tablet },
+            },
+            MaxHeight = SystemParameters.WorkArea.Height * 0.85,
             SizeToContent = SizeToContent.WidthAndHeight,
             ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -212,6 +224,6 @@ public partial class MainWindow
             FontFamily = (FontFamily)FindResource("BodyFace"),
         };
         dialog.SourceInitialized += (_, _) => UseThemedTitleBar(dialog);
-        dialog.ShowDialog();
+        return dialog;
     }
 }

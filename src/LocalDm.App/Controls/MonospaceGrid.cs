@@ -126,7 +126,7 @@ public sealed class MonospaceGrid : FrameworkElement
                 _typeface,
                 CellSize,
                 Brushes.Black,
-                1.0);
+                VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
             return sample.Width / 4.0;
         }
@@ -153,7 +153,7 @@ public sealed class MonospaceGrid : FrameworkElement
                 _typeface,
                 CellSize,
                 Brushes.Black,
-                1.0);
+                VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
             return sample.Width;
         }
@@ -273,7 +273,7 @@ public sealed class MonospaceGrid : FrameworkElement
                 _typeface,
                 CellSize,
                 textBrush,
-                1.0);
+                VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
             dc.DrawText(formatted, new Point(0, i * lineHeight));
         }
