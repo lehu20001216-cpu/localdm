@@ -84,11 +84,12 @@ public sealed class FlowDrafter
               "hint": "一句话说明这一环大家要做什么",
               "conditions": ["进入下一环之前要满足的条件"],
               "sourceRef": "组织者手册第 3 页",
-              "offersOpeningSpeech": true
+              "offersOpeningSpeech": true,
+              "materials": []
             }
           ]
         }
-        stepId 用英文小写短词，各环节互不相同。offersOpeningSpeech 只在需要主持人开场讲背景的那一环写 true，其余写 false。上面的页号和文字只是格式示例，按手册实际内容填写。
+        stepId 用英文小写短词，各环节互不相同。offersOpeningSpeech 只在需要主持人开场讲背景的那一环写 true，其余写 false。materials 列出这一环要发给玩家的线索卡分组，只能用下面给出的分组名原文，不发就写 []。上面的页号和文字只是格式示例，按手册实际内容填写。
         """;
 
     /// <summary>
@@ -202,6 +203,17 @@ public sealed class FlowDrafter
             kinds.Add(parsed.Value);
         }
 
+        var unknownMaterials = dto.Steps
+            .SelectMany(step => step.Materials ?? [])
+            .Where(name => !input.MaterialGroupNames.Contains(name, StringComparer.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (unknownMaterials.Length > 0)
+        {
+            failure = $"materials 里有不存在的线索卡分组：{string.Join("、", unknownMaterials)}";
+            return null;
+        }
+
         var steps = dto.Steps.Select((step, index) => new ScriptFlowStep
         {
             // 模型漏写 stepId 时按顺序补一个：它只是内部标识，导入的人看不到，不值得为此整份重来。
@@ -212,6 +224,7 @@ public sealed class FlowDrafter
             Conditions = step.Conditions ?? [],
             SourceRef = string.IsNullOrWhiteSpace(step.SourceRef) ? null : step.SourceRef,
             OffersOpeningSpeech = step.OffersOpeningSpeech,
+            MaterialIds = (step.Materials ?? []).Distinct(StringComparer.Ordinal).ToArray(),
         }).ToArray();
 
         var maxPage = input.OrganizerPages.Count == 0 ? 0 : input.OrganizerPages.Max(page => page.PageNumber);
@@ -356,5 +369,7 @@ public sealed class FlowDrafter
         public string? SourceRef { get; set; }
 
         public bool OffersOpeningSpeech { get; set; }
+
+        public List<string>? Materials { get; set; }
     }
 }

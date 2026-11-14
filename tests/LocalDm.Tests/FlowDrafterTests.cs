@@ -160,12 +160,43 @@ public sealed class FlowDrafterTests
     }
 
     [Fact]
+    public async Task Materials_named_by_the_model_become_the_step_material_ids()
+    {
+        // 不挂材料编号，「发放材料」在任何剧本里都点不动（GameEngine 只认本环节的材料）。
+        var json = GoodJson.Replace(
+            "\"hint\": \"按编号翻线索卡。\"",
+            "\"materials\": [\"书房\"], \"hint\": \"按编号翻线索卡。\"");
+
+        var result = await new FlowDrafter(new ScriptedGateway(json))
+            .DraftAsync(Input(), "test-model", TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(new[] { "书房" }, result.Flow!.Steps[1].MaterialIds);
+        Assert.Empty(result.Flow.Steps[0].MaterialIds);
+    }
+
+    [Fact]
+    public async Task Material_names_outside_the_confirmed_groups_are_rejected_and_retried()
+    {
+        var json = GoodJson.Replace(
+            "\"hint\": \"按编号翻线索卡。\"",
+            "\"materials\": [\"不存在的分组\"], \"hint\": \"按编号翻线索卡。\"");
+        var gateway = new ScriptedGateway(json, json);
+
+        var result = await new FlowDrafter(gateway).DraftAsync(Input(), "test-model", TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(2, gateway.Requests.Count);
+        Assert.Contains("不存在的分组", result.FailureReason!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Prompt_spells_out_the_json_structure_the_parser_reads()
     {
         // 不给结构时，模型会自拟字段名，解析出来没有 steps：提示词里必须写明解析器认的字段名。
         foreach (var field in new[] { "\"layering\"", "\"truthPages\"", "\"steps\"",
                      "\"stepId\"", "\"title\"", "\"kind\"", "\"hint\"", "\"conditions\"", "\"sourceRef\"",
-                     "\"offersOpeningSpeech\"" })
+                     "\"offersOpeningSpeech\"", "\"materials\"" })
         {
             Assert.Contains(field, FlowDrafter.Prompt, StringComparison.Ordinal);
         }
