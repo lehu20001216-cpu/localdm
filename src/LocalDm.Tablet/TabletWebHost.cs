@@ -114,44 +114,67 @@ public static class TabletWebHost
         // 保证「界面能点到」和「接口能被验证」是同一套逻辑。
         app.MapPost("/tablet/claim", (string? roleId, TabletSpikeState state, HttpContext context) =>
         {
-            if (string.IsNullOrEmpty(roleId) || state.Roles.All(r => r.RoleId != roleId))
+            // 没有会话 Cookie 的请求先发一个：认领必须落到某个具体会话上，
+            // 否则「谁认领的」无从谈起。
+            var key = TabletSessions.KeyFor(context) ?? TabletSessions.Issue(context);
+            var result = state.TryClaimDetailed(key, roleId);
+            if (result == TabletSpikeState.ClaimResult.NotFound)
             {
                 return Results.NotFound();
             }
 
-            // 没有会话 Cookie 的请求先发一个：认领必须落到某个具体会话上，
-            // 否则「谁认领的」无从谈起。
-            var key = TabletSessions.KeyFor(context) ?? TabletSessions.Issue(context);
-            var claimed = state.TryClaim(key, roleId);
-            if (claimed) TabletSessions.RaiseChanged();
-            return claimed
-                ? Results.Json(new { claimed = true, roleId })
-                : Results.Conflict(new { claimed = false, reason = "TAKEN" });
+            if (result == TabletSpikeState.ClaimResult.Claimed)
+            {
+                TabletSessions.RaiseChanged();
+                return Results.Json(new { claimed = true, roleId });
+            }
+
+            return Results.Conflict(new { claimed = false, reason = "TAKEN" });
         });
 
         // 图片走 HTTP 响应，不 Base64 进连接消息；按 ID 解析，不按名称拼路径。
         // 同时给出「已被认领的角色」清单：真实设备上要能看到别人占了哪个角色。
-        app.MapGet("/tablet/catalog", (ITabletContent content, TabletSpikeState state, HttpContext context) => Results.Json(new
+        app.MapGet("/tablet/catalog", (ITabletContent content, TabletSpikeState state, HttpContext context) =>
         {
-            storyTitle = content.StoryTitle,
-            storyState = content.StoryState.ToString(),
-            generation = state.ContentGeneration,
-            roles = content.Roles,
-            cards = content.Cards,
-            claimedRoles = state.ClaimedRoles,
-            // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
-            mine = TabletSessions.KeyFor(context) is { } key ? state.Session(key).RoleId ?? string.Empty : string.Empty,
-        }));
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            var (storyState, storyTitle, roles, cards) = content is SwitchableTabletContent switchable
+                ? switchable.Snapshot is var snap
+                    ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.Roles ?? [], snap.Inner?.Cards ?? [])
+                    : default
+                : (content.StoryState, content.StoryTitle, content.Roles, content.Cards);
+
+            return Results.Json(new
+            {
+                storyTitle,
+                storyState = storyState.ToString(),
+                generation = state.ContentGeneration,
+                roles,
+                cards,
+                claimedRoles = state.ClaimedRoles,
+                // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
+                mine = state.Session(key).RoleId ?? string.Empty,
+            });
+        });
 
         // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
-        app.MapGet("/tablet/cards/{cardId}/front", (string cardId, ITabletContent content) =>
-            CardImage(cardId, TabletCardSide.Front, content));
+        app.MapGet("/tablet/cards/{cardId}/front", (string cardId, ITabletContent content, HttpContext context) =>
+            CardImage(cardId, TabletCardSide.Front, content, context));
 
-        app.MapGet("/tablet/cards/{cardId}/back", (string cardId, ITabletContent content) =>
-            CardImage(cardId, TabletCardSide.Back, content));
+        app.MapGet("/tablet/cards/{cardId}/back", (string cardId, ITabletContent content, HttpContext context) =>
+            CardImage(cardId, TabletCardSide.Back, content, context));
 
-        static IResult CardImage(string cardId, TabletCardSide side, ITabletContent content)
+        static IResult CardImage(string cardId, TabletCardSide side, ITabletContent content, HttpContext context)
         {
+            if (TabletSessions.KeyFor(context) is null)
+            {
+                return Results.Unauthorized();
+            }
+
             if (cardId.Contains('/') || cardId.Contains('\\') || cardId.Contains(".."))
             {
                 return Results.NotFound();
@@ -171,41 +194,49 @@ public static class TabletWebHost
 
         // 角色本：按认领角色返回章节与块的纯文本。
         // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
-        app.MapGet("/tablet/role/book", (ITabletContent content, TabletSpikeState state, HttpContext context) =>
+        app.MapGet("/tablet/role/book", (TabletSpikeState state, HttpContext context) =>
         {
-            var role = SessionRole(state, context);
+            var role = SessionRoleWithContent(state, context, out var activeContent);
             if (role is null)
             {
                 return Results.NotFound();
             }
 
+            var book = activeContent.RoleBooks[role.RoleId];
+            var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
+            var filterByOpened = book.SourcePageAssetIds.Count > 0;
+
             return Results.Json(new
             {
                 roleId = role.RoleId,
-                storyTitle = content.StoryTitle,
-                chapters = content.RoleBooks[role.RoleId].Chapters.Select(c => new
-                {
-                    chapterId = c.ChapterId,
-                    title = c.Title,
-                    blocks = c.Blocks.Select(b => new
+                storyTitle = activeContent.StoryTitle,
+                chapters = book.Chapters
+                    .Where(c => !filterByOpened || !(c.Blocks.FirstOrDefault()?.SourcePageNumber > openedPages))
+                    .Select(c => new
                     {
-                        blockId = b.BlockId,
-                        kind = b.Kind.ToString(),
-                        text = b.Text,
-                        sourcePageNumber = b.SourcePageNumber,
-                        imageAssetId = b.ImageAssetId,
-                        imageCaption = b.ImageCaption,
+                        chapterId = c.ChapterId,
+                        title = c.Title,
+                        blocks = c.Blocks
+                            .Where(b => !filterByOpened || b.SourcePageNumber is null || b.SourcePageNumber <= openedPages)
+                            .Select(b => new
+                            {
+                                blockId = b.BlockId,
+                                kind = b.Kind.ToString(),
+                                text = b.Text,
+                                sourcePageNumber = b.SourcePageNumber,
+                                imageAssetId = b.ImageAssetId,
+                                imageCaption = b.ImageCaption,
+                            }),
                     }),
-                }),
                 confidence = new
                 {
-                    totalBlocks = content.RoleBooks[role.RoleId].Confidence.TotalBlocks,
-                    suspectBlocks = content.RoleBooks[role.RoleId].Confidence.EmptyOrSuspectBlocks,
-                    hasSourcePages = content.RoleBooks[role.RoleId].Confidence.HasSourcePages,
+                    totalBlocks = book.Confidence.TotalBlocks,
+                    suspectBlocks = book.Confidence.EmptyOrSuspectBlocks,
+                    hasSourcePages = book.Confidence.HasSourcePages,
                 },
-                sourcePageCount = content.RoleBooks[role.RoleId].SourcePageAssetIds.Count,
-                handbookPageCount = content.HandbookPageCount,
-                openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages,
+                sourcePageCount = book.SourcePageAssetIds.Count,
+                handbookPageCount = activeContent.HandbookPageCount,
+                openedPages,
             });
         });
 
@@ -279,25 +310,30 @@ public static class TabletWebHost
         });
 
         // 原稿页核对入口：返回本人角色的原稿图，不给别人的，也不给物理路径。
-        app.MapGet("/tablet/role/source", (ITabletContent content, TabletSpikeState state, HttpContext context) =>
-            RoleSourcePage(content, state, context, 1));
+        app.MapGet("/tablet/role/source", (TabletSpikeState state, HttpContext context) =>
+            RoleSourcePage(state, context, 1));
 
-        app.MapGet("/tablet/role/source/{page:int}", (int page, ITabletContent content, TabletSpikeState state, HttpContext context) =>
-            RoleSourcePage(content, state, context, page));
+        app.MapGet("/tablet/role/source/{page:int}", (int page, TabletSpikeState state, HttpContext context) =>
+            RoleSourcePage(state, context, page));
 
         static IResult RoleSourcePage(
-            ITabletContent content,
             TabletSpikeState state,
             HttpContext context,
             int page)
         {
-            var role = SessionRole(state, context);
-            if (role is null || page < 1 || page > content.RoleBooks[role.RoleId].SourcePageAssetIds.Count)
+            var role = SessionRoleWithContent(state, context, out var activeContent);
+            if (role is null || page < 1 || page > activeContent.RoleBooks[role.RoleId].SourcePageAssetIds.Count)
             {
                 return Results.NotFound();
             }
 
-            return content.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType)
+            var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
+            if (page > openedPages)
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            return activeContent.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType)
                 ? Results.File(bytes, contentType)
                 : Results.NotFound();
         }
@@ -355,7 +391,7 @@ public static class TabletWebHost
 
         // 公开消息：按序号取。断线重连时带着上次的序号来要，就只拿新的。
         // 没有浏览器会话就拒绝：平板必须先加入这一局，不能凭猜来读。
-        app.MapGet("/tablet/public", async (IPublicFeedSource source, TabletSpeechService speechService, HttpContext context) =>
+        app.MapGet("/tablet/public", async (IPublicFeedSource source, TabletSpikeState state, TabletSpeechService speechService, HttpContext context) =>
         {
             if (TabletSessions.KeyFor(context) is null)
             {
@@ -371,6 +407,7 @@ public static class TabletWebHost
             return Results.Json(new
             {
                 sessionId = snapshot.SessionId,
+                generation = state.ContentGeneration,
                 phase = new { id = snapshot.PhaseId, title = snapshot.PhaseTitle },
                 messages = snapshot.Messages.Select(m => new
                 {
@@ -413,16 +450,35 @@ public static class TabletWebHost
         return app;
 
         /// <summary>从 Cookie 解析本人角色；没有会话或没有认领时返回 null。</summary>
-        static TabletRole? SessionRole(TabletSpikeState state, HttpContext context)
+        static TabletRole? SessionRole(TabletSpikeState state, HttpContext context) =>
+            SessionRoleWithContent(state, context, out _);
+
+        static TabletRole? SessionRoleWithContent(TabletSpikeState state, HttpContext context, out ITabletContent activeContent)
         {
+            activeContent = state.Content;
             var key = TabletSessions.KeyFor(context);
             if (key is null)
             {
                 return null;
             }
 
+            if (state.Content is SwitchableTabletContent switchable)
+            {
+                var snap = switchable.Snapshot;
+                if (snap.State != TabletStoryState.Ready || snap.Inner is null)
+                {
+                    return null;
+                }
+
+                activeContent = snap.Inner;
+            }
+
             var roleId = state.Session(key).RoleId;
-            return roleId is null ? null : state.Roles.FirstOrDefault(r => r.RoleId == roleId);
+            return roleId is null
+                ? null
+                : activeContent.RoleBooks.ContainsKey(roleId)
+                    ? activeContent.Roles.FirstOrDefault(r => r.RoleId == roleId)
+                    : null;
         }
     }
 

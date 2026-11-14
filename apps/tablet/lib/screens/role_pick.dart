@@ -64,6 +64,8 @@ class _RoleTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final disabled = taken || app.claiming;
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     // 名字的最后一个字当头像：真实剧本多是两三个字的人名，合成剧本是「合成角色 N」。
@@ -77,7 +79,7 @@ class _RoleTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(24),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: taken ? null : () => _confirm(context),
+          onTap: disabled ? null : () => _confirm(context),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -104,6 +106,7 @@ class _RoleTile extends StatelessWidget {
 
   Future<void> _confirm(BuildContext context) async {
     final app = AppScope.of(context);
+    if (app.claiming) return;
     final messenger = ScaffoldMessenger.of(context);
     final go = await showModalBottomSheet<bool>(
       context: context,
@@ -123,7 +126,7 @@ class _RoleTile extends StatelessWidget {
         ]),
       ),
     );
-    if (go != true) return;
+    if (go != true || app.claiming) return;
     final failure = await app.claim(role.roleId);
     if (failure != null) {
       HapticFeedback.heavyImpact();

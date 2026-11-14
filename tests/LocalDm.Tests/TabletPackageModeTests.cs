@@ -49,6 +49,7 @@ public sealed class TabletPackageModeTests : IDisposable
             Timeout = TimeSpan.FromSeconds(30),
         };
         var ct = TestContext.Current.CancellationToken;
+        await client.GetAsync("/", ct);
 
         // 目录：剧本名、角色、卡目录都来自冻结包
         var catalog = await client.GetStringAsync("/tablet/catalog", ct);
@@ -74,6 +75,8 @@ public sealed class TabletPackageModeTests : IDisposable
         var roleId = Uri.EscapeDataString("角色一");
         var claim = await client.PostAsync($"/tablet/claim?roleId={roleId}", null, ct);
         Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
 
         var book = await client.GetStringAsync("/tablet/role/book", ct);
         using var bookDocument = JsonDocument.Parse(book);
@@ -105,6 +108,7 @@ public sealed class TabletPackageModeTests : IDisposable
             Timeout = TimeSpan.FromSeconds(30),
         };
         var ct = TestContext.Current.CancellationToken;
+        await client.GetAsync("/", ct);
 
         var catalog = await client.GetStringAsync("/tablet/catalog", ct);
         using var catalogDocument = JsonDocument.Parse(catalog);
@@ -190,6 +194,7 @@ public sealed class TabletPackageModeTests : IDisposable
             new Dictionary<string, string> { ["LOCALDM_TABLET_PACKAGE"] = packagePath });
         using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{host.Port}") };
         var ct = TestContext.Current.CancellationToken;
+        await client.GetAsync("/", ct);
 
         using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
         Assert.Equal(cardId, catalog.RootElement.GetProperty("cards")[0].GetProperty("cardId").GetString());

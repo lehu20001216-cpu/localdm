@@ -668,6 +668,7 @@ class _ReaderChrome extends StatelessWidget {
                   ),
                   if (allowText) const ModeSwitch(),
                   const SizedBox(width: 8),
+                  const QuickSayButton(),
                   IconButton(tooltip: '阅读设置', icon: const Icon(Icons.text_fields_rounded), onPressed: () => showReadingSheet(context)),
                 ]),
               ),
@@ -686,7 +687,7 @@ class _ReaderChrome extends StatelessWidget {
                     child: viewCount < 2
                         ? const SizedBox()
                         : Slider(
-                            value: view.toDouble(),
+                            value: view.clamp(0, viewCount - 1).toDouble(),
                             max: (viewCount - 1).toDouble(),
                             divisions: viewCount - 1,
                             label: labelOf(view),
@@ -778,6 +779,7 @@ class _TextReaderState extends State<TextReader> {
             ),
             const ModeSwitch(),
             const SizedBox(width: 8),
+            const QuickSayButton(),
             IconButton(tooltip: '阅读设置', icon: const Icon(Icons.text_fields_rounded), onPressed: () => showReadingSheet(context)),
           ]),
         ),

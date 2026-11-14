@@ -83,22 +83,49 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>认领角色：被别人抢先认领时返回 false，界面提示重选。</summary>
-    public bool TryClaim(string key, string roleId)
+    public enum ClaimResult { Claimed, NotFound, Taken }
+
+    /// <summary>认领角色：锁内校验剧本 Ready 与角色存在；被别人抢先认领时返回 Taken。</summary>
+    public ClaimResult TryClaimDetailed(string key, string? roleId)
     {
         lock (_claimGate)
         {
+            ITabletContent activeContent;
+            TabletStoryState storyState;
+            if (Content is SwitchableTabletContent switchable)
+            {
+                var snap = switchable.Snapshot;
+                storyState = snap.State;
+                if (snap.Inner is null)
+                {
+                    return ClaimResult.NotFound;
+                }
+                activeContent = snap.Inner;
+            }
+            else
+            {
+                storyState = Content.StoryState;
+                activeContent = Content;
+            }
+
+            if (storyState != TabletStoryState.Ready
+                || string.IsNullOrEmpty(roleId)
+                || activeContent.Roles.All(r => r.RoleId != roleId))
+            {
+                return ClaimResult.NotFound;
+            }
+
             var current = Session(key).RoleId;
             if (string.Equals(current, roleId, StringComparison.Ordinal))
             {
-                return true;
+                return ClaimResult.Claimed;
             }
 
             var taken = _sessions.Values.Any(s => string.Equals(s.RoleId, roleId, StringComparison.Ordinal));
             if (taken)
             {
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
-                return false;
+                return ClaimResult.Taken;
             }
 
             var session = Session(key);
@@ -108,9 +135,13 @@ public sealed class TabletSpikeState
             session.OpenedPages = 0;
             session.Settings = session.Settings with { SourcePageNumber = 1 };
             LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
-            return true;
+            return ClaimResult.Claimed;
         }
     }
+
+    /// <summary>认领角色：被别人抢先认领时返回 false，界面提示重选。</summary>
+    public bool TryClaim(string key, string roleId) =>
+        TryClaimDetailed(key, roleId) == ClaimResult.Claimed;
 
     public void Release(string key)
     {

@@ -1,6 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:localdm_tablet/data/api.dart';
 import 'package:localdm_tablet/data/app_state.dart';
+import 'package:localdm_tablet/data/models.dart';
 import 'package:localdm_tablet/main.dart';
 import 'package:localdm_tablet/screens/debug_panel.dart';
 import 'package:localdm_tablet/screens/reader.dart';
@@ -264,5 +271,111 @@ void main() {
     expect(AppState.normalizeAddress('http://192.168.1.50:5188/app/'), '192.168.1.50:5188');
     expect(AppState.normalizeAddress('https://10.0.0.2:6000/'), '10.0.0.2:6000');
     expect(AppState.normalizeAddress('   '), '');
+  });
+
+  testWidgets('stage 退回 pickRole 时自动关闭根 Navigator 上的 PageViewer', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'page': '1', 'opened': '12', 'text': '0'});
+    await tester.tapAt(const Offset(420, 400));
+    await tester.pumpAndSettle();
+    expect(find.byType(PageViewer), findsOneWidget);
+
+    state.release();
+    await tester.pumpAndSettle();
+    expect(state.stage, Stage.pickRole);
+    expect(find.byType(PageViewer), findsNothing);
+  });
+
+  testWidgets('PhaseDial 在 phaseCount == 0 时不除零崩溃', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'talk'});
+    state.update(() {
+      state.ui = TableUi.fromJson({
+        'phaseTitle': '未开始',
+        'phaseIndex': 0,
+        'phaseCount': 0,
+        'hint': null,
+        'phases': [],
+        'controlsNote': '由主持人在电脑上操作',
+        'pendingMaterialCount': 0,
+        'releasedMaterialCount': 0,
+      });
+    });
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('发言中途切到其他页时，发送失败提示仍能显示', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'talk', 'text': '0'});
+    final gate = Completer<http.Response>();
+    state.api = TabletApi(
+      Uri.parse('http://pc/'),
+      'device',
+      MockClient((_) => gate.future),
+    );
+    await tester.enterText(find.byType(TextField), '测试发言');
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump();
+
+    state.rolePageCount = 0;
+    state.select(Section.book);
+    await tester.pumpAndSettle();
+
+    gate.complete(http.Response.bytes(utf8.encode(jsonEncode({'ok': false, 'message': '主持正忙，请稍后'})), 200));
+    await tester.pumpAndSettle();
+    expect(find.text('主持正忙，请稍后'), findsOneWidget);
+  });
+
+  testWidgets('RolePickScreen 认领期间禁用并发点击', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'pickRole'});
+    final gate = Completer<http.Response>();
+    var claimCalls = 0;
+    state.api = TabletApi(
+      Uri.parse('http://pc/'),
+      'device',
+      MockClient((r) {
+        if (r.url.path == '/tablet/claim') {
+          claimCalls++;
+          return gate.future;
+        }
+        return Future.value(http.Response('', 404));
+      }),
+    );
+
+    await tester.tap(find.text('合成角色 4'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('就是我'));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // 认领进行中再点另一个角色，不应弹出第二个确认框或发起第二次认领
+    await tester.tap(find.text('合成角色 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('就是我'), findsNothing);
+    expect(claimCalls, 1);
+
+    gate.complete(http.Response('', 500));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('看角色本和线索卡时都能一键调出浮层发言条并显示最近主持回复', (tester) async {
+    final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'book', 'page': '1', 'text': '0'});
+    state.addHostMessage('第一条旧回复');
+    state.addHostMessage('第二条回复');
+    state.addHostMessage('第三条最新回复');
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('对主持人说'));
+    await tester.pumpAndSettle();
+    expect(find.text('第二条回复'), findsOneWidget);
+    expect(find.text('第三条最新回复'), findsOneWidget);
+    expect(find.text('第一条旧回复'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+
+    Navigator.of(tester.element(find.byType(TextField))).pop();
+    await tester.pumpAndSettle();
+
+    state.select(Section.cards);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('对主持人说'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
   });
 }

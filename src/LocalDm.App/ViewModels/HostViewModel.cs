@@ -635,19 +635,35 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var sessionId = SessionIds.For(package);
         try
         {
-            var session = await _store.LoadSessionAsync(sessionId, CancellationToken.None);
-            var isNew = session is null;
-            session ??= new Session
+            var existing = await _store.LoadSessionAsync(sessionId, CancellationToken.None);
+            var isNew = existing is null;
+            Session session;
+            if (existing is not null)
             {
-                SessionId = sessionId,
-                PackageId = package.PackageId,
-                PackageVersion = package.Version,
-                ManifestHash = package.ManifestHash,
-                State = SessionState.Prepared,
-                CurrentPhaseId = package.Phases[0].PhaseId,
-                Revision = 0,
-                ReleasedMaterialIds = [],
-            };
+                var recovery = new SessionRecovery(_store);
+                var result = await recovery.RecoverAsync(package, sessionId, CancellationToken.None);
+                if (!result.Recovered || result.Session is null)
+                {
+                    Status = result.PublicReason ?? "无法恢复这一局。";
+                    return;
+                }
+
+                session = result.Session;
+            }
+            else
+            {
+                session = new Session
+                {
+                    SessionId = sessionId,
+                    PackageId = package.PackageId,
+                    PackageVersion = package.Version,
+                    ManifestHash = package.ManifestHash,
+                    State = SessionState.Prepared,
+                    CurrentPhaseId = package.Phases[0].PhaseId,
+                    Revision = 0,
+                    ReleasedMaterialIds = [],
+                };
+            }
             if (isNew)
             {
                 await _store.SaveSessionAsync(session, CancellationToken.None);
@@ -694,19 +710,42 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             StopCommand.Execute(null);
         }
 
-        _director.ResetToIdle();
-        SpeechState = SpeechState.Idle;
-        // 删之前先归档：同一本剧本只有一份存档，不归档上一局就没了。归档失败抛出，调用方提示且不删。
-        var archived = await SessionExport.ArchiveAsync(store, SessionIds.For(package), package.Title, CancellationToken.None);
-        if (archived is not null)
+        _session.SetNarrationBusy(true);
+        try
         {
-            LocalDm.Core.Diagnostics.RunLog.Write("Host", $"重新开始《{package.Title}》，上一局已归档：{System.IO.Path.GetFileName(archived)}");
-        }
+            _director.ResetToIdle();
+            SpeechState = SpeechState.Idle;
+            // 删之前先归档：同一本剧本只有一份存档，不归档上一局就没了。归档失败抛出，调用方提示且不删。
+            var archived = await SessionExport.ArchiveAsync(store, SessionIds.For(package), package.Title, CancellationToken.None);
+            if (archived is not null)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("Host", $"重新开始《{package.Title}》，上一局已归档：{System.IO.Path.GetFileName(archived)}");
+            }
 
-        _publicFeed?.Discard();
-        await store.DeleteSessionAsync(SessionIds.For(package), CancellationToken.None);
-        _conversationSessionId = null; // 同一个存档 id：不清掉的话屏幕上还留着上一局的对话
-        await LoadPackageAsync(package);
+            if (_publicFeed is not null)
+            {
+                await _publicFeed.DiscardAsync();
+            }
+
+            _generation++;
+            await _conversationSaveGate.WaitAsync();
+            try
+            {
+                _conversationSessionId = null; // 同一个存档 id：不清掉的话屏幕上还留着上一局的对话
+                _conversation = new DmConversation();
+                await store.DeleteSessionAsync(SessionIds.For(package), CancellationToken.None);
+            }
+            finally
+            {
+                _conversationSaveGate.Release();
+            }
+
+            await LoadPackageAsync(package);
+        }
+        finally
+        {
+            _session.SetNarrationBusy(false);
+        }
     }
 
     /// <summary>当前装载的真实剧本包；用于「继续一局」时校验指纹。</summary>
@@ -911,9 +950,30 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         // 当前问题已上屏，但请求里只加入一次；更早的真实对话由本局记忆提供。
         var token = ++_generation;
-        var messages = await PrepareTurnAsync(package, session, text, null, token);
+        IsGenerating = true;
+        _session.SetNarrationBusy(true);
+        IReadOnlyList<MagpieMessage>? messages;
+        try
+        {
+            messages = await PrepareTurnAsync(package, session, text, null, token);
+        }
+        catch
+        {
+            if (token == _generation)
+            {
+                IsGenerating = false;
+                _session.SetNarrationBusy(false);
+            }
+            throw;
+        }
+
         if (token != _generation || messages is null)
         {
+            if (token == _generation)
+            {
+                IsGenerating = false;
+                _session.SetNarrationBusy(false);
+            }
             return;
         }
 
@@ -1061,13 +1121,35 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         var token = ++_generation;
-        var messages = await PrepareTurnAsync(package, session, null, intent, token);
+        IsGenerating = true;
+        _session.SetNarrationBusy(true);
+        IReadOnlyList<MagpieMessage>? messages;
+        try
+        {
+            messages = await PrepareTurnAsync(package, session, null, intent, token);
+        }
+        catch
+        {
+            if (token == _generation)
+            {
+                IsGenerating = false;
+                _session.SetNarrationBusy(false);
+            }
+            throw;
+        }
+
         if (token != _generation || messages is null)
         {
+            if (token == _generation)
+            {
+                IsGenerating = false;
+                _session.SetNarrationBusy(false);
+            }
             return;
         }
 
-        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
+        var currentSession = _session.Session ?? session;
+        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == currentSession.CurrentPhaseId);
         await RunTurnAsync(
             messages,
             "正在请本机模型写主持词…",
@@ -1107,6 +1189,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             {
                 return null;
             }
+
+            session = _session.Session ?? session;
         }
 
         return intent is { } asked
@@ -1182,6 +1266,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         IsGenerating = true;
+        _session.SetNarrationBusy(true);
         Activity.Begin(ActivityKind.Thinking, "正在整理较早的对话…", ["整理记忆"], PhaseDetail());
         var continueTurn = false;
         try
@@ -1244,6 +1329,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             if (token == _generation && (manual || !continueTurn))
             {
                 IsGenerating = false;
+                _session.SetNarrationBusy(false);
             }
         }
     }
@@ -1587,7 +1673,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         await _conversationSaveGate.WaitAsync();
         try
         {
-            if (sessionId == _conversationSessionId && !ReferenceEquals(conversation, _conversation))
+            if (generation != _generation
+                || !string.Equals(sessionId, _conversationSessionId, StringComparison.Ordinal)
+                || !ReferenceEquals(conversation, _conversation))
             {
                 return;
             }

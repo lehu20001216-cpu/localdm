@@ -94,6 +94,88 @@ public sealed class SpeechLifecycleTests
         Assert.Contains("文字已保留", result.PublicReason!, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task GenerateOnly_new_request_after_stop_does_not_dispose_old_cts_or_let_late_catch_overwrite_state()
+    {
+        var tts = new RecordingTts();
+        var gate = new SequentialGateGateway();
+        var director = new HostDirector(gate, tts);
+
+        var first = director.GenerateOnlyAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "第一句" }],
+            TestContext.Current.CancellationToken);
+        await gate.FirstStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        director.Stop();
+        var second = director.GenerateOnlyAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "第二句" }],
+            TestContext.Current.CancellationToken);
+        await gate.SecondStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // 旧请求在已停止且新请求已发起后抛出取消/错误：不应抛 ObjectDisposedException，也不应把 State 覆盖为 Cancelled/Error
+        gate.FailFirst(new OperationCanceledException());
+        var firstResult = await first;
+
+        Assert.True(firstResult.Late);
+        Assert.Equal(SpeechState.GeneratingText, director.State);
+
+        gate.CompleteSecond("第二句回复");
+        var secondResult = await second;
+        Assert.False(secondResult.Late);
+        Assert.Equal("第二句回复", secondResult.Text);
+    }
+
+    [Fact]
+    public async Task SpeakApproved_uses_live_requests_and_stop_sets_cancelled_not_error()
+    {
+        var tts = new RecordingTts { BlockUntilCancelled = true };
+        var director = new HostDirector(new ImmediateGateway("unused"), tts);
+
+        var running = director.SpeakApprovedAsync("已核对的口播", null, TestContext.Current.CancellationToken);
+        await tts.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        director.Stop();
+        var result = await running;
+
+        Assert.Equal(SpeechState.Cancelled, result.State);
+        Assert.Equal(SpeechState.Cancelled, director.State);
+        Assert.Null(result.Item);
+    }
+
+    private sealed class SequentialGateGateway : IMagpieGateway
+    {
+        private int _calls;
+        private readonly TaskCompletionSource<MagpieCompletion> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<MagpieCompletion> _second = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource FirstStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void FailFirst(Exception ex) => _first.TrySetException(ex);
+        public void CompleteSecond(string text) => _second.TrySetResult(new MagpieCompletion(text, null));
+
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["m"]);
+
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<MagpieCompletion> CompleteWithUsageAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
+        {
+            var call = Interlocked.Increment(ref _calls);
+            if (call == 1)
+            {
+                FirstStarted.TrySetResult();
+                return _first.Task;
+            }
+
+            SecondStarted.TrySetResult();
+            return _second.Task;
+        }
+    }
+
     private sealed class ImmediateGateway : IMagpieGateway
     {
         private readonly string _reply;

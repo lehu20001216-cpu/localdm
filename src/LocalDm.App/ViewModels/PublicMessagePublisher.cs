@@ -21,6 +21,7 @@ public sealed class PublicMessagePublisher
     private readonly object _gate = new();
     private readonly List<PublicMessage> _pending = [];
     private bool _running;
+    private Task? _flushTask;
     private bool _failed;
     private bool _recovering;
     private string? _failure;
@@ -127,6 +128,22 @@ public sealed class PublicMessagePublisher
         }
     }
 
+    /// <summary>重新开局前排干在途写盘，避免旧局消息在 DeleteSessionAsync 之后落盘。</summary>
+    public async Task DiscardAsync()
+    {
+        Task? inFlight;
+        lock (_gate)
+        {
+            inFlight = _flushTask;
+        }
+
+        Discard();
+        if (inFlight is not null)
+        {
+            await inFlight.ConfigureAwait(false);
+        }
+    }
+
     private void EnsureFlushing()
     {
         lock (_gate)
@@ -138,9 +155,8 @@ public sealed class PublicMessagePublisher
             }
 
             _running = true;
+            _flushTask = FlushAsync();
         }
-
-        _ = FlushAsync();
     }
 
     private async Task FlushAsync()
@@ -162,6 +178,7 @@ public sealed class PublicMessagePublisher
                     else
                     {
                         _running = false;
+                        _flushTask = null;
                         if (_pending.Count == 0 && _recovering)
                         {
                             _recovering = false;

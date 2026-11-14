@@ -64,33 +64,55 @@ class ConnectScreen extends StatelessWidget {
 
   Future<void> _manualAddress(BuildContext context) async {
     final app = AppScope.of(context);
-    final controller = TextEditingController(text: app.serverAddress);
-    final ok = await showDialog<bool>(
+    final result = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('输入电脑地址'),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('地址印在电脑上二维码的下面。'),
-          const SizedBox(height: 16),
-          TextField(
-            controller: controller,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              prefixText: 'http://',
-              hintText: '192.168.1.x:5188',
-            ),
-            onSubmitted: (_) => Navigator.pop(context, true),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('连接')),
-        ],
-      ),
+      builder: (context) => _ManualAddressDialog(initial: app.serverAddress),
     );
-    if (ok == true) await app.connect(controller.text);
+    if (result != null) await app.connect(result);
+  }
+}
+
+class _ManualAddressDialog extends StatefulWidget {
+  const _ManualAddressDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_ManualAddressDialog> createState() => _ManualAddressDialogState();
+}
+
+class _ManualAddressDialogState extends State<_ManualAddressDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('输入电脑地址'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('地址印在电脑上二维码的下面。'),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _controller,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            prefixText: 'http://',
+            hintText: '192.168.1.x:5188',
+          ),
+          onSubmitted: (_) => Navigator.pop(context, _controller.text),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(onPressed: () => Navigator.pop(context, _controller.text), child: const Text('连接')),
+      ],
+    );
   }
 }
 

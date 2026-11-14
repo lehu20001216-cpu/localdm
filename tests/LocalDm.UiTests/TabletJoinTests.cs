@@ -137,6 +137,7 @@ public sealed class TabletJoinTests
             Assert.Contains("平板材料", join.Status, StringComparison.Ordinal);
             Assert.Contains("演示剧本", join.Status, StringComparison.Ordinal);
             using var client = new HttpClient { BaseAddress = new Uri(join.LocalUrl) };
+            (await client.GetAsync("/")).EnsureSuccessStatusCode();
             using var catalog = JsonDocument.Parse(await client.GetStringAsync("tablet/catalog"));
             Assert.Equal(0, catalog.RootElement.GetProperty("roles").GetArrayLength());
         });
@@ -192,6 +193,7 @@ public sealed class TabletJoinTests
                 await join.SetPackageAsync(DemoPackage.Create(), null);
                 Assert.True(join.IsRunning);
                 using var clientAfter = new HttpClient { BaseAddress = new Uri(oldUrl) };
+                (await clientAfter.GetAsync("/")).EnsureSuccessStatusCode();
                 using var clearedCatalog = JsonDocument.Parse(await clientAfter.GetStringAsync("tablet/catalog"));
                 Assert.Equal(0, clearedCatalog.RootElement.GetProperty("roles").GetArrayLength());
             }
@@ -226,6 +228,40 @@ public sealed class TabletJoinTests
             finally
             {
                 listener.Stop();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task SetPackageAsync_keeps_previous_package_and_content_when_loadDesktop_fails()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "localdm-join-fail-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var package = DemoPackage.Create() with { Title = "原剧本", Tablet = TabletManifest.Empty };
+                await using var join = new TabletJoinViewModel(new LocalDm.Tablet.EmptyPublicFeedSource());
+                await join.StartAsync();
+                await join.SetPackageAsync(package, Path.Combine(root, "packages", "current.json"));
+                Assert.Equal("原剧本", join.StoryTitle);
+
+                using var client = new HttpClient { BaseAddress = new Uri(join.LocalUrl) };
+                (await client.GetAsync("/")).EnsureSuccessStatusCode();
+                using var before = JsonDocument.Parse(await client.GetStringAsync("tablet/catalog"));
+                Assert.Equal("原剧本", before.RootElement.GetProperty("storyTitle").GetString());
+
+                await Assert.ThrowsAsync<IOException>(() =>
+                    join.SetPackageAsync(package, Path.Combine(root, "packages", "current.json"), () => throw new IOException("归档失败")));
+
+                Assert.Equal("原剧本", join.StoryTitle);
+                using var after = JsonDocument.Parse(await client.GetStringAsync("tablet/catalog"));
+                Assert.Equal("原剧本", after.RootElement.GetProperty("storyTitle").GetString());
+            }
+            finally
+            {
+                if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); }
             }
         });
     }

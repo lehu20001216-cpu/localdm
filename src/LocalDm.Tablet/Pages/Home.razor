@@ -206,11 +206,16 @@
     private bool InWorkspace => State.StoryState is not (TabletStoryState.None or TabletStoryState.Preparing) && HasRole;
 
     /// <summary>换剧本时内容先于认领清空：以当前内容里还找得到这个角色为准，找不到就当没认领，不抛异常。</summary>
-    private bool HasRole => State.Session(_sessionKey).RoleId is { } id
-        && State.Roles.Any(r => r.RoleId == id)
-        && State.Content.RoleBooks.ContainsKey(id);
+    private ITabletContent ActiveContent => State.Content is SwitchableTabletContent sw
+        ? (sw.Snapshot.Inner ?? State.Content)
+        : State.Content;
 
-    private RoleBookText Book => State.Content.RoleBooks[State.Session(_sessionKey).RoleId!];
+    private bool HasRole => State.Session(_sessionKey).RoleId is { } id
+        && ActiveContent is var content
+        && content.Roles.Any(r => r.RoleId == id)
+        && content.RoleBooks.ContainsKey(id);
+
+    private RoleBookText Book => ActiveContent.RoleBooks[State.Session(_sessionKey).RoleId!];
 
     private ReadingSettings _handbookSettings = new();
     private RoleBookText? _handbook;
@@ -250,10 +255,13 @@
     private long _publicSequence;
     private bool _feedFailed;
 
+    public static string ResolveSessionKey(HttpContext? context) =>
+        TabletSessions.KeyFor(context) ?? Guid.NewGuid().ToString("N");
+
     protected override async Task OnInitializedAsync()
     {
-        // 渲染时已经发过 Cookie，这里直接复用同一个键。
-        _sessionKey = TabletSessions.KeyFor(Http.HttpContext) ?? string.Empty;
+        // 渲染时已经发过 Cookie，这里直接复用同一个键；无 Cookie 时每个连接用独立临时键，不共享空串。
+        _sessionKey = ResolveSessionKey(Http.HttpContext);
         TabletSessions.Changed += OnAnySessionChanged;
         await LoadPublicFeedAsync();
         _feedPolling = PollPublicFeedAsync();

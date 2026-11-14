@@ -57,6 +57,7 @@ public sealed class TabletAppTests : IDisposable
             clients[i] = NewClient(baseAddress);
             var claim = await clients[i].PostAsync($"/tablet/claim?roleId=role-{i + 1}", null, ct);
             Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await clients[i].PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
         }
 
         // 每个会话取自己的原稿页：内容必须各不相同（串台就会相同）。
@@ -94,6 +95,10 @@ public sealed class TabletAppTests : IDisposable
             HttpStatusCode.OK,
             (await late.PostAsync(
                 new Uri($"http://127.0.0.1:{PortOf(host)}/tablet/claim?roleId=role-6"), null, ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await late.PostAsync(
+                new Uri($"http://127.0.0.1:{PortOf(host)}/tablet/role/open/1"), null, ct)).StatusCode);
         var lateSource = await late.GetByteArrayAsync(
             new Uri($"http://127.0.0.1:{PortOf(host)}/tablet/role/source"), ct);
         Assert.Equal(600, SyntheticPng.Decode(lateSource).Height);
@@ -110,6 +115,9 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(
             HttpStatusCode.OK,
             (await first.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await first.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
 
         var second = NewClient(baseAddress);
         Assert.Equal(
@@ -147,6 +155,9 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(
             HttpStatusCode.OK,
             (await second.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await second.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
         var secondSource = await second.GetByteArrayAsync("/tablet/role/source", ct);
         Assert.Equal(600, SyntheticPng.Decode(secondSource).Height);
     }
@@ -158,6 +169,7 @@ public sealed class TabletAppTests : IDisposable
         var baseAddress = new Uri($"http://127.0.0.1:{PortOf(host)}");
         var ct = TestContext.Current.CancellationToken;
         var client = NewClient(baseAddress);
+        await client.GetAsync("/", ct);
 
         var first = await client.GetByteArrayAsync("/tablet/cards/card-1/front", ct);
         var second = await client.GetByteArrayAsync("/tablet/cards/card-2/front", ct);
@@ -199,6 +211,7 @@ public sealed class TabletAppTests : IDisposable
         var host = TabletBlazorHost.Start(RepoRoot("LocalDm.Tablet.csproj"));
         var baseAddress = new Uri($"http://127.0.0.1:{PortOf(host)}");
         var client = NewClient(baseAddress);
+        await client.GetAsync("/", TestContext.Current.CancellationToken);
         Assert.Equal(
             HttpStatusCode.OK,
             (await client.GetAsync("/tablet/catalog", TestContext.Current.CancellationToken)).StatusCode);
@@ -225,6 +238,8 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(
             HttpStatusCode.OK,
             (await second.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await first.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await second.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
 
         // 两边都拿到自己的角色本，且章节结构一致（合成样本相同，但 roleId 不同）。
         var bookA = await first.GetStringAsync("/tablet/role/book", ct);
@@ -309,6 +324,9 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(
             HttpStatusCode.OK,
             (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
 
         var source = await client.GetByteArrayAsync("/tablet/role/source", ct);
         var image = SyntheticPng.Decode(source);
@@ -364,6 +382,8 @@ public sealed class TabletAppTests : IDisposable
         var client = NewClient(new Uri($"http://127.0.0.1:{host.Port}"));
         var ct = TestContext.Current.CancellationToken;
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
         await client.PostAsync("/tablet/role/progress", JsonContent.Create(new
         {
             characterOffset = 480, fontSize = 22, lineSpacing = "2.2", focusMode = false,
@@ -375,6 +395,7 @@ public sealed class TabletAppTests : IDisposable
         Assert.NotEqual(firstSource, secondSource);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/role/source/4", ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
         var progress = await client.GetStringAsync("/tablet/role/progress", ct);
         Assert.Contains("\"roleId\":\"role-2\"", progress, StringComparison.Ordinal);
         Assert.Contains("\"characterOffset\":0", progress, StringComparison.Ordinal);
@@ -432,13 +453,14 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(3, bookRoot.GetProperty("sourcePageCount").GetInt32());
         Assert.Equal(2, bookRoot.GetProperty("handbookPageCount").GetInt32());
         Assert.Equal(0, bookRoot.GetProperty("openedPages").GetInt32());
-        Assert.Equal("ChapterTitle", bookRoot.GetProperty("chapters")[0].GetProperty("blocks")[0].GetProperty("kind").GetString());
+        Assert.Equal(0, bookRoot.GetProperty("chapters").GetArrayLength());
 
         // 翻开只能翻下一页
         Assert.Equal(HttpStatusCode.Conflict, (await restarted.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await restarted.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
         using var after = System.Text.Json.JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct));
         Assert.Equal(1, after.RootElement.GetProperty("openedPages").GetInt32());
+        Assert.Equal("ChapterTitle", after.RootElement.GetProperty("chapters")[0].GetProperty("blocks")[0].GetProperty("kind").GetString());
 
         // 别的设备抢同一个角色：409 TAKEN；格式不对的编号当作没带
         Assert.Equal(HttpStatusCode.Conflict,

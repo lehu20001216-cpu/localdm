@@ -31,7 +31,7 @@ class _TalkScreenState extends State<TalkScreen> {
         child: Row(children: [
           Text('公开对话', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
           const SizedBox(width: 14),
-          _HostStatus(speaking: app.hostSpeaking, busy: app.hostBusy),
+          HostStatus(speaking: app.hostSpeaking, busy: app.hostBusy),
         ]),
       ),
       Expanded(
@@ -52,21 +52,21 @@ class _TalkScreenState extends State<TalkScreen> {
         width: double.infinity,
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 28),
         color: scheme.surfaceContainerLow,
-        child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: const _SayBar())),
+        child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: const SayBar())),
       ),
     ]);
   }
 }
 
 /// 发言条：发出的话全桌可见，由电脑署名进 AI 对话。语音用键盘自带的听写，App 不录音（ADR 0012 决定 4）。
-class _SayBar extends StatefulWidget {
-  const _SayBar();
+class SayBar extends StatefulWidget {
+  const SayBar({super.key});
 
   @override
-  State<_SayBar> createState() => _SayBarState();
+  State<SayBar> createState() => _SayBarState();
 }
 
-class _SayBarState extends State<_SayBar> {
+class _SayBarState extends State<SayBar> {
   final _text = TextEditingController();
   bool _sending = false;
 
@@ -79,12 +79,17 @@ class _SayBarState extends State<_SayBar> {
   Future<void> _send() async {
     final text = _text.text.trim();
     if (text.isEmpty || _sending) return;
+    final app = AppScope.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _sending = true);
-    final result = await AppScope.of(context).say(text);
-    if (!mounted) return;
-    setState(() => _sending = false);
-    if (result.ok) _text.clear();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.message)));
+    final result = await app.say(text);
+    if (mounted) {
+      setState(() => _sending = false);
+      if (result.ok) _text.clear();
+    }
+    if (!result.ok || mounted) {
+      messenger?.showSnackBar(SnackBar(content: Text(result.message)));
+    }
   }
 
   @override
@@ -174,16 +179,16 @@ class _Message extends StatelessWidget {
 }
 
 /// 主持人在说话时三根竖条跳动，忙时转圈；空闲时不显示，不占注意力。
-class _HostStatus extends StatefulWidget {
-  const _HostStatus({required this.speaking, required this.busy});
+class HostStatus extends StatefulWidget {
+  const HostStatus({super.key, required this.speaking, required this.busy});
   final bool speaking;
   final bool busy;
 
   @override
-  State<_HostStatus> createState() => _HostStatusState();
+  State<HostStatus> createState() => _HostStatusState();
 }
 
-class _HostStatusState extends State<_HostStatus> with SingleTickerProviderStateMixin {
+class _HostStatusState extends State<HostStatus> with SingleTickerProviderStateMixin {
   late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
 
   // 只在朗读时转：一直 repeat 的话停在这页就一直出帧，一局几小时很费电。
@@ -196,7 +201,7 @@ class _HostStatusState extends State<_HostStatus> with SingleTickerProviderState
   }
 
   @override
-  void didUpdateWidget(_HostStatus old) {
+  void didUpdateWidget(HostStatus old) {
     super.didUpdateWidget(old);
     if (old.speaking != widget.speaking) _sync();
   }

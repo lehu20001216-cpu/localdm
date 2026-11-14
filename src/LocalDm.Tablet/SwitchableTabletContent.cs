@@ -10,45 +10,51 @@ public enum TabletStoryState { None, Preparing, Ready }
 /// </summary>
 public sealed class SwitchableTabletContent : ITabletContent
 {
+    public sealed record ContentSnapshot(TabletStoryState State, string Title, ITabletContent? Inner)
+    {
+        public static readonly ContentSnapshot None = new(TabletStoryState.None, string.Empty, null);
+    }
+
     private static readonly IReadOnlyDictionary<string, RoleBookText> NoBooks = new Dictionary<string, RoleBookText>();
-    private volatile ITabletContent? _inner;
-    private volatile string _title = string.Empty;
-    private volatile TabletStoryState _state = TabletStoryState.None;
+    private volatile ContentSnapshot _snapshot = ContentSnapshot.None;
 
     public event Action? Changed;
 
-    public TabletStoryState StoryState => _state;
+    public ContentSnapshot Snapshot => _snapshot;
 
-    public string StoryTitle => _inner?.StoryTitle ?? _title;
+    public TabletStoryState StoryState => _snapshot.State;
 
-    public IReadOnlyList<TabletRole> Roles => _inner?.Roles ?? [];
+    public string StoryTitle
+    {
+        get
+        {
+            var snap = _snapshot;
+            return snap.Inner?.StoryTitle ?? snap.Title;
+        }
+    }
 
-    public IReadOnlyList<TabletCatalogItem> Cards => _inner?.Cards ?? [];
+    public IReadOnlyList<TabletRole> Roles => _snapshot.Inner?.Roles ?? [];
 
-    public IReadOnlyDictionary<string, RoleBookText> RoleBooks => _inner?.RoleBooks ?? NoBooks;
+    public IReadOnlyList<TabletCatalogItem> Cards => _snapshot.Inner?.Cards ?? [];
+
+    public IReadOnlyDictionary<string, RoleBookText> RoleBooks => _snapshot.Inner?.RoleBooks ?? NoBooks;
 
     public void SetNone()
     {
-        _inner = null;
-        _title = string.Empty;
-        _state = TabletStoryState.None;
+        _snapshot = ContentSnapshot.None;
         Changed?.Invoke();
     }
 
     public void SetPreparing(string title)
     {
-        _inner = null;
-        _title = title;
-        _state = TabletStoryState.Preparing;
+        _snapshot = new ContentSnapshot(TabletStoryState.Preparing, title, null);
         Changed?.Invoke();
     }
 
     public void Set(ITabletContent content)
     {
         ArgumentNullException.ThrowIfNull(content);
-        _inner = content;
-        _title = content.StoryTitle;
-        _state = TabletStoryState.Ready;
+        _snapshot = new ContentSnapshot(TabletStoryState.Ready, content.StoryTitle, content);
         Changed?.Invoke();
     }
 
@@ -59,7 +65,7 @@ public sealed class SwitchableTabletContent : ITabletContent
         out string contentType,
         out TabletQueryFailure failure)
     {
-        if (_inner is { } inner)
+        if (_snapshot.Inner is { } inner)
         {
             return inner.TryGetCardImage(cardId, side, out bytes, out contentType, out failure);
         }
@@ -70,11 +76,11 @@ public sealed class SwitchableTabletContent : ITabletContent
         return false;
     }
 
-    public int HandbookPageCount => _inner?.HandbookPageCount ?? 0;
+    public int HandbookPageCount => _snapshot.Inner?.HandbookPageCount ?? 0;
 
     public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {
-        if (_inner is { } inner)
+        if (_snapshot.Inner is { } inner)
         {
             return inner.TryGetHandbookPage(pageNumber, out bytes, out contentType);
         }
@@ -86,7 +92,7 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType)
     {
-        if (_inner is { } inner)
+        if (_snapshot.Inner is { } inner)
         {
             return inner.TryGetRoleSourcePage(roleId, pageNumber, out bytes, out contentType);
         }

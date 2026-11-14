@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../data/models.dart';
 import '../main.dart';
 import 'reader.dart';
+import 'sheets.dart';
 
 String cardPath(String cardId, String side) => '/tablet/cards/${Uri.encodeComponent(cardId)}/$side';
 
@@ -79,9 +80,12 @@ class _CardWall extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return CustomScrollView(slivers: [
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(24, 24, 72, 8),
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
         sliver: SliverToBoxAdapter(
-          child: Text('线索卡 · ${cards.length} 张', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+          child: Row(children: [
+            Expanded(child: Text('线索卡 · ${cards.length} 张', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600))),
+            const QuickSayButton(),
+          ]),
         ),
       ),
       for (final MapEntry(key: group, value: list) in groups.entries) ...[

@@ -51,4 +51,6 @@ class TabletApi {
   }
 
   ImageProvider image(String path) => NetworkImage(base.resolve(path).toString(), headers: _headers);
+
+  void close() => _client.close();
 }

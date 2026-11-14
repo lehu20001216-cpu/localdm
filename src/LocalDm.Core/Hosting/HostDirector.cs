@@ -14,7 +14,7 @@ public sealed class HostDirector
     private readonly ITtsService _tts;
     private readonly ConcurrentDictionary<string, byte> _liveRequests = new(StringComparer.Ordinal);
     private readonly object _stateLock = new();
-    private CancellationTokenSource _requestCts = new();
+    private CancellationTokenSource? _requestCts;
     private SpeechState _state = SpeechState.Idle;
 
     public HostDirector(IMagpieGateway gateway, ITtsService tts)
@@ -54,17 +54,7 @@ public sealed class HostDirector
         IReadOnlyList<MagpieMessage> messages,
         CancellationToken cancellationToken = default)
     {
-        SpeechRequestContext context;
-        CancellationTokenSource linked;
-        lock (_stateLock)
-        {
-            _requestCts.Dispose();
-            _requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            linked = _requestCts;
-            context = SpeechRequestContext.Create(sessionRevision: 0);
-            _liveRequests[context.RequestId] = 0;
-            _state = SpeechState.GeneratingText;
-        }
+        var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
 
         try
         {
@@ -72,28 +62,37 @@ public sealed class HostDirector
                 new MagpieCompletionRequest { ModelId = modelId, Messages = messages },
                 linked.Token);
 
-            if (!IsLive(context.RequestId, linked))
+            lock (_stateLock)
             {
-                return (null, "已取消，晚到的回复不会显示。", true);
+                if (!IsLiveLocked(context.RequestId, linked))
+                {
+                    return (null, "已取消，晚到的回复不会显示。", true);
+                }
+
+                // 用量只在真的拿到文字时更新：失败或取消不改动上一次的读数。
+                LastUsage = completion.Usage;
             }
 
-            // 用量只在真的拿到文字时更新：失败或取消不改动上一次的读数。
-            LastUsage = completion.Usage;
             return (completion.Content, null, false);
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return (null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", !wasLive);
         }
         catch (DomainRuleException ex)
         {
-            SetState(SpeechState.Error);
-            return (null, ex.PublicReason, false);
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
+            return (null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", !wasLive);
         }
         catch (OperationCanceledException)
         {
-            SetState(SpeechState.Cancelled);
-            return (null, "已取消。", false);
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return (null, wasLive ? "已取消。" : "已取消，晚到的回复不会显示。", !wasLive);
         }
         finally
         {
-            _liveRequests.TryRemove(context.RequestId, out _);
+            FinishRequest(context.RequestId, linked);
         }
     }
 
@@ -103,26 +102,49 @@ public sealed class HostDirector
         string? voiceId,
         CancellationToken cancellationToken = default)
     {
+        var (context, linked) = StartRequest(cancellationToken, SpeechState.Speaking);
         var item = new SpeechItem
         {
             SpeechId = Guid.NewGuid().ToString("N"),
-            RequestId = Guid.NewGuid().ToString("N"),
+            RequestId = context.RequestId,
             SafeText = safeText,
-            GenerationId = Guid.NewGuid().ToString("N"),
+            GenerationId = context.GenerationId,
         };
 
-        SetState(SpeechState.Speaking);
         try
         {
-            await _tts.SpeakAsync(item, voiceId, cancellationToken);
-            LastItem = item;
-            SetState(SpeechState.Idle);
+            await _tts.SpeakAsync(item, voiceId, linked.Token);
+            lock (_stateLock)
+            {
+                if (!IsLiveLocked(context.RequestId, linked))
+                {
+                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                }
+
+                LastItem = item;
+                _state = SpeechState.Idle;
+            }
+
             return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
         }
         catch (DomainRuleException ex)
         {
-            SetState(SpeechState.Error);
-            return new HostTurnResult(null, SpeechState.Error, ex.PublicReason, Late: false);
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
+            return new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
+        }
+        catch (OperationCanceledException)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive);
+        }
+        finally
+        {
+            FinishRequest(context.RequestId, linked);
         }
     }
 
@@ -135,17 +157,7 @@ public sealed class HostDirector
         string? voiceId,
         CancellationToken cancellationToken = default)
     {
-        SpeechRequestContext context;
-        CancellationTokenSource linked;
-        lock (_stateLock)
-        {
-            _requestCts.Dispose();
-            _requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            linked = _requestCts;
-            context = SpeechRequestContext.Create(sessionRevision: 0);
-            _liveRequests[context.RequestId] = 0;
-            _state = SpeechState.GeneratingText;
-        }
+        var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
 
         try
         {
@@ -165,11 +177,6 @@ public sealed class HostDirector
                 },
                 linked.Token);
 
-            if (!IsLive(context.RequestId, linked))
-            {
-                return new HostTurnResult(null, SpeechState.Cancelled, "已取消，晚到的回复不会显示。", Late: true);
-            }
-
             var item = new SpeechItem
             {
                 SpeechId = Guid.NewGuid().ToString("N"),
@@ -178,37 +185,50 @@ public sealed class HostDirector
                 GenerationId = context.GenerationId,
             };
 
-            SetState(SpeechState.Speaking);
+            lock (_stateLock)
+            {
+                if (!IsLiveLocked(context.RequestId, linked))
+                {
+                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消，晚到的回复不会显示。", Late: true);
+                }
+
+                _state = SpeechState.Speaking;
+            }
+
             var playing = _tts.SpeakAsync(item, voiceId, linked.Token);
             await playing;
 
-            if (!IsLive(context.RequestId, linked))
+            lock (_stateLock)
             {
-                return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                if (!IsLiveLocked(context.RequestId, linked))
+                {
+                    return new HostTurnResult(null, SpeechState.Cancelled, "已取消播音。", Late: true);
+                }
+
+                LastItem = item;
+                _state = SpeechState.Idle;
             }
 
-            LastItem = item;
-            SetState(SpeechState.Idle);
             return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
         }
         catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
         {
-            SetState(SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: false);
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
         }
         catch (DomainRuleException ex)
         {
-            SetState(SpeechState.Error);
-            return new HostTurnResult(null, SpeechState.Error, ex.PublicReason, Late: false);
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
+            return new HostTurnResult(null, wasLive ? SpeechState.Error : SpeechState.Cancelled, ex.PublicReason, Late: !wasLive);
         }
         catch (OperationCanceledException)
         {
-            SetState(SpeechState.Cancelled);
-            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: false);
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: !wasLive);
         }
         finally
         {
-            _liveRequests.TryRemove(context.RequestId, out _);
+            FinishRequest(context.RequestId, linked);
         }
     }
 
@@ -218,11 +238,22 @@ public sealed class HostDirector
     /// </summary>
     public void Stop()
     {
+        CancellationTokenSource? toCancel;
         lock (_stateLock)
         {
-            _requestCts.Cancel();
+            toCancel = _requestCts;
+            _requestCts = null;
+            _liveRequests.Clear();
             _tts.Stop();
             _state = SpeechState.Cancelled;
+        }
+
+        try
+        {
+            toCancel?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 
@@ -289,8 +320,65 @@ public sealed class HostDirector
         }
     }
 
-    private bool IsLive(string requestId, CancellationTokenSource cts) =>
+    private (SpeechRequestContext Context, CancellationTokenSource Linked) StartRequest(
+        CancellationToken cancellationToken,
+        SpeechState initialState)
+    {
+        CancellationTokenSource? previous;
+        CancellationTokenSource linked;
+        SpeechRequestContext context;
+        lock (_stateLock)
+        {
+            previous = _requestCts;
+            _liveRequests.Clear();
+            linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _requestCts = linked;
+            context = SpeechRequestContext.Create(sessionRevision: 0);
+            _liveRequests[context.RequestId] = 0;
+            _state = initialState;
+        }
+
+        try
+        {
+            previous?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        return (context, linked);
+    }
+
+    private void FinishRequest(string requestId, CancellationTokenSource linked)
+    {
+        _liveRequests.TryRemove(requestId, out _);
+        lock (_stateLock)
+        {
+            if (ReferenceEquals(_requestCts, linked))
+            {
+                _requestCts = null;
+            }
+        }
+
+        linked.Dispose();
+    }
+
+    private bool IsLiveLocked(string requestId, CancellationTokenSource cts) =>
         !cts.IsCancellationRequested && _liveRequests.ContainsKey(requestId);
+
+    private bool TrySetStateIfLive(string requestId, SpeechState state)
+    {
+        lock (_stateLock)
+        {
+            if (!_liveRequests.ContainsKey(requestId))
+            {
+                return false;
+            }
+
+            _state = state;
+            return true;
+        }
+    }
 
     private void SetState(SpeechState state)
     {

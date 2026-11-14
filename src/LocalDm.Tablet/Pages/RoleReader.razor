@@ -26,7 +26,7 @@
             {
                 <button class="tool" @onclick="ToggleSettings" aria-expanded="@_settingsOpen">Aa</button>
             }
-            <button class="tool" @onclick="ToggleFocus">@(_activeSettings.FocusMode ? "退出专注" : "专注")</button>
+            <button class="tool" @onclick="ToggleFocusAsync">@(_activeSettings.FocusMode ? "退出专注" : "专注")</button>
         </div>
     </div>
 
@@ -336,13 +336,16 @@
         _settingsOpen = false;
         await OnProgress.InvokeAsync(new ReadingProgressUpdate(_offset, _activeSettings));
     }
-    private void ToggleFocus() => SetSettings(_activeSettings with { FocusMode = !_activeSettings.FocusMode });
-    private void ChangeFont(int delta) => SetSettings(_activeSettings with { FontSize = _activeSettings.FontSize + delta });
-    private void OnSpacingChanged(ChangeEventArgs args) => SetSettings(_activeSettings with { LineSpacing = args.Value?.ToString() ?? ReadingSettings.SpacingRelaxed });
-    private void SetSettings(ReadingSettings settings)
+    protected bool IsFocusMode => _activeSettings.FocusMode;
+
+    public Task ToggleFocusAsync() => SetSettingsAsync(_activeSettings with { FocusMode = !_activeSettings.FocusMode });
+    private Task ChangeFont(int delta) => SetSettingsAsync(_activeSettings with { FontSize = _activeSettings.FontSize + delta });
+    private Task OnSpacingChanged(ChangeEventArgs args) => SetSettingsAsync(_activeSettings with { LineSpacing = args.Value?.ToString() ?? ReadingSettings.SpacingRelaxed });
+    private Task SetSettingsAsync(ReadingSettings settings)
     {
         _activeSettings = ReadingSettings.Clamp(settings);
         _needsPagination = true;
+        return OnProgress.InvokeAsync(new ReadingProgressUpdate(_offset, _activeSettings));
     }
 
     [JSInvokable]

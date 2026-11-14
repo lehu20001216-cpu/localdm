@@ -111,10 +111,10 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         try
         {
             if (_disposed) { return; }
+            // 先完成桌面切局/归档，再让平板离开旧剧本：若归档失败中止重启，平板仍留在原局。
+            if (loadDesktop is not null) { await loadDesktop(); }
             _package = null;
             _content.SetNone();
-            // 桌面切局和网页绑定共用这把锁；期间的加入请求只会看到等待页。
-            if (loadDesktop is not null) { await loadDesktop(); }
             _package = package;
             OnPropertyChanged(nameof(StoryTitle));
             if (package is null || string.IsNullOrEmpty(packagePath))

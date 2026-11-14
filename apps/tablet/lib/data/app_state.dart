@@ -32,6 +32,10 @@ class AppState extends ChangeNotifier {
   String? _sessionId;
   int? _generation;
   Timer? _poller;
+  int _connectToken = 0;
+  int? _pollingForToken;
+  bool _bookReloadPending = false;
+  bool claiming = false;
 
   Stage stage = Stage.connect;
   String? myRoleId;
@@ -122,14 +126,25 @@ class AppState extends ChangeNotifier {
   Future<void> connect(String address) async {
     final trimmed = normalizeAddress(address);
     if (trimmed.isEmpty) return;
-    serverAddress = trimmed;
-    api = TabletApi(Uri.parse('http://$trimmed/'), await TabletApi.deviceId());
+    final token = ++_connectToken;
+    _poller?.cancel();
+    _poller = null;
+    api?.close();
+    api = null;
+
+    final deviceId = await TabletApi.deviceId();
+    if (token != _connectToken) return;
     await TabletApi.saveAddress(trimmed);
+    if (token != _connectToken) return;
+
+    serverAddress = trimmed;
+    api = TabletApi(Uri.parse('http://$trimmed/'), deviceId);
     showDebug = false;
     page = 1;
     handbookPage = 1;
     openedPages = 0;
     myRoleId = null;
+    _bookReloadPending = false;
     ui = TableUi.waiting();
     messages.clear();
     _nextSequence = 0;
@@ -139,37 +154,54 @@ class AppState extends ChangeNotifier {
     reconnectAttempt = 0;
     stage = Stage.waitingStory;
     notifyListeners();
-    _poller?.cancel();
     await poll();
+    if (token != _connectToken) return;
+    _poller?.cancel();
     _poller = Timer.periodic(pollEvery, (_) => poll());
   }
 
   /// 断开当前电脑，回到扫码/输地址页。
   Future<void> disconnect() async {
+    ++_connectToken;
     _poller?.cancel();
     _poller = null;
+    api?.close();
     api = null;
     await TabletApi.clearAddress();
     myRoleId = null;
     openedPages = 0;
     page = 1;
+    handbookPage = 1;
+    _bookReloadPending = false;
     online = true;
     reconnectAttempt = 0;
     stage = Stage.connect;
     notifyListeners();
   }
 
-  bool _polling = false;
+  /// 切回前台时主动刷新一次。
+  Future<void> refreshNow() => poll();
+
+  @override
+  void dispose() {
+    ++_connectToken;
+    _poller?.cancel();
+    _poller = null;
+    api?.close();
+    api = null;
+    super.dispose();
+  }
 
   @visibleForTesting
   Future<void> poll() async {
     final api = this.api;
-    if (api == null || _polling) return;
-    _polling = true;
+    final token = _connectToken;
+    if (api == null || _pollingForToken == token) return;
+    _pollingForToken = token;
     try {
       final cat = await api.json('/tablet/catalog');
       // 等回来时可能已换了电脑或断开：旧连接的结果不能写进新状态。
-      if (!identical(api, this.api)) return;
+      if (token != _connectToken || !identical(api, this.api)) return;
       if (cat == null) throw StateError('catalog');
       final previousTitle = catalog.storyTitle;
       final previousGen = _generation;
@@ -187,10 +219,12 @@ class AppState extends ChangeNotifier {
         _leaveRole(Stage.waitingStory);
       } else if (catalog.storyState == 'Preparing') {
         _leaveRole(Stage.preparing);
-      } else if (stage == Stage.waitingStory || stage == Stage.preparing || previousTitle != catalog.storyTitle || genChanged) {
+      } else if (stage == Stage.waitingStory || stage == Stage.preparing || previousTitle != catalog.storyTitle || genChanged || _bookReloadPending) {
         // 电脑上换了剧本、重新开始本局、或刚准备好：认领还在（App 重启）就直接回到阅读页，否则回选角色页。
+        _bookReloadPending = true;
         final loaded = await _loadBook(api);
-        if (!identical(api, this.api)) return;
+        if (token != _connectToken || !identical(api, this.api)) return;
+        _bookReloadPending = false;
         if (loaded) {
           stage = Stage.inGame;
         } else {
@@ -199,17 +233,17 @@ class AppState extends ChangeNotifier {
       } else if (stage == Stage.inGame && (catalog.mine == null ? !catalog.claimedRoles.contains(myRoleId) : catalog.mine != myRoleId)) {
         _leaveRole(Stage.pickRole); // 电脑上释放了这个角色，或已被别的设备认走
       }
-      if (!identical(api, this.api)) return;
+      if (token != _connectToken || !identical(api, this.api)) return;
       if (stage == Stage.inGame) await _pollTable(api);
-      if (!identical(api, this.api)) return;
+      if (token != _connectToken || !identical(api, this.api)) return;
       notifyListeners();
     } catch (_) {
-      if (!identical(api, this.api)) return; // 旧连接出错与新连接无关
+      if (token != _connectToken || !identical(api, this.api)) return; // 旧连接出错与新连接无关
       if (online) setOnline(false);
       reconnectAttempt++;
       notifyListeners();
     } finally {
-      _polling = false;
+      if (_pollingForToken == token) _pollingForToken = null;
     }
   }
 
@@ -217,26 +251,27 @@ class AppState extends ChangeNotifier {
     final pub = await api.json('/tablet/public?after=$_nextSequence');
     if (!identical(api, this.api)) return;
     if (pub != null) {
+      final resetNeeded = pub['sessionId'] != _sessionId && _nextSequence != 0;
       if (pub['sessionId'] != _sessionId) {
         // 电脑上重新开了一局：序号从头数，旧对话清掉，下一轮从 0 取。
         _sessionId = pub['sessionId'] as String?;
         messages.clear();
-        if (_nextSequence != 0) {
-          _nextSequence = 0;
-          return;
-        }
+        unreadTalk = 0;
+        _nextSequence = 0;
       }
-      final fresh = [for (final m in pub['messages'] as List) PublicMessage.fromJson(m)];
-      messages.addAll(fresh);
-      if (fresh.isNotEmpty && section != Section.talk) unreadTalk += fresh.length;
-      _nextSequence = pub['nextSequence'] as int;
+      if (!resetNeeded) {
+        final fresh = [for (final m in pub['messages'] as List) PublicMessage.fromJson(m)];
+        messages.addAll(fresh);
+        if (fresh.isNotEmpty && section != Section.talk) unreadTalk += fresh.length;
+        _nextSequence = pub['nextSequence'] as int;
+      }
       final host = pub['host'] as Map<String, dynamic>;
       hostBusy = host['busy'] as bool;
       hostSpeaking = host['speaking'] as bool;
     }
     final table = await api.json('/tablet/ui');
     if (!identical(api, this.api)) return;
-    ui =table != null ? TableUi.fromJson(table) : TableUi.waiting();
+    ui = table != null ? TableUi.fromJson(table) : TableUi.waiting();
   }
 
   void _leaveRole(Stage next) {
@@ -244,7 +279,9 @@ class AppState extends ChangeNotifier {
     myRoleId = null;
     openedPages = 0;
     page = 1;
+    handbookPage = 1;
     textOffset = 0;
+    _bookReloadPending = false;
     ui = TableUi.waiting();
     stage = next;
   }
@@ -257,6 +294,7 @@ class AppState extends ChangeNotifier {
     myRoleId = j['roleId'] as String;
     rolePageCount = j['sourcePageCount'] as int;
     handbookPageCount = j['handbookPageCount'] as int;
+    handbookPage = handbookPage.clamp(1, handbookPageCount < 1 ? 1 : handbookPageCount);
     openedPages = j['openedPages'] as int;
     if (handbookPageCount == 0 && section == Section.handbook) {
       section = Section.book;
@@ -298,36 +336,51 @@ class AppState extends ChangeNotifier {
   /// POST /tablet/claim：成功返回 null，否则返回给玩家看的原因。
   /// 网络断在半路时电脑可能已经记下认领：这个角色在选角页仍可点（见 [ownsOrFree]），再点一次就进得去。
   Future<String?> claim(String roleId) async {
-    final api = this.api;
-    if (api != null) {
-      try {
-        final response = await api.post('/tablet/claim?roleId=${Uri.encodeQueryComponent(roleId)}');
-        if (response.statusCode == 409) {
-          catalog.claimedRoles.add(roleId);
-          notifyListeners();
-          return '刚被别人选走了，换一个吧';
-        }
-        if (response.statusCode != 200 || !await _loadBook(api)) return '没选上，请再点一次';
-        stage = Stage.inGame;
-        notifyListeners();
-        return null;
-      } catch (_) {
-        return '没连上电脑，请再点一次';
-      }
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 450));
-    if (nextClaimTaken || catalog.claimedRoles.contains(roleId)) {
-      nextClaimTaken = false;
-      catalog.claimedRoles.add(roleId);
-      notifyListeners();
-      return '刚被别人选走了，换一个吧';
-    }
-    catalog.claimedRoles.add(roleId);
-    myRoleId = roleId;
-    openedPages = 0;
-    stage = Stage.inGame;
+    if (claiming) return null;
+    claiming = true;
     notifyListeners();
-    return null;
+    try {
+      final api = this.api;
+      if (api != null) {
+        try {
+          final response = await api.post('/tablet/claim?roleId=${Uri.encodeQueryComponent(roleId)}');
+          if (!identical(api, this.api)) return null;
+          if (response.statusCode == 409) {
+            catalog.claimedRoles.add(roleId);
+            notifyListeners();
+            return '刚被别人选走了，换一个吧';
+          }
+          if (response.statusCode != 200 || !await _loadBook(api)) {
+            if (!identical(api, this.api)) return null;
+            return '没选上，请再点一次';
+          }
+          if (!identical(api, this.api)) return null;
+          stage = Stage.inGame;
+          notifyListeners();
+          return null;
+        } catch (_) {
+          if (!identical(api, this.api)) return null;
+          return '没连上电脑，请再点一次';
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      if (this.api != null) return null;
+      if (nextClaimTaken || catalog.claimedRoles.contains(roleId)) {
+        nextClaimTaken = false;
+        catalog.claimedRoles.add(roleId);
+        notifyListeners();
+        return '刚被别人选走了，换一个吧';
+      }
+      catalog.claimedRoles.add(roleId);
+      myRoleId = roleId;
+      openedPages = 0;
+      stage = Stage.inGame;
+      notifyListeners();
+      return null;
+    } finally {
+      claiming = false;
+      notifyListeners();
+    }
   }
 
   /// 选角页上能点的角色：没人认领，或电脑记着就是本设备的。
@@ -362,7 +415,20 @@ class AppState extends ChangeNotifier {
     catalog.claimedRoles.remove(myRoleId);
     myRoleId = null;
     page = 1;
+    handbookPage = 1;
     openedPages = 0;
+    textOffset = 0;
+    section = Section.book;
+    immersive = false;
+    curtain = false;
+    _bookReloadPending = false;
+    messages.clear();
+    _nextSequence = 0;
+    _sessionId = null;
+    unreadTalk = 0;
+    hostBusy = false;
+    hostSpeaking = false;
+    ui = TableUi.waiting();
     stage = Stage.pickRole;
     notifyListeners();
   }
@@ -414,7 +480,10 @@ class AppState extends ChangeNotifier {
       // 电脑只认「下一页」：请求丢了或被拒，就退回电脑记的页数，否则后面每页都会被拒。
       // 回来时已换了电脑、角色或局，就不动新的进度。
       api.post('/tablet/role/open/$p').then<int?>((r) {
-        if (r.statusCode == 200) return null;
+        if (r.statusCode == 200) {
+          unawaited(_refreshBookAfterOpen(api, role, generation));
+          return null;
+        }
         return (jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>)['openedPages'] as int?;
       }).catchError((Object _) => p - 1).then((back) {
         if (back == null || !identical(api, this.api) || myRoleId != role || _generation != generation || openedPages < p) return;
@@ -424,6 +493,15 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
     return true;
+  }
+
+  Future<void> _refreshBookAfterOpen(TabletApi api, String? role, int? generation) async {
+    try {
+      final j = await api.json('/tablet/role/book');
+      if (j == null || !identical(api, this.api) || myRoleId != role || _generation != generation) return;
+      book = RoleBook.fromJson(j);
+      notifyListeners();
+    } catch (_) {}
   }
 
   void setHandbookPage(int p) {

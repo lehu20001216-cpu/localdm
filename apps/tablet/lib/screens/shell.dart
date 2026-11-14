@@ -201,7 +201,7 @@ class PhaseDial extends StatelessWidget {
               height: 48,
               child: Stack(alignment: Alignment.center, children: [
                 CircularProgressIndicator(
-                  value: ui.phaseIndex / ui.phaseCount,
+                  value: ui.phaseCount <= 0 ? 0.0 : (ui.phaseIndex / ui.phaseCount).clamp(0.0, 1.0),
                   strokeWidth: 4,
                   backgroundColor: scheme.outlineVariant,
                   strokeCap: StrokeCap.round,

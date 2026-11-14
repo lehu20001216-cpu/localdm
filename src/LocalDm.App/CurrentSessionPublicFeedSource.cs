@@ -1,3 +1,4 @@
+using System.Windows.Threading;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
@@ -17,17 +18,21 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource
 
     private readonly IPublicMessageFeed _feed;
     private readonly Func<SessionViewModel> _session;
+    private readonly Dispatcher? _dispatcher;
 
-    public CurrentSessionPublicFeedSource(IPublicMessageFeed feed, Func<SessionViewModel> session)
+    public CurrentSessionPublicFeedSource(
+        IPublicMessageFeed feed,
+        Func<SessionViewModel> session,
+        Dispatcher? dispatcher = null)
     {
         _feed = feed ?? throw new ArgumentNullException(nameof(feed));
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _dispatcher = dispatcher;
     }
 
     public async Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken)
     {
-        var view = _session();
-        var sessionId = view.Session?.SessionId ?? string.Empty;
+        var (sessionId, phaseId, phaseTitle) = await ReadSessionSnapshotAsync(cancellationToken);
         if (string.IsNullOrEmpty(sessionId))
         {
             // 还没装载任何一局：没有「本局」可给。
@@ -47,10 +52,29 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource
         return new PublicFeedSnapshot
         {
             SessionId = sessionId,
-            PhaseId = view.Session?.CurrentPhaseId ?? string.Empty,
-            PhaseTitle = view.PhaseTitle,
+            PhaseId = phaseId,
+            PhaseTitle = phaseTitle,
             Messages = messages,
             NextSequence = next,
         };
+    }
+
+    private Task<(string SessionId, string PhaseId, string PhaseTitle)> ReadSessionSnapshotAsync(CancellationToken cancellationToken)
+    {
+        (string, string, string) Read()
+        {
+            var view = _session();
+            return (
+                view.Session?.SessionId ?? string.Empty,
+                view.Session?.CurrentPhaseId ?? string.Empty,
+                view.PhaseTitle);
+        }
+
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+        {
+            return Task.FromResult(Read());
+        }
+
+        return _dispatcher.InvokeAsync(Read, DispatcherPriority.Normal, cancellationToken).Task;
     }
 }

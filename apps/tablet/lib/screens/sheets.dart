@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/app_state.dart';
 import '../main.dart';
+import 'talk.dart';
 
 /// 底部面板统一入口：带拖动把手，可下滑关闭。
 Future<T?> _sheet<T>(BuildContext context, Widget Function(BuildContext) body) => showModalBottomSheet<T>(
@@ -10,7 +11,12 @@ Future<T?> _sheet<T>(BuildContext context, Widget Function(BuildContext) body) =
       builder: (context) => AnimatedBuilder(
         // 面板里改设置时实时重建，背后的页面也同时变化，看得到效果。
         animation: AppScope.of(context),
-        builder: (context, _) => SafeArea(child: Padding(padding: const EdgeInsets.fromLTRB(28, 0, 28, 24), child: body(context))),
+        builder: (context, _) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(28, 0, 28, 24 + MediaQuery.viewInsetsOf(context).bottom),
+            child: body(context),
+          ),
+        ),
       ),
     );
 
@@ -169,3 +175,53 @@ Future<void> showRoleSheet(BuildContext context) => _sheet(context, (context) {
         ),
       ]);
     });
+
+/// 看角色本/线索卡时的一键发言浮层：展示最近 1–2 条主持回复与发言条，适配软键盘高度。
+Future<void> showSaySheet(BuildContext context) => _sheet(context, (context) {
+      final app = AppScope.of(context);
+      final scheme = Theme.of(context).colorScheme;
+      final hostReplies = app.messages.where((m) => m.author == 'Host').toList();
+      final recent = hostReplies.length <= 2 ? hostReplies : hostReplies.sublist(hostReplies.length - 2);
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Row(children: [
+            Text('对主持人说', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(width: 12),
+            HostStatus(speaking: app.hostSpeaking, busy: app.hostBusy),
+          ]),
+        ),
+        if (recent.isNotEmpty) ...[
+          for (final m in recent)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(m.text, maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, height: 1.5, color: scheme.onSurface)),
+            ),
+          const SizedBox(height: 6),
+        ],
+        const SayBar(),
+      ]);
+    });
+
+class QuickSayButton extends StatelessWidget {
+  const QuickSayButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    return IconButton(
+      tooltip: '对主持人说',
+      icon: Badge(
+        isLabelVisible: app.unreadTalk > 0,
+        label: Text('${app.unreadTalk}'),
+        child: const Icon(Icons.chat_bubble_outline_rounded),
+      ),
+      onPressed: () => showSaySheet(context),
+    );
+  }
+}

@@ -131,7 +131,10 @@ public sealed class AppComposition : IDisposable
             _dictation);
         var library = new LibraryViewModel(Path.Combine(_context.DataRoot, "packages"));
         _host = host;
-        var feedSource = new CurrentSessionPublicFeedSource((LocalDm.Core.Ports.IPublicMessageFeed)_context.Store, () => host.Session);
+        var feedSource = new CurrentSessionPublicFeedSource(
+            (LocalDm.Core.Ports.IPublicMessageFeed)_context.Store,
+            () => host.Session,
+            System.Windows.Application.Current.Dispatcher);
         var tablet = new TabletJoinViewModel(
             feedSource,
             speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
@@ -151,7 +154,11 @@ public sealed class AppComposition : IDisposable
                 await host.LoadPackageAsync(package);
                 if (!ReferenceEquals(host.Session.Package, package))
                 {
-                    throw new InvalidOperationException("桌面剧本未装载完成，平板服务保持关闭。");
+                    throw new DomainRuleException(
+                        DomainErrorCode.PACKAGE_MISMATCH,
+                        string.IsNullOrWhiteSpace(host.Status)
+                            ? "桌面剧本未装载完成，平板服务保持关闭。"
+                            : host.Status);
                 }
             });
         }
@@ -227,6 +234,11 @@ public sealed class AppComposition : IDisposable
             {
                 await LoadCurrentPackageAsync(package);
             }
+            catch (DomainRuleException ex)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("App", "装载剧本被拒绝：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
+                host.ReportProblem(ex.PublicReason);
+            }
             catch (Exception ex)
             {
                 // 事件处理器是 async void：异常必须在这里吃掉，
@@ -258,6 +270,11 @@ public sealed class AppComposition : IDisposable
                 shell.ShowHostCommand.Execute(null);
                 // 这一局已经接上了，首页那张卡片不再有代表性。
                 library.ClearResumable();
+            }
+            catch (DomainRuleException ex)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("App", "继续上一局被拒绝：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
+                host.ReportProblem(ex.PublicReason);
             }
             catch (Exception ex)
             {
