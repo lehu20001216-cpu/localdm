@@ -342,6 +342,174 @@ public sealed class ThemeAndControlsUiTests
     }
 
     [Fact]
+    public async Task Runtime_theme_switch_updates_live_window_and_views_immediately()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            ThemePalette.UseLight = false;
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "localdm-theme-live-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var context = await SessionContext.OpenAsync(root, CancellationToken.None);
+                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None);
+                var shell = await composition.CreateShellAsync(CancellationToken.None);
+                var main = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1280, Height = 720 };
+                WpfRunner.ShowOffscreen(main);
+                try
+                {
+                    var navSetup = FindDescendant<Button>(main, "NavSetup")!;
+                    InvokeButton(navSetup);
+                    await WaitIdleAsync();
+
+                    var navRail = FindDescendant<Border>(main, "NavRailBorder")!;
+                    var setupView = FindDescendant<LocalDm.App.Views.SetupView>(main)!;
+                    var lightBox = FindDescendant<CheckBox>(setupView, "LightThemeBox")!;
+                    var cardStyle = (Style)setupView.FindResource("SettingCard");
+                    var settingCard = FindFirstDescendantMatching<Border>(setupView, b => ReferenceEquals(b.Style, cardStyle))!;
+
+                    AssertBrushColor(main.Background, "#FF14120F");
+                    AssertBrushColor(navRail.Background, "#FF1A1714");
+                    AssertBrushColor(settingCard.Background, "#FF1E1B17");
+
+                    lightBox.IsChecked = true;
+                    await Task.Delay(220);
+                    await WaitIdleAsync();
+
+                    Assert.True(shell.Setup.LightTheme);
+                    AssertBrushColor(main.Background, "#FFFAF7F2");
+                    AssertBrushColor(navRail.Background, "#FFF4F0E9");
+                    AssertBrushColor(settingCard.Background, "#FFEFEAE2");
+
+                    lightBox.IsChecked = false;
+                    await Task.Delay(220);
+                    await WaitIdleAsync();
+
+                    Assert.False(shell.Setup.LightTheme);
+                    AssertBrushColor(main.Background, "#FF14120F");
+                    AssertBrushColor(navRail.Background, "#FF1A1714");
+                    AssertBrushColor(settingCard.Background, "#FF1E1B17");
+                }
+                finally
+                {
+                    main.Close();
+                }
+            }
+            finally
+            {
+                ThemePalette.UseLight = false;
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Composer_focus_highlights_frame_and_tablet_sheet_scales_with_window()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            ThemePalette.UseLight = false;
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "localdm-composer-tablet-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var context = await SessionContext.OpenAsync(root, CancellationToken.None);
+                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None);
+                var shell = await composition.CreateShellAsync(CancellationToken.None);
+                var main = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1280, Height = 720 };
+                WpfRunner.ShowOffscreen(main);
+                try
+                {
+                    shell.ShowHostCommand.Execute(null);
+                    await shell.Host.LoadDemoAsync();
+                    main.Activate();
+                    await WaitIdleAsync();
+
+                    var composerBorder = FindDescendant<Border>(main, "ComposerBorder")!;
+                    var inputBox = FindDescendant<TextBox>(main, "InputBox")!;
+                    var unfocusedRule = Assert.IsType<System.Windows.Media.SolidColorBrush>(composerBorder.FindResource("Rule"));
+                    AssertBrushColor(composerBorder.BorderBrush, unfocusedRule.Color.ToString());
+
+                    inputBox.Focus();
+                    System.Windows.Input.Keyboard.Focus(inputBox);
+                    await WaitIdleAsync();
+
+                    Assert.True(composerBorder.IsKeyboardFocusWithin);
+                    AssertBrushColor(composerBorder.BorderBrush, "#FFF2B35E");
+
+                    var navTablet = FindDescendant<Button>(main, "NavTablet")!;
+                    var tabletSheet = FindDescendant<Grid>(main, "TabletJoinSheet")!;
+                    var tabletCard = FindDescendant<Border>(main, "TabletJoinSheetCard")!;
+                    var closeSheet = FindDescendant<Button>(main, "CloseTabletSheetButton")!;
+
+                    Assert.False(main.IsTabletSheetOpen);
+                    Assert.Equal(System.Windows.Visibility.Collapsed, tabletSheet.Visibility);
+
+                    InvokeButton(navTablet);
+                    await Task.Delay(240);
+                    await WaitIdleAsync();
+
+                    Assert.True(main.IsTabletSheetOpen);
+                    Assert.Equal(System.Windows.Visibility.Visible, tabletSheet.Visibility);
+                    var baseRect = tabletCard.TransformToAncestor(main).TransformBounds(
+                        new System.Windows.Rect(0, 0, tabletCard.ActualWidth, tabletCard.ActualHeight));
+
+                    main.SetUiScale(1.5);
+                    await WaitIdleAsync();
+
+                    var scaledRect = tabletCard.TransformToAncestor(main).TransformBounds(
+                        new System.Windows.Rect(0, 0, tabletCard.ActualWidth, tabletCard.ActualHeight));
+                    Assert.True(scaledRect.Width > baseRect.Width * 1.35, $"Expected scaled width > {baseRect.Width * 1.35}, got {scaledRect.Width}");
+                    Assert.True(scaledRect.Left >= -1 && scaledRect.Right <= main.ActualWidth + 1);
+                    Assert.True(scaledRect.Top >= -1 && scaledRect.Bottom <= main.ActualHeight + 1);
+
+                    main.SetUiScale(1.0);
+                    await WaitIdleAsync();
+
+                    var source = System.Windows.PresentationSource.FromVisual(main);
+                    if (source != null)
+                    {
+                        var esc = new System.Windows.Input.KeyEventArgs(
+                            System.Windows.Input.Keyboard.PrimaryDevice,
+                            source,
+                            0,
+                            System.Windows.Input.Key.Escape)
+                        {
+                            RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent,
+                        };
+                        main.RaiseEvent(esc);
+                        await Task.Delay(220);
+                        await WaitIdleAsync();
+                        Assert.False(main.IsTabletSheetOpen);
+                    }
+
+                    main.SetTabletSheetOpen(true);
+                    await WaitIdleAsync();
+                    Assert.True(main.IsTabletSheetOpen);
+
+                    InvokeButton(closeSheet);
+                    await Task.Delay(220);
+                    await WaitIdleAsync();
+                    Assert.False(main.IsTabletSheetOpen);
+                }
+                finally
+                {
+                    main.Close();
+                }
+            }
+            finally
+            {
+                ThemePalette.UseLight = false;
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+            }
+        });
+    }
+
+    [Fact]
     public async Task Render_theme_after_audit_snapshots()
     {
         await WpfRunner.RunAsync(async () =>
@@ -355,7 +523,7 @@ public sealed class ThemeAndControlsUiTests
                 {
                     var tag = useLight ? "light" : "dark";
                     var dict = LoadShared();
-                    var panel = new StackPanel { Margin = new Thickness(24), Width = 420 };
+                    var panel = new StackPanel { Margin = new Thickness(24), Width = 440 };
                     panel.Children.Add(new TextBlock { Text = $"控件总览 ({tag})", Style = (Style)dict["DisplaySmall"], Margin = new Thickness(0, 0, 0, 14) });
                     panel.Children.Add(new TextBox { Text = "单行文本框 36px / 圆角8", Margin = new Thickness(0, 0, 0, 10) });
                     panel.Children.Add(new TextBox
@@ -387,7 +555,34 @@ public sealed class ThemeAndControlsUiTests
                     btnRow.Children.Add(new Button { Content = "次禁用", Style = (Style)dict["QuietButton"], IsEnabled = false, Margin = new Thickness(0) });
                     panel.Children.Add(btnRow);
                     panel.Children.Add(new Slider { Minimum = 0, Maximum = 100, Value = 60, Margin = new Thickness(0, 0, 0, 10) });
-                    panel.Children.Add(new CheckBox { Content = "复选框状态", IsChecked = true, Margin = new Thickness(0, 0, 0, 6) });
+                    panel.Children.Add(new CheckBox { Content = "复选框状态", IsChecked = true, Margin = new Thickness(0, 0, 0, 8) });
+
+                    var switchCard = new Border
+                    {
+                        Style = (Style)dict["SettingCard"],
+                        Margin = new Thickness(0, 0, 0, 10),
+                        Child = new StackPanel
+                        {
+                            Children =
+                            {
+                                new CheckBox
+                                {
+                                    Style = (Style)dict["ToggleSwitchCheckBox"],
+                                    Content = "设置卡片行：自动朗读（开）",
+                                    IsChecked = true,
+                                    Margin = new Thickness(0, 0, 0, 8),
+                                },
+                                new CheckBox
+                                {
+                                    Style = (Style)dict["ToggleSwitchCheckBox"],
+                                    Content = "设置卡片行：浅色界面（关）",
+                                    IsChecked = false,
+                                },
+                            },
+                        },
+                    };
+                    panel.Children.Add(switchCard);
+
                     panel.Children.Add(new ListBox
                     {
                         ItemsSource = new[] { "卡片列表项（CornerRadius=16）" },
@@ -407,6 +602,7 @@ public sealed class ThemeAndControlsUiTests
                     WpfRunner.ShowOffscreen(host);
                     try
                     {
+                        await Task.Delay(240);
                         await WaitIdleAsync();
                         SaveBitmap(host, System.IO.Path.Combine(AuditAfterDir, $"controls-{tag}.png"));
                     }
@@ -431,13 +627,72 @@ public sealed class ThemeAndControlsUiTests
                 WpfRunner.ShowOffscreen(main);
                 try
                 {
-                    shell.ShowHostCommand.Execute(null);
                     await shell.Host.LoadDemoAsync();
-                    await WaitIdleAsync();
-                    SaveBitmap(main, System.IO.Path.Combine(AuditAfterDir, "mainwindow-1280x720.png"));
+                    var navRail = FindDescendant<Border>(main, "NavRailBorder")!;
+                    var navTablet = FindDescendant<Button>(main, "NavTablet")!;
+
+                    foreach (var useLight in new[] { false, true })
+                    {
+                        var tag = useLight ? "light" : "dark";
+                        ThemePalette.Apply(useLight);
+                        await Task.Delay(240);
+                        await WaitIdleAsync();
+
+                        shell.ShowHostCommand.Execute(null);
+                        await WaitIdleAsync();
+                        if (!useLight)
+                        {
+                            SaveBitmap(main, System.IO.Path.Combine(AuditAfterDir, "mainwindow-1280x720.png"));
+                        }
+                        SaveBitmap(main, System.IO.Path.Combine(AuditAfterDir, $"host-{tag}.png"));
+
+                        foreach (var btn in CollectNavButtons(navRail, navTablet))
+                        {
+                            var isTargetNav = FindFirstDescendantMatching<TextBlock>(btn, tb => tb.Text is "剧本库" or "设置") != null;
+                            if (!isTargetNav)
+                            {
+                                continue;
+                            }
+
+                            InvokeButton(btn);
+                            await Task.Delay(240);
+                            await WaitIdleAsync();
+
+                            if (FindDescendant<LocalDm.App.Views.LibraryView>(main) is { } libView)
+                            {
+                                SaveBitmap(main, System.IO.Path.Combine(AuditAfterDir, $"library-{tag}.png"));
+                                var importBtn = FindFirstDescendantMatching<Button>(
+                                    libView,
+                                    b => b.Visibility == System.Windows.Visibility.Visible &&
+                                         (Equals(b.Content, "导入新剧本") || FindFirstDescendantMatching<TextBlock>(b, tb => tb.Text == "导入新剧本") != null));
+                                if (importBtn != null)
+                                {
+                                    InvokeButton(importBtn);
+                                    await Task.Delay(240);
+                                    await WaitIdleAsync();
+                                    if (FindDescendant<LocalDm.App.Views.ImportWizardView>(main) != null)
+                                    {
+                                        SaveBitmap(main, System.IO.Path.Combine(AuditAfterDir, $"wizard-{tag}.png"));
+                                    }
+                                }
+                            }
+                            else if (FindDescendant<LocalDm.App.Views.SetupView>(main) != null)
+                            {
+                                SaveBitmap(main, System.IO.Path.Combine(AuditAfterDir, $"setup-{tag}.png"));
+                            }
+                        }
+
+                        InvokeButton(navTablet);
+                        await Task.Delay(240);
+                        await WaitIdleAsync();
+                        SaveBitmap(main, System.IO.Path.Combine(AuditAfterDir, $"tablet-sheet-{tag}.png"));
+                        main.SetTabletSheetOpen(false);
+                        await WaitIdleAsync();
+                    }
                 }
                 finally
                 {
+                    ThemePalette.UseLight = false;
                     main.Close();
                 }
             }
@@ -449,6 +704,61 @@ public sealed class ThemeAndControlsUiTests
                 }
             }
         });
+    }
+
+    private static void InvokeButton(Button button)
+    {
+        var peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(button);
+        var invoker = (System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(
+            System.Windows.Automation.Peers.PatternInterface.Invoke);
+        invoker.Invoke();
+    }
+
+    private static void AssertBrushColor(Brush? brush, string expectedHex)
+    {
+        var solid = Assert.IsType<System.Windows.Media.SolidColorBrush>(brush);
+        var expected = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(expectedHex);
+        Assert.Equal(expected, solid.Color);
+    }
+
+    private static List<Button> CollectNavButtons(DependencyObject navRail, Button excluded)
+    {
+        var list = new List<Button>();
+        CollectButtons(navRail, excluded, list);
+        return list;
+
+        static void CollectButtons(DependencyObject node, Button excluded, List<Button> list)
+        {
+            var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);
+            for (var i = 0; i < count; i++)
+            {
+                var child = System.Windows.Media.VisualTreeHelper.GetChild(node, i);
+                if (child is Button b && !ReferenceEquals(b, excluded) && b.Visibility == System.Windows.Visibility.Visible)
+                {
+                    list.Add(b);
+                }
+                CollectButtons(child, excluded, list);
+            }
+        }
+    }
+
+    private static T? FindFirstDescendantMatching<T>(DependencyObject root, Func<T, bool> predicate) where T : FrameworkElement
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T typed && predicate(typed))
+            {
+                return typed;
+            }
+            var found = FindFirstDescendantMatching(child, predicate);
+            if (found != null)
+            {
+                return found;
+            }
+        }
+        return null;
     }
 
     private static ResourceDictionary LoadShared() =>

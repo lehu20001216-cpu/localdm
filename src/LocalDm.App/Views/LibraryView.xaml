@@ -17,33 +17,39 @@
         </Grid.RowDefinitions>
 
         <!-- ===== 固定顶栏 ===== -->
-        <Border Grid.Row="0" BorderBrush="{StaticResource Rule}" BorderThickness="0,0,0,1" Padding="28,16,28,14">
+        <Border Grid.Row="0" BorderThickness="0" Padding="28,20,28,8">
             <Grid MaxWidth="960" HorizontalAlignment="Stretch">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                    <TextBlock Text="剧本库" Style="{StaticResource Display}" FontSize="22" />
-                    <TextBlock Text="选一本准备完成的剧本，或接着上次的进度继续。"
-                               Margin="0,4,0,0" FontSize="13" Foreground="{StaticResource InkSoft}"
-                               TextWrapping="Wrap" />
-                </StackPanel>
+                <TextBlock Grid.Column="0" Text="剧本库" Style="{StaticResource DisplaySmall}" FontSize="20" VerticalAlignment="Center" />
                 <Button x:Name="ImportButton" Grid.Column="1" Content="导入新剧本"
-                        Command="{Binding ImportCommand}" Style="{StaticResource SealButton}"
-                        Padding="18,9" Margin="16,0,0,0" VerticalAlignment="Center" />
+                        Command="{Binding ImportCommand}"
+                        Padding="18,9" Margin="16,0,0,0" VerticalAlignment="Center">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasPackages}" Value="False">
+                                    <Setter Property="Background" Value="{DynamicResource Seal}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource Seal}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource OnSeal}" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
             </Grid>
         </Border>
 
         <!-- ===== 中间滚动内容区 ===== -->
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="28,18,28,20" MaxWidth="960" HorizontalAlignment="Stretch">
-                <TextBlock Style="{StaticResource ChatMeta}" TextWrapping="Wrap" Margin="0,0,0,12"
-                           Text="导入全程不显示剧本正文与卡面，只显示文件夹、页数与流程。" />
+            <StackPanel Margin="28,12,28,20" MaxWidth="960" HorizontalAlignment="Stretch">
 
                 <!-- 正在导入：点一下回到向导 -->
                 <Border Margin="0,0,0,14" Padding="16,12" CornerRadius="14"
-                        Background="{StaticResource PaperDim}" BorderBrush="{StaticResource Seal}"
+                        Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Seal}"
                         BorderThickness="1"
                         Visibility="{Binding IsImporting, Converter={StaticResource BoolToVisibility}}">
                     <Grid>
@@ -61,13 +67,13 @@
 
                 <!-- 存档在、包不在：明说不能恢复，不用新包顶上去跳过环节 -->
                 <Border Margin="0,0,0,14" Padding="16,12" CornerRadius="12"
-                        Background="{StaticResource SealWash}"
+                        Background="{DynamicResource SealWash}"
                         Visibility="{Binding HasOrphanNotice, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
                         <TextBlock Text="有一局存档暂时打不开" FontSize="11" FontWeight="SemiBold"
-                                   Foreground="{StaticResource SealDeep}" />
+                                   Foreground="{DynamicResource SealDeep}" />
                         <TextBlock Text="{Binding OrphanNotice}" TextWrapping="Wrap" FontSize="12"
-                                   Foreground="{StaticResource OnSealWash}" LineHeight="20" Margin="0,6,0,0" />
+                                   Foreground="{DynamicResource OnSealWash}" LineHeight="20" Margin="0,6,0,0" />
                     </StackPanel>
                 </Border>
 
@@ -82,7 +88,7 @@
                         <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
                     </ListBox.ItemsPanel>
                     <ListBox.ItemContainerStyle>
-                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource CardListBoxItem}">
                             <Setter Property="Width" Value="280" />
                             <Setter Property="Margin" Value="0,0,12,12" />
                             <Setter Property="VerticalContentAlignment" Value="Stretch" />
@@ -95,7 +101,7 @@
                                     <ColumnDefinition Width="4" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Background="{StaticResource Seal}" CornerRadius="2"
+                                <Border x:Name="CardAccentBar" Grid.Column="0" Background="{DynamicResource Rule}" CornerRadius="2"
                                         VerticalAlignment="Stretch" />
                                 <Grid Grid.Column="1" Margin="14,0,0,0">
                                     <Grid.RowDefinitions>
@@ -119,14 +125,14 @@
                                                        TextTrimming="CharacterEllipsis"
                                                        ToolTip="{Binding Title}" />
                                             <Border Grid.Column="1"
-                                                    Background="{StaticResource SealWash}"
+                                                    Background="{DynamicResource SealWash}"
                                                     CornerRadius="6"
                                                     Padding="7,2"
                                                     Margin="8,0,0,0"
                                                     VerticalAlignment="Top"
                                                     Visibility="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={StaticResource BoolToVisibility}}">
                                                 <TextBlock Text="当前选中" FontSize="11" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource OnSealWash}" />
+                                                           Foreground="{DynamicResource OnSealWash}" />
                                             </Border>
                                         </Grid>
                                         <TextBlock Text="{Binding Summary}" Style="{StaticResource ChatMeta}"
@@ -140,6 +146,11 @@
                                             ToolTip="改流程不用重新识别，确认后生成新版本的包" />
                                 </Grid>
                             </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                    <Setter TargetName="CardAccentBar" Property="Background" Value="{DynamicResource Seal}" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
@@ -148,14 +159,14 @@
                 <Border x:Name="EmptyGuideCard"
                         MaxWidth="460" HorizontalAlignment="Center"
                         Margin="0,28,0,0" Padding="28,24" CornerRadius="16"
-                        Background="{StaticResource PaperDim}"
-                        BorderBrush="{StaticResource Rule}" BorderThickness="1"
+                        Background="{DynamicResource PaperDim}"
+                        BorderThickness="0"
                         Visibility="{Binding HasPackages, Converter={StaticResource InverseBoolToVisibility}}">
                     <StackPanel>
                         <TextBlock Text="剧本库还是空的" Style="{StaticResource RailTitle}" FontSize="18"
                                    HorizontalAlignment="Center" />
                         <TextBlock Text="{Binding EmptyStateText}" TextWrapping="Wrap" FontSize="13"
-                                   Foreground="{StaticResource Muted}" LineHeight="22"
+                                   Foreground="{DynamicResource Muted}" LineHeight="22"
                                    Margin="0,8,0,0" TextAlignment="Center" />
                         <Button Content="导入新剧本" Command="{Binding ImportCommand}"
                                 Style="{StaticResource SealButton}" HorizontalAlignment="Center"
@@ -166,8 +177,8 @@
         </ScrollViewer>
 
         <!-- ===== 固定吸底操作/状态栏 ===== -->
-        <Border Grid.Row="2" Background="{StaticResource Paper}" BorderBrush="{StaticResource Rule}"
-                BorderThickness="0,1,0,0" Padding="28,12,28,14">
+        <Border Grid.Row="2" Background="{DynamicResource Paper}"
+                BorderThickness="0" Padding="28,12,28,14">
             <StackPanel MaxWidth="960" HorizontalAlignment="Stretch">
                 <WrapPanel Orientation="Horizontal" Margin="0,0,0,8"
                            Visibility="{Binding HasResumableSession, Converter={StaticResource BoolToVisibility}}">

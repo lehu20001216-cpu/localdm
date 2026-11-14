@@ -113,11 +113,17 @@ public sealed class SetupViewModel : ObservableObject
         set => SetProperty(ref _voiceId, value);
     }
 
-    /// <summary>界面用浅色配色。保存后要重启软件才换色（颜色在加载时取定）。</summary>
+    /// <summary>界面用浅色配色，切换后立即生效，保存后记住。</summary>
     public bool LightTheme
     {
         get => _lightTheme;
-        set => SetProperty(ref _lightTheme, value);
+        set
+        {
+            if (SetProperty(ref _lightTheme, value))
+            {
+                Themes.ThemePalette.Apply(value);
+            }
+        }
     }
 
     /// <summary>
@@ -278,7 +284,11 @@ public sealed class SetupViewModel : ObservableObject
         ContextWindowTokens = _settings.ContextWindowTokens;
         UiScale = _settings.UiScale;
         ChatWidthMode = _settings.ChatWidthMode;
-        LightTheme = _settings.LightTheme;
+        if (_lightTheme != _settings.LightTheme)
+        {
+            _lightTheme = _settings.LightTheme;
+            OnPropertyChanged(nameof(LightTheme));
+        }
         _loadedVoiceId = VoiceId;
         MineruExecutable = _settings.MineruExecutable ?? string.Empty;
         OcrPythonPath = _settings.OcrPythonPath ?? string.Empty;
@@ -464,6 +474,7 @@ public sealed class SetupViewModel : ObservableObject
             };
             _settings.Validate();
             await _settingsStore.SaveAsync(_settings, CancellationToken.None);
+            Themes.ThemePalette.Apply(_settings.LightTheme);
             // 只在确实写盘成功后才推进「用户已改过音色」的标记：
             // 否则校验或写盘失败时，下一次保存会走「没改过」分支把本次选择丢掉。
             _loadedVoiceId = VoiceId;

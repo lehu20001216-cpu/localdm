@@ -50,7 +50,8 @@
             顶上是环节表盘，中间是去哪一页，底部是停止与平板入口。
             窗口变矮、缩放变大时整栏滚动，底部的按钮不能被裁掉。
         -->
-        <Border Grid.Column="0" Width="84" Background="{StaticResource PaperDeep}">
+        <Border x:Name="NavRailBorder" Grid.Column="0" Width="84" Background="{DynamicResource PaperDeep}"
+                BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,1,0">
             <ScrollViewer x:Name="RailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <!-- 边距放在两组按钮上，不放在这个 Grid 上：它和视口一样高，再加边距就永远多出一截要滚 -->
                 <Grid MinHeight="{Binding ViewportHeight, ElementName=RailScroll}">
@@ -69,16 +70,16 @@
                                 <ControlTemplate TargetType="Button">
                                     <StackPanel Background="Transparent">
                                         <Grid Width="44" Height="44" HorizontalAlignment="Center">
-                                            <Ellipse Stroke="{StaticResource Rule}" StrokeThickness="4" Margin="1" />
-                                            <Path Stroke="{StaticResource Seal}" StrokeThickness="4"
+                                            <Ellipse Stroke="{DynamicResource Rule}" StrokeThickness="4" Margin="1" />
+                                            <Path Stroke="{DynamicResource Seal}" StrokeThickness="4"
                                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                   Data="{Binding Host.Session.PhaseFraction, Converter={StaticResource ProgressArc}}" />
                                             <TextBlock Text="{Binding Host.Session.PhaseProgress}" FontSize="10" FontWeight="Bold"
-                                                       Foreground="{StaticResource Ink}"
+                                                       Foreground="{DynamicResource Ink}"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Grid>
                                         <TextBlock Text="{Binding Host.Session.PhaseTitle}" FontSize="12" FontWeight="Bold"
-                                                   Foreground="{StaticResource Seal}" Margin="6,6,6,0"
+                                                   Foreground="{DynamicResource Seal}" Margin="6,6,6,0"
                                                    HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </ControlTemplate>
@@ -97,7 +98,7 @@
                                 Command="{Binding ShowSetupCommand}"
                                 ToolTip="{Binding ModelStatusLine}" />
                         <TextBlock Text="未选模型" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource SealDeep}" Margin="0,-6,0,10"
+                                   Foreground="{DynamicResource SealDeep}" Margin="0,-6,0,10"
                                    Visibility="{Binding IsModelMissing, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
 
@@ -126,7 +127,7 @@
             窗口窄时自动收起，点表盘再展开。动作钉在底部：只让上面的进度滚动，按钮不能被滚出屏幕。
         -->
         <Border x:Name="PhasePanel" Grid.Column="1" Width="288" ClipToBounds="True"
-                Background="{StaticResource Paper}" BorderBrush="{StaticResource Rule}" BorderThickness="0,0,1,0"
+                Background="{DynamicResource PaperDeep}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,1,0"
                 DataContext="{Binding Host}"
                 Visibility="{Binding DataContext.IsHostActive,
                                      RelativeSource={RelativeSource AncestorType=Window},
@@ -158,35 +159,38 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
+                                        <Border x:Name="PhaseRowBg" Grid.ColumnSpan="3" CornerRadius="8"
+                                                Background="Transparent" Margin="-6,0,-6,0" />
                                         <Border x:Name="Badge" Width="24" Height="24" CornerRadius="12"
                                                 HorizontalAlignment="Left" Background="Transparent">
                                             <Grid>
                                                 <TextBlock x:Name="Num" Text="{Binding Number}" FontSize="12"
-                                                           Foreground="{StaticResource Muted}"
+                                                           Foreground="{DynamicResource Muted}"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 <TextBlock x:Name="Tick" Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="11"
-                                                           Foreground="{StaticResource InkSoft}" Visibility="Collapsed" />
+                                                           Foreground="{DynamicResource InkSoft}" Visibility="Collapsed" />
                                             </Grid>
                                         </Border>
                                         <TextBlock x:Name="Title" Grid.Column="1" Text="{Binding Title}" FontSize="14"
-                                                   Foreground="{StaticResource InkSoft}"
+                                                   Foreground="{DynamicResource InkSoft}"
                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                         <TextBlock Grid.Column="2" Text="{Binding Status}" FontSize="11"
-                                                   Foreground="{StaticResource Seal}" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource Seal}" VerticalAlignment="Center"
                                                    Margin="6,0,0,0" />
                                     </Grid>
                                     <DataTemplate.Triggers>
                                         <DataTrigger Binding="{Binding IsPast}" Value="True">
-                                            <Setter TargetName="Badge" Property="Background" Value="{StaticResource AvatarWash}" />
+                                            <Setter TargetName="Badge" Property="Background" Value="{DynamicResource AvatarWash}" />
                                             <Setter TargetName="Num" Property="Visibility" Value="Collapsed" />
                                             <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
-                                            <Setter TargetName="Title" Property="Foreground" Value="{StaticResource Ink}" />
+                                            <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource Ink}" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding IsCurrent}" Value="True">
-                                            <Setter TargetName="Badge" Property="Background" Value="{StaticResource Seal}" />
-                                            <Setter TargetName="Num" Property="Foreground" Value="{StaticResource OnSeal}" />
+                                            <Setter TargetName="PhaseRowBg" Property="Background" Value="{DynamicResource PaperDim}" />
+                                            <Setter TargetName="Badge" Property="Background" Value="{DynamicResource Seal}" />
+                                            <Setter TargetName="Num" Property="Foreground" Value="{DynamicResource OnSeal}" />
                                             <Setter TargetName="Num" Property="FontWeight" Value="Bold" />
-                                            <Setter TargetName="Title" Property="Foreground" Value="{StaticResource Ink}" />
+                                            <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource Ink}" />
                                             <Setter TargetName="Title" Property="FontWeight" Value="Bold" />
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
@@ -195,17 +199,18 @@
                         </ItemsControl>
 
                         <!-- 当前流程提示：灯泡 + 剧本给的那一句 -->
-                        <Border Background="{StaticResource Bubble}" CornerRadius="12" Padding="12,8" Margin="0,8,0,0">
+                        <Border Background="{DynamicResource Bubble}" BorderThickness="0"
+                                CornerRadius="12" Padding="12,8" Margin="0,8,0,0">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="&#xEA80;" Style="{StaticResource Icon}" FontSize="16"
-                                           Foreground="{StaticResource Seal}" VerticalAlignment="Top" Margin="0,2,8,0" />
+                                           Foreground="{DynamicResource Seal}" VerticalAlignment="Top" Margin="0,2,8,0" />
                                 <StackPanel Grid.Column="1">
                                     <TextBlock x:Name="PhaseHint" Text="{Binding Session.Hint}" FontSize="13" LineHeight="20"
-                                               Foreground="{StaticResource Ink}" TextWrapping="Wrap" />
+                                               Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
                                     <ItemsControl ItemsSource="{Binding Session.PhaseConditions}" Margin="0,3,0,0">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -243,7 +248,7 @@
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
                                 <Setter Property="FontSize" Value="12" />
-                                <Setter Property="Foreground" Value="{StaticResource Seal}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Seal}" />
                                 <Setter Property="Margin" Value="2,0,0,8" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding Session.PendingMaterialSummary}" Value="">
@@ -269,7 +274,8 @@
                                 IsEnabled="{Binding Session.CanSubmitVote}" />
                     </StackPanel>
 
-                    <Border Background="{StaticResource PaperDim}" CornerRadius="10" Padding="10,8" Margin="0,0,0,8"
+                    <Border Background="{DynamicResource PaperDim}" BorderThickness="0"
+                            CornerRadius="10" Padding="10,8" Margin="0,0,0,8"
                             Visibility="{Binding Session.HasVoteSummary, Converter={StaticResource BoolToVisibility}}">
                         <TextBlock Text="{Binding Session.VoteSummaryDisplay}" Style="{StaticResource ChatMeta}" />
                     </Border>
@@ -278,7 +284,7 @@
                     <StackPanel Margin="0,0,0,8"
                                 Visibility="{Binding Session.IsRevealVisible, Converter={StaticResource BoolToVisibility}}">
                         <TextBlock Text="{Binding Session.RevealWarning}" Style="{StaticResource ChatMeta}"
-                                   FontSize="12" Foreground="{StaticResource SealDeep}" Margin="2,0,0,6" />
+                                   FontSize="12" Foreground="{DynamicResource SealDeep}" Margin="2,0,0,6" />
                         <Button x:Name="RevealButton" Content="{Binding Session.RevealLabel}"
                                 Command="{Binding Session.RevealCommand}"
                                 Style="{StaticResource SealButton}" Padding="{StaticResource PadButtonLarge}"
@@ -304,11 +310,11 @@
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
                                 <Setter Property="FontSize" Value="12" />
-                                <Setter Property="Foreground" Value="{StaticResource SealDeep}" />
+                                <Setter Property="Foreground" Value="{DynamicResource SealDeep}" />
                                 <Setter Property="Margin" Value="2,6,0,0" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding Session.StatusIsSuccess}" Value="True">
-                                        <Setter Property="Foreground" Value="{StaticResource InkSoft}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -326,7 +332,7 @@
         </Border>
 
         <!-- 主区：对话 / 公开材料 / 剧本库 / 设置 -->
-        <Border Grid.Column="2" Background="{StaticResource Paper}">
+        <Border Grid.Column="2" Background="{DynamicResource Paper}">
             <ContentControl Content="{Binding Current}" />
         </Border>
 
@@ -337,10 +343,11 @@
         -->
         <Grid x:Name="RestartSheet" Grid.ColumnSpan="3" DataContext="{Binding Host.Session}"
               Visibility="{Binding IsRestartConfirming, Converter={StaticResource BoolToVisibility}}">
-            <Border Background="{StaticResource Scrim}" MouseLeftButtonDown="OnScrimClick" />
+            <Border Background="{DynamicResource Scrim}" MouseLeftButtonDown="OnScrimClick" />
             <Border x:Name="RestartSheetCard" VerticalAlignment="Bottom" HorizontalAlignment="Center"
                     Width="560" MaxWidth="{Binding ActualWidth, ElementName=UiScaleRoot}"
-                    Background="{StaticResource PaperDim}" CornerRadius="28,28,0,0" Padding="28,12,28,28"
+                    Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1,1,1,0"
+                    CornerRadius="28,28,0,0" Padding="28,12,28,28"
                     Effect="{StaticResource SheetShadow}">
                 <Border.RenderTransform>
                     <TranslateTransform />
@@ -366,10 +373,10 @@
                     </Style>
                 </Border.Style>
                 <StackPanel>
-                    <Border Width="36" Height="4" CornerRadius="2" Background="{StaticResource Silver}" Margin="0,0,0,20" />
+                    <Border Width="36" Height="4" CornerRadius="2" Background="{DynamicResource Silver}" Margin="0,0,0,20" />
                     <TextBlock Text="重新开始本局？" Style="{StaticResource DisplaySmall}" />
                     <TextBlock Text="{Binding RestartWarning}" FontSize="14" LineHeight="23" TextWrapping="Wrap"
-                               Foreground="{StaticResource InkSoft}" Margin="0,10,0,22" />
+                               Foreground="{DynamicResource InkSoft}" Margin="0,10,0,22" />
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -384,6 +391,53 @@
                                 IsEnabled="{Binding CanRestart}" />
                     </Grid>
                 </StackPanel>
+            </Border>
+        </Grid>
+
+        <!--
+            ===== 窗内平板入口浮层（借鉴 wpfui ContentDialogHost）=====
+            挂在 UiScaleRoot 内横跨三列，天然跟随 Ctrl+滚轮 整窗缩放与深浅主题热切换；
+            点暗处遮罩或按 Esc 收起。
+        -->
+        <Grid x:Name="TabletJoinSheet" Grid.ColumnSpan="3" Visibility="Collapsed">
+            <Border Background="{DynamicResource Scrim}" MouseLeftButtonDown="OnTabletScrimClick" />
+            <Border x:Name="TabletJoinSheetCard" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    MaxHeight="680" MaxWidth="{Binding ActualWidth, ElementName=UiScaleRoot}"
+                    Background="{DynamicResource Paper}"
+                    BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                    CornerRadius="20" Padding="6" Effect="{StaticResource SheetShadow}">
+                <Border.RenderTransform>
+                    <TranslateTransform />
+                </Border.RenderTransform>
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <Trigger Property="IsVisible" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetProperty="RenderTransform.(TranslateTransform.Y)"
+                                                             From="24" To="0" Duration="0:0:0.18">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Grid>
+                    <views:TabletJoinPanel x:Name="InWindowTabletJoinPanel" DataContext="{Binding Library.Tablet}" />
+                    <Button x:Name="CloseTabletSheetButton" Click="OnCloseTabletSheetClick"
+                            AutomationProperties.Name="关闭平板面板" ToolTip="关闭（Esc）"
+                            Style="{StaticResource TopBarButton}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="0,12,12,0" Padding="8,6">
+                        <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="12" />
+                    </Button>
+                </Grid>
             </Border>
         </Grid>
     </Grid>

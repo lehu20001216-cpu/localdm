@@ -80,6 +80,10 @@ public partial class App : Application
                 Shutdown();
             };
             window.Show();
+            window.Activate();
+            window.Topmost = true;
+            window.Topmost = false;
+            window.Focus();
             await _composition.StartTabletAsync();
         }
         catch (Exception ex)

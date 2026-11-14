@@ -19,7 +19,7 @@
         </Grid.RowDefinitions>
 
         <!-- ===== 顶栏：本局对话 / 公开材料 ===== -->
-        <Border Grid.Row="0" BorderBrush="{StaticResource Rule}" BorderThickness="0,0,0,1" Padding="24,0">
+        <Border Grid.Row="0" BorderThickness="0" Padding="24,0">
             <Grid x:Name="TopBarGrid" Height="48">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -30,18 +30,18 @@
                         <ColumnDefinition Width="Auto" MaxWidth="360" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{Binding ShellTitle}" FontSize="18" FontWeight="Bold"
-                               Foreground="{StaticResource Ink}" VerticalAlignment="Center"
+                    <TextBlock Grid.Column="0" Text="{Binding ShellTitle}" FontSize="16" FontWeight="Bold"
+                               Foreground="{DynamicResource Ink}" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
                     <!-- 主持人在朗读时出现；空闲不显示，不占注意力 -->
                     <Border x:Name="SpeakingPill" Grid.Column="1" CornerRadius="14" Padding="10,4,12,4" Margin="12,0,0,0"
-                            VerticalAlignment="Center" Background="{StaticResource SealWash}"
+                            VerticalAlignment="Center" Background="{DynamicResource SealWash}"
                             Visibility="{Binding IsSpeaking, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel Orientation="Horizontal">
-                            <controls:ActivityDots IsAnimating="{Binding IsSpeaking}" DotBrush="{StaticResource OnSealWash}"
+                            <controls:ActivityDots IsAnimating="{Binding IsSpeaking}" DotBrush="{DynamicResource OnSealWash}"
                                                     VerticalAlignment="Center" Margin="0,0,8,0" />
                             <TextBlock Text="主持人正在说" FontSize="12" FontWeight="SemiBold"
-                                       Foreground="{StaticResource OnSealWash}" VerticalAlignment="Center" />
+                                       Foreground="{DynamicResource OnSealWash}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -63,15 +63,15 @@
         <StackPanel Grid.Row="1">
             <!-- 暂停横幅：进度已保存，说话仍然可以 -->
             <Border Margin="34,14,34,0" Padding="16,12" CornerRadius="12"
-                    Background="{StaticResource SealWash}"
+                    Background="{DynamicResource SealWash}"
                     Visibility="{Binding Session.IsPausedNow, Converter={StaticResource BoolToVisibility}}">
                 <TextBlock Text="本局已暂停，进度已保存。你仍然可以提问；准备继续时，点左侧「继续本局」。"
-                           Style="{StaticResource ChatMeta}" FontSize="12" Foreground="{StaticResource OnSealWash}" />
+                           Style="{StaticResource ChatMeta}" FontSize="12" Foreground="{DynamicResource OnSealWash}" />
             </Border>
 
             <!-- 同步异常：公开消息没存进去。横幅带重试，不能一闪而过，也不能说「已同步」。 -->
             <Border x:Name="PublicSyncErrorBanner" Margin="34,14,34,0" Padding="16,12" CornerRadius="12"
-                    Background="{StaticResource ErrorWash}"
+                    Background="{DynamicResource ErrorWash}"
                     Visibility="{Binding HasPublicSyncError, Converter={StaticResource BoolToVisibility}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -79,7 +79,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="{Binding PublicSyncErrorText}" TextWrapping="Wrap"
-                               Style="{StaticResource ChatMeta}" FontSize="12" Foreground="{StaticResource Ink}" />
+                               Style="{StaticResource ChatMeta}" FontSize="12" Foreground="{DynamicResource Ink}" />
                     <Button Grid.Column="1" Content="重试同步" Command="{Binding RetryPublicSyncCommand}"
                             Style="{StaticResource TopBarButton}" Padding="{StaticResource PadButtonSmall}" Margin="10,0,0,0"
                             VerticalAlignment="Center" />
@@ -92,9 +92,6 @@
                       HorizontalScrollBarVisibility="Disabled" Padding="0,12,0,6"
                       Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}">
             <StackPanel MaxWidth="{Binding ChatMaxWidth}" HorizontalAlignment="Stretch" Margin="24,0">
-                <TextBlock Text="本局对话，从这里继续" Style="{StaticResource ChatMeta}" FontSize="11"
-                           HorizontalAlignment="Center" Margin="0,0,0,14" />
-
                 <ItemsControl x:Name="MessageList" ItemsSource="{Binding Messages}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -105,10 +102,10 @@
                                         <ColumnDefinition Width="52" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="40" Height="40" CornerRadius="20" VerticalAlignment="Top"
-                                            HorizontalAlignment="Left" Background="{StaticResource Seal}">
-                                        <TextBlock Text="&#xE767;" Style="{StaticResource Icon}" FontSize="17"
-                                                   Foreground="{StaticResource OnSeal}" />
+                                    <Border Width="34" Height="34" CornerRadius="10" VerticalAlignment="Top"
+                                            HorizontalAlignment="Left" Background="{DynamicResource SealWash}">
+                                        <TextBlock Text="&#xE767;" Style="{StaticResource Icon}" FontSize="15"
+                                                   Foreground="{DynamicResource OnSealWash}" />
                                     </Border>
                                     <StackPanel Grid.Column="1">
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
@@ -116,7 +113,8 @@
                                         <TextBlock Text=" · " Style="{StaticResource ChatMeta}" FontSize="12" />
                                         <TextBlock Text="{Binding Time}" Style="{StaticResource ChatMeta}" FontSize="12" />
                                     </StackPanel>
-                                    <Border Background="{StaticResource Bubble}" CornerRadius="4,18,18,18"
+                                    <Border Background="{DynamicResource Bubble}" BorderThickness="0"
+                                            CornerRadius="4,18,18,18"
                                             Padding="18,12" HorizontalAlignment="Left">
                                         <TextBlock x:Name="HostProse" Text="{Binding Text}" Style="{StaticResource ChatBody}" />
                                     </Border>
@@ -133,11 +131,12 @@
                                 <!-- 玩家消息 -->
                                 <StackPanel HorizontalAlignment="Right"
                                             Visibility="{Binding IsPlayer, Converter={StaticResource BoolToVisibility}}">
-                                    <Border Background="{StaticResource AvatarWash}" CornerRadius="18,4,18,18"
+                                    <Border Background="{DynamicResource AvatarWash}" BorderThickness="0"
+                                            CornerRadius="18,4,18,18"
                                             Padding="18,12" MaxWidth="{Binding BubbleMaxWidth}" HorizontalAlignment="Right">
                                         <TextBlock Text="{Binding Text}" FontSize="15" TextWrapping="Wrap"
                                                    LineHeight="26" LineStackingStrategy="BlockLineHeight"
-                                                   Foreground="{StaticResource Ink}" />
+                                                   Foreground="{DynamicResource Ink}" />
                                     </Border>
                                     <TextBlock Text="{Binding Time}" Style="{StaticResource ChatMeta}" FontSize="10"
                                                HorizontalAlignment="Right" Margin="0,4,2,0" />
@@ -151,11 +150,11 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Height="1" Background="{StaticResource Rule}" VerticalAlignment="Center" />
+                                    <Border Height="1" Background="{DynamicResource Rule}" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="12" FontWeight="SemiBold"
-                                               Foreground="{StaticResource Seal}" TextAlignment="Center" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource Seal}" TextAlignment="Center" TextWrapping="Wrap"
                                                Margin="14,0" />
-                                    <Border Grid.Column="2" Height="1" Background="{StaticResource Rule}" VerticalAlignment="Center" />
+                                    <Border Grid.Column="2" Height="1" Background="{DynamicResource Rule}" VerticalAlignment="Center" />
                                 </Grid>
                             </Grid>
                         </DataTemplate>
@@ -167,7 +166,7 @@
                     只在真的在做或失败时出现，空闲不占屏，也没有一块常驻的「就绪」。
                 -->
                 <Border x:Name="ActivityRow" Padding="16,14" CornerRadius="16" Margin="52,0,0,8"
-                        Background="{StaticResource PaperDim}"
+                        Background="{DynamicResource PaperDim}" BorderThickness="0"
                         Visibility="{Binding Activity.IsDisplayed, Converter={StaticResource BoolToVisibility}}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -180,13 +179,13 @@
                                                 Visibility="{Binding Activity.IsActive, Converter={StaticResource BoolToVisibility}}">
                             <controls:ActivityDots.Style>
                                 <Style TargetType="{x:Type controls:ActivityDots}">
-                                    <Setter Property="DotBrush" Value="{StaticResource Seal}" />
+                                    <Setter Property="DotBrush" Value="{DynamicResource Seal}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding Activity.Kind}" Value="Speaking">
-                                            <Setter Property="DotBrush" Value="{StaticResource Ink}" />
+                                            <Setter Property="DotBrush" Value="{DynamicResource Ink}" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding Activity.Kind}" Value="Error">
-                                            <Setter Property="DotBrush" Value="{StaticResource SealDeep}" />
+                                            <Setter Property="DotBrush" Value="{DynamicResource SealDeep}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -197,14 +196,14 @@
                             <TextBlock Text="{Binding Activity.Title}" FontSize="13" TextWrapping="Wrap">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{StaticResource InkSoft}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding Activity.IsActive}" Value="True">
-                                                <Setter Property="Foreground" Value="{StaticResource Ink}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource Ink}" />
                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Activity.IsError}" Value="True">
-                                                <Setter Property="Foreground" Value="{StaticResource SealDeep}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource SealDeep}" />
                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -226,13 +225,13 @@
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
                                                         <Setter Property="FontSize" Value="11" />
-                                                        <Setter Property="Foreground" Value="{StaticResource Muted}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Muted}" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsPast}" Value="True">
-                                                                <Setter Property="Foreground" Value="{StaticResource InkSoft}" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
                                                             </DataTrigger>
                                                             <DataTrigger Binding="{Binding IsCurrent}" Value="True">
-                                                                <Setter Property="Foreground" Value="{StaticResource Seal}" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource Seal}" />
                                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
@@ -258,15 +257,12 @@
                       Padding="34,30,34,20"
                       Visibility="{Binding ShowMaterials, Converter={StaticResource BoolToVisibility}}">
             <StackPanel MaxWidth="900" HorizontalAlignment="Left">
-                <TextBlock Text="这里只呈现已经公开的材料编号。未发放的材料不会出现在这里。"
-                           Style="{StaticResource ChatMeta}" FontSize="13" />
-
-                <ItemsControl ItemsSource="{Binding Session.ReleasedMaterials}" Margin="0,26,0,0">
+                <ItemsControl ItemsSource="{Binding Session.ReleasedMaterials}" Margin="0,8,0,0">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,0,0,1" Padding="0,12">
+                            <Border BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="0,12">
                                 <Grid>
-                                    <TextBlock Text="{Binding}" FontSize="14" Foreground="{StaticResource Ink}" />
+                                    <TextBlock Text="{Binding}" FontSize="14" Foreground="{DynamicResource Ink}" />
                                     <TextBlock Text="已发放" Style="{StaticResource ChatMeta}"
                                                HorizontalAlignment="Right" />
                                 </Grid>
@@ -291,11 +287,8 @@
 
                 <!-- 已公开的真相：宽幅按块渲染 -->
                 <StackPanel Visibility="{Binding Session.HasRevealedText, Converter={StaticResource BoolToVisibility}}"
-                            Margin="0,34,0,0">
-                    <Border Height="1" Background="{StaticResource Rule}" Margin="0,0,0,24" />
-                    <TextBlock Text="结局与复盘" Style="{StaticResource DisplaySmall}" FontSize="20" />
-                    <TextBlock Text="等宽排版 · 可横向与纵向滚动查看完整时间线"
-                               Style="{StaticResource ChatMeta}" Margin="0,6,0,20" />
+                            Margin="0,28,0,0">
+                    <TextBlock Text="结局与复盘" Style="{StaticResource DisplaySmall}" FontSize="20" Margin="0,0,0,18" />
 
                     <ItemsControl ItemsSource="{Binding Session.TruthBlocks}">
                         <ItemsControl.ItemTemplate>
@@ -316,7 +309,7 @@
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
                                                                 <TextBlock Text="{Binding Text}" FontSize="19" FontWeight="SemiBold"
-                                                                           Foreground="{StaticResource Seal}" Margin="0,10,0,10" />
+                                                                           Foreground="{DynamicResource Seal}" Margin="0,10,0,10" />
                                                             </ControlTemplate>
                                                         </Setter.Value>
                                                     </Setter>
@@ -328,7 +321,7 @@
                                                                 <TextBlock Text="{Binding Text}" TextWrapping="Wrap"
                                                                            FontSize="15" LineHeight="26"
                                                                            LineStackingStrategy="BlockLineHeight"
-                                                                           Foreground="{StaticResource Ink}" Margin="0,0,0,14" />
+                                                                           Foreground="{DynamicResource Ink}" Margin="0,0,0,14" />
                                                             </ControlTemplate>
                                                         </Setter.Value>
                                                     </Setter>
@@ -337,12 +330,13 @@
                                                     <Setter Property="Template">
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
-                                                                <Border Background="{StaticResource PaperDim}"
+                                                                <Border Background="{DynamicResource PaperDim}"
+                                                                        BorderThickness="0"
                                                                         CornerRadius="16" Padding="18,14" Margin="0,0,0,16">
                                                                     <controls:MonospaceGrid Lines="{Binding Lines}"
                                                                                            CellSize="15"
-                                                                                           TextBrush="{StaticResource Ink}"
-                                                                                           GuideBrush="{StaticResource Rule}" />
+                                                                                           TextBrush="{DynamicResource Ink}"
+                                                                                           GuideBrush="{DynamicResource Rule}" />
                                                                 </Border>
                                                             </ControlTemplate>
                                                         </Setter.Value>
@@ -352,7 +346,8 @@
                                                     <Setter Property="Template">
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
-                                                                <Border Background="{StaticResource PaperDim}"
+                                                                <Border Background="{DynamicResource PaperDim}"
+                                                                        BorderThickness="0"
                                                                         CornerRadius="16" Padding="18,14" Margin="0,0,0,16">
                                                                     <ItemsControl ItemsSource="{Binding Rows}">
                                                                         <ItemsControl.ItemTemplate>
@@ -401,7 +396,7 @@
                 </Grid.RowDefinitions>
 
                 <Border Grid.Row="0" Margin="0,0,0,6" Padding="14,8" CornerRadius="12"
-                        Background="{StaticResource SealWash}"
+                        Background="{DynamicResource SealWash}"
                         Visibility="{Binding HasPendingCorrection, Converter={StaticResource BoolToVisibility}}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -423,13 +418,13 @@
                            Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}">
                     <Button x:Name="AskStatusButton" Content="现在该做什么？"
                             Command="{Binding AskStatusCommand}" Style="{StaticResource TopBarButton}"
-                            FontSize="11" Padding="8,3" BorderBrush="{StaticResource Rule}" BorderThickness="1" Margin="0,0,6,2" />
+                            FontSize="11" Padding="10,4" Background="{DynamicResource PaperDim}" BorderThickness="0" Margin="0,0,6,2" />
                     <Button x:Name="AskRulesButton" Content="再讲一次规则"
                             Command="{Binding AskRulesCommand}" Style="{StaticResource TopBarButton}"
-                            FontSize="11" Padding="8,3" BorderBrush="{StaticResource Rule}" BorderThickness="1" Margin="0,0,0,2" />
+                            FontSize="11" Padding="10,4" Background="{DynamicResource PaperDim}" BorderThickness="0" Margin="0,0,0,2" />
                 </WrapPanel>
 
-                <Border Grid.Row="2" Style="{StaticResource ComposerFrame}" Padding="12,6,8,6" CornerRadius="16">
+                <Border x:Name="ComposerBorder" Grid.Row="2" Style="{StaticResource ComposerFrame}" Padding="12,6,8,6" CornerRadius="16">
                     <StackPanel>
                         <Grid>
                             <TextBox x:Name="InputBox"
@@ -475,7 +470,7 @@
                                 <TextBlock Text="{Binding ComposerHint}" Style="{StaticResource ChatMeta}"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{Binding DictationHint}" Style="{StaticResource ChatMeta}"
-                                           Margin="10,0,0,0" Foreground="{StaticResource Seal}"
+                                           Margin="10,0,0,0" Foreground="{DynamicResource Seal}"
                                            VerticalAlignment="Center"
                                            AutomationProperties.AutomationId="DictationHint"
                                            Visibility="{Binding HasDictationHint, Converter={StaticResource BoolToVisibility}}" />
@@ -488,14 +483,14 @@
                                     Visibility="{Binding DictationAvailable, Converter={StaticResource BoolToVisibility}}">
                                 <Button.Style>
                                     <Style TargetType="Button" BasedOn="{StaticResource SendButton}">
-                                        <Setter Property="Background" Value="{StaticResource PaperDim}" />
-                                        <Setter Property="BorderBrush" Value="{StaticResource Silver}" />
-                                        <Setter Property="Foreground" Value="{StaticResource Ink}" />
+                                        <Setter Property="Background" Value="{DynamicResource Bubble}" />
+                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                        <Setter Property="Foreground" Value="{DynamicResource Ink}" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsListening}" Value="True">
-                                                <Setter Property="Background" Value="{StaticResource Seal}" />
-                                                <Setter Property="BorderBrush" Value="{StaticResource Seal}" />
-                                                <Setter Property="Foreground" Value="{StaticResource OnSeal}" />
+                                                <Setter Property="Background" Value="{DynamicResource Seal}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource Seal}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource OnSeal}" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -507,7 +502,7 @@
                             <!-- 停止随忙碌出现；空输入时发送不可点 -->
                             <Button x:Name="StopButton" Grid.Column="2" Content="■" Width="30" Height="30"
                                     Command="{Binding StopCommand}" Style="{StaticResource SendButton}"
-                                    Background="{StaticResource Ink}" BorderBrush="{StaticResource Ink}"
+                                    Background="{DynamicResource Ink}" BorderBrush="{DynamicResource Ink}"
                                     ToolTip="停止生成或朗读"
                                     Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" />
                             <Button x:Name="SendButton" Grid.Column="2" Content="↑" Width="30" Height="30"
@@ -528,10 +523,10 @@
                                ToolTip="上下文占用：接近上限时会自动把较早的对话整理成备忘">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
-                                <Setter Property="Foreground" Value="{StaticResource Muted}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Muted}" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding ContextUsageHigh}" Value="True">
-                                        <Setter Property="Foreground" Value="{StaticResource Seal}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource Seal}" />
                                         <Setter Property="FontWeight" Value="SemiBold" />
                                     </DataTrigger>
                                 </Style.Triggers>

@@ -50,17 +50,27 @@ public partial class MainWindow
         UseThemedTitleBar(this);
     }
 
-    /// <summary>深色界面配深色标题栏：否则一条白色系统标题栏压在近黑的窗口上。</summary>
+    /// <summary>深浅界面配对应色系的原生标题栏与边框，运行中切换时也会刷新。</summary>
     internal static void UseThemedTitleBar(Window window)
     {
-        if (ThemePalette.UseLight)
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
         {
             return;
         }
 
-        var on = 1;
+        var dark = ThemePalette.UseLight ? 0 : 1;
         // DWMWA_USE_IMMERSIVE_DARK_MODE = 20（Win10 2004 起）；更老的系统调用失败，标题栏保持原样。
-        _ = DwmSetWindowAttribute(new WindowInteropHelper(window).Handle, 20, ref on, sizeof(int));
+        _ = DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            // COLORREF 格式为 0x00BBGGRR：对应 PaperDeep (#1A1714 / #F4F0E9) 与 Rule (#3E3931 / #D3CCC0)。
+            var captionColor = ThemePalette.UseLight ? 0x00E9F0F4 : 0x0014171A;
+            var borderColor = ThemePalette.UseLight ? 0x00C0CCD3 : 0x0031393E;
+            _ = DwmSetWindowAttribute(hwnd, 35, ref captionColor, sizeof(int));
+            _ = DwmSetWindowAttribute(hwnd, 34, ref borderColor, sizeof(int));
+        }
     }
 
     [DllImport("dwmapi.dll")]
@@ -84,6 +94,13 @@ public partial class MainWindow
         });
     }
 
+    /// <summary>平板窗内浮层当前是否打开。</summary>
+    public bool IsTabletSheetOpen => TabletJoinSheet.Visibility == Visibility.Visible;
+
+    /// <summary>打开或关闭主窗口内的平板加入浮层。</summary>
+    public void SetTabletSheetOpen(bool open) =>
+        TabletJoinSheet.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+
     private void OnDialClick(object sender, RoutedEventArgs e) => SetPhasePanelOpen(!IsPhasePanelOpen);
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
@@ -104,6 +121,10 @@ public partial class MainWindow
             shell.Host.Session.CancelRestartCommand.Execute(null);
         }
     }
+
+    private void OnTabletScrimClick(object sender, MouseButtonEventArgs e) => SetTabletSheetOpen(false);
+
+    private void OnCloseTabletSheetClick(object sender, RoutedEventArgs e) => SetTabletSheetOpen(false);
 
     /// <summary>从设置文件读缩放，并记下同一个存储，改完立即写回。</summary>
     public void ApplyUiSettings(SettingsStore settingsStore, ToolSettings settings)
@@ -155,6 +176,23 @@ public partial class MainWindow
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (IsTabletSheetOpen)
+            {
+                SetTabletSheetOpen(false);
+                e.Handled = true;
+                return;
+            }
+
+            if (DataContext is ShellViewModel { Host.Session.IsRestartConfirming: true } shell)
+            {
+                shell.Host.Session.CancelRestartCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+        }
+
         if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
         {
             return;
@@ -194,13 +232,12 @@ public partial class MainWindow
 
     private void OnTabletEntryClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not ShellViewModel { Library.Tablet: { } tablet })
+        if (DataContext is not ShellViewModel { Library.Tablet: not null })
         {
             return;
         }
 
-        var dialog = CreateTabletJoinDialog(tablet);
-        dialog.ShowDialog();
+        SetTabletSheetOpen(!IsTabletSheetOpen);
     }
 
     public Window CreateTabletJoinDialog(TabletJoinViewModel tablet)
@@ -219,10 +256,10 @@ public partial class MainWindow
             SizeToContent = SizeToContent.WidthAndHeight,
             ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = (Brush)FindResource("Paper"),
-            Foreground = (Brush)FindResource("Ink"),
             FontFamily = (FontFamily)FindResource("BodyFace"),
         };
+        dialog.SetResourceReference(BackgroundProperty, "Paper");
+        dialog.SetResourceReference(ForegroundProperty, "Ink");
         dialog.SourceInitialized += (_, _) => UseThemedTitleBar(dialog);
         return dialog;
     }
