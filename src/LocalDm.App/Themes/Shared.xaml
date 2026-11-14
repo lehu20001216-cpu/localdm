@@ -440,9 +440,11 @@
                             </ToggleButton.Template>
                         </ToggleButton>
                         <!-- 可编辑的下拉框（设置页的模型 ID）要有这个文本框，否则打不了字 -->
-                        <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" Margin="0,0,30,0"
-                                 Padding="{TemplateBinding Padding}" Background="Transparent" BorderThickness="0"
-                                 Foreground="{TemplateBinding Foreground}" VerticalContentAlignment="Center"
+                        <TextBox x:Name="PART_EditableTextBox" Style="{x:Null}" Visibility="Collapsed" Margin="0,0,30,0"
+                                 Padding="10,0,4,0" Background="Transparent" BorderThickness="0"
+                                 FontFamily="{TemplateBinding FontFamily}" FontSize="{TemplateBinding FontSize}"
+                                 Foreground="{TemplateBinding Foreground}" CaretBrush="{StaticResource Seal}"
+                                 VerticalAlignment="Stretch" VerticalContentAlignment="Center"
                                  IsReadOnly="{Binding IsReadOnly, RelativeSource={RelativeSource TemplatedParent}}" />
                         <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False" Margin="{TemplateBinding Padding}" Width="Auto"
                                           HorizontalAlignment="Left" VerticalAlignment="Center"

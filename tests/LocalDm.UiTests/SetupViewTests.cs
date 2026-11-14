@@ -149,6 +149,58 @@ public sealed class SetupViewTests
         });
     }
 
+    [Fact]
+    public async Task Editable_model_selector_displays_text_without_clipping()
+    {
+        await WpfRunner.RunAsync(() =>
+        {
+            using var root = new TempRoot();
+            var store = new SettingsStore(
+                Path.Combine(root.Path, "settings.json"),
+                Path.Combine(root.Path, "secrets"));
+            var gateway = new StubGateway();
+            var tts = new SilentTts();
+            var director = new HostDirector(gateway, tts);
+            var setup = new SetupViewModel(store, gateway, tts, director);
+            setup.AvailableModels.Add("test-model");
+            setup.ModelId = "test-model";
+
+            var view = new LocalDm.App.Views.SetupView { DataContext = setup };
+            var window = new System.Windows.Window
+            {
+                Content = view,
+                Width = 900,
+                Height = 700,
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                Left = -20000,
+                Top = -20000
+            };
+            window.Show();
+            try
+            {
+                view.UpdateLayout();
+                var selector = Assert.IsType<System.Windows.Controls.ComboBox>(view.FindName("ModelSelector"));
+                selector.ApplyTemplate();
+                selector.UpdateLayout();
+                var editBox = Assert.IsType<System.Windows.Controls.TextBox>(
+                    selector.Template.FindName("PART_EditableTextBox", selector));
+                Assert.Equal(System.Windows.Visibility.Visible, editBox.Visibility);
+                Assert.Equal("test-model", editBox.Text);
+                Assert.True(editBox.ActualHeight >= 18, $"PART_EditableTextBox 高度过小: {editBox.ActualHeight}");
+                var host = Assert.IsAssignableFrom<System.Windows.FrameworkElement>(
+                    editBox.Template.FindName("PART_ContentHost", editBox));
+                Assert.True(host.ActualHeight >= 16, $"PART_ContentHost 高度过小: {host.ActualHeight}");
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
     private sealed class StubGateway : IMagpieGateway
     {
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
