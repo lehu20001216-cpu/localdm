@@ -475,9 +475,15 @@
                                     CornerRadius="10" Margin="0,4,0,0" Padding="4"
                                     MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
                                     MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                                <ScrollViewer>
-                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
-                                </ScrollViewer>
+                                <Grid>
+                                    <ScrollViewer x:Name="DropDownScroll">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
+                                    </ScrollViewer>
+                                    <TextBlock x:Name="EmptyDropDownHint" Visibility="Collapsed"
+                                               Text="暂无可选项，请先读取列表或直接输入"
+                                               FontSize="13" Foreground="{StaticResource InkSoft}"
+                                               Padding="10,8" TextWrapping="Wrap" />
+                                </Grid>
                             </Border>
                         </Popup>
                     </Grid>
@@ -494,6 +500,10 @@
                         </Trigger>
                         <Trigger Property="IsDropDownOpen" Value="True">
                             <Setter Property="BorderBrush" Value="{StaticResource Seal}" />
+                        </Trigger>
+                        <Trigger Property="HasItems" Value="False">
+                            <Setter TargetName="DropDownScroll" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="EmptyDropDownHint" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Foreground" Value="{StaticResource Muted}" />

@@ -39,7 +39,8 @@
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <ComboBox x:Name="ModelSelector" ItemsSource="{Binding AvailableModels}"
-                                  SelectedItem="{Binding ModelId, Mode=TwoWay}" IsEditable="True"
+                                  Text="{Binding ModelId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  IsEditable="True"
                                   ToolTip="{Binding ModelId}"
                                   Width="260" MinHeight="36" Height="36" VerticalContentAlignment="Center" />
                         <Button x:Name="ListModelsButton" Content="读取列表" Command="{Binding CheckConnectionCommand}"

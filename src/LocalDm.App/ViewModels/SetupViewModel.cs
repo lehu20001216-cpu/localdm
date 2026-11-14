@@ -269,6 +269,10 @@ public sealed class SetupViewModel : ObservableObject
         _settings = await _settingsStore.LoadAsync(cancellationToken);
         MagpieBaseUri = _settings.MagpieBaseUri.ToString();
         ModelId = _settings.ModelId ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(ModelId) && !AvailableModels.Contains(ModelId))
+        {
+            AvailableModels.Add(ModelId);
+        }
         VoiceId = _settings.VoiceId ?? string.Empty;
         AutoRead = _settings.AutoRead;
         ContextWindowTokens = _settings.ContextWindowTokens;
