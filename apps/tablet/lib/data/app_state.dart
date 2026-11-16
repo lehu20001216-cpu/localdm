@@ -28,6 +28,8 @@ class AppState extends ChangeNotifier {
   late RoleBook book;
   late TableUi ui;
   final List<PublicMessage> messages = [];
+  final Map<String, CardViewState> cardViews = {};
+  final Map<String, int> _pendingCardViewOps = {};
   int _nextSequence = 0;
   String? _sessionId;
   int? _generation;
@@ -142,6 +144,8 @@ class AppState extends ChangeNotifier {
     _bookReloadPending = false;
     ui = TableUi.waiting();
     messages.clear();
+    cardViews.clear();
+    _pendingCardViewOps.clear();
     _nextSequence = 0;
     _sessionId = null;
     _generation = null;
@@ -174,6 +178,8 @@ class AppState extends ChangeNotifier {
     openedPages = 0;
     page = 1;
     handbookPage = 1;
+    cardViews.clear();
+    _pendingCardViewOps.clear();
     _bookReloadPending = false;
     online = true;
     reconnectAttempt = 0;
@@ -214,9 +220,12 @@ class AppState extends ChangeNotifier {
       if (genChanged) {
         // 重新开始本局沿用同一个存档 ID、序号从 1 重数：只看 sessionId 认不出来，旧对话和读取位置要在这里清掉。
         messages.clear();
+        cardViews.clear();
+        _pendingCardViewOps.clear();
         _nextSequence = 0;
         unreadTalk = 0;
       }
+      _mergeCardViews(catalog.cardViews);
       if (catalog.storyState == 'None') {
         _leaveRole(Stage.waitingStory);
       } else if (catalog.storyState == 'Preparing') {
@@ -255,12 +264,17 @@ class AppState extends ChangeNotifier {
     if (pub != null) {
       final resetNeeded = pub['sessionId'] != _sessionId && _nextSequence != 0;
       if (pub['sessionId'] != _sessionId) {
-        // 电脑上重新开了一局：序号从头数，旧对话清掉，下一轮从 0 取。
+        // 电脑上重新开了一局：序号从头数，旧对话和卡片已看状态清掉，下一轮从 0 取。
+        if (_sessionId != null) {
+          cardViews.clear();
+          _pendingCardViewOps.clear();
+        }
         _sessionId = pub['sessionId'] as String?;
         messages.clear();
         unreadTalk = 0;
         _nextSequence = 0;
       }
+      _mergeCardViews(Catalog.parseCardViews(pub['cardViews']));
       if (!resetNeeded) {
         final fresh = [for (final m in pub['messages'] as List) PublicMessage.fromJson(m)];
         messages.addAll(fresh);
@@ -284,6 +298,8 @@ class AppState extends ChangeNotifier {
     handbookPage = 1;
     textOffset = 0;
     _bookReloadPending = false;
+    cardViews.clear();
+    _pendingCardViewOps.clear();
     ui = TableUi.waiting();
     stage = next;
   }
@@ -425,6 +441,8 @@ class AppState extends ChangeNotifier {
     curtain = false;
     _bookReloadPending = false;
     messages.clear();
+    cardViews.clear();
+    _pendingCardViewOps.clear();
     _nextSequence = 0;
     _sessionId = null;
     unreadTalk = 0;
@@ -543,6 +561,57 @@ class AppState extends ChangeNotifier {
     reconnectAttempt = value ? 0 : 1;
     _offlineCenter = page;
     notifyListeners();
+  }
+
+  CardViewState cardView(String cardId) =>
+      cardViews[cardId] ?? const CardViewState(seen: false, showBack: false);
+
+  void _mergeCardViews(Map<String, CardViewState> incoming) {
+    for (final entry in incoming.entries) {
+      if ((_pendingCardViewOps[entry.key] ?? 0) > 0) continue;
+      cardViews[entry.key] = entry.value;
+    }
+  }
+
+  /// 记录线索卡的已看与正反面状态；无网络原型模式下保留在内存，连着电脑时同步到全桌。
+  Future<void> recordCardView(String cardId, {bool seen = true, bool? showBack}) async {
+    final card = catalog.cards.where((c) => c.cardId == cardId).firstOrNull;
+    if (card == null || !card.isAvailable) return;
+    final prev = cardView(cardId);
+    final next = CardViewState(
+      seen: prev.seen || seen,
+      showBack: card.hasBack && (showBack ?? prev.showBack),
+    );
+    if (next.seen == prev.seen && next.showBack == prev.showBack) return;
+    cardViews[cardId] = next;
+    notifyListeners();
+
+    final api = this.api;
+    if (api == null) return;
+    final generation = _generation;
+    final sessionId = _sessionId;
+    _pendingCardViewOps[cardId] = (_pendingCardViewOps[cardId] ?? 0) + 1;
+    try {
+      final response = await api.post('/tablet/cards/${Uri.encodeComponent(cardId)}/view', {
+        'seen': next.seen,
+        if (showBack != null) 'showBack': next.showBack,
+      });
+      if (!identical(api, this.api) || _generation != generation || _sessionId != sessionId) return;
+      if (response.statusCode == 200) {
+        final serverState = CardViewState.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+        cardViews[cardId] = serverState;
+        notifyListeners();
+      }
+    } catch (_) {
+      // 网络波动先保留本机刚刚翻开的视图状态，下轮轮询再以电脑为准。
+    } finally {
+      final left = (_pendingCardViewOps[cardId] ?? 1) - 1;
+      if (left <= 0) {
+        _pendingCardViewOps.remove(cardId);
+      } else {
+        _pendingCardViewOps[cardId] = left;
+      }
+    }
   }
 
   /// 断线时还能看的页：内存里只留断线那一刻当前页前后各 2 页。

@@ -181,7 +181,32 @@ public static class TabletWebHost
                 claimedRoles = state.ClaimedRoles,
                 // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
                 mine = state.Session(key).RoleId ?? string.Empty,
+                cardViews = state.CardViewsSnapshot(),
             });
+        });
+
+        // 全桌共享的线索卡翻看与正反面状态：同一局内任意平板翻看后同步给全桌。
+        app.MapPost("/tablet/cards/{cardId}/view", async (string cardId, TabletSpikeState state, HttpContext context) =>
+        {
+            if (TabletSessions.KeyFor(context) is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            var (valid, body) = await TryReadCardViewRequestAsync(context.Request, context.RequestAborted);
+            if (!valid)
+            {
+                return Results.BadRequest();
+            }
+
+            if (!state.TryUpdateCardView(cardId, body?.Seen ?? true, body?.ShowBack, out var updated, out var failure))
+            {
+                return failure is TabletQueryFailure.GroupNotReady
+                    ? Results.Conflict(new { reason = failure.ToString() })
+                    : Results.NotFound();
+            }
+
+            return Results.Json(updated);
         });
 
         // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
@@ -427,6 +452,7 @@ public static class TabletWebHost
             }
 
             var snapshot = await source.ReadAsync(after, context.RequestAborted);
+            state.SyncSession(snapshot.SessionId);
             return Results.Json(new
             {
                 sessionId = snapshot.SessionId,
@@ -443,6 +469,7 @@ public static class TabletWebHost
                 }),
                 nextSequence = snapshot.NextSequence,
                 host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking },
+                cardViews = state.CardViewsSnapshot(),
             });
         });
 
@@ -534,6 +561,31 @@ public static class TabletWebHost
         if (!context.Request.Query.ContainsKey("after")) return true;
         return long.TryParse(context.Request.Query["after"], out after) && after >= 0;
     }
+
+    private static async Task<(bool Valid, CardViewRequest? Request)> TryReadCardViewRequestAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.ContentLength is 0)
+        {
+            return (true, null);
+        }
+
+        try
+        {
+            var payload = await JsonSerializer.DeserializeAsync<CardViewRequest>(
+                request.Body,
+                UiJson,
+                cancellationToken);
+            return (true, payload);
+        }
+        catch (JsonException)
+        {
+            return (false, null);
+        }
+    }
+
+    private sealed record CardViewRequest(bool? Seen, bool? ShowBack);
 
     private sealed record SayRequest(string? Text);
 }

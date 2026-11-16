@@ -116,7 +116,8 @@ public sealed class TtsService : ITtsService, IDisposable
                 var edgeAllowed = (voiceId is null || voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
                     && _edge.IsAvailable();
 
-                foreach (var chunk in SpeechChunks.Split(item.SafeText))
+                var spoken = TtsSpokenText.Normalize(item.SafeText);
+                foreach (var chunk in SpeechChunks.Split(spoken))
                 {
                     linked.Token.ThrowIfCancellationRequested();
 

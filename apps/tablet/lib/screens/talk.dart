@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/models.dart';
 import '../main.dart';
+import '../widgets/markdown_text.dart';
 
 /// 公开对话：全桌可见，认领角色后可以发言（ADR 0012 决定 4，2026-10-28 修订）。
 class TalkScreen extends StatefulWidget {
@@ -169,7 +170,9 @@ class _Message extends StatelessWidget {
                   topLeft: Radius.circular(4),
                 ),
               ),
-              child: Text(m.text, style: TextStyle(fontSize: 18, height: 1.6, color: scheme.onSurface)),
+              child: host
+                  ? markdownText(m.text, style: TextStyle(fontSize: 18, height: 1.6, color: scheme.onSurface))
+                  : Text(m.text, style: TextStyle(fontSize: 18, height: 1.6, color: scheme.onSurface)),
             ),
           ]),
         ),

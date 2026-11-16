@@ -155,7 +155,7 @@
                                             <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" />
                                         </Button>
                                     </StackPanel>
-                                    <TextBlock x:Name="HostProse" Text="{Binding Text}" Style="{StaticResource ChatBody}"
+                                    <TextBlock x:Name="HostProse" controls:MarkdownInlineBehavior.Text="{Binding Text}" Style="{StaticResource ChatBody}"
                                                Margin="32,0,0,0" />
                                 </StackPanel>
 
@@ -355,7 +355,7 @@
                                                     <Setter Property="Template">
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
-                                                                <TextBlock Text="{Binding Text}" Style="{StaticResource DisplaySmall}"
+                                                                <TextBlock controls:MarkdownInlineBehavior.Text="{Binding Text}" Style="{StaticResource DisplaySmall}"
                                                                            FontSize="20" Foreground="{DynamicResource Seal}"
                                                                            TextWrapping="Wrap" Margin="0,14,0,12" />
                                                             </ControlTemplate>
@@ -366,7 +366,7 @@
                                                     <Setter Property="Template">
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
-                                                                <TextBlock Text="{Binding Text}" Style="{StaticResource ChatBody}"
+                                                                <TextBlock controls:MarkdownInlineBehavior.Text="{Binding Text}" Style="{StaticResource ChatBody}"
                                                                            FontSize="16" LineHeight="29" Margin="0,0,0,16" />
                                                             </ControlTemplate>
                                                         </Setter.Value>

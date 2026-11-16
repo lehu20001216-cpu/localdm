@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/app_state.dart';
 import '../main.dart';
+import '../widgets/markdown_text.dart';
 import 'talk.dart';
 
 /// 底部面板统一入口：带拖动把手，可下滑关闭。
@@ -200,7 +201,7 @@ Future<void> showSaySheet(BuildContext context) => _sheet(context, (context) {
                 color: scheme.surfaceContainerHigh,
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Text(m.text, maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, height: 1.5, color: scheme.onSurface)),
+              child: markdownText(m.text, maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, height: 1.5, color: scheme.onSurface)),
             ),
           const SizedBox(height: 6),
         ],
