@@ -48,22 +48,25 @@ public static class TabletWebHost
         builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
         builder.Services.AddSingleton<TabletSpeechService>();
         var app = builder.Build();
-        // 串行化从 IPublicFeedSource 读取对局 ID 与 TabletSpikeState 会话切换/写入边界，
-        // 避免切局瞬间延迟的 /tablet/public 回写覆盖新局，或绕过对局身份校验。
+        // 当数据源未实现 IAuthoritativeSessionSource（仅测试替身/静态源）时串行化回退读取与会话状态更新；
+        // 真实桌面会话通过 IAuthoritativeSessionSource 直接在 WPF Dispatcher 串行边界内完成实时校验与写入。
         var sessionSyncGate = new SemaphoreSlim(1, 1);
 
-        async Task<PublicFeedSnapshot> ReadFeedAndSyncSessionAsync(
+        async Task<T> InvokeWithAuthoritativeSessionAsync<T>(
             IPublicFeedSource feedSource,
-            TabletSpikeState spikeState,
-            long after,
+            Func<string, T> action,
             CancellationToken ct)
         {
+            if (feedSource is IAuthoritativeSessionSource authoritative)
+            {
+                return await authoritative.InvokeWithCurrentSessionAsync(action, ct);
+            }
+
             await sessionSyncGate.WaitAsync(ct);
             try
             {
-                var snapshot = await feedSource.ReadAsync(after, ct);
-                spikeState.SyncSession(snapshot.SessionId);
-                return snapshot;
+                var snap = await feedSource.ReadAsync(long.MaxValue, ct);
+                return action(snap.SessionId);
             }
             finally
             {
@@ -187,7 +190,14 @@ public static class TabletWebHost
                 return Results.Unauthorized();
             }
 
-            var snapshot = await ReadFeedAndSyncSessionAsync(source, state, long.MaxValue, context.RequestAborted);
+            var (liveSessionId, claimedRoles, cardViews) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    state.SyncSession(liveId);
+                    return (liveId, state.ClaimedRoles, state.CardViewsSnapshot());
+                },
+                context.RequestAborted);
 
             var (storyState, storyTitle, roles, cards) = content is SwitchableTabletContent switchable
                 ? switchable.Snapshot is var snap
@@ -200,17 +210,17 @@ public static class TabletWebHost
                 storyTitle,
                 storyState = storyState.ToString(),
                 generation = state.ContentGeneration,
-                sessionId = snapshot.SessionId,
+                sessionId = liveSessionId,
                 roles,
                 cards,
-                claimedRoles = state.ClaimedRoles,
+                claimedRoles,
                 // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
                 mine = state.Session(key).RoleId ?? string.Empty,
-                cardViews = state.CardViewsSnapshot(),
+                cardViews,
             });
         });
 
-        // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在服务端按权威对局/代次/版本号串行校验。
+        // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在真实会话串行边界内按实时对局/代次/版本号原子校验。
         app.MapPost("/tablet/cards/{cardId}/view", async (string cardId, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
@@ -225,31 +235,25 @@ public static class TabletWebHost
                 return Results.BadRequest();
             }
 
-            TabletSpikeState.CardViewUpdateStatus status;
-            TabletSpikeState.TabletCardViewState? updated;
-            TabletSpikeState.TabletCardViewState? current;
-            string? reason;
-            await sessionSyncGate.WaitAsync(context.RequestAborted);
-            try
-            {
-                var snapshot = await source.ReadAsync(long.MaxValue, context.RequestAborted);
-                status = state.TryUpdateCardView(
-                    key,
-                    cardId,
-                    body.Seen ?? true,
-                    body.ShowBack,
-                    body.ExpectedVersion!.Value,
-                    body.SessionId!,
-                    body.Generation!.Value,
-                    snapshot.SessionId,
-                    out updated,
-                    out current,
-                    out reason);
-            }
-            finally
-            {
-                sessionSyncGate.Release();
-            }
+            var (status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    var result = state.TryUpdateCardView(
+                        key,
+                        cardId,
+                        body.Seen ?? true,
+                        body.ShowBack,
+                        body.ExpectedVersion!.Value,
+                        body.SessionId!,
+                        body.Generation!.Value,
+                        liveId,
+                        out var upd,
+                        out var cur,
+                        out var rsn);
+                    return (result, upd, cur, rsn);
+                },
+                context.RequestAborted);
 
             return status switch
             {
@@ -503,7 +507,26 @@ public static class TabletWebHost
                 return Results.BadRequest();
             }
 
-            var snapshot = await ReadFeedAndSyncSessionAsync(source, state, after, context.RequestAborted);
+            var snapshot = await source.ReadAsync(after, context.RequestAborted);
+            var (liveSessionId, cardViews) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    state.SyncSession(liveId);
+                    return (liveId, state.CardViewsSnapshot());
+                },
+                context.RequestAborted);
+            if (!string.Equals(snapshot.SessionId, liveSessionId, StringComparison.Ordinal))
+            {
+                // 查库等待期间桌面已切局：不得沿用或暴露旧局消息/对局号，直接以实时对局空段响应。
+                snapshot = new PublicFeedSnapshot
+                {
+                    SessionId = liveSessionId,
+                    Messages = [],
+                    NextSequence = 0,
+                };
+            }
+
             return Results.Json(new
             {
                 sessionId = snapshot.SessionId,
@@ -520,7 +543,7 @@ public static class TabletWebHost
                 }),
                 nextSequence = snapshot.NextSequence,
                 host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking },
-                cardViews = state.CardViewsSnapshot(),
+                cardViews,
             });
         });
 

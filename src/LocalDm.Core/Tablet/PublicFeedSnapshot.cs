@@ -37,3 +37,13 @@ public interface IPublicFeedSource
     /// <summary>取本局在 after 之后的公开消息，以及当前环节。</summary>
     Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// 能在桌面会话切换的同一串行上下文（例如 WPF UI Dispatcher）内读取实时对局 ID 并同步完成校验的能力，
+/// 避免异步读取公开消息期间桌面端切换新局引起的跨局写入竞争。
+/// </summary>
+public interface IAuthoritativeSessionSource
+{
+    /// <summary>在对局切换的同一串行边界内读取当前实时对局 ID（无对局时为空串）并执行 <paramref name="action"/>。</summary>
+    Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken);
+}

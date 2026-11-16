@@ -4,8 +4,15 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Windows.Threading;
+using LocalDm.App;
+using LocalDm.App.ViewModels;
+using LocalDm.Core.Game;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
+using LocalDm.Infrastructure.Storage;
 using LocalDm.Tablet;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
@@ -488,6 +495,127 @@ public sealed class TabletCardViewStateTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task InFlight_old_session_snapshot_cannot_commit_after_game_switch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        Dispatcher? dispatcher = null;
+        var ready = new ManualResetEventSlim();
+        var uiThread = new Thread(() =>
+        {
+            dispatcher = Dispatcher.CurrentDispatcher;
+            ready.Set();
+            Dispatcher.Run();
+        });
+        uiThread.SetApartmentState(ApartmentState.STA);
+        uiThread.IsBackground = true;
+        uiThread.Start();
+        ready.Wait(ct);
+
+        try
+        {
+            var pkg = SyntheticPackage.Create();
+            var sessionA = SyntheticPackage.NewSession("session-A");
+            var sessionB = SyntheticPackage.NewSession("session-B");
+            var sessionC = SyntheticPackage.NewSession("session-C");
+            using var store = new SessionStore(Path.Combine(root, "sessions"));
+            var sessionView = await dispatcher!.InvokeAsync(() =>
+            {
+                var vm = new SessionViewModel(new CommandDispatcher(store));
+                vm.Attach(pkg, sessionA);
+                return vm;
+            });
+
+            var enteredSessionARead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseSessionARead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var blockingFeed = new BlockingSessionMessageFeed("session-A", enteredSessionARead, releaseSessionARead);
+            var feedSource = new CurrentSessionPublicFeedSource(blockingFeed, () => sessionView, dispatcher);
+
+            var port = FreePort();
+            var content = new TestCardContent();
+            var app = TabletWebHost.Create(
+                content,
+                feedSource,
+                ["--urls", $"http://127.0.0.1:{port}"],
+                root);
+            await app.StartAsync(ct);
+            try
+            {
+                var baseAddress = new Uri($"http://127.0.0.1:{port}");
+                var tablet = Device(baseAddress, "deviceF013Race123456");
+                Assert.Equal(HttpStatusCode.OK, (await tablet.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+                // 1) 在对局 A 下启动读取公开消息并在数据库查询处挂起；期间在 UI Dispatcher 上切换到对局 B。
+                var inFlightPollA = tablet.GetAsync("/tablet/public?after=0", ct);
+                await enteredSessionARead.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+                await dispatcher.InvokeAsync(() => sessionView.Attach(pkg, sessionB));
+
+                // 在旧库查询仍挂起时，旧局 POST 也不能被阻塞或放行：必须立即在实时会话边界被判为 409。
+                var postWhilePollPausedTask = tablet.PostAsJsonAsync(
+                    "/tablet/cards/card-back/view",
+                    new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-A", generation = 0 },
+                    ct);
+                var completedInTime = await Task.WhenAny(postWhilePollPausedTask, Task.Delay(TimeSpan.FromSeconds(2), ct));
+                Assert.Same(postWhilePollPausedTask, completedInTime);
+                Assert.Equal(HttpStatusCode.Conflict, (await postWhilePollPausedTask).StatusCode);
+
+                // 释放对局 A 的延迟数据库快照后，不得将权威会话回退为 A，且随后到达的 A 局 POST 仍必须返回 409。
+                releaseSessionARead.SetResult();
+                using var pollAResponse = await inFlightPollA;
+                Assert.Equal(HttpStatusCode.OK, pollAResponse.StatusCode);
+                using var pollADoc = JsonDocument.Parse(await pollAResponse.Content.ReadAsStringAsync(ct));
+                Assert.Equal("session-B", pollADoc.RootElement.GetProperty("sessionId").GetString());
+                Assert.Empty(pollADoc.RootElement.GetProperty("cardViews").EnumerateObject());
+
+                Assert.Equal(
+                    HttpStatusCode.Conflict,
+                    (await tablet.PostAsJsonAsync(
+                        "/tablet/cards/card-single/view",
+                        new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-A", generation = 0 },
+                        ct)).StatusCode);
+
+                // 2) 若 B 局 POST 在 Dispatcher 切到 C 局期间进入队列，切局完成后旧 B 请求也必须返回 409 且 C 局卡片为空。
+                var holdingDispatcher = new ManualResetEventSlim();
+                var releaseDispatcherSwitch = new ManualResetEventSlim();
+                var switchOp = dispatcher.InvokeAsync(() =>
+                {
+                    holdingDispatcher.Set();
+                    releaseDispatcherSwitch.Wait(ct);
+                    sessionView.Attach(pkg, sessionC);
+                });
+                holdingDispatcher.Wait(ct);
+
+                var postDuringSwitch = tablet.PostAsJsonAsync(
+                    "/tablet/cards/card-back/view",
+                    new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-B", generation = 0 },
+                    ct);
+                await Task.Delay(80, ct);
+                releaseDispatcherSwitch.Set();
+                await switchOp;
+
+                Assert.Equal(HttpStatusCode.Conflict, (await postDuringSwitch).StatusCode);
+                using var pubC = JsonDocument.Parse(await tablet.GetStringAsync("/tablet/public?after=0", ct));
+                Assert.Equal("session-C", pubC.RootElement.GetProperty("sessionId").GetString());
+                Assert.Empty(pubC.RootElement.GetProperty("cardViews").EnumerateObject());
+            }
+            finally
+            {
+                releaseSessionARead.TrySetResult();
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            dispatcher?.InvokeShutdown();
+            uiThread.Join(TimeSpan.FromSeconds(5));
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private HttpClient Device(Uri baseAddress, string id)
     {
         var client = new HttpClient(new HttpClientHandler { UseCookies = false })
@@ -591,6 +719,30 @@ public sealed class TabletCardViewStateTests : IDisposable
             bytes = [];
             contentType = "image/png";
             return false;
+        }
+    }
+
+    private sealed class BlockingSessionMessageFeed(
+        string blockedSessionId,
+        TaskCompletionSource entered,
+        TaskCompletionSource release) : IPublicMessageFeed
+    {
+        public Task<PublicMessage> AppendPublicMessageAsync(PublicMessage message, CancellationToken cancellationToken) =>
+            Task.FromResult(message);
+
+        public async Task<IReadOnlyList<PublicMessage>> ReadPublicMessagesAsync(
+            string sessionId,
+            long afterSequence,
+            int limit,
+            CancellationToken cancellationToken)
+        {
+            if (string.Equals(sessionId, blockedSessionId, StringComparison.Ordinal))
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(cancellationToken);
+            }
+
+            return [];
         }
     }
 }
