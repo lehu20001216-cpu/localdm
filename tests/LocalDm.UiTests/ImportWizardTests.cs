@@ -311,6 +311,40 @@ public sealed class ImportWizardTests
     }
 
     [Fact]
+    public void Two_pdfs_in_same_group_have_independent_page_layers_and_file_refs()
+    {
+        var wizard = NewWizard(Path.GetTempPath());
+        var pages = new[]
+        {
+            new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "A1", FileId = "file-a", SpanId = "sp-a" },
+            new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "B1", FileId = "file-b", SpanId = "sp-b" },
+        };
+        var sources = new[]
+        {
+            new SourceFile { FileId = "file-a", PrivatePath = "a.pdf", ContentHash = new string('a', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            new SourceFile { FileId = "file-b", PrivatePath = "b.pdf", ContentHash = new string('b', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+        };
+        wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "组织", RelativePath = "组织", Files = ["a.pdf", "b.pdf"], Kind = ScriptGroupKind.Organizer, GuessReason = "test" }));
+        var setExt = typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        setExt.Invoke(wizard, [new ScriptExtraction { Pages = pages, Sources = sources, FailedPages = [], BlankFiles = [] }]);
+        var update = typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        update.Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null]);
+
+        Assert.Equal(2, wizard.LayeringPages.Count);
+        wizard.LayeringPages[0].Layer = "公共流程";
+        wizard.LayeringPages[1].Layer = "真相";
+        wizard.FlowSteps.Add(new ImportFlowStepRow { Title = "真相", Kind = ScriptStepKind.Reveal });
+        var flow = wizard.BuildFlow();
+
+        Assert.Single(flow.Layering!.PublicPageRefs);
+        Assert.Equal("file-a", flow.Layering.PublicPageRefs[0].FileId);
+        Assert.Single(flow.Layering.TruthPageRefs);
+        Assert.Equal("file-b", flow.Layering.TruthPageRefs[0].FileId);
+        Assert.Empty(flow.Layering.PublicPages);
+        Assert.False(string.IsNullOrWhiteSpace(flow.Layering.PublicLayerReviewFingerprint));
+    }
+
+    [Fact]
     public async Task Library_lists_the_new_package_after_a_finished_import()
     {
         await WpfRunner.RunAsync(async () =>

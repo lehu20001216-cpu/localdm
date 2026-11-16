@@ -330,7 +330,7 @@ class AppState extends ChangeNotifier {
     final table = await api.json('/tablet/ui');
     if (!identical(api, this.api)) return;
     ui = table != null ? TableUi.fromJson(table) : TableUi.waiting();
-    final voteKey = '${_sessionId ?? ''}::${ui.phaseTitle}';
+    final voteKey = '${ui.sessionId}::${ui.voteRoundId ?? '${ui.phaseId}:${ui.revision}'}';
     if (_lastVotePhaseKey != voteKey) {
       hasVotedThisPhase = false;
     }
@@ -483,12 +483,25 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<({bool ok, String message})> executeFlow(String kind) async {
+  Future<({bool ok, String message})> executeFlow(
+    String kind, {
+    String? sessionId,
+    int? contentGeneration,
+    String? phaseId,
+    int? expectedRevision,
+  }) async {
     final api = this.api;
     if (api == null) return (ok: false, message: '未连上电脑');
     try {
       final opId = 'flow-${DateTime.now().microsecondsSinceEpoch}';
-      final response = await api.post('/tablet/flow', {'kind': kind, 'operationId': opId});
+      final response = await api.post('/tablet/flow', {
+        'kind': kind,
+        'operationId': opId,
+        'sessionId': sessionId ?? ui.sessionId,
+        'contentGeneration': contentGeneration ?? ui.contentGeneration,
+        'phaseId': phaseId ?? ui.phaseId,
+        'expectedRevision': expectedRevision ?? ui.revision,
+      });
       final j = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
       final ok = j['ok'] == true;
       if (ok) await refreshNow();
@@ -502,13 +515,22 @@ class AppState extends ChangeNotifier {
     final api = this.api;
     if (api == null) return (ok: false, message: '未连上电脑');
     try {
-      final opId = 'vote-${myRoleId ?? 'me'}-${ui.phaseTitle}-${DateTime.now().microsecondsSinceEpoch}';
-      final response = await api.post('/tablet/vote', {'targetRoleId': targetRoleId, 'operationId': opId});
+      final roundKey = '${ui.sessionId}::${ui.voteRoundId ?? '${ui.phaseId}:${ui.revision}'}';
+      final opId = 'vote-${myRoleId ?? 'me'}-$roundKey-${DateTime.now().microsecondsSinceEpoch}';
+      final response = await api.post('/tablet/vote', {
+        'targetRoleId': targetRoleId,
+        'operationId': opId,
+        'sessionId': ui.sessionId,
+        'contentGeneration': ui.contentGeneration,
+        'phaseId': ui.phaseId,
+        'expectedRevision': ui.revision,
+        if (ui.voteRoundId != null) 'voteRoundId': ui.voteRoundId,
+      });
       final j = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
       final ok = j['ok'] == true;
       if (ok) {
         hasVotedThisPhase = true;
-        _lastVotePhaseKey = '${_sessionId ?? ''}::${ui.phaseTitle}';
+        _lastVotePhaseKey = roundKey;
         notifyListeners();
         await refreshNow();
         final sub = j['submittedCount'] ?? 0;

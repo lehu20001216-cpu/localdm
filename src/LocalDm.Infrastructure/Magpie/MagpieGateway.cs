@@ -171,6 +171,9 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
+        var seenDone = false;
+        string? finishReason = null;
+
         while (!cancellationToken.IsCancellationRequested)
         {
             var line = await reader.ReadLineAsync(cancellationToken);
@@ -197,6 +200,7 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
 
             if (string.Equals(json, "[DONE]", StringComparison.Ordinal))
             {
+                seenDone = true;
                 break;
             }
 
@@ -215,7 +219,19 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
                 continue;
             }
 
-            var delta = chunk.Choices?.FirstOrDefault()?.Delta?.Content ?? string.Empty;
+            var firstChoice = chunk.Choices?.FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(firstChoice?.FinishReason))
+            {
+                finishReason = firstChoice.FinishReason;
+                if (!string.Equals(finishReason, "stop", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new DomainRuleException(
+                        DomainErrorCode.MODEL_FAILED,
+                        $"模型流式回复未正常结束（finish_reason={finishReason}）。");
+                }
+            }
+
+            var delta = firstChoice?.Delta?.Content ?? string.Empty;
             MagpieUsage? usage = null;
             if (chunk.Usage?.PromptTokens is int pt)
             {
@@ -227,6 +243,11 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
             {
                 yield return new MagpieStreamChunk(delta, usage);
             }
+        }
+
+        if (!seenDone)
+        {
+            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型流式连接提前结束，未收到 [DONE] 标记。");
         }
     }
 
@@ -382,6 +403,9 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
     {
         [JsonPropertyName("delta")]
         public DeltaDto? Delta { get; set; }
+
+        [JsonPropertyName("finish_reason")]
+        public string? FinishReason { get; set; }
     }
 
     private sealed class DeltaDto

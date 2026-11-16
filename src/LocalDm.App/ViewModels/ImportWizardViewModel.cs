@@ -279,12 +279,18 @@ public sealed class ImportLayeringPageRow : ObservableObject
 
     public string GroupName { get; init; } = string.Empty;
 
+    public string FileId { get; init; } = string.Empty;
+
+    public string FileName { get; init; } = string.Empty;
+
     public int PageNumber { get; }
 
     /// <summary>这一页没有识别到文字；只有人把它改成「不入包」才算确认过。</summary>
     public bool HasNoText { get; init; }
 
-    public string PageLabel => string.IsNullOrEmpty(GroupName) ? $"第 {PageNumber} 页" : $"{GroupName} · 第 {PageNumber} 页";
+    public string PageLabel => string.IsNullOrEmpty(GroupName)
+        ? (string.IsNullOrEmpty(FileName) ? $"第 {PageNumber} 页" : $"{FileName} · 第 {PageNumber} 页")
+        : (string.IsNullOrEmpty(FileName) ? $"{GroupName} · 第 {PageNumber} 页" : $"{GroupName} · {FileName} · 第 {PageNumber} 页");
 
     public IReadOnlyList<string> LayerOptions { get; } = ["公共流程", "真相", "主持人专用", "不入包"];
 
@@ -809,16 +815,25 @@ public sealed class ImportWizardViewModel : ObservableObject
             .Where(row => row.Kind == ScriptGroupKind.Truth)
             .Select(row => row.Name)
             .ToArray();
+        var truthGroupSet = truthGroupNames.ToHashSet(StringComparer.Ordinal);
+        var selectedFlowPages = _selectedFlowDraftPages;
+        var draftPages = selectedFlowPages.Count > 0
+            ? _extraction.Pages
+                .Where(page => !truthGroupSet.Contains(page.Group)
+                               && selectedFlowPages.Contains((page.Group, page.FileId, page.PageNumber)))
+                .Select(page => new FlowDraftPage(page.PageNumber, $"[{page.Group} {Path.GetFileName(page.FileId)} 第{page.PageNumber}页]\n{page.Text}"))
+                .ToArray()
+            : _extraction.Pages
+                .Where(page => organizerGroupNames.Contains(page.Group))
+                .Select(page => new FlowDraftPage(page.PageNumber, page.Text))
+                .ToArray();
         var input = new FlowDraftInput
         {
             Title = Title,
             PlayerCount = PlayerCount,
             OrganizerGroupName = OrganizerGroupName ?? string.Empty,
             TruthGroupNames = truthGroupNames,
-            OrganizerPages = _extraction.Pages
-                .Where(page => organizerGroupNames.Contains(page.Group))
-                .Select(page => new FlowDraftPage(page.PageNumber, page.Text))
-                .ToArray(),
+            OrganizerPages = draftPages,
             MaterialGroupNames = _extraction.Pages
                 .Where(page => page.GroupKind == RealScriptPackageBuilder.ExtractedGroupKind.Material)
                 .Select(page => page.Group)
@@ -907,55 +922,104 @@ public sealed class ImportWizardViewModel : ObservableObject
         RaiseCommandStates();
     }
 
-    /// <summary>④ 页的分层摘要：支持 0..N 个组织者/真相分组与逐页纠偏。</summary>
-    private void UpdateLayeringPages(IReadOnlyList<int> truthPages, IReadOnlyList<int> ignoredPages)
+    private readonly HashSet<(string Group, string FileId, int PageNumber)> _selectedFlowDraftPages = [];
+
+    /// <summary>供人工勾选跨来源流程依据页（例如在无组织者手册时选取角色本的某一页）。</summary>
+    public void SetFlowDraftPageSelected(string groupName, string fileId, int pageNumber, bool selected)
+    {
+        var key = (groupName, fileId, pageNumber);
+        if (selected)
+        {
+            _selectedFlowDraftPages.Add(key);
+        }
+        else
+        {
+            _selectedFlowDraftPages.Remove(key);
+        }
+    }
+
+    public Task RedraftFlowWithSelectedPagesAsync(CancellationToken cancellationToken = default) =>
+        DraftFlowAsync(cancellationToken);
+
+    /// <summary>④ 页的分层摘要：按 (GroupName, FileId, PageNumber) 独立收集每份 PDF/图片页，绝不合并不同文件的同页号。</summary>
+    private void UpdateLayeringPages(
+        IReadOnlyList<int> truthPages,
+        IReadOnlyList<int> ignoredPages,
+        ScriptLayering? existingLayering = null)
     {
         LayeringPages.Clear();
         var reviewGroups = Groups
             .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
             .ToDictionary(row => row.Name, row => row.Kind, StringComparer.Ordinal);
 
-        var collected = new List<(string Group, int PageNumber, bool HasNoText)>();
+        var fileById = _extraction?.Sources.ToDictionary(f => f.FileId, StringComparer.Ordinal)
+            ?? new Dictionary<string, SourceFile>(StringComparer.Ordinal);
+        var collected = new List<(string Group, string FileId, string FileName, int PageNumber, bool HasNoText, bool MultiFileGroup)>();
+
         foreach (var (groupName, groupKind) in reviewGroups)
         {
-            var groupPages = _extraction?.Pages
+            var groupExtracted = _extraction?.Pages
                 .Where(page => string.Equals(page.Group, groupName, StringComparison.Ordinal))
-                .Select(page => page.PageNumber)
-                .Distinct()
-                .OrderBy(page => page)
                 .ToArray() ?? [];
-
-            var groupFileIds = _extraction?.Pages
-                .Where(page => string.Equals(page.Group, groupName, StringComparison.Ordinal))
+            var groupFileIds = groupExtracted
                 .Select(page => page.FileId)
-                .ToHashSet(StringComparer.Ordinal) ?? [];
-            var noTextPages = _extraction?.Sources
-                .Where(file => groupFileIds.Contains(file.FileId) && ScriptFileTypes.IsPdf(file.PrivatePath))
-                .SelectMany(file => Enumerable.Range(1, file.PageCount))
-                .Except(groupPages)
-                .Distinct()
-                .OrderBy(page => page)
-                .ToArray() ?? [];
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(id => id, StringComparer.Ordinal)
+                .ToArray();
+            var multiFile = groupFileIds.Length > 1;
+            var hasAmbiguousPageNumbers = groupExtracted
+                .GroupBy(p => p.PageNumber)
+                .Any(g => g.Select(p => p.FileId).Distinct(StringComparer.Ordinal).Count() > 1);
 
-            foreach (var page in groupPages.Concat(noTextPages).Distinct().OrderBy(p => p))
+            foreach (var fileId in groupFileIds)
             {
-                collected.Add((groupName, page, noTextPages.Contains(page)));
+                var filePages = groupExtracted
+                    .Where(page => string.Equals(page.FileId, fileId, StringComparison.Ordinal))
+                    .Select(page => page.PageNumber)
+                    .Distinct()
+                    .OrderBy(p => p)
+                    .ToArray();
+                var fileName = fileById.TryGetValue(fileId, out var src) ? Path.GetFileName(src.PrivatePath) : fileId;
+                var noTextPages = src is not null && ScriptFileTypes.IsPdf(src.PrivatePath)
+                    ? Enumerable.Range(1, src.PageCount).Except(filePages).Distinct().OrderBy(p => p).ToArray()
+                    : Array.Empty<int>();
+
+                foreach (var page in filePages.Concat(noTextPages).Distinct().OrderBy(p => p))
+                {
+                    collected.Add((groupName, fileId, fileName, page, noTextPages.Contains(page), hasAmbiguousPageNumbers || (multiFile && src is not null && ScriptFileTypes.IsPdf(src.PrivatePath))));
+                }
             }
         }
 
         foreach (var item in collected)
         {
             var isTruthGroup = reviewGroups.GetValueOrDefault(item.Group) == ScriptGroupKind.Truth;
-            var layer = isTruthGroup
+            bool MatchesRef(IReadOnlyList<ScriptPageRef>? refs) =>
+                refs is not null && refs.Any(r =>
+                    string.Equals(r.GroupName, item.Group, StringComparison.Ordinal)
+                    && r.PageNumber == item.PageNumber
+                    && (r.FileId is null || string.Equals(r.FileId, item.FileId, StringComparison.Ordinal)));
+
+            var layer = isTruthGroup || MatchesRef(existingLayering?.TruthPageRefs)
                 ? "真相"
-                : truthPages.Contains(item.PageNumber)
-                    ? "真相"
-                    : ignoredPages.Contains(item.PageNumber)
+                : MatchesRef(existingLayering?.PublicPageRefs)
+                    ? "公共流程"
+                    : MatchesRef(existingLayering?.IgnoredPageRefs)
                         ? "不入包"
-                        : "主持人专用";
+                        : MatchesRef(existingLayering?.HostOnlyPageRefs)
+                            ? "主持人专用"
+                            : !item.MultiFileGroup && existingLayering?.PublicPages.Contains(item.PageNumber) == true
+                                ? "公共流程"
+                                : !item.MultiFileGroup && truthPages.Contains(item.PageNumber)
+                                    ? "真相"
+                                    : !item.MultiFileGroup && ignoredPages.Contains(item.PageNumber)
+                                        ? "不入包"
+                                        : "主持人专用";
             var row = new ImportLayeringPageRow(item.PageNumber, layer)
             {
-                GroupName = reviewGroups.Count > 1 ? item.Group : string.Empty,
+                GroupName = item.Group,
+                FileId = item.FileId,
+                FileName = item.MultiFileGroup ? item.FileName : string.Empty,
                 HasNoText = item.HasNoText,
             };
             row.Changed += (_, _) => OnPropertyChanged(nameof(LayeringNotice));
@@ -1134,44 +1198,56 @@ public sealed class ImportWizardViewModel : ObservableObject
         var truthGroups = Groups.Where(row => row.Kind == ScriptGroupKind.Truth).Select(row => row.Name).ToArray();
         string GroupOf(ImportLayeringPageRow page) =>
             !string.IsNullOrEmpty(page.GroupName) ? page.GroupName : (primaryOrganizer ?? string.Empty);
+        string? FileOf(ImportLayeringPageRow page) =>
+            string.IsNullOrEmpty(page.FileId) ? null : page.FileId;
 
         var publicRefs = LayeringPages
             .Where(page => page.Layer == "公共流程" && !string.IsNullOrEmpty(GroupOf(page)))
-            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber))
+            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber, FileOf(page)))
             .ToArray();
         var truthRefs = LayeringPages
             .Where(page => page.Layer == "真相" && !string.IsNullOrEmpty(GroupOf(page)))
-            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber))
+            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber, FileOf(page)))
             .ToArray();
         var hostOnlyRefs = LayeringPages
             .Where(page => page.Layer == "主持人专用" && !string.IsNullOrEmpty(GroupOf(page)))
-            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber))
+            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber, FileOf(page)))
             .ToArray();
         var ignoredRefs = LayeringPages
             .Where(page => page.Layer == "不入包" && !string.IsNullOrEmpty(GroupOf(page)))
-            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber))
+            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber, FileOf(page)))
             .ToArray();
 
-        var publicPages = LayeringPages.Where(page => page.Layer == "公共流程" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
-        var truthPages = LayeringPages.Where(page => page.Layer == "真相" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
-        var ignoredPages = LayeringPages.Where(page => page.Layer == "不入包" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
+        var hasAmbiguousPrimary = !string.IsNullOrEmpty(primaryOrganizer)
+            && LayeringPages.Where(p => string.Equals(p.GroupName, primaryOrganizer, StringComparison.Ordinal))
+                .GroupBy(p => p.PageNumber)
+                .Any(g => g.Select(p => p.FileId).Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).Count() > 1);
+
+        var publicPages = hasAmbiguousPrimary ? [] : LayeringPages.Where(page => page.Layer == "公共流程" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
+        var truthPages = hasAmbiguousPrimary ? [] : LayeringPages.Where(page => page.Layer == "真相" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
+        var ignoredPages = hasAmbiguousPrimary ? [] : LayeringPages.Where(page => page.Layer == "不入包" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
+
+        var layering = new ScriptLayering
+        {
+            OrganizerGroup = primaryOrganizer,
+            TruthGroups = truthGroups,
+            GroupKinds = Groups.ToDictionary(row => row.Name, row => row.Kind.ToString(), StringComparer.Ordinal),
+            PublicPages = publicPages,
+            TruthPages = truthPages,
+            IgnoredPages = ignoredPages,
+            PublicPageRefs = publicRefs,
+            TruthPageRefs = truthRefs,
+            HostOnlyPageRefs = hostOnlyRefs,
+            IgnoredPageRefs = ignoredRefs,
+        };
+        var reviewFingerprint = _extraction is not null
+            ? ScriptLayering.ComputeReviewFingerprint(_extraction.Sources, layering)
+            : null;
 
         return new ScriptFlow
         {
             Steps = steps,
-            Layering = new ScriptLayering
-            {
-                OrganizerGroup = primaryOrganizer,
-                TruthGroups = truthGroups,
-                GroupKinds = Groups.ToDictionary(row => row.Name, row => row.Kind.ToString(), StringComparer.Ordinal),
-                PublicPages = publicPages,
-                TruthPages = truthPages,
-                IgnoredPages = ignoredPages,
-                PublicPageRefs = publicRefs,
-                TruthPageRefs = truthRefs,
-                HostOnlyPageRefs = hostOnlyRefs,
-                IgnoredPageRefs = ignoredRefs,
-            },
+            Layering = layering with { PublicLayerReviewFingerprint = reviewFingerprint },
         };
     }
 
@@ -1369,7 +1445,10 @@ public sealed class ImportWizardViewModel : ObservableObject
                 });
             }
 
-            UpdateLayeringPages(existing.Layering?.TruthPages ?? [], existing.Layering?.IgnoredPages ?? []);
+            UpdateLayeringPages(
+                existing.Layering?.TruthPages ?? [],
+                existing.Layering?.IgnoredPages ?? [],
+                existing.Layering);
             ApplySpoilerCheck();
             Step = ImportWizardStep.Flow;
             Status = "改完环节后确认，会生成新版本的包。";

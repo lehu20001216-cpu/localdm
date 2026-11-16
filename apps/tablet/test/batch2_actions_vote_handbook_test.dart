@@ -106,4 +106,38 @@ void main() {
     expect(find.text('公开流程'), findsOneWidget);
     expect(find.text('真相复盘'), findsOneWidget);
   });
+
+  test('two vote phases with same title allow distinct ballots via voteRoundId', () {
+    final ui1 = TableUi.fromJson({
+      'sessionId': 's1',
+      'contentGeneration': 1,
+      'phaseId': 'vote-1',
+      'revision': 5,
+      'voteRoundId': 's1:vote-1:5',
+      'phaseTitle': '投票',
+      'phaseIndex': 3,
+      'phaseCount': 5,
+      'phases': [],
+      'controlsNote': '可在平板或电脑上操作',
+      'pendingMaterialCount': 0,
+      'releasedMaterialCount': 0,
+    });
+    final ui2 = TableUi.fromJson({
+      'sessionId': 's1',
+      'contentGeneration': 1,
+      'phaseId': 'vote-2',
+      'revision': 9,
+      'voteRoundId': 's1:vote-2:9',
+      'phaseTitle': '投票',
+      'phaseIndex': 4,
+      'phaseCount': 5,
+      'phases': [],
+      'controlsNote': '可在平板或电脑上操作',
+      'pendingMaterialCount': 0,
+      'releasedMaterialCount': 0,
+    });
+
+    expect(ui1.phaseTitle, ui2.phaseTitle);
+    expect(ui1.voteRoundId, isNot(ui2.voteRoundId));
+  });
 }

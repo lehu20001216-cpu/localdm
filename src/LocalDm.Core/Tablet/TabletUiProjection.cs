@@ -41,6 +41,8 @@ public sealed record TabletUiProjection
     public required int ReleasedMaterialCount { get; init; }
     public PublicVoteSummaryView? VoteSummary { get; init; }
     public TabletVoteProgress? VoteProgress { get; init; }
+    public string? VoteRoundId { get; init; }
+    public int ContentGeneration { get; init; }
     public string? PreviousPhaseTitle { get; init; }
     public int PublicGuideCount { get; init; }
     public bool ReviewUnlocked { get; init; }

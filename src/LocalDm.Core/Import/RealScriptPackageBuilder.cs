@@ -133,25 +133,45 @@ public static class RealScriptPackageBuilder
             span.Validate(fileById);
         }
 
+        var ambiguousGroupPages = pages
+            .GroupBy(p => (p.Group, p.PageNumber))
+            .Where(g => g.Select(p => p.FileId).Distinct(StringComparer.Ordinal).Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet();
+
         var segments = new List<CanonicalSegment>();
+        var usedSegmentIds = new HashSet<string>(StringComparer.Ordinal);
         var ignored = 0;
+        var pageVisibilityBySpan = new Dictionary<string, SegmentVisibility>(StringComparer.Ordinal);
         foreach (var page in pages)
         {
-            if (rule.IsIgnored(page.Group, page.PageNumber, page.FileId))
+            if (rule.IsIgnored(page.Group, page.PageNumber, page.FileId, ambiguousGroupPages))
             {
                 ignored++;
                 continue;
             }
 
+            var vis = rule.VisibilityFor(page.Group, page.PageNumber, page.FileId, ambiguousGroupPages);
+            pageVisibilityBySpan[page.SpanId] = vis;
+
+            var baseId = string.IsNullOrEmpty(page.PageLabel) || ambiguousGroupPages.Contains((page.Group, page.PageNumber))
+                ? (ambiguousGroupPages.Contains((page.Group, page.PageNumber))
+                    ? $"seg-{page.Group}-{page.FileId}-p{page.PageNumber}"
+                    : $"seg-{page.Group}-p{page.PageNumber}")
+                : $"seg-{page.Group}-{page.PageLabel}";
+            var segmentId = baseId;
+            var suffix = 2;
+            while (!usedSegmentIds.Add(segmentId))
+            {
+                segmentId = $"{baseId}-{suffix++}";
+            }
+
             segments.Add(new CanonicalSegment
             {
-                // 用文件名区分正面与卡背，避免同号页互相覆盖
-                SegmentId = string.IsNullOrEmpty(page.PageLabel)
-                    ? $"seg-{page.Group}-p{page.PageNumber}"
-                    : $"seg-{page.Group}-{page.PageLabel}",
+                SegmentId = segmentId,
                 OriginalText = page.Text,
                 SourceSpanIds = [page.SpanId],
-                Visibility = rule.VisibilityFor(page.Group, page.PageNumber, page.FileId),
+                Visibility = vis,
                 ReleasePhaseId = null,
             });
         }
@@ -165,12 +185,12 @@ public static class RealScriptPackageBuilder
         var truthSegments = segments.Where(s => s.Visibility == SegmentVisibility.Truth).ToArray();
 
         // 角色本 / 线索卡牌的分流：采信导入源头标注的 GroupKind（事实），
-        // 未标注时才退回目录名启发式。分组名一旦被误判成线索卡堆，
-        // 该私有分组名就会进 MaterialIds，进而进入公共投影 —— 这是秘密隔离的红线。
+        // 且角色本绝不能包含已被标记为 Truth/Public/Ignored 的页。
         var roleGroups = pages
             .Where(p => !rule.IsNonRoleGroup(p.Group)
                         && !string.IsNullOrWhiteSpace(p.Group)
-                        && ResolveGroupKind(p) == ExtractedGroupKind.Role)
+                        && ResolveGroupKind(p) == ExtractedGroupKind.Role
+                        && pageVisibilityBySpan.GetValueOrDefault(p.SpanId, SegmentVisibility.Truth) == SegmentVisibility.Private)
             .GroupBy(p => p.Group, StringComparer.Ordinal)
             .Select(g => new RoleIndex
             {
@@ -269,6 +289,7 @@ public static class RealScriptPackageBuilder
             PlayerCount = playerCount,
             ManifestHash = manifestHash,
             ContentHash = contentHash,
+            PublicLayerReviewFingerprint = flow?.Layering?.PublicLayerReviewFingerprint,
             SourceFiles = sourceFiles,
             Spans = spans,
             Segments = segments,

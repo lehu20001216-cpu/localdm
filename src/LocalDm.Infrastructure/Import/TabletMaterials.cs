@@ -35,7 +35,13 @@ public static class TabletMaterials
             }
 
             var confirmed = package.Materials.Select(m => m.MaterialId).ToHashSet(StringComparer.Ordinal);
-            var manifest = TabletPackagePreparer.Prepare(package, assetsDir, confirmed, PdfCardSheet.LoadAll(assetsDir));
+            var hasReviewedPublicLayer = !string.IsNullOrWhiteSpace(package.PublicLayerReviewFingerprint);
+            var manifest = TabletPackagePreparer.Prepare(
+                package,
+                assetsDir,
+                confirmed,
+                PdfCardSheet.LoadAll(assetsDir),
+                allowPublicHandbook: hasReviewedPublicLayer);
             Directory.CreateDirectory(assetsDir);
             File.WriteAllText(sidecar, JsonSerializer.Serialize(manifest, Options));
             return package with { Tablet = manifest };

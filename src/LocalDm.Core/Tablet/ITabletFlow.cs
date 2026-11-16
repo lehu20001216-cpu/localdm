@@ -1,5 +1,15 @@
 namespace LocalDm.Core.Tablet;
 
+/// <summary>平板端流程/投票请求的权威上下文：防止迟到请求作用于已推进的新环节或新对局。</summary>
+public sealed record TabletActionContext(
+    string SessionId,
+    int ContentGeneration,
+    string PhaseId,
+    int ExpectedRevision,
+    string OperationId,
+    string? VoteRoundId = null,
+    TabletUiControlKind? ExpectedIntent = null);
+
 /// <summary>平板端流程/投票操作执行结果。</summary>
 public sealed record TabletFlowActionResult(bool Ok, string Code, string Message, int HttpStatus);
 
@@ -8,13 +18,13 @@ public interface ITabletFlow
 {
     Task<TabletFlowActionResult> ExecuteAsync(
         TabletUiControlKind kind,
-        string? operationId,
+        TabletActionContext context,
         string actorLabel,
         CancellationToken cancellationToken);
 
     Task<TabletFlowActionResult> SubmitVoteAsync(
         IReadOnlyDictionary<string, int> counts,
-        string? operationId,
+        TabletActionContext context,
         string actorLabel,
         CancellationToken cancellationToken);
 }

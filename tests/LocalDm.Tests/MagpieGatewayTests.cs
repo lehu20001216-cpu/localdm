@@ -182,6 +182,36 @@ public sealed class MagpieGatewayTests
     }
 
     [Fact]
+    public async Task Stream_eof_without_done_and_length_finish_reason_are_rejected()
+    {
+        var eofSse = "data: {\"choices\":[{\"delta\":{\"content\":\"半句被截断\"}}]}\n\n";
+        var eofGateway = new MagpieGateway(Stub(eofSse)) { BaseUri = new Uri("http://127.0.0.1:3425/") };
+
+        await Assert.ThrowsAsync<DomainRuleException>(async () =>
+        {
+            await foreach (var _ in eofGateway.StreamAsync(
+                new MagpieCompletionRequest { ModelId = "m1", Messages = [new MagpieMessage { Role = "user", Content = "hi" }], Stream = true },
+                TestContext.Current.CancellationToken))
+            {
+            }
+        });
+
+        var lengthSse =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"超长截断\"},\"finish_reason\":\"length\"}]}\n\n" +
+            "data: [DONE]\n\n";
+        var lengthGateway = new MagpieGateway(Stub(lengthSse)) { BaseUri = new Uri("http://127.0.0.1:3425/") };
+
+        await Assert.ThrowsAsync<DomainRuleException>(async () =>
+        {
+            await foreach (var _ in lengthGateway.StreamAsync(
+                new MagpieCompletionRequest { ModelId = "m1", Messages = [new MagpieMessage { Role = "user", Content = "hi" }], Stream = true },
+                TestContext.Current.CancellationToken))
+            {
+            }
+        });
+    }
+
+    [Fact]
     public async Task Missing_usage_is_not_an_error()
     {
         // 服务端没给 usage 时不能报错：这一轮退回按估算计量。

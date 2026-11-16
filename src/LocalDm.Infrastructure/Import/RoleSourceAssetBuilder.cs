@@ -95,7 +95,10 @@ public static class RoleSourceAssetBuilder
         }
 
         var result = new List<RoleSourcePage>();
-        foreach (var file in LocalDm.Core.Hosting.HostNarration.HandbookFiles(package))
+        var sourceFiles = targetVisibility == SegmentVisibility.Truth
+            ? package.SourceFiles
+            : LocalDm.Core.Hosting.HostNarration.HandbookFiles(package);
+        foreach (var file in sourceFiles)
         {
             for (var page = 1; page <= file.PageCount; page++)
             {
@@ -338,6 +341,14 @@ public static class RoleSourceAssetBuilder
 
         var files = package.SourceFiles.ToDictionary(file => file.FileId, StringComparer.Ordinal);
         var spans = package.Spans.ToDictionary(span => span.SpanId, StringComparer.Ordinal);
+        var truthSpanIds = package.Segments
+            .Where(s => s.Visibility == SegmentVisibility.Truth)
+            .SelectMany(s => s.SourceSpanIds)
+            .ToHashSet(StringComparer.Ordinal);
+        var truthPages = truthSpanIds
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
         var result = new List<RoleSourcePages>(package.Roles.Count);
 
         foreach (var role in package.Roles)
@@ -356,6 +367,10 @@ public static class RoleSourceAssetBuilder
                 }
 
                 var key = (span.FileId, span.PageNumber);
+                if (truthSpanIds.Contains(spanId) || truthPages.Contains(key))
+                {
+                    continue;
+                }
                 if (spanIdsByPage.TryGetValue(key, out var spanIds))
                 {
                     spanIds.Add(spanId);

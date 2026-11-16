@@ -181,6 +181,9 @@ public static class TabletUiProjector
             PendingMaterialCount = pending.Count,
             ReleasedMaterialCount = p.ReleasedMaterialIds.Count,
             VoteSummary = p.VoteSummary,
+            VoteRoundId = phase.IsVotePhase && p.VoteSummary is null
+                ? $"{session.SessionId}:{p.CurrentPhase.PhaseId}:{p.Revision}"
+                : null,
             PreviousPhaseTitle = p.CurrentPhase.Index > 0 ? package.Phases[p.CurrentPhase.Index - 1].Title : null,
             ReviewUnlocked = TruthAccess.IsUnlocked(session),
             RevealedTexts = p.RevealedTexts,

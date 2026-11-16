@@ -561,6 +561,7 @@ public static partial class TabletWebHost
             var allRoles = innerContent.Roles.Select(r => r.RoleId).ToArray();
             var enriched = projection with
             {
+                ContentGeneration = state.ContentGeneration,
                 VoteProgress = coordinator.GetProgress(projection, allRoles),
                 PublicGuideCount = innerContent.PublicHandbookPageCount,
                 ReviewPageCount = projection.ReviewUnlocked ? innerContent.TruthPageCount : 0,
@@ -681,14 +682,14 @@ public static partial class TabletWebHost
     {
         public Task<TabletFlowActionResult> ExecuteAsync(
             TabletUiControlKind kind,
-            string? operationId,
+            TabletActionContext context,
             string actorLabel,
             CancellationToken cancellationToken) =>
             Task.FromResult(new TabletFlowActionResult(false, "NOT_SUPPORTED", "当前未启用平板流程控制。", 409));
 
         public Task<TabletFlowActionResult> SubmitVoteAsync(
             IReadOnlyDictionary<string, int> counts,
-            string? operationId,
+            TabletActionContext context,
             string actorLabel,
             CancellationToken cancellationToken) =>
             Task.FromResult(new TabletFlowActionResult(false, "NOT_SUPPORTED", "当前未启用平板投票汇总。", 409));

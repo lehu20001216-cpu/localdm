@@ -146,7 +146,12 @@ class VoteProgress {
 
 class TableUi {
   TableUi.fromJson(Map<String, dynamic> j)
-      : phaseTitle = j['phaseTitle'] as String,
+      : sessionId = j['sessionId'] as String? ?? '',
+        contentGeneration = (j['contentGeneration'] as num?)?.toInt() ?? 0,
+        phaseId = j['phaseId'] as String? ?? '',
+        revision = (j['revision'] as num?)?.toInt() ?? 0,
+        voteRoundId = j['voteRoundId'] as String?,
+        phaseTitle = j['phaseTitle'] as String,
         phaseIndex = j['phaseIndex'] as int,
         phaseCount = j['phaseCount'] as int,
         hint = j['hint'] as String?,
@@ -163,7 +168,12 @@ class TableUi {
         reviewPageCount = (j['reviewPageCount'] as num?)?.toInt() ?? 0;
 
   TableUi.waiting()
-      : phaseTitle = '等待开局',
+      : sessionId = '',
+        contentGeneration = 0,
+        phaseId = '',
+        revision = 0,
+        voteRoundId = null,
+        phaseTitle = '等待开局',
         phaseIndex = 0,
         phaseCount = 1,
         hint = '全员选好角色后，由主持人在电脑上点击「开始这一局」。',
@@ -177,6 +187,11 @@ class TableUi {
         reviewUnlocked = false,
         reviewPageCount = 0;
 
+  final String sessionId;
+  final int contentGeneration;
+  final String phaseId;
+  final int revision;
+  final String? voteRoundId;
   final String phaseTitle;
   final int phaseIndex;
   final int phaseCount;

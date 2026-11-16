@@ -78,19 +78,23 @@ public sealed record ScriptLayeringRule
         || TruthGroups.Contains(groupName, StringComparer.Ordinal);
 
     /// <summary>判断某一页属于哪一层；未命中显式公共/真相规则时一律 Private（Fail-Closed）。</summary>
-    public SegmentVisibility VisibilityFor(string groupName, int pageNumber, string? fileId = null)
+    public SegmentVisibility VisibilityFor(
+        string groupName,
+        int pageNumber,
+        string? fileId = null,
+        IReadOnlySet<(string Group, int Page)>? ambiguousGroupPages = null)
     {
-        if (MatchesPageRef(TruthPageRefs, groupName, pageNumber, fileId))
+        if (MatchesPageRef(TruthPageRefs, groupName, pageNumber, fileId, ambiguousGroupPages))
         {
             return SegmentVisibility.Truth;
         }
 
-        if (MatchesPageRef(HostOnlyPageRefs, groupName, pageNumber, fileId))
+        if (MatchesPageRef(HostOnlyPageRefs, groupName, pageNumber, fileId, ambiguousGroupPages))
         {
             return SegmentVisibility.Private;
         }
 
-        if (MatchesPageRef(PublicPageRefs, groupName, pageNumber, fileId))
+        if (MatchesPageRef(PublicPageRefs, groupName, pageNumber, fileId, ambiguousGroupPages))
         {
             return SegmentVisibility.Public;
         }
@@ -113,6 +117,11 @@ public sealed record ScriptLayeringRule
 
         if (PublicOrganizerPages.Contains(pageNumber))
         {
+            if (ambiguousGroupPages is not null && ambiguousGroupPages.Contains((groupName, pageNumber)))
+            {
+                return SegmentVisibility.Private;
+            }
+
             return SegmentVisibility.Public;
         }
 
@@ -120,8 +129,12 @@ public sealed record ScriptLayeringRule
     }
 
     /// <summary>这一页是否完全不进入剧本包。</summary>
-    public bool IsIgnored(string groupName, int pageNumber, string? fileId = null) =>
-        MatchesPageRef(IgnoredPageRefs, groupName, pageNumber, fileId)
+    public bool IsIgnored(
+        string groupName,
+        int pageNumber,
+        string? fileId = null,
+        IReadOnlySet<(string Group, int Page)>? ambiguousGroupPages = null) =>
+        MatchesPageRef(IgnoredPageRefs, groupName, pageNumber, fileId, ambiguousGroupPages)
         || (!string.IsNullOrWhiteSpace(OrganizerGroupName)
             && string.Equals(groupName, OrganizerGroupName, StringComparison.Ordinal)
             && (IgnoredPages.Contains(pageNumber) || MarkerPages.Contains(pageNumber)));
@@ -130,7 +143,8 @@ public sealed record ScriptLayeringRule
         IReadOnlyList<ScriptPageRef> refs,
         string groupName,
         int pageNumber,
-        string? fileId)
+        string? fileId,
+        IReadOnlySet<(string Group, int Page)>? ambiguousGroupPages)
     {
         foreach (var item in refs)
         {
@@ -139,10 +153,23 @@ public sealed record ScriptLayeringRule
                 continue;
             }
 
-            if (item.FileId is null || fileId is null || string.Equals(item.FileId, fileId, StringComparison.Ordinal))
+            if (item.FileId is not null)
             {
-                return true;
+                if (fileId is not null && string.Equals(item.FileId, fileId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                continue;
             }
+
+            // 缺 FileId 的旧引用在同组同页号存在多个文件时一律 Fail-Closed，不得授权给所有文件
+            if (ambiguousGroupPages is not null && ambiguousGroupPages.Contains((groupName, pageNumber)))
+            {
+                continue;
+            }
+
+            return true;
         }
 
         return false;

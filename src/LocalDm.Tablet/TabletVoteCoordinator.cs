@@ -3,24 +3,37 @@ using LocalDm.Core.Tablet;
 namespace LocalDm.Tablet;
 
 /// <summary>
-/// 独立平板匿名投票协调器：每个投票环节每个已认领角色一票，
-/// 投齐前只返回进度人数，不泄露阶段性得票分布；投齐后一次性汇总提交给引擎。
+/// 独立平板匿名投票协调器：
+/// 1) 每个投票轮次（VoteRoundId）每位已认领角色严格一票，不可改票；
+/// 2) 严格幂等：operationId 绑定 (VoteRoundId, VoterRoleId, TargetRoleId)，被拒绝的改票不进已接受集合；
+/// 3) 汇总状态机（NotReady -> Pending -> Committed/Failed）：投齐时仅一个请求获得提交资格，绝不重复提交。
 /// </summary>
 public sealed class TabletVoteCoordinator
 {
+    public enum AggregationState
+    {
+        NotReady = 0,
+        Pending = 1,
+        Committed = 2,
+        Failed = 3,
+    }
+
     public sealed record BallotResult(
         bool Accepted,
-        bool AlreadyRecorded,
+        bool Duplicate,
         bool AlreadyVoted,
+        bool OperationConflict,
         int SubmittedCount,
         int RequiredCount,
-        bool IsComplete,
+        bool ShouldAggregateNow,
+        string? SummaryOperationId,
         IReadOnlyDictionary<string, int>? AggregatedCounts);
 
     private readonly object _gate = new();
-    private string? _scopeKey;
+    private string? _roundKey;
+    private AggregationState _aggState = AggregationState.NotReady;
     private readonly Dictionary<string, string> _ballots = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _seenOperations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string RoundKey, string VoterRoleId, string TargetRoleId)> _seenOperations = new(StringComparer.Ordinal);
 
     public TabletVoteProgress? GetProgress(TabletUiProjection projection, IReadOnlyList<string> allRoles)
     {
@@ -30,63 +43,104 @@ public sealed class TabletVoteCoordinator
             return null;
         }
 
-        var scope = ScopeOf(projection.SessionId, projection.PhaseId);
+        var roundKey = RoundKeyOf(projection);
         lock (_gate)
         {
-            EnsureScopeLocked(scope);
+            EnsureRoundLocked(roundKey);
             return new TabletVoteProgress(_ballots.Count, allRoles.Count, CanVote: allRoles.Count > 0, allRoles);
         }
     }
 
     public BallotResult SubmitBallot(
-        string sessionId,
-        string phaseId,
+        string voteRoundKey,
         string voterRoleId,
         string targetRoleId,
-        string? operationId,
+        string operationId,
         IReadOnlyList<string> allRoles)
     {
-        var scope = ScopeOf(sessionId, phaseId);
         lock (_gate)
         {
-            EnsureScopeLocked(scope);
+            EnsureRoundLocked(voteRoundKey);
 
-            if (!string.IsNullOrWhiteSpace(operationId) && !_seenOperations.Add(operationId))
+            if (_seenOperations.TryGetValue(operationId, out var seen))
             {
-                var done = _ballots.Count >= allRoles.Count && allRoles.Count > 0;
+                var samePayload = string.Equals(seen.RoundKey, voteRoundKey, StringComparison.Ordinal)
+                    && string.Equals(seen.VoterRoleId, voterRoleId, StringComparison.Ordinal)
+                    && string.Equals(seen.TargetRoleId, targetRoleId, StringComparison.Ordinal);
+                if (!samePayload)
+                {
+                    return new BallotResult(false, false, false, true, _ballots.Count, allRoles.Count, false, null, null);
+                }
+
+                var retryAggregate = _ballots.Count >= allRoles.Count
+                    && allRoles.Count > 0
+                    && _aggState == AggregationState.Failed;
+                if (retryAggregate)
+                {
+                    _aggState = AggregationState.Pending;
+                }
+
                 return new BallotResult(
                     Accepted: true,
-                    AlreadyRecorded: true,
+                    Duplicate: true,
                     AlreadyVoted: false,
+                    OperationConflict: false,
                     SubmittedCount: _ballots.Count,
                     RequiredCount: allRoles.Count,
-                    IsComplete: done,
-                    AggregatedCounts: done ? AggregateLocked(allRoles) : null);
+                    ShouldAggregateNow: retryAggregate,
+                    SummaryOperationId: retryAggregate ? SummaryOpId(voteRoundKey) : null,
+                    AggregatedCounts: retryAggregate ? AggregateLocked(allRoles) : null);
             }
 
             if (_ballots.ContainsKey(voterRoleId))
             {
-                var done = _ballots.Count >= allRoles.Count && allRoles.Count > 0;
-                return new BallotResult(
-                    Accepted: false,
-                    AlreadyRecorded: false,
-                    AlreadyVoted: true,
-                    SubmittedCount: _ballots.Count,
-                    RequiredCount: allRoles.Count,
-                    IsComplete: done,
-                    AggregatedCounts: null);
+                return new BallotResult(false, false, true, false, _ballots.Count, allRoles.Count, false, null, null);
             }
 
+            _seenOperations[operationId] = (voteRoundKey, voterRoleId, targetRoleId);
             _ballots[voterRoleId] = targetRoleId;
-            var complete = _ballots.Count >= allRoles.Count && allRoles.Count > 0;
+
+            var canAggregate = _ballots.Count >= allRoles.Count
+                && allRoles.Count > 0
+                && _aggState is AggregationState.NotReady or AggregationState.Failed;
+            if (canAggregate)
+            {
+                _aggState = AggregationState.Pending;
+            }
+
             return new BallotResult(
                 Accepted: true,
-                AlreadyRecorded: false,
+                Duplicate: false,
                 AlreadyVoted: false,
+                OperationConflict: false,
                 SubmittedCount: _ballots.Count,
                 RequiredCount: allRoles.Count,
-                IsComplete: complete,
-                AggregatedCounts: complete ? AggregateLocked(allRoles) : null);
+                ShouldAggregateNow: canAggregate,
+                SummaryOperationId: canAggregate ? SummaryOpId(voteRoundKey) : null,
+                AggregatedCounts: canAggregate ? AggregateLocked(allRoles) : null);
+        }
+    }
+
+    public void MarkAggregationCommitted(string voteRoundKey)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(_roundKey, voteRoundKey, StringComparison.Ordinal))
+            {
+                _aggState = AggregationState.Committed;
+            }
+        }
+    }
+
+    public void MarkAggregationFailed(string voteRoundKey)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(_roundKey, voteRoundKey, StringComparison.Ordinal)
+                && _aggState == AggregationState.Pending)
+            {
+                _aggState = AggregationState.Failed;
+            }
         }
     }
 
@@ -94,17 +148,19 @@ public sealed class TabletVoteCoordinator
     {
         lock (_gate)
         {
-            _scopeKey = null;
+            _roundKey = null;
+            _aggState = AggregationState.NotReady;
             _ballots.Clear();
             _seenOperations.Clear();
         }
     }
 
-    private void EnsureScopeLocked(string scope)
+    private void EnsureRoundLocked(string roundKey)
     {
-        if (!string.Equals(_scopeKey, scope, StringComparison.Ordinal))
+        if (!string.Equals(_roundKey, roundKey, StringComparison.Ordinal))
         {
-            _scopeKey = scope;
+            _roundKey = roundKey;
+            _aggState = AggregationState.NotReady;
             _ballots.Clear();
             _seenOperations.Clear();
         }
@@ -121,5 +177,10 @@ public sealed class TabletVoteCoordinator
         return counts;
     }
 
-    private static string ScopeOf(string sessionId, string phaseId) => $"{sessionId}::{phaseId}";
+    private static string SummaryOpId(string roundKey) => $"vote-summary-{roundKey}";
+
+    public static string RoundKeyOf(TabletUiProjection projection) =>
+        !string.IsNullOrWhiteSpace(projection.VoteRoundId)
+            ? projection.VoteRoundId!
+            : $"{projection.SessionId}::{projection.PhaseId}::{projection.Revision}";
 }

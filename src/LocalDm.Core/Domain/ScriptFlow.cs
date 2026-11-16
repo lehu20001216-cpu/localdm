@@ -184,4 +184,32 @@ public sealed record ScriptLayering
 
     /// <summary>跨组/按文件精确指定的不入包页。</summary>
     public IReadOnlyList<ScriptPageRef> IgnoredPageRefs { get; init; } = [];
+
+    /// <summary>逐文件公共流程页人工审核指纹（绑定文件哈希+页号+最终层级）。</summary>
+    public string? PublicLayerReviewFingerprint { get; init; }
+
+    public static string ComputeReviewFingerprint(
+        IReadOnlyList<SourceFile> files,
+        ScriptLayering layering)
+    {
+        var hashByFile = files.ToDictionary(f => f.FileId, f => f.ContentHash, StringComparer.Ordinal);
+        var entries = new List<string>();
+        void AddRefs(string layer, IReadOnlyList<ScriptPageRef> refs)
+        {
+            foreach (var r in refs)
+            {
+                var fileHash = r.FileId is not null && hashByFile.TryGetValue(r.FileId, out var h) ? h : string.Empty;
+                entries.Add($"{layer}|{r.GroupName}|{r.FileId ?? string.Empty}|{fileHash}|{r.PageNumber}");
+            }
+        }
+
+        AddRefs("Public", layering.PublicPageRefs);
+        AddRefs("Truth", layering.TruthPageRefs);
+        AddRefs("HostOnly", layering.HostOnlyPageRefs);
+        AddRefs("Ignore", layering.IgnoredPageRefs);
+        entries.Sort(StringComparer.Ordinal);
+
+        var raw = "layer-review-v1\n" + string.Join('\n', entries);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)));
+    }
 }

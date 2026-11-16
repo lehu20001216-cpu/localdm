@@ -274,6 +274,14 @@ public sealed class PackageTabletContent : ITabletContent
         IReadOnlyDictionary<string, TabletAsset> assets)
     {
         var spans = package.Spans.ToDictionary(span => span.SpanId, StringComparer.Ordinal);
+        var truthSpanIds = package.Segments
+            .Where(s => s.Visibility == SegmentVisibility.Truth)
+            .SelectMany(s => s.SourceSpanIds)
+            .ToHashSet(StringComparer.Ordinal);
+        var truthPages = truthSpanIds
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
         var rolePageAssets = assets.Values
             .Where(asset => asset.Kind == TabletAssetKind.RolePage)
             .ToDictionary(asset => (asset.SourceFileId, asset.SourcePageNumber));
@@ -291,6 +299,10 @@ public sealed class PackageTabletContent : ITabletContent
                 }
 
                 var key = (span.FileId, span.PageNumber);
+                if (truthSpanIds.Contains(spanId) || truthPages.Contains(key))
+                {
+                    continue;
+                }
                 if (!bySourcePage.TryGetValue(key, out var page))
                 {
                     rolePageAssets.TryGetValue(key, out var asset);
@@ -336,7 +348,8 @@ public sealed class PackageTabletContent : ITabletContent
                 var text = string.Join(
                     "\n",
                     package.Segments
-                        .Where(segment => !usedSegmentIds.Contains(segment.SegmentId)
+                        .Where(segment => segment.Visibility == SegmentVisibility.Private
+                                          && !usedSegmentIds.Contains(segment.SegmentId)
                                           && segment.SourceSpanIds.Any(pageSpanIds.Contains))
                         .Where(segment => usedSegmentIds.Add(segment.SegmentId))
                         .Select(segment => segment.OriginalText)

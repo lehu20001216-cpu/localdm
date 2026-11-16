@@ -578,7 +578,7 @@ public sealed class SessionViewModel : ObservableObject
     /// </summary>
     public async Task<TabletFlowActionResult> ExecuteFromTabletAsync(
         TabletUiControlKind kind,
-        string? operationId,
+        TabletActionContext context,
         IReadOnlyDictionary<string, int>? votes = null,
         CancellationToken cancellationToken = default)
     {
@@ -591,6 +591,13 @@ public sealed class SessionViewModel : ObservableObject
         if (_package is null || _projection is null)
         {
             return new TabletFlowActionResult(false, "NOT_READY", "当前没有可操作的一局。", 409);
+        }
+
+        if (!string.Equals(_projection.SessionId, context.SessionId, StringComparison.Ordinal)
+            || !string.Equals(_projection.CurrentPhase.PhaseId, context.PhaseId, StringComparison.Ordinal)
+            || _projection.Revision != context.ExpectedRevision)
+        {
+            return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态已变化，请刷新后再试。", 409);
         }
 
         GameCommandType? commandType = kind switch
@@ -639,9 +646,9 @@ public sealed class SessionViewModel : ObservableObject
 
         var command = new GameCommand
         {
-            SessionId = _projection.SessionId,
-            OperationId = string.IsNullOrWhiteSpace(operationId) ? Guid.NewGuid().ToString("N") : operationId,
-            ExpectedRevision = _projection.Revision,
+            SessionId = context.SessionId,
+            OperationId = string.IsNullOrWhiteSpace(context.OperationId) ? Guid.NewGuid().ToString("N") : context.OperationId,
+            ExpectedRevision = context.ExpectedRevision,
             Type = commandType.Value,
             MaterialIds = materials,
             Votes = voteSummary,

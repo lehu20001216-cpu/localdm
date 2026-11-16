@@ -126,6 +126,11 @@ class _PhaseSheetBodyState extends State<_PhaseSheetBody> {
   bool _submitting = false;
 
   Future<void> _confirmAndRunFlow(UiControl ctl) async {
+    // 弹窗前锁定当前权威上下文，防止等待确认期间轮询刷新悄悄替换意图
+    final capturedSessionId = widget.ui.sessionId;
+    final capturedGen = widget.ui.contentGeneration;
+    final capturedPhaseId = widget.ui.phaseId;
+    final capturedRev = widget.ui.revision;
     final confirmText = switch (ctl.kind) {
       'Reveal' => '确认公开全部真相？全桌将立即看到结局与复盘页。',
       'RevertPhase' => '确认退回到上一环节「${widget.ui.previousPhaseTitle ?? '上一环'}」？',
@@ -146,7 +151,13 @@ class _PhaseSheetBodyState extends State<_PhaseSheetBody> {
     );
     if (ok != true || !mounted) return;
     setState(() => _submitting = true);
-    final res = await widget.app.executeFlow(ctl.kind);
+    final res = await widget.app.executeFlow(
+      ctl.kind,
+      sessionId: capturedSessionId,
+      contentGeneration: capturedGen,
+      phaseId: capturedPhaseId,
+      expectedRevision: capturedRev,
+    );
     if (!mounted) return;
     setState(() => _submitting = false);
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(res.message)));

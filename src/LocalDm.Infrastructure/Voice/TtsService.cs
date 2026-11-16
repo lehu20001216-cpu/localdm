@@ -493,11 +493,16 @@ public sealed class TtsService : ITtsService, IDisposable
         _disposed = true;
         lock (_stateLock)
         {
+            _isPlayingEdge = false;
+            _currentCts.Cancel();
+            _mp3Player.Stop();
             _edge.Stop();
             _synth.SpeakAsyncCancelAll();
             _currentCts.Dispose();
         }
 
+        (_synthesizer as IDisposable)?.Dispose();
+        _mp3Player.Dispose();
         _synth.Dispose();
         _queueLock.Dispose();
     }

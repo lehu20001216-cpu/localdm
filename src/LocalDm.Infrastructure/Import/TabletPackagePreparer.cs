@@ -34,7 +34,8 @@ public static class TabletPackagePreparer
         ScriptPackage package,
         string assetsBaseDirectory,
         IReadOnlySet<string>? confirmedSingleCardMaterialIds = null,
-        IReadOnlyDictionary<string, IReadOnlyList<PdfCardSheet>>? pdfCardSheets = null)
+        IReadOnlyDictionary<string, IReadOnlyList<PdfCardSheet>>? pdfCardSheets = null,
+        bool allowPublicHandbook = true)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetsBaseDirectory);
@@ -232,7 +233,9 @@ public static class TabletPackagePreparer
         var assetRoot = Path.Combine(assetsBaseDirectory, fingerprint);
         Directory.CreateDirectory(assetRoot);
         var roleAssets = RoleSourceAssetBuilder.Materialize(package, assetRoot);
-        var handbookAssets = RoleSourceAssetBuilder.MaterializeHandbook(package, assetRoot);
+        var handbookAssets = allowPublicHandbook
+            ? RoleSourceAssetBuilder.MaterializeHandbook(package, assetRoot)
+            : [];
         var truthAssets = RoleSourceAssetBuilder.MaterializeTruth(package, assetRoot);
 
         var plannedPaths = new List<string>();

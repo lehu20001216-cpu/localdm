@@ -83,6 +83,58 @@ public sealed class ScriptLayeringTests
         Assert.Equal(PackageValidationState.NeedsReview, result.Package.Validation);
     }
 
+    [Fact]
+    public void Same_page_number_in_different_files_cannot_share_public_grant()
+    {
+        var pages = new[]
+        {
+            new RealScriptPackageBuilder.ExtractedPage { Group = "组织", PageNumber = 1, PageLabel = "a-p1", SourcePageNumber = 1, Text = "A文件第1页公共流程", FileId = "file-a", SpanId = "sp-a1" },
+            new RealScriptPackageBuilder.ExtractedPage { Group = "组织", PageNumber = 1, PageLabel = "b-p1", SourcePageNumber = 1, Text = "B文件第1页真相内容", FileId = "file-b", SpanId = "sp-b1" },
+        };
+        var sources = pages.Select(p => new SourceFile
+        {
+            FileId = p.FileId,
+            PrivatePath = p.FileId + ".pdf",
+            ContentHash = new string('a', 64),
+            PageCount = 1,
+            Origin = SourceOrder.ManifestOrder,
+            ToolIdentity = "test",
+            ParseState = FileParseState.Complete,
+        }).ToArray();
+
+        // 仅授权 file-a 的第 1 页为 Public，file-b 的第 1 页不得被误授权为 Public
+        var flow = new ScriptFlow
+        {
+            Layering = new ScriptLayering
+            {
+                OrganizerGroup = "组织",
+                PublicPageRefs = [new ScriptPageRef("组织", 1, "file-a")],
+                TruthPageRefs = [new ScriptPageRef("组织", 1, "file-b")],
+            },
+            Steps =
+            [
+                new ScriptFlowStep { StepId = "reveal", Title = "真相", Kind = ScriptStepKind.Reveal, SourceRef = "第 1 页" },
+            ],
+        };
+
+        var built = RealScriptPackageBuilder.Build("多文件同页号", 4, pages, sources, flow: flow);
+        var bySpan = built.Package.Segments.ToDictionary(s => s.SourceSpanIds[0], s => s.Visibility);
+        Assert.Equal(SegmentVisibility.Public, bySpan["sp-a1"]);
+        Assert.Equal(SegmentVisibility.Truth, bySpan["sp-b1"]);
+
+        // 缺 FileId 的模糊公共授权在存在同名多文件同页号时必须 Fail-Closed 降回 Private
+        var ambiguousFlow = flow with
+        {
+            Layering = new ScriptLayering
+            {
+                OrganizerGroup = "组织",
+                PublicPageRefs = [new ScriptPageRef("组织", 1, null)],
+            },
+        };
+        var ambiguous = RealScriptPackageBuilder.Build("模糊多文件", 4, pages, sources, flow: ambiguousFlow);
+        Assert.All(ambiguous.Package.Segments, s => Assert.Equal(SegmentVisibility.Private, s.Visibility));
+    }
+
     private static ScriptFlow LayeringFlow(string organizerGroup) => new()
     {
         Layering = new ScriptLayering

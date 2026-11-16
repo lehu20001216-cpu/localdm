@@ -14,14 +14,16 @@ public interface IEdgeTtsSynthesizer
 
 /// <summary>
 /// 常驻 Python Edge-TTS 合成子进程：通过 UTF-8 JSON-Line stdin/stdout 并发返回 Base64 MP3，
-/// 消除每次发言重新冷启动 python + edge_tts + soundfile 的 ~600ms 开销。
+/// 绑定进程代次防止旧 stdout 循环误杀新进程的挂起请求，并设 15 秒硬超时。
 /// </summary>
 public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
 {
+    private static readonly TimeSpan SynthesizeTimeout = TimeSpan.FromSeconds(15);
     private readonly object _procGate = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<byte[]?>> _pending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (int Gen, TaskCompletionSource<byte[]?> Tcs)> _pending = new(StringComparer.Ordinal);
     private Process? _proc;
+    private int _processGen;
     private int _nextId;
     private bool _disposed;
 
@@ -34,31 +36,39 @@ public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
 
         var id = Interlocked.Increment(ref _nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
         var tcs = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pending[id] = tcs;
 
-        using var reg = cancellationToken.Register(() =>
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(SynthesizeTimeout);
+        using var reg = timeoutCts.Token.Register(() =>
         {
             if (_pending.TryRemove(id, out var waiting))
             {
-                waiting.TrySetCanceled(cancellationToken);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    waiting.Tcs.TrySetCanceled(cancellationToken);
+                }
+                else
+                {
+                    waiting.Tcs.TrySetResult(null);
+                }
             }
         });
 
         try
         {
-            var proc = EnsureProcess();
+            var (proc, gen) = EnsureProcess();
             if (proc is null)
             {
-                _pending.TryRemove(id, out _);
                 return null;
             }
 
+            _pending[id] = (gen, tcs);
             var payload = JsonSerializer.Serialize(new { id, text, voice });
-            await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _writeLock.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
             try
             {
-                await proc.StandardInput.WriteLineAsync(payload.AsMemory(), cancellationToken).ConfigureAwait(false);
-                await proc.StandardInput.FlushAsync(cancellationToken).ConfigureAwait(false);
+                await proc.StandardInput.WriteLineAsync(payload.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
+                await proc.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
             }
             finally
             {
@@ -67,10 +77,16 @@ public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
 
             return await tcs.Task.ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             _pending.TryRemove(id, out _);
             throw;
+        }
+        catch (OperationCanceledException)
+        {
+            _pending.TryRemove(id, out _);
+            LocalDm.Core.Diagnostics.RunLog.Write("EdgeTts", "常驻合成超时，降级到本地语音。");
+            return null;
         }
         catch (Exception ex)
         {
@@ -84,9 +100,11 @@ public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
     public void Reset()
     {
         Process? toKill;
+        int deadGen;
         lock (_procGate)
         {
             toKill = _proc;
+            deadGen = _processGen;
             _proc = null;
         }
 
@@ -103,34 +121,28 @@ public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
             toKill.Dispose();
         }
 
-        foreach (var key in _pending.Keys)
-        {
-            if (_pending.TryRemove(key, out var tcs))
-            {
-                tcs.TrySetResult(null);
-            }
-        }
+        FailPendingForGeneration(deadGen);
     }
 
-    private Process? EnsureProcess()
+    private (Process? Proc, int Gen) EnsureProcess()
     {
         lock (_procGate)
         {
             if (_disposed)
             {
-                return null;
+                return (null, 0);
             }
 
             if (_proc is { HasExited: false })
             {
-                return _proc;
+                return (_proc, _processGen);
             }
 
             var python = ResolvePythonPath();
             var script = ResolveScriptPath();
             if (string.IsNullOrEmpty(python) || !File.Exists(script))
             {
-                return null;
+                return (null, 0);
             }
 
             var psi = new ProcessStartInfo
@@ -152,17 +164,18 @@ public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
             var proc = Process.Start(psi);
             if (proc is null)
             {
-                return null;
+                return (null, 0);
             }
 
+            var gen = ++_processGen;
             _proc = proc;
-            _ = Task.Run(() => ReadStdoutLoopAsync(proc));
+            _ = Task.Run(() => ReadStdoutLoopAsync(proc, gen));
             _ = Task.Run(() => DrainStderrAsync(proc));
-            return proc;
+            return (proc, gen);
         }
     }
 
-    private async Task ReadStdoutLoopAsync(Process proc)
+    private async Task ReadStdoutLoopAsync(Process proc, int gen)
     {
         try
         {
@@ -184,7 +197,7 @@ public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
                     using var doc = JsonDocument.Parse(line);
                     var root = doc.RootElement;
                     var id = root.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
-                    if (id is null || !_pending.TryRemove(id, out var tcs))
+                    if (id is null || !_pending.TryRemove(id, out var entry))
                     {
                         continue;
                     }
@@ -192,11 +205,11 @@ public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
                     var ok = root.TryGetProperty("ok", out var okProp) && okProp.GetBoolean();
                     if (ok && root.TryGetProperty("mp3_base64", out var b64Prop) && b64Prop.GetString() is { } b64)
                     {
-                        tcs.TrySetResult(Convert.FromBase64String(b64));
+                        entry.Tcs.TrySetResult(Convert.FromBase64String(b64));
                     }
                     else
                     {
-                        tcs.TrySetResult(null);
+                        entry.Tcs.TrySetResult(null);
                     }
                 }
                 catch
@@ -208,12 +221,18 @@ public sealed class EdgeTtsWorker : IEdgeTtsSynthesizer, IDisposable
         catch { /* 进程退出 */ }
         finally
         {
-            foreach (var key in _pending.Keys)
+            // 仅终结属于当前退出进程代次的挂起请求，绝不误伤已重启的新进程请求
+            FailPendingForGeneration(gen);
+        }
+    }
+
+    private void FailPendingForGeneration(int gen)
+    {
+        foreach (var (key, value) in _pending)
+        {
+            if (value.Gen == gen && _pending.TryRemove(key, out var removed))
             {
-                if (_pending.TryRemove(key, out var tcs))
-                {
-                    tcs.TrySetResult(null);
-                }
+                removed.Tcs.TrySetResult(null);
             }
         }
     }
