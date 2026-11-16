@@ -24,25 +24,19 @@
         </Grid.RowDefinitions>
 
         <!-- ===== 固定顶栏 ===== -->
-        <Border Grid.Row="0" BorderThickness="0" Padding="28,20,28,8">
-            <StackPanel MaxWidth="960" HorizontalAlignment="Stretch">
-                <DockPanel LastChildFill="True">
-                    <Border DockPanel.Dock="Right" Background="{DynamicResource SealWash}"
-                            BorderThickness="0"
-                            CornerRadius="8" Padding="10,4" Margin="12,0,0,0" VerticalAlignment="Center">
-                        <TextBlock x:Name="StepLabel" Text="{Binding StepLabel}" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource OnSealWash}" />
-                    </Border>
-                    <TextBlock Text="导入新剧本" Style="{StaticResource DisplaySmall}" FontSize="20" />
-                </DockPanel>
+        <Border Grid.Row="0" Padding="40,32,40,8">
+            <StackPanel MaxWidth="880" HorizontalAlignment="Stretch">
+                <TextBlock x:Name="StepLabel" Text="{Binding StepLabel}" Style="{StaticResource Eyebrow}"
+                           Foreground="{DynamicResource Seal}" />
+                <TextBlock Text="导入新剧本" Style="{StaticResource PageTitle}" Margin="0,6,0,0" />
             </StackPanel>
         </Border>
 
         <!-- ===== 中间滚动内容区 ===== -->
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="28,12,28,22" MaxWidth="960" HorizontalAlignment="Stretch">
+            <StackPanel Margin="40,20,40,24" MaxWidth="880" HorizontalAlignment="Stretch">
                 <!-- ===== ① 选文件夹 ===== -->
-                <Border Style="{StaticResource SettingCard}" Padding="20,18" Margin="0"
+                <Border Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
                         Visibility="{Binding IsFolderStep, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
                         <TextBlock Text="剧本文件夹" Style="{StaticResource RailLabel}" Margin="0,0,0,6" />
@@ -76,8 +70,8 @@
                     <ItemsControl x:Name="GroupList" ItemsSource="{Binding Groups}" Margin="0,4,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="{DynamicResource PaperDim}" BorderThickness="0"
-                                        CornerRadius="12" Padding="16,12" Margin="0,0,0,10">
+                                <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                                        CornerRadius="14" Padding="20,14" Margin="0,0,0,10">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -90,7 +84,7 @@
                                                        FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
                                                        ToolTip="{Binding RelativePath}" />
                                             <TextBlock Text="{Binding GuessReason}" Style="{StaticResource ChatMeta}"
-                                                       FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                                       Margin="0,4,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <ComboBox Grid.Column="1" VerticalAlignment="Center"
                                                   ItemsSource="{Binding KindOptions}" DisplayMemberPath="Label"
@@ -104,7 +98,7 @@
                 </StackPanel>
 
                 <!-- ===== ③ 识别 ===== -->
-                <Border Style="{StaticResource SettingCard}" Padding="20,18" Margin="0"
+                <Border Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
                         Visibility="{Binding IsExtractingStep, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
                         <TextBlock x:Name="ProgressLabel" Text="{Binding ProgressText}" FontSize="17" FontWeight="SemiBold"
@@ -126,7 +120,7 @@
                 <StackPanel Visibility="{Binding IsFlowStep, Converter={StaticResource BoolToVisibility}}">
                     <Border Background="{DynamicResource SealWash}"
                             CornerRadius="12" Padding="16,12">
-                        <TextBlock x:Name="FlowNoticeLabel" Text="{Binding FlowNotice}" FontSize="12"
+                        <TextBlock x:Name="FlowNoticeLabel" Text="{Binding FlowNotice}" FontSize="13"
                                    Foreground="{DynamicResource OnSealWash}" TextWrapping="Wrap" />
                     </Border>
 
@@ -151,8 +145,8 @@
                     <ItemsControl x:Name="FlowStepList" ItemsSource="{Binding FlowSteps}" Margin="0,14,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="{DynamicResource PaperDim}" BorderThickness="0"
-                                        CornerRadius="14" Padding="16,14" Margin="0,0,0,12">
+                                <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                                        CornerRadius="16" Padding="20,16" Margin="0,0,0,12">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -191,7 +185,7 @@
                                                             Padding="{StaticResource PadButtonSmall}" Margin="16,0,0,0" Click="OnDeleteStep" />
                                                 </StackPanel>
                                                 <TextBlock Text="{Binding SourceRefDisplay}"
-                                                           Style="{StaticResource ChatMeta}" FontSize="11"
+                                                           Style="{StaticResource ChatMeta}"
                                                            VerticalAlignment="Center" />
                                             </DockPanel>
                                         </StackPanel>
@@ -234,8 +228,8 @@
 
                 <!-- ===== ⑤ 完成 ===== -->
                 <StackPanel Visibility="{Binding IsDoneStep, Converter={StaticResource BoolToVisibility}}">
-                    <Border Background="{DynamicResource PaperDim}" BorderThickness="0"
-                            CornerRadius="14" Padding="20,18">
+                    <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                            CornerRadius="16" Padding="24,22">
                         <StackPanel>
                             <TextBlock x:Name="ReadinessLabel"
                                        Text="{Binding ReadinessText, Converter={StaticResource ReadinessTextConverter}}"
@@ -250,9 +244,9 @@
         </ScrollViewer>
 
         <!-- ===== 固定吸底操作/状态栏 ===== -->
-        <Border Grid.Row="2" Background="{DynamicResource Paper}"
-                BorderThickness="0" Padding="28,12,28,14">
-            <Grid MaxWidth="960" HorizontalAlignment="Stretch">
+        <Border Grid.Row="2" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Rule}"
+                BorderThickness="0,1,0,0" Padding="40,14,40,16">
+            <Grid MaxWidth="880" HorizontalAlignment="Stretch">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />

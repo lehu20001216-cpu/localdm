@@ -367,9 +367,9 @@ public sealed class ThemeAndControlsUiTests
                     var cardStyle = (Style)setupView.FindResource("SettingCard");
                     var settingCard = FindFirstDescendantMatching<Border>(setupView, b => ReferenceEquals(b.Style, cardStyle))!;
 
-                    AssertBrushColor(main.Background, "#FF14120F");
-                    AssertBrushColor(navRail.Background, "#FF1A1714");
-                    AssertBrushColor(settingCard.Background, "#FF1E1B17");
+                    AssertBrushColor(main.Background, "#FF121110");
+                    AssertBrushColor(navRail.Background, "#FF181715");
+                    AssertBrushColor(settingCard.Background, "#FF1E1C1A");
 
                     lightBox.IsChecked = true;
                     await Task.Delay(220);
@@ -377,17 +377,17 @@ public sealed class ThemeAndControlsUiTests
 
                     Assert.True(shell.Setup.LightTheme);
                     AssertBrushColor(main.Background, "#FFFAF7F2");
-                    AssertBrushColor(navRail.Background, "#FFF4F0E9");
-                    AssertBrushColor(settingCard.Background, "#FFEFEAE2");
+                    AssertBrushColor(navRail.Background, "#FFF2EEE7");
+                    AssertBrushColor(settingCard.Background, "#FFFFFFFF");
 
                     lightBox.IsChecked = false;
                     await Task.Delay(220);
                     await WaitIdleAsync();
 
                     Assert.False(shell.Setup.LightTheme);
-                    AssertBrushColor(main.Background, "#FF14120F");
-                    AssertBrushColor(navRail.Background, "#FF1A1714");
-                    AssertBrushColor(settingCard.Background, "#FF1E1B17");
+                    AssertBrushColor(main.Background, "#FF121110");
+                    AssertBrushColor(navRail.Background, "#FF181715");
+                    AssertBrushColor(settingCard.Background, "#FF1E1C1A");
                 }
                 finally
                 {
@@ -436,7 +436,7 @@ public sealed class ThemeAndControlsUiTests
                     await WaitIdleAsync();
 
                     Assert.True(composerBorder.IsKeyboardFocusWithin);
-                    AssertBrushColor(composerBorder.BorderBrush, "#FFF2B35E");
+                    AssertBrushColor(composerBorder.BorderBrush, "#FFE8B66E");
 
                     var navTablet = FindDescendant<Button>(main, "NavTablet")!;
                     var tabletSheet = FindDescendant<Grid>(main, "TabletJoinSheet")!;

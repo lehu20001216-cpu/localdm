@@ -6,6 +6,7 @@
 - 未验证：真 iPad 上切卡显示与翻面；AI 主持按新环节说话、开场白；第二个软件实例为什么一开就退（推测是平板端口被占）。
 - 平板 App 11-13 以来修复（`1baffe9`、`3865eff` 等）也还没上真机。
 - 11-14 网页端已换成 Flutter 编译的网页版（`/app/`），随发布包打进 `wwwroot/app`。
+- 11-16 PC 界面整体重构为「夜读」（ADR 0014）：宋体标题、新配色、环节面板与主持台重排；91 个界面测试全过。没在真软件里点过，长对话（几百条）滚动是否卡没测。
 
 ## 下一步
 1. 关掉旧代码的软件实例，用 `scripts\start-local-test.ps1` 重新发布并打开；剧本库里应只有一本 K16，卡片显示 50 张卡。
@@ -15,7 +16,7 @@
 ## 先读
 - `LESSONS.md` 末尾 3 条（旧实例覆盖平板清单、手册里没有流程）。
 - `src/LocalDm.Infrastructure/Import/PdfCardSheet.cs`：整版卡的版式靠手写 `%LOCALAPPDATA%\LocalDm\assets\card-sheets.json`。
-- `docs/decisions/0012-tablet-native-flutter-app.md`（草案）、`0013-pc-ui-dengxia.md`。
+- `docs/decisions/0012-tablet-native-flutter-app.md`（草案）、`0013-pc-ui-dengxia.md`、`0014-pc-ui-yedu.md`（取代 0013 的视觉部分）。
 
 ## 已知缺口
 - 起草器只读组织者手册：流程写在角色本里的剧本会被编出流程（K16 是手工改的）。

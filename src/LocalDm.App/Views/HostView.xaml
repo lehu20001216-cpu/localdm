@@ -18,23 +18,30 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ===== 顶栏：本局对话 / 公开材料 ===== -->
-        <Border Grid.Row="0" BorderThickness="0" Padding="24,0">
-            <Grid x:Name="TopBarGrid" Height="48">
+        <!--
+            ===== 顶栏 =====
+            对话时写当前环节名：隔着桌子的玩家抬头就知道现在在干什么。
+            看材料时换成材料页的名字。
+        -->
+        <Border Grid.Row="0" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="28,0,20,0">
+            <Grid x:Name="TopBarGrid" Height="52">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" MaxWidth="360" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{Binding ShellTitle}" FontSize="16" FontWeight="Bold"
-                               Foreground="{DynamicResource Ink}" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <StackPanel Orientation="Horizontal"
+                                Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="{Binding Session.PhaseTitle}" Style="{StaticResource DisplaySmall}" FontSize="20"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                        <TextBlock Text="{Binding Session.PhaseProgress}" Style="{StaticResource Eyebrow}"
+                                   VerticalAlignment="Center" Margin="12,3,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding MaterialsTitle}" Style="{StaticResource DisplaySmall}" FontSize="20"
+                               VerticalAlignment="Center"
+                               Visibility="{Binding ShowMaterials, Converter={StaticResource BoolToVisibility}}" />
                     <!-- 主持人在朗读时出现；空闲不显示，不占注意力 -->
-                    <Border x:Name="SpeakingPill" Grid.Column="1" CornerRadius="14" Padding="10,4,12,4" Margin="12,0,0,0"
+                    <Border x:Name="SpeakingPill" CornerRadius="13" Padding="10,4,12,4" Margin="16,0,0,0"
                             VerticalAlignment="Center" Background="{DynamicResource SealWash}"
                             Visibility="{Binding IsSpeaking, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel Orientation="Horizontal">
@@ -44,17 +51,25 @@
                                        Foreground="{DynamicResource OnSealWash}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
-                </Grid>
+                </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button x:Name="BackToChatButton" Content="回到对话"
-                            Command="{Binding ShowConversationCommand}"
-                            Style="{StaticResource TopBarButton}" Padding="10,5" Margin="0,0,6,0"
-                            Visibility="{Binding ShowMaterials, Converter={StaticResource BoolToVisibility}}" />
-                    <Button x:Name="MaterialsButton" Content="已公开材料"
-                            Command="{Binding ShowMaterialsCommand}"
-                            Style="{StaticResource TopBarButton}" Padding="10,5"
-                            Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}" />
+                    <Button x:Name="BackToChatButton" Command="{Binding ShowConversationCommand}"
+                            Style="{StaticResource TopBarButton}"
+                            Visibility="{Binding ShowMaterials, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8BD;" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
+                            <TextBlock Text="回到对话" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="MaterialsButton" Command="{Binding ShowMaterialsCommand}"
+                            Style="{StaticResource TopBarButton}"
+                            Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
+                            <TextBlock Text="已公开材料" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
@@ -62,26 +77,33 @@
         <!-- 横幅区：暂停提示与同步异常 -->
         <StackPanel Grid.Row="1">
             <!-- 暂停横幅：进度已保存，说话仍然可以 -->
-            <Border Margin="34,14,34,0" Padding="16,12" CornerRadius="12"
+            <Border Margin="28,14,28,0" Padding="16,11" CornerRadius="12"
                     Background="{DynamicResource SealWash}"
                     Visibility="{Binding Session.IsPausedNow, Converter={StaticResource BoolToVisibility}}">
-                <TextBlock Text="本局已暂停，进度已保存。你仍然可以提问；准备继续时，点左侧「继续本局」。"
-                           Style="{StaticResource ChatMeta}" FontSize="12" Foreground="{DynamicResource OnSealWash}" />
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE769;" Style="{StaticResource Icon}" FontSize="13"
+                               Foreground="{DynamicResource OnSealWash}" Margin="0,0,10,0" />
+                    <TextBlock Text="本局已暂停，进度已保存。你仍然可以提问；准备继续时，点左下「继续本局」。"
+                               FontSize="13" Foreground="{DynamicResource OnSealWash}" TextWrapping="Wrap" />
+                </StackPanel>
             </Border>
 
             <!-- 同步异常：公开消息没存进去。横幅带重试，不能一闪而过，也不能说「已同步」。 -->
-            <Border x:Name="PublicSyncErrorBanner" Margin="34,14,34,0" Padding="16,12" CornerRadius="12"
+            <Border x:Name="PublicSyncErrorBanner" Margin="28,14,28,0" Padding="16,10" CornerRadius="12"
                     Background="{DynamicResource ErrorWash}"
                     Visibility="{Binding HasPublicSyncError, Converter={StaticResource BoolToVisibility}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{Binding PublicSyncErrorText}" TextWrapping="Wrap"
-                               Style="{StaticResource ChatMeta}" FontSize="12" Foreground="{DynamicResource Ink}" />
-                    <Button Grid.Column="1" Content="重试同步" Command="{Binding RetryPublicSyncCommand}"
-                            Style="{StaticResource TopBarButton}" Padding="{StaticResource PadButtonSmall}" Margin="10,0,0,0"
+                    <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="14"
+                               Foreground="{DynamicResource SealDeep}" Margin="0,0,10,0" />
+                    <TextBlock Grid.Column="1" Text="{Binding PublicSyncErrorText}" TextWrapping="Wrap"
+                               FontSize="13" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
+                    <Button Grid.Column="2" Content="重试同步" Command="{Binding RetryPublicSyncCommand}"
+                            Style="{StaticResource TopBarButton}" Foreground="{DynamicResource Ink}" Margin="10,0,0,0"
                             VerticalAlignment="Center" />
                 </Grid>
             </Border>
@@ -89,73 +111,79 @@
 
         <!-- ===== 主区 1：对话 ===== -->
         <ScrollViewer x:Name="ChatScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled" Padding="0,12,0,6"
+                      HorizontalScrollBarVisibility="Disabled" Padding="0,24,0,8"
                       Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}">
-            <StackPanel MaxWidth="{Binding ChatMaxWidth}" HorizontalAlignment="Stretch" Margin="24,0">
+            <StackPanel MaxWidth="{Binding ChatMaxWidth}" HorizontalAlignment="Stretch" Margin="28,0">
                 <ItemsControl x:Name="MessageList" ItemsSource="{Binding Messages}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Grid Margin="0,0,0,26">
-                                <!-- 主持回复 -->
-                                <Grid Visibility="{Binding IsHost, Converter={StaticResource BoolToVisibility}}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="52" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="34" Height="34" CornerRadius="10" VerticalAlignment="Top"
-                                            HorizontalAlignment="Left" Background="{DynamicResource SealWash}">
-                                        <TextBlock Text="&#xE767;" Style="{StaticResource Icon}" FontSize="15"
-                                                   Foreground="{DynamicResource OnSealWash}" />
-                                    </Border>
-                                    <StackPanel Grid.Column="1">
+                            <Grid Margin="0,0,0,28">
+                                <!--
+                                    主持回复：不装气泡，像书页上的一段话。
+                                    署名一行在上，朗读状态和重播跟在时间后面。
+                                -->
+                                <StackPanel Visibility="{Binding IsHost, Converter={StaticResource BoolToVisibility}}">
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <TextBlock Text="{Binding AuthorName}" Style="{StaticResource ChatMeta}" FontSize="12" />
-                                        <TextBlock Text=" · " Style="{StaticResource ChatMeta}" FontSize="12" />
-                                        <TextBlock Text="{Binding Time}" Style="{StaticResource ChatMeta}" FontSize="12" />
+                                        <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource SealWash}"
+                                                VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <TextBlock Text="&#xE767;" Style="{StaticResource Icon}" FontSize="11"
+                                                       Foreground="{DynamicResource OnSealWash}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding AuthorName}" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource Seal}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Time}" Style="{StaticResource ChatMeta}"
+                                                   VerticalAlignment="Center" Margin="10,0,0,0" />
+                                        <!-- 读完是常态，不写；只在正在读、被停、失败时说一声 -->
+                                        <TextBlock Text="{Binding SpeechNote}" VerticalAlignment="Center" Margin="10,0,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SpeechState}" Value="Spoken">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SpeechState}" Value="Failed">
+                                                            <Setter Property="Foreground" Value="{DynamicResource SealDeep}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <Button Command="{Binding ReplayCommand}" Style="{StaticResource IconButton}"
+                                                Width="26" Height="26" Margin="4,0,0,0" ToolTip="重播这一段"
+                                                AutomationProperties.Name="重播"
+                                                Visibility="{Binding CanReplay, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" />
+                                        </Button>
                                     </StackPanel>
-                                    <Border Background="{DynamicResource Bubble}" BorderThickness="0"
-                                            CornerRadius="4,18,18,18"
-                                            Padding="18,12" HorizontalAlignment="Left">
-                                        <TextBlock x:Name="HostProse" Text="{Binding Text}" Style="{StaticResource ChatBody}" />
-                                    </Border>
-                                    <StackPanel Orientation="Horizontal" Margin="4,8,0,0">
-                                        <TextBlock Text="{Binding SpeechNote}" Style="{StaticResource ChatMeta}"
-                                                   VerticalAlignment="Center" />
-                                        <Button Content="重播" Command="{Binding ReplayCommand}"
-                                                Style="{StaticResource TopBarButton}" Padding="{StaticResource PadButtonSmall}" Margin="10,0,0,0"
-                                                Visibility="{Binding CanReplay, Converter={StaticResource BoolToVisibility}}" />
-                                    </StackPanel>
-                                    </StackPanel>
-                                </Grid>
-
-                                <!-- 玩家消息 -->
-                                <StackPanel HorizontalAlignment="Right"
-                                            Visibility="{Binding IsPlayer, Converter={StaticResource BoolToVisibility}}">
-                                    <Border Background="{DynamicResource AvatarWash}" BorderThickness="0"
-                                            CornerRadius="18,4,18,18"
-                                            Padding="18,12" MaxWidth="{Binding BubbleMaxWidth}" HorizontalAlignment="Right">
-                                        <TextBlock Text="{Binding Text}" FontSize="15" TextWrapping="Wrap"
-                                                   LineHeight="26" LineStackingStrategy="BlockLineHeight"
-                                                   Foreground="{DynamicResource Ink}" />
-                                    </Border>
-                                    <TextBlock Text="{Binding Time}" Style="{StaticResource ChatMeta}" FontSize="10"
-                                               HorizontalAlignment="Right" Margin="0,4,2,0" />
+                                    <TextBlock x:Name="HostProse" Text="{Binding Text}" Style="{StaticResource ChatBody}"
+                                               Margin="32,0,0,0" />
                                 </StackPanel>
 
-                                <!-- 阶段事件：一条细线，不抢对话 -->
-                                <Grid Margin="0,2,0,4"
-                                      Visibility="{Binding IsEvent, Converter={StaticResource BoolToVisibility}}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Height="1" Background="{DynamicResource Rule}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="12" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource Seal}" TextAlignment="Center" TextWrapping="Wrap"
-                                               Margin="14,0" />
-                                    <Border Grid.Column="2" Height="1" Background="{DynamicResource Rule}" VerticalAlignment="Center" />
-                                </Grid>
+                                <!-- 玩家消息：靠右的气泡 -->
+                                <StackPanel HorizontalAlignment="Right"
+                                            Visibility="{Binding IsPlayer, Converter={StaticResource BoolToVisibility}}">
+                                    <Border Background="{DynamicResource Bubble}" BorderThickness="0"
+                                            CornerRadius="18,18,6,18"
+                                            Padding="18,11" MaxWidth="{Binding BubbleMaxWidth}" HorizontalAlignment="Right">
+                                        <TextBlock Text="{Binding Text}" FontSize="15" TextWrapping="Wrap"
+                                                   LineHeight="25" LineStackingStrategy="BlockLineHeight"
+                                                   Foreground="{DynamicResource Ink}" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Time}" Style="{StaticResource ChatMeta}"
+                                               HorizontalAlignment="Right" Margin="0,6,4,0" />
+                                </StackPanel>
+
+                                <!-- 阶段事件：居中的一枚小签，不抢对话 -->
+                                <Border HorizontalAlignment="Center" CornerRadius="14" Padding="14,6"
+                                        Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                                        Visibility="{Binding IsEvent, Converter={StaticResource BoolToVisibility}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource Seal}" VerticalAlignment="Center"
+                                                 Margin="0,0,8,0" />
+                                        <TextBlock Text="{Binding Text}" FontSize="13"
+                                                   Foreground="{DynamicResource Seal}" TextAlignment="Center" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
                             </Grid>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -165,8 +193,8 @@
                     进行中 / 失败：就排在对话末尾，正是回复将要出现的位置。
                     只在真的在做或失败时出现，空闲不占屏，也没有一块常驻的「就绪」。
                 -->
-                <Border x:Name="ActivityRow" Padding="16,14" CornerRadius="16" Margin="52,0,0,8"
-                        Background="{DynamicResource PaperDim}" BorderThickness="0"
+                <Border x:Name="ActivityRow" Padding="16,13" CornerRadius="14" Margin="32,0,0,12"
+                        Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
                         Visibility="{Binding Activity.IsDisplayed, Converter={StaticResource BoolToVisibility}}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -193,14 +221,13 @@
                         </controls:ActivityDots>
 
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Activity.Title}" FontSize="13" TextWrapping="Wrap">
+                            <TextBlock Text="{Binding Activity.Title}" FontSize="14" TextWrapping="Wrap">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding Activity.IsActive}" Value="True">
                                                 <Setter Property="Foreground" Value="{DynamicResource Ink}" />
-                                                <Setter Property="FontWeight" Value="SemiBold" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Activity.IsError}" Value="True">
                                                 <Setter Property="Foreground" Value="{DynamicResource SealDeep}" />
@@ -210,7 +237,7 @@
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
-                            <ItemsControl ItemsSource="{Binding Activity.Steps}" Margin="0,4,0,0"
+                            <ItemsControl ItemsSource="{Binding Activity.Steps}" Margin="0,5,0,0"
                                           Visibility="{Binding Activity.IsActive, Converter={StaticResource BoolToVisibility}}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -224,8 +251,6 @@
                                             <TextBlock Text="{Binding Text}">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
-                                                        <Setter Property="FontSize" Value="11" />
-                                                        <Setter Property="Foreground" Value="{DynamicResource Muted}" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsPast}" Value="True">
                                                                 <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
@@ -242,7 +267,8 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Text="{Binding Activity.Detail}" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" />
+                            <TextBlock Text="{Binding Activity.Detail}" Style="{StaticResource ChatMeta}" Margin="0,4,0,0"
+                                       Visibility="{Binding Activity.Detail, Converter={StaticResource NotEmptyToVisibility}}" />
                         </StackPanel>
 
                         <TextBlock Grid.Column="2" Text="{Binding Activity.Elapsed}" Style="{StaticResource ChatMeta}"
@@ -254,25 +280,46 @@
 
         <!-- ===== 主区 2：已公开材料与复盘 ===== -->
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                      Padding="34,30,34,20"
+                      Padding="28,24,28,24"
                       Visibility="{Binding ShowMaterials, Converter={StaticResource BoolToVisibility}}">
-            <StackPanel MaxWidth="900" HorizontalAlignment="Left">
-                <ItemsControl ItemsSource="{Binding Session.ReleasedMaterials}" Margin="0,8,0,0">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="0,12">
-                                <Grid>
-                                    <TextBlock Text="{Binding}" FontSize="14" Foreground="{DynamicResource Ink}" />
-                                    <TextBlock Text="已发放" Style="{StaticResource ChatMeta}"
-                                               HorizontalAlignment="Right" />
+            <StackPanel MaxWidth="880" HorizontalAlignment="Center" MinWidth="560">
+                <!-- 已发放的材料编号：一张卡里一行一个 -->
+                <Border CornerRadius="16" Padding="20,4">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{DynamicResource PaperDim}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource Rule}" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Session.ReleasedMaterials.Count}" Value="0">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <ItemsControl ItemsSource="{Binding Session.ReleasedMaterials}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid MinHeight="48">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="14"
+                                               Foreground="{DynamicResource Silver}" Margin="0,0,12,0" />
+                                    <TextBlock Grid.Column="1" Text="{Binding}" FontSize="15" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource Ink}" />
+                                    <TextBlock Grid.Column="2" Text="已发放" Style="{StaticResource ChatMeta}"
+                                               VerticalAlignment="Center" />
                                 </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
 
                 <TextBlock Text="还没有公开的材料。发放后，编号会显示在这里，也会留在对话记录中。"
-                           FontSize="13" Margin="0,26,0,0">
+                           FontSize="14" HorizontalAlignment="Center" Margin="0,40,0,0">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
                             <Setter Property="Visibility" Value="Collapsed" />
@@ -285,10 +332,10 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <!-- 已公开的真相：宽幅按块渲染 -->
+                <!-- 已公开的真相：宽幅按块渲染，标题用衬线，像翻到书的最后一章 -->
                 <StackPanel Visibility="{Binding Session.HasRevealedText, Converter={StaticResource BoolToVisibility}}"
-                            Margin="0,28,0,0">
-                    <TextBlock Text="结局与复盘" Style="{StaticResource DisplaySmall}" FontSize="20" Margin="0,0,0,18" />
+                            Margin="0,36,0,0">
+                    <TextBlock Text="结局与复盘" Style="{StaticResource PageTitle}" Margin="0,0,0,20" />
 
                     <ItemsControl ItemsSource="{Binding Session.TruthBlocks}">
                         <ItemsControl.ItemTemplate>
@@ -308,8 +355,9 @@
                                                     <Setter Property="Template">
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
-                                                                <TextBlock Text="{Binding Text}" FontSize="19" FontWeight="SemiBold"
-                                                                           Foreground="{DynamicResource Seal}" Margin="0,10,0,10" />
+                                                                <TextBlock Text="{Binding Text}" Style="{StaticResource DisplaySmall}"
+                                                                           FontSize="20" Foreground="{DynamicResource Seal}"
+                                                                           TextWrapping="Wrap" Margin="0,14,0,12" />
                                                             </ControlTemplate>
                                                         </Setter.Value>
                                                     </Setter>
@@ -318,10 +366,8 @@
                                                     <Setter Property="Template">
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
-                                                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap"
-                                                                           FontSize="15" LineHeight="26"
-                                                                           LineStackingStrategy="BlockLineHeight"
-                                                                           Foreground="{DynamicResource Ink}" Margin="0,0,0,14" />
+                                                                <TextBlock Text="{Binding Text}" Style="{StaticResource ChatBody}"
+                                                                           FontSize="16" LineHeight="29" Margin="0,0,0,16" />
                                                             </ControlTemplate>
                                                         </Setter.Value>
                                                     </Setter>
@@ -331,8 +377,8 @@
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
                                                                 <Border Background="{DynamicResource PaperDim}"
-                                                                        BorderThickness="0"
-                                                                        CornerRadius="16" Padding="18,14" Margin="0,0,0,16">
+                                                                        BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                                                                        CornerRadius="14" Padding="20,16" Margin="0,0,0,18">
                                                                     <controls:MonospaceGrid Lines="{Binding Lines}"
                                                                                            CellSize="15"
                                                                                            TextBrush="{DynamicResource Ink}"
@@ -347,12 +393,12 @@
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ContentControl">
                                                                 <Border Background="{DynamicResource PaperDim}"
-                                                                        BorderThickness="0"
-                                                                        CornerRadius="16" Padding="18,14" Margin="0,0,0,16">
+                                                                        BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                                                                        CornerRadius="14" Padding="20,14" Margin="0,0,0,18">
                                                                     <ItemsControl ItemsSource="{Binding Rows}">
                                                                         <ItemsControl.ItemTemplate>
                                                                             <DataTemplate>
-                                                                                <ItemsControl ItemsSource="{Binding}">
+                                                                                <ItemsControl ItemsSource="{Binding}" Margin="0,3">
                                                                                     <ItemsControl.ItemsPanel>
                                                                                         <ItemsPanelTemplate>
                                                                                             <StackPanel Orientation="Horizontal" />
@@ -361,7 +407,7 @@
                                                                                     <ItemsControl.ItemTemplate>
                                                                                         <DataTemplate>
                                                                                             <TextBlock Text="{Binding}" FontSize="14"
-                                                                                                       Margin="0,0,18,0" TextWrapping="Wrap" />
+                                                                                                       Margin="0,0,20,0" TextWrapping="Wrap" />
                                                                                         </DataTemplate>
                                                                                     </ItemsControl.ItemTemplate>
                                                                                 </ItemsControl>
@@ -385,9 +431,9 @@
         </ScrollViewer>
 
         <!-- ===== 底边固定输入区 ===== -->
-        <Border Grid.Row="3" Padding="0,4,0,6" Background="{DynamicResource Paper}"
+        <Border Grid.Row="3" Padding="0,4,0,14" Background="{DynamicResource Paper}"
                 Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}">
-            <Grid MaxWidth="{Binding ChatMaxWidth}" HorizontalAlignment="Stretch" Margin="24,0,24,0">
+            <Grid MaxWidth="{Binding ChatMaxWidth}" HorizontalAlignment="Stretch" Margin="28,0,28,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -395,7 +441,8 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Border Grid.Row="0" Margin="0,0,0,6" Padding="14,8" CornerRadius="12"
+                <!-- 模型提出的流程改动：确认条，点确认才执行 -->
+                <Border Grid.Row="0" Margin="0,0,0,10" Padding="16,10,10,10" CornerRadius="14"
                         Background="{DynamicResource SealWash}"
                         Visibility="{Binding HasPendingCorrection, Converter={StaticResource BoolToVisibility}}">
                     <Grid>
@@ -404,35 +451,95 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="{Binding PendingCorrectionText}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding PendingCorrectionText}" TextWrapping="Wrap" FontSize="14"
+                                   Foreground="{DynamicResource OnSealWash}" VerticalAlignment="Center" />
                         <Button Grid.Column="1" x:Name="ConfirmCorrectionButton" Content="确认"
                                 Command="{Binding ConfirmCorrectionCommand}" Style="{StaticResource SealButton}"
-                                Padding="{StaticResource PadButton}" Margin="8,0,0,0" />
+                                Padding="{StaticResource PadButton}" Margin="12,0,0,0" />
                         <Button Grid.Column="2" Content="不用" Command="{Binding DismissCorrectionCommand}"
-                                Style="{StaticResource QuietButton}" Padding="{StaticResource PadButton}" Margin="6,0,0,0" />
+                                Style="{StaticResource TopBarButton}" Foreground="{DynamicResource OnSealWash}"
+                                Margin="4,0,0,0" />
                     </Grid>
                 </Border>
 
-                <!-- 快捷意图：只在对话里用得上，待开局和忙碌时不摆 -->
-                <WrapPanel x:Name="SuggestionBar" Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,4"
-                           Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}">
-                    <Button x:Name="AskStatusButton" Content="现在该做什么？"
-                            Command="{Binding AskStatusCommand}" Style="{StaticResource TopBarButton}"
-                            FontSize="11" Padding="10,4" Background="{DynamicResource PaperDim}" BorderThickness="0" Margin="0,0,6,2" />
-                    <Button x:Name="AskRulesButton" Content="再讲一次规则"
-                            Command="{Binding AskRulesCommand}" Style="{StaticResource TopBarButton}"
-                            FontSize="11" Padding="10,4" Background="{DynamicResource PaperDim}" BorderThickness="0" Margin="0,0,0,2" />
-                </WrapPanel>
+                <Grid Grid.Row="1" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <!-- 快捷意图：只在对话里用得上，待开局和忙碌时不摆 -->
+                    <WrapPanel x:Name="SuggestionBar" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
+                               Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}">
+                        <Button x:Name="AskStatusButton" Content="现在该做什么？"
+                                Command="{Binding AskStatusCommand}" Style="{StaticResource ChipButton}" />
+                        <Button x:Name="AskRulesButton" Content="再讲一次规则"
+                                Command="{Binding AskRulesCommand}" Style="{StaticResource ChipButton}" />
+                        <Button Content="请主持人开场" Command="{Binding OpeningSpeechCommand}"
+                                Style="{StaticResource ChipButton}"
+                                Visibility="{Binding ShowOpeningSpeech, Converter={StaticResource BoolToVisibility}}" />
+                    </WrapPanel>
 
-                <Border x:Name="ComposerBorder" Grid.Row="2" Style="{StaticResource ComposerFrame}" Padding="12,6,8,6" CornerRadius="16">
-                    <StackPanel>
-                        <Grid>
+                    <!-- 脚注：只放「现在的状态」，和快捷提问共用一行，不再单占一行 -->
+                    <WrapPanel x:Name="ComposerFooter" Grid.Column="1" Orientation="Horizontal" Margin="12,0,4,0"
+                               HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ComposerHint}" FontSize="12" Margin="0,1,14,1" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding DictationHint}" Style="{StaticResource ChatMeta}"
+                                   Margin="0,1,14,1" Foreground="{DynamicResource Seal}"
+                                   VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="DictationHint"
+                                   Visibility="{Binding HasDictationHint, Converter={StaticResource BoolToVisibility}}" />
+                        <TextBlock x:Name="ContextUsageText" Text="{Binding ContextUsageText}"
+                                   Margin="0,1,8,1" VerticalAlignment="Center"
+                                   ToolTip="上下文占用：接近上限时会自动把较早的对话整理成备忘">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ContextUsageHigh}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource Seal}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <!-- 整理过几次：备忘正文不上屏，只报次数 -->
+                        <TextBlock x:Name="CompactionCountText" Text="{Binding CompactionCountText}"
+                                   Style="{StaticResource ChatMeta}" Margin="0,1,8,1"
+                                   VerticalAlignment="Center"
+                                   ToolTip="较早的对话已经整理成备忘，只发给模型；屏幕上不显示备忘正文"
+                                   Visibility="{Binding HasMemo, Converter={StaticResource BoolToVisibility}}" />
+                        <Button x:Name="CompactButton" Content="压缩" Command="{Binding CompactCommand}"
+                                ToolTip="把较早的对话整理成备忘，腾出上下文"
+                                Style="{StaticResource TopBarButton}" FontSize="12" Foreground="{DynamicResource Muted}"
+                                Padding="6,2" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    </WrapPanel>
+                </Grid>
+
+                <Border x:Name="ComposerBorder" Grid.Row="2" Style="{StaticResource ComposerFrame}" Padding="18,7,8,7">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid VerticalAlignment="Center">
                             <TextBox x:Name="InputBox"
                                      AutomationProperties.AutomationId="ComposerInput"
                                      Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
-                                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="36" MaxHeight="100"
-                                     VerticalScrollBarVisibility="Auto"
-                                     BorderThickness="0" Background="Transparent" Padding="0"
+                                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="36" MaxHeight="120"
+                                     VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Center"
+                                     BorderThickness="0" Background="Transparent" Padding="0,6"
                                      PreviewKeyDown="OnInputPreviewKeyDown" />
                             <!--
                                 输入框为空时的提示：WPF 的 TextBox 没有占位文本。
@@ -440,10 +547,11 @@
                                 所以有键盘焦点时一律让位，只有失去焦点且确实为空时才显示。
                             -->
                             <TextBlock x:Name="ComposerPlaceholder"
-                                       Text="对主持人说点什么，或先用左侧的动作推进这一步。"
+                                       Text="对主持人说点什么…"
+                                       FontSize="15" Foreground="{DynamicResource Muted}"
                                        IsHitTestVisible="False" VerticalAlignment="Center" Margin="2,0,0,0">
                                 <TextBlock.Style>
-                                    <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
+                                    <Style TargetType="TextBlock">
                                         <Setter Property="Visibility" Value="Collapsed" />
                                         <Style.Triggers>
                                             <MultiDataTrigger>
@@ -459,94 +567,47 @@
                             </TextBlock>
                         </Grid>
 
-                        <Grid Margin="0,2,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <Button x:Name="DictationButton" Grid.Column="1" Width="36" Height="36" VerticalAlignment="Bottom"
+                                Margin="8,0,6,0" Command="{Binding ToggleDictationCommand}"
+                                AutomationProperties.AutomationId="DictationButton"
+                                ToolTip="语音输入（右 Alt）"
+                                Visibility="{Binding DictationAvailable, Converter={StaticResource BoolToVisibility}}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource SendButton}">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsListening}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource Seal}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource Seal}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource OnSeal}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <!-- 图标放进带 Icon 样式的 TextBlock：按钮上的 FontFamily 会被隐式 TextBlock 样式盖成正文字体，显示成方框 -->
+                            <TextBlock Text="&#xE720;" Style="{StaticResource Icon}" FontSize="15" />
+                        </Button>
 
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding ComposerHint}" Style="{StaticResource ChatMeta}"
-                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding DictationHint}" Style="{StaticResource ChatMeta}"
-                                           Margin="10,0,0,0" Foreground="{DynamicResource Seal}"
-                                           VerticalAlignment="Center"
-                                           AutomationProperties.AutomationId="DictationHint"
-                                           Visibility="{Binding HasDictationHint, Converter={StaticResource BoolToVisibility}}" />
-                            </StackPanel>
-
-                            <Button x:Name="DictationButton" Grid.Column="1" Width="30" Height="30"
-                                    Margin="0,0,6,0" Command="{Binding ToggleDictationCommand}"
-                                    AutomationProperties.AutomationId="DictationButton"
-                                    ToolTip="语音输入（右 Alt）"
-                                    Visibility="{Binding DictationAvailable, Converter={StaticResource BoolToVisibility}}">
-                                <Button.Style>
-                                    <Style TargetType="Button" BasedOn="{StaticResource SendButton}">
-                                        <Setter Property="Background" Value="{DynamicResource Bubble}" />
-                                        <Setter Property="BorderBrush" Value="Transparent" />
-                                        <Setter Property="Foreground" Value="{DynamicResource Ink}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsListening}" Value="True">
-                                                <Setter Property="Background" Value="{DynamicResource Seal}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource Seal}" />
-                                                <Setter Property="Foreground" Value="{DynamicResource OnSeal}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Button.Style>
-                                <!-- 图标放进带 Icon 样式的 TextBlock：按钮上的 FontFamily 会被隐式 TextBlock 样式盖成雅黑，显示成方框 -->
-                                <TextBlock Text="&#xE720;" Style="{StaticResource Icon}" FontSize="14" />
-                            </Button>
-
-                            <!-- 停止随忙碌出现；空输入时发送不可点 -->
-                            <Button x:Name="StopButton" Grid.Column="2" Content="■" Width="30" Height="30"
-                                    Command="{Binding StopCommand}" Style="{StaticResource SendButton}"
-                                    Background="{DynamicResource Ink}" BorderBrush="{DynamicResource Ink}"
-                                    ToolTip="停止生成或朗读"
-                                    Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" />
-                            <Button x:Name="SendButton" Grid.Column="2" Content="↑" Width="30" Height="30"
-                                    Command="{Binding SendCommand}" Style="{StaticResource SendButton}"
-                                    IsEnabled="{Binding CanSend}" ToolTip="发送（Enter）"
-                                    Visibility="{Binding ShowStop, Converter={StaticResource InverseBoolToVisibility}}" />
-                        </Grid>
-                    </StackPanel>
+                        <!-- 停止随忙碌出现；空输入时发送不可点 -->
+                        <Button x:Name="StopButton" Grid.Column="2" Width="36" Height="36" VerticalAlignment="Bottom"
+                                Command="{Binding StopCommand}" Style="{StaticResource SendButton}"
+                                Background="{DynamicResource Ink}" BorderBrush="{DynamicResource Ink}"
+                                Foreground="{DynamicResource Paper}"
+                                ToolTip="停止生成或朗读"
+                                Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" FontSize="12" />
+                        </Button>
+                        <Button x:Name="SendButton" Grid.Column="2" Width="36" Height="36" VerticalAlignment="Bottom"
+                                Command="{Binding SendCommand}" Style="{StaticResource SendButton}"
+                                IsEnabled="{Binding CanSend}" ToolTip="发送（Enter）· Shift+Enter 换行 · 中文组合输入不会误发"
+                                Visibility="{Binding ShowStop, Converter={StaticResource InverseBoolToVisibility}}">
+                            <TextBlock Text="&#xE74A;" Style="{StaticResource Icon}" FontSize="14" />
+                        </Button>
+                    </Grid>
                 </Border>
 
-                <WrapPanel x:Name="ComposerFooter" Grid.Row="3" Orientation="Horizontal" Margin="2,2,2,0">
-                    <TextBlock Text="Enter 发送 · Shift+Enter 换行"
-                               ToolTip="Enter 发送 · Shift+Enter 换行 · 中文组合输入不会误发"
-                               Style="{StaticResource ChatMeta}" FontSize="10"
-                               VerticalAlignment="Center" Margin="0,1,10,1" />
-                    <TextBlock x:Name="ContextUsageText" Text="{Binding ContextUsageText}"
-                               FontSize="10" Margin="0,1,8,1" VerticalAlignment="Center"
-                               ToolTip="上下文占用：接近上限时会自动把较早的对话整理成备忘">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
-                                <Setter Property="Foreground" Value="{DynamicResource Muted}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ContextUsageHigh}" Value="True">
-                                        <Setter Property="Foreground" Value="{DynamicResource Seal}" />
-                                        <Setter Property="FontWeight" Value="SemiBold" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                    <!-- 整理过几次：备忘正文不上屏，只报次数 -->
-                    <TextBlock x:Name="CompactionCountText" Text="{Binding CompactionCountText}"
-                               Style="{StaticResource ChatMeta}" FontSize="10" Margin="0,1,8,1"
-                               VerticalAlignment="Center"
-                               ToolTip="较早的对话已经整理成备忘，只发给模型；屏幕上不显示备忘正文"
-                               Visibility="{Binding HasMemo, Converter={StaticResource BoolToVisibility}}" />
-                    <Button x:Name="CompactButton" Content="压缩上下文" Command="{Binding CompactCommand}"
-                            Style="{StaticResource TopBarButton}" FontSize="10" Padding="6,2" Margin="0,1,6,1"
-                            VerticalAlignment="Center" />
-                    <Button Content="请主持人开场" Command="{Binding OpeningSpeechCommand}"
-                            Style="{StaticResource TopBarButton}" FontSize="10" Padding="6,2" Margin="0,1,0,1"
-                            VerticalAlignment="Center"
-                            Visibility="{Binding ShowOpeningSpeech, Converter={StaticResource BoolToVisibility}}" />
-                </WrapPanel>
             </Grid>
         </Border>
     </Grid>

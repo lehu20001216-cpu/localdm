@@ -16,39 +16,62 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ===== 固定顶栏 ===== -->
-        <Border Grid.Row="0" BorderThickness="0" Padding="28,20,28,8">
+        <!-- ===== 页头：标题 + 导入（库是空的时候导入在空卡里，页头不重复摆） ===== -->
+        <Border Grid.Row="0" Padding="40,32,40,8">
             <Grid MaxWidth="960" HorizontalAlignment="Stretch">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="剧本库" Style="{StaticResource DisplaySmall}" FontSize="20" VerticalAlignment="Center" />
-                <Button x:Name="ImportButton" Grid.Column="1" Content="导入新剧本"
-                        Command="{Binding ImportCommand}"
-                        Padding="18,9" Margin="16,0,0,0" VerticalAlignment="Center">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding HasPackages}" Value="False">
-                                    <Setter Property="Background" Value="{DynamicResource Seal}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource Seal}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource OnSeal}" />
-                                    <Setter Property="FontWeight" Value="SemiBold" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
+                <TextBlock Grid.Column="0" Text="剧本库" Style="{StaticResource PageTitle}" VerticalAlignment="Center" />
+                <Button x:Name="ImportButton" Grid.Column="1" Command="{Binding ImportCommand}"
+                        Style="{StaticResource QuietButton}" Padding="{StaticResource PadButton}"
+                        Margin="16,0,0,0" VerticalAlignment="Center"
+                        Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" />
+                        <TextBlock Text="导入新剧本" />
+                    </StackPanel>
                 </Button>
             </Grid>
         </Border>
 
         <!-- ===== 中间滚动内容区 ===== -->
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="28,12,28,20" MaxWidth="960" HorizontalAlignment="Stretch">
+            <StackPanel Margin="40,16,40,20" MaxWidth="960" HorizontalAlignment="Stretch">
+
+                <!--
+                    上一局还没走完：这是打开软件后最可能要做的事，放在最上面、给最大的按钮。
+                -->
+                <Border Margin="0,0,0,24" Padding="24,20" CornerRadius="18"
+                        Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                        Visibility="{Binding HasResumableSession, Converter={StaticResource BoolToVisibility}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource SealWash}"
+                                VerticalAlignment="Center" Margin="0,0,18,0">
+                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="16"
+                                       Foreground="{DynamicResource OnSealWash}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="上一局还没走完" Style="{StaticResource Eyebrow}" />
+                            <TextBlock Text="{Binding ResumableTitle}" Style="{StaticResource DisplaySmall}" FontSize="19"
+                                       Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding ResumableDetail}" Style="{StaticResource ChatMeta}" FontSize="13"
+                                       Margin="0,4,0,0" />
+                        </StackPanel>
+                        <Button x:Name="ContinueButton" Grid.Column="2" Content="继续这一局" Command="{Binding ContinueCommand}"
+                                Style="{StaticResource SealButton}" Padding="22,10" Margin="18,0,0,0"
+                                VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
 
                 <!-- 正在导入：点一下回到向导 -->
-                <Border Margin="0,0,0,14" Padding="16,12" CornerRadius="14"
+                <Border Margin="0,0,0,16" Padding="18,12" CornerRadius="14"
                         Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Seal}"
                         BorderThickness="1"
                         Visibility="{Binding IsImporting, Converter={StaticResource BoolToVisibility}}">
@@ -58,7 +81,8 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="ImportingLabel" Grid.Column="0" Text="{Binding ImportingText}"
-                                   Style="{StaticResource ChatMeta}" VerticalAlignment="Center" />
+                                   FontSize="14" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"
+                                   VerticalAlignment="Center" />
                         <Button x:Name="BackToImportButton" Grid.Column="1" Content="回到导入"
                                 Command="{Binding ResumeImportCommand}" Style="{StaticResource QuietButton}"
                                 Padding="{StaticResource PadButton}" Margin="16,0,0,0" />
@@ -66,21 +90,18 @@
                 </Border>
 
                 <!-- 存档在、包不在：明说不能恢复，不用新包顶上去跳过环节 -->
-                <Border Margin="0,0,0,14" Padding="16,12" CornerRadius="12"
-                        Background="{DynamicResource SealWash}"
+                <Border Margin="0,0,0,16" Padding="18,14" CornerRadius="14"
+                        Background="{DynamicResource ErrorWash}"
                         Visibility="{Binding HasOrphanNotice, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
-                        <TextBlock Text="有一局存档暂时打不开" FontSize="11" FontWeight="SemiBold"
+                        <TextBlock Text="有一局存档暂时打不开" FontSize="14" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SealDeep}" />
-                        <TextBlock Text="{Binding OrphanNotice}" TextWrapping="Wrap" FontSize="12"
-                                   Foreground="{DynamicResource OnSealWash}" LineHeight="20" Margin="0,6,0,0" />
+                        <TextBlock Text="{Binding OrphanNotice}" TextWrapping="Wrap" FontSize="13"
+                                   Foreground="{DynamicResource Ink}" LineHeight="21" Margin="0,6,0,0" />
                     </StackPanel>
                 </Border>
 
-                <!-- 已装订的剧本 -->
-                <TextBlock Text="已装订" Style="{StaticResource RailLabel}" Margin="0,4,0,10"
-                           Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}" />
-
+                <!-- 已装订的剧本：书脊一样的卡片，选中描金边 -->
                 <ListBox x:Name="PackageList" ItemsSource="{Binding Packages}"
                          SelectedItem="{Binding Selected, Mode=TwoWay}"
                          Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}">
@@ -89,123 +110,94 @@
                     </ListBox.ItemsPanel>
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem" BasedOn="{StaticResource CardListBoxItem}">
-                            <Setter Property="Width" Value="280" />
+                            <Setter Property="Width" Value="308" />
                             <Setter Property="Margin" Value="0,0,12,12" />
                             <Setter Property="VerticalContentAlignment" Value="Stretch" />
                         </Style>
                     </ListBox.ItemContainerStyle>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Grid MinHeight="128">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="4" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border x:Name="CardAccentBar" Grid.Column="0" Background="{DynamicResource Rule}" CornerRadius="2"
-                                        VerticalAlignment="Stretch" />
-                                <Grid Grid.Column="1" Margin="14,0,0,0">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="*" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <StackPanel Grid.Row="0">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0"
-                                                       Text="{Binding Title}"
-                                                       Style="{StaticResource RailTitle}"
-                                                       FontSize="16"
-                                                       LineHeight="22"
-                                                       LineStackingStrategy="BlockLineHeight"
-                                                       MaxHeight="44"
-                                                       TextWrapping="Wrap"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       ToolTip="{Binding Title}" />
-                                            <Border Grid.Column="1"
-                                                    Background="{DynamicResource SealWash}"
-                                                    CornerRadius="6"
-                                                    Padding="7,2"
-                                                    Margin="8,0,0,0"
-                                                    VerticalAlignment="Top"
-                                                    Visibility="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={StaticResource BoolToVisibility}}">
-                                                <TextBlock Text="当前选中" FontSize="11" FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource OnSealWash}" />
-                                            </Border>
-                                        </Grid>
-                                        <TextBlock Text="{Binding Summary}" Style="{StaticResource ChatMeta}"
-                                                   Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" />
-                                    </StackPanel>
-                                    <Button Grid.Row="1" Content="重新整理流程"
-                                            Style="{StaticResource QuietButton}"
-                                            FontSize="12" Padding="{StaticResource PadButtonSmall}"
-                                            Margin="0,12,0,0" HorizontalAlignment="Left"
-                                            Click="OnRefineFlow"
-                                            ToolTip="改流程不用重新识别，确认后生成新版本的包" />
-                                </Grid>
+                            <Grid MinHeight="150">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Border x:Name="Spine" Width="28" Height="4" CornerRadius="2" HorizontalAlignment="Left"
+                                        Background="{DynamicResource Rule}" Margin="0,0,0,14" />
+                                <StackPanel Grid.Row="1">
+                                    <TextBlock Text="{Binding Title}"
+                                               Style="{StaticResource RailTitle}"
+                                               FontSize="18"
+                                               LineHeight="25"
+                                               LineStackingStrategy="BlockLineHeight"
+                                               MaxHeight="50"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding Title}" />
+                                    <TextBlock Text="{Binding Summary}" FontSize="13" LineHeight="20"
+                                               Foreground="{DynamicResource InkSoft}"
+                                               Margin="0,8,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Row="2" Content="重新整理流程"
+                                        Style="{StaticResource TopBarButton}" Foreground="{DynamicResource Muted}"
+                                        FontSize="12" Padding="8,4"
+                                        Margin="-8,14,0,-6" HorizontalAlignment="Left"
+                                        Click="OnRefineFlow"
+                                        ToolTip="改流程不用重新识别，确认后生成新版本的包" />
                             </Grid>
                             <DataTemplate.Triggers>
                                 <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                    <Setter TargetName="CardAccentBar" Property="Background" Value="{DynamicResource Seal}" />
+                                    <Setter TargetName="Spine" Property="Background" Value="{DynamicResource Seal}" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <!-- 空剧本库居中引导卡片 -->
+                <!-- 空剧本库：居中一张引导卡 -->
                 <Border x:Name="EmptyGuideCard"
-                        MaxWidth="460" HorizontalAlignment="Center"
-                        Margin="0,28,0,0" Padding="28,24" CornerRadius="16"
-                        Background="{DynamicResource PaperDim}"
-                        BorderThickness="0"
+                        MaxWidth="440" HorizontalAlignment="Center"
+                        Margin="0,64,0,0" Padding="36,34" CornerRadius="20"
+                        Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
                         Visibility="{Binding HasPackages, Converter={StaticResource InverseBoolToVisibility}}">
                     <StackPanel>
-                        <TextBlock Text="剧本库还是空的" Style="{StaticResource RailTitle}" FontSize="18"
-                                   HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding EmptyStateText}" TextWrapping="Wrap" FontSize="13"
-                                   Foreground="{DynamicResource Muted}" LineHeight="22"
-                                   Margin="0,8,0,0" TextAlignment="Center" />
+                        <Border Width="52" Height="52" CornerRadius="14" Background="{DynamicResource SealWash}"
+                                HorizontalAlignment="Center">
+                            <TextBlock Text="&#xE8F1;" Style="{StaticResource Icon}" FontSize="22"
+                                       Foreground="{DynamicResource OnSealWash}" />
+                        </Border>
+                        <TextBlock Text="还没有剧本" Style="{StaticResource DisplaySmall}" FontSize="21"
+                                   HorizontalAlignment="Center" Margin="0,18,0,0" />
+                        <TextBlock Text="{Binding EmptyStateText}" TextWrapping="Wrap" FontSize="14"
+                                   Foreground="{DynamicResource InkSoft}" LineHeight="22"
+                                   LineStackingStrategy="BlockLineHeight"
+                                   Margin="0,10,0,0" TextAlignment="Center" />
                         <Button Content="导入新剧本" Command="{Binding ImportCommand}"
                                 Style="{StaticResource SealButton}" HorizontalAlignment="Center"
-                                Padding="22,10" Margin="0,16,0,0" />
+                                Padding="26,11" Margin="0,22,0,0" />
                     </StackPanel>
                 </Border>
             </StackPanel>
         </ScrollViewer>
 
-        <!-- ===== 固定吸底操作/状态栏 ===== -->
-        <Border Grid.Row="2" Background="{DynamicResource Paper}"
-                BorderThickness="0" Padding="28,12,28,14">
-            <StackPanel MaxWidth="960" HorizontalAlignment="Stretch">
-                <WrapPanel Orientation="Horizontal" Margin="0,0,0,8"
-                           Visibility="{Binding HasResumableSession, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="上一局还没走完：" Style="{StaticResource ChatMeta}" VerticalAlignment="Center" Margin="0,2,0,2" />
-                    <TextBlock Text="{Binding ResumableTitle}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,0,2" />
-                    <TextBlock Text="{Binding ResumableDetail, StringFormat=' · {0}'}" Style="{StaticResource ChatMeta}"
-                               VerticalAlignment="Center" Margin="0,2,12,2" />
-                    <Button x:Name="ContinueButton" Content="继续这一局" Command="{Binding ContinueCommand}"
-                            Style="{StaticResource QuietButton}" VerticalAlignment="Center"
-                            Padding="{StaticResource PadButtonSmall}" Margin="0" />
-                </WrapPanel>
-
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Button x:Name="OpenButton" Grid.Column="0" Content="翻开这本，开始这一局"
-                            Command="{Binding OpenCommand}" Style="{StaticResource SealButton}"
-                            Padding="20,9" Margin="0"
-                            Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}" />
-                    <TextBlock x:Name="LibraryStatusLabel" Grid.Column="1" Text="{Binding Status}"
-                               VerticalAlignment="Center" Margin="14,0,0,0"
-                               Style="{StaticResource ChatMeta}" TextWrapping="Wrap"
-                               Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}" />
-                </Grid>
-            </StackPanel>
+        <!-- ===== 吸底：选中一本后开局 ===== -->
+        <Border Grid.Row="2" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Rule}"
+                BorderThickness="0,1,0,0" Padding="40,14,40,16"
+                Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}">
+            <Grid MaxWidth="960" HorizontalAlignment="Stretch">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="LibraryStatusLabel" Grid.Column="0" Text="{Binding Status}"
+                           VerticalAlignment="Center" Margin="0,0,16,0"
+                           Style="{StaticResource ChatMeta}" FontSize="13" TextWrapping="Wrap"
+                           Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}" />
+                <Button x:Name="OpenButton" Grid.Column="1" Content="翻开这本，开始这一局"
+                        Command="{Binding OpenCommand}" Style="{StaticResource SealButton}"
+                        Padding="24,10" Margin="0"
+                        Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}" />
+            </Grid>
         </Border>
     </Grid>
 </UserControl>

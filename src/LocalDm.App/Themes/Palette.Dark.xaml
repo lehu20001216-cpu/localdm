@@ -2,36 +2,35 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--
-      「灯下」深色（默认）：与平板 apps/tablet/lib/theme.dart 的 Palette.dark 同一套值。
-      近黑的暖灰底 + 一种琥珀（台灯光）当唯一强调色，其余全是灰阶。
-      键名沿用旧的纸墨命名，对应关系：
-        Paper=surface  PaperDeep=surfaceContainerLow  PaperDim=surfaceContainer
-        Bubble=surfaceContainerHigh  AvatarWash=surfaceContainerHighest
-        Ink=onSurface  InkSoft=onSurfaceVariant  Rule=outlineVariant  Silver=outline
-        Seal=primary  OnSeal=onPrimary  SealWash=primaryContainer  OnSealWash=onPrimaryContainer
-        SealDeep=error（警告与拒绝原因的字色）  ErrorWash=错误横幅底
+      「夜读」深色（默认，ADR 0014）：接近中性的炭黑底，暖意只留一点；唯一强调色是旧金。
+      层次靠四级底色拉开，不靠描边：Paper 主区 < PaperDeep 侧栏 < PaperDim 卡片 < Bubble 气泡与悬停。
+      键名沿用旧的纸墨命名：
+        Paper=主区底  PaperDeep=侧栏  PaperDim=卡片/输入框  Bubble=气泡/悬停  AvatarWash=按下
+        Ink=正文  InkSoft=次要字  Muted=说明与时间  Rule=分隔线  Silver=次要图标
+        Seal=强调  OnSeal=强调底上的字  SealWash=浅强调底  OnSealWash=浅强调底上的字
+        SealDeep=警告字  ErrorWash=错误横幅底
       每一对文字/底色的对比度由 UiTests 的 ThemeContrastTests 逐对检查（≥4.5:1）。
     -->
-    <SolidColorBrush x:Key="Paper" Color="#FF14120F" />
-    <SolidColorBrush x:Key="PaperDeep" Color="#FF1A1714" />
-    <SolidColorBrush x:Key="PaperDim" Color="#FF1E1B17" />
-    <SolidColorBrush x:Key="Bubble" Color="#FF29251F" />
-    <SolidColorBrush x:Key="AvatarWash" Color="#FF34302A" />
-    <SolidColorBrush x:Key="Ink" Color="#FFECE5D8" />
-    <SolidColorBrush x:Key="InkSoft" Color="#FFB5AC9C" />
-    <SolidColorBrush x:Key="Muted" Color="#FFABA292" />
-    <SolidColorBrush x:Key="Rule" Color="#FF3E3931" />
-    <SolidColorBrush x:Key="BorderInteractive" Color="#FF5E574B" />
-    <SolidColorBrush x:Key="Silver" Color="#FF8C8475" />
-    <SolidColorBrush x:Key="Seal" Color="#FFF2B35E" />
-    <SolidColorBrush x:Key="SealHover" Color="#FFF6C47F" />
-    <SolidColorBrush x:Key="OnSeal" Color="#FF2B1C05" />
-    <SolidColorBrush x:Key="SealWash" Color="#FF4A3410" />
-    <SolidColorBrush x:Key="OnSealWash" Color="#FFFFDDB0" />
-    <SolidColorBrush x:Key="SealDeep" Color="#FFFFB4A6" />
-    <SolidColorBrush x:Key="ErrorWash" Color="#FF3A1E18" />
+    <SolidColorBrush x:Key="Paper" Color="#FF121110" />
+    <SolidColorBrush x:Key="PaperDeep" Color="#FF181715" />
+    <SolidColorBrush x:Key="PaperDim" Color="#FF1E1C1A" />
+    <SolidColorBrush x:Key="Bubble" Color="#FF282623" />
+    <SolidColorBrush x:Key="AvatarWash" Color="#FF322F2B" />
+    <SolidColorBrush x:Key="Ink" Color="#FFF1ECE3" />
+    <SolidColorBrush x:Key="InkSoft" Color="#FFBEB6A9" />
+    <SolidColorBrush x:Key="Muted" Color="#FFA39B8E" />
+    <SolidColorBrush x:Key="Rule" Color="#FF2C2A27" />
+    <SolidColorBrush x:Key="BorderInteractive" Color="#FF5E5850" />
+    <SolidColorBrush x:Key="Silver" Color="#FF8C857A" />
+    <SolidColorBrush x:Key="Seal" Color="#FFE8B66E" />
+    <SolidColorBrush x:Key="SealHover" Color="#FFF0C78D" />
+    <SolidColorBrush x:Key="OnSeal" Color="#FF261804" />
+    <SolidColorBrush x:Key="SealWash" Color="#FF3B2D17" />
+    <SolidColorBrush x:Key="OnSealWash" Color="#FFF5DAB2" />
+    <SolidColorBrush x:Key="SealDeep" Color="#FFFFA899" />
+    <SolidColorBrush x:Key="ErrorWash" Color="#FF3A1E1A" />
     <SolidColorBrush x:Key="Scrim" Color="#B3000000" />
-    <SolidColorBrush x:Key="ScrollThumb" Color="#668C8475" />
+    <SolidColorBrush x:Key="ScrollThumb" Color="#558C857A" />
     <Color x:Key="ShadowColor">#FF000000</Color>
 
 </ResourceDictionary>

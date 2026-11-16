@@ -133,15 +133,17 @@ public sealed class LibraryAndWizardUiTests
                 Assert.True(Math.Abs(containers[0].ActualHeight - containers[1].ActualHeight) < 1.5,
                     $"同行卡片高度不一致：{containers[0].ActualHeight:0.0} vs {containers[1].ActualHeight:0.0}");
 
-                // 选中卡片右上角显示「当前选中」徽章，未选中卡片不显示
+                // 选中卡片描一圈强调色（ADR 0014 用描边代替「当前选中」徽章），未选中卡片不描
                 var selectedItem = containers.First(c => c.IsSelected);
                 var unselectedItem = containers.First(c => !c.IsSelected);
-                var selectedBadge = FindVisual<TextBlock>(selectedItem, t => t.Text == "当前选中");
-                Assert.NotNull(selectedBadge);
-                Assert.True(selectedBadge!.IsVisible);
+                var seal = ((SolidColorBrush)view.FindResource("Seal")).Color;
+                var selectedRing = FindVisual<Border>(selectedItem, b => b.Name == "Ring");
+                Assert.NotNull(selectedRing);
+                Assert.Equal(seal, Assert.IsType<SolidColorBrush>(selectedRing!.BorderBrush).Color);
 
-                var unselectedBadge = FindVisual<TextBlock>(unselectedItem, t => t.Text == "当前选中");
-                Assert.True(unselectedBadge is null || !unselectedBadge.IsVisible);
+                var unselectedRing = FindVisual<Border>(unselectedItem, b => b.Name == "Ring");
+                Assert.NotNull(unselectedRing);
+                Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(unselectedRing!.BorderBrush).Color);
 
                 // 「重新整理流程」升级为轻量次级按钮（有边框）
                 var refineBtn = FindVisual<Button>(selectedItem, b => Equals(b.Content, "重新整理流程"));
