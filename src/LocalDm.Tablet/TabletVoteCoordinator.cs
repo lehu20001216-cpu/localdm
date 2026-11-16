@@ -11,6 +11,7 @@ public sealed class TabletVoteCoordinator
     public sealed record BallotResult(
         bool Accepted,
         bool AlreadyRecorded,
+        bool AlreadyVoted,
         int SubmittedCount,
         int RequiredCount,
         bool IsComplete,
@@ -56,10 +57,24 @@ public sealed class TabletVoteCoordinator
                 return new BallotResult(
                     Accepted: true,
                     AlreadyRecorded: true,
+                    AlreadyVoted: false,
                     SubmittedCount: _ballots.Count,
                     RequiredCount: allRoles.Count,
                     IsComplete: done,
                     AggregatedCounts: done ? AggregateLocked(allRoles) : null);
+            }
+
+            if (_ballots.ContainsKey(voterRoleId))
+            {
+                var done = _ballots.Count >= allRoles.Count && allRoles.Count > 0;
+                return new BallotResult(
+                    Accepted: false,
+                    AlreadyRecorded: false,
+                    AlreadyVoted: true,
+                    SubmittedCount: _ballots.Count,
+                    RequiredCount: allRoles.Count,
+                    IsComplete: done,
+                    AggregatedCounts: null);
             }
 
             _ballots[voterRoleId] = targetRoleId;
@@ -67,6 +82,7 @@ public sealed class TabletVoteCoordinator
             return new BallotResult(
                 Accepted: true,
                 AlreadyRecorded: false,
+                AlreadyVoted: false,
                 SubmittedCount: _ballots.Count,
                 RequiredCount: allRoles.Count,
                 IsComplete: complete,

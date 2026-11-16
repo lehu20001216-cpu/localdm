@@ -131,6 +131,20 @@ public static partial class TabletWebHost
                 request.OperationId,
                 allRoles);
 
+            if (ballot.AlreadyVoted)
+            {
+                return Results.Json(
+                    new
+                    {
+                        ok = false,
+                        code = "ALREADY_VOTED",
+                        message = "你已经投过票了，每人每轮只能投一票。",
+                        submittedCount = ballot.SubmittedCount,
+                        requiredCount = ballot.RequiredCount,
+                    },
+                    statusCode: 409);
+            }
+
             if (ballot.IsComplete && ballot.AggregatedCounts is not null)
             {
                 var submitResult = await flow.SubmitVoteAsync(

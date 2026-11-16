@@ -198,12 +198,14 @@ public sealed class TabletActionsAndVoteTests
                 Assert.Single(flow.FlowCalls);
                 Assert.Equal(TabletUiControlKind.RevertPhase, flow.FlowCalls[0].Kind);
 
-                // 投第 1 票与幂等重试：不应提前汇总提交，也不得泄露阶段性得票分布
+                // 投第 1 票与幂等重试：不应提前汇总提交，也不得泄露阶段性得票分布；新 operationId 重复改票必须 409 拒绝
                 var target = roles[0].RoleId;
                 var firstVote = await clients[0].PostAsJsonAsync("/tablet/vote", new { targetRoleId = target, operationId = "op-v1" }, ct);
                 Assert.Equal(HttpStatusCode.OK, firstVote.StatusCode);
                 var dupVote = await clients[0].PostAsJsonAsync("/tablet/vote", new { targetRoleId = target, operationId = "op-v1" }, ct);
                 Assert.Equal(HttpStatusCode.OK, dupVote.StatusCode);
+                var revote = await clients[0].PostAsJsonAsync("/tablet/vote", new { targetRoleId = roles[1].RoleId, operationId = "op-v1-overwrite" }, ct);
+                Assert.Equal(HttpStatusCode.Conflict, revote.StatusCode);
                 Assert.Empty(flow.VoteCalls);
 
                 using var midUi = JsonDocument.Parse(await clients[1].GetStringAsync("/tablet/ui", ct));

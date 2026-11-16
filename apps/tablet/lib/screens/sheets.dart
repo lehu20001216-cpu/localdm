@@ -222,8 +222,8 @@ class _PhaseSheetBodyState extends State<_PhaseSheetBody> {
             ]),
             const SizedBox(height: 12),
             FilledButton(
-              onPressed: (_selectedVoteTarget == null || _submitting) ? null : _submitVote,
-              child: Text(widget.app.hasVotedThisPhase ? '修改并重新提交投票' : '提交匿名投票'),
+              onPressed: (_selectedVoteTarget == null || _submitting || widget.app.hasVotedThisPhase) ? null : _submitVote,
+              child: Text(widget.app.hasVotedThisPhase ? '已完成匿名投票（等待其他玩家）' : '提交匿名投票'),
             ),
           ]),
         ),
