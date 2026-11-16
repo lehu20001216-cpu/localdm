@@ -350,6 +350,92 @@ public sealed class SessionStoreTests : IDisposable
         Assert.Equal(SessionState.Prepared, loaded.State);
     }
 
+    [Fact]
+    public async Task Vote_round_sequence_survives_sqlite_roundtrip()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-vrs-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var store = new SessionStore(dbPath))
+            {
+                await store.InitializeAsync(ct);
+                var session = NewSession() with { VoteRoundSequence = 3 };
+                await store.SaveSessionAsync(session, ct);
+            }
+
+            using (var reopened = new SessionStore(dbPath))
+            {
+                await reopened.InitializeAsync(ct);
+                var loaded = await reopened.LoadSessionAsync("s1", ct);
+                Assert.NotNull(loaded);
+                Assert.Equal(3, loaded.VoteRoundSequence);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Old_sessions_database_adds_vote_round_sequence_without_losing_progress()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-olddb-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+            {
+                await conn.OpenAsync(ct);
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    CREATE TABLE sessions (
+                        session_id         TEXT NOT NULL PRIMARY KEY,
+                        package_id         TEXT NOT NULL,
+                        package_version    TEXT NOT NULL,
+                        manifest_hash      TEXT NOT NULL,
+                        state              INTEGER NOT NULL,
+                        current_phase_id   TEXT,
+                        revision           INTEGER NOT NULL,
+                        released_materials TEXT NOT NULL DEFAULT '[]',
+                        vote_summary       TEXT,
+                        resume_state       INTEGER,
+                        updated_at         INTEGER NOT NULL
+                    );
+                    INSERT INTO sessions (session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, released_materials, updated_at)
+                    VALUES ('s-legacy', 'pkg-1', '1.0.0', 'hash-1', 1, 'phase-1', 7, '["m1"]', 12345);
+                    """;
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            using var store = new SessionStore(dbPath);
+            await store.InitializeAsync(ct);
+            var loaded = await store.LoadSessionAsync("s-legacy", ct);
+            Assert.NotNull(loaded);
+            Assert.Equal("s-legacy", loaded.SessionId);
+            Assert.Equal(7, loaded.Revision);
+            Assert.Equal(0, loaded.VoteRoundSequence);
+            Assert.Equal(["m1"], loaded.ReleasedMaterialIds);
+
+            await store.SaveSessionAsync(loaded with { VoteRoundSequence = 2 }, ct);
+            var reloaded = await store.LoadSessionAsync("s-legacy", ct);
+            Assert.Equal(2, reloaded!.VoteRoundSequence);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
     private static GameEvent NewEvent(Session s, GameCommand c) => new()
     {
         EventId = Guid.NewGuid().ToString("N"),

@@ -274,6 +274,48 @@ public sealed class TabletUiE2ETests
         });
     }
 
+    [Fact]
+    public async Task Real_tablet_projection_preserves_vote_round_sequence()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TabletSpeechE2ETests.TempRoot();
+            var (host, gateway, tts) = await TabletSpeechE2ETests.CreateHostAsync(root.Path);
+            try
+            {
+                var pkg = host.Session.Package!;
+                var votePhase = pkg.Phases.First(p => p.IsVotePhase);
+                var session = new Session
+                {
+                    SessionId = "s-proj-vrs",
+                    PackageId = pkg.PackageId,
+                    PackageVersion = pkg.Version,
+                    ManifestHash = pkg.ManifestHash,
+                    State = SessionState.Playing,
+                    CurrentPhaseId = votePhase.PhaseId,
+                    Revision = 5,
+                    ReleasedMaterialIds = [],
+                    VoteRoundSequence = 3,
+                };
+                var projection = PublicSessionProjector.Project(pkg, session);
+                Assert.Equal(3, projection.VoteRoundSequence);
+
+                host.Session.Attach(pkg, session);
+                var source = new CurrentSessionTabletUiSource(new FixedFeed("s-proj-vrs"), () => host.Session, Dispatcher.CurrentDispatcher);
+                var ui = await source.ReadAsync(0, false, false, CancellationToken.None);
+
+                Assert.NotNull(ui);
+                Assert.Equal($"s-proj-vrs:{votePhase.PhaseId}:3", ui.VoteRoundId);
+            }
+            finally
+            {
+                gateway.Gate.TrySetResult();
+                tts.SpeakGate.TrySetResult();
+                await TabletSpeechE2ETests.WaitUntilAsync(() => !host.IsBusy);
+            }
+        });
+    }
+
     private sealed class FixedFeed(string id) : IPublicFeedSource
     {
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>

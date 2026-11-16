@@ -187,6 +187,7 @@ public sealed class SessionViewModel : ObservableObject
             State = Enum.TryParse<SessionState>(_projection.State, out var state) ? state : SessionState.Prepared,
             CurrentPhaseId = _projection.CurrentPhase.PhaseId,
             Revision = _projection.Revision,
+            VoteRoundSequence = _projection.VoteRoundSequence,
             ReleasedMaterialIds = _projection.ReleasedMaterialIds,
             // 投影里没有 ResumeState，但「投影里有真相」就等价于「已解锁」。
             // 暂停态下必须把这件事带回去：否则真相会从提示词里消失，

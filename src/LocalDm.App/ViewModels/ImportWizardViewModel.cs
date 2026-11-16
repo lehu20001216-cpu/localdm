@@ -884,6 +884,9 @@ public sealed class ImportWizardViewModel : ObservableObject
     /// <summary>起草流程并按剧透检查标出要重写的条目。</summary>
     private async Task DraftFlowAsync(CancellationToken cancellationToken)
     {
+        var preservedLayers = LayeringPages.ToDictionary(
+            p => (p.GroupName, p.FileId, p.PageNumber),
+            p => p.Layer);
         ClearFlowSteps();
         DraftFailureReason = null;
         DraftAttempts = 0;
@@ -942,7 +945,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             DraftFailureReason = "还没有选择主持模型";
             Status = "还没有选择主持模型：流程要等模型起草。请先在偏好设置里选模型。";
             AddBlankStep();
-            UpdateLayeringPages(truthPages: [], ignoredPages: []);
+            UpdateLayeringPages(truthPages: [], ignoredPages: [], preservedLayers: preservedLayers);
             return;
         }
 
@@ -954,7 +957,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             DraftFailureReason = result.FailureReason;
             Status = "AI 没能起草流程：" + result.FailureReason + " 请自行填写环节。";
             AddBlankStep();
-            UpdateLayeringPages(truthPages: [], ignoredPages: []);
+            UpdateLayeringPages(truthPages: [], ignoredPages: [], preservedLayers: preservedLayers);
             return;
         }
 
@@ -971,7 +974,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             });
         }
 
-        UpdateLayeringPages(result.Flow.Layering?.TruthPages ?? [], result.Flow.Layering?.IgnoredPages ?? []);
+        UpdateLayeringPages(result.Flow.Layering?.TruthPages ?? [], result.Flow.Layering?.IgnoredPages ?? [], preservedLayers: preservedLayers);
         ApplySpoilerCheck();
     }
 
@@ -1035,9 +1038,14 @@ public sealed class ImportWizardViewModel : ObservableObject
     private void UpdateLayeringPages(
         IReadOnlyList<int> truthPages,
         IReadOnlyList<int> ignoredPages,
-        ScriptLayering? existingLayering = null)
+        ScriptLayering? existingLayering = null,
+        IReadOnlyDictionary<(string Group, string FileId, int PageNumber), string>? preservedLayers = null)
     {
-        PublicLayerReviewConfirmed = false;
+        var allPreserved = preservedLayers is not null && preservedLayers.Count > 0;
+        if (!allPreserved)
+        {
+            PublicLayerReviewConfirmed = false;
+        }
         LayeringPages.Clear();
         FlowDraftPageOptions.Clear();
         var reviewGroups = Groups
@@ -1093,7 +1101,9 @@ public sealed class ImportWizardViewModel : ObservableObject
                     && r.PageNumber == item.PageNumber
                     && (r.FileId is null || string.Equals(r.FileId, item.FileId, StringComparison.Ordinal)));
 
-            var layer = isTruthGroup || MatchesRef(existingLayering?.TruthPageRefs)
+            var layer = preservedLayers is not null && preservedLayers.TryGetValue((item.Group, item.FileId, item.PageNumber), out var prevLayer)
+                ? prevLayer
+                : isTruthGroup || MatchesRef(existingLayering?.TruthPageRefs)
                 ? "真相"
                 : MatchesRef(existingLayering?.PublicPageRefs)
                     ? "公共流程"
