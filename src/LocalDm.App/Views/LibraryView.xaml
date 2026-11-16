@@ -110,7 +110,7 @@
                     </ListBox.ItemsPanel>
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem" BasedOn="{StaticResource CardListBoxItem}">
-                            <Setter Property="Width" Value="308" />
+                            <Setter Property="Width" Value="304" />
                             <Setter Property="Margin" Value="0,0,12,12" />
                             <Setter Property="VerticalContentAlignment" Value="Stretch" />
                         </Style>
