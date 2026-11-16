@@ -11,7 +11,7 @@
 ## 下一步
 1. 关掉旧代码的软件实例，用 `scripts\start-local-test.ps1` 重新发布并打开；剧本库里应只有一本 K16，卡片显示 50 张卡。
 2. 用 iloader 装 `artifacts/ipa/20261114/localdm-tablet-unsigned.ipa`，认领一个没人玩的角色，翻一张盛昌公寓卡的正反面。用户可能是玩家，最好由不玩的人做。
-3. 开局后发现的问题记在这里。
+3. 11-15 已实玩一局，9 条问题记在 `docs/playtest/2026-11-15-k16-six-player-issues.md`，交给 Antigravity + ChatGPT（chatgpt-review）处理。
 
 ## 先读
 - `LESSONS.md` 末尾 3 条（旧实例覆盖平板清单、手册里没有流程）。
