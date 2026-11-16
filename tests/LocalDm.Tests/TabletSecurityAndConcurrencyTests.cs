@@ -539,6 +539,84 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public void Changed_unreviewed_source_cannot_publish_public_handbook()
+    {
+        var root = TempDir();
+        try
+        {
+            var pkgDir = Path.Combine(root, "packages");
+            var assetsDir = Path.Combine(root, "assets");
+            Directory.CreateDirectory(pkgDir);
+            Directory.CreateDirectory(assetsDir);
+
+            var pdfPath = Path.Combine(root, "org.pdf");
+            PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+            var pdfHash = TabletAssetBuilder.ComputeFileHash(pdfPath);
+
+            var built = RealScriptPackageBuilder.Build(
+                "变更未复核包",
+                4,
+                [
+                    new RealScriptPackageBuilder.ExtractedPage
+                    {
+                        Group = "组织者手册",
+                        GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer,
+                        PageNumber = 1,
+                        PageLabel = "p1",
+                        SourcePageNumber = 1,
+                        Text = "公开流程页",
+                        FileId = "f-org",
+                        SpanId = "sp-org-1",
+                    },
+                ],
+                [
+                    new SourceFile
+                    {
+                        FileId = "f-org",
+                        PrivatePath = pdfPath,
+                        ContentHash = pdfHash,
+                        PageCount = 2,
+                        Origin = SourceOrder.ManifestOrder,
+                        ToolIdentity = "test",
+                        ParseState = FileParseState.Complete,
+                    },
+                ],
+                flow: new ScriptFlow
+                {
+                    Layering = new ScriptLayering
+                    {
+                        OrganizerGroup = "组织者手册",
+                        PublicLayerReviewConfirmed = true,
+                        PublicPageRefs = [new ScriptPageRef("组织者手册", 1, "f-org")],
+                    },
+                    Steps =
+                    [
+                        new ScriptFlowStep
+                        {
+                            StepId = "reveal",
+                            Title = "揭秘",
+                            Kind = ScriptStepKind.Reveal,
+                            SourceRef = "第 1 页",
+                        },
+                    ],
+                });
+
+            Assert.True(ScriptLayering.VerifyPackageReviewFingerprint(built.Package));
+            var changed = built.Package with
+            {
+                SourceFiles = [built.Package.SourceFiles[0] with { ContentHash = new string('c', 64) }],
+            };
+            Assert.False(ScriptLayering.VerifyPackageReviewFingerprint(changed));
+            var ensured = TabletMaterials.Ensure(changed, Path.Combine(pkgDir, "pkg.json"));
+            Assert.Empty(ensured.Tablet!.PublicHandbookPageAssetIds);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Legacy_unreviewed_v3_does_not_publish_handbook_pages()
     {
         var root = TempDir();

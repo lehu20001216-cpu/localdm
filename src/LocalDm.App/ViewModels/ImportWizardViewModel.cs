@@ -382,6 +382,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     private bool _canStartAfterBuild;
     private string _importingText = string.Empty;
     private bool _publicLayerReviewConfirmed;
+    private string? _confirmedSourceSignature;
 
     public ImportWizardViewModel(
         string dataRoot,
@@ -452,9 +453,32 @@ public sealed class ImportWizardViewModel : ObservableObject
         {
             if (SetProperty(ref _publicLayerReviewConfirmed, value))
             {
+                _confirmedSourceSignature = value ? ComputeExtractionSourceSignature(_extraction) : null;
                 ConfirmPublicLayerReviewCommand.RaiseCanExecuteChanged();
             }
+            else if (value)
+            {
+                _confirmedSourceSignature = ComputeExtractionSourceSignature(_extraction);
+            }
         }
+    }
+
+    private static string? ComputeExtractionSourceSignature(ScriptExtraction? extraction)
+    {
+        if (extraction is null)
+        {
+            return null;
+        }
+
+        var files = string.Join('\n', extraction.Sources
+            .OrderBy(s => s.FileId, StringComparer.Ordinal)
+            .Select(s => $"{s.FileId}|{s.ContentHash}|{s.PageCount}"));
+        var pages = string.Join(';', extraction.Pages
+            .OrderBy(p => p.Group, StringComparer.Ordinal)
+            .ThenBy(p => p.FileId, StringComparer.Ordinal)
+            .ThenBy(p => p.PageNumber)
+            .Select(p => $"{p.Group}:{p.FileId}:{p.PageNumber}"));
+        return $"{files}\n---\n{pages}";
     }
 
     public ImportWizardStep Step
@@ -661,8 +685,15 @@ public sealed class ImportWizardViewModel : ObservableObject
 
     private void SetExtraction(ScriptExtraction? extraction)
     {
+        var previousSignature = ComputeExtractionSourceSignature(_extraction);
+        var nextSignature = ComputeExtractionSourceSignature(extraction);
         _extraction = extraction;
         _blankFilesConfirmed = false;
+        if (extraction is null || !string.Equals(previousSignature, nextSignature, StringComparison.Ordinal))
+        {
+            PublicLayerReviewConfirmed = false;
+            _confirmedSourceSignature = null;
+        }
         OnPropertyChanged(nameof(BlankFilesConfirmed));
         OnPropertyChanged(nameof(ExtractionIssueText));
         OnPropertyChanged(nameof(HasBlankFiles));
@@ -1352,6 +1383,10 @@ public sealed class ImportWizardViewModel : ObservableObject
         var truthPages = hasAmbiguousPrimary ? [] : LayeringPages.Where(page => page.Layer == "真相" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
         var ignoredPages = hasAmbiguousPrimary ? [] : LayeringPages.Where(page => page.Layer == "不入包" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
 
+        var confirmedForCurrentSources = PublicLayerReviewConfirmed
+            && _extraction is not null
+            && string.Equals(_confirmedSourceSignature, ComputeExtractionSourceSignature(_extraction), StringComparison.Ordinal);
+
         var layering = new ScriptLayering
         {
             OrganizerGroup = primaryOrganizer,
@@ -1364,9 +1399,9 @@ public sealed class ImportWizardViewModel : ObservableObject
             TruthPageRefs = truthRefs,
             HostOnlyPageRefs = hostOnlyRefs,
             IgnoredPageRefs = ignoredRefs,
-            PublicLayerReviewConfirmed = PublicLayerReviewConfirmed,
+            PublicLayerReviewConfirmed = confirmedForCurrentSources,
         };
-        var reviewFingerprint = PublicLayerReviewConfirmed && _extraction is not null
+        var reviewFingerprint = confirmedForCurrentSources && _extraction is not null
             ? ScriptLayering.ComputeReviewFingerprint(_extraction.Sources, layering)
             : null;
 
