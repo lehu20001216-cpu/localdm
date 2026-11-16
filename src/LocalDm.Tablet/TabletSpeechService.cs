@@ -16,6 +16,7 @@ public enum TabletSayCode
     NotReady,
     Accepted,
     Proposed,
+    NotAdmin,
 }
 
 /// <summary>
@@ -42,7 +43,7 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     /// <summary>
     /// 校验发言规则并提交给主持宿主。
     /// </summary>
-    public async Task<TabletSayResult> SayAsync(string? sessionKey, string? text)
+    public async Task<TabletSayResult> SayAsync(string? sessionKey, string? text, string? speakerMode = null)
     {
         if (string.IsNullOrEmpty(sessionKey))
         {
@@ -59,6 +60,12 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
         if (role is null)
         {
             return new TabletSayResult(TabletSayCode.NoRole, 403, "NO_ROLE", "请先认领角色", Task.CompletedTask);
+        }
+
+        var useAllSpeaker = string.Equals(speakerMode, "all", StringComparison.OrdinalIgnoreCase);
+        if (useAllSpeaker && !state.IsAdmin(sessionKey))
+        {
+            return new TabletSayResult(TabletSayCode.NotAdmin, 403, "NOT_ADMIN", "只有桌面端授权的平板管理员才能使用全体发言。", Task.CompletedTask);
         }
 
         var trimmed = text?.Trim();
@@ -94,10 +101,11 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
             _last[sessionKey] = now;
         }
 
+        var speakerName = useAllSpeaker ? TabletSpeechIdentity.All : role.DisplayName;
         TabletSpeechAck ack;
         try
         {
-            ack = await speech.SubmitAsync(role.DisplayName, trimmed);
+            ack = await speech.SubmitAsync(speakerName, trimmed);
         }
         catch
         {

@@ -50,3 +50,10 @@ public interface ITabletSpeech
     /// <summary>打断当前的朗读。若正在朗读则打断并返回 true；否则返回 false。</summary>
     bool StopSpeaking();
 }
+
+/// <summary>平板发言身份常量。</summary>
+public static class TabletSpeechIdentity
+{
+    /// <summary>平板管理员以「全体玩家/桌前发言」身份向主持提问。</summary>
+    public const string All = "全体";
+}

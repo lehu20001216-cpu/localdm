@@ -18,7 +18,7 @@ public static class TabletMaterials
     public static ScriptPackage Ensure(ScriptPackage package, string packagePath)
     {
         ArgumentNullException.ThrowIfNull(package);
-        if (package.Tablet is not null)
+        if (package.Tablet is { ManifestVersion: TabletManifest.CurrentManifestVersion })
         {
             return package;
         }

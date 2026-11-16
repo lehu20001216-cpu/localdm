@@ -15,7 +15,74 @@ import tempfile
 import time
 
 
+import json
+
+
+def run_worker():
+    import edge_tts
+
+    async def worker_main():
+        sem = asyncio.Semaphore(4)
+        write_lock = asyncio.Lock()
+
+        async def handle_one(req_id, text, voice):
+            async with sem:
+                try:
+                    comm = edge_tts.Communicate(text, voice)
+                    buf = bytearray()
+                    async for chunk in comm.stream():
+                        if chunk["type"] == "audio":
+                            buf.extend(chunk["data"])
+                    if not buf:
+                        payload = {"id": req_id, "ok": False, "error": "empty audio"}
+                    else:
+                        import base64
+                        payload = {
+                            "id": req_id,
+                            "ok": True,
+                            "mp3_base64": base64.b64encode(bytes(buf)).decode("ascii"),
+                        }
+                except Exception as ex:
+                    payload = {"id": req_id, "ok": False, "error": type(ex).__name__}
+
+                line = json.dumps(payload, ensure_ascii=False) + "\n"
+                async with write_lock:
+                    sys.stdout.buffer.write(line.encode("utf-8"))
+                    sys.stdout.buffer.flush()
+
+        loop = asyncio.get_running_loop()
+        tasks = set()
+        while True:
+            raw = await loop.run_in_executor(None, sys.stdin.buffer.readline)
+            if not raw:
+                break
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except Exception:
+                continue
+            req_id = str(req.get("id", ""))
+            text = str(req.get("text", ""))
+            voice = str(req.get("voice", "zh-CN-YunxiNeural"))
+            if not text.strip():
+                continue
+            task = asyncio.create_task(handle_one(req_id, text, voice))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    asyncio.run(worker_main())
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--worker":
+        run_worker()
+        return
+
     if len(sys.argv) < 2:
         sys.stderr.write("usage: edge_speak.py <voice>  # 文本从 stdin 读取\n")
         sys.exit(2)

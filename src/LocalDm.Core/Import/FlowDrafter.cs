@@ -21,8 +21,11 @@ public sealed record FlowDraftInput
 
     public required int PlayerCount { get; init; }
 
-    /// <summary>② 页确认的组织者手册分组名；写进 layering.organizerGroup，不让模型填。</summary>
-    public required string OrganizerGroupName { get; init; }
+    /// <summary>② 页确认的主组织者手册分组名（可空）；写进 layering.organizerGroup，不让模型填。</summary>
+    public string OrganizerGroupName { get; init; } = string.Empty;
+
+    /// <summary>② 页确认的独立真相/复盘手册分组名（0..N 个）。</summary>
+    public IReadOnlyList<string> TruthGroupNames { get; init; } = [];
 
     public required IReadOnlyList<FlowDraftPage> OrganizerPages { get; init; }
 
@@ -231,7 +234,8 @@ public sealed class FlowDrafter
         var layering = new ScriptLayering
         {
             // 组织者手册的分组名由 ② 页确认，不让模型填。
-            OrganizerGroup = input.OrganizerGroupName,
+            OrganizerGroup = string.IsNullOrWhiteSpace(input.OrganizerGroupName) ? null : input.OrganizerGroupName,
+            TruthGroups = input.TruthGroupNames,
             // 一律置空：导入的人看不到正文，没法确认哪页能上公共屏幕；开场由 AI 主持自己讲。
             PublicPages = [],
             TruthPages = dto.Layering?.TruthPages ?? [],

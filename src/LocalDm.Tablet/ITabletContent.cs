@@ -44,11 +44,25 @@ public interface ITabletContent
     /// </summary>
     bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType);
 
-    /// <summary>组织者手册原稿页数（ADR 0009）；没有手册时为 0，页签不出现。</summary>
+    /// <summary>经审核可公开的组织者流程页数；没有公共流程页时为 0，页签不出现。</summary>
     int HandbookPageCount => 0;
 
-    /// <summary>取手册原稿页（1 起）。调用方负责只给已认领角色的会话。</summary>
+    /// <summary>经审核可公开的组织者流程页数（与 <see cref="HandbookPageCount"/> 同义）。</summary>
+    int PublicHandbookPageCount => HandbookPageCount;
+
+    /// <summary>真相/复盘原稿页数；仅揭秘后才允许下发。</summary>
+    int TruthPageCount => 0;
+
+    /// <summary>取经审核可公开的组织者流程页（1 起）。调用方负责只给已认领角色的会话。</summary>
     bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
+    {
+        bytes = [];
+        contentType = "application/octet-stream";
+        return false;
+    }
+
+    /// <summary>取真相/复盘原稿页（1 起）。调用方必须先确认已认领角色且本局已揭秘。</summary>
+    bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType)
     {
         bytes = [];
         contentType = "application/octet-stream";

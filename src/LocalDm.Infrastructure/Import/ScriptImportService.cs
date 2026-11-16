@@ -25,8 +25,11 @@ public sealed partial class ScriptImportService
             options.MineruHome ?? Path.Combine(options.DataRoot, "mineru-home"),
             options.OcrPythonPath);
     }
+    /// <summary>独立真相/复盘手册的关键词：优先于组织者手册判断。</summary>
+    private static readonly string[] TruthKeywords = ["真相", "复盘", "结局", "案情"];
+
     /// <summary>组织者手册的关键词：命中任一即算候选。</summary>
-    private static readonly string[] OrganizerKeywords = ["组织", "主持", "dm", "手册", "说明", "真相", "组织者"];
+    private static readonly string[] OrganizerKeywords = ["组织", "主持", "dm", "手册", "说明", "组织者"];
 
     /// <summary>线索卡的关键词。</summary>
     private static readonly string[] MaterialKeywords = ["线索", "卡", "搜证", "抉择", "回忆", "记忆", "地点", "证物"];
@@ -158,6 +161,12 @@ public sealed partial class ScriptImportService
     /// </summary>
     private static ScriptGroup Classify(ScriptGroup group)
     {
+        var truth = MatchKeyword(group, TruthKeywords);
+        if (truth is not null)
+        {
+            return group with { Kind = ScriptGroupKind.Truth, GuessReason = truth };
+        }
+
         var organizer = MatchKeyword(group, OrganizerKeywords);
         if (organizer is not null)
         {

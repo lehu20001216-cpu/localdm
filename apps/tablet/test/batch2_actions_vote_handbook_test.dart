@@ -1,0 +1,109 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localdm_tablet/data/app_state.dart';
+import 'package:localdm_tablet/data/models.dart';
+import 'package:localdm_tablet/main.dart';
+import 'package:localdm_tablet/screens/reader.dart';
+import 'package:localdm_tablet/screens/sheets.dart';
+import 'package:localdm_tablet/screens/talk.dart';
+
+void main() {
+  testWidgets('admin sees speaker toggle and non-admin does not', (tester) async {
+    final app = AppState();
+    await tester.runAsync(() => app.load());
+    app.stage = Stage.inGame;
+    app.isAdmin = false;
+
+    await tester.pumpWidget(AppScope(
+      state: app,
+      child: MaterialApp(home: Scaffold(body: const TalkScreen())),
+    ));
+    expect(find.text('全体发言'), findsNothing);
+
+    app.isAdmin = true;
+    app.notifyListeners();
+    await tester.pump();
+    expect(find.text('全体发言'), findsOneWidget);
+    expect(find.text('本人发言'), findsOneWidget);
+  });
+
+  testWidgets('phase sheet renders flow actions and anonymous vote without partial tally', (tester) async {
+    final app = AppState();
+    await tester.runAsync(() => app.load());
+    app.stage = Stage.inGame;
+    app.ui = TableUi.fromJson({
+      'phaseTitle': '投票',
+      'phaseIndex': 4,
+      'phaseCount': 5,
+      'hint': '每人一票',
+      'phases': [
+        {'title': '阅本', 'status': 'Done'},
+        {'title': '投票', 'status': 'Current'},
+      ],
+      'controls': [
+        {'kind': 'RevertPhase', 'label': '退回上一环', 'visible': true, 'enabled': true},
+        {'kind': 'Reveal', 'label': '公开真相', 'visible': true, 'enabled': true},
+      ],
+      'controlsNote': '可在平板或电脑上操作',
+      'pendingMaterialCount': 0,
+      'releasedMaterialCount': 1,
+      'previousPhaseTitle': '讨论',
+      'voteProgress': {
+        'submittedCount': 2,
+        'requiredCount': 5,
+        'canVote': true,
+        'roles': ['角色一', '角色二'],
+      },
+    });
+
+    await tester.pumpWidget(AppScope(
+      state: app,
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => FilledButton(
+              onPressed: () => showPhaseSheet(ctx),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('打开'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('匿名投票（已投 2 / 5）'), findsOneWidget);
+    expect(find.text('退回上一环'), findsOneWidget);
+    expect(find.text('公开真相'), findsOneWidget);
+
+    await tester.tap(find.text('退回上一环'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.textContaining('确认退回到上一环节'), findsOneWidget);
+  });
+
+  testWidgets('handbook splits public flow and truth review toggle after unlock', (tester) async {
+    final app = AppState();
+    await tester.runAsync(() => app.load());
+    app.handbookPageCount = 2;
+    app.truthUnlocked = false;
+    app.truthPageCount = 0;
+
+    await tester.pumpWidget(AppScope(
+      state: app,
+      child: const MaterialApp(home: Scaffold(body: HandbookReader())),
+    ));
+    await tester.pump();
+    expect(find.text('公开流程'), findsNothing);
+
+    app.truthUnlocked = true;
+    app.truthPageCount = 3;
+    app.notifyListeners();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('公开流程'), findsOneWidget);
+    expect(find.text('真相复盘'), findsOneWidget);
+  });
+}

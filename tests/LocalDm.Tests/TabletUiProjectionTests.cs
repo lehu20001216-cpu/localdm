@@ -283,7 +283,7 @@ public sealed class TabletUiProjectionTests
 
         Assert.Same(feed.Messages, p.Messages);
         Assert.Equal(feed.NextSequence, p.NextSequence);
-        Assert.Equal("请在电脑上操作", p.ControlsNote);
+        Assert.Equal("可在平板或电脑上操作", p.ControlsNote);
     }
 
     [Fact]

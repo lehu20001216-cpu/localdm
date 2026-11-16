@@ -166,6 +166,106 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public async Task Unrevealed_truth_source_page_is_denied()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var pkg = SyntheticPackage.Create();
+            var manifest = new TabletManifest
+            {
+                ManifestVersion = 3,
+                AssetRootFingerprint = "fp-f001-test",
+                Cards = new Dictionary<string, TabletCard>(StringComparer.Ordinal),
+                Groups = new Dictionary<string, TabletGroupPreparationState>(StringComparer.Ordinal),
+                Assets = new Dictionary<string, TabletAsset>(StringComparer.Ordinal)
+                {
+                    ["hb-1"] = new()
+                    {
+                        AssetId = "hb-1",
+                        RelativePath = "hb/1.png",
+                        ContentHash = Sha256Hex("public-page-1"u8),
+                        Kind = TabletAssetKind.HandbookPage,
+                        SourceFileId = "file-hb",
+                        SourcePageNumber = 1,
+                    },
+                    ["hb-2"] = new()
+                    {
+                        AssetId = "hb-2",
+                        RelativePath = "hb/2.png",
+                        ContentHash = Sha256Hex("truth-page-2"u8),
+                        Kind = TabletAssetKind.TruthPage,
+                        SourceFileId = "file-hb",
+                        SourcePageNumber = 2,
+                    },
+                },
+                HandbookPageAssetIds = [],
+                PublicHandbookPageAssetIds = ["hb-1"],
+                TruthPageAssetIds = ["hb-2"],
+            };
+            var assetDir = Path.Combine(root, "assets", manifest.AssetRootFingerprint, "hb");
+            Directory.CreateDirectory(assetDir);
+            await File.WriteAllBytesAsync(Path.Combine(assetDir, "1.png"), "public-page-1"u8.ToArray(), ct);
+            await File.WriteAllBytesAsync(Path.Combine(assetDir, "2.png"), "truth-page-2"u8.ToArray(), ct);
+
+            // 旧版 v3 清单在加载阶段直接 Fail-Closed 拒绝
+            Assert.Throws<InvalidOperationException>(() =>
+                new PackageTabletContent(pkg with { Tablet = manifest }, Path.Combine(root, "assets", manifest.AssetRootFingerprint)));
+
+            // v4 清单：未揭秘前，公共手册可读第 1 页，第 2 页（真相）404；/tablet/truth/source/1 返回 403
+            var v4Manifest = manifest with { ManifestVersion = TabletManifest.CurrentManifestVersion };
+            var content = new PackageTabletContent(pkg with { Tablet = v4Manifest }, Path.Combine(root, "assets", v4Manifest.AssetRootFingerprint));
+            var port = FreePort();
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root);
+            await app.StartAsync(ct);
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "f001device1234567890");
+                var roleId = pkg.Roles[0].RoleId;
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roleId)}", null, ct)).StatusCode);
+
+                using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
+                Assert.Equal(1, book.RootElement.GetProperty("handbookPageCount").GetInt32());
+                Assert.Equal(0, book.RootElement.GetProperty("truthPageCount").GetInt32());
+                Assert.False(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/2", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static string TempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "localdm-sec-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static string Sha256Hex(ReadOnlySpan<byte> bytes) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+
+    [Fact]
     public async Task RoleReader_source_mode_toggle_focus_persists_across_poll_rerender()
     {
         ReadingSettings? persisted = null;

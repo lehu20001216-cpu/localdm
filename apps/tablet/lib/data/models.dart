@@ -47,6 +47,7 @@ class Catalog {
         cards = [for (final c in j['cards'] as List) ClueCard.fromJson(c)],
         claimedRoles = {for (final r in j['claimedRoles'] as List) r as String},
         mine = j['mine'] as String?,
+        isAdmin = j['isAdmin'] as bool? ?? false,
         hasCardViews = j['cardViews'] is Map,
         cardViews = parseCardViews(j['cardViews']);
   final String storyTitle;
@@ -57,6 +58,7 @@ class Catalog {
   final List<ClueCard> cards;
   final Set<String> claimedRoles;
   final String? mine; // 本设备持有的角色，空串是没有；旧版电脑端不带这个字段
+  final bool isAdmin;
   final bool hasCardViews;
   final Map<String, CardViewState> cardViews;
 
@@ -118,6 +120,30 @@ class PhaseItem {
   final String status; // Done / Current / Upcoming
 }
 
+class UiControl {
+  UiControl.fromJson(Map<String, dynamic> j)
+      : kind = j['kind'] as String,
+        label = j['label'] as String,
+        visible = j['visible'] as bool? ?? false,
+        enabled = j['enabled'] as bool? ?? false;
+  final String kind;
+  final String label;
+  final bool visible;
+  final bool enabled;
+}
+
+class VoteProgress {
+  VoteProgress.fromJson(Map<String, dynamic> j)
+      : submittedCount = (j['submittedCount'] as num?)?.toInt() ?? 0,
+        requiredCount = (j['requiredCount'] as num?)?.toInt() ?? 0,
+        canVote = j['canVote'] as bool? ?? false,
+        roles = [for (final r in (j['roles'] as List? ?? const [])) r as String];
+  final int submittedCount;
+  final int requiredCount;
+  final bool canVote;
+  final List<String> roles;
+}
+
 class TableUi {
   TableUi.fromJson(Map<String, dynamic> j)
       : phaseTitle = j['phaseTitle'] as String,
@@ -125,9 +151,16 @@ class TableUi {
         phaseCount = j['phaseCount'] as int,
         hint = j['hint'] as String?,
         phases = [for (final p in j['phases'] as List) PhaseItem.fromJson(p)],
+        controls = [for (final c in (j['controls'] as List? ?? const [])) UiControl.fromJson(c as Map<String, dynamic>)],
         controlsNote = j['controlsNote'] as String,
         pendingMaterialCount = j['pendingMaterialCount'] as int,
-        releasedMaterialCount = j['releasedMaterialCount'] as int;
+        releasedMaterialCount = j['releasedMaterialCount'] as int,
+        previousPhaseTitle = j['previousPhaseTitle'] as String?,
+        voteProgress = j['voteProgress'] is Map<String, dynamic>
+            ? VoteProgress.fromJson(j['voteProgress'] as Map<String, dynamic>)
+            : null,
+        reviewUnlocked = j['reviewUnlocked'] as bool? ?? false,
+        reviewPageCount = (j['reviewPageCount'] as num?)?.toInt() ?? 0;
 
   TableUi.waiting()
       : phaseTitle = '等待开局',
@@ -135,16 +168,26 @@ class TableUi {
         phaseCount = 1,
         hint = '全员选好角色后，由主持人在电脑上点击「开始这一局」。',
         phases = const [],
-        controlsNote = '由主持人在电脑上操作',
+        controls = const [],
+        controlsNote = '可在平板或电脑上操作',
         pendingMaterialCount = 0,
-        releasedMaterialCount = 0;
+        releasedMaterialCount = 0,
+        previousPhaseTitle = null,
+        voteProgress = null,
+        reviewUnlocked = false,
+        reviewPageCount = 0;
 
   final String phaseTitle;
   final int phaseIndex;
   final int phaseCount;
   final String? hint;
   final List<PhaseItem> phases;
+  final List<UiControl> controls;
   final String controlsNote;
   final int pendingMaterialCount;
   final int releasedMaterialCount;
+  final String? previousPhaseTitle;
+  final VoteProgress? voteProgress;
+  final bool reviewUnlocked;
+  final int reviewPageCount;
 }

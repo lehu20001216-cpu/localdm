@@ -607,6 +607,12 @@ public sealed class ConversationVisualTests
 
         var flow = new ScriptFlow
         {
+            Layering = new ScriptLayering
+            {
+                OrganizerGroup = "组织",
+                PublicPages = [1],
+                TruthPages = [9],
+            },
             Steps =
             [
                 new ScriptFlowStep

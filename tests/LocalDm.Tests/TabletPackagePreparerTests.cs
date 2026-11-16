@@ -254,11 +254,31 @@ public sealed class TabletPackagePreparerTests : IDisposable
             ContentHash = TabletAssetBuilder.ComputeFileHash(pdfPath),
             PageCount = 2,
         };
-        // 手册只在第 1 页识别到文字；第 2 页（比如声明不入包的页）没有 span，也要整份给出。
+        // 手册第 1 页经审核为公共流程（Public），第 2 页未审核/不入包（无 span）：
+        // 只有第 1 页进 PublicHandbookPageAssetIds，第 2 页绝不混入。
+        var hbSpan = new SourceSpan
+        {
+            SpanId = "hb-p1",
+            FileId = handbook.FileId,
+            PageNumber = 1,
+            BlockNumber = 0,
+            ToolLocator = $"doc:{handbook.FileId}/page:1",
+            TextHash = new string('b', 64),
+            OriginalText = "公开流程首页",
+        };
+        var hbSegment = new CanonicalSegment
+        {
+            SegmentId = "seg-hb-1",
+            OriginalText = "公开流程首页",
+            SourceSpanIds = [hbSpan.SpanId],
+            Visibility = SegmentVisibility.Public,
+        };
         package = package with
         {
             SourceFiles = [package.SourceFiles[0], package.SourceFiles[1], handbook],
+            Spans = [.. package.Spans, hbSpan],
             Materials = [package.Materials[0]],
+            Segments = [.. package.Segments, hbSegment],
             Roles = [new RoleIndex
             {
                 RoleId = "role",
@@ -269,8 +289,9 @@ public sealed class TabletPackagePreparerTests : IDisposable
 
         var manifest = TabletPackagePreparer.Prepare(package, Path.Combine(_root, "assets"));
 
-        var pages = manifest.HandbookPageAssetIds.Select(id => manifest.Assets[id]).ToArray();
-        Assert.Equal([1, 2], pages.Select(page => page.SourcePageNumber));
+        Assert.Empty(manifest.HandbookPageAssetIds);
+        var pages = manifest.PublicHandbookPageAssetIds.Select(id => manifest.Assets[id]).ToArray();
+        Assert.Equal([1], pages.Select(page => page.SourcePageNumber));
         Assert.All(pages, page =>
         {
             Assert.Equal(TabletAssetKind.HandbookPage, page.Kind);

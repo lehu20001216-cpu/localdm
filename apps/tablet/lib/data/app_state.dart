@@ -24,6 +24,14 @@ class AppState extends ChangeNotifier {
   String serverAddress = ''; // 连上后记下真地址
   int rolePageCount = 12;
   int handbookPageCount = 4;
+  int truthPageCount = 0;
+  bool truthUnlocked = false;
+  bool viewingTruthInHandbook = false;
+  int truthPage = 1;
+  bool isAdmin = false;
+  bool speakerAll = false;
+  bool hasVotedThisPhase = false;
+  String? _lastVotePhaseKey;
 
   late Catalog catalog;
   late RoleBook book;
@@ -255,6 +263,8 @@ class AppState extends ChangeNotifier {
         _leaveRole(Stage.pickRole); // 电脑上释放了这个角色，或已被别的设备认走
       }
       if (token != _connectToken || !identical(api, this.api)) return;
+      isAdmin = catalog.isAdmin;
+      if (!isAdmin) speakerAll = false;
       if (stage == Stage.inGame) {
         await _pollTable(api);
         if (token != _connectToken || !identical(api, this.api)) return;
@@ -320,6 +330,13 @@ class AppState extends ChangeNotifier {
     final table = await api.json('/tablet/ui');
     if (!identical(api, this.api)) return;
     ui = table != null ? TableUi.fromJson(table) : TableUi.waiting();
+    final voteKey = '${_sessionId ?? ''}::${ui.phaseTitle}';
+    if (_lastVotePhaseKey != voteKey) {
+      hasVotedThisPhase = false;
+    }
+    if (ui.reviewUnlocked && !truthUnlocked) {
+      _bookReloadPending = true;
+    }
   }
 
   void _leaveRole(Stage next) {
@@ -342,10 +359,16 @@ class AppState extends ChangeNotifier {
     book = RoleBook.fromJson(j);
     myRoleId = j['roleId'] as String;
     rolePageCount = j['sourcePageCount'] as int;
-    handbookPageCount = j['handbookPageCount'] as int;
+    handbookPageCount = (j['publicHandbookPageCount'] as int?) ?? (j['handbookPageCount'] as int? ?? 0);
+    truthUnlocked = j['truthUnlocked'] as bool? ?? false;
+    truthPageCount = truthUnlocked ? ((j['truthPageCount'] as int?) ?? 0) : 0;
+    if (!truthUnlocked || truthPageCount == 0) {
+      viewingTruthInHandbook = false;
+    }
     handbookPage = handbookPage.clamp(1, handbookPageCount < 1 ? 1 : handbookPageCount);
+    truthPage = truthPage.clamp(1, truthPageCount < 1 ? 1 : truthPageCount);
     openedPages = j['openedPages'] as int;
-    if (handbookPageCount == 0 && section == Section.handbook) {
+    if (handbookPageCount == 0 && truthPageCount == 0 && section == Section.handbook) {
       section = Section.book;
     }
     final progress = await api.json('/tablet/role/progress');
@@ -436,7 +459,7 @@ class AppState extends ChangeNotifier {
   bool ownsOrFree(String roleId) => !catalog.claimedRoles.contains(roleId) || catalog.mine == roleId;
 
   /// POST /tablet/say：频次、字数、主持忙等规则都由电脑判（ADR 0007），这里只把电脑给的文案带回去。
-  Future<({bool ok, String message})> say(String text) async {
+  Future<({bool ok, String message})> say(String text, {bool asAll = false}) async {
     final api = this.api;
     if (api == null) {
       messages.add(PublicMessage(messages.length + 1, 'Player', 'PlayerSpeech', text));
@@ -444,7 +467,10 @@ class AppState extends ChangeNotifier {
       return (ok: true, message: '已发送');
     }
     try {
-      final response = await api.post('/tablet/say', {'text': text});
+      final response = await api.post('/tablet/say', {
+        'text': text,
+        if (asAll && isAdmin) 'speakerMode': 'all',
+      });
       final j = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
       final ok = j['ok'] == true;
       if (ok) {
@@ -455,6 +481,64 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       return (ok: false, message: '没连上电脑，请稍后再发');
     }
+  }
+
+  Future<({bool ok, String message})> executeFlow(String kind) async {
+    final api = this.api;
+    if (api == null) return (ok: false, message: '未连上电脑');
+    try {
+      final opId = 'flow-${DateTime.now().microsecondsSinceEpoch}';
+      final response = await api.post('/tablet/flow', {'kind': kind, 'operationId': opId});
+      final j = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      final ok = j['ok'] == true;
+      if (ok) await refreshNow();
+      return (ok: ok, message: j['message'] as String? ?? '操作失败');
+    } catch (_) {
+      return (ok: false, message: '没连上电脑，请稍后再试');
+    }
+  }
+
+  Future<({bool ok, String message})> submitVote(String targetRoleId) async {
+    final api = this.api;
+    if (api == null) return (ok: false, message: '未连上电脑');
+    try {
+      final opId = 'vote-${myRoleId ?? 'me'}-${ui.phaseTitle}-${DateTime.now().microsecondsSinceEpoch}';
+      final response = await api.post('/tablet/vote', {'targetRoleId': targetRoleId, 'operationId': opId});
+      final j = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      final ok = j['ok'] == true;
+      if (ok) {
+        hasVotedThisPhase = true;
+        _lastVotePhaseKey = '${_sessionId ?? ''}::${ui.phaseTitle}';
+        notifyListeners();
+        await refreshNow();
+        final sub = j['submittedCount'] ?? 0;
+        final req = j['requiredCount'] ?? 0;
+        return (ok: true, message: j['completed'] == true ? '全员已投完，正在汇总' : '已匿名投票（$sub/$req）');
+      }
+      return (ok: false, message: j['message'] as String? ?? '投票失败');
+    } catch (_) {
+      return (ok: false, message: '没连上电脑，请稍后再试');
+    }
+  }
+
+  void setSpeakerAll(bool value) {
+    if (!isAdmin) return;
+    speakerAll = value;
+    notifyListeners();
+  }
+
+  void setViewingTruthInHandbook(bool value) {
+    if (!truthUnlocked || truthPageCount == 0) {
+      viewingTruthInHandbook = false;
+    } else {
+      viewingTruthInHandbook = value;
+    }
+    notifyListeners();
+  }
+
+  void setTruthPage(int p) {
+    truthPage = p.clamp(1, truthPageCount < 1 ? 1 : truthPageCount);
+    notifyListeners();
   }
 
   void stopSpeaking() => api?.post('/tablet/say/stop').ignore();

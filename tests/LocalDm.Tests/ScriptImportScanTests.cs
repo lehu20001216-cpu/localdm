@@ -104,8 +104,8 @@ public sealed class ScriptImportScanTests : IDisposable
 
         var scan = NewService().Scan(story);
 
-        Assert.True(scan.NeedsOrganizerChoice);
-        Assert.Contains(ScriptScanResult.OrganizerGroupMissing, scan.Issues);
+        Assert.False(scan.NeedsOrganizerChoice);
+        Assert.Empty(scan.OrganizerGroupNames);
         Assert.Null(scan.OrganizerGroupName);
     }
 
@@ -118,8 +118,8 @@ public sealed class ScriptImportScanTests : IDisposable
 
         var scan = NewService().Scan(story);
 
-        Assert.True(scan.HasMultipleOrganizerCandidates);
-        Assert.Contains("MULTIPLE_ORGANIZER_GROUPS", scan.Issues);
+        Assert.False(scan.HasMultipleOrganizerCandidates);
+        Assert.Equal(["主持人手册", "组织"], scan.OrganizerGroupNames);
     }
 
     [Fact]

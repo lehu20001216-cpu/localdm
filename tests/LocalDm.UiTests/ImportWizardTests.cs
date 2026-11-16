@@ -287,18 +287,21 @@ public sealed class ImportWizardTests
                 var nextRaised = 0;
                 wizard.NextCommand.CanExecuteChanged += (_, _) => nextRaised++;
 
-                // 把唯一的组织者手册改成角色本
-                organizer.Kind = ScriptGroupKind.Role;
+                // 把全部分组改成不进包，NextCommand 必须不可用
+                foreach (var g in wizard.Groups)
+                {
+                    g.Kind = ScriptGroupKind.Ignore;
+                }
 
-                Assert.True(nextRaised > 0, "改动组织者手册类别后，NextCommand 必须收到 CanExecuteChanged 通知。");
-                Assert.False(wizard.NextCommand.CanExecute(null), "缺少组织者手册时 NextCommand 必须不可用。");
+                Assert.True(nextRaised > 0, "改动分组类别后，NextCommand 必须收到 CanExecuteChanged 通知。");
+                Assert.False(wizard.NextCommand.CanExecute(null), "没有任何可进包分组时 NextCommand 必须不可用。");
 
                 nextRaised = 0;
                 // 再改回来
                 organizer.Kind = ScriptGroupKind.Organizer;
 
                 Assert.True(nextRaised > 0, "改回组织者手册后，NextCommand 必须收到 CanExecuteChanged 通知。");
-                Assert.True(wizard.NextCommand.CanExecute(null), "拥有唯一组织者手册时 NextCommand 必须变为可用。");
+                Assert.True(wizard.NextCommand.CanExecute(null), "有可进包分组时 NextCommand 必须变为可用。");
             }
             finally
             {

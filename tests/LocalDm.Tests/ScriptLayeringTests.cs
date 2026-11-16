@@ -10,10 +10,15 @@ namespace LocalDm.Tests;
 public sealed class ScriptLayeringTests
 {
     [Fact]
-    public void No_layering_in_the_flow_falls_back_to_the_default_rule()
+    public void Unknown_script_layering_fails_closed()
     {
-        Assert.Equal(ScriptLayeringRule.Default, ScriptLayeringRule.FromFlow(null));
-        Assert.Equal(ScriptLayeringRule.Default, ScriptLayeringRule.FromFlow(new ScriptFlow()));
+        var fromNull = ScriptLayeringRule.FromFlow(null);
+        var fromEmpty = ScriptLayeringRule.FromFlow(new ScriptFlow());
+
+        Assert.Equal(SegmentVisibility.Private, fromNull.VisibilityFor("组织", 1));
+        Assert.Equal(SegmentVisibility.Private, fromNull.VisibilityFor("组织", 8));
+        Assert.False(fromNull.IsIgnored("组织", 12));
+        Assert.Equal(SegmentVisibility.Private, fromEmpty.VisibilityFor("组织", 1));
     }
 
     [Fact]

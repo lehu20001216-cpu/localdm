@@ -43,11 +43,12 @@ public sealed class ChatMessage : ObservableObject
 {
     private ChatSpeechState _speechState;
     private string _speechNote = string.Empty;
+    private string _text;
 
     public ChatMessage(ChatAuthor author, string text, string? time = null, string speechNote = "")
     {
         Author = author;
-        Text = text;
+        _text = text;
         Time = time ?? DateTime.Now.ToString("HH:mm");
         Id = Guid.NewGuid().ToString("N");
         _speechNote = speechNote;
@@ -59,7 +60,13 @@ public sealed class ChatMessage : ObservableObject
 
     public ChatAuthor Author { get; }
 
-    public string Text { get; }
+    public string Text
+    {
+        get => _text;
+        private set => SetProperty(ref _text, value);
+    }
+
+    internal void UpdateStreamingText(string text) => Text = text;
 
     public string Time { get; }
 

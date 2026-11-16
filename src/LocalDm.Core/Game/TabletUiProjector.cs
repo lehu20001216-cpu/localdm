@@ -5,7 +5,7 @@ namespace LocalDm.Core.Game;
 
 public static class TabletUiProjector
 {
-    public const string ControlsNote = "请在电脑上操作";
+    public const string ControlsNote = "可在平板或电脑上操作";
 
     public static TabletUiProjection Project(
         ScriptPackage package,
@@ -115,6 +115,15 @@ public static class TabletUiProjector
             Enabled = pauseResumeVisible && !hostBusy,
         };
 
+        var revertVisible = playing && p.CurrentPhase.Index > 0;
+        var revertPhase = new TabletUiControl
+        {
+            Kind = TabletUiControlKind.RevertPhase,
+            Label = "退回上一环",
+            Visible = revertVisible,
+            Enabled = revertVisible && !hostBusy,
+        };
+
         var controls = new TabletUiControl[]
         {
             start,
@@ -124,6 +133,7 @@ public static class TabletUiProjector
             reveal,
             complete,
             pauseResume,
+            revertPhase,
         };
 
         var currentPhaseIndex = -1;
@@ -171,6 +181,8 @@ public static class TabletUiProjector
             PendingMaterialCount = pending.Count,
             ReleasedMaterialCount = p.ReleasedMaterialIds.Count,
             VoteSummary = p.VoteSummary,
+            PreviousPhaseTitle = p.CurrentPhase.Index > 0 ? package.Phases[p.CurrentPhase.Index - 1].Title : null,
+            ReviewUnlocked = TruthAccess.IsUnlocked(session),
             RevealedTexts = p.RevealedTexts,
             Messages = feed.Messages,
             NextSequence = feed.NextSequence,

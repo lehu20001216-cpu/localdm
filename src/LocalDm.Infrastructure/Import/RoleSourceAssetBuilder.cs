@@ -36,13 +36,25 @@ public static class RoleSourceAssetBuilder
     }
 
     /// <summary>
-    /// 组织者手册整份逐页（含真相页与不入包的页），按包内文件顺序、文件内页序返回（ADR 0009）。
+    /// 经审核可对玩家公开的组织者流程页，按包内文件顺序、文件内页序返回。
+    /// 只包含 <see cref="SegmentVisibility.Public"/> 对应的页；私有、真相与忽略页绝不进入。
     /// </summary>
     public static IReadOnlyList<TabletAsset> MaterializeHandbook(ScriptPackage package, string assetRoot)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
-        return Materialize(HandbookPages(package), assetRoot, TabletAssetKind.HandbookPage, "handbook-page");
+        return Materialize(HandbookPages(package, SegmentVisibility.Public), assetRoot, TabletAssetKind.HandbookPage, "handbook-page");
+    }
+
+    /// <summary>
+    /// 真相/复盘页（<see cref="SegmentVisibility.Truth"/>），按包内文件顺序、文件内页序返回。
+    /// 仅在服务端确认本局已揭秘后才允许下发给平板。
+    /// </summary>
+    public static IReadOnlyList<TabletAsset> MaterializeTruth(ScriptPackage package, string assetRoot)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
+        return Materialize(HandbookPages(package, SegmentVisibility.Truth), assetRoot, TabletAssetKind.TruthPage, "truth-page");
     }
 
     private static IReadOnlyList<TabletAsset> Materialize(
@@ -65,9 +77,52 @@ public static class RoleSourceAssetBuilder
         return Task.Run(() => MaterializeAsync(pages, fullAssetRoot, kind, idPrefix)).GetAwaiter().GetResult();
     }
 
-    private static RoleSourcePage[] HandbookPages(ScriptPackage package) =>
-        [.. LocalDm.Core.Hosting.HostNarration.HandbookFiles(package)
-            .SelectMany(file => Enumerable.Range(1, file.PageCount).Select(page => new RoleSourcePage(file, page, [])))];
+    private static RoleSourcePage[] HandbookPages(ScriptPackage package, SegmentVisibility targetVisibility)
+    {
+        var spanLookup = package.Spans.ToLookup(s => (s.FileId, s.PageNumber));
+        var visibilityBySpan = new Dictionary<string, SegmentVisibility>(StringComparer.Ordinal);
+        foreach (var segment in package.Segments)
+        {
+            foreach (var spanId in segment.SourceSpanIds)
+            {
+                if (!visibilityBySpan.TryGetValue(spanId, out var existing)
+                    || segment.Visibility == SegmentVisibility.Truth
+                    || (existing == SegmentVisibility.Private && segment.Visibility == SegmentVisibility.Public))
+                {
+                    visibilityBySpan[spanId] = segment.Visibility;
+                }
+            }
+        }
+
+        var result = new List<RoleSourcePage>();
+        foreach (var file in LocalDm.Core.Hosting.HostNarration.HandbookFiles(package))
+        {
+            for (var page = 1; page <= file.PageCount; page++)
+            {
+                var pageVisibilities = spanLookup[(file.FileId, page)]
+                    .Select(s => visibilityBySpan.GetValueOrDefault(s.SpanId, SegmentVisibility.Private))
+                    .ToArray();
+                if (pageVisibilities.Length == 0)
+                {
+                    continue;
+                }
+
+                // 若同页存在 Truth 段，Fail-Closed 整体视为 Truth，绝不按 Public 下发
+                var effectiveVisibility = pageVisibilities.Contains(SegmentVisibility.Truth)
+                    ? SegmentVisibility.Truth
+                    : pageVisibilities.Contains(SegmentVisibility.Public)
+                        ? SegmentVisibility.Public
+                        : SegmentVisibility.Private;
+
+                if (effectiveVisibility == targetVisibility)
+                {
+                    result.Add(new RoleSourcePage(file, page, []));
+                }
+            }
+        }
+
+        return [.. result];
+    }
 
     /// <summary>
     /// Stable fingerprint of ordered role source identities and the page rendering recipe.
@@ -98,9 +153,18 @@ public static class RoleSourceAssetBuilder
             }
         }
 
-        var handbookPages = HandbookPages(package);
+        var handbookPages = HandbookPages(package, SegmentVisibility.Public);
         Add(hash, "handbook=" + handbookPages.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         foreach (var page in handbookPages)
+        {
+            Add(hash, page.File.FileId);
+            Add(hash, page.File.ContentHash.ToLowerInvariant());
+            Add(hash, page.PageNumber.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        var truthPages = HandbookPages(package, SegmentVisibility.Truth);
+        Add(hash, "truth=" + truthPages.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var page in truthPages)
         {
             Add(hash, page.File.FileId);
             Add(hash, page.File.ContentHash.ToLowerInvariant());

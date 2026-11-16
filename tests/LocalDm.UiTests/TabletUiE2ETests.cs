@@ -94,8 +94,8 @@ public sealed class TabletUiE2ETests
                 Assert.Equal(host.Session.Session!.SessionId, json.GetProperty("sessionId").GetString());
                 Assert.Equal(host.Session.PhaseTitle, json.GetProperty("phaseTitle").GetString());
                 Assert.Equal(host.Session.Projection!.PhaseTrack.Count, json.GetProperty("phases").GetArrayLength());
-                Assert.Equal(7, json.GetProperty("controls").GetArrayLength());
-                Assert.Equal("请在电脑上操作", json.GetProperty("controlsNote").GetString());
+                Assert.Equal(8, json.GetProperty("controls").GetArrayLength());
+                Assert.Equal("可在平板或电脑上操作", json.GetProperty("controlsNote").GetString());
                 var messages = json.GetProperty("messages");
                 Assert.Equal(2, messages.GetArrayLength());
                 Assert.Equal("【甲】大家好", messages[0].GetProperty("text").GetString());

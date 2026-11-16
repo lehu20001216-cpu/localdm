@@ -27,6 +27,10 @@ public sealed class PackageTabletContent : ITabletContent
         _assetRoot = Path.GetFullPath(assetRoot);
         _manifest = package.Tablet
             ?? throw new InvalidOperationException("这个剧本包没有平板清单，要重新准备后才能上平板。");
+        if (_manifest.ManifestVersion != TabletManifest.CurrentManifestVersion)
+        {
+            throw new InvalidOperationException("这个剧本包的平板清单版本已过期，要重新准备后才能上平板。");
+        }
 
         Cards = TabletQueries.BuildCatalog(_manifest);
 
@@ -43,7 +47,11 @@ public sealed class PackageTabletContent : ITabletContent
 
     public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; }
 
-    public int HandbookPageCount => _manifest.HandbookPageAssetIds.Count;
+    public int HandbookPageCount => PublicHandbookPageCount;
+
+    public int PublicHandbookPageCount => _manifest.PublicHandbookPageAssetIds.Count;
+
+    public int TruthPageCount => _manifest.TruthPageAssetIds.Count;
 
     public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {
@@ -51,9 +59,27 @@ public sealed class PackageTabletContent : ITabletContent
         contentType = "application/octet-stream";
 
         if (pageNumber < 1
-            || pageNumber > HandbookPageCount
-            || !_manifest.Assets.TryGetValue(_manifest.HandbookPageAssetIds[pageNumber - 1], out var asset)
+            || pageNumber > PublicHandbookPageCount
+            || !_manifest.Assets.TryGetValue(_manifest.PublicHandbookPageAssetIds[pageNumber - 1], out var asset)
             || asset.Kind != TabletAssetKind.HandbookPage
+            || !TryReadAsset(asset.RelativePath, asset.ContentHash, out bytes, out var path))
+        {
+            return false;
+        }
+
+        contentType = ContentTypeFor(path);
+        return true;
+    }
+
+    public bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType)
+    {
+        bytes = [];
+        contentType = "application/octet-stream";
+
+        if (pageNumber < 1
+            || pageNumber > TruthPageCount
+            || !_manifest.Assets.TryGetValue(_manifest.TruthPageAssetIds[pageNumber - 1], out var asset)
+            || asset.Kind != TabletAssetKind.TruthPage
             || !TryReadAsset(asset.RelativePath, asset.ContentHash, out bytes, out var path))
         {
             return false;

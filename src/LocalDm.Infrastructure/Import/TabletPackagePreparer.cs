@@ -233,6 +233,7 @@ public static class TabletPackagePreparer
         Directory.CreateDirectory(assetRoot);
         var roleAssets = RoleSourceAssetBuilder.Materialize(package, assetRoot);
         var handbookAssets = RoleSourceAssetBuilder.MaterializeHandbook(package, assetRoot);
+        var truthAssets = RoleSourceAssetBuilder.MaterializeTruth(package, assetRoot);
 
         var plannedPaths = new List<string>();
         var plannedAssetIds = new List<string>();
@@ -247,7 +248,7 @@ public static class TabletPackagePreparer
             }
         }
 
-        foreach (var roleAsset in roleAssets.Concat(handbookAssets))
+        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets))
         {
             plannedPaths.Add(roleAsset.RelativePath);
             plannedAssetIds.Add(roleAsset.AssetId);
@@ -259,7 +260,7 @@ public static class TabletPackagePreparer
             throw new InvalidOperationException("多个平板资产使用了同一个资产 ID。");
         }
 
-        foreach (var roleAsset in roleAssets.Concat(handbookAssets))
+        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets))
         {
             assets.Add(roleAsset.AssetId, roleAsset);
         }
@@ -344,7 +345,9 @@ public static class TabletPackagePreparer
             Cards = cards,
             Groups = groups,
             Assets = assets,
-            HandbookPageAssetIds = [.. handbookAssets.Select(asset => asset.AssetId)],
+            HandbookPageAssetIds = [],
+            PublicHandbookPageAssetIds = [.. handbookAssets.Select(asset => asset.AssetId)],
+            TruthPageAssetIds = [.. truthAssets.Select(asset => asset.AssetId)],
             PreparedAt = DateTimeOffset.UtcNow,
         };
     }

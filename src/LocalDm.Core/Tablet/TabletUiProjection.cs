@@ -4,7 +4,9 @@ namespace LocalDm.Core.Tablet;
 
 public enum TabletUiPhaseStatus { Done = 0, Current = 1, Upcoming = 2 }
 
-public enum TabletUiControlKind { Start = 0, Advance = 1, ReleaseMaterials = 2, SubmitVote = 3, Reveal = 4, Complete = 5, PauseResume = 6 }
+public enum TabletUiControlKind { Start = 0, Advance = 1, ReleaseMaterials = 2, SubmitVote = 3, Reveal = 4, Complete = 5, PauseResume = 6, RevertPhase = 7 }
+
+public sealed record TabletVoteProgress(int SubmittedCount, int RequiredCount, bool CanVote, IReadOnlyList<string> Roles);
 
 public sealed record TabletUiPhaseItem
 {
@@ -38,6 +40,11 @@ public sealed record TabletUiProjection
     public required int PendingMaterialCount { get; init; }
     public required int ReleasedMaterialCount { get; init; }
     public PublicVoteSummaryView? VoteSummary { get; init; }
+    public TabletVoteProgress? VoteProgress { get; init; }
+    public string? PreviousPhaseTitle { get; init; }
+    public int PublicGuideCount { get; init; }
+    public bool ReviewUnlocked { get; init; }
+    public int ReviewPageCount { get; init; }
     public IReadOnlyList<string>? RevealedTexts { get; init; }
     public required IReadOnlyList<PublicMessage> Messages { get; init; }
     public required long NextSequence { get; init; }

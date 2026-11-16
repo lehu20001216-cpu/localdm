@@ -60,6 +60,7 @@ public sealed class TabletSpikeState
             foreach (var session in _sessions.Values)
             {
                 session.RoleId = null;
+                session.IsAdmin = false;
                 session.SelectedCardId = null;
                 session.ReadingOffset = 0;
                 session.OpenedPages = 0;
@@ -165,6 +166,7 @@ public sealed class TabletSpikeState
             }
 
             session.RoleId = null;
+            session.IsAdmin = false;
             session.SelectedCardId = null;
             session.ReadingOffset = 0;
             session.OpenedPages = 0;
@@ -176,6 +178,63 @@ public sealed class TabletSpikeState
     /// 电脑上释放某个角色：平板关了浏览器或换了 App 扫码后 Cookie 就丢了，
     /// 旧会话还占着角色；释放后新设备能重新认领。
     /// </summary>
+    public IReadOnlyList<string> AdminRoles
+    {
+        get
+        {
+            lock (_claimGate)
+            {
+                return _sessions.Values
+                    .Where(s => s.IsAdmin && s.RoleId is not null)
+                    .Select(s => s.RoleId!)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+            }
+        }
+    }
+
+    public bool IsAdmin(string? key)
+    {
+        if (string.IsNullOrEmpty(key))
+        {
+            return false;
+        }
+
+        lock (_claimGate)
+        {
+            return _sessions.TryGetValue(key, out var entry) && entry.IsAdmin && entry.RoleId is not null;
+        }
+    }
+
+    public bool SetRoleAdmin(string roleId, bool isAdmin)
+    {
+        if (string.IsNullOrWhiteSpace(roleId))
+        {
+            return false;
+        }
+
+        lock (_claimGate)
+        {
+            var matched = false;
+            foreach (var session in _sessions.Values)
+            {
+                if (string.Equals(session.RoleId, roleId, StringComparison.Ordinal))
+                {
+                    session.IsAdmin = isAdmin;
+                    matched = true;
+                }
+            }
+
+            if (matched)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{roleId}" : $"撤销平板管理员：{roleId}");
+                TabletSessions.RaiseChanged();
+            }
+
+            return matched;
+        }
+    }
+
     public void ReleaseRole(string roleId)
     {
         LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"电脑上释放 {roleId}");
@@ -355,6 +414,8 @@ public sealed class TabletSpikeState
     public sealed class SessionEntry
     {
         public string? RoleId { get; set; }
+
+        public bool IsAdmin { get; set; }
 
         public string? SelectedCardId { get; set; }
 

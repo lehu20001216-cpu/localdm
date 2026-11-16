@@ -146,27 +146,42 @@ public sealed record ScriptFlowStep
     public bool NeedsReview => string.IsNullOrWhiteSpace(SourceRef);
 }
 
+/// <summary>按分组、文件与页号精确定位一页（兼容散图多文件各自页号为 0/1 的情况）。</summary>
+public sealed record ScriptPageRef(string GroupName, int PageNumber, string? FileId = null);
+
 /// <summary>
-/// 组织者手册的分层声明。
-///
-/// 手册里的页分成三类：可以上公共屏幕的、只有揭秘后才能公开的真相页、
-/// 以及完全不进剧本包的页。手册里剩下的页都是主持人专用页（Private）——
-/// 它们不属于任何角色，所以照样进入 DM 的主持资料。
+/// 组织者手册与真相卷的分层声明。
+/// 显式区分公共流程页、真相页与不入包页；其余未声明页一律保守归为主持人专用页（Private）。
 /// </summary>
 public sealed record ScriptLayering
 {
-    /// <summary>组织者手册所在的导入目录名，例如「组织」。</summary>
+    /// <summary>主组织者手册所在的导入目录名（旧字段兼容）。</summary>
     public string? OrganizerGroup { get; init; }
 
-    /// <summary>导入时确认过的每个分组的类别（分组名 → 类别名），重新整理流程时照原样恢复；旧流程文件没有这项。</summary>
+    /// <summary>独立真相/复盘手册目录名列表（0..N 个）。</summary>
+    public IReadOnlyList<string> TruthGroups { get; init; } = [];
+
+    /// <summary>导入时确认过的每个分组的类别（分组名 → 类别名），重新整理流程时照原样恢复。</summary>
     public IReadOnlyDictionary<string, string> GroupKinds { get; init; } = new Dictionary<string, string>();
 
-    /// <summary>可以上公共屏幕的页（开场信等）。</summary>
+    /// <summary>可以上公共屏幕的页（旧整型列表兼容，按 OrganizerGroup 匹配）。</summary>
     public IReadOnlyList<int> PublicPages { get; init; } = [];
 
-    /// <summary>真相页：揭秘后才上公共屏幕。</summary>
+    /// <summary>真相页：揭秘后才上公共屏幕（旧整型列表兼容，按 OrganizerGroup 匹配）。</summary>
     public IReadOnlyList<int> TruthPages { get; init; } = [];
 
-    /// <summary>完全不进剧本包的页（封底、「后面是真相」警告页等）。</summary>
+    /// <summary>完全不进剧本包的页（旧整型列表兼容，按 OrganizerGroup 匹配）。</summary>
     public IReadOnlyList<int> IgnoredPages { get; init; } = [];
+
+    /// <summary>跨组/按文件精确指定的公共流程页。</summary>
+    public IReadOnlyList<ScriptPageRef> PublicPageRefs { get; init; } = [];
+
+    /// <summary>跨组/按文件精确指定的真相复盘页。</summary>
+    public IReadOnlyList<ScriptPageRef> TruthPageRefs { get; init; } = [];
+
+    /// <summary>跨组/按文件精确指定的主持人专用页。</summary>
+    public IReadOnlyList<ScriptPageRef> HostOnlyPageRefs { get; init; } = [];
+
+    /// <summary>跨组/按文件精确指定的不入包页。</summary>
+    public IReadOnlyList<ScriptPageRef> IgnoredPageRefs { get; init; } = [];
 }

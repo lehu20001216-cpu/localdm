@@ -83,7 +83,7 @@ class _SayBarState extends State<SayBar> {
     final app = AppScope.of(context);
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _sending = true);
-    final result = await app.say(text);
+    final result = await app.say(text, asAll: app.isAdmin && app.speakerAll);
     if (mounted) {
       setState(() => _sending = false);
       if (result.ok) _text.clear();
@@ -97,29 +97,50 @@ class _SayBarState extends State<SayBar> {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final locked = app.hostBusy || _sending;
-    return Row(children: [
-      Expanded(
-        child: TextField(
-          controller: _text,
-          enabled: !locked,
-          maxLength: 300,
-          minLines: 1,
-          maxLines: 4,
-          textInputAction: TextInputAction.send,
-          onSubmitted: (_) => _send(),
-          decoration: InputDecoration(
-            hintText: locked ? '主持正在回应' : '对主持人说…（可用键盘上的话筒听写）',
-            counterText: '',
-            border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (app.isAdmin) ...[
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Wrap(spacing: 8, children: [
+            ChoiceChip(
+              label: const Text('本人发言'),
+              selected: !app.speakerAll,
+              onSelected: locked ? null : (_) => app.setSpeakerAll(false),
+            ),
+            ChoiceChip(
+              label: const Text('全体发言'),
+              selected: app.speakerAll,
+              onSelected: locked ? null : (_) => app.setSpeakerAll(true),
+            ),
+          ]),
+        ),
+      ],
+      Row(children: [
+        Expanded(
+          child: TextField(
+            controller: _text,
+            enabled: !locked,
+            maxLength: 300,
+            minLines: 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => _send(),
+            decoration: InputDecoration(
+              hintText: locked
+                  ? '主持正在回应'
+                  : (app.isAdmin && app.speakerAll ? '以「全体」身份对主持人说…' : '对主持人说…（可用键盘上的话筒听写）'),
+              counterText: '',
+              border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            ),
           ),
         ),
-      ),
-      const SizedBox(width: 10),
-      if (app.hostSpeaking)
-        IconButton.filledTonal(onPressed: app.stopSpeaking, tooltip: '停止朗读', icon: const Icon(Icons.stop_rounded))
-      else
-        IconButton.filled(onPressed: locked ? null : _send, tooltip: '发送', icon: const Icon(Icons.send_rounded)),
+        const SizedBox(width: 10),
+        if (app.hostSpeaking)
+          IconButton.filledTonal(onPressed: app.stopSpeaking, tooltip: '停止朗读', icon: const Icon(Icons.stop_rounded))
+        else
+          IconButton.filled(onPressed: locked ? null : _send, tooltip: '发送', icon: const Icon(Icons.send_rounded)),
+      ]),
     ]);
   }
 }

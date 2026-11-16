@@ -1,6 +1,9 @@
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LocalDm.Core.Domain;
@@ -134,7 +137,115 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
         return new MagpieUsage(
             promptTokens,
             usage.CompletionTokens ?? 0,
-            usage.PromptCacheHitTokens);
+            usage.PromptCacheHitTokens ?? usage.PromptTokensDetails?.CachedTokens);
+    }
+
+    public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
+        MagpieCompletionRequest request,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.ModelId))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "model ID 不能为空。");
+        }
+
+        var uri = Resolve("/v1/chat/completions");
+        using var message = new HttpRequestMessage(HttpMethod.Post, uri);
+        ApplyAuthorization(message);
+        message.Content = JsonContent.Create(new CompletionRequest
+        {
+            Model = request.ModelId,
+            Stream = true,
+            StreamOptions = new StreamOptionsDto { IncludeUsage = true },
+            Messages = request.Messages.Select(m => new MessageDto { Role = m.Role, Content = m.Content }).ToArray(),
+        });
+
+        using var response = await SendStreamAsync(message, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new DomainRuleException(
+                DomainErrorCode.MODEL_FAILED,
+                $"模型流式请求失败（HTTP {(int)response.StatusCode}）。");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(cancellationToken);
+            if (line is null)
+            {
+                break;
+            }
+
+            if (line.Length == 0 || line[0] == ':')
+            {
+                continue;
+            }
+
+            if (!line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var json = line["data:".Length..].Trim();
+            if (json.Length == 0)
+            {
+                continue;
+            }
+
+            if (string.Equals(json, "[DONE]", StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            StreamChunkDto? chunk;
+            try
+            {
+                chunk = JsonSerializer.Deserialize<StreamChunkDto>(json);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            if (chunk is null)
+            {
+                continue;
+            }
+
+            var delta = chunk.Choices?.FirstOrDefault()?.Delta?.Content ?? string.Empty;
+            MagpieUsage? usage = null;
+            if (chunk.Usage?.PromptTokens is int pt)
+            {
+                var cached = chunk.Usage.PromptCacheHitTokens ?? chunk.Usage.PromptTokensDetails?.CachedTokens;
+                usage = new MagpieUsage(pt, chunk.Usage.CompletionTokens ?? 0, cached);
+            }
+
+            if (delta.Length > 0 || usage is not null)
+            {
+                yield return new MagpieStreamChunk(delta, usage);
+            }
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendStreamAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "连接本机 Magpie 超时。");
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new DomainRuleException(
+                DomainErrorCode.MODEL_FAILED,
+                "无法连接本机 Magpie：" + RedactedLog.Redact(ex.Message));
+        }
     }
 
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -205,6 +316,16 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
 
         [JsonPropertyName("stream")]
         public bool Stream { get; set; }
+
+        [JsonPropertyName("stream_options")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public StreamOptionsDto? StreamOptions { get; set; }
+    }
+
+    private sealed class StreamOptionsDto
+    {
+        [JsonPropertyName("include_usage")]
+        public bool IncludeUsage { get; set; }
     }
 
     private sealed class MessageDto
@@ -236,6 +357,37 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
         /// <summary>DeepSeek 的可选字段：命中前缀缓存的 prompt token 数。</summary>
         [JsonPropertyName("prompt_cache_hit_tokens")]
         public int? PromptCacheHitTokens { get; set; }
+
+        /// <summary>OpenAI / Codex 兼容字段：prompt_tokens_details.cached_tokens。</summary>
+        [JsonPropertyName("prompt_tokens_details")]
+        public PromptTokensDetailsDto? PromptTokensDetails { get; set; }
+    }
+
+    private sealed class PromptTokensDetailsDto
+    {
+        [JsonPropertyName("cached_tokens")]
+        public int? CachedTokens { get; set; }
+    }
+
+    private sealed class StreamChunkDto
+    {
+        [JsonPropertyName("choices")]
+        public List<StreamChoiceDto>? Choices { get; set; }
+
+        [JsonPropertyName("usage")]
+        public UsageDto? Usage { get; set; }
+    }
+
+    private sealed class StreamChoiceDto
+    {
+        [JsonPropertyName("delta")]
+        public DeltaDto? Delta { get; set; }
+    }
+
+    private sealed class DeltaDto
+    {
+        [JsonPropertyName("content")]
+        public string? Content { get; set; }
     }
 
     private sealed class ChoiceDto
