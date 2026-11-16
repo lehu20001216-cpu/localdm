@@ -292,9 +292,9 @@ public sealed class ImportLayeringPageRow : ObservableObject
         ? (string.IsNullOrEmpty(FileName) ? $"第 {PageNumber} 页" : $"{FileName} · 第 {PageNumber} 页")
         : (string.IsNullOrEmpty(FileName) ? $"{GroupName} · 第 {PageNumber} 页" : $"{GroupName} · {FileName} · 第 {PageNumber} 页");
 
-    public IReadOnlyList<string> LayerOptions { get; } = ["公共流程", "真相", "主持人专用", "不入包"];
+    public IReadOnlyList<string> LayerOptions { get; } = ["公共流程", "真相", "主持人专用", "角色私有", "不入包"];
 
-    /// <summary>真相 / 主持人专用 / 不入包。切换只改分层，不显示内容。</summary>
+    /// <summary>真相 / 主持人专用 / 角色私有 / 不入包。切换只改分层，不显示内容。</summary>
     public string Layer
     {
         get => _layer;
@@ -303,6 +303,49 @@ public sealed class ImportLayeringPageRow : ObservableObject
             if (SetProperty(ref _layer, value))
             {
                 Changed?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+}
+
+/// <summary>流程起草依据页选项：只显示安全的文件名与页号，不显示任何正文。</summary>
+public sealed class FlowDraftPageOption : ObservableObject
+{
+    private bool _isSelected;
+    private readonly Action<FlowDraftPageOption, bool> _onSelectionChanged;
+
+    public FlowDraftPageOption(
+        string groupName,
+        string fileId,
+        int sourcePageNumber,
+        string displayLabel,
+        bool isSelected,
+        Action<FlowDraftPageOption, bool> onSelectionChanged)
+    {
+        GroupName = groupName;
+        FileId = fileId;
+        SourcePageNumber = sourcePageNumber;
+        DisplayLabel = displayLabel;
+        _isSelected = isSelected;
+        _onSelectionChanged = onSelectionChanged;
+    }
+
+    public string GroupName { get; }
+
+    public string FileId { get; }
+
+    public int SourcePageNumber { get; }
+
+    public string DisplayLabel { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (SetProperty(ref _isSelected, value))
+            {
+                _onSelectionChanged(this, value);
             }
         }
     }
@@ -338,6 +381,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     private string _readinessText = string.Empty;
     private bool _canStartAfterBuild;
     private string _importingText = string.Empty;
+    private bool _publicLayerReviewConfirmed;
 
     public ImportWizardViewModel(
         string dataRoot,
@@ -358,6 +402,29 @@ public sealed class ImportWizardViewModel : ObservableObject
         AddStepCommand = new RelayCommand(() => { AddStep(); return Task.CompletedTask; });
         BuildCommand = new RelayCommand(BuildAsync, () => CanBuild);
         OpenBuiltCommand = new RelayCommand(OpenBuiltAsync, () => _canStartAfterBuild);
+        RedraftSelectedPagesCommand = new RelayCommand(() => RedraftFlowWithSelectedPagesAsync(), () => !Busy && _extraction is not null);
+        ConfirmPublicLayerReviewCommand = new RelayCommand(() =>
+        {
+            PublicLayerReviewConfirmed = true;
+            return Task.CompletedTask;
+        }, () => !Busy);
+        Groups.CollectionChanged += (_, e) =>
+        {
+            PublicLayerReviewConfirmed = false;
+            if (e.NewItems is not null)
+            {
+                foreach (ImportGroupRow row in e.NewItems)
+                {
+                    row.PropertyChanged += (_, args) =>
+                    {
+                        if (args.PropertyName == nameof(ImportGroupRow.Kind))
+                        {
+                            PublicLayerReviewConfirmed = false;
+                        }
+                    };
+                }
+            }
+        };
     }
 
     /// <summary>本次导入建好的包可以打开了。</summary>
@@ -371,6 +438,24 @@ public sealed class ImportWizardViewModel : ObservableObject
     public ObservableCollection<ImportFlowStepRow> FlowSteps { get; } = [];
 
     public ObservableCollection<ImportLayeringPageRow> LayeringPages { get; } = [];
+
+    public ObservableCollection<FlowDraftPageOption> FlowDraftPageOptions { get; } = [];
+
+    public RelayCommand RedraftSelectedPagesCommand { get; }
+
+    public RelayCommand ConfirmPublicLayerReviewCommand { get; }
+
+    public bool PublicLayerReviewConfirmed
+    {
+        get => _publicLayerReviewConfirmed;
+        set
+        {
+            if (SetProperty(ref _publicLayerReviewConfirmed, value))
+            {
+                ConfirmPublicLayerReviewCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
 
     public ImportWizardStep Step
     {
@@ -817,11 +902,16 @@ public sealed class ImportWizardViewModel : ObservableObject
             .ToArray();
         var truthGroupSet = truthGroupNames.ToHashSet(StringComparer.Ordinal);
         var selectedFlowPages = _selectedFlowDraftPages;
+        var fileById = _extraction.Sources.ToDictionary(f => f.FileId, f => Path.GetFileName(f.PrivatePath), StringComparer.Ordinal);
         var draftPages = selectedFlowPages.Count > 0
             ? _extraction.Pages
                 .Where(page => !truthGroupSet.Contains(page.Group)
                                && selectedFlowPages.Contains((page.Group, page.FileId, page.PageNumber)))
-                .Select(page => new FlowDraftPage(page.PageNumber, $"[{page.Group} {Path.GetFileName(page.FileId)} 第{page.PageNumber}页]\n{page.Text}"))
+                .Select(page =>
+                {
+                    var fileName = fileById.GetValueOrDefault(page.FileId, page.FileId);
+                    return new FlowDraftPage(page.PageNumber, $"[{page.Group} {fileName} 第{page.PageNumber}页]\n{page.Text}");
+                })
                 .ToArray()
             : _extraction.Pages
                 .Where(page => organizerGroupNames.Contains(page.Group))
@@ -947,14 +1037,16 @@ public sealed class ImportWizardViewModel : ObservableObject
         IReadOnlyList<int> ignoredPages,
         ScriptLayering? existingLayering = null)
     {
+        PublicLayerReviewConfirmed = false;
         LayeringPages.Clear();
+        FlowDraftPageOptions.Clear();
         var reviewGroups = Groups
-            .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
+            .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth or ScriptGroupKind.Role)
             .ToDictionary(row => row.Name, row => row.Kind, StringComparer.Ordinal);
 
         var fileById = _extraction?.Sources.ToDictionary(f => f.FileId, StringComparer.Ordinal)
             ?? new Dictionary<string, SourceFile>(StringComparer.Ordinal);
-        var collected = new List<(string Group, string FileId, string FileName, int PageNumber, bool HasNoText, bool MultiFileGroup)>();
+        var collected = new List<(string Group, ScriptGroupKind GroupKind, string FileId, string FileName, int PageNumber, bool HasNoText, bool MultiFileGroup)>();
 
         foreach (var (groupName, groupKind) in reviewGroups)
         {
@@ -986,14 +1078,15 @@ public sealed class ImportWizardViewModel : ObservableObject
 
                 foreach (var page in filePages.Concat(noTextPages).Distinct().OrderBy(p => p))
                 {
-                    collected.Add((groupName, fileId, fileName, page, noTextPages.Contains(page), hasAmbiguousPageNumbers || (multiFile && src is not null && ScriptFileTypes.IsPdf(src.PrivatePath))));
+                    collected.Add((groupName, groupKind, fileId, fileName, page, noTextPages.Contains(page), hasAmbiguousPageNumbers || (multiFile && src is not null && ScriptFileTypes.IsPdf(src.PrivatePath))));
                 }
             }
         }
 
         foreach (var item in collected)
         {
-            var isTruthGroup = reviewGroups.GetValueOrDefault(item.Group) == ScriptGroupKind.Truth;
+            var isTruthGroup = item.GroupKind == ScriptGroupKind.Truth;
+            var isRoleGroup = item.GroupKind == ScriptGroupKind.Role;
             bool MatchesRef(IReadOnlyList<ScriptPageRef>? refs) =>
                 refs is not null && refs.Any(r =>
                     string.Equals(r.GroupName, item.Group, StringComparison.Ordinal)
@@ -1008,13 +1101,15 @@ public sealed class ImportWizardViewModel : ObservableObject
                         ? "不入包"
                         : MatchesRef(existingLayering?.HostOnlyPageRefs)
                             ? "主持人专用"
-                            : !item.MultiFileGroup && existingLayering?.PublicPages.Contains(item.PageNumber) == true
-                                ? "公共流程"
-                                : !item.MultiFileGroup && truthPages.Contains(item.PageNumber)
-                                    ? "真相"
-                                    : !item.MultiFileGroup && ignoredPages.Contains(item.PageNumber)
-                                        ? "不入包"
-                                        : "主持人专用";
+                            : isRoleGroup
+                                ? "角色私有"
+                                : !item.MultiFileGroup && existingLayering?.PublicPages.Contains(item.PageNumber) == true
+                                    ? "公共流程"
+                                    : !item.MultiFileGroup && truthPages.Contains(item.PageNumber)
+                                        ? "真相"
+                                        : !item.MultiFileGroup && ignoredPages.Contains(item.PageNumber)
+                                            ? "不入包"
+                                            : "主持人专用";
             var row = new ImportLayeringPageRow(item.PageNumber, layer)
             {
                 GroupName = item.Group,
@@ -1022,11 +1117,31 @@ public sealed class ImportWizardViewModel : ObservableObject
                 FileName = item.MultiFileGroup ? item.FileName : string.Empty,
                 HasNoText = item.HasNoText,
             };
-            row.Changed += (_, _) => OnPropertyChanged(nameof(LayeringNotice));
+            row.Changed += (_, _) =>
+            {
+                PublicLayerReviewConfirmed = false;
+                OnPropertyChanged(nameof(LayeringNotice));
+            };
             LayeringPages.Add(row);
+
+            if (item.GroupKind is ScriptGroupKind.Organizer or ScriptGroupKind.Role)
+            {
+                var isSelected = _selectedFlowDraftPages.Contains((item.Group, item.FileId, item.PageNumber));
+                var label = string.IsNullOrEmpty(item.FileName)
+                    ? $"{item.Group} · 第 {item.PageNumber} 页"
+                    : $"{item.Group} · {item.FileName} · 第 {item.PageNumber} 页";
+                FlowDraftPageOptions.Add(new FlowDraftPageOption(
+                    item.Group,
+                    item.FileId,
+                    item.PageNumber,
+                    label,
+                    isSelected,
+                    (opt, sel) => SetFlowDraftPageSelected(opt.GroupName, opt.FileId, opt.SourcePageNumber, sel)));
+            }
         }
 
-        var primaryPages = collected.Select(c => c.PageNumber).ToArray();
+        RedraftSelectedPagesCommand.RaiseCanExecuteChanged();
+        var primaryPages = collected.Where(c => c.GroupKind == ScriptGroupKind.Organizer).Select(c => c.PageNumber).ToArray();
         LayeringSummary = BuildLayeringSummary(primaryPages.Length, truthPages, ignoredPages);
         OnPropertyChanged(nameof(LayeringNotice));
     }
@@ -1239,8 +1354,9 @@ public sealed class ImportWizardViewModel : ObservableObject
             TruthPageRefs = truthRefs,
             HostOnlyPageRefs = hostOnlyRefs,
             IgnoredPageRefs = ignoredRefs,
+            PublicLayerReviewConfirmed = PublicLayerReviewConfirmed,
         };
-        var reviewFingerprint = _extraction is not null
+        var reviewFingerprint = PublicLayerReviewConfirmed && _extraction is not null
             ? ScriptLayering.ComputeReviewFingerprint(_extraction.Sources, layering)
             : null;
 

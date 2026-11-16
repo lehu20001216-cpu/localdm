@@ -38,6 +38,9 @@ public sealed record Session
     /// <summary>Pause 时记录；Resume 恢复它，不能覆盖揭秘状态。</summary>
     public SessionState? ResumeState { get; init; }
 
+    /// <summary>每次真正进入投票环节（开局、推进、退回）递增，暂停/恢复等不改变该序号。</summary>
+    public int VoteRoundSequence { get; init; }
+
     public void ValidateBindings(string packageId, string packageVersion, string manifestHash)
     {
         if (!string.Equals(PackageId, packageId, StringComparison.Ordinal)

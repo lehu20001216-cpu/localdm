@@ -185,8 +185,66 @@ public sealed record ScriptLayering
     /// <summary>跨组/按文件精确指定的不入包页。</summary>
     public IReadOnlyList<ScriptPageRef> IgnoredPageRefs { get; init; } = [];
 
+    /// <summary>逐文件公共流程页是否已由人工显式确认。</summary>
+    public bool PublicLayerReviewConfirmed { get; init; }
+
     /// <summary>逐文件公共流程页人工审核指纹（绑定文件哈希+页号+最终层级）。</summary>
     public string? PublicLayerReviewFingerprint { get; init; }
+
+    public static string ComputePackageReviewFingerprint(
+        IReadOnlyList<SourceFile> files,
+        IReadOnlyList<SourceSpan> spans,
+        IReadOnlyList<CanonicalSegment> segments)
+    {
+        var spanLookup = spans.ToLookup(s => (s.FileId, s.PageNumber));
+        var visibilityBySpan = new Dictionary<string, SegmentVisibility>(StringComparer.Ordinal);
+        foreach (var segment in segments)
+        {
+            foreach (var spanId in segment.SourceSpanIds)
+            {
+                if (!visibilityBySpan.TryGetValue(spanId, out var existing)
+                    || segment.Visibility == SegmentVisibility.Truth
+                    || (existing == SegmentVisibility.Private && segment.Visibility == SegmentVisibility.Public))
+                {
+                    visibilityBySpan[spanId] = segment.Visibility;
+                }
+            }
+        }
+
+        var entries = new List<string>();
+        foreach (var file in files.OrderBy(f => f.FileId, StringComparer.Ordinal))
+        {
+            for (var page = 1; page <= file.PageCount; page++)
+            {
+                var visibilities = spanLookup[(file.FileId, page)]
+                    .Select(s => visibilityBySpan.GetValueOrDefault(s.SpanId, SegmentVisibility.Private))
+                    .ToArray();
+                var effective = visibilities.Length == 0
+                    ? "Ignored"
+                    : visibilities.Contains(SegmentVisibility.Truth)
+                        ? "Truth"
+                        : visibilities.Contains(SegmentVisibility.Public)
+                            ? "Public"
+                            : "Private";
+                entries.Add($"{file.FileId}|{file.ContentHash}|{page}|{effective}");
+            }
+        }
+
+        var raw = "layer-review-v2\n" + string.Join('\n', entries);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)));
+    }
+
+    public static bool VerifyPackageReviewFingerprint(ScriptPackage package)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        if (string.IsNullOrWhiteSpace(package.PublicLayerReviewFingerprint))
+        {
+            return false;
+        }
+
+        var expected = ComputePackageReviewFingerprint(package.SourceFiles, package.Spans, package.Segments);
+        return string.Equals(package.PublicLayerReviewFingerprint, expected, StringComparison.Ordinal);
+    }
 
     public static string ComputeReviewFingerprint(
         IReadOnlyList<SourceFile> files,

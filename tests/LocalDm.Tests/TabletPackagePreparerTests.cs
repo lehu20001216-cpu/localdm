@@ -40,7 +40,7 @@ public sealed class TabletPackagePreparerTests : IDisposable
             SourceFiles = [source with { ContentHash = TabletAssetBuilder.ComputeFileHash(source.PrivatePath) }],
         };
 
-        var manifest = TabletPackagePreparer.Prepare(package, Path.Combine(_root, "assets"));
+        var manifest = TabletPackagePreparer.Prepare(package, Path.Combine(_root, "assets"), allowPublicHandbook: true);
 
         var card = Assert.Single(manifest.Cards.Values);
         Assert.False(manifest.Groups["clues"].IsReady);
@@ -73,7 +73,7 @@ public sealed class TabletPackagePreparerTests : IDisposable
             Materials = [package.Materials[0] with { SourceSpanIds = [first.SpanId, second.SpanId] }],
         };
 
-        var manifest = TabletPackagePreparer.Prepare(package, Path.Combine(_root, "assets"));
+        var manifest = TabletPackagePreparer.Prepare(package, Path.Combine(_root, "assets"), allowPublicHandbook: true);
 
         Assert.True(manifest.Groups["round"].IsReady);
         Assert.Equal(["第 1 页", "第 2 页"], manifest.Cards.Values.OrderBy(c => c.SourceOrder).Select(c => c.DisplayName));
@@ -276,7 +276,7 @@ public sealed class TabletPackagePreparerTests : IDisposable
         package = package with
         {
             SourceFiles = [package.SourceFiles[0], package.SourceFiles[1], handbook],
-            Spans = [.. package.Spans, hbSpan],
+            Spans = [.. package.Spans.Where(s => s.FileId != handbook.FileId), hbSpan],
             Materials = [package.Materials[0]],
             Segments = [.. package.Segments, hbSegment],
             Roles = [new RoleIndex
@@ -287,7 +287,7 @@ public sealed class TabletPackagePreparerTests : IDisposable
             }],
         };
 
-        var manifest = TabletPackagePreparer.Prepare(package, Path.Combine(_root, "assets"));
+        var manifest = TabletPackagePreparer.Prepare(package, Path.Combine(_root, "assets"), allowPublicHandbook: true);
 
         Assert.Empty(manifest.HandbookPageAssetIds);
         var pages = manifest.PublicHandbookPageAssetIds.Select(id => manifest.Assets[id]).ToArray();

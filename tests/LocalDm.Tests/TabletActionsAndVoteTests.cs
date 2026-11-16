@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using LocalDm.Core.Domain;
+using LocalDm.Core.Game;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
 using Microsoft.Extensions.DependencyInjection;
@@ -358,6 +360,97 @@ public sealed class TabletActionsAndVoteTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Pause_and_resume_during_vote_preserves_existing_ballots()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-vote-pause-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var basePkg = SyntheticPackage.Create();
+            var votePhase = basePkg.Phases.First(p => p.IsVotePhase);
+            var revealPhase = basePkg.Phases.First(p => p.IsRevealPhase);
+            var pkg = basePkg with { Phases = [votePhase, revealPhase] };
+            var session = new Session
+            {
+                SessionId = "s-vote-pause",
+                PackageId = pkg.PackageId,
+                PackageVersion = pkg.Version,
+                ManifestHash = pkg.ManifestHash,
+                State = SessionState.Prepared,
+                CurrentPhaseId = null,
+                Revision = 0,
+                ReleasedMaterialIds = [],
+            };
+            session = GameEngine.Apply(session, pkg, new GameCommand
+            {
+                SessionId = session.SessionId,
+                OperationId = "op-start",
+                Type = GameCommandType.Start,
+                ExpectedRevision = 0,
+            });
+
+            var content = new FakeTabletContent();
+            var roles = content.Roles;
+            var flow = new RecordingFlow();
+            var feed = new PublicFeedSnapshot { SessionId = session.SessionId, Messages = [], NextSequence = 0 };
+            TabletUiProjection BuildProj() => TabletUiProjector.Project(pkg, session, feed, false, false);
+            var dynamicUi = new DynamicUiSource(() => BuildProj());
+
+            var port = FreePort();
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root, ui: dynamicUi, flow: flow);
+            await app.StartAsync(ct);
+            try
+            {
+                using var client0 = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client0.DefaultRequestHeaders.Add("X-LocalDm-Device", "pause-device-0001");
+                Assert.Equal(HttpStatusCode.OK, (await client0.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[0].RoleId)}", null, ct)).StatusCode);
+
+                var uiBefore = await client0.GetFromJsonAsync<JsonDocument>("/tablet/ui", ct);
+                var roundBefore = uiBefore!.RootElement.GetProperty("voteRoundId").GetString();
+
+                var voteResp = await client0.PostAsJsonAsync("/tablet/vote", new
+                {
+                    targetRoleId = roles[1].RoleId,
+                    operationId = "op-before-pause",
+                    sessionId = session.SessionId,
+                    contentGeneration = 0,
+                    phaseId = votePhase.PhaseId,
+                    expectedRevision = session.Revision,
+                    voteRoundId = roundBefore,
+                }, ct);
+                Assert.Equal(HttpStatusCode.OK, voteResp.StatusCode);
+
+                // 暂停再恢复：Revision 增加了 2，但仍在同一轮投票中
+                session = GameEngine.Apply(session, pkg, new GameCommand { SessionId = session.SessionId, OperationId = "op-pause", Type = GameCommandType.Pause, ExpectedRevision = session.Revision });
+                session = GameEngine.Apply(session, pkg, new GameCommand { SessionId = session.SessionId, OperationId = "op-resume", Type = GameCommandType.Resume, ExpectedRevision = session.Revision });
+
+                var uiAfter = await client0.GetFromJsonAsync<JsonDocument>("/tablet/ui", ct);
+                var roundAfter = uiAfter!.RootElement.GetProperty("voteRoundId").GetString();
+                var progressAfter = uiAfter.RootElement.GetProperty("voteProgress");
+
+                Assert.Equal(roundBefore, roundAfter);
+                Assert.Equal(1, progressAfter.GetProperty("submittedCount").GetInt32());
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class DynamicUiSource(Func<TabletUiProjection> factory) : ITabletUiSource
+    {
+        public Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken) =>
+            Task.FromResult<TabletUiProjection?>(factory() with { HostBusy = hostBusy, HostSpeaking = hostSpeaking });
     }
 
     private static int FreePort()

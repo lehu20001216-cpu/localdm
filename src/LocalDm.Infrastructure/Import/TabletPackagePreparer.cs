@@ -35,7 +35,7 @@ public static class TabletPackagePreparer
         string assetsBaseDirectory,
         IReadOnlySet<string>? confirmedSingleCardMaterialIds = null,
         IReadOnlyDictionary<string, IReadOnlyList<PdfCardSheet>>? pdfCardSheets = null,
-        bool allowPublicHandbook = true)
+        bool allowPublicHandbook = false)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetsBaseDirectory);

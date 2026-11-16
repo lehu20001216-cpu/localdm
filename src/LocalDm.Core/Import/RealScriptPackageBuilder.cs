@@ -289,7 +289,9 @@ public static class RealScriptPackageBuilder
             PlayerCount = playerCount,
             ManifestHash = manifestHash,
             ContentHash = contentHash,
-            PublicLayerReviewFingerprint = flow?.Layering?.PublicLayerReviewFingerprint,
+            PublicLayerReviewFingerprint = flow?.Layering?.PublicLayerReviewConfirmed == true
+                ? ScriptLayering.ComputePackageReviewFingerprint(sourceFiles, spans, segments)
+                : null,
             SourceFiles = sourceFiles,
             Spans = spans,
             Segments = segments,

@@ -1,5 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:localdm_tablet/data/api.dart';
 import 'package:localdm_tablet/data/app_state.dart';
 import 'package:localdm_tablet/data/models.dart';
 import 'package:localdm_tablet/main.dart';
@@ -139,5 +144,89 @@ void main() {
 
     expect(ui1.phaseTitle, ui2.phaseTitle);
     expect(ui1.voteRoundId, isNot(ui2.voteRoundId));
+  });
+
+  testWidgets('pause/resume keeps voted state when voteRoundId is stable and resets on new round', (tester) async {
+    var revision = 2;
+    var voteRoundId = 's1:vote:1';
+    final state = AppState();
+    await tester.runAsync(() => state.load());
+    final catalogJson = {
+      'storyTitle': '测试剧本',
+      'storyState': 'Ready',
+      'generation': 1,
+      'sessionId': 's1',
+      'mine': 'r1',
+      'claimedRoles': ['r1'],
+      'roles': [{'roleId': 'r1', 'displayName': '角色1'}],
+      'cards': [],
+    };
+    state.catalog = Catalog.fromJson(catalogJson);
+    http.Response jsonResp(Object data) => http.Response.bytes(
+          utf8.encode(jsonEncode(data)),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+    state.api = TabletApi(
+      Uri.parse('http://127.0.0.1:1'),
+      'dev-1',
+      MockClient((req) async {
+        if (req.url.path == '/tablet/catalog') {
+          return jsonResp(catalogJson);
+        }
+        if (req.url.path == '/tablet/vote') {
+          return jsonResp({'ok': true, 'alreadyVoted': false});
+        }
+        if (req.url.path == '/tablet/public') {
+          return jsonResp({
+            'sessionId': 's1',
+            'messages': [],
+            'nextSequence': 0,
+            'host': {'busy': false, 'speaking': false},
+          });
+        }
+        if (req.url.path == '/tablet/ui') {
+          return jsonResp({
+            'sessionId': 's1',
+            'contentGeneration': 1,
+            'phaseId': 'vote',
+            'revision': revision,
+            'voteRoundId': voteRoundId,
+            'phaseTitle': '投票',
+            'phaseIndex': 1,
+            'phaseCount': 2,
+            'phases': [],
+            'controls': [
+              {'kind': 'SubmitVote', 'label': '投票', 'visible': true, 'enabled': true},
+            ],
+            'controlsNote': '可在平板或电脑上操作',
+            'pendingMaterialCount': 0,
+            'releasedMaterialCount': 0,
+            'messages': [],
+            'nextSequence': 0,
+          });
+        }
+        return jsonResp({});
+      }),
+    );
+    state.stage = Stage.inGame;
+    state.myRoleId = 'r1';
+    await tester.runAsync(() => state.poll());
+
+    final voted = await tester.runAsync(() => state.submitVote('r2'));
+    expect(voted?.ok, isTrue);
+    expect(state.hasVotedThisPhase, isTrue);
+
+    // 暂停再恢复：revision 变为 4，但 voteRoundId 仍为 s1:vote:1 -> 已投状态保持
+    revision = 4;
+    await tester.runAsync(() => state.poll());
+    expect(state.hasVotedThisPhase, isTrue);
+
+    // 退出后重新进入投票：voteRoundId 变为 s1:vote:2 -> 恢复可投
+    voteRoundId = 's1:vote:2';
+    revision = 6;
+    await tester.runAsync(() => state.poll());
+    expect(state.ui.voteRoundId, 's1:vote:2');
+    expect(state.hasVotedThisPhase, isFalse);
   });
 }

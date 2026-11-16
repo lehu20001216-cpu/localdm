@@ -95,10 +95,7 @@ public static class RoleSourceAssetBuilder
         }
 
         var result = new List<RoleSourcePage>();
-        var sourceFiles = targetVisibility == SegmentVisibility.Truth
-            ? package.SourceFiles
-            : LocalDm.Core.Hosting.HostNarration.HandbookFiles(package);
-        foreach (var file in sourceFiles)
+        foreach (var file in package.SourceFiles)
         {
             for (var page = 1; page <= file.PageCount; page++)
             {
@@ -111,11 +108,25 @@ public static class RoleSourceAssetBuilder
                 }
 
                 // 若同页存在 Truth 段，Fail-Closed 整体视为 Truth，绝不按 Public 下发
-                var effectiveVisibility = pageVisibilities.Contains(SegmentVisibility.Truth)
-                    ? SegmentVisibility.Truth
-                    : pageVisibilities.Contains(SegmentVisibility.Public)
-                        ? SegmentVisibility.Public
-                        : SegmentVisibility.Private;
+                if (pageVisibilities.Contains(SegmentVisibility.Truth))
+                {
+                    if (targetVisibility == SegmentVisibility.Truth)
+                    {
+                        result.Add(new RoleSourcePage(file, page, []));
+                    }
+                    continue;
+                }
+
+                // 若同一物理页同时包含 Private 与 Public 段，保守拒绝作为公开页下发
+                if (pageVisibilities.Contains(SegmentVisibility.Private)
+                    && pageVisibilities.Contains(SegmentVisibility.Public))
+                {
+                    continue;
+                }
+
+                var effectiveVisibility = pageVisibilities.Contains(SegmentVisibility.Public)
+                    ? SegmentVisibility.Public
+                    : SegmentVisibility.Private;
 
                 if (effectiveVisibility == targetVisibility)
                 {

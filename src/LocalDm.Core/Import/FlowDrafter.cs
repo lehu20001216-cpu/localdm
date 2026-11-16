@@ -67,7 +67,7 @@ public sealed class FlowDrafter
     /// </summary>
     public const string Prompt =
         """
-        你在帮一个剧本杀软件整理流程。下面是组织者手册的全部页面（含真相），读完后输出这本剧本的游戏流程。
+        你在帮一个剧本杀软件整理流程。下面是已选择的流程依据页，读完后输出这本剧本的游戏流程。
         看到这份流程的人可能就是这局的玩家，所以：
         1. title、hint、conditions 只写流程和操作（阅读、调查、讨论、投票、揭秘、复盘该做什么），不写任何剧情、人物关系、线索内容、凶手、手法或结局。
         2. 不写任何角色的秘密，也不写只有读过真相才知道的名词。
@@ -148,7 +148,7 @@ public sealed class FlowDrafter
             ? "角色本分组：无"
             : $"角色本分组：{string.Join("、", input.RoleGroupNames)}");
         user.AppendLine();
-        user.AppendLine("【组织者手册】");
+        user.AppendLine("【已选择的流程依据页】");
         foreach (var page in input.OrganizerPages.OrderBy(page => page.PageNumber))
         {
             user.AppendLine($"第 {page.PageNumber} 页");

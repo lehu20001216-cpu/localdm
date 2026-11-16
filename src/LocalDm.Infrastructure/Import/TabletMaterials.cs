@@ -18,9 +18,13 @@ public static class TabletMaterials
     public static ScriptPackage Ensure(ScriptPackage package, string packagePath)
     {
         ArgumentNullException.ThrowIfNull(package);
-        if (package.Tablet is { ManifestVersion: TabletManifest.CurrentManifestVersion })
+        var hasReviewedPublicLayer = ScriptLayering.VerifyPackageReviewFingerprint(package);
+
+        if (package.Tablet is { ManifestVersion: TabletManifest.CurrentManifestVersion } existing)
         {
-            return package;
+            return !hasReviewedPublicLayer && existing.PublicHandbookPageAssetIds.Count > 0
+                ? package with { Tablet = existing with { PublicHandbookPageAssetIds = [] } }
+                : package;
         }
 
         var assetsDir = Path.GetFullPath(Path.Combine(
@@ -31,11 +35,15 @@ public static class TabletMaterials
         {
             if (TryRead(sidecar, assetsDir) is { } saved)
             {
+                if (!hasReviewedPublicLayer && saved.PublicHandbookPageAssetIds.Count > 0)
+                {
+                    saved = saved with { PublicHandbookPageAssetIds = [] };
+                }
+
                 return package with { Tablet = saved };
             }
 
             var confirmed = package.Materials.Select(m => m.MaterialId).ToHashSet(StringComparer.Ordinal);
-            var hasReviewedPublicLayer = !string.IsNullOrWhiteSpace(package.PublicLayerReviewFingerprint);
             var manifest = TabletPackagePreparer.Prepare(
                 package,
                 assetsDir,

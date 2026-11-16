@@ -205,8 +205,29 @@
                             Style="{StaticResource QuietButton}" HorizontalAlignment="Left"
                             Padding="{StaticResource PadButton}" Margin="0,4,0,0" />
 
-                    <TextBlock Text="手册分层（只显示页号，不显示内容）" Style="{StaticResource RailLabel}"
+                    <TextBlock Text="流程起草依据页（勾选需要参与流程起草的来源页，不显示正文）" Style="{StaticResource RailLabel}"
                                Margin="0,18,0,6" />
+                    <ItemsControl x:Name="FlowDraftPageOptionsList" ItemsSource="{Binding FlowDraftPageOptions}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox Content="{Binding DisplayLabel}"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          Margin="0,0,14,8" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button x:Name="RedraftSelectedPagesButton" Content="按所选来源页重新起草流程"
+                            Command="{Binding RedraftSelectedPagesCommand}"
+                            Style="{StaticResource QuietButton}" HorizontalAlignment="Left"
+                            Padding="{StaticResource PadButton}" Margin="0,2,0,10" />
+
+                    <TextBlock Text="手册分层（只显示页号，不显示内容）" Style="{StaticResource RailLabel}"
+                               Margin="0,10,0,6" />
                     <ItemsControl x:Name="LayeringPageList" ItemsSource="{Binding LayeringPages}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -224,6 +245,11 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+
+                    <CheckBox x:Name="ConfirmPublicLayerReviewBox"
+                              Content="已逐文件核对公共流程页（仅确认后才允许在平板公共手册下发）"
+                              IsChecked="{Binding PublicLayerReviewConfirmed, Mode=TwoWay}"
+                              Margin="0,8,0,0" />
                 </StackPanel>
 
                 <!-- ===== ⑤ 完成 ===== -->
