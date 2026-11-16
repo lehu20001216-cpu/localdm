@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -84,8 +85,9 @@ http.Response _json(Object body, [int status = 200]) => http.Response.bytes(
     );
 
 class _FakeCardServer {
-  final Map<String, Map<String, bool>> cardViews = {};
+  final Map<String, Map<String, dynamic>> cardViews = {};
   final List<({String cardId, Map<String, dynamic> body})> viewPosts = [];
+  Future<http.Response> Function(String cardId, Map<String, dynamic> body)? viewOverride;
   late final Uint8List portraitPng = _makeSolidPng(460, 720);
   late final Uint8List landscapePng = _makeSolidPng(996, 648);
   String sessionId = 's1';
@@ -118,10 +120,15 @@ class _FakeCardServer {
       final cardId = Uri.decodeComponent(viewMatch.group(1)!);
       final raw = jsonDecode(req.body.isEmpty ? '{}' : req.body) as Map<String, dynamic>;
       viewPosts.add((cardId: cardId, body: raw));
+      if (viewOverride != null) {
+        return await viewOverride!(cardId, raw);
+      }
       final card = cards.where((c) => c['cardId'] == cardId).firstOrNull;
       if (card == null) return _json({'ok': false}, 404);
-      final showBack = (card['hasBack'] == true) && (raw['showBack'] == true);
-      final next = {'seen': true, 'showBack': showBack};
+      final prev = cardViews[cardId];
+      final showBack = (card['hasBack'] == true) && ((raw['showBack'] as bool?) ?? (prev?['showBack'] as bool? ?? false));
+      final nextVer = ((prev?['version'] as int?) ?? 0) + 1;
+      final next = {'seen': true, 'showBack': showBack, 'version': nextVer};
       cardViews[cardId] = next;
       return _json(next);
     }
@@ -380,5 +387,99 @@ void main() {
     await tester.drag(viewerFinder, const Offset(0, 260));
     await tester.pumpAndSettle();
     expect(find.byType(CardViewer), findsNothing);
+  });
+
+  testWidgets('F-007 连续快翻正反面时，旧请求晚返回不能覆盖最新操作意图', (tester) async {
+    final pc = _FakeCardServer();
+    final state = await _connectedState(tester, pc);
+
+    final pending = <({Completer<http.Response> gate, Map<String, dynamic> body})>[];
+    var serverShowBack = false;
+    var serverVer = 0;
+    pc.viewOverride = (cardId, body) {
+      final gate = Completer<http.Response>();
+      pending.add((gate: gate, body: body));
+      return gate.future;
+    };
+
+    await tester.runAsync(() async {
+      final f1 = state.recordCardView('card-1', showBack: true);
+      final f2 = state.recordCardView('card-1', showBack: false);
+      await Future<void>.delayed(Duration.zero);
+
+      if (pending.length >= 2) {
+        // 未修复的并发实现会同时放出 2 个请求：故意让第 2 个先返回，第 1 个最后返回以复现乱序覆盖。
+        final p1 = pending[0];
+        final p2 = pending[1];
+        serverVer++;
+        serverShowBack = p2.body['showBack'] == true;
+        p2.gate.complete(_json({'seen': true, 'showBack': serverShowBack, 'version': serverVer}));
+        await f2;
+        serverVer++;
+        serverShowBack = p1.body['showBack'] == true;
+        p1.gate.complete(_json({'seen': true, 'showBack': serverShowBack, 'version': serverVer}));
+        await f1;
+      } else {
+        // 串行合并队列：第 1 个完成前不会发第 2 个，且旧响应不会覆盖更新的本地意图。
+        final p1 = pending[0];
+        serverVer++;
+        serverShowBack = p1.body['showBack'] == true;
+        p1.gate.complete(_json({'seen': true, 'showBack': serverShowBack, 'version': serverVer}));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(state.cardView('card-1').showBack, isFalse, reason: '旧请求的响应不能回写覆盖本地最新的正面意图');
+        if (pending.length > 1) {
+          final p2 = pending[1];
+          serverVer++;
+          serverShowBack = p2.body['showBack'] == true;
+          p2.gate.complete(_json({'seen': true, 'showBack': serverShowBack, 'version': serverVer}));
+        }
+        await Future.wait([f1, f2]);
+      }
+    });
+
+    expect(state.cardView('card-1').showBack, isFalse);
+    expect(serverShowBack, isFalse);
+  });
+
+  testWidgets('F-008 横屏首次默认显示第一张可用卡片时即标为已看过，其余卡仍未读', (tester) async {
+    tester.view.physicalSize = const Size(1194, 834);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final pc = _FakeCardServer();
+    final state = await _connectedState(tester, pc);
+
+    await tester.pumpWidget(_wrap(state, const CardsScreen()));
+    await _settleImages(tester);
+
+    expect(state.cardView('card-1').seen, isTrue);
+    expect(state.cardView('card-crop').seen, isFalse);
+    expect(find.text('已看过'), findsOneWidget);
+    expect(pc.cardViews['card-1']?['seen'], isTrue);
+    expect(pc.cardViews.containsKey('card-crop'), isFalse);
+  });
+
+  testWidgets('F-009 服务器拒绝卡片更新后应回滚乐观状态，且后续轮询清理服务端不存在的旧记录', (tester) async {
+    tester.view.physicalSize = const Size(1194, 834);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final pc = _FakeCardServer();
+    final state = await _connectedState(tester, pc);
+
+    // 模拟其它途径先存在过一个陈旧本地条目，以及即将被服务器 409 拒绝的新操作。
+    pc.cardViews['card-1'] = {'seen': true, 'showBack': false, 'version': 1};
+    await tester.runAsync(state.poll);
+    expect(state.cardView('card-1').seen, isTrue);
+
+    pc.viewOverride = (cardId, body) async => _json({'reason': 'GroupNotReady'}, 409);
+    await tester.runAsync(() => state.recordCardView('card-crop'));
+    expect(state.cardView('card-crop').seen, isFalse, reason: '服务器 409 拒绝后应立即回滚本地已看过状态');
+
+    // 服务器后续轮询返回空快照时，客户端必须清掉服务端已不存在的陈旧条目。
+    pc.cardViews.clear();
+    await tester.runAsync(state.poll);
+    expect(state.cardView('card-1').seen, isFalse);
+    expect(state.cardViews, isEmpty);
   });
 }

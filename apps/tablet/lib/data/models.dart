@@ -27,12 +27,14 @@ class ClueCard {
 }
 
 class CardViewState {
-  const CardViewState({required this.seen, required this.showBack});
+  const CardViewState({required this.seen, required this.showBack, this.version = 0});
   CardViewState.fromJson(Map<String, dynamic> j)
       : seen = j['seen'] as bool? ?? false,
-        showBack = j['showBack'] as bool? ?? false;
+        showBack = j['showBack'] as bool? ?? false,
+        version = (j['version'] as num?)?.toInt() ?? 0;
   final bool seen;
   final bool showBack;
+  final int version;
 }
 
 class Catalog {
@@ -44,6 +46,7 @@ class Catalog {
         cards = [for (final c in j['cards'] as List) ClueCard.fromJson(c)],
         claimedRoles = {for (final r in j['claimedRoles'] as List) r as String},
         mine = j['mine'] as String?,
+        hasCardViews = j['cardViews'] is Map,
         cardViews = parseCardViews(j['cardViews']);
   final String storyTitle;
   final String storyState; // None / Preparing / Ready
@@ -52,6 +55,7 @@ class Catalog {
   final List<ClueCard> cards;
   final Set<String> claimedRoles;
   final String? mine; // 本设备持有的角色，空串是没有；旧版电脑端不带这个字段
+  final bool hasCardViews;
   final Map<String, CardViewState> cardViews;
 
   static Map<String, CardViewState> parseCardViews(Object? raw) {

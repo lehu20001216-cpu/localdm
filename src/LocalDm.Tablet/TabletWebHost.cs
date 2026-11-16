@@ -185,10 +185,11 @@ public static class TabletWebHost
             });
         });
 
-        // 全桌共享的线索卡翻看与正反面状态：同一局内任意平板翻看后同步给全桌。
+        // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在服务端按对局/代次/版本号串行校验。
         app.MapPost("/tablet/cards/{cardId}/view", async (string cardId, TabletSpikeState state, HttpContext context) =>
         {
-            if (TabletSessions.KeyFor(context) is null)
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
             {
                 return Results.Unauthorized();
             }
@@ -199,14 +200,25 @@ public static class TabletWebHost
                 return Results.BadRequest();
             }
 
-            if (!state.TryUpdateCardView(cardId, body?.Seen ?? true, body?.ShowBack, out var updated, out var failure))
-            {
-                return failure is TabletQueryFailure.GroupNotReady
-                    ? Results.Conflict(new { reason = failure.ToString() })
-                    : Results.NotFound();
-            }
+            var status = state.TryUpdateCardView(
+                key,
+                cardId,
+                body?.Seen ?? true,
+                body?.ShowBack,
+                body?.ExpectedVersion,
+                body?.SessionId,
+                body?.Generation,
+                out var updated,
+                out var current,
+                out var reason);
 
-            return Results.Json(updated);
+            return status switch
+            {
+                TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
+                TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
+                _ => Results.NotFound(),
+            };
         });
 
         // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
@@ -585,7 +597,12 @@ public static class TabletWebHost
         }
     }
 
-    private sealed record CardViewRequest(bool? Seen, bool? ShowBack);
+    private sealed record CardViewRequest(
+        bool? Seen,
+        bool? ShowBack,
+        long? ExpectedVersion,
+        string? SessionId,
+        int? Generation);
 
     private sealed record SayRequest(string? Text);
 }

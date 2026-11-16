@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
@@ -153,6 +154,136 @@ public sealed class TabletCardViewStateTests : IDisposable
 
                 using var catalogAfterSwitch = JsonDocument.Parse(await tablet.GetStringAsync("/tablet/catalog", ct));
                 Assert.Empty(catalogAfterSwitch.RootElement.GetProperty("cardViews").EnumerateObject());
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Unclaimed_device_cannot_mutate_shared_card_state()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var port = FreePort();
+            var content = new TestCardContent();
+            var feed = new SwitchableFeed("session-1");
+            var app = TabletWebHost.Create(
+                content,
+                feed,
+                ["--urls", $"http://127.0.0.1:{port}"],
+                root);
+            await app.StartAsync(ct);
+            try
+            {
+                var baseAddress = new Uri($"http://127.0.0.1:{port}");
+                var unclaimed = Device(baseAddress, "deviceU0123456789abc");
+                var observer = Device(baseAddress, "deviceO0123456789abc");
+
+                // 合法设备号但从未认领任何角色：必须拒绝写入并返回 403。
+                Assert.Equal(
+                    HttpStatusCode.Forbidden,
+                    (await unclaimed.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+
+                using (var doc = JsonDocument.Parse(await observer.GetStringAsync("/tablet/catalog", ct)))
+                {
+                    Assert.Empty(doc.RootElement.GetProperty("cardViews").EnumerateObject());
+                }
+
+                // 认领后允许更新；主动退出或被电脑释放角色后，立即恢复为 403。
+                Assert.Equal(HttpStatusCode.OK, (await unclaimed.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+                Assert.Equal(
+                    HttpStatusCode.OK,
+                    (await unclaimed.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = false }, ct)).StatusCode);
+
+                Assert.Equal(HttpStatusCode.OK, (await unclaimed.PostAsync("/tablet/release", null, ct)).StatusCode);
+                Assert.Equal(
+                    HttpStatusCode.Forbidden,
+                    (await unclaimed.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+
+                Assert.Equal(HttpStatusCode.OK, (await unclaimed.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+                app.Services.GetRequiredService<TabletSpikeState>().ReleaseRole("role-2");
+                Assert.Equal(
+                    HttpStatusCode.Forbidden,
+                    (await unclaimed.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Stale_session_generation_and_version_requests_are_rejected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var port = FreePort();
+            var content = new TestCardContent();
+            var feed = new SwitchableFeed("session-1");
+            var app = TabletWebHost.Create(
+                content,
+                feed,
+                ["--urls", $"http://127.0.0.1:{port}"],
+                root);
+            await app.StartAsync(ct);
+            try
+            {
+                var baseAddress = new Uri($"http://127.0.0.1:{port}");
+                var tablet = Device(baseAddress, "deviceV0123456789abc");
+                Assert.Equal(HttpStatusCode.OK, (await tablet.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+                await tablet.GetStringAsync("/tablet/public?after=0", ct);
+
+                using var first = await tablet.PostAsJsonAsync(
+                    "/tablet/cards/card-back/view",
+                    new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                    ct);
+                Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+                using var firstDoc = JsonDocument.Parse(await first.Content.ReadAsStringAsync(ct));
+                Assert.Equal(1L, firstDoc.RootElement.GetProperty("version").GetInt64());
+                Assert.True(firstDoc.RootElement.GetProperty("showBack").GetBoolean());
+
+                // 陈旧版本必须拒绝，不得覆盖当前背面。
+                using var staleVersion = await tablet.PostAsJsonAsync(
+                    "/tablet/cards/card-back/view",
+                    new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                    ct);
+                Assert.Equal(HttpStatusCode.Conflict, staleVersion.StatusCode);
+
+                // 陈旧 sessionId / generation 请求必须拒绝，不得写入当前局。
+                using var staleSession = await tablet.PostAsJsonAsync(
+                    "/tablet/cards/card-single/view",
+                    new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-0", generation = 0 },
+                    ct);
+                Assert.Equal(HttpStatusCode.Conflict, staleSession.StatusCode);
+
+                using var staleGen = await tablet.PostAsJsonAsync(
+                    "/tablet/cards/card-single/view",
+                    new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 99 },
+                    ct);
+                Assert.Equal(HttpStatusCode.Conflict, staleGen.StatusCode);
+
+                using var snapshot = JsonDocument.Parse(await tablet.GetStringAsync("/tablet/public?after=0", ct));
+                var views = snapshot.RootElement.GetProperty("cardViews");
+                Assert.True(views.GetProperty("card-back").GetProperty("showBack").GetBoolean());
+                Assert.False(views.TryGetProperty("card-single", out _));
             }
             finally
             {

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/app_state.dart';
 import '../data/models.dart';
 import '../main.dart';
 import 'reader.dart';
@@ -29,6 +30,25 @@ class CardsScreen extends StatefulWidget {
 
 class _CardsScreenState extends State<CardsScreen> {
   String? _selected;
+  String? _autoRecordedCardKey;
+
+  void _scheduleAutoSeen(AppState app, ClueCard? selected, bool twoPane) {
+    if (!twoPane || selected == null) {
+      _autoRecordedCardKey = null;
+      return;
+    }
+    final key = '${app.catalog.generation}|${selected.cardId}';
+    if (app.cardView(selected.cardId).seen || _autoRecordedCardKey == key) return;
+    _autoRecordedCardKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final cur = AppScope.of(context);
+      final stillAvailable = cur.catalog.cards.where((x) => x.cardId == selected.cardId && x.isAvailable).firstOrNull;
+      if (stillAvailable != null) {
+        cur.recordCardView(stillAvailable.cardId);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +58,7 @@ class _CardsScreenState extends State<CardsScreen> {
       final twoPane = c.maxWidth >= 840;
       final selected = cards.where((x) => x.cardId == _selected && x.isAvailable).firstOrNull ??
           (twoPane ? cards.where((x) => x.isAvailable).firstOrNull : null);
+      _scheduleAutoSeen(app, selected, twoPane);
       void open(ClueCard card) {
         app.recordCardView(card.cardId);
         if (twoPane) {

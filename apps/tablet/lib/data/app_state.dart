@@ -29,7 +29,11 @@ class AppState extends ChangeNotifier {
   late TableUi ui;
   final List<PublicMessage> messages = [];
   final Map<String, CardViewState> cardViews = {};
-  final Map<String, int> _pendingCardViewOps = {};
+  final Map<String, CardViewState> _lastServerCardViews = {};
+  final Map<String, int> _cardViewLocalSeq = {};
+  final Map<String, ({bool seen, bool? showBack})> _queuedCardViewIntents = {};
+  final Map<String, Future<void>> _inFlightCardViewWorkers = {};
+  int _cardViewEpoch = 0;
   int _nextSequence = 0;
   String? _sessionId;
   int? _generation;
@@ -144,8 +148,7 @@ class AppState extends ChangeNotifier {
     _bookReloadPending = false;
     ui = TableUi.waiting();
     messages.clear();
-    cardViews.clear();
-    _pendingCardViewOps.clear();
+    _resetCardViews();
     _nextSequence = 0;
     _sessionId = null;
     _generation = null;
@@ -178,8 +181,7 @@ class AppState extends ChangeNotifier {
     openedPages = 0;
     page = 1;
     handbookPage = 1;
-    cardViews.clear();
-    _pendingCardViewOps.clear();
+    _resetCardViews();
     _bookReloadPending = false;
     online = true;
     reconnectAttempt = 0;
@@ -220,12 +222,11 @@ class AppState extends ChangeNotifier {
       if (genChanged) {
         // 重新开始本局沿用同一个存档 ID、序号从 1 重数：只看 sessionId 认不出来，旧对话和读取位置要在这里清掉。
         messages.clear();
-        cardViews.clear();
-        _pendingCardViewOps.clear();
+        _resetCardViews();
         _nextSequence = 0;
         unreadTalk = 0;
       }
-      _mergeCardViews(catalog.cardViews);
+      _mergeCardViews(catalog.cardViews, authoritative: catalog.hasCardViews);
       if (catalog.storyState == 'None') {
         _leaveRole(Stage.waitingStory);
       } else if (catalog.storyState == 'Preparing') {
@@ -266,15 +267,14 @@ class AppState extends ChangeNotifier {
       if (pub['sessionId'] != _sessionId) {
         // 电脑上重新开了一局：序号从头数，旧对话和卡片已看状态清掉，下一轮从 0 取。
         if (_sessionId != null) {
-          cardViews.clear();
-          _pendingCardViewOps.clear();
+          _resetCardViews();
         }
         _sessionId = pub['sessionId'] as String?;
         messages.clear();
         unreadTalk = 0;
         _nextSequence = 0;
       }
-      _mergeCardViews(Catalog.parseCardViews(pub['cardViews']));
+      _mergeCardViews(Catalog.parseCardViews(pub['cardViews']), authoritative: pub['cardViews'] is Map);
       if (!resetNeeded) {
         final fresh = [for (final m in pub['messages'] as List) PublicMessage.fromJson(m)];
         messages.addAll(fresh);
@@ -298,8 +298,7 @@ class AppState extends ChangeNotifier {
     handbookPage = 1;
     textOffset = 0;
     _bookReloadPending = false;
-    cardViews.clear();
-    _pendingCardViewOps.clear();
+    _resetCardViews();
     ui = TableUi.waiting();
     stage = next;
   }
@@ -441,8 +440,7 @@ class AppState extends ChangeNotifier {
     curtain = false;
     _bookReloadPending = false;
     messages.clear();
-    cardViews.clear();
-    _pendingCardViewOps.clear();
+    _resetCardViews();
     _nextSequence = 0;
     _sessionId = null;
     unreadTalk = 0;
@@ -566,14 +564,38 @@ class AppState extends ChangeNotifier {
   CardViewState cardView(String cardId) =>
       cardViews[cardId] ?? const CardViewState(seen: false, showBack: false);
 
-  void _mergeCardViews(Map<String, CardViewState> incoming) {
+  void _resetCardViews() {
+    _cardViewEpoch++;
+    cardViews.clear();
+    _lastServerCardViews.clear();
+    _cardViewLocalSeq.clear();
+    _queuedCardViewIntents.clear();
+    _inFlightCardViewWorkers.clear();
+  }
+
+  bool _isCardViewBusy(String cardId) =>
+      _inFlightCardViewWorkers.containsKey(cardId) || _queuedCardViewIntents.containsKey(cardId);
+
+  void _mergeCardViews(Map<String, CardViewState> incoming, {required bool authoritative}) {
+    if (!authoritative) return;
     for (final entry in incoming.entries) {
-      if ((_pendingCardViewOps[entry.key] ?? 0) > 0) continue;
+      _lastServerCardViews[entry.key] = entry.value;
+      if (_isCardViewBusy(entry.key)) continue;
       cardViews[entry.key] = entry.value;
+    }
+    for (final existingId in _lastServerCardViews.keys.toList()) {
+      if (!incoming.containsKey(existingId)) {
+        _lastServerCardViews.remove(existingId);
+      }
+    }
+    for (final existingId in cardViews.keys.toList()) {
+      if (!incoming.containsKey(existingId) && !_isCardViewBusy(existingId)) {
+        cardViews.remove(existingId);
+      }
     }
   }
 
-  /// 记录线索卡的已看与正反面状态；无网络原型模式下保留在内存，连着电脑时同步到全桌。
+  /// 记录线索卡的已看与正反面状态；无网络原型保留在内存，连电脑时按卡串行排队提交并校验版本与对局。
   Future<void> recordCardView(String cardId, {bool seen = true, bool? showBack}) async {
     final card = catalog.cards.where((c) => c.cardId == cardId).firstOrNull;
     if (card == null || !card.isAvailable) return;
@@ -581,37 +603,131 @@ class AppState extends ChangeNotifier {
     final next = CardViewState(
       seen: prev.seen || seen,
       showBack: card.hasBack && (showBack ?? prev.showBack),
+      version: prev.version,
     );
     if (next.seen == prev.seen && next.showBack == prev.showBack) return;
+
     cardViews[cardId] = next;
+    _cardViewLocalSeq[cardId] = (_cardViewLocalSeq[cardId] ?? 0) + 1;
     notifyListeners();
 
     final api = this.api;
     if (api == null) return;
+
+    final queued = _queuedCardViewIntents[cardId];
+    _queuedCardViewIntents[cardId] = (
+      seen: (queued?.seen ?? false) || next.seen,
+      showBack: showBack ?? queued?.showBack,
+    );
+
+    final running = _inFlightCardViewWorkers[cardId];
+    if (running != null) {
+      await running;
+      return;
+    }
+
+    late final Future<void> worker;
+    worker = _drainCardViewQueue(api, cardId, () => worker);
+    _inFlightCardViewWorkers[cardId] = worker;
+    await worker;
+  }
+
+  Future<void> _drainCardViewQueue(TabletApi api, String cardId, Future<void> Function() self) async {
+    final epoch = _cardViewEpoch;
     final generation = _generation;
     final sessionId = _sessionId;
-    _pendingCardViewOps[cardId] = (_pendingCardViewOps[cardId] ?? 0) + 1;
     try {
-      final response = await api.post('/tablet/cards/${Uri.encodeComponent(cardId)}/view', {
-        'seen': next.seen,
-        if (showBack != null) 'showBack': next.showBack,
-      });
-      if (!identical(api, this.api) || _generation != generation || _sessionId != sessionId) return;
-      if (response.statusCode == 200) {
-        final serverState = CardViewState.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
-        cardViews[cardId] = serverState;
-        notifyListeners();
+      while (true) {
+        final intent = _queuedCardViewIntents.remove(cardId);
+        if (intent == null) break;
+        if (!identical(api, this.api) || _cardViewEpoch != epoch || _generation != generation || _sessionId != sessionId) {
+          break;
+        }
+
+        final dispatchedSeq = _cardViewLocalSeq[cardId] ?? 0;
+        final knownServer = _lastServerCardViews[cardId];
+        var expectedVersion = knownServer?.version ?? 0;
+
+        for (var attempt = 0; attempt < 2; attempt++) {
+          final response = await api.post('/tablet/cards/${Uri.encodeComponent(cardId)}/view', {
+            'seen': intent.seen,
+            if (intent.showBack != null) 'showBack': intent.showBack,
+            'expectedVersion': expectedVersion,
+            if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+            'generation': ?generation,
+          });
+          if (!identical(api, this.api) || _cardViewEpoch != epoch || _generation != generation || _sessionId != sessionId) {
+            return;
+          }
+
+          if (response.statusCode == 200) {
+            final serverState = CardViewState.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+            _lastServerCardViews[cardId] = serverState;
+            final stillLatest = (_cardViewLocalSeq[cardId] ?? 0) == dispatchedSeq && !_queuedCardViewIntents.containsKey(cardId);
+            if (stillLatest) {
+              cardViews[cardId] = serverState;
+              notifyListeners();
+            } else {
+              final cur = cardViews[cardId];
+              if (cur != null && serverState.version > cur.version) {
+                cardViews[cardId] = CardViewState(seen: cur.seen, showBack: cur.showBack, version: serverState.version);
+              }
+            }
+            break;
+          }
+
+          Map<String, dynamic>? errBody;
+          try {
+            final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+            if (decoded is Map<String, dynamic>) errBody = decoded;
+          } catch (_) {}
+
+          if (attempt == 0 && response.statusCode == 409 && errBody?['reason'] == 'VersionConflict' && errBody?['current'] is Map<String, dynamic>) {
+            final serverCur = CardViewState.fromJson(errBody!['current'] as Map<String, dynamic>);
+            _lastServerCardViews[cardId] = serverCur;
+            if (intent.showBack == null && serverCur.seen) {
+              if ((_cardViewLocalSeq[cardId] ?? 0) == dispatchedSeq && !_queuedCardViewIntents.containsKey(cardId)) {
+                cardViews[cardId] = serverCur;
+                notifyListeners();
+              }
+              break;
+            }
+            expectedVersion = serverCur.version;
+            continue;
+          }
+
+          // F-009：服务端拒绝写入后回滚本地未确认乐观状态，并拉取权威快照对齐。
+          if ((_cardViewLocalSeq[cardId] ?? 0) == dispatchedSeq && !_queuedCardViewIntents.containsKey(cardId)) {
+            final rollback = _lastServerCardViews[cardId];
+            if (rollback != null) {
+              cardViews[cardId] = rollback;
+            } else {
+              cardViews.remove(cardId);
+            }
+            notifyListeners();
+          }
+          await _syncAuthoritativeCardViews(api, epoch, generation, sessionId);
+          break;
+        }
       }
     } catch (_) {
       // 网络波动先保留本机刚刚翻开的视图状态，下轮轮询再以电脑为准。
     } finally {
-      final left = (_pendingCardViewOps[cardId] ?? 1) - 1;
-      if (left <= 0) {
-        _pendingCardViewOps.remove(cardId);
-      } else {
-        _pendingCardViewOps[cardId] = left;
+      if (identical(_inFlightCardViewWorkers[cardId], self())) {
+        _inFlightCardViewWorkers.remove(cardId);
       }
     }
+  }
+
+  Future<void> _syncAuthoritativeCardViews(TabletApi api, int epoch, int? generation, String? sessionId) async {
+    try {
+      final pub = await api.json('/tablet/public?after=$_nextSequence');
+      if (pub == null || !identical(api, this.api) || _cardViewEpoch != epoch || _generation != generation || _sessionId != sessionId) {
+        return;
+      }
+      _mergeCardViews(Catalog.parseCardViews(pub['cardViews']), authoritative: pub['cardViews'] is Map);
+      notifyListeners();
+    } catch (_) {}
   }
 
   /// 断线时还能看的页：内存里只留断线那一刻当前页前后各 2 页。

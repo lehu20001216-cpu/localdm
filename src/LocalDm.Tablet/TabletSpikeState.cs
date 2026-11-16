@@ -11,7 +11,15 @@ namespace LocalDm.Tablet;
 /// </summary>
 public sealed class TabletSpikeState
 {
-    public sealed record TabletCardViewState(bool Seen, bool ShowBack);
+    public sealed record TabletCardViewState(bool Seen, bool ShowBack, long Version = 1);
+
+    public enum CardViewUpdateStatus
+    {
+        Updated = 0,
+        UnauthorizedRole = 1,
+        NotFound = 2,
+        Conflict = 3,
+    }
 
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
@@ -218,22 +226,32 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>记录线索卡在全桌范围内的已看与正反面朝向；无背面的卡强行置为正面。</summary>
-    public bool TryUpdateCardView(
+    /// <summary>
+    /// 记录线索卡在全桌范围内的已看与正反面朝向：
+    /// 同一把锁内校验当前会话已认领有效角色、对局/代次未切换以及卡片状态版本号，无背面的卡强行置为正面。
+    /// </summary>
+    public CardViewUpdateStatus TryUpdateCardView(
+        string sessionKey,
         string cardId,
         bool seen,
         bool? showBack,
+        long? expectedVersion,
+        string? sessionId,
+        int? generation,
         out TabletCardViewState? updated,
-        out TabletQueryFailure failure)
+        out TabletCardViewState? current,
+        out string? reason)
     {
         updated = null;
+        current = null;
+        reason = null;
+
         if (string.IsNullOrEmpty(cardId)
             || cardId.Contains('/')
             || cardId.Contains('\\')
             || cardId.Contains(".."))
         {
-            failure = TabletQueryFailure.NotFound;
-            return false;
+            return CardViewUpdateStatus.NotFound;
         }
 
         lock (_claimGate)
@@ -241,30 +259,60 @@ public sealed class TabletSpikeState
             var (storyState, activeContent) = ResolveActiveContent();
             if (storyState != TabletStoryState.Ready || activeContent is null)
             {
-                failure = TabletQueryFailure.GroupNotReady;
-                return false;
+                reason = nameof(TabletQueryFailure.GroupNotReady);
+                return CardViewUpdateStatus.Conflict;
+            }
+
+            if (!_sessions.TryGetValue(sessionKey, out var session)
+                || session.RoleId is not { } roleId
+                || !activeContent.RoleBooks.ContainsKey(roleId)
+                || activeContent.Roles.All(r => !string.Equals(r.RoleId, roleId, StringComparison.Ordinal)))
+            {
+                reason = "RoleRequired";
+                return CardViewUpdateStatus.UnauthorizedRole;
+            }
+
+            if (generation is int reqGen && reqGen != ContentGeneration)
+            {
+                reason = "StaleGeneration";
+                return CardViewUpdateStatus.Conflict;
+            }
+
+            if (!string.IsNullOrEmpty(sessionId)
+                && _activeSessionId is not null
+                && !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal))
+            {
+                reason = "StaleSession";
+                return CardViewUpdateStatus.Conflict;
             }
 
             var card = activeContent.Cards.FirstOrDefault(c => string.Equals(c.CardId, cardId, StringComparison.Ordinal));
             if (card is null)
             {
-                failure = TabletQueryFailure.NotFound;
-                return false;
+                return CardViewUpdateStatus.NotFound;
             }
 
             if (!card.IsAvailable)
             {
-                failure = TabletQueryFailure.GroupNotReady;
-                return false;
+                reason = nameof(TabletQueryFailure.GroupNotReady);
+                return CardViewUpdateStatus.Conflict;
             }
 
             _cardViews.TryGetValue(cardId, out var prev);
+            current = prev;
+            var currentVersion = prev?.Version ?? 0L;
+            if (expectedVersion is long ev && ev != currentVersion)
+            {
+                reason = "VersionConflict";
+                return CardViewUpdateStatus.Conflict;
+            }
+
             var nextSeen = (prev?.Seen == true) || seen;
             var nextBack = card.HasBack && (showBack ?? prev?.ShowBack ?? false);
-            updated = new TabletCardViewState(nextSeen, nextBack);
+            updated = new TabletCardViewState(nextSeen, nextBack, currentVersion + 1);
+            current = updated;
             _cardViews[cardId] = updated;
-            failure = TabletQueryFailure.None;
-            return true;
+            return CardViewUpdateStatus.Updated;
         }
     }
 
