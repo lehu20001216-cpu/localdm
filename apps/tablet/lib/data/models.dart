@@ -42,6 +42,7 @@ class Catalog {
       : storyTitle = j['storyTitle'] as String,
         storyState = j['storyState'] as String? ?? 'Ready',
         generation = j['generation'] as int? ?? 0,
+        sessionId = j['sessionId'] as String?,
         roles = [for (final r in j['roles'] as List) Role.fromJson(r)],
         cards = [for (final c in j['cards'] as List) ClueCard.fromJson(c)],
         claimedRoles = {for (final r in j['claimedRoles'] as List) r as String},
@@ -51,6 +52,7 @@ class Catalog {
   final String storyTitle;
   final String storyState; // None / Preparing / Ready
   final int generation;
+  final String? sessionId;
   final List<Role> roles;
   final List<ClueCard> cards;
   final Set<String> claimedRoles;

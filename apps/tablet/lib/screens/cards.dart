@@ -37,7 +37,7 @@ class _CardsScreenState extends State<CardsScreen> {
       _autoRecordedCardKey = null;
       return;
     }
-    final key = '${app.catalog.generation}|${selected.cardId}';
+    final key = '${app.catalog.generation}|${app.sessionId ?? ''}|${app.cardViewEpoch}|${selected.cardId}';
     if (app.cardView(selected.cardId).seen || _autoRecordedCardKey == key) return;
     _autoRecordedCardKey = key;
     WidgetsBinding.instance.addPostFrameCallback((_) {

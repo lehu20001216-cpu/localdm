@@ -19,6 +19,7 @@ public sealed class TabletSpikeState
         UnauthorizedRole = 1,
         NotFound = 2,
         Conflict = 3,
+        InvalidRequest = 4,
     }
 
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
@@ -206,38 +207,51 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>检测到新对局 sessionId 切换时清掉上一局线索卡的共享状态。</summary>
+    /// <summary>检测到新对局 sessionId 切换（或对局清空）时清掉上一局线索卡的共享状态。</summary>
     public void SyncSession(string? sessionId)
     {
-        if (string.IsNullOrEmpty(sessionId))
+        lock (_claimGate)
         {
+            SyncSessionLocked(sessionId);
+        }
+    }
+
+    private void SyncSessionLocked(string? sessionId)
+    {
+        var normalized = string.IsNullOrEmpty(sessionId) ? null : sessionId;
+        if (normalized is null)
+        {
+            if (_activeSessionId is not null)
+            {
+                _cardViews.Clear();
+                _activeSessionId = null;
+            }
+
             return;
         }
 
-        lock (_claimGate)
+        if (_activeSessionId is not null
+            && !string.Equals(_activeSessionId, normalized, StringComparison.Ordinal))
         {
-            if (_activeSessionId is not null
-                && !string.Equals(_activeSessionId, sessionId, StringComparison.Ordinal))
-            {
-                _cardViews.Clear();
-            }
-
-            _activeSessionId = sessionId;
+            _cardViews.Clear();
         }
+
+        _activeSessionId = normalized;
     }
 
     /// <summary>
     /// 记录线索卡在全桌范围内的已看与正反面朝向：
-    /// 同一把锁内校验当前会话已认领有效角色、对局/代次未切换以及卡片状态版本号，无背面的卡强行置为正面。
+    /// 同一把锁内先同步权威对局身份，再强校验请求角色、对局/代次与状态版本号，无背面的卡强行置为正面。
     /// </summary>
     public CardViewUpdateStatus TryUpdateCardView(
         string sessionKey,
         string cardId,
         bool seen,
         bool? showBack,
-        long? expectedVersion,
-        string? sessionId,
-        int? generation,
+        long expectedVersion,
+        string sessionId,
+        int generation,
+        string? authoritativeSessionId,
         out TabletCardViewState? updated,
         out TabletCardViewState? current,
         out string? reason)
@@ -245,6 +259,12 @@ public sealed class TabletSpikeState
         updated = null;
         current = null;
         reason = null;
+
+        if (string.IsNullOrWhiteSpace(sessionId) || expectedVersion < 0 || generation < 0)
+        {
+            reason = "InvalidCardViewRequest";
+            return CardViewUpdateStatus.InvalidRequest;
+        }
 
         if (string.IsNullOrEmpty(cardId)
             || cardId.Contains('/')
@@ -256,6 +276,8 @@ public sealed class TabletSpikeState
 
         lock (_claimGate)
         {
+            SyncSessionLocked(authoritativeSessionId);
+
             var (storyState, activeContent) = ResolveActiveContent();
             if (storyState != TabletStoryState.Ready || activeContent is null)
             {
@@ -272,15 +294,14 @@ public sealed class TabletSpikeState
                 return CardViewUpdateStatus.UnauthorizedRole;
             }
 
-            if (generation is int reqGen && reqGen != ContentGeneration)
+            if (generation != ContentGeneration)
             {
                 reason = "StaleGeneration";
                 return CardViewUpdateStatus.Conflict;
             }
 
-            if (!string.IsNullOrEmpty(sessionId)
-                && _activeSessionId is not null
-                && !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal))
+            if (string.IsNullOrEmpty(_activeSessionId)
+                || !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal))
             {
                 reason = "StaleSession";
                 return CardViewUpdateStatus.Conflict;
@@ -301,7 +322,7 @@ public sealed class TabletSpikeState
             _cardViews.TryGetValue(cardId, out var prev);
             current = prev;
             var currentVersion = prev?.Version ?? 0L;
-            if (expectedVersion is long ev && ev != currentVersion)
+            if (expectedVersion != currentVersion)
             {
                 reason = "VersionConflict";
                 return CardViewUpdateStatus.Conflict;

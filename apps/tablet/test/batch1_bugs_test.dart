@@ -482,4 +482,69 @@ void main() {
     expect(state.cardView('card-1').seen, isFalse);
     expect(state.cardViews, isEmpty);
   });
+
+  testWidgets('Network_failure_does_not_strand_card_view_queue', (tester) async {
+    final pc = _FakeCardServer();
+    final state = await _connectedState(tester, pc);
+
+    final firstGate = Completer<http.Response>();
+    pc.viewOverride = (cardId, body) => firstGate.future;
+
+    await tester.runAsync(() async {
+      final f1 = state.recordCardView('card-1', showBack: true);
+      await Future<void>.delayed(Duration.zero);
+      final f2 = state.recordCardView('card-1', showBack: false);
+
+      // 第一笔请求遇网络异常断开，第二笔已在队列中等待。
+      firstGate.completeError(http.ClientException('network drop'));
+      await Future.wait([f1, f2]);
+    });
+
+    // 网络恢复后，下一次正常轮询必须自动重试提交队列中的最新意图，并解除 busy 状态。
+    pc.viewOverride = null;
+    await tester.runAsync(state.poll);
+
+    expect(pc.cardViews['card-1']?['seen'], isTrue, reason: '网络恢复后，排队中的操作应最终提交到服务器');
+    expect(pc.cardViews['card-1']?['showBack'], isFalse);
+    expect(state.cardView('card-1').showBack, isFalse);
+
+    // 确认轮询不再被队列卡住：其他平板在服务端更新朝向后，下轮轮询能同步回来。
+    final nextVer = (pc.cardViews['card-1']?['version'] as int? ?? 1) + 1;
+    pc.cardViews['card-1'] = {'seen': true, 'showBack': true, 'version': nextVer};
+    await tester.runAsync(state.poll);
+    expect(state.cardView('card-1').showBack, isTrue, reason: '队列排空后，后续轮询必须正常同步服务器最新朝向');
+
+    // 排队操作在尚未重发前若电脑已重启新局（s1 -> s2），旧局待发意图必须被丢弃，绝不能重发写入新局。
+    pc.viewOverride = (cardId, body) async => throw http.ClientException('offline');
+    await tester.runAsync(() => state.recordCardView('card-crop'));
+    pc.viewOverride = null;
+    pc.sessionId = 's2';
+    pc.cardViews.clear();
+    await tester.runAsync(state.poll);
+    expect(pc.cardViews, isEmpty, reason: '切换新局后不得重发上一局滞留的卡片操作');
+  });
+
+  testWidgets('Landscape_default_card_is_seen_again_after_session_restart', (tester) async {
+    tester.view.physicalSize = const Size(1194, 834);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final pc = _FakeCardServer();
+    final state = await _connectedState(tester, pc);
+
+    await tester.pumpWidget(_wrap(state, const CardsScreen()));
+    await _settleImages(tester);
+    expect(pc.cardViews['card-1']?['seen'], isTrue);
+    expect(pc.viewPosts.where((p) => p.cardId == 'card-1' && p.body['sessionId'] == 's1').length, 1);
+
+    // 同 generation 下重启到新对局 s2，保持 CardsScreen 不卸载。
+    pc.sessionId = 's2';
+    pc.cardViews.clear();
+    await tester.runAsync(state.poll);
+    await _settleImages(tester);
+
+    expect(state.cardView('card-1').seen, isTrue, reason: '同一 generation 开启新局后，横屏默认展示卡应再次标记已看');
+    expect(pc.cardViews['card-1']?['seen'], isTrue);
+    expect(pc.viewPosts.where((p) => p.cardId == 'card-1' && p.body['sessionId'] == 's2').length, 1);
+  });
 }

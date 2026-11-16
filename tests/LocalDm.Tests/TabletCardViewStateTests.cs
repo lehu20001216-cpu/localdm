@@ -47,7 +47,10 @@ public sealed class TabletCardViewStateTests : IDisposable
                 };
                 Assert.Equal(
                     HttpStatusCode.Unauthorized,
-                    (await anonymous.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+                    (await anonymous.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
 
                 var tabletA = Device(baseAddress, "deviceA0123456789abc");
                 var tabletB = Device(baseAddress, "deviceB0123456789abc");
@@ -57,14 +60,14 @@ public sealed class TabletCardViewStateTests : IDisposable
                 // A 翻看有背面的卡，并翻到背面。
                 using var updateBack = await tabletA.PostAsJsonAsync(
                     "/tablet/cards/card-back/view",
-                    new { seen = true, showBack = true },
+                    new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
                     ct);
                 Assert.Equal(HttpStatusCode.OK, updateBack.StatusCode);
 
                 // A 打开只有正面的卡，客户端伪造 showBack=true 时服务端必须压回 false。
                 using var updateSingle = await tabletA.PostAsJsonAsync(
                     "/tablet/cards/card-single/view",
-                    new { seen = true, showBack = true },
+                    new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
                     ct);
                 Assert.Equal(HttpStatusCode.OK, updateSingle.StatusCode);
                 using var singleJson = JsonDocument.Parse(await updateSingle.Content.ReadAsStringAsync(ct));
@@ -74,13 +77,22 @@ public sealed class TabletCardViewStateTests : IDisposable
                 // 暂停分发、未知卡、越界路径全部拒绝且不写入状态。
                 Assert.Equal(
                     HttpStatusCode.Conflict,
-                    (await tabletA.PostAsJsonAsync("/tablet/cards/card-paused/view", new { seen = true, showBack = false }, ct)).StatusCode);
+                    (await tabletA.PostAsJsonAsync(
+                        "/tablet/cards/card-paused/view",
+                        new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
                 Assert.Equal(
                     HttpStatusCode.NotFound,
-                    (await tabletA.PostAsJsonAsync("/tablet/cards/nope/view", new { seen = true, showBack = false }, ct)).StatusCode);
+                    (await tabletA.PostAsJsonAsync(
+                        "/tablet/cards/nope/view",
+                        new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
                 Assert.Equal(
                     HttpStatusCode.NotFound,
-                    (await tabletA.PostAsJsonAsync("/tablet/cards/..%2Fcard-back/view", new { seen = true, showBack = false }, ct)).StatusCode);
+                    (await tabletA.PostAsJsonAsync(
+                        "/tablet/cards/..%2Fcard-back/view",
+                        new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
 
                 // B 通过 /tablet/public 和 /tablet/catalog 都能同步看到共享状态。
                 foreach (var endpoint in new[] { "/tablet/public?after=0", "/tablet/catalog" })
@@ -137,7 +149,10 @@ public sealed class TabletCardViewStateTests : IDisposable
 
                 Assert.Equal(
                     HttpStatusCode.OK,
-                    (await tablet.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+                    (await tablet.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
 
                 // 同剧本重开（仅 sessionId 变化）必须清空上一局卡片状态。
                 feed.SessionId = "session-2";
@@ -149,7 +164,10 @@ public sealed class TabletCardViewStateTests : IDisposable
                 // 再次翻看，然后切换剧本（ContentGeneration 变化），同样清空。
                 Assert.Equal(
                     HttpStatusCode.OK,
-                    (await tablet.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+                    (await tablet.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-2", generation = 0 },
+                        ct)).StatusCode);
                 switchable.Set(new TestCardContent());
 
                 using var catalogAfterSwitch = JsonDocument.Parse(await tablet.GetStringAsync("/tablet/catalog", ct));
@@ -192,7 +210,10 @@ public sealed class TabletCardViewStateTests : IDisposable
                 // 合法设备号但从未认领任何角色：必须拒绝写入并返回 403。
                 Assert.Equal(
                     HttpStatusCode.Forbidden,
-                    (await unclaimed.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+                    (await unclaimed.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
 
                 using (var doc = JsonDocument.Parse(await observer.GetStringAsync("/tablet/catalog", ct)))
                 {
@@ -203,18 +224,27 @@ public sealed class TabletCardViewStateTests : IDisposable
                 Assert.Equal(HttpStatusCode.OK, (await unclaimed.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
                 Assert.Equal(
                     HttpStatusCode.OK,
-                    (await unclaimed.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = false }, ct)).StatusCode);
+                    (await unclaimed.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
 
                 Assert.Equal(HttpStatusCode.OK, (await unclaimed.PostAsync("/tablet/release", null, ct)).StatusCode);
                 Assert.Equal(
                     HttpStatusCode.Forbidden,
-                    (await unclaimed.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+                    (await unclaimed.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = true, expectedVersion = 1L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
 
                 Assert.Equal(HttpStatusCode.OK, (await unclaimed.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
                 app.Services.GetRequiredService<TabletSpikeState>().ReleaseRole("role-2");
                 Assert.Equal(
                     HttpStatusCode.Forbidden,
-                    (await unclaimed.PostAsJsonAsync("/tablet/cards/card-back/view", new { seen = true, showBack = true }, ct)).StatusCode);
+                    (await unclaimed.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = true, expectedVersion = 1L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
             }
             finally
             {
@@ -284,6 +314,167 @@ public sealed class TabletCardViewStateTests : IDisposable
                 var views = snapshot.RootElement.GetProperty("cardViews");
                 Assert.True(views.GetProperty("card-back").GetProperty("showBack").GetBoolean());
                 Assert.False(views.TryGetProperty("card-single", out _));
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Missing_card_view_version_and_session_cannot_bypass_guard()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var port = FreePort();
+            var content = new TestCardContent();
+            var feed = new SwitchableFeed("session-1");
+            var app = TabletWebHost.Create(
+                content,
+                feed,
+                ["--urls", $"http://127.0.0.1:{port}"],
+                root);
+            await app.StartAsync(ct);
+            try
+            {
+                var baseAddress = new Uri($"http://127.0.0.1:{port}");
+                var tabletA = Device(baseAddress, "deviceM123456789abcd");
+                var tabletB = Device(baseAddress, "deviceM223456789abcd");
+                Assert.Equal(HttpStatusCode.OK, (await tabletA.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await tabletB.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+                await tabletA.GetStringAsync("/tablet/public?after=0", ct);
+
+                // A 合法翻到背面，建立 version = 1。
+                Assert.Equal(
+                    HttpStatusCode.OK,
+                    (await tabletA.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
+
+                // B 省略 expectedVersion、sessionId 或 generation，均必须返回 400 且不能覆盖现有背面状态。
+                Assert.Equal(
+                    HttpStatusCode.BadRequest,
+                    (await tabletB.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = false, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
+                Assert.Equal(
+                    HttpStatusCode.BadRequest,
+                    (await tabletB.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = false, expectedVersion = 1L, generation = 0 },
+                        ct)).StatusCode);
+                Assert.Equal(
+                    HttpStatusCode.BadRequest,
+                    (await tabletB.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = false, expectedVersion = 1L, sessionId = " ", generation = 0 },
+                        ct)).StatusCode);
+                Assert.Equal(
+                    HttpStatusCode.BadRequest,
+                    (await tabletB.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = false, expectedVersion = 1L, sessionId = "session-1" },
+                        ct)).StatusCode);
+                Assert.Equal(
+                    HttpStatusCode.BadRequest,
+                    (await tabletB.PostAsync("/tablet/cards/card-back/view", content: null, ct)).StatusCode);
+
+                using var snapshot = JsonDocument.Parse(await tabletA.GetStringAsync("/tablet/public?after=0", ct));
+                var cardBack = snapshot.RootElement.GetProperty("cardViews").GetProperty("card-back");
+                Assert.True(cardBack.GetProperty("showBack").GetBoolean());
+                Assert.Equal(1L, cardBack.GetProperty("version").GetInt64());
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Stale_card_view_rejected_before_first_new_session_poll()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var port = FreePort();
+            var content = new TestCardContent();
+            var feed = new SwitchableFeed("session-1");
+            var app = TabletWebHost.Create(
+                content,
+                feed,
+                ["--urls", $"http://127.0.0.1:{port}"],
+                root);
+            await app.StartAsync(ct);
+            try
+            {
+                var baseAddress = new Uri($"http://127.0.0.1:{port}");
+                var tablet = Device(baseAddress, "deviceS123456789abcd");
+                Assert.Equal(HttpStatusCode.OK, (await tablet.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+                // 服务刚启动尚未有人轮询 /tablet/public 时，旧局请求也绝不能被放行。
+                Assert.Equal(
+                    HttpStatusCode.Conflict,
+                    (await tablet.PostAsJsonAsync(
+                        "/tablet/cards/card-single/view",
+                        new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-0", generation = 0 },
+                        ct)).StatusCode);
+
+                // 第 1 局先轮询并写入 card-back。
+                await tablet.GetStringAsync("/tablet/public?after=0", ct);
+                Assert.Equal(
+                    HttpStatusCode.OK,
+                    (await tablet.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
+
+                // 服务端切换到第 2 局后，在任何客户端调用 /tablet/public 之前就发送第 1 局的延迟 POST：必须直接拒绝。
+                feed.SessionId = "session-2";
+                Assert.Equal(
+                    HttpStatusCode.Conflict,
+                    (await tablet.PostAsJsonAsync(
+                        "/tablet/cards/card-single/view",
+                        new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
+                Assert.Equal(
+                    HttpStatusCode.Conflict,
+                    (await tablet.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { seen = true, showBack = false, expectedVersion = 1L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
+
+                // 第 2 局里 cardViews 必须干净；且只有携带 session-2 才允许写入。
+                using (var pub2 = JsonDocument.Parse(await tablet.GetStringAsync("/tablet/public?after=0", ct)))
+                {
+                    Assert.Equal("session-2", pub2.RootElement.GetProperty("sessionId").GetString());
+                    Assert.Empty(pub2.RootElement.GetProperty("cardViews").EnumerateObject());
+                }
+
+                // 当服务端当前无有效权威对局时，也不允许任意 sessionId 写入。
+                feed.SessionId = string.Empty;
+                Assert.Equal(
+                    HttpStatusCode.Conflict,
+                    (await tablet.PostAsJsonAsync(
+                        "/tablet/cards/card-single/view",
+                        new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-2", generation = 0 },
+                        ct)).StatusCode);
             }
             finally
             {

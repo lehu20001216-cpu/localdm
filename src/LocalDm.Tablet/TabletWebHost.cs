@@ -48,6 +48,28 @@ public static class TabletWebHost
         builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
         builder.Services.AddSingleton<TabletSpeechService>();
         var app = builder.Build();
+        // 串行化从 IPublicFeedSource 读取对局 ID 与 TabletSpikeState 会话切换/写入边界，
+        // 避免切局瞬间延迟的 /tablet/public 回写覆盖新局，或绕过对局身份校验。
+        var sessionSyncGate = new SemaphoreSlim(1, 1);
+
+        async Task<PublicFeedSnapshot> ReadFeedAndSyncSessionAsync(
+            IPublicFeedSource feedSource,
+            TabletSpikeState spikeState,
+            long after,
+            CancellationToken ct)
+        {
+            await sessionSyncGate.WaitAsync(ct);
+            try
+            {
+                var snapshot = await feedSource.ReadAsync(after, ct);
+                spikeState.SyncSession(snapshot.SessionId);
+                return snapshot;
+            }
+            finally
+            {
+                sessionSyncGate.Release();
+            }
+        }
         app.Use(async (context, next) =>
         {
             if (context.Request.Path.StartsWithSegments("/tablet"))
@@ -157,13 +179,15 @@ public static class TabletWebHost
 
         // 图片走 HTTP 响应，不 Base64 进连接消息；按 ID 解析，不按名称拼路径。
         // 同时给出「已被认领的角色」清单：真实设备上要能看到别人占了哪个角色。
-        app.MapGet("/tablet/catalog", (ITabletContent content, TabletSpikeState state, HttpContext context) =>
+        app.MapGet("/tablet/catalog", async (ITabletContent content, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null)
             {
                 return Results.Unauthorized();
             }
+
+            var snapshot = await ReadFeedAndSyncSessionAsync(source, state, long.MaxValue, context.RequestAborted);
 
             var (storyState, storyTitle, roles, cards) = content is SwitchableTabletContent switchable
                 ? switchable.Snapshot is var snap
@@ -176,6 +200,7 @@ public static class TabletWebHost
                 storyTitle,
                 storyState = storyState.ToString(),
                 generation = state.ContentGeneration,
+                sessionId = snapshot.SessionId,
                 roles,
                 cards,
                 claimedRoles = state.ClaimedRoles,
@@ -185,8 +210,8 @@ public static class TabletWebHost
             });
         });
 
-        // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在服务端按对局/代次/版本号串行校验。
-        app.MapPost("/tablet/cards/{cardId}/view", async (string cardId, TabletSpikeState state, HttpContext context) =>
+        // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在服务端按权威对局/代次/版本号串行校验。
+        app.MapPost("/tablet/cards/{cardId}/view", async (string cardId, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null)
@@ -195,26 +220,41 @@ public static class TabletWebHost
             }
 
             var (valid, body) = await TryReadCardViewRequestAsync(context.Request, context.RequestAborted);
-            if (!valid)
+            if (!valid || body is null)
             {
                 return Results.BadRequest();
             }
 
-            var status = state.TryUpdateCardView(
-                key,
-                cardId,
-                body?.Seen ?? true,
-                body?.ShowBack,
-                body?.ExpectedVersion,
-                body?.SessionId,
-                body?.Generation,
-                out var updated,
-                out var current,
-                out var reason);
+            TabletSpikeState.CardViewUpdateStatus status;
+            TabletSpikeState.TabletCardViewState? updated;
+            TabletSpikeState.TabletCardViewState? current;
+            string? reason;
+            await sessionSyncGate.WaitAsync(context.RequestAborted);
+            try
+            {
+                var snapshot = await source.ReadAsync(long.MaxValue, context.RequestAborted);
+                status = state.TryUpdateCardView(
+                    key,
+                    cardId,
+                    body.Seen ?? true,
+                    body.ShowBack,
+                    body.ExpectedVersion!.Value,
+                    body.SessionId!,
+                    body.Generation!.Value,
+                    snapshot.SessionId,
+                    out updated,
+                    out current,
+                    out reason);
+            }
+            finally
+            {
+                sessionSyncGate.Release();
+            }
 
             return status switch
             {
                 TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
+                TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
                 TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
                 TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
                 _ => Results.NotFound(),
@@ -463,8 +503,7 @@ public static class TabletWebHost
                 return Results.BadRequest();
             }
 
-            var snapshot = await source.ReadAsync(after, context.RequestAborted);
-            state.SyncSession(snapshot.SessionId);
+            var snapshot = await ReadFeedAndSyncSessionAsync(source, state, after, context.RequestAborted);
             return Results.Json(new
             {
                 sessionId = snapshot.SessionId,
@@ -580,7 +619,7 @@ public static class TabletWebHost
     {
         if (request.ContentLength is 0)
         {
-            return (true, null);
+            return (false, null);
         }
 
         try
@@ -589,6 +628,14 @@ public static class TabletWebHost
                 request.Body,
                 UiJson,
                 cancellationToken);
+            if (payload is null
+                || string.IsNullOrWhiteSpace(payload.SessionId)
+                || payload.Generation is not >= 0
+                || payload.ExpectedVersion is not >= 0)
+            {
+                return (false, null);
+            }
+
             return (true, payload);
         }
         catch (JsonException)
