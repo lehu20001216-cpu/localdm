@@ -3,12 +3,22 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/app_state.dart';
 import '../data/models.dart';
 import '../main.dart';
 import 'reader.dart';
 import 'sheets.dart';
 
 String cardPath(String cardId, String side) => '/tablet/cards/${Uri.encodeComponent(cardId)}/$side';
+
+void _openCardViewer(BuildContext context, ClueCard card) {
+  Navigator.of(context).push(PageRouteBuilder(
+    opaque: false,
+    transitionDuration: const Duration(milliseconds: 300),
+    reverseTransitionDuration: const Duration(milliseconds: 240),
+    pageBuilder: (context, a, _) => FadeTransition(opacity: a, child: CardViewer(card: card)),
+  ));
+}
 
 /// 线索卡：按分组排成卡墙。宽屏（≥840，iPad 横屏）左墙右详情；窄屏点卡全屏打开（Hero 飞过去）。
 class CardsScreen extends StatefulWidget {
@@ -20,6 +30,25 @@ class CardsScreen extends StatefulWidget {
 
 class _CardsScreenState extends State<CardsScreen> {
   String? _selected;
+  String? _autoRecordedCardKey;
+
+  void _scheduleAutoSeen(AppState app, ClueCard? selected, bool twoPane) {
+    if (!twoPane || selected == null) {
+      _autoRecordedCardKey = null;
+      return;
+    }
+    final key = '${app.catalog.generation}|${app.sessionId ?? ''}|${app.cardViewEpoch}|${selected.cardId}';
+    if (app.cardView(selected.cardId).seen || _autoRecordedCardKey == key) return;
+    _autoRecordedCardKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final cur = AppScope.of(context);
+      final stillAvailable = cur.catalog.cards.where((x) => x.cardId == selected.cardId && x.isAvailable).firstOrNull;
+      if (stillAvailable != null) {
+        cur.recordCardView(stillAvailable.cardId);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,16 +58,13 @@ class _CardsScreenState extends State<CardsScreen> {
       final twoPane = c.maxWidth >= 840;
       final selected = cards.where((x) => x.cardId == _selected && x.isAvailable).firstOrNull ??
           (twoPane ? cards.where((x) => x.isAvailable).firstOrNull : null);
+      _scheduleAutoSeen(app, selected, twoPane);
       void open(ClueCard card) {
+        app.recordCardView(card.cardId);
         if (twoPane) {
           setState(() => _selected = card.cardId);
         } else {
-          Navigator.of(context).push(PageRouteBuilder(
-            opaque: false,
-            transitionDuration: const Duration(milliseconds: 300),
-            reverseTransitionDuration: const Duration(milliseconds: 240),
-            pageBuilder: (context, a, _) => FadeTransition(opacity: a, child: CardViewer(card: card)),
-          ));
+          _openCardViewer(context, card);
         }
       }
 
@@ -148,10 +174,25 @@ class _CardTile extends StatelessWidget {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(9),
                 child: card.isAvailable
-                    ? Hero(
-                        tag: card.cardId,
-                        child: nightFilter(app.night, Image(image: ResizeImage(app.image(cardPath(card.cardId, 'front'), 'assets/fake/${card.cardId}_front.jpg'), width: 480), fit: BoxFit.cover)),
-                      )
+                    ? Stack(fit: StackFit.expand, children: [
+                        Hero(
+                          tag: card.cardId,
+                          child: nightFilter(app.night, Image(image: ResizeImage(app.image(cardPath(card.cardId, 'front'), 'assets/fake/${card.cardId}_front.jpg'), width: 480), fit: BoxFit.cover)),
+                        ),
+                        if (app.cardView(card.cardId).seen)
+                          Positioned(
+                            top: 6,
+                            right: 6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.68),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text('已看过', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white)),
+                            ),
+                          ),
+                      ])
                     : Container(
                         color: scheme.surfaceContainerHigh,
                         alignment: Alignment.center,
@@ -177,7 +218,7 @@ class _CardTile extends StatelessWidget {
   }
 }
 
-/// 宽屏右侧的卡片详情：大图 + 翻面按钮，长按也能翻。
+/// 宽屏右侧的卡片详情：大图 + 放大查看 + 翻面按钮，点图可放大、长按可翻。
 class _CardDetail extends StatelessWidget {
   const _CardDetail({super.key, required this.card});
   final ClueCard card;
@@ -185,6 +226,11 @@ class _CardDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    void openZoom() {
+      AppScope.of(context).recordCardView(card.cardId);
+      _openCardViewer(context, card);
+    }
+
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
         padding: const EdgeInsets.only(right: 48),
@@ -192,16 +238,28 @@ class _CardDetail extends StatelessWidget {
       ),
       Text('${card.groupName} · 第 ${card.sourceOrder} 张', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 15)),
       const SizedBox(height: 20),
-      Expanded(child: Center(child: FlipCard(card: card))),
+      Expanded(child: Center(child: FlipCard(card: card, onOpenViewer: openZoom))),
     ]);
   }
 }
 
 /// 一张能翻面的卡：长按或点按钮翻，带 3D 转动与震动；没有卡背时按钮不可用并说明。
 class FlipCard extends StatefulWidget {
-  const FlipCard({super.key, required this.card, this.zoomable = false});
+  const FlipCard({
+    super.key,
+    required this.card,
+    this.zoomable = false,
+    this.onOpenViewer,
+    this.onZoomChanged,
+    this.onDismissDragUpdate,
+    this.onDismissDragEnd,
+  });
   final ClueCard card;
   final bool zoomable;
+  final VoidCallback? onOpenViewer;
+  final ValueChanged<bool>? onZoomChanged;
+  final ValueChanged<double>? onDismissDragUpdate;
+  final ValueChanged<double>? onDismissDragEnd;
 
   @override
   State<FlipCard> createState() => _FlipCardState();
@@ -209,6 +267,11 @@ class FlipCard extends StatefulWidget {
 
 class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin {
   late final _flip = AnimationController(vsync: this, duration: const Duration(milliseconds: 360));
+  TransformationController? _zoom;
+  bool _initializedSide = false;
+  bool _targetBack = false;
+  bool _wasZoomed = false;
+  double? _lastGlobalY;
 
   bool get _hasBack => widget.card.hasBack;
 
@@ -216,20 +279,67 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
       pageImage(AppScope.of(context).image(cardPath(widget.card.cardId, side), 'assets/fake/${widget.card.cardId}_$side.jpg'));
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.zoomable) {
+      _zoom = TransformationController()..addListener(_handleZoomChanged);
+    }
+  }
+
+  void _handleZoomChanged() {
+    final zoomed = (_zoom?.value.getMaxScaleOnAxis() ?? 1.0) > 1.01;
+    if (zoomed != _wasZoomed) {
+      setState(() => _wasZoomed = zoomed);
+      widget.onZoomChanged?.call(zoomed);
+    }
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 打开卡就先解码背面，翻到一半时背面已就绪，不闪空白。
     if (_hasBack) precacheImage(_face('back'), context);
+    _syncSideFromApp();
+  }
+
+  @override
+  void didUpdateWidget(FlipCard old) {
+    super.didUpdateWidget(old);
+    if (old.card.cardId != widget.card.cardId) {
+      _initializedSide = false;
+      _zoom?.value = Matrix4.identity();
+      _syncSideFromApp();
+    }
+  }
+
+  void _syncSideFromApp() {
+    final sharedBack = _hasBack && AppScope.of(context).cardView(widget.card.cardId).showBack;
+    if (!_initializedSide) {
+      _initializedSide = true;
+      _targetBack = sharedBack;
+      _flip.value = sharedBack ? 1.0 : 0.0;
+    } else if (sharedBack != _targetBack) {
+      _targetBack = sharedBack;
+      if (sharedBack) {
+        _flip.forward();
+      } else {
+        _flip.reverse();
+      }
+    }
   }
 
   @override
   void dispose() {
+    _zoom?.removeListener(_handleZoomChanged);
+    _zoom?.dispose();
     _flip.dispose();
     super.dispose();
   }
 
   void _toggle() {
+    final app = AppScope.of(context);
     if (!_hasBack) {
+      app.recordCardView(widget.card.cardId);
       HapticFeedback.lightImpact();
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -237,7 +347,13 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
       return;
     }
     HapticFeedback.mediumImpact();
-    _flip.isCompleted || _flip.velocity > 0 ? _flip.reverse() : _flip.forward();
+    _targetBack = !_targetBack;
+    if (_targetBack) {
+      _flip.forward();
+    } else {
+      _flip.reverse();
+    }
+    app.recordCardView(widget.card.cardId, showBack: _targetBack);
   }
 
   @override
@@ -249,6 +365,8 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
         );
 
     final card = GestureDetector(
+      behavior: widget.zoomable ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
+      onTap: !widget.zoomable ? widget.onOpenViewer : null,
       onLongPress: _toggle,
       child: AnimatedBuilder(
         animation: _flip,
@@ -268,30 +386,73 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
       ),
     );
 
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Flexible(
-        child: AspectRatio(
-          aspectRatio: 996 / 648,
-          child: widget.zoomable ? InteractiveViewer(maxScale: 4, child: card) : card,
-        ),
-      ),
+    final Widget stageChild = widget.zoomable
+        ? Expanded(
+            child: InteractiveViewer(
+              transformationController: _zoom,
+              minScale: 1,
+              maxScale: 4,
+              onInteractionStart: (details) {
+                _lastGlobalY = !_wasZoomed && details.pointerCount == 1 ? details.focalPoint.dy : null;
+              },
+              onInteractionUpdate: (details) {
+                if (_wasZoomed || details.pointerCount != 1) {
+                  _lastGlobalY = null;
+                  return;
+                }
+                final prevY = _lastGlobalY;
+                _lastGlobalY = details.focalPoint.dy;
+                if (prevY != null) {
+                  widget.onDismissDragUpdate?.call(details.focalPoint.dy - prevY);
+                }
+              },
+              onInteractionEnd: (details) {
+                _lastGlobalY = null;
+                if (!_wasZoomed && details.pointerCount == 0) {
+                  widget.onDismissDragEnd?.call(details.velocity.pixelsPerSecond.dy);
+                }
+              },
+              child: SizedBox.expand(child: card),
+            ),
+          )
+        : Flexible(child: Center(child: card));
+
+    return Column(mainAxisSize: widget.zoomable ? MainAxisSize.max : MainAxisSize.min, children: [
+      stageChild,
       const SizedBox(height: 20),
       AnimatedBuilder(
         animation: _flip,
-        builder: (context, _) => FilledButton.tonalIcon(
-          style: FilledButton.styleFrom(minimumSize: const Size(200, 52)),
-          onPressed: _toggle,
-          icon: const Icon(Icons.flip_rounded),
-          label: Text(!_hasBack ? '没有背面' : (_flip.value > 0.5 ? '看正面' : '翻到背面')),
+        builder: (context, _) => Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(minimumSize: const Size(200, 52)),
+              onPressed: _toggle,
+              icon: const Icon(Icons.flip_rounded),
+              label: Text(!_hasBack ? '没有背面' : (_flip.value > 0.5 ? '看正面' : '翻到背面')),
+            ),
+            if (widget.onOpenViewer != null && !widget.zoomable)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(140, 52)),
+                onPressed: widget.onOpenViewer,
+                icon: const Icon(Icons.zoom_in_rounded),
+                label: const Text('放大查看'),
+              ),
+          ],
         ),
       ),
       const SizedBox(height: 8),
-      Text('长按卡片也能翻面', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14)),
+      Text(
+        widget.zoomable ? '双指捏合缩放，长按卡片也能翻面' : '点卡片放大查看，长按也能翻面',
+        style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14),
+      ),
     ]);
   }
 }
 
-/// 窄屏的全屏看卡：黑底，可缩放；往下拖关闭。
+/// 全屏看卡：黑底，可缩放；未放大时往下拖关闭，放大后由 InteractiveViewer 接管全向拖动。
 class CardViewer extends StatefulWidget {
   const CardViewer({super.key, required this.card});
   final ClueCard card;
@@ -302,26 +463,55 @@ class CardViewer extends StatefulWidget {
 
 class _CardViewerState extends State<CardViewer> {
   double _drag = 0;
+  bool _zoomed = false;
+
+  void _onZoomChanged(bool zoomed) {
+    if (zoomed == _zoomed) return;
+    setState(() {
+      _zoomed = zoomed;
+      if (zoomed) _drag = 0;
+    });
+  }
+
+  void _onDismissDragUpdate(double dy) {
+    if (_zoomed) return;
+    setState(() => _drag += dy);
+  }
+
+  void _onDismissDragEnd(double velocityY) {
+    if (_zoomed) {
+      if (_drag != 0) setState(() => _drag = 0);
+      return;
+    }
+    if (_drag.abs() > 120 || velocityY.abs() > 900) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _drag = 0);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final fade = (1 - _drag.abs() / 400).clamp(0.3, 1.0);
     return GestureDetector(
-      onVerticalDragUpdate: (d) => setState(() => _drag += d.delta.dy),
-      onVerticalDragEnd: (d) {
-        if (_drag.abs() > 120 || d.velocity.pixelsPerSecond.dy.abs() > 900) {
-          Navigator.pop(context);
-        } else {
-          setState(() => _drag = 0);
-        }
-      },
+      onVerticalDragUpdate: _zoomed ? null : (d) => _onDismissDragUpdate(d.delta.dy),
+      onVerticalDragEnd: _zoomed ? null : (d) => _onDismissDragEnd(d.velocity.pixelsPerSecond.dy),
       child: Material(
         color: Colors.black.withValues(alpha: 0.92 * fade),
         child: SafeArea(
           child: Stack(children: [
             Transform.translate(
               offset: Offset(0, _drag),
-              child: Padding(padding: const EdgeInsets.all(32), child: Center(child: FlipCard(card: widget.card, zoomable: true))),
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: FlipCard(
+                  card: widget.card,
+                  zoomable: true,
+                  onZoomChanged: _onZoomChanged,
+                  onDismissDragUpdate: _onDismissDragUpdate,
+                  onDismissDragEnd: _onDismissDragEnd,
+                ),
+              ),
             ),
             Positioned(
               top: 8,

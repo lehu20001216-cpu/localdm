@@ -11,7 +11,7 @@ namespace LocalDm.App;
 /// 消息从存档里按序号取（<see cref="IPublicMessageFeed"/>），
 /// 当前环节取主持台现在的投影。平板只读这一份，不碰模型记忆。
 /// </summary>
-public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource
+public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthoritativeSessionSource
 {
     /// <summary>一次最多给多少条。平板按序号补发，不需要一次拿全。</summary>
     public const int PageSize = 200;
@@ -57,6 +57,20 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource
             Messages = messages,
             NextSequence = next,
         };
+    }
+
+    public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        T Run() => action(_session().Session?.SessionId ?? string.Empty);
+
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+        {
+            return Task.FromResult(Run());
+        }
+
+        return _dispatcher.InvokeAsync(Run, DispatcherPriority.Normal, cancellationToken).Task;
     }
 
     private Task<(string SessionId, string PhaseId, string PhaseTitle)> ReadSessionSnapshotAsync(CancellationToken cancellationToken)

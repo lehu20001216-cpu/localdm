@@ -11,8 +11,21 @@ namespace LocalDm.Tablet;
 /// </summary>
 public sealed class TabletSpikeState
 {
+    public sealed record TabletCardViewState(bool Seen, bool ShowBack, long Version = 1);
+
+    public enum CardViewUpdateStatus
+    {
+        Updated = 0,
+        UnauthorizedRole = 1,
+        NotFound = 2,
+        Conflict = 3,
+        InvalidRequest = 4,
+    }
+
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly object _claimGate = new();
+    private string? _activeSessionId;
 
     public TabletSpikeState(ITabletContent content)
     {
@@ -52,6 +65,9 @@ public sealed class TabletSpikeState
                 session.OpenedPages = 0;
                 session.Settings = session.Settings with { SourcePageNumber = 1 };
             }
+
+            _cardViews.Clear();
+            _activeSessionId = null;
         }
     }
 
@@ -86,29 +102,24 @@ public sealed class TabletSpikeState
     public enum ClaimResult { Claimed, NotFound, Taken }
 
     /// <summary>认领角色：锁内校验剧本 Ready 与角色存在；被别人抢先认领时返回 Taken。</summary>
+    private (TabletStoryState StoryState, ITabletContent? Content) ResolveActiveContent()
+    {
+        if (Content is SwitchableTabletContent switchable)
+        {
+            var snap = switchable.Snapshot;
+            return (snap.State, snap.Inner);
+        }
+
+        return (Content.StoryState, Content);
+    }
+
     public ClaimResult TryClaimDetailed(string key, string? roleId)
     {
         lock (_claimGate)
         {
-            ITabletContent activeContent;
-            TabletStoryState storyState;
-            if (Content is SwitchableTabletContent switchable)
-            {
-                var snap = switchable.Snapshot;
-                storyState = snap.State;
-                if (snap.Inner is null)
-                {
-                    return ClaimResult.NotFound;
-                }
-                activeContent = snap.Inner;
-            }
-            else
-            {
-                storyState = Content.StoryState;
-                activeContent = Content;
-            }
-
-            if (storyState != TabletStoryState.Ready
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (activeContent is null
+                || storyState != TabletStoryState.Ready
                 || string.IsNullOrEmpty(roleId)
                 || activeContent.Roles.All(r => r.RoleId != roleId))
             {
@@ -193,6 +204,144 @@ public sealed class TabletSpikeState
 
             session.OpenedPages = page;
             return true;
+        }
+    }
+
+    /// <summary>检测到新对局 sessionId 切换（或对局清空）时清掉上一局线索卡的共享状态。</summary>
+    public void SyncSession(string? sessionId)
+    {
+        lock (_claimGate)
+        {
+            SyncSessionLocked(sessionId);
+        }
+    }
+
+    private void SyncSessionLocked(string? sessionId)
+    {
+        var normalized = string.IsNullOrEmpty(sessionId) ? null : sessionId;
+        if (normalized is null)
+        {
+            if (_activeSessionId is not null)
+            {
+                _cardViews.Clear();
+                _activeSessionId = null;
+            }
+
+            return;
+        }
+
+        if (_activeSessionId is not null
+            && !string.Equals(_activeSessionId, normalized, StringComparison.Ordinal))
+        {
+            _cardViews.Clear();
+        }
+
+        _activeSessionId = normalized;
+    }
+
+    /// <summary>
+    /// 记录线索卡在全桌范围内的已看与正反面朝向：
+    /// 同一把锁内先同步权威对局身份，再强校验请求角色、对局/代次与状态版本号，无背面的卡强行置为正面。
+    /// </summary>
+    public CardViewUpdateStatus TryUpdateCardView(
+        string sessionKey,
+        string cardId,
+        bool seen,
+        bool? showBack,
+        long expectedVersion,
+        string sessionId,
+        int generation,
+        string? authoritativeSessionId,
+        out TabletCardViewState? updated,
+        out TabletCardViewState? current,
+        out string? reason)
+    {
+        updated = null;
+        current = null;
+        reason = null;
+
+        if (string.IsNullOrWhiteSpace(sessionId) || expectedVersion < 0 || generation < 0)
+        {
+            reason = "InvalidCardViewRequest";
+            return CardViewUpdateStatus.InvalidRequest;
+        }
+
+        if (string.IsNullOrEmpty(cardId)
+            || cardId.Contains('/')
+            || cardId.Contains('\\')
+            || cardId.Contains(".."))
+        {
+            return CardViewUpdateStatus.NotFound;
+        }
+
+        lock (_claimGate)
+        {
+            SyncSessionLocked(authoritativeSessionId);
+
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null)
+            {
+                reason = nameof(TabletQueryFailure.GroupNotReady);
+                return CardViewUpdateStatus.Conflict;
+            }
+
+            if (!_sessions.TryGetValue(sessionKey, out var session)
+                || session.RoleId is not { } roleId
+                || !activeContent.RoleBooks.ContainsKey(roleId)
+                || activeContent.Roles.All(r => !string.Equals(r.RoleId, roleId, StringComparison.Ordinal)))
+            {
+                reason = "RoleRequired";
+                return CardViewUpdateStatus.UnauthorizedRole;
+            }
+
+            if (generation != ContentGeneration)
+            {
+                reason = "StaleGeneration";
+                return CardViewUpdateStatus.Conflict;
+            }
+
+            if (string.IsNullOrEmpty(_activeSessionId)
+                || !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal))
+            {
+                reason = "StaleSession";
+                return CardViewUpdateStatus.Conflict;
+            }
+
+            var card = activeContent.Cards.FirstOrDefault(c => string.Equals(c.CardId, cardId, StringComparison.Ordinal));
+            if (card is null)
+            {
+                return CardViewUpdateStatus.NotFound;
+            }
+
+            if (!card.IsAvailable)
+            {
+                reason = nameof(TabletQueryFailure.GroupNotReady);
+                return CardViewUpdateStatus.Conflict;
+            }
+
+            _cardViews.TryGetValue(cardId, out var prev);
+            current = prev;
+            var currentVersion = prev?.Version ?? 0L;
+            if (expectedVersion != currentVersion)
+            {
+                reason = "VersionConflict";
+                return CardViewUpdateStatus.Conflict;
+            }
+
+            var nextSeen = (prev?.Seen == true) || seen;
+            var nextBack = card.HasBack && (showBack ?? prev?.ShowBack ?? false);
+            updated = new TabletCardViewState(nextSeen, nextBack, currentVersion + 1);
+            current = updated;
+            _cardViews[cardId] = updated;
+            return CardViewUpdateStatus.Updated;
+        }
+    }
+
+    public IReadOnlyDictionary<string, TabletCardViewState> CardViewsSnapshot()
+    {
+        lock (_claimGate)
+        {
+            return new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal);
         }
     }
 

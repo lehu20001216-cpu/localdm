@@ -26,22 +26,47 @@ class ClueCard {
   final String? notReadyReason;
 }
 
+class CardViewState {
+  const CardViewState({required this.seen, required this.showBack, this.version = 0});
+  CardViewState.fromJson(Map<String, dynamic> j)
+      : seen = j['seen'] as bool? ?? false,
+        showBack = j['showBack'] as bool? ?? false,
+        version = (j['version'] as num?)?.toInt() ?? 0;
+  final bool seen;
+  final bool showBack;
+  final int version;
+}
+
 class Catalog {
   Catalog.fromJson(Map<String, dynamic> j)
       : storyTitle = j['storyTitle'] as String,
         storyState = j['storyState'] as String? ?? 'Ready',
         generation = j['generation'] as int? ?? 0,
+        sessionId = j['sessionId'] as String?,
         roles = [for (final r in j['roles'] as List) Role.fromJson(r)],
         cards = [for (final c in j['cards'] as List) ClueCard.fromJson(c)],
         claimedRoles = {for (final r in j['claimedRoles'] as List) r as String},
-        mine = j['mine'] as String?;
+        mine = j['mine'] as String?,
+        hasCardViews = j['cardViews'] is Map,
+        cardViews = parseCardViews(j['cardViews']);
   final String storyTitle;
   final String storyState; // None / Preparing / Ready
   final int generation;
+  final String? sessionId;
   final List<Role> roles;
   final List<ClueCard> cards;
   final Set<String> claimedRoles;
   final String? mine; // 本设备持有的角色，空串是没有；旧版电脑端不带这个字段
+  final bool hasCardViews;
+  final Map<String, CardViewState> cardViews;
+
+  static Map<String, CardViewState> parseCardViews(Object? raw) {
+    if (raw is! Map<String, dynamic>) return const {};
+    return {
+      for (final e in raw.entries)
+        if (e.value is Map<String, dynamic>) e.key: CardViewState.fromJson(e.value as Map<String, dynamic>),
+    };
+  }
 }
 
 class Block {

@@ -48,6 +48,31 @@ public static class TabletWebHost
         builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
         builder.Services.AddSingleton<TabletSpeechService>();
         var app = builder.Build();
+        // 当数据源未实现 IAuthoritativeSessionSource（仅测试替身/静态源）时串行化回退读取与会话状态更新；
+        // 真实桌面会话通过 IAuthoritativeSessionSource 直接在 WPF Dispatcher 串行边界内完成实时校验与写入。
+        var sessionSyncGate = new SemaphoreSlim(1, 1);
+
+        async Task<T> InvokeWithAuthoritativeSessionAsync<T>(
+            IPublicFeedSource feedSource,
+            Func<string, T> action,
+            CancellationToken ct)
+        {
+            if (feedSource is IAuthoritativeSessionSource authoritative)
+            {
+                return await authoritative.InvokeWithCurrentSessionAsync(action, ct);
+            }
+
+            await sessionSyncGate.WaitAsync(ct);
+            try
+            {
+                var snap = await feedSource.ReadAsync(long.MaxValue, ct);
+                return action(snap.SessionId);
+            }
+            finally
+            {
+                sessionSyncGate.Release();
+            }
+        }
         app.Use(async (context, next) =>
         {
             if (context.Request.Path.StartsWithSegments("/tablet"))
@@ -157,13 +182,22 @@ public static class TabletWebHost
 
         // 图片走 HTTP 响应，不 Base64 进连接消息；按 ID 解析，不按名称拼路径。
         // 同时给出「已被认领的角色」清单：真实设备上要能看到别人占了哪个角色。
-        app.MapGet("/tablet/catalog", (ITabletContent content, TabletSpikeState state, HttpContext context) =>
+        app.MapGet("/tablet/catalog", async (ITabletContent content, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null)
             {
                 return Results.Unauthorized();
             }
+
+            var (liveSessionId, claimedRoles, cardViews) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    state.SyncSession(liveId);
+                    return (liveId, state.ClaimedRoles, state.CardViewsSnapshot());
+                },
+                context.RequestAborted);
 
             var (storyState, storyTitle, roles, cards) = content is SwitchableTabletContent switchable
                 ? switchable.Snapshot is var snap
@@ -176,12 +210,59 @@ public static class TabletWebHost
                 storyTitle,
                 storyState = storyState.ToString(),
                 generation = state.ContentGeneration,
+                sessionId = liveSessionId,
                 roles,
                 cards,
-                claimedRoles = state.ClaimedRoles,
+                claimedRoles,
                 // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
                 mine = state.Session(key).RoleId ?? string.Empty,
+                cardViews,
             });
+        });
+
+        // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在真实会话串行边界内按实时对局/代次/版本号原子校验。
+        app.MapPost("/tablet/cards/{cardId}/view", async (string cardId, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            var (valid, body) = await TryReadCardViewRequestAsync(context.Request, context.RequestAborted);
+            if (!valid || body is null)
+            {
+                return Results.BadRequest();
+            }
+
+            var (status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    var result = state.TryUpdateCardView(
+                        key,
+                        cardId,
+                        body.Seen ?? true,
+                        body.ShowBack,
+                        body.ExpectedVersion!.Value,
+                        body.SessionId!,
+                        body.Generation!.Value,
+                        liveId,
+                        out var upd,
+                        out var cur,
+                        out var rsn);
+                    return (result, upd, cur, rsn);
+                },
+                context.RequestAborted);
+
+            return status switch
+            {
+                TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
+                TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
+                TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
+                _ => Results.NotFound(),
+            };
         });
 
         // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
@@ -427,6 +508,25 @@ public static class TabletWebHost
             }
 
             var snapshot = await source.ReadAsync(after, context.RequestAborted);
+            var (liveSessionId, cardViews) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    state.SyncSession(liveId);
+                    return (liveId, state.CardViewsSnapshot());
+                },
+                context.RequestAborted);
+            if (!string.Equals(snapshot.SessionId, liveSessionId, StringComparison.Ordinal))
+            {
+                // 查库等待期间桌面已切局：不得沿用或暴露旧局消息/对局号，直接以实时对局空段响应。
+                snapshot = new PublicFeedSnapshot
+                {
+                    SessionId = liveSessionId,
+                    Messages = [],
+                    NextSequence = 0,
+                };
+            }
+
             return Results.Json(new
             {
                 sessionId = snapshot.SessionId,
@@ -443,6 +543,7 @@ public static class TabletWebHost
                 }),
                 nextSequence = snapshot.NextSequence,
                 host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking },
+                cardViews,
             });
         });
 
@@ -534,6 +635,44 @@ public static class TabletWebHost
         if (!context.Request.Query.ContainsKey("after")) return true;
         return long.TryParse(context.Request.Query["after"], out after) && after >= 0;
     }
+
+    private static async Task<(bool Valid, CardViewRequest? Request)> TryReadCardViewRequestAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.ContentLength is 0)
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            var payload = await JsonSerializer.DeserializeAsync<CardViewRequest>(
+                request.Body,
+                UiJson,
+                cancellationToken);
+            if (payload is null
+                || string.IsNullOrWhiteSpace(payload.SessionId)
+                || payload.Generation is not >= 0
+                || payload.ExpectedVersion is not >= 0)
+            {
+                return (false, null);
+            }
+
+            return (true, payload);
+        }
+        catch (JsonException)
+        {
+            return (false, null);
+        }
+    }
+
+    private sealed record CardViewRequest(
+        bool? Seen,
+        bool? ShowBack,
+        long? ExpectedVersion,
+        string? SessionId,
+        int? Generation);
 
     private sealed record SayRequest(string? Text);
 }
