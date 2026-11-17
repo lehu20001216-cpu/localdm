@@ -24,6 +24,7 @@
 ### 4. 平板上的主持人对话：角色管理员与流程按钮（新功能）
 - 现在平板发言会带上角色名。希望开局时设一个或多个「管理员」平板：管理员可以选择以角色身份说话，或不带角色名、代表全体和主持人说话。
 - 希望平板上能点流程按钮（推进环节等），不用每次回电脑操作。权限是否只给管理员，由计划决定。
+  - 2026-11-17 用户决定：流程按钮所有认领了角色的平板都能点（带二次确认），不限管理员。
 - 入口：`src/LocalDm.Tablet/TabletWebHost.cs`（`/tablet/say` 第 371 行、`/tablet/claim` 第 138 行）、`src/LocalDm.Tablet/TabletSpeechService.cs`、`apps/tablet/lib/screens/talk.dart`；电脑端流程命令在 `src/LocalDm.Core/Game/CommandDispatcher.cs`。
 
 ### 5. 平板上没有投票（指认凶手）按钮
