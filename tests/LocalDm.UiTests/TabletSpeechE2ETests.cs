@@ -411,6 +411,8 @@ public sealed class TabletSpeechE2ETests
 
         public bool IsSpeaking => _isSpeaking;
 
+        public List<SpeechItem> ReplayedItems { get; } = [];
+
         public IReadOnlyList<TtsVoice> GetChineseVoices() =>
             [new TtsVoice { Name = "测试音色", Culture = "zh-CN" }];
 
@@ -427,8 +429,11 @@ public sealed class TabletSpeechE2ETests
             }
         }
 
-        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
+        {
+            ReplayedItems.Add(item);
+            return Task.CompletedTask;
+        }
 
         public void Stop()
         {
