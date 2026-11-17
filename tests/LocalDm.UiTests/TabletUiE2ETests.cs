@@ -527,6 +527,8 @@ public sealed class TabletUiE2ETests
                 Assert.Equal(0, gateway.CompletionCount);
                 Assert.All(host.Session.TruthBlocks, block => Assert.False(block.IsReading));
 
+                // 进入已完成的复盘状态后，仍可返回聊天并继续提问。
+                host.Session.Attach(package, host.Session.Session! with { State = SessionState.Completed });
                 host.ShowConversationCommand.Execute(null);
                 Assert.True(host.ShowConversation);
                 Assert.True(host.ShowSuggestions);
