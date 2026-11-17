@@ -115,6 +115,23 @@ public static class RealScriptPackageBuilder
     {
         rule ??= ScriptLayeringRule.FromFlow(flow);
 
+        // 公共页必须由人工确认且绑定当前来源的审核指纹。
+        // 未审核的公开声明不得通过 PC 文本、公共投影或平板原稿泄漏。
+        var requestedPublic = rule.PublicPageRefs.Count > 0 || rule.PublicOrganizerPages.Count > 0;
+        var reviewedLayering = flow?.Layering;
+        var authorizedPublic = reviewedLayering is { PublicLayerReviewConfirmed: true }
+            && !string.IsNullOrWhiteSpace(reviewedLayering.PublicLayerReviewFingerprint)
+            && string.Equals(
+                reviewedLayering.PublicLayerReviewFingerprint,
+                ScriptLayering.ComputeReviewFingerprint(sourceFiles, reviewedLayering),
+                StringComparison.Ordinal);
+        var publicReviewRequired = requestedPublic && !authorizedPublic;
+        if (publicReviewRequired)
+        {
+            // 只撤销公开授权；Truth/Ignore 优先级和原始引用保持不变。
+            rule = rule with { PublicPageRefs = [], PublicOrganizerPages = [] };
+        }
+
         var spans = pages.Select(p => new SourceSpan
         {
             SpanId = p.SpanId,
@@ -244,6 +261,11 @@ public static class RealScriptPackageBuilder
             toolComplete: true,
             continuationPending: false,
             DeclaredIgnoredPages(pages, flow));
+
+        if (publicReviewRequired)
+        {
+            readiness = Blocked(readiness, "PUBLIC_LAYER_REVIEW_REQUIRED");
+        }
 
         // 流程没有来源依据就不许开局：宁可停在 NeedsReview，也不要替剧本编一个默认流程。
         // 这里不给 ScriptValidator 加新参数，是因为「流程是否已声明」是装配阶段的事实。
