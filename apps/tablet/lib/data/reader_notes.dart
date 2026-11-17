@@ -95,6 +95,7 @@ class ReaderNotes extends ChangeNotifier {
   String? _sessionId;
   String? _roleId;
   int _epoch = 0;
+  bool _disposed = false;
   int _entryIndex = 0;
   final Map<int, List<InkStroke>> _byPage = {};
   final List<NotebookEntry> _entries = [];
@@ -116,6 +117,13 @@ class ReaderNotes extends ChangeNotifier {
   String? highlightedBlockId;
   bool notebookVisible = false;
 
+  @override
+  void dispose() {
+    _disposed = true;
+    _epoch++;
+    super.dispose();
+  }
+
   List<NotebookEntry> get entries => List.unmodifiable(_entries);
   bool get isBound => _sessionId != null && _roleId != null;
   InkStroke? draftFor(int page) => _draftPage == page ? _draft : null;
@@ -127,6 +135,7 @@ class ReaderNotes extends ChangeNotifier {
   String _pageKey(int page) => _scope('ink') + '.page.' + page.toString();
 
   Future<void> bind(String? sessionId, String? roleId) async {
+    if (_disposed) return;
     final session = sessionId?.isNotEmpty == true ? sessionId : null;
     final role = roleId?.isNotEmpty == true ? roleId : null;
     if (_sessionId == session && _roleId == role) return;
