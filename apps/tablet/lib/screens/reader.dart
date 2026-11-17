@@ -628,7 +628,7 @@ class _PageState extends State<_Page> {
                 Icon(Icons.cloud_off_rounded, color: scheme.onSurfaceVariant, size: 36),
                 const SizedBox(height: 12),
                 Text(
-                  '第 ${widget.page} 页还没下载\\n连上电脑后自动出现',
+                  '第 ${widget.page} 页还没下载\n连上电脑后自动出现',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 15, height: 1.6),
                 ),
