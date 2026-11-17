@@ -497,22 +497,128 @@ class _PageViewerState extends State<PageViewer> {
   }
 }
 
-class _Page extends StatelessWidget {
-  const _Page({super.key, required this.asset, required this.page, required this.available, required this.night});
+class _Page extends StatefulWidget {
+  const _Page({
+    super.key,
+    required this.asset,
+    required this.page,
+    required this.available,
+    required this.night,
+    this.allowInk = false,
+  });
+
   final ImageProvider asset;
   final int page;
   final bool available;
   final NightMode night;
+  final bool allowInk;
+
+  @override
+  State<_Page> createState() => _PageState();
+}
+
+class _PageState extends State<_Page> {
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageListener;
+  double? _decodedAspect;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _watchSource();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Page oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.asset != widget.asset || oldWidget.available != widget.available) {
+      _watchSource();
+    }
+  }
+
+  void _watchSource() {
+    if (!widget.available) {
+      if (_imageListener != null) _imageStream?.removeListener(_imageListener!);
+      _imageStream = null;
+      _imageListener = null;
+      return;
+    }
+    final next = pageImage(widget.asset).resolve(createLocalImageConfiguration(context));
+    if (_imageStream?.key == next.key) return;
+    if (_imageListener != null) _imageStream?.removeListener(_imageListener!);
+    _imageStream = next;
+    _decodedAspect = null;
+    _imageListener = ImageStreamListener((info, synchronousCall) {
+      final aspect = info.image.width / info.image.height;
+      if (!aspect.isFinite || aspect <= 0) return;
+      if (synchronousCall) {
+        _decodedAspect = aspect;
+      } else if (mounted) {
+        setState(() => _decodedAspect = aspect);
+      }
+    });
+    next.addListener(_imageListener!);
+  }
+
+  @override
+  void dispose() {
+    if (_imageListener != null) _imageStream?.removeListener(_imageListener!);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final app = AppScope.of(context);
+    // 源图真实解码尺寸决定页面区域；批注与原稿同一坐标空间，非固定 821:1259。
     return AspectRatio(
-      aspectRatio: 821 / 1259,
-      child: available
+      aspectRatio: _decodedAspect ?? 1 / math.sqrt2,
+      child: widget.available
           ? DecoratedBox(
-              decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 6))]),
-              child: nightFilter(night, Image(image: pageImage(asset), fit: BoxFit.contain, gaplessPlayback: true)),
+              decoration: BoxDecoration(boxShadow: [
+                BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 6)),
+              ]),
+              child: Stack(fit: StackFit.expand, children: [
+                nightFilter(
+                  widget.night,
+                  Image(image: pageImage(widget.asset), fit: BoxFit.fill, gaplessPlayback: true),
+                ),
+                // 批注绘制在夜间模式矩阵外，因此荧光笔和墨迹不会被反色。
+                if (widget.allowInk)
+                  AnimatedBuilder(
+                    animation: app.readerNotes,
+                    builder: (context, _) {
+                      final notes = app.readerNotes;
+                      final enabled = notes.isBound && notes.tool != InkTool.off;
+                      return LayoutBuilder(builder: (context, constraints) => IgnorePointer(
+                        ignoring: !enabled,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanStart: enabled
+                              ? (details) => notes.beginStroke(widget.page, details.localPosition, constraints.biggest)
+                              : null,
+                          onPanUpdate: enabled
+                              ? (details) {
+                                  if (notes.tool == InkTool.eraser) {
+                                    notes.beginStroke(widget.page, details.localPosition, constraints.biggest);
+                                  } else {
+                                    notes.extendStroke(details.localPosition, constraints.biggest);
+                                  }
+                                }
+                              : null,
+                          onPanEnd: enabled ? (_) => notes.endStroke() : null,
+                          child: CustomPaint(
+                            painter: _InkPainter(
+                              notes.strokesFor(widget.page),
+                              notes.draftFor(widget.page),
+                            ),
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                      ));
+                    },
+                  ),
+              ]),
             )
           : Container(
               color: scheme.surfaceContainer,
@@ -521,11 +627,55 @@ class _Page extends StatelessWidget {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.cloud_off_rounded, color: scheme.onSurfaceVariant, size: 36),
                 const SizedBox(height: 12),
-                Text('第 $page 页还没下载\n连上电脑后自动出现', textAlign: TextAlign.center, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 15, height: 1.6)),
+                Text(
+                  '第 ${widget.page} 页还没下载\\n连上电脑后自动出现',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 15, height: 1.6),
+                ),
               ]),
             ),
     );
   }
+}
+
+class _InkPainter extends CustomPainter {
+  const _InkPainter(this.strokes, this.draft);
+
+  final List<InkStroke> strokes;
+  final InkStroke? draft;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final stroke in [...strokes, if (draft != null) draft!]) {
+      if (stroke.points.isEmpty) continue;
+      final paint = Paint()
+        ..color = Color(stroke.color)
+        ..strokeWidth = stroke.width * math.min(size.width, size.height)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke
+        ..isAntiAlias = true;
+      if (stroke.points.length == 1) {
+        final point = stroke.points.first;
+        canvas.drawCircle(
+          Offset(point.x * size.width, point.y * size.height),
+          paint.strokeWidth / 2,
+          paint..style = PaintingStyle.fill,
+        );
+        continue;
+      }
+      final start = stroke.points.first;
+      final path = Path()..moveTo(start.x * size.width, start.y * size.height);
+      for (final point in stroke.points.skip(1)) {
+        path.lineTo(point.x * size.width, point.y * size.height);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_InkPainter oldDelegate) =>
+      oldDelegate.strokes != strokes || oldDelegate.draft != draft;
 }
 
 /// 封条印章上的大写页码：1→壹，12→拾贰，23→贰拾叁；超过 99 直接用数字。
