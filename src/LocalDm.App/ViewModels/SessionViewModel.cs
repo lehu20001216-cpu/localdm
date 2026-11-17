@@ -189,6 +189,27 @@ public sealed class SessionViewModel : ObservableObject
             Revision = _projection.Revision,
             VoteRoundSequence = _projection.VoteRoundSequence,
             ReleasedMaterialIds = _projection.ReleasedMaterialIds,
+            VoteSummaryPhaseId = _projection.VoteSummaryPhaseId,
+            VoteSummary = _projection.VoteSummary is { } summary
+                ? new VoteSummary
+                {
+                    Counts = summary.Counts.Select(c => new VoteCount
+                    {
+                        Option = c.Option, Count = c.Count,
+                    }).ToArray(),
+                }
+                : null,
+            VoteHistory = _projection.VoteHistory.Select(record => new PhaseVoteRecord
+            {
+                PhaseId = record.PhaseId,
+                Summary = new VoteSummary
+                {
+                    Counts = record.Summary.Counts.Select(c => new VoteCount
+                    {
+                        Option = c.Option, Count = c.Count,
+                    }).ToArray(),
+                },
+            }).ToArray(),
             // 投影里没有 ResumeState，但「投影里有真相」就等价于「已解锁」。
             // 暂停态下必须把这件事带回去：否则真相会从提示词里消失，
             // 而屏幕上还明明白白显示着真相 —— 那是模型与界面各说各话。
