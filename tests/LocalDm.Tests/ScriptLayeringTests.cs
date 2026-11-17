@@ -135,6 +135,27 @@ public sealed class ScriptLayeringTests
         Assert.All(ambiguous.Package.Segments, s => Assert.Equal(SegmentVisibility.Private, s.Visibility));
     }
 
+    [Fact]
+    public void Review_fingerprint_covers_legacy_public_pages_and_all_source_hashes()
+    {
+        var sources = Sources();
+        var layer = LayeringFlow("组织").Layering!;
+        var baseline = ScriptLayering.ComputeReviewFingerprint(sources, layer);
+        var publicChanged = ScriptLayering.ComputeReviewFingerprint(
+            sources, layer with { PublicPages = [1, 3] });
+        Assert.NotEqual(baseline, publicChanged);
+
+        var changedSource = sources.Select((file, index) => index == 0
+            ? file with { ContentHash = new string('b', 64) }
+            : file).ToArray();
+        Assert.NotEqual(baseline,
+            ScriptLayering.ComputeReviewFingerprint(changedSource, layer));
+
+        var changedTruth = ScriptLayering.ComputeReviewFingerprint(
+            sources, layer with { TruthPages = [8, 9] });
+        Assert.NotEqual(baseline, changedTruth);
+    }
+
     private static ScriptFlow Review(ScriptFlow flow, IReadOnlyList<SourceFile> sources)
     {
         var layer = flow.Layering!;
