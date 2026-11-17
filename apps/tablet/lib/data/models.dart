@@ -72,10 +72,14 @@ class Catalog {
 }
 
 class Block {
-  Block.fromJson(Map<String, dynamic> j)
-      : kind = j['kind'] as String,
+  Block.fromJson(Map<String, dynamic> j, {String fallbackId = ''})
+      : blockId = j['blockId'] as String? ?? fallbackId,
+        kind = j['kind'] as String,
         text = j['text'] as String,
         sourcePageNumber = j['sourcePageNumber'] as int?;
+
+  /// 稳定的源块 ID，供个人摘录、定位与高亮使用。
+  final String blockId;
   final String kind;
   final String text;
   final int? sourcePageNumber;
@@ -84,7 +88,13 @@ class Block {
 class Chapter {
   Chapter.fromJson(Map<String, dynamic> j)
       : title = j['title'] as String,
-        blocks = [for (final b in j['blocks'] as List) Block.fromJson(b)];
+        blocks = [
+          for (final (index, b) in (j['blocks'] as List).indexed)
+            Block.fromJson(
+              b as Map<String, dynamic>,
+              fallbackId: '${j['chapterId'] as String? ?? j['title'] as String}-block-$index',
+            ),
+        ];
   final String title;
   final List<Block> blocks;
 }

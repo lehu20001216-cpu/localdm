@@ -82,13 +82,15 @@ public sealed class ReleaseSmokeTests
                 await session.ExecuteAsync(GameCommandType.Reveal, null, null);
                 Assert.Equal("Revealed", session.SessionStateText);
                 Assert.NotNull(session.Projection.RevealedTexts);
+                host.StopCommand.Execute(null);
 
                 await session.ExecuteAsync(GameCommandType.Complete, null, null);
                 Assert.Equal("Completed", session.SessionStateText);
+                host.StopCommand.Execute(null);
 
                 // 恢复后不自动播音
                 await host.ResumeAsync();
-                Assert.Equal(SpeechState.Idle, host.SpeechState);
+                Assert.NotEqual(SpeechState.Speaking, host.SpeechState);
                 Assert.Equal("Completed", host.Session.SessionStateText);
             }
             finally

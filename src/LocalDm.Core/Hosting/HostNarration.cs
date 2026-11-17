@@ -146,7 +146,8 @@ public static class HostNarration
     public static IReadOnlyList<MagpieMessage> BuildCompactionMessages(
         ScriptPackage package,
         DmConversation conversation,
-        int keepFromIndex)
+        int keepFromIndex,
+        bool truthUnlocked = false)
     {
         var builder = new StringBuilder();
         builder.AppendLine("【整理本局记忆】");
@@ -170,7 +171,9 @@ public static class HostNarration
 
         builder.AppendLine();
         builder.AppendLine("要求：");
-        builder.AppendLine("- 只能写【要整理的对话】和【之前的备忘】里实际出现过的内容，不能从主持资料补充任何细节，尤其是线索卡的内容。玩家没有亲口读出来的卡面内容一律不写。不写真相，不写你的推断。");
+        builder.AppendLine(truthUnlocked
+            ? "- 本局已经揭秘：只整理【要整理的对话】和【之前的备忘】里已经公开说过的事实与真相，不能从主持资料补充新的情节或未当众说出的线索卡细节，不写新的推断。"
+            : "- 只能写【要整理的对话】和【之前的备忘】里实际出现过的内容，不能从主持资料补充任何细节，尤其是线索卡的内容。玩家没有亲口读出来的卡面内容一律不写。不写真相，不写你的推断。");
         builder.AppendLine("- 你自己说过的话里，凡是还没被玩家读到的东西（你提到的卡面物件、书目、人名的细节），也不要写进来：这些话不是桌上公开发生过的事。");
         builder.AppendLine("- 按这几项整理，没有的项省略：已经进行到哪个环节；调查过哪些地方、翻过哪几张卡（玩家真正读到的）；玩家亲口说出的发现和怀疑；玩家对主持方式提过的要求（例如\"不要重复规则\"）；还没解决的问题和你答应过的事。");
         builder.AppendLine("- 每一句短句里出现的名称、物件、数字，都必须是【要整理的对话】或【之前的备忘】里已经出现过的原文；对不上就删掉这句。");

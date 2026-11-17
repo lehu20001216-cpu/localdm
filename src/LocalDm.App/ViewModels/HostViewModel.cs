@@ -1099,6 +1099,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// </summary>
     private async Task NarrateAfterCommandAsync(GameCommandType type)
     {
+        // 揭秘和复盘读的是权威真相原文，不允许模型重写、摘要或补充。
+        if (type is GameCommandType.Reveal or GameCommandType.Complete)
+        {
+            await SpeakTruthBlocksAsync();
+            return;
+        }
+
         var settings = _settingsProvider();
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
@@ -1129,6 +1136,92 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             // 播报失败不改变已提交的进度
             Status = "播报未完成：" + ex.PublicReason;
+        }
+    }
+
+    /// <summary>按真相文档的原有块顺序朗读；只有 TruthAccess 解锁后执行。</summary>
+    private async Task SpeakTruthBlocksAsync()
+    {
+        var current = _session.Session;
+        if (current is null || !TruthAccess.IsUnlocked(current))
+        {
+            return;
+        }
+
+        var blocks = _session.TruthBlocks.ToArray();
+        if (blocks.Length == 0 || IsBusy)
+        {
+            return;
+        }
+
+        var token = ++_generation;
+        var voice = EffectiveVoice(_settingsProvider());
+        IsSpeaking = true;
+        SpeechState = SpeechState.Speaking;
+        _session.SetNarrationBusy(true);
+        Activity.Begin(ActivityKind.Speaking, "正在逐段朗读真相原文…", ["按原文朗读"], PhaseDetail());
+
+        try
+        {
+            for (var index = 0; index < blocks.Length; index++)
+            {
+                if (token != _generation)
+                {
+                    return;
+                }
+
+                var original = TruthDocument.SpokenText(blocks[index]);
+                if (string.IsNullOrWhiteSpace(original))
+                {
+                    continue;
+                }
+
+                _session.SetTruthReadingIndex(index);
+                var item = new SpeechItem
+                {
+                    SpeechId = Guid.NewGuid().ToString("N"),
+                    RequestId = $"truth-{token}-{index}",
+                    GenerationId = $"truth-{token}",
+                    SafeText = original,
+                };
+                var result = await _director.ReplayItemAsync(item, voice, CancellationToken.None);
+                if (token != _generation)
+                {
+                    return;
+                }
+
+                if (result.Item is null || result.State != SpeechState.Idle)
+                {
+                    Status = result.PublicReason ?? "原文朗读未完成，可在复盘页继续阅读。";
+                    Activity.Fail("原文朗读中断", Status);
+                    SpeechState = result.State;
+                    return;
+                }
+            }
+
+            if (token == _generation)
+            {
+                Status = "已按原文朗读完毕；可切回对话继续答疑。";
+                SpeechState = SpeechState.Idle;
+                Activity.Complete("真相原文已朗读");
+            }
+        }
+        catch (OperationCanceledException) when (token != _generation)
+        {
+            // 点击停止后，已失效的朗读绝不继续下一块。
+        }
+        finally
+        {
+            if (token == _generation)
+            {
+                _session.SetTruthReadingIndex(-1);
+                IsSpeaking = false;
+                _session.SetNarrationBusy(false);
+                if (Activity.IsActive)
+                {
+                    Activity.Reset("就绪", PhaseDetail());
+                }
+            }
         }
     }
 
@@ -1318,7 +1411,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             var (memo, reason, late) = await _director.GenerateOnlyAsync(
                 settings.ModelId!,
-                HostNarration.BuildCompactionMessages(package, _conversation, keepFromIndex),
+                HostNarration.BuildCompactionMessages(
+                    package,
+                    _conversation,
+                    keepFromIndex,
+                    truthUnlocked: _session.Session is { } liveSession && TruthAccess.IsUnlocked(liveSession)),
                 CancellationToken.None);
 
             if (token != _generation || late)
@@ -1653,6 +1750,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         _generation++;
         _director.Stop();
+        _session.SetTruthReadingIndex(-1);
 
         _speakingMessage?.SetSpeech(ChatSpeechState.Stopped, "已停止朗读");
         _speakingMessage = null;
@@ -2003,6 +2101,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             OpeningSpeechCommand.RaiseCanExecuteChanged();
             AskStatusCommand.RaiseCanExecuteChanged();
             AskRulesCommand.RaiseCanExecuteChanged();
+            CompactCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(CanCompact));
             SyncIdleActivity();
         }
 

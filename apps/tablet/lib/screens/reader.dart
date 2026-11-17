@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_state.dart';
+import '../data/reader_notes.dart';
 import '../main.dart';
 import 'sheets.dart';
+import 'notebook.dart';
 
 /// 原稿解码宽度上限：iPad Air 4 竖屏整页显示约 535pt 宽 ×2 倍屏 ≈ 1070px，
 /// 再大只在放大时有用；真实扫描页 1754 宽解码要 17MB/页，压到 1100 后约 7MB。
@@ -34,21 +37,45 @@ class RoleReader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      child: app.textMode || app.rolePageCount == 0
-          ? const TextReader(key: ValueKey('text'))
-          : PageReader(
-              key: const ValueKey('pages'),
-              title: '${app.myRole?.displayName ?? ''} 的角色本',
-              pageCount: app.rolePageCount,
-              page: app.page,
-              onPage: app.setPage,
-              asset: (n) => app.image('/tablet/role/source/$n', 'assets/fake/role_$n.jpg'),
-              allowText: true,
-              openedPages: app.openedPages,
-              onOpen: app.openPage,
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) unawaited(app.bindReaderNotes());
+    });
+
+    return LayoutBuilder(
+      builder: (context, constraints) => AnimatedBuilder(
+        animation: app.readerNotes,
+        builder: (context, _) => Row(children: [
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: app.textMode || app.rolePageCount == 0
+                  ? const TextReader(key: ValueKey('text'))
+                  : PageReader(
+                      key: const ValueKey('pages'),
+                      title: '${app.myRole?.displayName ?? ''} 的角色本',
+                      pageCount: app.rolePageCount,
+                      page: app.page,
+                      onPage: app.setPage,
+                      asset: (n) => app.image('/tablet/role/source/$n', 'assets/fake/role_$n.jpg'),
+                      allowText: true,
+                      openedPages: app.openedPages,
+                      onOpen: app.openPage,
+                    ),
             ),
+          ),
+          if (MediaQuery.sizeOf(context).width >= 840 && app.readerNotes.notebookVisible)
+            SizedBox(
+              width: 310,
+              child: NotebookPanel(
+                app: app,
+                onPage: (page) => app.updateReading(() {
+                  app.page = page;
+                  app.textMode = true;
+                }),
+              ),
+            ),
+        ]),
+      ),
     );
   }
 }
@@ -177,7 +204,7 @@ class _PageReaderState extends State<PageReader> {
       reverseTransitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (context, a, _) => FadeTransition(
         opacity: a,
-        child: PageViewer(asset: widget.asset, page: p, lastPage: widget.openedPages ?? widget.pageCount, onPage: _followViewer),
+        child: PageViewer(asset: widget.asset, page: p, lastPage: widget.openedPages ?? widget.pageCount, onPage: _followViewer, allowInk: widget.allowText),
       ),
     ));
   }
@@ -198,7 +225,7 @@ class _PageReaderState extends State<PageReader> {
         onOpen: () => widget.onOpen!(p),
       );
     } else {
-      final page = _Page(key: ValueKey('page-$p'), asset: widget.asset(p), page: p, available: app.pageCached(p), night: app.night);
+      final page = _Page(key: ValueKey('page-$p'), asset: widget.asset(p), page: p, available: app.pageCached(p), night: app.night, allowInk: widget.allowText);
       child = spread ? GestureDetector(onTap: () => _edgeJustTurned ? null : _openViewer(p), child: page) : page;
     }
     // 翻开那一下：盖页淡出、原稿轻微放大淡入。
@@ -379,11 +406,12 @@ class _ZoomablePageState extends State<_ZoomablePage> with SingleTickerProviderS
 /// 横屏点开的单页全屏：黑底，只有这一页；左右滑到上一页/下一页（只到已翻开的页），
 /// 双击/双指放大，下拉或点关闭回去。
 class PageViewer extends StatefulWidget {
-  const PageViewer({super.key, required this.asset, required this.page, required this.lastPage, required this.onPage});
+  const PageViewer({super.key, required this.asset, required this.page, required this.lastPage, required this.onPage, this.allowInk = false});
   final ImageProvider Function(int page) asset;
   final int page; // 点开时的那一页
   final int lastPage; // 能滑到的最后一页
   final ValueChanged<int> onPage;
+  final bool allowInk;
 
   @override
   State<PageViewer> createState() => _PageViewerState();
@@ -442,7 +470,7 @@ class _PageViewerState extends State<PageViewer> {
                   },
                   child: Padding(
                     padding: const EdgeInsets.all(16),
-                    child: Center(child: _Page(asset: widget.asset(i + 1), page: i + 1, available: app.pageCached(i + 1), night: app.night)),
+                    child: Center(child: _Page(asset: widget.asset(i + 1), page: i + 1, available: app.pageCached(i + 1), night: app.night, allowInk: widget.allowInk)),
                   ),
                 ),
               ),
@@ -469,22 +497,128 @@ class _PageViewerState extends State<PageViewer> {
   }
 }
 
-class _Page extends StatelessWidget {
-  const _Page({super.key, required this.asset, required this.page, required this.available, required this.night});
+class _Page extends StatefulWidget {
+  const _Page({
+    super.key,
+    required this.asset,
+    required this.page,
+    required this.available,
+    required this.night,
+    this.allowInk = false,
+  });
+
   final ImageProvider asset;
   final int page;
   final bool available;
   final NightMode night;
+  final bool allowInk;
+
+  @override
+  State<_Page> createState() => _PageState();
+}
+
+class _PageState extends State<_Page> {
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageListener;
+  double? _decodedAspect;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _watchSource();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Page oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.asset != widget.asset || oldWidget.available != widget.available) {
+      _watchSource();
+    }
+  }
+
+  void _watchSource() {
+    if (!widget.available) {
+      if (_imageListener != null) _imageStream?.removeListener(_imageListener!);
+      _imageStream = null;
+      _imageListener = null;
+      return;
+    }
+    final next = pageImage(widget.asset).resolve(createLocalImageConfiguration(context));
+    if (_imageStream?.key == next.key) return;
+    if (_imageListener != null) _imageStream?.removeListener(_imageListener!);
+    _imageStream = next;
+    _decodedAspect = null;
+    _imageListener = ImageStreamListener((info, synchronousCall) {
+      final aspect = info.image.width / info.image.height;
+      if (!aspect.isFinite || aspect <= 0) return;
+      if (synchronousCall) {
+        _decodedAspect = aspect;
+      } else if (mounted) {
+        setState(() => _decodedAspect = aspect);
+      }
+    });
+    next.addListener(_imageListener!);
+  }
+
+  @override
+  void dispose() {
+    if (_imageListener != null) _imageStream?.removeListener(_imageListener!);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final app = AppScope.of(context);
+    // 源图真实解码尺寸决定页面区域；批注与原稿同一坐标空间，非固定 821:1259。
     return AspectRatio(
-      aspectRatio: 821 / 1259,
-      child: available
+      aspectRatio: _decodedAspect ?? 1 / math.sqrt2,
+      child: widget.available
           ? DecoratedBox(
-              decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 6))]),
-              child: nightFilter(night, Image(image: pageImage(asset), fit: BoxFit.contain, gaplessPlayback: true)),
+              decoration: BoxDecoration(boxShadow: [
+                BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 6)),
+              ]),
+              child: Stack(fit: StackFit.expand, children: [
+                nightFilter(
+                  widget.night,
+                  Image(image: pageImage(widget.asset), fit: BoxFit.fill, gaplessPlayback: true),
+                ),
+                // 批注绘制在夜间模式矩阵外，因此荧光笔和墨迹不会被反色。
+                if (widget.allowInk)
+                  AnimatedBuilder(
+                    animation: app.readerNotes,
+                    builder: (context, _) {
+                      final notes = app.readerNotes;
+                      final enabled = _decodedAspect != null && notes.isBound && notes.tool != InkTool.off;
+                      return LayoutBuilder(builder: (context, constraints) => IgnorePointer(
+                        ignoring: !enabled,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanStart: enabled
+                              ? (details) => notes.beginStroke(widget.page, details.localPosition, constraints.biggest)
+                              : null,
+                          onPanUpdate: enabled
+                              ? (details) {
+                                  if (notes.tool == InkTool.eraser) {
+                                    notes.beginStroke(widget.page, details.localPosition, constraints.biggest);
+                                  } else {
+                                    notes.extendStroke(details.localPosition, constraints.biggest);
+                                  }
+                                }
+                              : null,
+                          onPanEnd: enabled ? (_) => notes.endStroke() : null,
+                          child: CustomPaint(
+                            painter: _InkPainter(
+                              notes.strokesFor(widget.page),
+                              notes.draftFor(widget.page),
+                            ),
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                      ));
+                    },
+                  ),
+              ]),
             )
           : Container(
               color: scheme.surfaceContainer,
@@ -493,11 +627,55 @@ class _Page extends StatelessWidget {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.cloud_off_rounded, color: scheme.onSurfaceVariant, size: 36),
                 const SizedBox(height: 12),
-                Text('第 $page 页还没下载\n连上电脑后自动出现', textAlign: TextAlign.center, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 15, height: 1.6)),
+                Text(
+                  '第 ${widget.page} 页还没下载\n连上电脑后自动出现',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 15, height: 1.6),
+                ),
               ]),
             ),
     );
   }
+}
+
+class _InkPainter extends CustomPainter {
+  const _InkPainter(this.strokes, this.draft);
+
+  final List<InkStroke> strokes;
+  final InkStroke? draft;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final stroke in [...strokes, ?draft]) {
+      if (stroke.points.isEmpty) continue;
+      final paint = Paint()
+        ..color = Color(stroke.color)
+        ..strokeWidth = stroke.width * math.min(size.width, size.height)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke
+        ..isAntiAlias = true;
+      if (stroke.points.length == 1) {
+        final point = stroke.points.first;
+        canvas.drawCircle(
+          Offset(point.x * size.width, point.y * size.height),
+          paint.strokeWidth / 2,
+          paint..style = PaintingStyle.fill,
+        );
+        continue;
+      }
+      final start = stroke.points.first;
+      final path = Path()..moveTo(start.x * size.width, start.y * size.height);
+      for (final point in stroke.points.skip(1)) {
+        path.lineTo(point.x * size.width, point.y * size.height);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_InkPainter oldDelegate) =>
+      oldDelegate.strokes != strokes || oldDelegate.draft != draft;
 }
 
 /// 封条印章上的大写页码：1→壹，12→拾贰，23→贰拾叁；超过 99 直接用数字。
@@ -706,6 +884,23 @@ class _ReaderChrome extends StatelessWidget {
               ),
             ),
           ),
+          if (allowText)
+            Material(
+              color: bar,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(children: [
+                  ReaderInkToolbar(app: app),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: '打开笔记本',
+                    icon: const Icon(Icons.note_alt_outlined),
+                    onPressed: () => openNotebook(context, app),
+                  ),
+                ]),
+              ),
+            ),
           const Spacer(),
           Material(
             color: bar,
@@ -773,6 +968,36 @@ class TextReader extends StatefulWidget {
 
 class _TextReaderState extends State<TextReader> {
   final _scroll = ScrollController();
+  final Map<String, GlobalKey> _blockKeys = {};
+  ReaderNotes? _notes;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = AppScope.of(context).readerNotes;
+    if (!identical(_notes, current)) {
+      _notes?.removeListener(_onHighlight);
+      _notes = current;
+      current.addListener(_onHighlight);
+      _onHighlight();
+    }
+  }
+
+  void _onHighlight() {
+    final selected = _notes?.highlightedBlockId;
+    if (selected == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _blockKeys[selected]?.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          alignment: 0.18,
+          duration: const Duration(milliseconds: 280),
+        );
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -787,6 +1012,7 @@ class _TextReaderState extends State<TextReader> {
 
   @override
   void dispose() {
+    _notes?.removeListener(_onHighlight);
     _scroll.dispose();
     super.dispose();
   }
@@ -799,7 +1025,7 @@ class _TextReaderState extends State<TextReader> {
     // 没有原稿图就没有「按住翻开」的地方：文字全部显示，否则整本是空的。
     bool visible(int? p) => p == null || app.rolePageCount == 0 || p <= app.openedPages;
     final hiddenLeft = app.book.chapters.any((c) => c.blocks.any((b) => !visible(b.sourcePageNumber)));
-    return Column(children: [
+    return AnimatedBuilder(animation: app.readerNotes, builder: (context, _) => Column(children: [
       Material(
         color: scheme.surfaceContainer,
         child: Padding(
@@ -812,6 +1038,11 @@ class _TextReaderState extends State<TextReader> {
             const ModeSwitch(),
             const SizedBox(width: 8),
             const QuickSayButton(),
+            IconButton(
+              tooltip: '我的笔记本',
+              icon: const Icon(Icons.note_alt_outlined),
+              onPressed: () => openNotebook(context, app),
+            ),
             IconButton(tooltip: '阅读设置', icon: const Icon(Icons.text_fields_rounded), onPressed: () => showReadingSheet(context)),
           ]),
         ),
@@ -840,18 +1071,37 @@ class _TextReaderState extends State<TextReader> {
                         )
                       else
                         GestureDetector(
-                          onLongPress: b.sourcePageNumber == null || app.rolePageCount == 0
-                              ? null
-                              : () {
-                                  HapticFeedback.mediumImpact();
-                                  app.updateReading(() {
+                          key: _blockKeys.putIfAbsent(b.blockId, () => GlobalKey()),
+                          onTap: () => app.readerNotes.selectBlock(b.blockId),
+                          onLongPress: () {
+                            HapticFeedback.mediumImpact();
+                            app.readerNotes.quoteBlock(
+                              b.blockId,
+                              b.text,
+                              page: b.sourcePageNumber ?? app.page,
+                            );
+                            openNotebook(context, app);
+                          },
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: app.readerNotes.highlightedBlockId == b.blockId
+                                  ? scheme.primaryContainer.withValues(alpha: 0.5)
+                                  : null,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            padding: const EdgeInsets.only(bottom: 18, left: 4),
+                            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Expanded(child: Text(b.text, style: body)),
+                              if (b.sourcePageNumber != null && app.rolePageCount > 0)
+                                IconButton(
+                                  tooltip: '定位原稿第 ${b.sourcePageNumber} 页',
+                                  icon: const Icon(Icons.menu_book_outlined, size: 20),
+                                  onPressed: () => app.updateReading(() {
                                     app.textMode = false;
                                     app.page = b.sourcePageNumber!;
-                                  });
-                                },
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 18),
-                            child: Text(b.text, style: body),
+                                  }),
+                                ),
+                            ]),
                           ),
                         ),
                   ]),
@@ -860,7 +1110,7 @@ class _TextReaderState extends State<TextReader> {
             Padding(
               padding: const EdgeInsets.only(top: 24),
               child: Text(
-                hiddenLeft ? '后面的内容还盖着：切到「原稿」，按住第 ${app.openedPages + 1} 页翻开' : '长按任一段，跳到它所在的原稿页核对',
+                hiddenLeft ? '后面的内容还盖着：切到「原稿」，按住下一页翻开' : '点段落可高亮，长按可摘录；右侧图标可跳到原稿页',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14),
               ),
@@ -869,6 +1119,6 @@ class _TextReaderState extends State<TextReader> {
         ),
         ),
       ),
-    ]);
+    ]));
   }
 }

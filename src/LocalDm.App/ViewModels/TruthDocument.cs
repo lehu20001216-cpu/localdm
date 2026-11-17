@@ -19,8 +19,17 @@ public enum TruthBlockKind
 }
 
 /// <summary>真相文本里的一个块。</summary>
-public sealed class TruthBlock
+public sealed class TruthBlock : ObservableObject
 {
+    private bool _isReading;
+
+    /// <summary>当前正在逐字朗读的原文块，供复盘页高亮。</summary>
+    public bool IsReading
+    {
+        get => _isReading;
+        set => SetProperty(ref _isReading, value);
+    }
+
     public TruthBlockKind Kind { get; init; }
 
     /// <summary>标题与段落的文字。</summary>
@@ -45,6 +54,15 @@ public sealed class TruthBlock
 /// </summary>
 public static class TruthDocument
 {
+    /// <summary>按原文块读取，不经过语言模型改写或补充。</summary>
+    public static string SpokenText(TruthBlock block) => block.Kind switch
+    {
+        TruthBlockKind.Heading or TruthBlockKind.Paragraph => block.Text,
+        TruthBlockKind.Code => string.Join("\n", block.Lines),
+        TruthBlockKind.Table => string.Join("\n", block.Rows.Select(row => string.Join(" ", row))),
+        _ => string.Empty,
+    };
+
     /// <summary>清理后的纯文本：去掉 Markdown 语法与扫描页码。给窄栏阅读用。</summary>
     public static string Clean(string? text)
     {

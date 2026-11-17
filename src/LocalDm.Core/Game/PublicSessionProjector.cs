@@ -70,6 +70,20 @@ public static class PublicSessionProjector
                         .ToArray(),
                     TotalVotes = votes.Total,
                 },
+            VoteSummaryPhaseId = session.VoteSummaryPhaseId,
+            VoteHistory = session.VoteHistory.Select(record => new PublicPhaseVoteRecordView
+            {
+                PhaseId = record.PhaseId,
+                Summary = new PublicVoteSummaryView
+                {
+                    Counts = record.Summary.Counts.Select(c => new PublicVoteCount
+                    {
+                        Option = c.Option,
+                        Count = c.Count,
+                    }).ToArray(),
+                    TotalVotes = record.Summary.Total,
+                },
+            }).ToArray(),
             RevealedTexts = revealed,
         };
 

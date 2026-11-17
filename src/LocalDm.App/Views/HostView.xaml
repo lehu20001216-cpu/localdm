@@ -371,6 +371,19 @@
                     <ItemsControl ItemsSource="{Binding Session.TruthBlocks}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
+                                <Border CornerRadius="10" Padding="8,4">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="Transparent" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsReading}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource SealWash}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource Seal}" />
+                                                    <Setter Property="BorderThickness" Value="2" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                 <ContentControl Content="{Binding}">
                                     <ContentControl.Style>
                                         <Style TargetType="ContentControl">
@@ -454,6 +467,7 @@
                                         </Style>
                                     </ContentControl.Style>
                                 </ContentControl>
+                                </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
