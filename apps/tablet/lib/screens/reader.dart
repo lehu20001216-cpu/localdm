@@ -63,7 +63,7 @@ class RoleReader extends StatelessWidget {
                     ),
             ),
           ),
-          if (constraints.maxWidth >= 840 && app.readerNotes.notebookVisible)
+          if (MediaQuery.sizeOf(context).width >= 840 && app.readerNotes.notebookVisible)
             SizedBox(
               width: 310,
               child: NotebookPanel(
@@ -589,7 +589,7 @@ class _PageState extends State<_Page> {
                     animation: app.readerNotes,
                     builder: (context, _) {
                       final notes = app.readerNotes;
-                      final enabled = notes.isBound && notes.tool != InkTool.off;
+                      final enabled = _decodedAspect != null && notes.isBound && notes.tool != InkTool.off;
                       return LayoutBuilder(builder: (context, constraints) => IgnorePointer(
                         ignoring: !enabled,
                         child: GestureDetector(
