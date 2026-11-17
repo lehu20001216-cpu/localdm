@@ -54,7 +54,7 @@ class _ShellState extends State<Shell> {
       Section.book,
       Section.cards,
       Section.talk,
-      if (app.handbookPageCount > 0) Section.handbook,
+      if (app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0)) Section.handbook,
     ];
     final body = switch (app.section) {
       Section.book => const RoleReader(),

@@ -242,15 +242,15 @@ public sealed class ScriptImportServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_without_an_organizer_group_is_refused()
+    public async Task Import_without_an_organizer_group_is_allowed_and_fails_closed()
     {
         var story = NewStory(rolePages: 1, materialPages: 1, organizerPages: 0);
         var service = NewService(new FakeExtractor());
         var groups = service.Scan(story).Groups;
 
-        var error = await Assert.ThrowsAsync<DomainRuleException>(async () =>
-            await service.ExtractAsync(story, groups, progress: null, TestContext.Current.CancellationToken));
-        Assert.Equal(DomainErrorCode.INVALID_INPUT, error.Code);
+        var extracted = await service.ExtractAsync(story, groups, progress: null, TestContext.Current.CancellationToken);
+        Assert.NotEmpty(extracted.Pages);
+        Assert.DoesNotContain(extracted.Pages, p => p.GroupKind == RealScriptPackageBuilder.ExtractedGroupKind.Organizer);
     }
 
     // ===== 辅助 =====

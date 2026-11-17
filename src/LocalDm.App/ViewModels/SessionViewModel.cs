@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
+using LocalDm.Core.Tablet;
 
 namespace LocalDm.App.ViewModels;
 
@@ -186,6 +187,7 @@ public sealed class SessionViewModel : ObservableObject
             State = Enum.TryParse<SessionState>(_projection.State, out var state) ? state : SessionState.Prepared,
             CurrentPhaseId = _projection.CurrentPhase.PhaseId,
             Revision = _projection.Revision,
+            VoteRoundSequence = _projection.VoteRoundSequence,
             ReleasedMaterialIds = _projection.ReleasedMaterialIds,
             // 投影里没有 ResumeState，但「投影里有真相」就等价于「已解锁」。
             // 暂停态下必须把这件事带回去：否则真相会从提示词里消失，
@@ -563,6 +565,117 @@ public sealed class SessionViewModel : ObservableObject
                 default:
                     Status = result.Rejection?.PublicReason ?? "操作被拒绝。";
                     break;
+            }
+        }
+        finally
+        {
+            SetCommandBusy(false);
+        }
+    }
+
+    /// <summary>
+    /// 从平板端提交一次流程操作或匿名投票汇总。
+    /// 投票汇总允许在主持朗读（_narrationBusy）期间落库，避免朗读与全员投齐互相卡死。
+    /// </summary>
+    public async Task<TabletFlowActionResult> ExecuteFromTabletAsync(
+        TabletUiControlKind kind,
+        TabletActionContext context,
+        IReadOnlyDictionary<string, int>? votes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var allowDuringNarration = kind == TabletUiControlKind.SubmitVote;
+        if (_busy || (!allowDuringNarration && _narrationBusy))
+        {
+            return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
+        }
+
+        if (_package is null || _projection is null)
+        {
+            return new TabletFlowActionResult(false, "NOT_READY", "当前没有可操作的一局。", 409);
+        }
+
+        if (!string.Equals(_projection.SessionId, context.SessionId, StringComparison.Ordinal)
+            || !string.Equals(_projection.CurrentPhase.PhaseId, context.PhaseId, StringComparison.Ordinal)
+            || _projection.Revision != context.ExpectedRevision)
+        {
+            return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态已变化，请刷新后再试。", 409);
+        }
+
+        GameCommandType? commandType = kind switch
+        {
+            TabletUiControlKind.Start => GameCommandType.Start,
+            TabletUiControlKind.Advance => GameCommandType.Advance,
+            TabletUiControlKind.ReleaseMaterials => GameCommandType.ReleaseMaterials,
+            TabletUiControlKind.SubmitVote => GameCommandType.SubmitVoteSummary,
+            TabletUiControlKind.Reveal => GameCommandType.Reveal,
+            TabletUiControlKind.Complete => GameCommandType.Complete,
+            TabletUiControlKind.PauseResume => IsPaused ? GameCommandType.Resume : GameCommandType.Pause,
+            TabletUiControlKind.RevertPhase => GameCommandType.RevertPhase,
+            _ => null,
+        };
+
+        if (commandType is null)
+        {
+            return new TabletFlowActionResult(false, "INVALID_ACTION", "不支持的操作类型。", 400);
+        }
+
+        IReadOnlyList<string> materials = [];
+        if (commandType == GameCommandType.ReleaseMaterials)
+        {
+            var nextMaterial = PendingMaterials.FirstOrDefault();
+            if (nextMaterial is null)
+            {
+                return new TabletFlowActionResult(false, "NO_PENDING_MATERIALS", "本环节材料已全部发完。", 409);
+            }
+
+            materials = [nextMaterial];
+        }
+
+        VoteSummary? voteSummary = null;
+        if (commandType == GameCommandType.SubmitVoteSummary)
+        {
+            if (votes is null || votes.Count == 0)
+            {
+                return new TabletFlowActionResult(false, "INVALID_VOTE", "缺少投票汇总。", 400);
+            }
+
+            voteSummary = new VoteSummary
+            {
+                Counts = votes.Select(kv => new VoteCount { Option = kv.Key, Count = kv.Value }).ToArray(),
+            };
+        }
+
+        var command = new GameCommand
+        {
+            SessionId = context.SessionId,
+            OperationId = string.IsNullOrWhiteSpace(context.OperationId) ? Guid.NewGuid().ToString("N") : context.OperationId,
+            ExpectedRevision = context.ExpectedRevision,
+            Type = commandType.Value,
+            MaterialIds = materials,
+            Votes = voteSummary,
+        };
+
+        SetCommandBusy(true);
+        try
+        {
+            var result = await _dispatcher.DispatchAsync(command, _package, cancellationToken);
+            switch (result.Outcome)
+            {
+                case DispatchOutcome.Committed when result.Projection is not null:
+                    _projection = result.Projection;
+                    if (commandType != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
+                    RefreshView(_package, _projection);
+                    Status = CommandStatus(commandType.Value, _projection);
+                    StatusIsSuccess = true;
+                    Committed?.Invoke(this, commandType.Value);
+                    return new TabletFlowActionResult(true, "COMMITTED", Status, 200);
+                case DispatchOutcome.Duplicate:
+                    return new TabletFlowActionResult(true, "DUPLICATE", "操作已受理，没有重复执行。", 200);
+                default:
+                    var reason = result.Rejection?.PublicReason ?? "操作被拒绝。";
+                    Status = reason;
+                    StatusIsSuccess = false;
+                    return new TabletFlowActionResult(false, result.Rejection?.Code.ToString() ?? "REJECTED", reason, 409);
             }
         }
         finally

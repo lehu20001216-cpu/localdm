@@ -59,9 +59,14 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Button Content="{Binding DisplayName, StringFormat=释放「{0}」}" Command="{Binding ReleaseCommand}"
-                                Style="{StaticResource ChipButton}" FontSize="12" Margin="0,6,6,0"
-                                ToolTip="平板认不回这个角色时点这里，再在平板上重新选它；翻开的页要重新翻" />
+                        <StackPanel Orientation="Horizontal" Margin="0,6,8,0">
+                            <Button Content="{Binding DisplayName, StringFormat=释放「{0}」}" Command="{Binding ReleaseCommand}"
+                                    Style="{StaticResource ChipButton}" FontSize="12"
+                                    ToolTip="平板认不回这个角色时点这里，再在平板上重新选它；翻开的页要重新翻" />
+                            <Button Content="{Binding AdminLabel}" Command="{Binding ToggleAdminCommand}"
+                                    Style="{StaticResource ChipButton}" FontSize="12" Margin="4,0,0,0"
+                                    ToolTip="授予或撤销该平板的「全体」发言权限" />
+                        </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

@@ -3,7 +3,7 @@ namespace LocalDm.Infrastructure.Import;
 /// <summary>一个导入分组的类别。扫描先猜，导入的人可以在界面上改。</summary>
 public enum ScriptGroupKind
 {
-    /// <summary>组织者手册：含真相与主持人专用页。</summary>
+    /// <summary>组织者手册：含公共流程与主持人专用页。</summary>
     Organizer = 0,
 
     /// <summary>角色本：每位玩家一本，任何角色都不上公共屏。</summary>
@@ -14,6 +14,9 @@ public enum ScriptGroupKind
 
     /// <summary>导入的人明确不要进包的分组。</summary>
     Ignore = 3,
+
+    /// <summary>独立的真相/复盘手册：整组默认归为真相层，未揭秘前严格隔离。</summary>
+    Truth = 4,
 }
 
 /// <summary>
@@ -73,17 +76,21 @@ public sealed record ScriptScanResult
 
     public IReadOnlyList<string> Issues { get; init; } = [];
 
-    /// <summary>一个组织者手册都没猜到时，必须由导入的人指定，不能跳过。</summary>
-    public bool NeedsOrganizerChoice =>
-        !Groups.Any(group => group.Kind == ScriptGroupKind.Organizer);
+    /// <summary>允许 0..N 个组织者分组，不再强制单组阻塞。</summary>
+    public bool NeedsOrganizerChoice => false;
 
-    /// <summary>猜到一个以上组织者手册：现有分层规则只支持一个，要求只保留一个。</summary>
-    public bool HasMultipleOrganizerCandidates =>
-        Groups.Count(group => group.Kind == ScriptGroupKind.Organizer) > 1;
+    /// <summary>允许多个组织者/真相分组共存，不再报错。</summary>
+    public bool HasMultipleOrganizerCandidates => false;
 
-    /// <summary>组织者手册分组名；还没指定时为 null。</summary>
+    /// <summary>主组织者手册分组名（若有多个取首个）；没有时为 null。</summary>
     public string? OrganizerGroupName =>
         Groups.FirstOrDefault(group => group.Kind == ScriptGroupKind.Organizer)?.Name;
+
+    public IReadOnlyList<string> OrganizerGroupNames =>
+        Groups.Where(group => group.Kind == ScriptGroupKind.Organizer).Select(group => group.Name).ToArray();
+
+    public IReadOnlyList<string> TruthGroupNames =>
+        Groups.Where(group => group.Kind == ScriptGroupKind.Truth).Select(group => group.Name).ToArray();
 
     /// <summary>导入的分组里没有这个目录名时用：挡住开局并点名。</summary>
     public const string OrganizerGroupMissing = "ORGANIZER_GROUP_MISSING";

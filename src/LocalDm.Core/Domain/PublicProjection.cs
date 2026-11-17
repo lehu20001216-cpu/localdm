@@ -93,6 +93,8 @@ public sealed record PublicSessionProjection
 
     public required int Revision { get; init; }
 
+    public int VoteRoundSequence { get; init; }
+
     public required PublicPhaseView CurrentPhase { get; init; }
 
     /// <summary>整局的环节轨道（只有标题与顺序），用于左侧进度列表。</summary>

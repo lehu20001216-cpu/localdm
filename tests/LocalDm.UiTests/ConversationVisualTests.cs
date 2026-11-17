@@ -605,8 +605,19 @@ public sealed class ConversationVisualTests
             ParseState = FileParseState.Complete,
         }).ToArray();
 
+        var baseLayering = new ScriptLayering
+        {
+            OrganizerGroup = "组织",
+            PublicPages = [1],
+            TruthPages = [9],
+            PublicLayerReviewConfirmed = true,
+        };
         var flow = new ScriptFlow
         {
+            Layering = baseLayering with
+            {
+                PublicLayerReviewFingerprint = ScriptLayering.ComputeReviewFingerprint(sources, baseLayering),
+            },
             Steps =
             [
                 new ScriptFlowStep

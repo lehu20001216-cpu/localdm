@@ -53,6 +53,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         command.CommandText = LoadSchema();
         await command.ExecuteNonQueryAsync(cancellationToken);
 
+        await EnsureVoteRoundSequenceColumnAsync(connection, cancellationToken);
+
         await using var wal = connection.CreateCommand();
         wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
         await wal.ExecuteNonQueryAsync(cancellationToken);
@@ -651,14 +653,14 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         command.CommandText =
             "INSERT INTO sessions " +
             "(session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
-            " released_materials, vote_summary, resume_state, updated_at) " +
-            "VALUES ($id, $p, $v, $h, $st, $ph, $r, $rm, $vs, $rs, $at) " +
+            " released_materials, vote_summary, resume_state, vote_round_sequence, updated_at) " +
+            "VALUES ($id, $p, $v, $h, $st, $ph, $r, $rm, $vs, $rs, $vrs, $at) " +
             "ON CONFLICT (session_id) DO UPDATE SET " +
             " package_id = excluded.package_id, package_version = excluded.package_version, " +
             " manifest_hash = excluded.manifest_hash, state = excluded.state, " +
             " current_phase_id = excluded.current_phase_id, revision = excluded.revision, " +
             " released_materials = excluded.released_materials, vote_summary = excluded.vote_summary, " +
-            " resume_state = excluded.resume_state, updated_at = excluded.updated_at";
+            " resume_state = excluded.resume_state, vote_round_sequence = excluded.vote_round_sequence, updated_at = excluded.updated_at";
         command.Parameters.AddWithValue("$id", session.SessionId);
         command.Parameters.AddWithValue("$p", session.PackageId);
         command.Parameters.AddWithValue("$v", session.PackageVersion);
@@ -671,13 +673,41 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         command.Parameters.AddWithValue(
             "$rs",
             session.ResumeState is null ? DBNull.Value : (int)session.ResumeState.Value);
+        command.Parameters.AddWithValue("$vrs", session.VoteRoundSequence);
         command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private const string SelectSessionSql =
         "SELECT session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
-        "released_materials, vote_summary, resume_state FROM sessions";
+        "released_materials, vote_summary, resume_state, vote_round_sequence FROM sessions";
+
+    private static async Task EnsureVoteRoundSequenceColumnAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await using var info = connection.CreateCommand();
+        info.CommandText = "PRAGMA table_info(sessions);";
+        var hasColumn = false;
+        await using (var reader = await info.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                if (string.Equals(reader.GetString(1), "vote_round_sequence", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasColumn = true;
+                    break;
+                }
+            }
+        }
+
+        if (!hasColumn)
+        {
+            await using var alter = connection.CreateCommand();
+            alter.CommandText = "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;";
+            await alter.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
 
     /// <summary>
     /// 投票汇总落盘。
@@ -766,6 +796,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
             VoteSummaryPhaseId = votePhaseId,
             VoteHistory = history,
             ResumeState = reader.IsDBNull(9) ? null : (SessionState)reader.GetInt32(9),
+            VoteRoundSequence = reader.FieldCount > 10 && !reader.IsDBNull(10) ? reader.GetInt32(10) : 0,
         };
     }
 

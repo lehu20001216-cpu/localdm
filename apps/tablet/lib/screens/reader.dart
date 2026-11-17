@@ -59,14 +59,46 @@ class HandbookReader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    return PageReader(
-      title: '组织者手册',
-      pageCount: app.handbookPageCount,
-      page: app.handbookPage,
-      onPage: app.setHandbookPage,
-      asset: (n) => app.image('/tablet/handbook/source/$n', 'assets/fake/handbook_$n.jpg'),
-      allowText: false,
-    );
+    final hasTruth = app.truthUnlocked && app.truthPageCount > 0;
+    final showTruth = hasTruth && (app.viewingTruthInHandbook || app.handbookPageCount == 0);
+    return Column(children: [
+      if (hasTruth && app.handbookPageCount > 0)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            ChoiceChip(
+              label: const Text('公开流程'),
+              selected: !showTruth,
+              onSelected: (_) => app.setViewingTruthInHandbook(false),
+            ),
+            const SizedBox(width: 8),
+            ChoiceChip(
+              label: const Text('真相复盘'),
+              selected: showTruth,
+              onSelected: (_) => app.setViewingTruthInHandbook(true),
+            ),
+          ]),
+        ),
+      Expanded(
+        child: showTruth
+            ? PageReader(
+                title: '真相复盘',
+                pageCount: app.truthPageCount,
+                page: app.truthPage,
+                onPage: app.setTruthPage,
+                asset: (n) => app.image('/tablet/truth/source/$n', 'assets/fake/handbook_$n.jpg'),
+                allowText: false,
+              )
+            : PageReader(
+                title: '公开流程手册',
+                pageCount: app.handbookPageCount,
+                page: app.handbookPage,
+                onPage: app.setHandbookPage,
+                asset: (n) => app.image('/tablet/handbook/source/$n', 'assets/fake/handbook_$n.jpg'),
+                allowText: false,
+              ),
+      ),
+    ]);
   }
 }
 

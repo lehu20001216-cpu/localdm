@@ -25,14 +25,11 @@ public sealed record ScriptPackage
     /// <summary>包指纹：绑定源文件 hash、页数与来源索引，用于开局与恢复校验。</summary>
     public required string ManifestHash { get; init; }
 
-    /// <summary>
-    /// 内容指纹：来源 + 玩法配置 + 规范化流程。
-    ///
-    /// <see cref="ManifestHash"/> 只描述原始材料；同一批材料换成另一套流程时它是同一个值。
-    /// 判「这是不是同一份剧本」必须看内容指纹，否则改写流程后旧存档会静默接受新包、跳过新环节。
-    /// 旧包没有这一项，读出来为 null，退回 <see cref="ManifestHash"/>。
-    /// </summary>
+    /// <summary>内容指纹：来源 + 玩法配置 + 规范化流程。</summary>
     public string? ContentHash { get; init; }
+
+    /// <summary>逐文件公共流程页人工审核指纹：缺省或失效时禁止自动发布公共手册资产。</summary>
+    public string? PublicLayerReviewFingerprint { get; init; }
 
     /// <summary>绑定校验用的内容标识：新包用 <see cref="ContentHash"/>，旧包退回 <see cref="ManifestHash"/>。</summary>
     public string Identity => string.IsNullOrWhiteSpace(ContentHash) ? ManifestHash : ContentHash;

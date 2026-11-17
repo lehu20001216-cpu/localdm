@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using System.Speech.Synthesis;
+using System.Threading.Channels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 
@@ -16,18 +17,25 @@ public sealed class TtsService : ITtsService, IDisposable
     private readonly SemaphoreSlim _queueLock = new(1, 1);
     private readonly object _stateLock = new();
     private readonly IEdgeTtsEngine _edge;
+    private readonly IEdgeTtsSynthesizer _synthesizer;
+    private readonly NaudioMp3Player _mp3Player = new();
     private CancellationTokenSource _currentCts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
     private bool _isPlayingEdge;
     private bool _disposed;
 
-    public TtsService() : this(new SystemEdgeTtsEngine())
+    public TtsService() : this(new SystemEdgeTtsEngine(), new EdgeTtsWorker())
     {
     }
 
     /// <summary>可注入 Edge 引擎：降级路径的测试不依赖宿主机是否装了 python。</summary>
-    public TtsService(IEdgeTtsEngine edge)
+    public TtsService(IEdgeTtsEngine edge) : this(edge, new EdgeTtsWorker())
+    {
+    }
+
+    public TtsService(IEdgeTtsEngine edge, IEdgeTtsSynthesizer synthesizer)
     {
         _edge = edge;
+        _synthesizer = synthesizer;
     }
 
     public IReadOnlyList<TtsVoice> GetChineseVoices()
@@ -83,8 +91,214 @@ public sealed class TtsService : ITtsService, IDisposable
         {
             _isPlayingEdge = false;
             _currentCts.Cancel();
+            _mp3Player.Stop();
             _edge.Stop();
             _synth.SpeakAsyncCancelAll();
+        }
+    }
+
+    public ITtsStreamSession BeginStream(string? voiceId)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new TtsStreamSession(this, voiceId);
+    }
+
+    private sealed class TtsStreamSession : ITtsStreamSession
+    {
+        private readonly TtsService _owner;
+        private readonly string? _voiceId;
+        private readonly Channel<(string Text, Task<byte[]?> SynthTask)> _queue =
+            Channel.CreateBounded<(string, Task<byte[]?>)>(new BoundedChannelOptions(3)
+            {
+                SingleReader = true,
+                SingleWriter = true,
+                FullMode = BoundedChannelFullMode.Wait,
+            });
+        private readonly SemaphoreSlim _synthSem = new(3, 3);
+        private readonly CancellationTokenSource _sessionCts = new();
+        private readonly Task _consumerTask;
+        private bool _completed;
+
+        public TtsStreamSession(TtsService owner, string? voiceId)
+        {
+            _owner = owner;
+            _voiceId = voiceId;
+            _consumerTask = Task.Run(ConsumeAsync);
+        }
+
+        public async Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken)
+        {
+            var spoken = TtsSpokenText.Normalize(rawText);
+            if (string.IsNullOrWhiteSpace(spoken))
+            {
+                return;
+            }
+
+            foreach (var chunk in SpeechChunks.Split(spoken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var synthTask = StartSynthAsync(chunk, _sessionCts.Token);
+                await _queue.Writer.WriteAsync((chunk, synthTask), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        public async Task CompleteAsync(CancellationToken cancellationToken)
+        {
+            if (!_completed)
+            {
+                _completed = true;
+                _queue.Writer.TryComplete();
+            }
+
+            try
+            {
+                await _consumerTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await _sessionCts.CancelAsync();
+                throw new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "已停止播音。");
+            }
+        }
+
+        private async Task<byte[]?> StartSynthAsync(string chunk, CancellationToken ct)
+        {
+            var targetEdgeVoice = _voiceId is not null && _voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
+                ? _voiceId
+                : "zh-CN-YunxiNeural";
+            var edgeAllowed = (_voiceId is null || _voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
+                && _owner._edge.IsAvailable();
+            if (!edgeAllowed)
+            {
+                return null;
+            }
+
+            await _synthSem.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                return await _owner._synthesizer.SynthesizeMp3Async(chunk, targetEdgeVoice, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                _synthSem.Release();
+            }
+        }
+
+        private async Task ConsumeAsync()
+        {
+            await _owner._queueLock.WaitAsync(_sessionCts.Token).ConfigureAwait(false);
+            try
+            {
+                CancellationTokenSource linked;
+                lock (_owner._stateLock)
+                {
+                    _owner._currentCts.Dispose();
+                    _owner._currentCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
+                    linked = _owner._currentCts;
+                    _owner._isPlayingEdge = false;
+                    _owner._mp3Player.Stop();
+                    _owner._edge.Stop();
+                    _owner._synth.SpeakAsyncCancelAll();
+                }
+
+                var edgeStickyFailed = false;
+                await foreach (var (chunk, synthTask) in _queue.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
+                {
+                    linked.Token.ThrowIfCancellationRequested();
+                    byte[]? mp3 = null;
+                    if (!edgeStickyFailed)
+                    {
+                        try
+                        {
+                            mp3 = await synthTask.WaitAsync(linked.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch
+                        {
+                            mp3 = null;
+                        }
+                    }
+
+                    if (mp3 is { Length: > 0 } && !edgeStickyFailed)
+                    {
+                        try
+                        {
+                            lock (_owner._stateLock) { _owner._isPlayingEdge = true; }
+                            await _owner._mp3Player.PlayAsync(mp3, linked.Token).ConfigureAwait(false);
+                            continue;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch
+                        {
+                            edgeStickyFailed = true;
+                        }
+                        finally
+                        {
+                            lock (_owner._stateLock) { _owner._isPlayingEdge = false; }
+                        }
+                    }
+                    else
+                    {
+                        edgeStickyFailed = true;
+                    }
+
+                    linked.Token.ThrowIfCancellationRequested();
+                    await _owner.SpeakLocalAsync(chunk, _voiceId, linked.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                lock (_owner._stateLock)
+                {
+                    _owner._mp3Player.Stop();
+                    _owner._edge.Stop();
+                    _owner._synth.SpeakAsyncCancelAll();
+                }
+                throw;
+            }
+            finally
+            {
+                lock (_owner._stateLock)
+                {
+                    _owner._isPlayingEdge = false;
+                }
+                _owner._queueLock.Release();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (!_completed)
+            {
+                _completed = true;
+                _queue.Writer.TryComplete();
+            }
+
+            await _sessionCts.CancelAsync();
+            try
+            {
+                await _consumerTask.ConfigureAwait(false);
+            }
+            catch
+            {
+                // 忽略收尾异常
+            }
+            _sessionCts.Dispose();
+            _synthSem.Dispose();
         }
     }
 
@@ -279,11 +493,16 @@ public sealed class TtsService : ITtsService, IDisposable
         _disposed = true;
         lock (_stateLock)
         {
+            _isPlayingEdge = false;
+            _currentCts.Cancel();
+            _mp3Player.Stop();
             _edge.Stop();
             _synth.SpeakAsyncCancelAll();
             _currentCts.Dispose();
         }
 
+        (_synthesizer as IDisposable)?.Dispose();
+        _mp3Player.Dispose();
         _synth.Dispose();
         _queueLock.Dispose();
     }

@@ -1,5 +1,6 @@
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 
@@ -64,6 +65,24 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
         ArgumentNullException.ThrowIfNull(action);
 
         T Run() => action(_session().Session?.SessionId ?? string.Empty);
+
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+        {
+            return Task.FromResult(Run());
+        }
+
+        return _dispatcher.InvokeAsync(Run, DispatcherPriority.Normal, cancellationToken).Task;
+    }
+
+    public Task<T> InvokeWithLiveSessionAsync<T>(Func<string, bool, T> action, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        T Run()
+        {
+            var session = _session().Session;
+            return action(session?.SessionId ?? string.Empty, session is not null && TruthAccess.IsUnlocked(session));
+        }
 
         if (_dispatcher is null || _dispatcher.CheckAccess())
         {

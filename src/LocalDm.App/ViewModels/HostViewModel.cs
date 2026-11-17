@@ -178,8 +178,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             () => AskAsync("请再说明一次当前环节的规则。"),
             () => !IsBusy && ShowSuggestions,
             allowReentry: true);
-        ShowMaterialsCommand = new RelayCommand(() => { ShowMaterials = true; return Task.CompletedTask; });
-        ShowConversationCommand = new RelayCommand(() => { ShowMaterials = false; return Task.CompletedTask; });
+        ShowMaterialsCommand = new RelayCommand(() => { ShowPublicHandbook = false; ShowMaterials = true; return Task.CompletedTask; });
+        ShowPublicHandbookCommand = new RelayCommand(() => { ShowMaterials = false; ShowPublicHandbook = true; return Task.CompletedTask; });
+        ShowConversationCommand = new RelayCommand(() => { ShowMaterials = false; ShowPublicHandbook = false; return Task.CompletedTask; });
         CompactCommand = new RelayCommand(() => ManualCompactAsync(), () => CanCompact, allowReentry: true);
         ConfirmCorrectionCommand = new RelayCommand(ConfirmCorrectionAsync, () => HasPendingCorrection && !_session.Busy);
         DismissCorrectionCommand = new RelayCommand(() => { SetPendingCorrection(null); return Task.CompletedTask; });
@@ -347,7 +348,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         && _session.Projection is not null
         && _session.SessionStateText != nameof(SessionState.Prepared);
 
-    /// <summary>主区当前显示哪一屏：对话或公开材料/复盘。</summary>
+    private bool _showPublicHandbook;
+
+    /// <summary>主区当前显示哪一屏：对话、公开材料/复盘或公开流程手册。</summary>
     public bool ShowMaterials
     {
         get => _showMaterials;
@@ -355,22 +358,59 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _showMaterials, value))
             {
+                if (value)
+                {
+                    _showPublicHandbook = false;
+                    OnPropertyChanged(nameof(ShowPublicHandbook));
+                }
                 OnPropertyChanged(nameof(ShowConversation));
+                OnPropertyChanged(nameof(ShowBackToChat));
                 OnPropertyChanged(nameof(ShellTitle));
                 OnShellTitleChanged();
             }
         }
     }
 
-    public bool ShowConversation => !ShowMaterials;
+    public bool ShowPublicHandbook
+    {
+        get => _showPublicHandbook;
+        set
+        {
+            if (SetProperty(ref _showPublicHandbook, value))
+            {
+                if (value)
+                {
+                    _showMaterials = false;
+                    OnPropertyChanged(nameof(ShowMaterials));
+                }
+                OnPropertyChanged(nameof(ShowConversation));
+                OnPropertyChanged(nameof(ShowBackToChat));
+                OnPropertyChanged(nameof(ShellTitle));
+                OnShellTitleChanged();
+            }
+        }
+    }
+
+    public bool ShowConversation => !ShowMaterials && !ShowPublicHandbook;
+
+    public bool ShowBackToChat => ShowMaterials || ShowPublicHandbook;
 
     // 材料页的标题只在顶栏出现一次，正文不再重复
-    public string ShellTitle => ShowMaterials ? MaterialsTitle : "本局对话";
+    public string ShellTitle => ShowPublicHandbook ? "公开流程手册" : ShowMaterials ? MaterialsTitle : "本局对话";
 
     public string MaterialsTitle => _session.HasRevealedText ? "公开材料与复盘" : "已公开材料";
 
     /// <summary>顶栏的材料入口只在真有东西可看时才亮。</summary>
     public bool HasMaterialsTab => _session.ReleasedMaterials.Count > 0 || _session.HasRevealedText;
+
+    /// <summary>经审核为公共流程的组织者手册页（绝不含真相页或主持人私有页）。</summary>
+    public IReadOnlyList<PublicHandbookSection> PublicHandbookSections =>
+        _session.Package?.Segments
+            .Where(s => s.Visibility == SegmentVisibility.Public)
+            .Select((s, index) => new PublicHandbookSection($"公开流程 {index + 1}", s.OriginalText))
+            .ToArray() ?? [];
+
+    public bool HasPublicHandbook => PublicHandbookSections.Count > 0;
 
     /// <summary>对话为空时给一句开场提示，而不是一片空白。</summary>
     public bool HasConversation => Messages.Count > 0;
@@ -386,6 +426,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public RelayCommand AskRulesCommand { get; }
 
     public RelayCommand ShowMaterialsCommand { get; }
+
+    public RelayCommand ShowPublicHandbookCommand { get; }
 
     public RelayCommand ShowConversationCommand { get; }
 
@@ -781,11 +823,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         // 真相与复盘只在该显示时显示：装载新剧本时要复位。
         // 用 TruthAccess 的同一套判定（含「已揭秘后暂停」），否则这里会把大屏关掉。
+        ShowPublicHandbook = false;
         ShowMaterials = TruthAccess.IsUnlocked(session);
         _hadRevealedText = _session.HasRevealedText;
         OnPropertyChanged(nameof(MaterialsTitle));
         OnPropertyChanged(nameof(ShellTitle));
         OnPropertyChanged(nameof(HasMaterialsTab));
+        OnPropertyChanged(nameof(PublicHandbookSections));
+        OnPropertyChanged(nameof(HasPublicHandbook));
         OnPropertyChanged(nameof(ShowOpeningSpeech));
         OnPropertyChanged(nameof(ShowSuggestions));
         OnPropertyChanged(nameof(HasConversation));
@@ -1373,19 +1418,95 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         IsGenerating = true;
         Activity.Begin(ActivityKind.Thinking, thinkingTitle, pipeline, PhaseDetail());
         _session.SetNarrationBusy(true);
+        ChatMessage? streamingMessage = null;
+        var uiDispatcher = System.Windows.Application.Current?.Dispatcher;
         try
         {
-            var (reply, reason, late) = await _director.GenerateOnlyAsync(
-                settings.ModelId!, messages, CancellationToken.None);
-
-            // 已经被停止：晚到的回复不上屏，也不朗读。
-            if (token != _generation || late)
+            var voiceId = EffectiveVoice(settings);
+            void OnAccumulated(string rawSoFar)
             {
+                if (token != _generation)
+                {
+                    return;
+                }
+
+                // 若开头是〔提议：...〕标签行，未收到换行前先不显示在气泡里
+                var trimmed = rawSoFar.TrimStart();
+                if (trimmed.StartsWith('〔') && !rawSoFar.Contains('\n'))
+                {
+                    return;
+                }
+
+                var (preview, _) = CorrectionProposal.Extract(rawSoFar);
+                if (string.IsNullOrWhiteSpace(preview))
+                {
+                    return;
+                }
+
+                void Apply()
+                {
+                    if (token != _generation)
+                    {
+                        return;
+                    }
+
+                    if (streamingMessage is null)
+                    {
+                        streamingMessage = new ChatMessage(ChatAuthor.Host, preview) { IsModelReply = true };
+                        streamingMessage.SetSpeech(
+                            AutoRead ? ChatSpeechState.Speaking : ChatSpeechState.Ready,
+                            AutoRead ? "正在生成并朗读…" : "正在生成…");
+                        Messages.Add(streamingMessage);
+                        OnPropertyChanged(nameof(HasConversation));
+                        OnPropertyChanged(nameof(ShowSuggestions));
+                        _speakingMessage = AutoRead ? streamingMessage : null;
+                        if (AutoRead)
+                        {
+                            IsSpeaking = true;
+                            SpeechState = SpeechState.Speaking;
+                        }
+                    }
+                    else
+                    {
+                        streamingMessage.UpdateStreamingText(preview);
+                    }
+                }
+
+                if (uiDispatcher is null || uiDispatcher.CheckAccess())
+                {
+                    Apply();
+                }
+                else
+                {
+                    uiDispatcher.InvokeAsync(Apply);
+                }
+            }
+
+            var streamResult = await _director.StreamGenerateAndSpeakAsync(
+                settings.ModelId!,
+                messages,
+                AutoRead,
+                voiceId,
+                OnAccumulated,
+                CancellationToken.None);
+
+            // 已经被停止：晚到的回复不上屏，也不朗读，移除未提交的流式气泡。
+            if (token != _generation || streamResult.Late)
+            {
+                if (streamingMessage is not null)
+                {
+                    Messages.Remove(streamingMessage);
+                }
                 return;
             }
 
-            if (reply is null)
+            if (streamResult.FullText is null)
             {
+                if (streamingMessage is not null)
+                {
+                    Messages.Remove(streamingMessage);
+                }
+                var reason = streamResult.PublicReason;
                 LocalDm.Core.Diagnostics.RunLog.Write("Host", "模型没有给出可用内容：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(reason ?? "（没有原因）"));
                 SpeechState = SpeechState.Error;
                 AppendHost(reason ?? "模型这次没有给出可用内容，请检查本机模型服务。", fromModel: false);
@@ -1393,12 +1514,26 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var (shown, correction) = CorrectionProposal.Extract(reply);
-            reply = string.IsNullOrWhiteSpace(shown) ? "好的，请在电脑上确认。" : shown;
+            var (shown, correction) = CorrectionProposal.Extract(streamResult.FullText);
+            var reply = string.IsNullOrWhiteSpace(shown) ? "好的，请在电脑上确认。" : shown;
             OfferCorrection(correction);
 
-            // 模型拥有完整主持资料，自主组织对外回复；不把内部提示词直接显示或朗读。
-            var message = AppendHost(reply);
+            ChatMessage message;
+            if (streamingMessage is not null)
+            {
+                streamingMessage.UpdateStreamingText(reply);
+                streamingMessage.ReplayCommand = new RelayCommand(
+                    () => ReplayMessageAsync(streamingMessage),
+                    () => !IsBusy && streamingMessage.CanReplay,
+                    allowReentry: true);
+                PublishPublicMessage(streamingMessage);
+                MessageAppended?.Invoke(this, streamingMessage);
+                message = streamingMessage;
+            }
+            else
+            {
+                message = AppendHost(reply);
+            }
 
             // 请求成功了才写进本局记忆：失败或被停止时这句话不进记忆，玩家可以重发。
             _conversation.AppendUser(memoryUserText);
@@ -1420,22 +1555,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             IsGenerating = false;
-            IsSpeaking = true;
-            _speakingMessage = message;
-            message.SetSpeech(ChatSpeechState.Speaking, "正在朗读…");
-            SpeechState = SpeechState.Speaking;
-            Activity.SetStep(1, "正在朗读");
-            Activity.SetDetail(PhaseDetail());
-
-            var result = await _director.SpeakApprovedAsync(reply, EffectiveVoice(settings), CancellationToken.None);
-
-            if (token != _generation)
-            {
-                // 停止已经改写过这条消息的状态，这里不要覆盖它。
-                return;
-            }
-
-            if (result.Item is not null)
+            if (streamResult.Spoken)
             {
                 message.SetSpeech(ChatSpeechState.Spoken, "已朗读");
                 SpeechState = SpeechState.Idle;
@@ -1443,9 +1563,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
             else
             {
-                message.SetSpeech(ChatSpeechState.Failed, result.PublicReason ?? "朗读失败，文字已保留。");
+                message.SetSpeech(ChatSpeechState.Failed, streamResult.SpeechFailureReason ?? "朗读失败，文字已保留。");
                 SpeechState = SpeechState.Error;
-                Activity.Fail("朗读没有完成", result.PublicReason ?? "文字已保留，可稍后重播。");
+                Activity.Fail("朗读没有完成", streamResult.SpeechFailureReason ?? "文字已保留，可稍后重播。");
             }
         }
         catch (DomainRuleException ex)
@@ -2034,4 +2154,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             throw new InvalidOperationException("未接线的会话存储不能保存对话记忆。");
     }
 }
+
+public sealed record PublicHandbookSection(string Title, string Text);
 

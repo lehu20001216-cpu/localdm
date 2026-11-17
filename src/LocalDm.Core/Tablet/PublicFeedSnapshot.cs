@@ -46,4 +46,8 @@ public interface IAuthoritativeSessionSource
 {
     /// <summary>在对局切换的同一串行边界内读取当前实时对局 ID（无对局时为空串）并执行 <paramref name="action"/>。</summary>
     Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken);
+
+    /// <summary>在对局切换的同一串行边界内同时读取实时对局 ID 与真相解锁状态（用于真相页等服务端访问隔离）。</summary>
+    Task<T> InvokeWithLiveSessionAsync<T>(Func<string, bool, T> action, CancellationToken cancellationToken) =>
+        InvokeWithCurrentSessionAsync(sessionId => action(sessionId, false), cancellationToken);
 }

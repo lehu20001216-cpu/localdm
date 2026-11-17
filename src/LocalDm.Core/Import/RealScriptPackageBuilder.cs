@@ -27,6 +27,15 @@ public static class RealScriptPackageBuilder
 
         /// <summary>线索卡牌：按编号发放的公共材料。</summary>
         Material = 2,
+
+        /// <summary>组织者/主持人手册。</summary>
+        Organizer = 3,
+
+        /// <summary>独立真相/复盘手册。</summary>
+        Truth = 4,
+
+        /// <summary>显式忽略的分组。</summary>
+        Ignore = 5,
     }
 
     /// <summary>一个已提取的页：来自导入管线的 SourceSpan 集合。</summary>
@@ -104,7 +113,24 @@ public static class RealScriptPackageBuilder
         ScriptFlow? flow = null,
         TabletManifest? tablet = null)
     {
-        rule ??= ScriptLayeringRule.Default;
+        rule ??= ScriptLayeringRule.FromFlow(flow);
+
+        // 公共页必须由人工确认且绑定当前来源的审核指纹。
+        // 未审核的公开声明不得通过 PC 文本、公共投影或平板原稿泄漏。
+        var requestedPublic = rule.PublicPageRefs.Count > 0 || rule.PublicOrganizerPages.Count > 0;
+        var reviewedLayering = flow?.Layering;
+        var authorizedPublic = reviewedLayering is { PublicLayerReviewConfirmed: true }
+            && !string.IsNullOrWhiteSpace(reviewedLayering.PublicLayerReviewFingerprint)
+            && string.Equals(
+                reviewedLayering.PublicLayerReviewFingerprint,
+                ScriptLayering.ComputeReviewFingerprint(sourceFiles, reviewedLayering),
+                StringComparison.Ordinal);
+        var publicReviewRequired = requestedPublic && !authorizedPublic;
+        if (publicReviewRequired)
+        {
+            // 只撤销公开授权；Truth/Ignore 优先级和原始引用保持不变。
+            rule = rule with { PublicPageRefs = [], PublicOrganizerPages = [] };
+        }
 
         var spans = pages.Select(p => new SourceSpan
         {
@@ -124,25 +150,45 @@ public static class RealScriptPackageBuilder
             span.Validate(fileById);
         }
 
+        var ambiguousGroupPages = pages
+            .GroupBy(p => (p.Group, p.PageNumber))
+            .Where(g => g.Select(p => p.FileId).Distinct(StringComparer.Ordinal).Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet();
+
         var segments = new List<CanonicalSegment>();
+        var usedSegmentIds = new HashSet<string>(StringComparer.Ordinal);
         var ignored = 0;
+        var pageVisibilityBySpan = new Dictionary<string, SegmentVisibility>(StringComparer.Ordinal);
         foreach (var page in pages)
         {
-            if (rule.IsIgnored(page.Group, page.PageNumber))
+            if (rule.IsIgnored(page.Group, page.PageNumber, page.FileId, ambiguousGroupPages))
             {
                 ignored++;
                 continue;
             }
 
+            var vis = rule.VisibilityFor(page.Group, page.PageNumber, page.FileId, ambiguousGroupPages);
+            pageVisibilityBySpan[page.SpanId] = vis;
+
+            var baseId = string.IsNullOrEmpty(page.PageLabel) || ambiguousGroupPages.Contains((page.Group, page.PageNumber))
+                ? (ambiguousGroupPages.Contains((page.Group, page.PageNumber))
+                    ? $"seg-{page.Group}-{page.FileId}-p{page.PageNumber}"
+                    : $"seg-{page.Group}-p{page.PageNumber}")
+                : $"seg-{page.Group}-{page.PageLabel}";
+            var segmentId = baseId;
+            var suffix = 2;
+            while (!usedSegmentIds.Add(segmentId))
+            {
+                segmentId = $"{baseId}-{suffix++}";
+            }
+
             segments.Add(new CanonicalSegment
             {
-                // 用文件名区分正面与卡背，避免同号页互相覆盖
-                SegmentId = string.IsNullOrEmpty(page.PageLabel)
-                    ? $"seg-{page.Group}-p{page.PageNumber}"
-                    : $"seg-{page.Group}-{page.PageLabel}",
+                SegmentId = segmentId,
                 OriginalText = page.Text,
                 SourceSpanIds = [page.SpanId],
-                Visibility = rule.VisibilityFor(page.Group, page.PageNumber),
+                Visibility = vis,
                 ReleasePhaseId = null,
             });
         }
@@ -156,12 +202,12 @@ public static class RealScriptPackageBuilder
         var truthSegments = segments.Where(s => s.Visibility == SegmentVisibility.Truth).ToArray();
 
         // 角色本 / 线索卡牌的分流：采信导入源头标注的 GroupKind（事实），
-        // 未标注时才退回目录名启发式。分组名一旦被误判成线索卡堆，
-        // 该私有分组名就会进 MaterialIds，进而进入公共投影 —— 这是秘密隔离的红线。
+        // 且角色本绝不能包含已被标记为 Truth/Public/Ignored 的页。
         var roleGroups = pages
-            .Where(p => !string.Equals(p.Group, rule.OrganizerGroupName, StringComparison.Ordinal)
+            .Where(p => !rule.IsNonRoleGroup(p.Group)
                         && !string.IsNullOrWhiteSpace(p.Group)
-                        && ResolveGroupKind(p) == ExtractedGroupKind.Role)
+                        && ResolveGroupKind(p) == ExtractedGroupKind.Role
+                        && pageVisibilityBySpan.GetValueOrDefault(p.SpanId, SegmentVisibility.Truth) == SegmentVisibility.Private)
             .GroupBy(p => p.Group, StringComparer.Ordinal)
             .Select(g => new RoleIndex
             {
@@ -172,7 +218,7 @@ public static class RealScriptPackageBuilder
             .ToArray();
 
         var materialItems = pages
-            .Where(p => !string.Equals(p.Group, rule.OrganizerGroupName, StringComparison.Ordinal)
+            .Where(p => !rule.IsNonRoleGroup(p.Group)
                         && !string.IsNullOrWhiteSpace(p.Group)
                         && ResolveGroupKind(p) == ExtractedGroupKind.Material)
             .GroupBy(p => p.Group, StringComparer.Ordinal)
@@ -192,7 +238,7 @@ public static class RealScriptPackageBuilder
         // 只按来源算指纹的话，同一批材料换成另一套流程会得到完全相同的包身份，
         // 旧存档就会静默接受新流程、跳过新增环节；平板清单同理：
         // 改了名称或切片参数必须得到新版本，旧局才不会静默换卡、换名。
-        var contentHash = ContentHash(manifestHash, playerCount, phases, tablet);
+        var contentHash = ContentHash(manifestHash, playerCount, phases, segments, tablet);
 
         var keyFacts = segments
             .Where(s => s.Visibility != SegmentVisibility.Private)
@@ -215,6 +261,11 @@ public static class RealScriptPackageBuilder
             toolComplete: true,
             continuationPending: false,
             DeclaredIgnoredPages(pages, flow));
+
+        if (publicReviewRequired)
+        {
+            readiness = Blocked(readiness, "PUBLIC_LAYER_REVIEW_REQUIRED");
+        }
 
         // 流程没有来源依据就不许开局：宁可停在 NeedsReview，也不要替剧本编一个默认流程。
         // 这里不给 ScriptValidator 加新参数，是因为「流程是否已声明」是装配阶段的事实。
@@ -260,6 +311,9 @@ public static class RealScriptPackageBuilder
             PlayerCount = playerCount,
             ManifestHash = manifestHash,
             ContentHash = contentHash,
+            PublicLayerReviewFingerprint = flow?.Layering?.PublicLayerReviewConfirmed == true
+                ? ScriptLayering.ComputePackageReviewFingerprint(sourceFiles, spans, segments)
+                : null,
             SourceFiles = sourceFiles,
             Spans = spans,
             Segments = segments,
@@ -306,7 +360,7 @@ public static class RealScriptPackageBuilder
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(tablet);
 
-        var contentHash = ContentHash(package.ManifestHash, package.PlayerCount, package.Phases, tablet);
+        var contentHash = ContentHash(package.ManifestHash, package.PlayerCount, package.Phases, package.Segments, tablet);
         return package with
         {
             // 包标识跟着内容指纹走：重新准备得到的是另一份包，
@@ -328,6 +382,7 @@ public static class RealScriptPackageBuilder
         string manifestHash,
         int playerCount,
         IReadOnlyList<ScriptPhase> phases,
+        IReadOnlyList<CanonicalSegment> segments,
         TabletManifest? tablet)
     {
         var builder = new StringBuilder();
@@ -335,6 +390,13 @@ public static class RealScriptPackageBuilder
             .Append("|manifest=").Append(manifestHash)
             .Append("|players=").Append(playerCount)
             .Append('\n');
+
+        foreach (var segment in segments.OrderBy(s => s.SegmentId, StringComparer.Ordinal))
+        {
+            builder.Append("seg=").Append(segment.SegmentId)
+                .Append('|').Append((int)segment.Visibility)
+                .Append('\n');
+        }
 
         foreach (var phase in phases)
         {
@@ -358,6 +420,8 @@ public static class RealScriptPackageBuilder
         {
             builder.Append("tablet=").Append(tablet.ManifestVersion)
                 .Append('|').Append(tablet.AssetRootFingerprint)
+                .Append('|').Append(string.Join(',', tablet.PublicHandbookPageAssetIds))
+                .Append('|').Append(string.Join(',', tablet.TruthPageAssetIds))
                 .Append('\n');
 
             foreach (var group in tablet.Groups.Values.OrderBy(g => g.GroupName, StringComparer.Ordinal))
@@ -416,19 +480,38 @@ public static class RealScriptPackageBuilder
         IReadOnlyList<ExtractedPage> pages,
         ScriptFlow? flow)
     {
-        if (flow?.Layering is not { OrganizerGroup: { } group } layering || layering.IgnoredPages.Count == 0)
+        if (flow?.Layering is not { } layering)
         {
             return [];
         }
 
-        return
-        [
-            .. pages
-                .Where(page => string.Equals(page.Group, group, StringComparison.Ordinal))
-                .Select(page => page.FileId)
-                .Distinct(StringComparer.Ordinal)
-                .SelectMany(fileId => layering.IgnoredPages.Select(page => (fileId, page))),
-        ];
+        var result = new HashSet<(string FileId, int PageNumber)>();
+        if (!string.IsNullOrWhiteSpace(layering.OrganizerGroup) && layering.IgnoredPages.Count > 0)
+        {
+            foreach (var fileId in pages
+                         .Where(page => string.Equals(page.Group, layering.OrganizerGroup, StringComparison.Ordinal))
+                         .Select(page => page.FileId)
+                         .Distinct(StringComparer.Ordinal))
+            {
+                foreach (var page in layering.IgnoredPages)
+                {
+                    result.Add((fileId, page));
+                }
+            }
+        }
+
+        foreach (var ignoredRef in layering.IgnoredPageRefs)
+        {
+            foreach (var page in pages.Where(p =>
+                         string.Equals(p.Group, ignoredRef.GroupName, StringComparison.Ordinal)
+                         && p.PageNumber == ignoredRef.PageNumber
+                         && (ignoredRef.FileId is null || string.Equals(p.FileId, ignoredRef.FileId, StringComparison.Ordinal))))
+            {
+                result.Add((page.FileId, page.SourcePageNumber));
+            }
+        }
+
+        return result;
     }
 
     private static ReadinessReport Blocked(ReadinessReport report, string issue) => report with

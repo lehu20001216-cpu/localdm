@@ -78,11 +78,27 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public int HandbookPageCount => _snapshot.Inner?.HandbookPageCount ?? 0;
 
+    public int PublicHandbookPageCount => _snapshot.Inner?.PublicHandbookPageCount ?? 0;
+
+    public int TruthPageCount => _snapshot.Inner?.TruthPageCount ?? 0;
+
     public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {
         if (_snapshot.Inner is { } inner)
         {
             return inner.TryGetHandbookPage(pageNumber, out bytes, out contentType);
+        }
+
+        bytes = [];
+        contentType = "application/octet-stream";
+        return false;
+    }
+
+    public bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType)
+    {
+        if (_snapshot.Inner is { } inner)
+        {
+            return inner.TryGetTruthPage(pageNumber, out bytes, out contentType);
         }
 
         bytes = [];

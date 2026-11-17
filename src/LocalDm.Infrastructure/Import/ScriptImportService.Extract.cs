@@ -31,14 +31,6 @@ public sealed partial class ScriptImportService
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "没有任何要识别的材料分组。");
         }
 
-        if (!usable.Any(group => group.Kind == ScriptGroupKind.Organizer))
-        {
-            // 没有组织者手册就没有真相页与流程依据：这一条不能跳过。
-            throw new DomainRuleException(
-                DomainErrorCode.INVALID_INPUT,
-                "必须先确定哪个分组是组织者手册。");
-        }
-
         var files = usable
             .SelectMany(group => group.Files.Select(path => (Group: group, Path: path)))
             .ToArray();
@@ -343,7 +335,9 @@ public sealed partial class ScriptImportService
     {
         ScriptGroupKind.Material => RealScriptPackageBuilder.ExtractedGroupKind.Material,
         ScriptGroupKind.Role => RealScriptPackageBuilder.ExtractedGroupKind.Role,
-        // 组织者手册与「不要的分组」都不标注：手册由分层声明的分组名识别，不参与角色本/线索卡分流。
+        ScriptGroupKind.Organizer => RealScriptPackageBuilder.ExtractedGroupKind.Organizer,
+        ScriptGroupKind.Truth => RealScriptPackageBuilder.ExtractedGroupKind.Truth,
+        ScriptGroupKind.Ignore => RealScriptPackageBuilder.ExtractedGroupKind.Ignore,
         _ => RealScriptPackageBuilder.ExtractedGroupKind.Unknown,
     };
 

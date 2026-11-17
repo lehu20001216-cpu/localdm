@@ -31,9 +31,10 @@ internal static class SqliteSchemaSql
             current_phase_id   TEXT,
             revision           INTEGER NOT NULL,
             released_materials TEXT NOT NULL DEFAULT '[]',
-            vote_summary       TEXT,
-            resume_state       INTEGER,
-            updated_at         INTEGER NOT NULL
+            vote_summary        TEXT,
+            resume_state        INTEGER,
+            vote_round_sequence INTEGER NOT NULL DEFAULT 0,
+            updated_at          INTEGER NOT NULL
         );
 
         CREATE TRIGGER IF NOT EXISTS sessions_revision_non_negative

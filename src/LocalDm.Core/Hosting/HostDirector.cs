@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 
@@ -73,7 +74,7 @@ public sealed class HostDirector
                 LastUsage = completion.Usage;
             }
 
-            return (completion.Content, null, false);
+        return (completion.Content, null, false);
         }
         catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
         {
@@ -93,6 +94,167 @@ public sealed class HostDirector
         finally
         {
             FinishRequest(context.RequestId, linked);
+        }
+    }
+
+    public sealed record HostStreamResult(
+        string? FullText,
+        string? PublicReason,
+        bool Late,
+        bool Spoken,
+        string? SpeechFailureReason);
+
+    /// <summary>
+    /// 流式生成并可选边收句边按 3 路预合成顺序播音。
+    /// 首行「〔提议：...〕」标签由 <see cref="StreamingSentenceSplitter"/> 扣留到换行后剥离，不进语音。
+    /// </summary>
+    public async Task<HostStreamResult> StreamGenerateAndSpeakAsync(
+        string modelId,
+        IReadOnlyList<MagpieMessage> messages,
+        bool autoRead,
+        string? voiceId,
+        Action<string>? onAccumulatedText,
+        CancellationToken cancellationToken = default)
+    {
+        var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
+        ITtsStreamSession? ttsStream = autoRead ? _tts.BeginStream(voiceId) : null;
+        var splitter = new StreamingSentenceSplitter();
+        var full = new StringBuilder();
+        MagpieUsage? usage = null;
+
+        try
+        {
+            await foreach (var chunk in _gateway.StreamAsync(
+                new MagpieCompletionRequest { ModelId = modelId, Messages = messages, Stream = true },
+                linked.Token))
+            {
+                if (!IsLive(context.RequestId, linked))
+                {
+                    return new HostStreamResult(null, "已取消，晚到的回复不会显示。", Late: true, Spoken: false, null);
+                }
+
+                if (chunk.Usage is not null)
+                {
+                    usage = chunk.Usage;
+                }
+
+                if (string.IsNullOrEmpty(chunk.Delta))
+                {
+                    continue;
+                }
+
+                full.Append(chunk.Delta);
+                onAccumulatedText?.Invoke(full.ToString());
+
+                if (ttsStream is not null)
+                {
+                    foreach (var sentence in splitter.Push(chunk.Delta))
+                    {
+                        await ttsStream.EnqueueSentenceAsync(sentence, linked.Token);
+                    }
+                }
+            }
+
+            var text = full.ToString().Trim();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                TrySetStateIfLive(context.RequestId, SpeechState.Error);
+                return new HostStreamResult(null, "模型返回了空内容。", Late: false, Spoken: false, null);
+            }
+
+            lock (_stateLock)
+            {
+                if (!IsLiveLocked(context.RequestId, linked))
+                {
+                    return new HostStreamResult(null, "已取消，晚到的回复不会显示。", Late: true, Spoken: false, null);
+                }
+
+                if (usage is not null)
+                {
+                    LastUsage = usage;
+                }
+            }
+
+            if (ttsStream is null)
+            {
+                TrySetStateIfLive(context.RequestId, SpeechState.Idle);
+                return new HostStreamResult(text, null, Late: false, Spoken: false, null);
+            }
+
+            string? speechError = null;
+            var spoken = false;
+            try
+            {
+                TrySetStateIfLive(context.RequestId, SpeechState.Speaking);
+                foreach (var tail in splitter.Flush())
+                {
+                    await ttsStream.EnqueueSentenceAsync(tail, linked.Token);
+                }
+
+                await ttsStream.CompleteAsync(linked.Token);
+                spoken = true;
+                lock (_stateLock)
+                {
+                    if (IsLiveLocked(context.RequestId, linked))
+                    {
+                        LastItem = new SpeechItem
+                        {
+                            SpeechId = Guid.NewGuid().ToString("N"),
+                            RequestId = context.RequestId,
+                            SafeText = text,
+                            GenerationId = context.GenerationId,
+                        };
+                        _state = SpeechState.Idle;
+                    }
+                }
+            }
+            catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
+            {
+                return new HostStreamResult(text, ex.PublicReason, Late: false, Spoken: false, ex.PublicReason);
+            }
+            catch (OperationCanceledException)
+            {
+                return new HostStreamResult(text, "已停止播音。", Late: false, Spoken: false, "已停止播音。");
+            }
+            catch (DomainRuleException ex)
+            {
+                speechError = ex.PublicReason;
+                TrySetStateIfLive(context.RequestId, SpeechState.Error);
+            }
+
+            return new HostStreamResult(text, null, Late: false, Spoken: spoken, speechError);
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostStreamResult(null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", Late: !wasLive, Spoken: false, null);
+        }
+        catch (DomainRuleException ex)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
+            return new HostStreamResult(null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", Late: !wasLive, Spoken: false, null);
+        }
+        catch (OperationCanceledException)
+        {
+            var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            return new HostStreamResult(null, wasLive ? "已取消。" : "已取消，晚到的回复不会显示。", Late: !wasLive, Spoken: false, null);
+        }
+        finally
+        {
+            if (ttsStream is not null)
+            {
+                await ttsStream.DisposeAsync();
+            }
+
+            FinishRequest(context.RequestId, linked);
+        }
+    }
+
+    private bool IsLive(string requestId, CancellationTokenSource linked)
+    {
+        lock (_stateLock)
+        {
+            return IsLiveLocked(requestId, linked);
         }
     }
 

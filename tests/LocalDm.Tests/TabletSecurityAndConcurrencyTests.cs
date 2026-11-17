@@ -5,9 +5,12 @@ using System.Text.Json;
 using System.Windows.Threading;
 using LocalDm.App;
 using LocalDm.App.ViewModels;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
+using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
+using LocalDm.Infrastructure.Import;
 using LocalDm.Tablet;
 
 namespace LocalDm.Tests;
@@ -164,6 +167,610 @@ public sealed class TabletSecurityAndConcurrencyTests
         Assert.False(string.IsNullOrEmpty(second));
         Assert.NotEqual(first, second);
     }
+
+    [Fact]
+    public async Task Unrevealed_truth_source_page_is_denied()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var pkg = SyntheticPackage.Create();
+            var manifest = new TabletManifest
+            {
+                ManifestVersion = 3,
+                AssetRootFingerprint = "fp-f001-test",
+                Cards = new Dictionary<string, TabletCard>(StringComparer.Ordinal),
+                Groups = new Dictionary<string, TabletGroupPreparationState>(StringComparer.Ordinal),
+                Assets = new Dictionary<string, TabletAsset>(StringComparer.Ordinal)
+                {
+                    ["hb-1"] = new()
+                    {
+                        AssetId = "hb-1",
+                        RelativePath = "hb/1.png",
+                        ContentHash = Sha256Hex("public-page-1"u8),
+                        Kind = TabletAssetKind.HandbookPage,
+                        SourceFileId = "file-hb",
+                        SourcePageNumber = 1,
+                    },
+                    ["hb-2"] = new()
+                    {
+                        AssetId = "hb-2",
+                        RelativePath = "hb/2.png",
+                        ContentHash = Sha256Hex("truth-page-2"u8),
+                        Kind = TabletAssetKind.TruthPage,
+                        SourceFileId = "file-hb",
+                        SourcePageNumber = 2,
+                    },
+                },
+                HandbookPageAssetIds = [],
+                PublicHandbookPageAssetIds = ["hb-1"],
+                TruthPageAssetIds = ["hb-2"],
+            };
+            var assetDir = Path.Combine(root, "assets", manifest.AssetRootFingerprint, "hb");
+            Directory.CreateDirectory(assetDir);
+            await File.WriteAllBytesAsync(Path.Combine(assetDir, "1.png"), "public-page-1"u8.ToArray(), ct);
+            await File.WriteAllBytesAsync(Path.Combine(assetDir, "2.png"), "truth-page-2"u8.ToArray(), ct);
+
+            // 旧版 v3 清单在加载阶段直接 Fail-Closed 拒绝
+            Assert.Throws<InvalidOperationException>(() =>
+                new PackageTabletContent(pkg with { Tablet = manifest }, Path.Combine(root, "assets", manifest.AssetRootFingerprint)));
+
+            // v4 清单：未揭秘前，公共手册可读第 1 页，第 2 页（真相）404；/tablet/truth/source/1 返回 403
+            var v4Manifest = manifest with { ManifestVersion = TabletManifest.CurrentManifestVersion };
+            var content = new PackageTabletContent(pkg with { Tablet = v4Manifest }, Path.Combine(root, "assets", v4Manifest.AssetRootFingerprint));
+            var port = FreePort();
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root);
+            await app.StartAsync(ct);
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "f001device1234567890");
+                var roleId = pkg.Roles[0].RoleId;
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roleId)}", null, ct)).StatusCode);
+
+                using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
+                Assert.Equal(1, book.RootElement.GetProperty("handbookPageCount").GetInt32());
+                Assert.Equal(0, book.RootElement.GetProperty("truthPageCount").GetInt32());
+                Assert.False(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/2", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Truth_marked_role_page_is_denied_before_reveal()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var pdfPath = Path.Combine(root, "role-mixed.pdf");
+            PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+            var pdfHash = TabletAssetBuilder.ComputeFileHash(pdfPath);
+
+            var pages = new[]
+            {
+                new RealScriptPackageBuilder.ExtractedPage
+                {
+                    Group = "角色A",
+                    GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role,
+                    PageNumber = 1,
+                    PageLabel = "p1",
+                    SourcePageNumber = 1,
+                    Text = "角色第一页私有正文",
+                    FileId = "f-role-a",
+                    SpanId = "sp-role-1",
+                },
+                new RealScriptPackageBuilder.ExtractedPage
+                {
+                    Group = "角色A",
+                    GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role,
+                    PageNumber = 2,
+                    PageLabel = "p2",
+                    SourcePageNumber = 2,
+                    Text = "角色本第二页实为隐藏真相",
+                    FileId = "f-role-a",
+                    SpanId = "sp-role-2",
+                },
+            };
+            var sources = new[]
+            {
+                new SourceFile
+                {
+                    FileId = "f-role-a",
+                    PrivatePath = pdfPath,
+                    ContentHash = pdfHash,
+                    PageCount = 2,
+                    Origin = SourceOrder.ManifestOrder,
+                    ToolIdentity = "test",
+                    ParseState = FileParseState.Complete,
+                },
+            };
+            var flow = new ScriptFlow
+            {
+                Layering = new ScriptLayering
+                {
+                    TruthPageRefs = [new ScriptPageRef("角色A", 2, "f-role-a")],
+                },
+                Steps =
+                [
+                    new ScriptFlowStep
+                    {
+                        StepId = "reveal",
+                        Title = "真相",
+                        Kind = ScriptStepKind.Reveal,
+                        SourceRef = "第 2 页",
+                    },
+                ],
+            };
+
+            var built = RealScriptPackageBuilder.Build("混合角色真相包", 4, pages, sources, flow: flow);
+            var assetsDir = Path.Combine(root, "assets");
+            var manifest = TabletPackagePreparer.Prepare(built.Package, assetsDir);
+            var content = new PackageTabletContent(built.Package with { Tablet = manifest }, Path.Combine(assetsDir, manifest.AssetRootFingerprint));
+
+            Assert.DoesNotContain(content.RoleBooks["角色A"].Chapters.SelectMany(c => c.Blocks), b => b.Text.Contains("隐藏真相", StringComparison.Ordinal));
+            Assert.Single(content.RoleBooks["角色A"].SourcePageAssetIds);
+            Assert.Single(manifest.TruthPageAssetIds);
+
+            var port = FreePort();
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root);
+            await app.StartAsync(ct);
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "fb2001device123456");
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=" + Uri.EscapeDataString("角色A"), null, ct)).StatusCode);
+                await client.PostAsync("/tablet/role/open/1", null, ct);
+                await client.PostAsync("/tablet/role/open/2", null, ct);
+
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Unreviewed_existing_v4_manifest_cannot_publish_handbook()
+    {
+        var root = TempDir();
+        try
+        {
+            var pkgDir = Path.Combine(root, "packages");
+            var assetsDir = Path.Combine(root, "assets");
+            Directory.CreateDirectory(pkgDir);
+            Directory.CreateDirectory(assetsDir);
+
+            var pdfPath = Path.Combine(root, "org.pdf");
+            PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+            var pdfHash = TabletAssetBuilder.ComputeFileHash(pdfPath);
+
+            var built = RealScriptPackageBuilder.Build(
+                "未审核v4包",
+                4,
+                [
+                    new RealScriptPackageBuilder.ExtractedPage
+                    {
+                        Group = "组织者手册",
+                        GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer,
+                        PageNumber = 1,
+                        PageLabel = "p1",
+                        SourcePageNumber = 1,
+                        Text = "公开流程页",
+                        FileId = "f-org",
+                        SpanId = "sp-org-1",
+                    },
+                ],
+                [
+                    new SourceFile
+                    {
+                        FileId = "f-org",
+                        PrivatePath = pdfPath,
+                        ContentHash = pdfHash,
+                        PageCount = 2,
+                        Origin = SourceOrder.ManifestOrder,
+                        ToolIdentity = "test",
+                        ParseState = FileParseState.Complete,
+                    },
+                ],
+                flow: new ScriptFlow
+                {
+                    Layering = SignedPublicLayer("组织者手册", 1, "f-org", pdfPath, pdfHash),
+                    Steps =
+                    [
+                        new ScriptFlowStep
+                        {
+                            StepId = "reveal",
+                            Title = "揭秘",
+                            Kind = ScriptStepKind.Reveal,
+                            SourceRef = "第 1 页",
+                        },
+                    ],
+                });
+
+            // 先构造受审核的旧清单，再撤销签名，模拟被遗漏的未审核 v4 资产。
+            var rawManifest = TabletPackagePreparer.Prepare(built.Package, assetsDir, allowPublicHandbook: true);
+            Assert.NotEmpty(rawManifest.PublicHandbookPageAssetIds);
+
+            var unreviewedPackage = built.Package with
+            {
+                PublicLayerReviewFingerprint = null,
+                Tablet = rawManifest,
+            };
+
+            var ensured = TabletMaterials.Ensure(unreviewedPackage, Path.Combine(pkgDir, "pkg.json"));
+            Assert.Empty(ensured.Tablet!.PublicHandbookPageAssetIds);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Public_page_inside_role_pdf_is_available_only_via_handbook()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var pdfPath = Path.Combine(root, "role-and-flow.pdf");
+            PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+            var pdfHash = TabletAssetBuilder.ComputeFileHash(pdfPath);
+
+            var built = RealScriptPackageBuilder.Build(
+                "角色含公开流程包",
+                4,
+                [
+                    new RealScriptPackageBuilder.ExtractedPage
+                    {
+                        Group = "角色A",
+                        GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role,
+                        PageNumber = 1,
+                        PageLabel = "p1",
+                        SourcePageNumber = 1,
+                        Text = "角色A私有正文",
+                        FileId = "f-role-a",
+                        SpanId = "sp-role-1",
+                    },
+                    new RealScriptPackageBuilder.ExtractedPage
+                    {
+                        Group = "角色A",
+                        GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role,
+                        PageNumber = 2,
+                        PageLabel = "p2",
+                        SourcePageNumber = 2,
+                        Text = "公共流程说明页",
+                        FileId = "f-role-a",
+                        SpanId = "sp-role-2",
+                    },
+                ],
+                [
+                    new SourceFile
+                    {
+                        FileId = "f-role-a",
+                        PrivatePath = pdfPath,
+                        ContentHash = pdfHash,
+                        PageCount = 2,
+                        Origin = SourceOrder.ManifestOrder,
+                        ToolIdentity = "test",
+                        ParseState = FileParseState.Complete,
+                    },
+                ],
+                flow: new ScriptFlow
+                {
+                    Layering = SignedPublicLayer("角色A", 2, "f-role-a", pdfPath, pdfHash),
+                    Steps =
+                    [
+                        new ScriptFlowStep
+                        {
+                            StepId = "reveal",
+                            Title = "揭秘",
+                            Kind = ScriptStepKind.Reveal,
+                            SourceRef = "第 2 页",
+                        },
+                    ],
+                });
+
+            var assetsDir = Path.Combine(root, "assets");
+            var manifest = TabletPackagePreparer.Prepare(built.Package, assetsDir, allowPublicHandbook: true);
+            var content = new PackageTabletContent(built.Package with { Tablet = manifest }, Path.Combine(assetsDir, manifest.AssetRootFingerprint));
+
+            Assert.Single(content.RoleBooks["角色A"].SourcePageAssetIds);
+            Assert.Single(manifest.PublicHandbookPageAssetIds);
+
+            var port = FreePort();
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root);
+            await app.StartAsync(ct);
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "fb2011device123456");
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=" + Uri.EscapeDataString("角色A"), null, ct)).StatusCode);
+                await client.PostAsync("/tablet/role/open/1", null, ct);
+
+                // 角色本只有第1页，没有第2页
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+
+                // 公共手册恰好有第2页
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/2", ct)).StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Changed_unreviewed_source_cannot_publish_public_handbook()
+    {
+        var root = TempDir();
+        try
+        {
+            var pkgDir = Path.Combine(root, "packages");
+            var assetsDir = Path.Combine(root, "assets");
+            Directory.CreateDirectory(pkgDir);
+            Directory.CreateDirectory(assetsDir);
+
+            var pdfPath = Path.Combine(root, "org.pdf");
+            PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+            var pdfHash = TabletAssetBuilder.ComputeFileHash(pdfPath);
+
+            var built = RealScriptPackageBuilder.Build(
+                "变更未复核包",
+                4,
+                [
+                    new RealScriptPackageBuilder.ExtractedPage
+                    {
+                        Group = "组织者手册",
+                        GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer,
+                        PageNumber = 1,
+                        PageLabel = "p1",
+                        SourcePageNumber = 1,
+                        Text = "公开流程页",
+                        FileId = "f-org",
+                        SpanId = "sp-org-1",
+                    },
+                ],
+                [
+                    new SourceFile
+                    {
+                        FileId = "f-org",
+                        PrivatePath = pdfPath,
+                        ContentHash = pdfHash,
+                        PageCount = 2,
+                        Origin = SourceOrder.ManifestOrder,
+                        ToolIdentity = "test",
+                        ParseState = FileParseState.Complete,
+                    },
+                ],
+                flow: new ScriptFlow
+                {
+                    Layering = SignedPublicLayer("组织者手册", 1, "f-org", pdfPath, pdfHash),
+                    Steps =
+                    [
+                        new ScriptFlowStep
+                        {
+                            StepId = "reveal",
+                            Title = "揭秘",
+                            Kind = ScriptStepKind.Reveal,
+                            SourceRef = "第 1 页",
+                        },
+                    ],
+                });
+
+            Assert.True(ScriptLayering.VerifyPackageReviewFingerprint(built.Package));
+            var changed = built.Package with
+            {
+                SourceFiles = [built.Package.SourceFiles[0] with { ContentHash = new string('c', 64) }],
+            };
+            Assert.False(ScriptLayering.VerifyPackageReviewFingerprint(changed));
+            var ensured = TabletMaterials.Ensure(changed, Path.Combine(pkgDir, "pkg.json"));
+            Assert.Empty(ensured.Tablet!.PublicHandbookPageAssetIds);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Unreviewed_public_page_is_private_in_built_package()
+    {
+        var root = TempDir();
+        try
+        {
+            var pdfPath = Path.Combine(root, "org.pdf");
+            PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+            var pdfHash = TabletAssetBuilder.ComputeFileHash(pdfPath);
+
+            var built = RealScriptPackageBuilder.Build(
+                "未审核公开段包",
+                4,
+                [
+                    new RealScriptPackageBuilder.ExtractedPage
+                    {
+                        Group = "组织者手册",
+                        GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer,
+                        PageNumber = 1,
+                        PageLabel = "p1",
+                        SourcePageNumber = 1,
+                        Text = "未审核正文",
+                        FileId = "f-org",
+                        SpanId = "sp-org-1",
+                    },
+                ],
+                [
+                    new SourceFile
+                    {
+                        FileId = "f-org",
+                        PrivatePath = pdfPath,
+                        ContentHash = pdfHash,
+                        PageCount = 2,
+                        Origin = SourceOrder.ManifestOrder,
+                        ToolIdentity = "test",
+                        ParseState = FileParseState.Complete,
+                    },
+                ],
+                flow: new ScriptFlow
+                {
+                    Layering = new ScriptLayering
+                    {
+                        OrganizerGroup = "组织者手册",
+                        PublicLayerReviewConfirmed = false,
+                        PublicPageRefs = [new ScriptPageRef("组织者手册", 1, "f-org")],
+                    },
+                    Steps =
+                    [
+                        new ScriptFlowStep
+                        {
+                            StepId = "reveal",
+                            Title = "揭秘",
+                            Kind = ScriptStepKind.Reveal,
+                            SourceRef = "第 1 页",
+                        },
+                    ],
+                });
+
+            Assert.DoesNotContain(built.Package.Segments, s => s.Visibility == SegmentVisibility.Public);
+            Assert.Empty(built.Package.Phases.SelectMany(p => p.PublicSegmentIds));
+            var assetsDir = Path.Combine(root, "assets");
+            var manifest = TabletPackagePreparer.Prepare(built.Package, assetsDir);
+            Assert.Empty(manifest.PublicHandbookPageAssetIds);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Legacy_unreviewed_v3_does_not_publish_handbook_pages()
+    {
+        var root = TempDir();
+        try
+        {
+            var pkgDir = Directory.CreateDirectory(Path.Combine(root, "packages")).FullName;
+            var pkgPath = Path.Combine(pkgDir, "legacy.json");
+            var pdfPath = Path.Combine(root, "legacy-hb.pdf");
+            PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+
+            var basePkg = SyntheticPackage.Create();
+            var hbFile = new SourceFile
+            {
+                FileId = "file-hb-legacy",
+                PrivatePath = pdfPath,
+                ContentHash = TabletAssetBuilder.ComputeFileHash(pdfPath),
+                PageCount = 2,
+                Origin = SourceOrder.ManifestOrder,
+                ToolIdentity = "test",
+                ParseState = FileParseState.Complete,
+            };
+            var hbSpan = new SourceSpan
+            {
+                SpanId = "sp-hb-legacy",
+                FileId = hbFile.FileId,
+                PageNumber = 1,
+                BlockNumber = 0,
+                ToolLocator = "doc:file-hb-legacy/page:1",
+                TextHash = Sha256Hex("legacy-public"u8),
+                OriginalText = "旧包未审核公共段",
+            };
+            var hbSeg = new CanonicalSegment
+            {
+                SegmentId = "seg-hb-legacy-1",
+                OriginalText = "旧包未审核公共段",
+                SourceSpanIds = [hbSpan.SpanId],
+                Visibility = SegmentVisibility.Public,
+            };
+            var pkg = basePkg with
+            {
+                SourceFiles = [hbFile],
+                Spans = [hbSpan],
+                Segments = [hbSeg],
+                Roles = [],
+                Materials = [],
+                Tablet = null,
+            };
+
+            var ensured = TabletMaterials.Ensure(pkg, pkgPath);
+            Assert.NotNull(ensured.Tablet);
+            Assert.Empty(ensured.Tablet!.PublicHandbookPageAssetIds);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static ScriptLayering SignedPublicLayer(string group, int page, string fileId, string pdfPath, string pdfHash)
+    {
+        var layer = new ScriptLayering
+        {
+            OrganizerGroup = group == "组织者手册" ? group : null,
+            PublicLayerReviewConfirmed = true,
+            PublicPageRefs = [new ScriptPageRef(group, page, fileId)],
+        };
+        var source = new SourceFile
+        {
+            FileId = fileId,
+            PrivatePath = pdfPath,
+            ContentHash = pdfHash,
+            PageCount = 2,
+            Origin = SourceOrder.ManifestOrder,
+            ToolIdentity = "test",
+            ParseState = FileParseState.Complete,
+        };
+        return layer with { PublicLayerReviewFingerprint = ScriptLayering.ComputeReviewFingerprint([source], layer) };
+    }
+
+    private static string TempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "localdm-sec-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static string Sha256Hex(ReadOnlySpan<byte> bytes) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
 
     [Fact]
     public async Task RoleReader_source_mode_toggle_focus_persists_across_poll_rerender()

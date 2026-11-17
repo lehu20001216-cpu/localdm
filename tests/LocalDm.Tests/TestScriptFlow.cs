@@ -11,6 +11,11 @@ internal static class TestScriptFlow
     /// <summary>单轮搜证 + 投票 + 真相：5 个环节。</summary>
     public static ScriptFlow SingleRoundWithVote(params string[] searchMaterials) => new()
     {
+        Layering = new ScriptLayering
+        {
+            OrganizerGroup = "组织",
+            PublicPages = [1],
+        },
         Steps =
         [
             Step("read", "阅本", ScriptStepKind.Read, "第 1 页 阅本", publicGroups: ["组织"]),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/app_state.dart';
+import '../data/models.dart';
 import '../main.dart';
 import '../widgets/markdown_text.dart';
 import 'talk.dart';
@@ -102,48 +103,163 @@ Future<void> showReadingSheet(BuildContext context) => _sheet(context, (context)
     });
 
 Future<void> showPhaseSheet(BuildContext context) => _sheet(context, (context) {
-      final ui = AppScope.of(context).ui;
+      final app = AppScope.of(context);
+      final ui = app.ui;
       final scheme = Theme.of(context).colorScheme;
-      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _title(context, '本局进行到：${ui.phaseTitle}'),
-        for (final (i, p) in ui.phases.indexed)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: CircleAvatar(
-              radius: 16,
-              backgroundColor: switch (p.status) {
-                'Current' => scheme.primary,
-                'Done' => scheme.surfaceContainerHighest,
-                _ => Colors.transparent,
-              },
-              foregroundColor: p.status == 'Current' ? scheme.onPrimary : scheme.onSurfaceVariant,
-              child: p.status == 'Done' ? const Icon(Icons.check_rounded, size: 18) : Text('${i + 1}'),
-            ),
-            title: Text(p.title,
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: p.status == 'Current' ? FontWeight.w700 : FontWeight.w400,
-                  color: p.status == 'Upcoming' ? scheme.onSurfaceVariant : scheme.onSurface,
-                )),
-            trailing: p.status == 'Current' ? Text('进行中', style: TextStyle(color: scheme.primary)) : null,
-          ),
-        if (ui.hint != null) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(Icons.lightbulb_outline_rounded, color: scheme.primary),
-              const SizedBox(width: 12),
-              Expanded(child: Text(ui.hint!, style: const TextStyle(fontSize: 16, height: 1.5))),
-            ]),
-          ),
-        ],
-        const SizedBox(height: 16),
-        Text('已发 ${ui.releasedMaterialCount} 份材料，还有 ${ui.pendingMaterialCount} 份待发。推进环节${ui.controlsNote}。',
-            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14)),
-      ]);
+      final actionControls = ui.controls.where((c) => c.visible && c.kind != 'SubmitVote').toList();
+      return _PhaseSheetBody(app: app, ui: ui, scheme: scheme, actionControls: actionControls);
     });
+
+class _PhaseSheetBody extends StatefulWidget {
+  const _PhaseSheetBody({required this.app, required this.ui, required this.scheme, required this.actionControls});
+  final AppState app;
+  final TableUi ui;
+  final ColorScheme scheme;
+  final List<UiControl> actionControls;
+
+  @override
+  State<_PhaseSheetBody> createState() => _PhaseSheetBodyState();
+}
+
+class _PhaseSheetBodyState extends State<_PhaseSheetBody> {
+  String? _selectedVoteTarget;
+  bool _submitting = false;
+
+  Future<void> _confirmAndRunFlow(UiControl ctl) async {
+    // 弹窗前锁定当前权威上下文，防止等待确认期间轮询刷新悄悄替换意图
+    final capturedSessionId = widget.ui.sessionId;
+    final capturedGen = widget.ui.contentGeneration;
+    final capturedPhaseId = widget.ui.phaseId;
+    final capturedRev = widget.ui.revision;
+    final confirmText = switch (ctl.kind) {
+      'Reveal' => '确认公开全部真相？全桌将立即看到结局与复盘页。',
+      'RevertPhase' => '确认退回到上一环节「${widget.ui.previousPhaseTitle ?? '上一环'}」？',
+      'Complete' => '确认结束推进并进入复盘？',
+      'PauseResume' => '确认切换本局暂停/继续状态？',
+      _ => '确认执行「${ctl.label}」？',
+    };
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ctl.label),
+        content: Text(confirmText),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _submitting = true);
+    final res = await widget.app.executeFlow(
+      ctl.kind,
+      sessionId: capturedSessionId,
+      contentGeneration: capturedGen,
+      phaseId: capturedPhaseId,
+      expectedRevision: capturedRev,
+    );
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(res.message)));
+    if (res.ok) Navigator.pop(context);
+  }
+
+  Future<void> _submitVote() async {
+    final target = _selectedVoteTarget;
+    if (target == null || _submitting) return;
+    setState(() => _submitting = true);
+    final res = await widget.app.submitVote(target);
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(res.message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ui = widget.ui;
+    final scheme = widget.scheme;
+    final vote = ui.voteProgress;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _title(context, '本局进行到：${ui.phaseTitle}'),
+      for (final (i, p) in ui.phases.indexed)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: CircleAvatar(
+            radius: 16,
+            backgroundColor: switch (p.status) {
+              'Current' => scheme.primary,
+              'Done' => scheme.surfaceContainerHighest,
+              _ => Colors.transparent,
+            },
+            foregroundColor: p.status == 'Current' ? scheme.onPrimary : scheme.onSurfaceVariant,
+            child: p.status == 'Done' ? const Icon(Icons.check_rounded, size: 18) : Text('${i + 1}'),
+          ),
+          title: Text(p.title,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: p.status == 'Current' ? FontWeight.w700 : FontWeight.w400,
+                color: p.status == 'Upcoming' ? scheme.onSurfaceVariant : scheme.onSurface,
+              )),
+          trailing: p.status == 'Current' ? Text('进行中', style: TextStyle(color: scheme.primary)) : null,
+        ),
+      if (ui.hint != null) ...[
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.lightbulb_outline_rounded, color: scheme.primary),
+            const SizedBox(width: 12),
+            Expanded(child: Text(ui.hint!, style: const TextStyle(fontSize: 16, height: 1.5))),
+          ]),
+        ),
+      ],
+      if (vote != null && vote.canVote) ...[
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('匿名投票（已投 ${vote.submittedCount} / ${vote.requiredCount}）',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final roleId in vote.roles)
+                ChoiceChip(
+                  label: Text(roleId),
+                  selected: _selectedVoteTarget == roleId,
+                  onSelected: _submitting ? null : (_) => setState(() => _selectedVoteTarget = roleId),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: (_selectedVoteTarget == null || _submitting || widget.app.hasVotedThisPhase) ? null : _submitVote,
+              child: Text(widget.app.hasVotedThisPhase ? '已完成匿名投票（等待其他玩家）' : '提交匿名投票'),
+            ),
+          ]),
+        ),
+      ],
+      if (widget.actionControls.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final ctl in widget.actionControls)
+            (ctl.kind == 'Reveal' || ctl.kind == 'RevertPhase')
+                ? OutlinedButton(
+                    onPressed: (!ctl.enabled || _submitting) ? null : () => _confirmAndRunFlow(ctl),
+                    child: Text(ctl.label),
+                  )
+                : FilledButton.tonal(
+                    onPressed: (!ctl.enabled || _submitting) ? null : () => _confirmAndRunFlow(ctl),
+                    child: Text(ctl.label),
+                  ),
+        ]),
+      ],
+      const SizedBox(height: 16),
+      Text('已发 ${ui.releasedMaterialCount} 份材料，还有 ${ui.pendingMaterialCount} 份待发。${ui.controlsNote}。',
+          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14)),
+    ]);
+  }
+}
 
 Future<void> showRoleSheet(BuildContext context) => _sheet(context, (context) {
       final app = AppScope.of(context);

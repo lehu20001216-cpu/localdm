@@ -287,23 +287,437 @@ public sealed class ImportWizardTests
                 var nextRaised = 0;
                 wizard.NextCommand.CanExecuteChanged += (_, _) => nextRaised++;
 
-                // 把唯一的组织者手册改成角色本
-                organizer.Kind = ScriptGroupKind.Role;
+                // 把全部分组改成不进包，NextCommand 必须不可用
+                foreach (var g in wizard.Groups)
+                {
+                    g.Kind = ScriptGroupKind.Ignore;
+                }
 
-                Assert.True(nextRaised > 0, "改动组织者手册类别后，NextCommand 必须收到 CanExecuteChanged 通知。");
-                Assert.False(wizard.NextCommand.CanExecute(null), "缺少组织者手册时 NextCommand 必须不可用。");
+                Assert.True(nextRaised > 0, "改动分组类别后，NextCommand 必须收到 CanExecuteChanged 通知。");
+                Assert.False(wizard.NextCommand.CanExecute(null), "没有任何可进包分组时 NextCommand 必须不可用。");
 
                 nextRaised = 0;
                 // 再改回来
                 organizer.Kind = ScriptGroupKind.Organizer;
 
                 Assert.True(nextRaised > 0, "改回组织者手册后，NextCommand 必须收到 CanExecuteChanged 通知。");
-                Assert.True(wizard.NextCommand.CanExecute(null), "拥有唯一组织者手册时 NextCommand 必须变为可用。");
+                Assert.True(wizard.NextCommand.CanExecute(null), "有可进包分组时 NextCommand 必须变为可用。");
             }
             finally
             {
                 window.Close();
             }
+        });
+    }
+
+    [Fact]
+    public void Two_pdfs_in_same_group_have_independent_page_layers_and_file_refs()
+    {
+        var wizard = NewWizard(Path.GetTempPath());
+        var pages = new[]
+        {
+            new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "A1", FileId = "file-a", SpanId = "sp-a" },
+            new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "B1", FileId = "file-b", SpanId = "sp-b" },
+        };
+        var sources = new[]
+        {
+            new SourceFile { FileId = "file-a", PrivatePath = "a.pdf", ContentHash = new string('a', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            new SourceFile { FileId = "file-b", PrivatePath = "b.pdf", ContentHash = new string('b', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+        };
+        wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "组织", RelativePath = "组织", Files = ["a.pdf", "b.pdf"], Kind = ScriptGroupKind.Organizer, GuessReason = "test" }));
+        var setExt = typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        setExt.Invoke(wizard, [new ScriptExtraction { Pages = pages, Sources = sources, FailedPages = [], BlankFiles = [] }]);
+        var update = typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        update.Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+
+        Assert.Equal(2, wizard.LayeringPages.Count);
+        wizard.LayeringPages[0].Layer = "公共流程";
+        wizard.LayeringPages[1].Layer = "真相";
+        wizard.FlowSteps.Add(new ImportFlowStepRow { Title = "真相", Kind = ScriptStepKind.Reveal });
+        var unconfirmed = wizard.BuildFlow();
+        Assert.False(unconfirmed.Layering!.PublicLayerReviewConfirmed);
+        Assert.Null(unconfirmed.Layering.PublicLayerReviewFingerprint);
+
+        wizard.ConfirmPublicLayerReviewCommand.Execute(null);
+        var flow = wizard.BuildFlow();
+
+        Assert.Single(flow.Layering!.PublicPageRefs);
+        Assert.Equal("file-a", flow.Layering.PublicPageRefs[0].FileId);
+        Assert.Single(flow.Layering.TruthPageRefs);
+        Assert.Equal("file-b", flow.Layering.TruthPageRefs[0].FileId);
+        Assert.Empty(flow.Layering.PublicPages);
+        Assert.True(flow.Layering.PublicLayerReviewConfirmed);
+        Assert.False(string.IsNullOrWhiteSpace(flow.Layering.PublicLayerReviewFingerprint));
+    }
+
+    [Fact]
+    public void BuildFlow_does_not_create_review_proof_without_confirmation()
+    {
+        var wizard = NewWizard(Path.GetTempPath());
+        var pages = new[]
+        {
+            new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "流程", FileId = "file-a", SpanId = "sp-a" },
+        };
+        var sources = new[]
+        {
+            new SourceFile { FileId = "file-a", PrivatePath = "a.pdf", ContentHash = new string('a', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+        };
+        wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "组织", RelativePath = "组织", Files = ["a.pdf"], Kind = ScriptGroupKind.Organizer, GuessReason = "test" }));
+        typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(wizard, [new ScriptExtraction { Pages = pages, Sources = sources, FailedPages = [], BlankFiles = [] }]);
+        typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+
+        wizard.LayeringPages[0].Layer = "公共流程";
+        wizard.FlowSteps.Add(new ImportFlowStepRow { Title = "真相", Kind = ScriptStepKind.Reveal });
+
+        var flow = wizard.BuildFlow();
+        Assert.False(wizard.PublicLayerReviewConfirmed);
+        Assert.False(flow.Layering!.PublicLayerReviewConfirmed);
+        Assert.Null(flow.Layering.PublicLayerReviewFingerprint);
+
+        // 确认后再改动分层，必须使确认失效
+        wizard.ConfirmPublicLayerReviewCommand.Execute(null);
+        Assert.True(wizard.PublicLayerReviewConfirmed);
+        wizard.LayeringPages[0].Layer = "主持人专用";
+        Assert.False(wizard.PublicLayerReviewConfirmed);
+    }
+
+    [Fact]
+    public async Task Role_book_flow_page_can_be_selected_from_visible_wizard_ui()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var requests = new List<MagpieCompletionRequest>();
+            var wizard = NewWizard(root.Path, new CapturingGateway(requests));
+            var view = WizardView(wizard);
+            var window = Show(view);
+            try
+            {
+                var pages = new[]
+                {
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "角色A秘密剧情", FileId = "f-a", SpanId = "sp-a1" },
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 2, PageLabel = "p2", SourcePageNumber = 2, Text = "角色A末尾公共流程页", FileId = "f-a", SpanId = "sp-a2" },
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色B", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "角色B秘密剧情", FileId = "f-b", SpanId = "sp-b1" },
+                };
+                var sources = new[]
+                {
+                    new SourceFile { FileId = "f-a", PrivatePath = "role-a.pdf", ContentHash = new string('a', 64), PageCount = 2, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+                    new SourceFile { FileId = "f-b", PrivatePath = "role-b.pdf", ContentHash = new string('b', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+                };
+                wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "角色A", RelativePath = "角色A", Files = ["role-a.pdf"], Kind = ScriptGroupKind.Role, GuessReason = "test" }));
+                wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "角色B", RelativePath = "角色B", Files = ["role-b.pdf"], Kind = ScriptGroupKind.Role, GuessReason = "test" }));
+                typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .Invoke(wizard, [new ScriptExtraction { Pages = pages, Sources = sources, FailedPages = [], BlankFiles = [] }]);
+                typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+
+                var list = Assert.IsType<System.Windows.Controls.ItemsControl>(view.FindName("FlowDraftPageOptionsList"));
+                var redraftBtn = Assert.IsType<System.Windows.Controls.Button>(view.FindName("RedraftSelectedPagesButton"));
+                Assert.NotNull(view.FindName("ConfirmPublicLayerReviewBox"));
+                Assert.Equal(3, list.Items.Count);
+
+                // 仅勾选角色A的第2页
+                var targetOpt = wizard.FlowDraftPageOptions.Single(o => o.GroupName == "角色A" && o.SourcePageNumber == 2);
+                Assert.DoesNotContain("角色A末尾公共流程页", targetOpt.DisplayLabel, StringComparison.Ordinal);
+                targetOpt.IsSelected = true;
+
+                await wizard.RedraftFlowWithSelectedPagesAsync();
+                var req = Assert.Single(requests);
+                var promptText = string.Join("\n", req.Messages.Select(m => m.Content));
+                Assert.Contains("角色A末尾公共流程页", promptText, StringComparison.Ordinal);
+                Assert.DoesNotContain("角色A秘密剧情", promptText, StringComparison.Ordinal);
+                Assert.DoesNotContain("角色B秘密剧情", promptText, StringComparison.Ordinal);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void Role_group_pages_can_be_classified_as_public_or_truth()
+    {
+        var wizard = NewWizard(Path.GetTempPath());
+        var pages = new[]
+        {
+            new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "私有", FileId = "f-a", SpanId = "sp-1" },
+            new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 2, PageLabel = "p2", SourcePageNumber = 2, Text = "公共", FileId = "f-a", SpanId = "sp-2" },
+            new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 3, PageLabel = "p3", SourcePageNumber = 3, Text = "真相", FileId = "f-a", SpanId = "sp-3" },
+        };
+        var sources = new[]
+        {
+            new SourceFile { FileId = "f-a", PrivatePath = "role-a.pdf", ContentHash = new string('a', 64), PageCount = 3, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+        };
+        wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "角色A", RelativePath = "角色A", Files = ["role-a.pdf"], Kind = ScriptGroupKind.Role, GuessReason = "test" }));
+        typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(wizard, [new ScriptExtraction { Pages = pages, Sources = sources, FailedPages = [], BlankFiles = [] }]);
+        typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+
+        Assert.Equal(3, wizard.LayeringPages.Count);
+        Assert.All(wizard.LayeringPages, r => Assert.Equal("角色私有", r.Layer));
+
+        wizard.LayeringPages[1].Layer = "公共流程";
+        wizard.LayeringPages[2].Layer = "真相";
+        wizard.FlowSteps.Add(new ImportFlowStepRow { Title = "真相", Kind = ScriptStepKind.Reveal });
+        wizard.ConfirmPublicLayerReviewCommand.Execute(null);
+        var flow = wizard.BuildFlow();
+
+        var pub = Assert.Single(flow.Layering!.PublicPageRefs);
+        Assert.Equal(("角色A", "f-a", 2), (pub.GroupName, pub.FileId, pub.PageNumber));
+        var truth = Assert.Single(flow.Layering.TruthPageRefs);
+        Assert.Equal(("角色A", "f-a", 3), (truth.GroupName, truth.FileId, truth.PageNumber));
+    }
+
+    [Fact]
+    public async Task Redraft_preserves_role_truth_and_public_layers()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var requests = new List<MagpieCompletionRequest>();
+            var wizard = NewWizard(root.Path, new CapturingGateway(requests));
+            var view = WizardView(wizard);
+            var window = Show(view);
+            try
+            {
+                var pages = new[]
+                {
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "私有", FileId = "f-a", SpanId = "sp-1" },
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 2, PageLabel = "p2", SourcePageNumber = 2, Text = "公共", FileId = "f-a", SpanId = "sp-2" },
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 3, PageLabel = "p3", SourcePageNumber = 3, Text = "真相", FileId = "f-a", SpanId = "sp-3" },
+                };
+                var sources = new[]
+                {
+                    new SourceFile { FileId = "f-a", PrivatePath = "role-a.pdf", ContentHash = new string('a', 64), PageCount = 3, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+                };
+                wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "角色A", RelativePath = "角色A", Files = ["role-a.pdf"], Kind = ScriptGroupKind.Role, GuessReason = "test" }));
+                typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .Invoke(wizard, [new ScriptExtraction { Pages = pages, Sources = sources, FailedPages = [], BlankFiles = [] }]);
+                typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+
+                wizard.LayeringPages[0].Layer = "角色私有";
+                wizard.LayeringPages[1].Layer = "公共流程";
+                wizard.LayeringPages[2].Layer = "真相";
+
+                wizard.FlowDraftPageOptions.Single(o => o.SourcePageNumber == 2).IsSelected = true;
+                await wizard.RedraftFlowWithSelectedPagesAsync();
+
+                Assert.Equal("角色私有", wizard.LayeringPages[0].Layer);
+                Assert.Equal("公共流程", wizard.LayeringPages[1].Layer);
+                Assert.Equal("真相", wizard.LayeringPages[2].Layer);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Failed_redraft_does_not_clear_reviewed_page_layers()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var wizard = NewWizard(root.Path, new FailingGateway());
+            var window = Show(WizardView(wizard));
+            try
+            {
+                var pages = new[]
+                {
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "私有", FileId = "f-a", SpanId = "sp-1" },
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 2, PageLabel = "p2", SourcePageNumber = 2, Text = "公共", FileId = "f-a", SpanId = "sp-2" },
+                    new RealScriptPackageBuilder.ExtractedPage { Group = "角色A", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role, PageNumber = 3, PageLabel = "p3", SourcePageNumber = 3, Text = "真相", FileId = "f-a", SpanId = "sp-3" },
+                };
+                var sources = new[]
+                {
+                    new SourceFile { FileId = "f-a", PrivatePath = "role-a.pdf", ContentHash = new string('a', 64), PageCount = 3, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+                };
+                wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "角色A", RelativePath = "角色A", Files = ["role-a.pdf"], Kind = ScriptGroupKind.Role, GuessReason = "test" }));
+                typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .Invoke(wizard, [new ScriptExtraction { Pages = pages, Sources = sources, FailedPages = [], BlankFiles = [] }]);
+                typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+
+                wizard.LayeringPages[1].Layer = "公共流程";
+                wizard.LayeringPages[2].Layer = "真相";
+
+                await wizard.RedraftFlowWithSelectedPagesAsync();
+
+                Assert.Equal("公共流程", wizard.LayeringPages[1].Layer);
+                Assert.Equal("真相", wizard.LayeringPages[2].Layer);
+                wizard.FlowSteps[0].Title = "自定义环节";
+                wizard.FlowSteps.Add(new ImportFlowStepRow { Title = "揭秘", Kind = ScriptStepKind.Reveal });
+                var flow = wizard.BuildFlow();
+                Assert.Single(flow.Layering!.PublicPageRefs);
+                Assert.Single(flow.Layering.TruthPageRefs);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Changed_source_same_file_id_invalidates_public_review()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var wizard = NewWizard(root.Path, new CapturingGateway([]));
+            var pagesA = new[]
+            {
+                new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "旧流程", FileId = "f-org", SpanId = "sp-1" },
+            };
+            var sourcesA = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('a', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "组织", RelativePath = "组织", Files = ["org.pdf"], Kind = ScriptGroupKind.Organizer, GuessReason = "test" }));
+            var setExt = typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var update = typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            setExt.Invoke(wizard, [new ScriptExtraction { Pages = pagesA, Sources = sourcesA, FailedPages = [], BlankFiles = [] }]);
+            update.Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+            wizard.LayeringPages[0].Layer = "公共流程";
+            wizard.ConfirmPublicLayerReviewCommand.Execute(null);
+            Assert.True(wizard.PublicLayerReviewConfirmed);
+
+            // 同 FileId、不同 ContentHash 重新提取后，必须撤销公共层确认
+            var sourcesB = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('b', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            setExt.Invoke(wizard, [new ScriptExtraction { Pages = pagesA, Sources = sourcesB, FailedPages = [], BlankFiles = [] }]);
+            await wizard.RedraftFlowWithSelectedPagesAsync();
+
+            Assert.False(wizard.PublicLayerReviewConfirmed);
+            var flow = wizard.BuildFlow();
+            Assert.False(flow.Layering!.PublicLayerReviewConfirmed);
+            Assert.Null(flow.Layering.PublicLayerReviewFingerprint);
+        });
+    }
+
+    [Fact]
+    public async Task Redraft_unchanged_sources_preserves_public_review()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var wizard = NewWizard(root.Path, new CapturingGateway([]));
+            var pagesA = new[]
+            {
+                new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "流程", FileId = "f-org", SpanId = "sp-1" },
+            };
+            var sourcesA = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('a', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "组织", RelativePath = "组织", Files = ["org.pdf"], Kind = ScriptGroupKind.Organizer, GuessReason = "test" }));
+            typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .Invoke(wizard, [new ScriptExtraction { Pages = pagesA, Sources = sourcesA, FailedPages = [], BlankFiles = [] }]);
+            typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+
+            wizard.LayeringPages[0].Layer = "公共流程";
+            wizard.ConfirmPublicLayerReviewCommand.Execute(null);
+            Assert.True(wizard.PublicLayerReviewConfirmed);
+
+            // 源文件未变，仅重新起草流程时应保留审核状态
+            await wizard.RedraftFlowWithSelectedPagesAsync();
+            Assert.True(wizard.PublicLayerReviewConfirmed);
+            var flow = wizard.BuildFlow();
+            Assert.True(flow.Layering!.PublicLayerReviewConfirmed);
+            Assert.False(string.IsNullOrWhiteSpace(flow.Layering.PublicLayerReviewFingerprint));
+        });
+    }
+
+    [Fact]
+    public async Task Added_or_removed_source_page_requires_review()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var wizard = NewWizard(root.Path, new CapturingGateway([]));
+            var pagesA = new[]
+            {
+                new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "流程1", FileId = "f-org", SpanId = "sp-1" },
+            };
+            var sourcesA = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('a', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "组织", RelativePath = "组织", Files = ["org.pdf"], Kind = ScriptGroupKind.Organizer, GuessReason = "test" }));
+            var setExt = typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var update = typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            setExt.Invoke(wizard, [new ScriptExtraction { Pages = pagesA, Sources = sourcesA, FailedPages = [], BlankFiles = [] }]);
+            update.Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+            wizard.LayeringPages[0].Layer = "公共流程";
+            wizard.ConfirmPublicLayerReviewCommand.Execute(null);
+            Assert.True(wizard.PublicLayerReviewConfirmed);
+
+            // 新增页数后必须撤销审核
+            var pagesB = new[]
+            {
+                pagesA[0],
+                new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 2, PageLabel = "p2", SourcePageNumber = 2, Text = "流程2", FileId = "f-org", SpanId = "sp-2" },
+            };
+            var sourcesB = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('a', 64), PageCount = 2, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            setExt.Invoke(wizard, [new ScriptExtraction { Pages = pagesB, Sources = sourcesB, FailedPages = [], BlankFiles = [] }]);
+            Assert.False(wizard.PublicLayerReviewConfirmed);
+        });
+    }
+
+    [Fact]
+    public async Task Changed_source_unreviewed_page_is_not_public_text()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var wizard = NewWizard(root.Path, new CapturingGateway([]));
+            var pagesA = new[]
+            {
+                new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "旧流程", FileId = "f-org", SpanId = "sp-1" },
+            };
+            var sourcesA = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('a', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "组织", RelativePath = "组织", Files = ["org.pdf"], Kind = ScriptGroupKind.Organizer, GuessReason = "test" }));
+            var setExt = typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var update = typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            setExt.Invoke(wizard, [new ScriptExtraction { Pages = pagesA, Sources = sourcesA, FailedPages = [], BlankFiles = [] }]);
+            update.Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+            wizard.LayeringPages[0].Layer = "公共流程";
+            wizard.ConfirmPublicLayerReviewCommand.Execute(null);
+            Assert.True(wizard.PublicLayerReviewConfirmed);
+
+            // 换源：同 FileId、不同 ContentHash，正文改为未揭秘内容
+            var pagesB = new[]
+            {
+                new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "未揭秘真相", FileId = "f-org", SpanId = "sp-1" },
+            };
+            var sourcesB = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('b', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            setExt.Invoke(wizard, [new ScriptExtraction { Pages = pagesB, Sources = sourcesB, FailedPages = [], BlankFiles = [] }]);
+            await wizard.RedraftFlowWithSelectedPagesAsync();
+
+            var flow = wizard.BuildFlow();
+            var built = RealScriptPackageBuilder.Build("换源未复核包", 4, pagesB, sourcesB, flow: flow);
+            Assert.DoesNotContain(built.Package.Segments, s => s.Visibility == SegmentVisibility.Public && s.OriginalText.Contains("未揭秘真相", StringComparison.Ordinal));
         });
     }
 
@@ -592,7 +1006,7 @@ public sealed class ImportWizardTests
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .First();
 
-    private static ImportWizardViewModel NewWizard(string root, FakeGateway? gateway = null, string? blankFileId = null)
+    private static ImportWizardViewModel NewWizard(string root, IMagpieGateway? gateway = null, string? blankFileId = null)
     {
         var dataRoot = Path.Combine(root, "data");
         Directory.CreateDirectory(dataRoot);
@@ -770,6 +1184,36 @@ public sealed class ImportWizardTests
 
     private static readonly byte[] OnePixelPng = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
+    private sealed class FailingGateway : IMagpieGateway
+    {
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["fake-model"]);
+
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult("not valid json");
+    }
+
+    private sealed class CapturingGateway(List<MagpieCompletionRequest> requests) : IMagpieGateway
+    {
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["fake-model"]);
+
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
+        {
+            requests.Add(request);
+            return Task.FromResult(
+                """
+                {
+                  "layering": { "truthPages": [] },
+                  "steps": [
+                    { "stepId": "read", "title": "阅本", "kind": "Read", "hint": "先阅读", "conditions": [], "sourceRef": "第 2 页" },
+                    { "stepId": "reveal", "title": "揭秘", "kind": "Reveal", "hint": "公布", "conditions": [], "sourceRef": "第 2 页" }
+                  ]
+                }
+                """);
+        }
+    }
 
     private sealed class TempRoot : IDisposable
     {

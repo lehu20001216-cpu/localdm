@@ -27,6 +27,10 @@ public sealed class PackageTabletContent : ITabletContent
         _assetRoot = Path.GetFullPath(assetRoot);
         _manifest = package.Tablet
             ?? throw new InvalidOperationException("这个剧本包没有平板清单，要重新准备后才能上平板。");
+        if (_manifest.ManifestVersion != TabletManifest.CurrentManifestVersion)
+        {
+            throw new InvalidOperationException("这个剧本包的平板清单版本已过期，要重新准备后才能上平板。");
+        }
 
         Cards = TabletQueries.BuildCatalog(_manifest);
 
@@ -43,7 +47,11 @@ public sealed class PackageTabletContent : ITabletContent
 
     public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; }
 
-    public int HandbookPageCount => _manifest.HandbookPageAssetIds.Count;
+    public int HandbookPageCount => PublicHandbookPageCount;
+
+    public int PublicHandbookPageCount => _manifest.PublicHandbookPageAssetIds.Count;
+
+    public int TruthPageCount => _manifest.TruthPageAssetIds.Count;
 
     public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {
@@ -51,9 +59,27 @@ public sealed class PackageTabletContent : ITabletContent
         contentType = "application/octet-stream";
 
         if (pageNumber < 1
-            || pageNumber > HandbookPageCount
-            || !_manifest.Assets.TryGetValue(_manifest.HandbookPageAssetIds[pageNumber - 1], out var asset)
+            || pageNumber > PublicHandbookPageCount
+            || !_manifest.Assets.TryGetValue(_manifest.PublicHandbookPageAssetIds[pageNumber - 1], out var asset)
             || asset.Kind != TabletAssetKind.HandbookPage
+            || !TryReadAsset(asset.RelativePath, asset.ContentHash, out bytes, out var path))
+        {
+            return false;
+        }
+
+        contentType = ContentTypeFor(path);
+        return true;
+    }
+
+    public bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType)
+    {
+        bytes = [];
+        contentType = "application/octet-stream";
+
+        if (pageNumber < 1
+            || pageNumber > TruthPageCount
+            || !_manifest.Assets.TryGetValue(_manifest.TruthPageAssetIds[pageNumber - 1], out var asset)
+            || asset.Kind != TabletAssetKind.TruthPage
             || !TryReadAsset(asset.RelativePath, asset.ContentHash, out bytes, out var path))
         {
             return false;
@@ -248,6 +274,14 @@ public sealed class PackageTabletContent : ITabletContent
         IReadOnlyDictionary<string, TabletAsset> assets)
     {
         var spans = package.Spans.ToDictionary(span => span.SpanId, StringComparer.Ordinal);
+        var truthSpanIds = package.Segments
+            .Where(s => s.Visibility == SegmentVisibility.Truth)
+            .SelectMany(s => s.SourceSpanIds)
+            .ToHashSet(StringComparer.Ordinal);
+        var truthPages = truthSpanIds
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
         var rolePageAssets = assets.Values
             .Where(asset => asset.Kind == TabletAssetKind.RolePage)
             .ToDictionary(asset => (asset.SourceFileId, asset.SourcePageNumber));
@@ -265,6 +299,10 @@ public sealed class PackageTabletContent : ITabletContent
                 }
 
                 var key = (span.FileId, span.PageNumber);
+                if (truthSpanIds.Contains(spanId) || truthPages.Contains(key))
+                {
+                    continue;
+                }
                 if (!bySourcePage.TryGetValue(key, out var page))
                 {
                     rolePageAssets.TryGetValue(key, out var asset);
@@ -310,7 +348,8 @@ public sealed class PackageTabletContent : ITabletContent
                 var text = string.Join(
                     "\n",
                     package.Segments
-                        .Where(segment => !usedSegmentIds.Contains(segment.SegmentId)
+                        .Where(segment => segment.Visibility == SegmentVisibility.Private
+                                          && !usedSegmentIds.Contains(segment.SegmentId)
                                           && segment.SourceSpanIds.Any(pageSpanIds.Contains))
                         .Where(segment => usedSegmentIds.Add(segment.SegmentId))
                         .Select(segment => segment.OriginalText)

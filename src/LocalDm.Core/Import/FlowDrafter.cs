@@ -21,8 +21,11 @@ public sealed record FlowDraftInput
 
     public required int PlayerCount { get; init; }
 
-    /// <summary>② 页确认的组织者手册分组名；写进 layering.organizerGroup，不让模型填。</summary>
-    public required string OrganizerGroupName { get; init; }
+    /// <summary>② 页确认的主组织者手册分组名（可空）；写进 layering.organizerGroup，不让模型填。</summary>
+    public string OrganizerGroupName { get; init; } = string.Empty;
+
+    /// <summary>② 页确认的独立真相/复盘手册分组名（0..N 个）。</summary>
+    public IReadOnlyList<string> TruthGroupNames { get; init; } = [];
 
     public required IReadOnlyList<FlowDraftPage> OrganizerPages { get; init; }
 
@@ -64,7 +67,7 @@ public sealed class FlowDrafter
     /// </summary>
     public const string Prompt =
         """
-        你在帮一个剧本杀软件整理流程。下面是组织者手册的全部页面（含真相），读完后输出这本剧本的游戏流程。
+        你在帮一个剧本杀软件整理流程。下面是已选择的流程依据页，读完后输出这本剧本的游戏流程。
         看到这份流程的人可能就是这局的玩家，所以：
         1. title、hint、conditions 只写流程和操作（阅读、调查、讨论、投票、揭秘、复盘该做什么），不写任何剧情、人物关系、线索内容、凶手、手法或结局。
         2. 不写任何角色的秘密，也不写只有读过真相才知道的名词。
@@ -145,7 +148,7 @@ public sealed class FlowDrafter
             ? "角色本分组：无"
             : $"角色本分组：{string.Join("、", input.RoleGroupNames)}");
         user.AppendLine();
-        user.AppendLine("【组织者手册】");
+        user.AppendLine("【已选择的流程依据页】");
         foreach (var page in input.OrganizerPages.OrderBy(page => page.PageNumber))
         {
             user.AppendLine($"第 {page.PageNumber} 页");
@@ -231,7 +234,8 @@ public sealed class FlowDrafter
         var layering = new ScriptLayering
         {
             // 组织者手册的分组名由 ② 页确认，不让模型填。
-            OrganizerGroup = input.OrganizerGroupName,
+            OrganizerGroup = string.IsNullOrWhiteSpace(input.OrganizerGroupName) ? null : input.OrganizerGroupName,
+            TruthGroups = input.TruthGroupNames,
             // 一律置空：导入的人看不到正文，没法确认哪页能上公共屏幕；开场由 AI 主持自己讲。
             PublicPages = [],
             TruthPages = dto.Layering?.TruthPages ?? [],

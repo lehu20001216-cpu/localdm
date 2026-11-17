@@ -28,7 +28,22 @@ public interface IMagpieGateway
         MagpieCompletionRequest request,
         CancellationToken cancellationToken) =>
         new(await CompleteAsync(request, cancellationToken), null);
+
+    /// <summary>
+    /// 流式生成：按 SSE 增量返回文本片段，最后一个块可附带 usage。
+    /// 默认回退到 <see cref="CompleteWithUsageAsync"/>，兼容未实现流式的测试替身。
+    /// </summary>
+    async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
+        MagpieCompletionRequest request,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var completion = await CompleteWithUsageAsync(request, cancellationToken);
+        yield return new MagpieStreamChunk(completion.Content, completion.Usage);
+    }
 }
+
+/// <summary>流式生成返回的一段增量文字及可选用量。</summary>
+public sealed record MagpieStreamChunk(string Delta, MagpieUsage? Usage = null);
 
 /// <summary>
 /// 一次模型调用的 token 用量。
@@ -75,6 +90,45 @@ public interface ITtsService
 
     /// <summary>当前是否在播音。</summary>
     bool IsSpeaking { get; }
+
+    /// <summary>开启一次流式按句播音会话；默认回退为逐句排队调用 <see cref="SpeakAsync"/>。</summary>
+    ITtsStreamSession BeginStream(string? voiceId) => new FallbackTtsStreamSession(this, voiceId);
+}
+
+/// <summary>流式播音会话：边收句边预合成并按顺序播放，CompleteAsync 等待全部播完。</summary>
+public interface ITtsStreamSession : IAsyncDisposable
+{
+    Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken);
+    Task CompleteAsync(CancellationToken cancellationToken);
+}
+
+internal sealed class FallbackTtsStreamSession(ITtsService tts, string? voiceId) : ITtsStreamSession
+{
+    private readonly List<string> _pending = [];
+    private int _seq;
+
+    public async Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            return;
+        }
+
+        _pending.Add(rawText);
+        var seq = Interlocked.Increment(ref _seq);
+        var item = new SpeechItem
+        {
+            SpeechId = $"stream-{seq}",
+            RequestId = $"stream-req-{seq}",
+            GenerationId = $"gen-{seq}",
+            SafeText = rawText,
+        };
+        await tts.SpeakAsync(item, voiceId, cancellationToken);
+    }
+
+    public Task CompleteAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
 /// <summary>

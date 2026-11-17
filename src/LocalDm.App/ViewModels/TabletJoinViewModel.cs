@@ -28,6 +28,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly string _webRoot;
     private readonly ITabletSpeech? _speech;
     private readonly ITabletUiSource? _ui;
+    private readonly ITabletFlow? _flow;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SwitchableTabletContent _content = new();
     private ScriptPackage? _package;
@@ -41,12 +42,18 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private BitmapImage? _qrCode;
     private volatile bool _disposed;
 
-    public TabletJoinViewModel(IPublicFeedSource feed, string? contentRoot = null, ITabletSpeech? speech = null, ITabletUiSource? ui = null)
+    public TabletJoinViewModel(
+        IPublicFeedSource feed,
+        string? contentRoot = null,
+        ITabletSpeech? speech = null,
+        ITabletUiSource? ui = null,
+        ITabletFlow? flow = null)
     {
         _feed = feed;
         _webRoot = contentRoot ?? AppContext.BaseDirectory;
         _speech = speech;
         _ui = ui;
+        _flow = flow;
         ToggleCommand = new RelayCommand(() => IsRunning ? StopAsync() : StartAsync());
         OpenCommand = new RelayCommand(() =>
         {
@@ -163,7 +170,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 WebApplication? server = null;
                 try
                 {
-                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://0.0.0.0:{port}"], _webRoot, _speech, ui: _ui);
+                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://0.0.0.0:{port}"], _webRoot, _speech, ui: _ui, flow: _flow);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;
@@ -236,17 +243,30 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
         var state = server.Services.GetRequiredService<TabletSpikeState>();
         var claimed = state.ClaimedRoles;
+        var admins = state.AdminRoles.ToHashSet(StringComparer.Ordinal);
         var joined = _content.Roles.Where(r => claimed.Contains(r.RoleId, StringComparer.Ordinal)).ToArray();
         JoinedSummary = joined.Length == 0
             ? string.Empty
-            : $"已加入 {joined.Length} / {_content.Roles.Count}：{string.Join("、", joined.Select(r => r.DisplayName))}";
+            : $"已加入 {joined.Length} / {_content.Roles.Count}：{string.Join("、", joined.Select(r => admins.Contains(r.RoleId) ? $"{r.DisplayName}(管)" : r.DisplayName))}";
         JoinedRoles = joined
-            .Select(r => new JoinedRole(r.DisplayName, new RelayCommand(() =>
+            .Select(r =>
             {
-                state.ReleaseRole(r.RoleId);
-                TabletSessions.RaiseChanged();
-                return Task.CompletedTask;
-            })))
+                var isAdmin = admins.Contains(r.RoleId);
+                return new JoinedRole(
+                    r.DisplayName,
+                    isAdmin,
+                    new RelayCommand(() =>
+                    {
+                        state.ReleaseRole(r.RoleId);
+                        TabletSessions.RaiseChanged();
+                        return Task.CompletedTask;
+                    }),
+                    new RelayCommand(() =>
+                    {
+                        state.SetRoleAdmin(r.RoleId, !isAdmin);
+                        return Task.CompletedTask;
+                    }));
+            })
             .ToArray();
     }
 
@@ -319,5 +339,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     }
 }
 
-/// <summary>电脑上显示的一个已认领角色，带释放命令。</summary>
-public sealed record JoinedRole(string DisplayName, RelayCommand ReleaseCommand);
+/// <summary>电脑上显示的一个已认领角色，带释放与管理员授权命令。</summary>
+public sealed record JoinedRole(
+    string DisplayName,
+    bool IsAdmin,
+    RelayCommand ReleaseCommand,
+    RelayCommand ToggleAdminCommand)
+{
+    public string AdminLabel => IsAdmin ? "取消管理员" : "设为管理员";
+}

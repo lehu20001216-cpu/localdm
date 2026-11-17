@@ -68,6 +68,7 @@ public sealed class ImportGroupRow : ObservableObject
     public IReadOnlyList<ImportKindOption> KindOptions { get; } =
     [
         new("组织者手册", ScriptGroupKind.Organizer),
+        new("真相手册", ScriptGroupKind.Truth),
         new("角色本", ScriptGroupKind.Role),
         new("线索卡", ScriptGroupKind.Material),
         new("不进包", ScriptGroupKind.Ignore),
@@ -276,16 +277,24 @@ public sealed class ImportLayeringPageRow : ObservableObject
         _layer = layer;
     }
 
+    public string GroupName { get; init; } = string.Empty;
+
+    public string FileId { get; init; } = string.Empty;
+
+    public string FileName { get; init; } = string.Empty;
+
     public int PageNumber { get; }
 
     /// <summary>这一页没有识别到文字；只有人把它改成「不入包」才算确认过。</summary>
     public bool HasNoText { get; init; }
 
-    public string PageLabel => $"第 {PageNumber} 页";
+    public string PageLabel => string.IsNullOrEmpty(GroupName)
+        ? (string.IsNullOrEmpty(FileName) ? $"第 {PageNumber} 页" : $"{FileName} · 第 {PageNumber} 页")
+        : (string.IsNullOrEmpty(FileName) ? $"{GroupName} · 第 {PageNumber} 页" : $"{GroupName} · {FileName} · 第 {PageNumber} 页");
 
-    public IReadOnlyList<string> LayerOptions { get; } = ["真相", "主持人专用", "不入包"];
+    public IReadOnlyList<string> LayerOptions { get; } = ["公共流程", "真相", "主持人专用", "角色私有", "不入包"];
 
-    /// <summary>真相 / 主持人专用 / 不入包。切换只改分层，不显示内容。</summary>
+    /// <summary>真相 / 主持人专用 / 角色私有 / 不入包。切换只改分层，不显示内容。</summary>
     public string Layer
     {
         get => _layer;
@@ -294,6 +303,49 @@ public sealed class ImportLayeringPageRow : ObservableObject
             if (SetProperty(ref _layer, value))
             {
                 Changed?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+}
+
+/// <summary>流程起草依据页选项：只显示安全的文件名与页号，不显示任何正文。</summary>
+public sealed class FlowDraftPageOption : ObservableObject
+{
+    private bool _isSelected;
+    private readonly Action<FlowDraftPageOption, bool> _onSelectionChanged;
+
+    public FlowDraftPageOption(
+        string groupName,
+        string fileId,
+        int sourcePageNumber,
+        string displayLabel,
+        bool isSelected,
+        Action<FlowDraftPageOption, bool> onSelectionChanged)
+    {
+        GroupName = groupName;
+        FileId = fileId;
+        SourcePageNumber = sourcePageNumber;
+        DisplayLabel = displayLabel;
+        _isSelected = isSelected;
+        _onSelectionChanged = onSelectionChanged;
+    }
+
+    public string GroupName { get; }
+
+    public string FileId { get; }
+
+    public int SourcePageNumber { get; }
+
+    public string DisplayLabel { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (SetProperty(ref _isSelected, value))
+            {
+                _onSelectionChanged(this, value);
             }
         }
     }
@@ -329,6 +381,8 @@ public sealed class ImportWizardViewModel : ObservableObject
     private string _readinessText = string.Empty;
     private bool _canStartAfterBuild;
     private string _importingText = string.Empty;
+    private bool _publicLayerReviewConfirmed;
+    private string? _confirmedSourceSignature;
 
     public ImportWizardViewModel(
         string dataRoot,
@@ -349,6 +403,29 @@ public sealed class ImportWizardViewModel : ObservableObject
         AddStepCommand = new RelayCommand(() => { AddStep(); return Task.CompletedTask; });
         BuildCommand = new RelayCommand(BuildAsync, () => CanBuild);
         OpenBuiltCommand = new RelayCommand(OpenBuiltAsync, () => _canStartAfterBuild);
+        RedraftSelectedPagesCommand = new RelayCommand(() => RedraftFlowWithSelectedPagesAsync(), () => !Busy && _extraction is not null);
+        ConfirmPublicLayerReviewCommand = new RelayCommand(() =>
+        {
+            PublicLayerReviewConfirmed = true;
+            return Task.CompletedTask;
+        }, () => !Busy);
+        Groups.CollectionChanged += (_, e) =>
+        {
+            PublicLayerReviewConfirmed = false;
+            if (e.NewItems is not null)
+            {
+                foreach (ImportGroupRow row in e.NewItems)
+                {
+                    row.PropertyChanged += (_, args) =>
+                    {
+                        if (args.PropertyName == nameof(ImportGroupRow.Kind))
+                        {
+                            PublicLayerReviewConfirmed = false;
+                        }
+                    };
+                }
+            }
+        };
     }
 
     /// <summary>本次导入建好的包可以打开了。</summary>
@@ -362,6 +439,47 @@ public sealed class ImportWizardViewModel : ObservableObject
     public ObservableCollection<ImportFlowStepRow> FlowSteps { get; } = [];
 
     public ObservableCollection<ImportLayeringPageRow> LayeringPages { get; } = [];
+
+    public ObservableCollection<FlowDraftPageOption> FlowDraftPageOptions { get; } = [];
+
+    public RelayCommand RedraftSelectedPagesCommand { get; }
+
+    public RelayCommand ConfirmPublicLayerReviewCommand { get; }
+
+    public bool PublicLayerReviewConfirmed
+    {
+        get => _publicLayerReviewConfirmed;
+        set
+        {
+            if (SetProperty(ref _publicLayerReviewConfirmed, value))
+            {
+                _confirmedSourceSignature = value ? ComputeExtractionSourceSignature(_extraction) : null;
+                ConfirmPublicLayerReviewCommand.RaiseCanExecuteChanged();
+            }
+            else if (value)
+            {
+                _confirmedSourceSignature = ComputeExtractionSourceSignature(_extraction);
+            }
+        }
+    }
+
+    private static string? ComputeExtractionSourceSignature(ScriptExtraction? extraction)
+    {
+        if (extraction is null)
+        {
+            return null;
+        }
+
+        var files = string.Join('\n', extraction.Sources
+            .OrderBy(s => s.FileId, StringComparer.Ordinal)
+            .Select(s => $"{s.FileId}|{s.ContentHash}|{s.PageCount}"));
+        var pages = string.Join(';', extraction.Pages
+            .OrderBy(p => p.Group, StringComparer.Ordinal)
+            .ThenBy(p => p.FileId, StringComparer.Ordinal)
+            .ThenBy(p => p.PageNumber)
+            .Select(p => $"{p.Group}:{p.FileId}:{p.PageNumber}"));
+        return $"{files}\n---\n{pages}";
+    }
 
     public ImportWizardStep Step
     {
@@ -510,9 +628,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     public bool CanGoNext => !Busy && Step switch
     {
         ImportWizardStep.Folder => Directory.Exists(FolderPath) && PlayerCount is >= 4 and <= 6,
-        ImportWizardStep.Groups => Groups.Count(group => group.Kind != ScriptGroupKind.Ignore) > 0
-                                   && Groups.Any(group => group.Kind == ScriptGroupKind.Organizer)
-                                   && Groups.Count(group => group.Kind == ScriptGroupKind.Organizer) == 1,
+        ImportWizardStep.Groups => Groups.Count(group => group.Kind != ScriptGroupKind.Ignore) > 0,
         ImportWizardStep.Flow => CanBuild,
         _ => false,
     };
@@ -569,8 +685,15 @@ public sealed class ImportWizardViewModel : ObservableObject
 
     private void SetExtraction(ScriptExtraction? extraction)
     {
+        var previousSignature = ComputeExtractionSourceSignature(_extraction);
+        var nextSignature = ComputeExtractionSourceSignature(extraction);
         _extraction = extraction;
         _blankFilesConfirmed = false;
+        if (extraction is null || !string.Equals(previousSignature, nextSignature, StringComparison.Ordinal))
+        {
+            PublicLayerReviewConfirmed = false;
+            _confirmedSourceSignature = null;
+        }
         OnPropertyChanged(nameof(BlankFilesConfirmed));
         OnPropertyChanged(nameof(ExtractionIssueText));
         OnPropertyChanged(nameof(HasBlankFiles));
@@ -681,20 +804,10 @@ public sealed class ImportWizardViewModel : ObservableObject
         }
     }
 
-    /// <summary>② 页的提醒：缺组织者手册、多个候选、角色本数与人数不一致。只提分组名。</summary>
+    /// <summary>② 页的提醒：角色本数与人数不一致。只提分组名。</summary>
     private string BuildGroupWarnings(ScriptScanResult scan)
     {
         var warnings = new List<string>();
-        if (scan.NeedsOrganizerChoice)
-        {
-            warnings.Add("没有分组像是组织者手册：请把其中一组改成「组织者手册」。");
-        }
-
-        if (scan.HasMultipleOrganizerCandidates)
-        {
-            warnings.Add("有多个分组像是组织者手册：只能保留一个。");
-        }
-
         var roleCount = Groups.Count(group => group.Kind == ScriptGroupKind.Role);
         if (roleCount != PlayerCount)
         {
@@ -761,8 +874,12 @@ public sealed class ImportWizardViewModel : ObservableObject
             }
 
             SetExtraction(extraction);
+            var nonRoleGroups = Groups
+                .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
+                .Select(row => row.Name)
+                .ToHashSet(StringComparer.Ordinal);
             _truthPageTexts = extraction.Pages
-                .Where(page => string.Equals(page.Group, OrganizerGroupName, StringComparison.Ordinal))
+                .Where(page => nonRoleGroups.Contains(page.Group))
                 .Select(page => page.Text)
                 .ToArray();
 
@@ -798,6 +915,9 @@ public sealed class ImportWizardViewModel : ObservableObject
     /// <summary>起草流程并按剧透检查标出要重写的条目。</summary>
     private async Task DraftFlowAsync(CancellationToken cancellationToken)
     {
+        var preservedLayers = LayeringPages.ToDictionary(
+            p => (p.GroupName, p.FileId, p.PageNumber),
+            p => p.Layer);
         ClearFlowSteps();
         DraftFailureReason = null;
         DraftAttempts = 0;
@@ -806,15 +926,38 @@ public sealed class ImportWizardViewModel : ObservableObject
             return;
         }
 
+        var organizerGroupNames = Groups
+            .Where(row => row.Kind == ScriptGroupKind.Organizer)
+            .Select(row => row.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        var truthGroupNames = Groups
+            .Where(row => row.Kind == ScriptGroupKind.Truth)
+            .Select(row => row.Name)
+            .ToArray();
+        var truthGroupSet = truthGroupNames.ToHashSet(StringComparer.Ordinal);
+        var selectedFlowPages = _selectedFlowDraftPages;
+        var fileById = _extraction.Sources.ToDictionary(f => f.FileId, f => Path.GetFileName(f.PrivatePath), StringComparer.Ordinal);
+        var draftPages = selectedFlowPages.Count > 0
+            ? _extraction.Pages
+                .Where(page => !truthGroupSet.Contains(page.Group)
+                               && selectedFlowPages.Contains((page.Group, page.FileId, page.PageNumber)))
+                .Select(page =>
+                {
+                    var fileName = fileById.GetValueOrDefault(page.FileId, page.FileId);
+                    return new FlowDraftPage(page.PageNumber, $"[{page.Group} {fileName} 第{page.PageNumber}页]\n{page.Text}");
+                })
+                .ToArray()
+            : _extraction.Pages
+                .Where(page => organizerGroupNames.Contains(page.Group))
+                .Select(page => new FlowDraftPage(page.PageNumber, page.Text))
+                .ToArray();
         var input = new FlowDraftInput
         {
             Title = Title,
             PlayerCount = PlayerCount,
             OrganizerGroupName = OrganizerGroupName ?? string.Empty,
-            OrganizerPages = _extraction.Pages
-                .Where(page => string.Equals(page.Group, OrganizerGroupName, StringComparison.Ordinal))
-                .Select(page => new FlowDraftPage(page.PageNumber, page.Text))
-                .ToArray(),
+            TruthGroupNames = truthGroupNames,
+            OrganizerPages = draftPages,
             MaterialGroupNames = _extraction.Pages
                 .Where(page => page.GroupKind == RealScriptPackageBuilder.ExtractedGroupKind.Material)
                 .Select(page => page.Group)
@@ -833,7 +976,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             DraftFailureReason = "还没有选择主持模型";
             Status = "还没有选择主持模型：流程要等模型起草。请先在偏好设置里选模型。";
             AddBlankStep();
-            UpdateLayeringPages(truthPages: [], ignoredPages: []);
+            UpdateLayeringPages(truthPages: [], ignoredPages: [], preservedLayers: preservedLayers);
             return;
         }
 
@@ -845,7 +988,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             DraftFailureReason = result.FailureReason;
             Status = "AI 没能起草流程：" + result.FailureReason + " 请自行填写环节。";
             AddBlankStep();
-            UpdateLayeringPages(truthPages: [], ignoredPages: []);
+            UpdateLayeringPages(truthPages: [], ignoredPages: [], preservedLayers: preservedLayers);
             return;
         }
 
@@ -862,7 +1005,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             });
         }
 
-        UpdateLayeringPages(result.Flow.Layering?.TruthPages ?? [], result.Flow.Layering?.IgnoredPages ?? []);
+        UpdateLayeringPages(result.Flow.Layering?.TruthPages ?? [], result.Flow.Layering?.IgnoredPages ?? [], preservedLayers: preservedLayers);
         ApplySpoilerCheck();
     }
 
@@ -903,44 +1046,144 @@ public sealed class ImportWizardViewModel : ObservableObject
         RaiseCommandStates();
     }
 
-    /// <summary>④ 页的分层摘要：只有页数与页号范围。</summary>
-    private void UpdateLayeringPages(IReadOnlyList<int> truthPages, IReadOnlyList<int> ignoredPages)
+    private readonly HashSet<(string Group, string FileId, int PageNumber)> _selectedFlowDraftPages = [];
+
+    /// <summary>供人工勾选跨来源流程依据页（例如在无组织者手册时选取角色本的某一页）。</summary>
+    public void SetFlowDraftPageSelected(string groupName, string fileId, int pageNumber, bool selected)
     {
-        LayeringPages.Clear();
-        var organizerPages = _extraction?.Pages
-            .Where(page => string.Equals(page.Group, OrganizerGroupName, StringComparison.Ordinal))
-            .Select(page => page.PageNumber)
-            .OrderBy(page => page)
-            .ToArray() ?? [];
-
-        // 没识别到文字的页（封底、纯插图）也列出来，由人改成「不入包」确认放行；默认不放行。
-        // shortcut: 只对 PDF 手册按文件内页号补页；手册是多个图片文件时没有这样的页号。
-        var organizerFileIds = _extraction?.Pages
-            .Where(page => string.Equals(page.Group, OrganizerGroupName, StringComparison.Ordinal))
-            .Select(page => page.FileId)
-            .ToHashSet(StringComparer.Ordinal) ?? [];
-        var noTextPages = _extraction?.Sources
-            .Where(file => organizerFileIds.Contains(file.FileId) && ScriptFileTypes.IsPdf(file.PrivatePath))
-            .SelectMany(file => Enumerable.Range(1, file.PageCount))
-            .Except(organizerPages)
-            .Distinct()
-            .OrderBy(page => page)
-            .ToArray() ?? [];
-        organizerPages = [.. organizerPages.Concat(noTextPages).OrderBy(page => page)];
-
-        foreach (var page in organizerPages)
+        var key = (groupName, fileId, pageNumber);
+        if (selected)
         {
-            var layer = truthPages.Contains(page)
-                ? "真相"
-                : ignoredPages.Contains(page)
-                    ? "不入包"
-                    : "主持人专用";
-            var row = new ImportLayeringPageRow(page, layer) { HasNoText = noTextPages.Contains(page) };
-            row.Changed += (_, _) => OnPropertyChanged(nameof(LayeringNotice));
-            LayeringPages.Add(row);
+            _selectedFlowDraftPages.Add(key);
+        }
+        else
+        {
+            _selectedFlowDraftPages.Remove(key);
+        }
+    }
+
+    public Task RedraftFlowWithSelectedPagesAsync(CancellationToken cancellationToken = default) =>
+        DraftFlowAsync(cancellationToken);
+
+    /// <summary>④ 页的分层摘要：按 (GroupName, FileId, PageNumber) 独立收集每份 PDF/图片页，绝不合并不同文件的同页号。</summary>
+    private void UpdateLayeringPages(
+        IReadOnlyList<int> truthPages,
+        IReadOnlyList<int> ignoredPages,
+        ScriptLayering? existingLayering = null,
+        IReadOnlyDictionary<(string Group, string FileId, int PageNumber), string>? preservedLayers = null)
+    {
+        var allPreserved = preservedLayers is not null && preservedLayers.Count > 0;
+        if (!allPreserved)
+        {
+            PublicLayerReviewConfirmed = false;
+        }
+        LayeringPages.Clear();
+        FlowDraftPageOptions.Clear();
+        var reviewGroups = Groups
+            .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth or ScriptGroupKind.Role)
+            .ToDictionary(row => row.Name, row => row.Kind, StringComparer.Ordinal);
+
+        var fileById = _extraction?.Sources.ToDictionary(f => f.FileId, StringComparer.Ordinal)
+            ?? new Dictionary<string, SourceFile>(StringComparer.Ordinal);
+        var collected = new List<(string Group, ScriptGroupKind GroupKind, string FileId, string FileName, int PageNumber, bool HasNoText, bool MultiFileGroup)>();
+
+        foreach (var (groupName, groupKind) in reviewGroups)
+        {
+            var groupExtracted = _extraction?.Pages
+                .Where(page => string.Equals(page.Group, groupName, StringComparison.Ordinal))
+                .ToArray() ?? [];
+            var groupFileIds = groupExtracted
+                .Select(page => page.FileId)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(id => id, StringComparer.Ordinal)
+                .ToArray();
+            var multiFile = groupFileIds.Length > 1;
+            var hasAmbiguousPageNumbers = groupExtracted
+                .GroupBy(p => p.PageNumber)
+                .Any(g => g.Select(p => p.FileId).Distinct(StringComparer.Ordinal).Count() > 1);
+
+            foreach (var fileId in groupFileIds)
+            {
+                var filePages = groupExtracted
+                    .Where(page => string.Equals(page.FileId, fileId, StringComparison.Ordinal))
+                    .Select(page => page.PageNumber)
+                    .Distinct()
+                    .OrderBy(p => p)
+                    .ToArray();
+                var fileName = fileById.TryGetValue(fileId, out var src) ? Path.GetFileName(src.PrivatePath) : fileId;
+                var noTextPages = src is not null && ScriptFileTypes.IsPdf(src.PrivatePath)
+                    ? Enumerable.Range(1, src.PageCount).Except(filePages).Distinct().OrderBy(p => p).ToArray()
+                    : Array.Empty<int>();
+
+                foreach (var page in filePages.Concat(noTextPages).Distinct().OrderBy(p => p))
+                {
+                    collected.Add((groupName, groupKind, fileId, fileName, page, noTextPages.Contains(page), hasAmbiguousPageNumbers || (multiFile && src is not null && ScriptFileTypes.IsPdf(src.PrivatePath))));
+                }
+            }
         }
 
-        LayeringSummary = BuildLayeringSummary(organizerPages.Length, truthPages, ignoredPages);
+        foreach (var item in collected)
+        {
+            var isTruthGroup = item.GroupKind == ScriptGroupKind.Truth;
+            var isRoleGroup = item.GroupKind == ScriptGroupKind.Role;
+            bool MatchesRef(IReadOnlyList<ScriptPageRef>? refs) =>
+                refs is not null && refs.Any(r =>
+                    string.Equals(r.GroupName, item.Group, StringComparison.Ordinal)
+                    && r.PageNumber == item.PageNumber
+                    && (r.FileId is null || string.Equals(r.FileId, item.FileId, StringComparison.Ordinal)));
+
+            var layer = preservedLayers is not null && preservedLayers.TryGetValue((item.Group, item.FileId, item.PageNumber), out var prevLayer)
+                ? prevLayer
+                : isTruthGroup || MatchesRef(existingLayering?.TruthPageRefs)
+                ? "真相"
+                : MatchesRef(existingLayering?.PublicPageRefs)
+                    ? "公共流程"
+                    : MatchesRef(existingLayering?.IgnoredPageRefs)
+                        ? "不入包"
+                        : MatchesRef(existingLayering?.HostOnlyPageRefs)
+                            ? "主持人专用"
+                            : isRoleGroup
+                                ? "角色私有"
+                                : !item.MultiFileGroup && existingLayering?.PublicPages.Contains(item.PageNumber) == true
+                                    ? "公共流程"
+                                    : !item.MultiFileGroup && truthPages.Contains(item.PageNumber)
+                                        ? "真相"
+                                        : !item.MultiFileGroup && ignoredPages.Contains(item.PageNumber)
+                                            ? "不入包"
+                                            : "主持人专用";
+            var row = new ImportLayeringPageRow(item.PageNumber, layer)
+            {
+                GroupName = item.Group,
+                FileId = item.FileId,
+                FileName = item.MultiFileGroup ? item.FileName : string.Empty,
+                HasNoText = item.HasNoText,
+            };
+            row.Changed += (_, _) =>
+            {
+                PublicLayerReviewConfirmed = false;
+                OnPropertyChanged(nameof(LayeringNotice));
+            };
+            LayeringPages.Add(row);
+
+            if (item.GroupKind is ScriptGroupKind.Organizer or ScriptGroupKind.Role)
+            {
+                var isSelected = _selectedFlowDraftPages.Contains((item.Group, item.FileId, item.PageNumber));
+                var label = string.IsNullOrEmpty(item.FileName)
+                    ? $"{item.Group} · 第 {item.PageNumber} 页"
+                    : $"{item.Group} · {item.FileName} · 第 {item.PageNumber} 页";
+                FlowDraftPageOptions.Add(new FlowDraftPageOption(
+                    item.Group,
+                    item.FileId,
+                    item.PageNumber,
+                    label,
+                    isSelected,
+                    (opt, sel) => SetFlowDraftPageSelected(opt.GroupName, opt.FileId, opt.SourcePageNumber, sel)));
+            }
+        }
+
+        RedraftSelectedPagesCommand.RaiseCanExecuteChanged();
+        var primaryPages = collected.Where(c => c.GroupKind == ScriptGroupKind.Organizer).Select(c => c.PageNumber).ToArray();
+        LayeringSummary = BuildLayeringSummary(primaryPages.Length, truthPages, ignoredPages);
         OnPropertyChanged(nameof(LayeringNotice));
     }
 
@@ -1107,19 +1350,65 @@ public sealed class ImportWizardViewModel : ObservableObject
     public ScriptFlow BuildFlow()
     {
         var steps = MakeStepIdsUnique(FlowSteps.Select((row, index) => row.ToStep(index)));
-        var truthPages = LayeringPages.Where(page => page.Layer == "真相").Select(page => page.PageNumber).ToArray();
-        var ignoredPages = LayeringPages.Where(page => page.Layer == "不入包").Select(page => page.PageNumber).ToArray();
+        var primaryOrganizer = OrganizerGroupName;
+        var truthGroups = Groups.Where(row => row.Kind == ScriptGroupKind.Truth).Select(row => row.Name).ToArray();
+        string GroupOf(ImportLayeringPageRow page) =>
+            !string.IsNullOrEmpty(page.GroupName) ? page.GroupName : (primaryOrganizer ?? string.Empty);
+        string? FileOf(ImportLayeringPageRow page) =>
+            string.IsNullOrEmpty(page.FileId) ? null : page.FileId;
+
+        var publicRefs = LayeringPages
+            .Where(page => page.Layer == "公共流程" && !string.IsNullOrEmpty(GroupOf(page)))
+            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber, FileOf(page)))
+            .ToArray();
+        var truthRefs = LayeringPages
+            .Where(page => page.Layer == "真相" && !string.IsNullOrEmpty(GroupOf(page)))
+            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber, FileOf(page)))
+            .ToArray();
+        var hostOnlyRefs = LayeringPages
+            .Where(page => page.Layer == "主持人专用" && !string.IsNullOrEmpty(GroupOf(page)))
+            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber, FileOf(page)))
+            .ToArray();
+        var ignoredRefs = LayeringPages
+            .Where(page => page.Layer == "不入包" && !string.IsNullOrEmpty(GroupOf(page)))
+            .Select(page => new ScriptPageRef(GroupOf(page), page.PageNumber, FileOf(page)))
+            .ToArray();
+
+        var hasAmbiguousPrimary = !string.IsNullOrEmpty(primaryOrganizer)
+            && LayeringPages.Where(p => string.Equals(p.GroupName, primaryOrganizer, StringComparison.Ordinal))
+                .GroupBy(p => p.PageNumber)
+                .Any(g => g.Select(p => p.FileId).Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).Count() > 1);
+
+        var publicPages = hasAmbiguousPrimary ? [] : LayeringPages.Where(page => page.Layer == "公共流程" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
+        var truthPages = hasAmbiguousPrimary ? [] : LayeringPages.Where(page => page.Layer == "真相" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
+        var ignoredPages = hasAmbiguousPrimary ? [] : LayeringPages.Where(page => page.Layer == "不入包" && (string.IsNullOrEmpty(page.GroupName) || string.Equals(page.GroupName, primaryOrganizer, StringComparison.Ordinal))).Select(page => page.PageNumber).ToArray();
+
+        var confirmedForCurrentSources = PublicLayerReviewConfirmed
+            && _extraction is not null
+            && string.Equals(_confirmedSourceSignature, ComputeExtractionSourceSignature(_extraction), StringComparison.Ordinal);
+
+        var layering = new ScriptLayering
+        {
+            OrganizerGroup = primaryOrganizer,
+            TruthGroups = truthGroups,
+            GroupKinds = Groups.ToDictionary(row => row.Name, row => row.Kind.ToString(), StringComparer.Ordinal),
+            PublicPages = publicPages,
+            TruthPages = truthPages,
+            IgnoredPages = ignoredPages,
+            PublicPageRefs = publicRefs,
+            TruthPageRefs = truthRefs,
+            HostOnlyPageRefs = hostOnlyRefs,
+            IgnoredPageRefs = ignoredRefs,
+            PublicLayerReviewConfirmed = confirmedForCurrentSources,
+        };
+        var reviewFingerprint = confirmedForCurrentSources && _extraction is not null
+            ? ScriptLayering.ComputeReviewFingerprint(_extraction.Sources, layering)
+            : null;
+
         return new ScriptFlow
         {
             Steps = steps,
-            Layering = new ScriptLayering
-            {
-                OrganizerGroup = OrganizerGroupName,
-                GroupKinds = Groups.ToDictionary(row => row.Name, row => row.Kind.ToString(), StringComparer.Ordinal),
-                PublicPages = [],
-                TruthPages = truthPages,
-                IgnoredPages = ignoredPages,
-            },
+            Layering = layering with { PublicLayerReviewFingerprint = reviewFingerprint },
         };
     }
 
@@ -1232,7 +1521,7 @@ public sealed class ImportWizardViewModel : ObservableObject
         Title = package.Title;
         PlayerCount = package.PlayerCount;
         var storyRoot = CommonSourceRoot(package);
-        if (storyRoot is null || flow?.Layering?.OrganizerGroup is null)
+        if (storyRoot is null || flow?.Layering is null)
         {
             Status = "找不到这本剧本的原始文件夹，请重新导入一次。";
             return;
@@ -1293,8 +1582,12 @@ public sealed class ImportWizardViewModel : ObservableObject
             }
 
             SetExtraction(extraction);
+            var nonRoleGroups = Groups
+                .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
+                .Select(row => row.Name)
+                .ToHashSet(StringComparer.Ordinal);
             _truthPageTexts = extraction.Pages
-                .Where(page => string.Equals(page.Group, OrganizerGroupName, StringComparison.Ordinal))
+                .Where(page => nonRoleGroups.Contains(page.Group))
                 .Select(page => page.Text)
                 .ToArray();
 
@@ -1313,7 +1606,10 @@ public sealed class ImportWizardViewModel : ObservableObject
                 });
             }
 
-            UpdateLayeringPages(existing.Layering?.TruthPages ?? [], existing.Layering?.IgnoredPages ?? []);
+            UpdateLayeringPages(
+                existing.Layering?.TruthPages ?? [],
+                existing.Layering?.IgnoredPages ?? [],
+                existing.Layering);
             ApplySpoilerCheck();
             Step = ImportWizardStep.Flow;
             Status = "改完环节后确认，会生成新版本的包。";

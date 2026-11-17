@@ -146,27 +146,157 @@ public sealed record ScriptFlowStep
     public bool NeedsReview => string.IsNullOrWhiteSpace(SourceRef);
 }
 
+/// <summary>按分组、文件与页号精确定位一页（兼容散图多文件各自页号为 0/1 的情况）。</summary>
+public sealed record ScriptPageRef(string GroupName, int PageNumber, string? FileId = null);
+
 /// <summary>
-/// 组织者手册的分层声明。
-///
-/// 手册里的页分成三类：可以上公共屏幕的、只有揭秘后才能公开的真相页、
-/// 以及完全不进剧本包的页。手册里剩下的页都是主持人专用页（Private）——
-/// 它们不属于任何角色，所以照样进入 DM 的主持资料。
+/// 组织者手册与真相卷的分层声明。
+/// 显式区分公共流程页、真相页与不入包页；其余未声明页一律保守归为主持人专用页（Private）。
 /// </summary>
 public sealed record ScriptLayering
 {
-    /// <summary>组织者手册所在的导入目录名，例如「组织」。</summary>
+    /// <summary>主组织者手册所在的导入目录名（旧字段兼容）。</summary>
     public string? OrganizerGroup { get; init; }
 
-    /// <summary>导入时确认过的每个分组的类别（分组名 → 类别名），重新整理流程时照原样恢复；旧流程文件没有这项。</summary>
+    /// <summary>独立真相/复盘手册目录名列表（0..N 个）。</summary>
+    public IReadOnlyList<string> TruthGroups { get; init; } = [];
+
+    /// <summary>导入时确认过的每个分组的类别（分组名 → 类别名），重新整理流程时照原样恢复。</summary>
     public IReadOnlyDictionary<string, string> GroupKinds { get; init; } = new Dictionary<string, string>();
 
-    /// <summary>可以上公共屏幕的页（开场信等）。</summary>
+    /// <summary>可以上公共屏幕的页（旧整型列表兼容，按 OrganizerGroup 匹配）。</summary>
     public IReadOnlyList<int> PublicPages { get; init; } = [];
 
-    /// <summary>真相页：揭秘后才上公共屏幕。</summary>
+    /// <summary>真相页：揭秘后才上公共屏幕（旧整型列表兼容，按 OrganizerGroup 匹配）。</summary>
     public IReadOnlyList<int> TruthPages { get; init; } = [];
 
-    /// <summary>完全不进剧本包的页（封底、「后面是真相」警告页等）。</summary>
+    /// <summary>完全不进剧本包的页（旧整型列表兼容，按 OrganizerGroup 匹配）。</summary>
     public IReadOnlyList<int> IgnoredPages { get; init; } = [];
+
+    /// <summary>跨组/按文件精确指定的公共流程页。</summary>
+    public IReadOnlyList<ScriptPageRef> PublicPageRefs { get; init; } = [];
+
+    /// <summary>跨组/按文件精确指定的真相复盘页。</summary>
+    public IReadOnlyList<ScriptPageRef> TruthPageRefs { get; init; } = [];
+
+    /// <summary>跨组/按文件精确指定的主持人专用页。</summary>
+    public IReadOnlyList<ScriptPageRef> HostOnlyPageRefs { get; init; } = [];
+
+    /// <summary>跨组/按文件精确指定的不入包页。</summary>
+    public IReadOnlyList<ScriptPageRef> IgnoredPageRefs { get; init; } = [];
+
+    /// <summary>逐文件公共流程页是否已由人工显式确认。</summary>
+    public bool PublicLayerReviewConfirmed { get; init; }
+
+    /// <summary>逐文件公共流程页人工审核指纹（绑定文件哈希+页号+最终层级）。</summary>
+    public string? PublicLayerReviewFingerprint { get; init; }
+
+    public static string ComputePackageReviewFingerprint(
+        IReadOnlyList<SourceFile> files,
+        IReadOnlyList<SourceSpan> spans,
+        IReadOnlyList<CanonicalSegment> segments)
+    {
+        var spanLookup = spans.ToLookup(s => (s.FileId, s.PageNumber));
+        var visibilityBySpan = new Dictionary<string, SegmentVisibility>(StringComparer.Ordinal);
+        foreach (var segment in segments)
+        {
+            foreach (var spanId in segment.SourceSpanIds)
+            {
+                if (!visibilityBySpan.TryGetValue(spanId, out var existing)
+                    || segment.Visibility == SegmentVisibility.Truth
+                    || (existing == SegmentVisibility.Private && segment.Visibility == SegmentVisibility.Public))
+                {
+                    visibilityBySpan[spanId] = segment.Visibility;
+                }
+            }
+        }
+
+        var entries = new List<string>();
+        foreach (var file in files.OrderBy(f => f.FileId, StringComparer.Ordinal))
+        {
+            for (var page = 1; page <= file.PageCount; page++)
+            {
+                var visibilities = spanLookup[(file.FileId, page)]
+                    .Select(s => visibilityBySpan.GetValueOrDefault(s.SpanId, SegmentVisibility.Private))
+                    .ToArray();
+                var effective = visibilities.Length == 0
+                    ? "Ignored"
+                    : visibilities.Contains(SegmentVisibility.Truth)
+                        ? "Truth"
+                        : visibilities.Contains(SegmentVisibility.Public)
+                            ? "Public"
+                            : "Private";
+                entries.Add($"{file.FileId}|{file.ContentHash}|{page}|{effective}");
+            }
+        }
+
+        var raw = "layer-review-v2\n" + string.Join('\n', entries);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)));
+    }
+
+    public static bool VerifyPackageReviewFingerprint(ScriptPackage package)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        if (string.IsNullOrWhiteSpace(package.PublicLayerReviewFingerprint))
+        {
+            return false;
+        }
+
+        var expected = ComputePackageReviewFingerprint(package.SourceFiles, package.Spans, package.Segments);
+        return string.Equals(package.PublicLayerReviewFingerprint, expected, StringComparison.Ordinal);
+    }
+
+    public static string ComputeReviewFingerprint(
+        IReadOnlyList<SourceFile> files,
+        ScriptLayering layering)
+    {
+        var hashByFile = files.ToDictionary(f => f.FileId, f => f.ContentHash, StringComparer.Ordinal);
+        // 审核凭据必须同时绑定全部来源文件与新旧分层规则。
+        // 旧 PublicPages 不能因没有 ScriptPageRef 就绕过内容哈希核验。
+        var entries = new List<string>();
+        foreach (var file in files)
+        {
+            entries.Add($"file|{file.FileId}|{file.ContentHash}|{file.PageCount}");
+        }
+
+        entries.Add($"organizer|{layering.OrganizerGroup ?? string.Empty}");
+        foreach (var group in layering.TruthGroups)
+        {
+            entries.Add($"truth-group|{group}");
+        }
+        foreach (var kind in layering.GroupKinds)
+        {
+            entries.Add($"group-kind|{kind.Key}|{kind.Value}");
+        }
+        foreach (var page in layering.PublicPages)
+        {
+            entries.Add($"legacy-public|{page}");
+        }
+        foreach (var page in layering.TruthPages)
+        {
+            entries.Add($"legacy-truth|{page}");
+        }
+        foreach (var page in layering.IgnoredPages)
+        {
+            entries.Add($"legacy-ignored|{page}");
+        }
+
+        void AddRefs(string layer, IReadOnlyList<ScriptPageRef> refs)
+        {
+            foreach (var r in refs)
+            {
+                var fileHash = r.FileId is not null && hashByFile.TryGetValue(r.FileId, out var h) ? h : string.Empty;
+                entries.Add($"{layer}|{r.GroupName}|{r.FileId ?? string.Empty}|{fileHash}|{r.PageNumber}");
+            }
+        }
+
+        AddRefs("Public", layering.PublicPageRefs);
+        AddRefs("Truth", layering.TruthPageRefs);
+        AddRefs("HostOnly", layering.HostOnlyPageRefs);
+        AddRefs("Ignore", layering.IgnoredPageRefs);
+        entries.Sort(StringComparer.Ordinal);
+
+        var raw = "layer-review-v2\n" + string.Join('\n', entries);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)));
+    }
 }

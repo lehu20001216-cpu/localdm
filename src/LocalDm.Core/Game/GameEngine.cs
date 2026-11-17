@@ -58,6 +58,7 @@ public static class GameEngine
             State = SessionState.Playing,
             CurrentPhaseId = first.PhaseId,
             ResumeState = null,
+            VoteRoundSequence = first.IsVotePhase ? current.VoteRoundSequence + 1 : current.VoteRoundSequence,
         };
     }
 
@@ -126,6 +127,7 @@ public static class GameEngine
         {
             CurrentPhaseId = next.PhaseId,
             ReleasedMaterialIds = released,
+            VoteRoundSequence = next.IsVotePhase ? current.VoteRoundSequence + 1 : current.VoteRoundSequence,
         };
     }
 
@@ -146,7 +148,12 @@ public static class GameEngine
             throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "已经是第一个环节，不能再退回。");
         }
 
-        return current with { CurrentPhaseId = package.Phases[index - 1].PhaseId };
+        var prev = package.Phases[index - 1];
+        return current with
+        {
+            CurrentPhaseId = prev.PhaseId,
+            VoteRoundSequence = prev.IsVotePhase ? current.VoteRoundSequence + 1 : current.VoteRoundSequence,
+        };
     }
 
     private static Session ReleaseMaterials(Session current, ScriptPackage package, GameCommand command)

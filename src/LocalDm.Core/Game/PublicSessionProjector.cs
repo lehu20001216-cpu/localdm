@@ -42,6 +42,7 @@ public static class PublicSessionProjector
             PlayerCount = package.PlayerCount,
             State = session.State.ToString(),
             Revision = session.Revision,
+            VoteRoundSequence = session.VoteRoundSequence,
             CurrentPhase = new PublicPhaseView
             {
                 PhaseId = phase.PhaseId,

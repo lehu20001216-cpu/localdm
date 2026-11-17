@@ -8,7 +8,7 @@ using Microsoft.Extensions.FileProviders;
 
 namespace LocalDm.Tablet;
 
-public static class TabletWebHost
+public static partial class TabletWebHost
 {
     private static readonly JsonSerializerOptions UiJson = new(JsonSerializerDefaults.Web)
     {
@@ -23,7 +23,8 @@ public static class TabletWebHost
         string contentRoot,
         ITabletSpeech? speech = null,
         TimeProvider? time = null,
-        ITabletUiSource? ui = null)
+        ITabletUiSource? ui = null,
+        ITabletFlow? flow = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -46,6 +47,8 @@ public static class TabletWebHost
         builder.Services.AddSingleton(speech ?? new NoTabletSpeech());
         builder.Services.AddSingleton(time ?? TimeProvider.System);
         builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
+        builder.Services.AddSingleton<ITabletFlow>(flow ?? new NoTabletFlow());
+        builder.Services.AddSingleton<TabletVoteCoordinator>();
         builder.Services.AddSingleton<TabletSpeechService>();
         var app = builder.Build();
         // 当数据源未实现 IAuthoritativeSessionSource（仅测试替身/静态源）时串行化回退读取与会话状态更新；
@@ -216,6 +219,7 @@ public static class TabletWebHost
                 claimedRoles,
                 // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
                 mine = state.Session(key).RoleId ?? string.Empty,
+                isAdmin = state.IsAdmin(key),
                 cardViews,
             });
         });
@@ -298,13 +302,16 @@ public static class TabletWebHost
 
         // 角色本：按认领角色返回章节与块的纯文本。
         // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
-        app.MapGet("/tablet/role/book", (TabletSpikeState state, HttpContext context) =>
+        app.MapGet("/tablet/role/book", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context, CancellationToken cancellationToken) =>
         {
             var role = SessionRoleWithContent(state, context, out var activeContent);
             if (role is null)
             {
                 return Results.NotFound();
             }
+
+            var truthUnlocked = source is IAuthoritativeSessionSource auth
+                && await auth.InvokeWithLiveSessionAsync((_, unlocked) => unlocked, cancellationToken);
 
             var book = activeContent.RoleBooks[role.RoleId];
             var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
@@ -339,7 +346,10 @@ public static class TabletWebHost
                     hasSourcePages = book.Confidence.HasSourcePages,
                 },
                 sourcePageCount = book.SourcePageAssetIds.Count,
-                handbookPageCount = activeContent.HandbookPageCount,
+                handbookPageCount = activeContent.PublicHandbookPageCount,
+                publicHandbookPageCount = activeContent.PublicHandbookPageCount,
+                truthUnlocked,
+                truthPageCount = truthUnlocked ? activeContent.TruthPageCount : 0,
                 openedPages,
             });
         });
@@ -442,35 +452,8 @@ public static class TabletWebHost
                 : Results.NotFound();
         }
 
-        // 组织者手册原稿页（ADR 0009）：和角色本一样要求已认领角色，没认领就 404。
-        app.MapGet("/tablet/handbook/source/{page:int}", (int page, ITabletContent content, TabletSpikeState state, HttpContext context) =>
-            SessionRole(state, context) is not null && content.TryGetHandbookPage(page, out var bytes, out var contentType)
-                ? Results.File(bytes, contentType)
-                : Results.NotFound());
-
-        // 平板发言：由平板服务处理合法性与频次校验，转发给主持宿主。
-        app.MapPost("/tablet/say", async (TabletSpeechService service, HttpContext context) =>
-        {
-            SayRequest? request = null;
-            try
-            {
-                request = await context.Request.ReadFromJsonAsync<SayRequest>();
-            }
-            catch
-            {
-                // body 缺失或不是 JSON → 当作 Text = null
-            }
-
-            var result = await service.SayAsync(TabletSessions.KeyFor(context), request?.Text);
-            return Results.Json(
-                new
-                {
-                    ok = result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed,
-                    code = result.CodeText,
-                    message = result.Message,
-                },
-                statusCode: result.HttpStatus);
-        });
+        MapHandbookAndTruthEndpoints(app);
+        MapActionAndVoteEndpoints(app);
 
         // 停止主持朗读。
         app.MapPost("/tablet/say/stop", (TabletSpeechService service, HttpContext context) =>
@@ -547,9 +530,16 @@ public static class TabletWebHost
             });
         });
 
-        app.MapGet("/tablet/ui", async (ITabletUiSource ui, TabletSpeechService speechService, HttpContext context) =>
+        app.MapGet("/tablet/ui", async (
+            ITabletUiSource ui,
+            ITabletContent activeRootContent,
+            TabletSpikeState state,
+            TabletVoteCoordinator coordinator,
+            TabletSpeechService speechService,
+            HttpContext context) =>
         {
-            if (TabletSessions.KeyFor(context) is null)
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
             {
                 return Results.Unauthorized();
             }
@@ -565,45 +555,57 @@ public static class TabletWebHost
                 return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局" }, statusCode: 404);
             }
 
-            return Results.Json(projection, UiJson);
+            var innerContent = activeRootContent is SwitchableTabletContent sw && sw.Snapshot.Inner is { } inner
+                ? inner
+                : activeRootContent;
+            var allRoles = innerContent.Roles.Select(r => r.RoleId).ToArray();
+            var enriched = projection with
+            {
+                ContentGeneration = state.ContentGeneration,
+                VoteProgress = coordinator.GetProgress(projection, allRoles),
+                PublicGuideCount = innerContent.PublicHandbookPageCount,
+                ReviewPageCount = projection.ReviewUnlocked ? innerContent.TruthPageCount : 0,
+            };
+
+            return Results.Json(enriched, UiJson);
         });
 
         app.MapRazorComponents<App>()
             .AddInteractiveServerRenderMode();
 
         return app;
+    }
 
-        /// <summary>从 Cookie 解析本人角色；没有会话或没有认领时返回 null。</summary>
-        static TabletRole? SessionRole(TabletSpikeState state, HttpContext context) =>
-            SessionRoleWithContent(state, context, out _);
+    /// <summary>从 Cookie 解析本人角色；没有会话或没有认领时返回 null。</summary>
+    private static TabletRole? SessionRole(TabletSpikeState state, HttpContext context) =>
+        SessionRoleWithContent(state, context, out _);
 
-        static TabletRole? SessionRoleWithContent(TabletSpikeState state, HttpContext context, out ITabletContent activeContent)
+    private static TabletRole? SessionRoleWithContent(TabletSpikeState state, HttpContext context, out ITabletContent activeContent)
+    {
+        activeContent = state.Content;
+        var key = TabletSessions.KeyFor(context);
+        if (key is null)
         {
-            activeContent = state.Content;
-            var key = TabletSessions.KeyFor(context);
-            if (key is null)
+            return null;
+        }
+
+        if (state.Content is SwitchableTabletContent switchable)
+        {
+            var snap = switchable.Snapshot;
+            if (snap.State != TabletStoryState.Ready || snap.Inner is null)
             {
                 return null;
             }
 
-            if (state.Content is SwitchableTabletContent switchable)
-            {
-                var snap = switchable.Snapshot;
-                if (snap.State != TabletStoryState.Ready || snap.Inner is null)
-                {
-                    return null;
-                }
-
-                activeContent = snap.Inner;
-            }
-
-            var roleId = state.Session(key).RoleId;
-            return roleId is null
-                ? null
-                : activeContent.RoleBooks.ContainsKey(roleId)
-                    ? activeContent.Roles.FirstOrDefault(r => r.RoleId == roleId)
-                    : null;
+            activeContent = snap.Inner;
         }
+
+        var roleId = state.Session(key).RoleId;
+        return roleId is null
+            ? null
+            : activeContent.RoleBooks.ContainsKey(roleId)
+                ? activeContent.Roles.FirstOrDefault(r => r.RoleId == roleId)
+                : null;
     }
 
     private static string? FindFlutterWebBuild(string contentRoot)
@@ -674,5 +676,22 @@ public static class TabletWebHost
         string? SessionId,
         int? Generation);
 
-    private sealed record SayRequest(string? Text);
+    private sealed record SayRequest(string? Text, string? SpeakerMode = null);
+
+    private sealed class NoTabletFlow : ITabletFlow
+    {
+        public Task<TabletFlowActionResult> ExecuteAsync(
+            TabletUiControlKind kind,
+            TabletActionContext context,
+            string actorLabel,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new TabletFlowActionResult(false, "NOT_SUPPORTED", "当前未启用平板流程控制。", 409));
+
+        public Task<TabletFlowActionResult> SubmitVoteAsync(
+            IReadOnlyDictionary<string, int> counts,
+            TabletActionContext context,
+            string actorLabel,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new TabletFlowActionResult(false, "NOT_SUPPORTED", "当前未启用平板投票汇总。", 409));
+    }
 }
