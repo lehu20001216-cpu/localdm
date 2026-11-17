@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_state.dart';
+import '../data/reader_notes.dart';
 import '../main.dart';
 import 'sheets.dart';
+import 'notebook.dart';
 
 /// 原稿解码宽度上限：iPad Air 4 竖屏整页显示约 535pt 宽 ×2 倍屏 ≈ 1070px，
 /// 再大只在放大时有用；真实扫描页 1754 宽解码要 17MB/页，压到 1100 后约 7MB。
@@ -34,21 +37,45 @@ class RoleReader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      child: app.textMode || app.rolePageCount == 0
-          ? const TextReader(key: ValueKey('text'))
-          : PageReader(
-              key: const ValueKey('pages'),
-              title: '${app.myRole?.displayName ?? ''} 的角色本',
-              pageCount: app.rolePageCount,
-              page: app.page,
-              onPage: app.setPage,
-              asset: (n) => app.image('/tablet/role/source/$n', 'assets/fake/role_$n.jpg'),
-              allowText: true,
-              openedPages: app.openedPages,
-              onOpen: app.openPage,
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) unawaited(app.bindReaderNotes());
+    });
+
+    return LayoutBuilder(
+      builder: (context, constraints) => AnimatedBuilder(
+        animation: app.readerNotes,
+        builder: (context, _) => Row(children: [
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: app.textMode || app.rolePageCount == 0
+                  ? const TextReader(key: ValueKey('text'))
+                  : PageReader(
+                      key: const ValueKey('pages'),
+                      title: '${app.myRole?.displayName ?? ''} 的角色本',
+                      pageCount: app.rolePageCount,
+                      page: app.page,
+                      onPage: app.setPage,
+                      asset: (n) => app.image('/tablet/role/source/$n', 'assets/fake/role_$n.jpg'),
+                      allowText: true,
+                      openedPages: app.openedPages,
+                      onOpen: app.openPage,
+                    ),
             ),
+          ),
+          if (constraints.maxWidth >= 840 && app.readerNotes.notebookVisible)
+            SizedBox(
+              width: 310,
+              child: NotebookPanel(
+                app: app,
+                onPage: (page) => app.updateReading(() {
+                  app.page = page;
+                  app.textMode = true;
+                }),
+              ),
+            ),
+        ]),
+      ),
     );
   }
 }
@@ -177,7 +204,7 @@ class _PageReaderState extends State<PageReader> {
       reverseTransitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (context, a, _) => FadeTransition(
         opacity: a,
-        child: PageViewer(asset: widget.asset, page: p, lastPage: widget.openedPages ?? widget.pageCount, onPage: _followViewer),
+        child: PageViewer(asset: widget.asset, page: p, lastPage: widget.openedPages ?? widget.pageCount, onPage: _followViewer, allowInk: widget.allowText),
       ),
     ));
   }
@@ -198,7 +225,7 @@ class _PageReaderState extends State<PageReader> {
         onOpen: () => widget.onOpen!(p),
       );
     } else {
-      final page = _Page(key: ValueKey('page-$p'), asset: widget.asset(p), page: p, available: app.pageCached(p), night: app.night);
+      final page = _Page(key: ValueKey('page-$p'), asset: widget.asset(p), page: p, available: app.pageCached(p), night: app.night, allowInk: widget.allowText);
       child = spread ? GestureDetector(onTap: () => _edgeJustTurned ? null : _openViewer(p), child: page) : page;
     }
     // 翻开那一下：盖页淡出、原稿轻微放大淡入。
@@ -379,11 +406,12 @@ class _ZoomablePageState extends State<_ZoomablePage> with SingleTickerProviderS
 /// 横屏点开的单页全屏：黑底，只有这一页；左右滑到上一页/下一页（只到已翻开的页），
 /// 双击/双指放大，下拉或点关闭回去。
 class PageViewer extends StatefulWidget {
-  const PageViewer({super.key, required this.asset, required this.page, required this.lastPage, required this.onPage});
+  const PageViewer({super.key, required this.asset, required this.page, required this.lastPage, required this.onPage, this.allowInk = false});
   final ImageProvider Function(int page) asset;
   final int page; // 点开时的那一页
   final int lastPage; // 能滑到的最后一页
   final ValueChanged<int> onPage;
+  final bool allowInk;
 
   @override
   State<PageViewer> createState() => _PageViewerState();
@@ -442,7 +470,7 @@ class _PageViewerState extends State<PageViewer> {
                   },
                   child: Padding(
                     padding: const EdgeInsets.all(16),
-                    child: Center(child: _Page(asset: widget.asset(i + 1), page: i + 1, available: app.pageCached(i + 1), night: app.night)),
+                    child: Center(child: _Page(asset: widget.asset(i + 1), page: i + 1, available: app.pageCached(i + 1), night: app.night, allowInk: widget.allowInk)),
                   ),
                 ),
               ),
