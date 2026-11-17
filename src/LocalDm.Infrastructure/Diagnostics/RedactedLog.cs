@@ -29,6 +29,6 @@ public static partial class RedactedLog
     [System.Text.RegularExpressions.GeneratedRegex(@"\bsk-[A-Za-z0-9_\-]{8,}")]
     private static partial System.Text.RegularExpressions.Regex SkTokenPattern();
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"(?i)\b(api[_-]?key|token|caller[_-]?key|secret)\s*[=:]\s*\S+")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?i)\b([\w-]*?(?:api[_-]?key|token|caller[_-]?key|secret))\s*[=:]\s*\S+")]
     private static partial System.Text.RegularExpressions.Regex KeyValuePattern();
 }

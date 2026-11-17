@@ -142,6 +142,8 @@ public sealed class TabletSpikeState
 
             var session = Session(key);
             session.RoleId = roleId;
+            // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
+            session.IsAdmin = false;
             session.SelectedCardId = null;
             session.ReadingOffset = 0;
             session.OpenedPages = 0;

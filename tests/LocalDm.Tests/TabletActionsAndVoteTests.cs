@@ -138,6 +138,45 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
+    public async Task Admin_switching_to_another_role_loses_admin()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-act-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var content = new FakeTabletContent();
+            var roles = content.Roles;
+            var port = FreePort();
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root, new RecordingSpeech());
+            await app.StartAsync(ct);
+            try
+            {
+                var state = app.Services.GetRequiredService<TabletSpikeState>();
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "admin-device-1234567890");
+
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[0].RoleId)}", null, ct)).StatusCode);
+                Assert.True(state.SetRoleAdmin(roles[0].RoleId, true));
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[1].RoleId)}", null, ct)).StatusCode);
+
+                Assert.Empty(state.AdminRoles);
+                var forged = await client.PostAsJsonAsync("/tablet/say", new { text = "冒充全体", speakerMode = "all" }, ct);
+                Assert.Equal(HttpStatusCode.Forbidden, forged.StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Flow_and_independent_vote_collect_one_ballot_per_role_and_auto_submit_when_all_voted()
     {
         var ct = TestContext.Current.CancellationToken;

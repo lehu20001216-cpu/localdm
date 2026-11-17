@@ -25,6 +25,18 @@ public sealed class EnvironmentProbeTests
         Assert.Contains("失败", redacted, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("access_token=ya29.abcdef 失败", "ya29.abcdef")]
+    [InlineData("client_secret: GOCSPX-xyz123 失败", "GOCSPX-xyz123")]
+    [InlineData("refresh_token=1//0gAbc 失败", "1//0gAbc")]
+    public void RedactionCoversCompoundKeyNames(string line, string secret)
+    {
+        var redacted = RedactedLog.Redact(line);
+
+        Assert.DoesNotContain(secret, redacted, StringComparison.Ordinal);
+        Assert.Contains("失败", redacted, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ChineseCultureIsAvailableForUi()
     {
