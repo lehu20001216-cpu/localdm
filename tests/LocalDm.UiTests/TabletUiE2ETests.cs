@@ -445,6 +445,103 @@ public sealed class TabletUiE2ETests
         return RealScriptPackageBuilder.Build("公共审核合成示例", 4, fixture.Pages, fixture.Sources, flow: flow).Package;
     }
 
+    [Fact]
+    public async Task Session_view_preserves_vote_summary_and_history_after_reveal()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TabletSpeechE2ETests.TempRoot();
+            var (host, gateway, tts) = await TabletSpeechE2ETests.CreateHostAsync(root.Path);
+            try
+            {
+                var package = host.Session.Package!;
+                var votePhase = package.Phases.First(p => p.IsVotePhase);
+                var totals = new VoteSummary
+                {
+                    Counts = [new VoteCount { Option = "合成选项", Count = package.PlayerCount }],
+                };
+                host.Session.Attach(package, new Session
+                {
+                    SessionId = "s-history",
+                    PackageId = package.PackageId,
+                    PackageVersion = package.Version,
+                    ManifestHash = package.ManifestHash,
+                    State = SessionState.Revealed,
+                    CurrentPhaseId = votePhase.PhaseId,
+                    Revision = 4,
+                    ReleasedMaterialIds = [],
+                    VoteSummary = totals,
+                    VoteSummaryPhaseId = votePhase.PhaseId,
+                    VoteHistory = [new PhaseVoteRecord { PhaseId = votePhase.PhaseId, Summary = totals }],
+                });
+
+                var restored = host.Session.Session!;
+                Assert.Equal(votePhase.PhaseId, restored.VoteSummaryPhaseId);
+                Assert.Equal(package.PlayerCount, restored.VoteSummary!.Total);
+                var record = Assert.Single(restored.VoteHistory);
+                Assert.Equal(votePhase.PhaseId, record.PhaseId);
+                Assert.Equal(package.PlayerCount, record.Summary.Total);
+            }
+            finally
+            {
+                gateway.Gate.TrySetResult();
+                tts.SpeakGate.TrySetResult();
+                await TabletSpeechE2ETests.WaitUntilAsync(() => !host.IsBusy);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Truth_reveal_reads_original_blocks_without_llm_and_completed_chat_remains_available()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TabletSpeechE2ETests.TempRoot();
+            var (host, gateway, tts) = await TabletSpeechE2ETests.CreateHostAsync(root.Path);
+            try
+            {
+                var package = host.Session.Package!;
+                var phase = package.Phases.First(p => p.IsRevealPhase);
+                host.Session.Attach(package, new Session
+                {
+                    SessionId = "s-truth-read",
+                    PackageId = package.PackageId,
+                    PackageVersion = package.Version,
+                    ManifestHash = package.ManifestHash,
+                    State = SessionState.Revealed,
+                    CurrentPhaseId = phase.PhaseId,
+                    Revision = 3,
+                    ReleasedMaterialIds = [],
+                });
+
+                var expected = host.Session.TruthBlocks
+                    .Select(TruthDocument.SpokenText)
+                    .Where(text => !string.IsNullOrWhiteSpace(text))
+                    .ToArray();
+                Assert.NotEmpty(expected);
+                var method = typeof(HostViewModel).GetMethod(
+                    "NarrateAfterCommandAsync",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+                await (Task)method.Invoke(host, [GameCommandType.Reveal])!;
+                Assert.Equal(expected, tts.ReplayedItems.Select(item => item.SafeText).ToArray());
+                Assert.Equal(0, gateway.CompletionCount);
+                Assert.All(host.Session.TruthBlocks, block => Assert.False(block.IsReading));
+
+                host.ShowConversationCommand.Execute(null);
+                Assert.True(host.ShowConversation);
+                Assert.True(host.ShowSuggestions);
+                host.InputText = "继续答疑";
+                Assert.True(host.CanSend);
+            }
+            finally
+            {
+                gateway.Gate.TrySetResult();
+                tts.SpeakGate.TrySetResult();
+                await TabletSpeechE2ETests.WaitUntilAsync(() => !host.IsBusy);
+            }
+        });
+    }
+
     private sealed class FixedFeed(string id) : IPublicFeedSource
     {
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>
