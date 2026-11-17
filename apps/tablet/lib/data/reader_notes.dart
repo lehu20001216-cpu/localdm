@@ -98,6 +98,18 @@ class ReaderNotes extends ChangeNotifier {
   int _entryIndex = 0;
   final Map<int, List<InkStroke>> _byPage = {};
   final List<NotebookEntry> _entries = [];
+  Future<void> _pendingWrites = Future<void>.value();
+
+  /// 连续画线和快速摘录也按操作顺序保存，防止旧写入覆盖新内容。
+  void _scheduleWrite(String key, String value) {
+    _pendingWrites = _pendingWrites.then((_) async {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(key, value);
+    });
+  }
+
+  @visibleForTesting
+  Future<void> flush() => _pendingWrites;
   InkStroke? _draft;
   int? _draftPage;
   InkTool tool = InkTool.off;
@@ -134,6 +146,8 @@ class ReaderNotes extends ChangeNotifier {
 
     final inkPrefix = _scope('ink') + '.page.';
     final notebookKey = _scope('notebook');
+    await _pendingWrites;
+    if (epoch != _epoch) return;
     final preferences = await SharedPreferences.getInstance();
     if (epoch != _epoch) return;
 
@@ -225,7 +239,7 @@ class ReaderNotes extends ChangeNotifier {
     _draft = null;
     _draftPage = null;
     notifyListeners();
-    unawaited(_savePage(page));
+    _savePage(page);
   }
 
   void eraseNear(int page, InkPoint point) {
@@ -248,12 +262,11 @@ class ReaderNotes extends ChangeNotifier {
     unawaited(_savePage(page));
   }
 
-  Future<void> _savePage(int page) async {
+  void _savePage(int page) {
     if (!isBound) return;
     final key = _pageKey(page);
     final body = jsonEncode([for (final stroke in _byPage[page] ?? []) stroke.toJson()]);
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(key, body);
+    _scheduleWrite(key, body);
   }
 
   void addText(String text, {required int page}) {
@@ -264,7 +277,7 @@ class ReaderNotes extends ChangeNotifier {
       text: text.trim(),
     ));
     notifyListeners();
-    unawaited(_saveNotebook());
+    _saveNotebook();
   }
 
   void quoteBlock(String blockId, String quote, {required int page}) {
@@ -287,11 +300,10 @@ class ReaderNotes extends ChangeNotifier {
     unawaited(_saveNotebook());
   }
 
-  Future<void> _saveNotebook() async {
+  void _saveNotebook() {
     if (!isBound) return;
     final key = _scope('notebook');
     final body = jsonEncode([for (final entry in _entries) entry.toJson()]);
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(key, body);
+    _scheduleWrite(key, body);
   }
 }
