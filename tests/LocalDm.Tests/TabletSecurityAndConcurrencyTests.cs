@@ -484,11 +484,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                 ],
                 flow: new ScriptFlow
                 {
-                    Layering = new ScriptLayering
-                    {
-                        PublicLayerReviewConfirmed = true,
-                        PublicPageRefs = [new ScriptPageRef("角色A", 2, "f-role-a")],
-                    },
+                    Layering = SignedPublicLayer("角色A", 2, "f-role-a", pdfPath, pdfHash),
                     Steps =
                     [
                         new ScriptFlowStep
@@ -583,12 +579,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                 ],
                 flow: new ScriptFlow
                 {
-                    Layering = new ScriptLayering
-                    {
-                        OrganizerGroup = "组织者手册",
-                        PublicLayerReviewConfirmed = true,
-                        PublicPageRefs = [new ScriptPageRef("组织者手册", 1, "f-org")],
-                    },
+                    Layering = SignedPublicLayer("组织者手册", 1, "f-org", pdfPath, pdfHash),
                     Steps =
                     [
                         new ScriptFlowStep
@@ -743,6 +734,27 @@ public sealed class TabletSecurityAndConcurrencyTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static ScriptLayering SignedPublicLayer(string group, int page, string fileId, string pdfPath, string pdfHash)
+    {
+        var layer = new ScriptLayering
+        {
+            OrganizerGroup = group == "组织者手册" ? group : null,
+            PublicLayerReviewConfirmed = true,
+            PublicPageRefs = [new ScriptPageRef(group, page, fileId)],
+        };
+        var source = new SourceFile
+        {
+            FileId = fileId,
+            PrivatePath = pdfPath,
+            ContentHash = pdfHash,
+            PageCount = 2,
+            Origin = SourceOrder.ManifestOrder,
+            ToolIdentity = "test",
+            ParseState = FileParseState.Complete,
+        };
+        return layer with { PublicLayerReviewFingerprint = ScriptLayering.ComputeReviewFingerprint([source], layer) };
     }
 
     private static string TempDir()
