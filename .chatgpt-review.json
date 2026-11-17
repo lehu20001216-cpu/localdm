@@ -1,0 +1,20 @@
+{
+  "repo": "kyrieove/localdm",
+  "base": "main",
+  "setup": [["pwsh", "-NoProfile", "-File", "scripts/sync-local-fixtures.ps1", "-Source", "{project}"]],
+  "checks": [
+    {"name": "dotnet build", "cmd": ["dotnet", "build", "LocalDm.slnx", "--nologo", "-v", "q"]},
+    {"name": "LocalDm.Tests", "cmd": ["dotnet", "test", "tests/LocalDm.Tests", "--no-build"]},
+    {"name": "LocalDm.UiTests", "cmd": ["dotnet", "test", "tests/LocalDm.UiTests", "--no-build"]},
+    {"name": "flutter analyze", "cmd": ["pwsh", "-NoProfile", "-File", "apps/tablet/tool/flutter.ps1", "analyze"]},
+    {"name": "flutter test", "cmd": ["pwsh", "-NoProfile", "-File", "apps/tablet/tool/flutter.ps1", "test"]}
+  ],
+  "notes": [
+    "不读取、不提交 stories/、.appdata/、.local/；代码、测试、文档、提交信息里不写剧本正文、卡面或真相",
+    "软件对任何剧本通用，不为某一本剧本写专属规则或提示词措辞",
+    "不删除、不跳过测试来让测试通过",
+    "提交信息用中文"
+  ],
+  "post_comment": true,
+  "max_cycles": 6
+}
