@@ -1411,7 +1411,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             var (memo, reason, late) = await _director.GenerateOnlyAsync(
                 settings.ModelId!,
-                HostNarration.BuildCompactionMessages(package, _conversation, keepFromIndex),
+                HostNarration.BuildCompactionMessages(
+                    package,
+                    _conversation,
+                    keepFromIndex,
+                    truthUnlocked: _session.Session is { } liveSession && TruthAccess.IsUnlocked(liveSession)),
                 CancellationToken.None);
 
             if (token != _generation || late)
@@ -2097,6 +2101,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             OpeningSpeechCommand.RaiseCanExecuteChanged();
             AskStatusCommand.RaiseCanExecuteChanged();
             AskRulesCommand.RaiseCanExecuteChanged();
+            CompactCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(CanCompact));
             SyncIdleActivity();
         }
 
