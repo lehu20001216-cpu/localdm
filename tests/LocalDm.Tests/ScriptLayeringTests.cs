@@ -46,7 +46,7 @@ public sealed class ScriptLayeringTests
     [Fact]
     public void Declared_layering_divides_the_handbook_by_the_declared_pages()
     {
-        var flow = LayeringFlow("组织");
+        var flow = Review(LayeringFlow("组织"), Sources());
         var result = RealScriptPackageBuilder.Build(
             "合成本",
             5,
@@ -69,7 +69,7 @@ public sealed class ScriptLayeringTests
     [Fact]
     public void Organizer_group_that_does_not_exist_blocks_the_package()
     {
-        var flow = LayeringFlow("不存在的目录");
+        var flow = Review(LayeringFlow("不存在的目录"), Sources());
         var result = RealScriptPackageBuilder.Build(
             "合成本",
             5,
@@ -117,7 +117,7 @@ public sealed class ScriptLayeringTests
             ],
         };
 
-        var built = RealScriptPackageBuilder.Build("多文件同页号", 4, pages, sources, flow: flow);
+        var built = RealScriptPackageBuilder.Build("多文件同页号", 4, pages, sources, flow: Review(flow, sources));
         var bySpan = built.Package.Segments.ToDictionary(s => s.SourceSpanIds[0], s => s.Visibility);
         Assert.Equal(SegmentVisibility.Public, bySpan["sp-a1"]);
         Assert.Equal(SegmentVisibility.Truth, bySpan["sp-b1"]);
@@ -133,6 +133,19 @@ public sealed class ScriptLayeringTests
         };
         var ambiguous = RealScriptPackageBuilder.Build("模糊多文件", 4, pages, sources, flow: ambiguousFlow);
         Assert.All(ambiguous.Package.Segments, s => Assert.Equal(SegmentVisibility.Private, s.Visibility));
+    }
+
+    private static ScriptFlow Review(ScriptFlow flow, IReadOnlyList<SourceFile> sources)
+    {
+        var layer = flow.Layering!;
+        return flow with
+        {
+            Layering = layer with
+            {
+                PublicLayerReviewConfirmed = true,
+                PublicLayerReviewFingerprint = ScriptLayering.ComputeReviewFingerprint(sources, layer),
+            },
+        };
     }
 
     private static ScriptFlow LayeringFlow(string organizerGroup) => new()
