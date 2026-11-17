@@ -78,6 +78,12 @@ public sealed record PublicVoteCount
     public required int Count { get; init; }
 }
 
+public sealed record PublicPhaseVoteRecordView
+{
+    public required string PhaseId { get; init; }
+    public required PublicVoteSummaryView Summary { get; init; }
+}
+
 /// <summary>
 /// 主持窗口唯一的数据源。准备工具、私有包加载器不能直接作为 UI data context。
 /// </summary>
@@ -104,6 +110,11 @@ public sealed record PublicSessionProjection
     public required IReadOnlyList<string> ReleasedMaterialIds { get; init; }
 
     public required PublicVoteSummaryView? VoteSummary { get; init; }
+
+    /// <summary>已完成轮次的汇总，不包含投票者身份与未完成票数。</summary>
+    public IReadOnlyList<PublicPhaseVoteRecordView> VoteHistory { get; init; } = [];
+
+    public string? VoteSummaryPhaseId { get; init; }
 
     /// <summary>
     /// 揭秘内容：仅在 Revealed / Completed 状态且原本条件满足后由投影填充，否则为 null。
