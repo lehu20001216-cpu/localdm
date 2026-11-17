@@ -884,6 +884,23 @@ class _ReaderChrome extends StatelessWidget {
               ),
             ),
           ),
+          if (allowText)
+            Material(
+              color: bar,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(children: [
+                  ReaderInkToolbar(app: app),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: '打开笔记本',
+                    icon: const Icon(Icons.note_alt_outlined),
+                    onPressed: () => openNotebook(context, app),
+                  ),
+                ]),
+              ),
+            ),
           const Spacer(),
           Material(
             color: bar,
@@ -977,7 +994,7 @@ class _TextReaderState extends State<TextReader> {
     // 没有原稿图就没有「按住翻开」的地方：文字全部显示，否则整本是空的。
     bool visible(int? p) => p == null || app.rolePageCount == 0 || p <= app.openedPages;
     final hiddenLeft = app.book.chapters.any((c) => c.blocks.any((b) => !visible(b.sourcePageNumber)));
-    return Column(children: [
+    return AnimatedBuilder(animation: app.readerNotes, builder: (context, _) => Column(children: [
       Material(
         color: scheme.surfaceContainer,
         child: Padding(
@@ -990,6 +1007,11 @@ class _TextReaderState extends State<TextReader> {
             const ModeSwitch(),
             const SizedBox(width: 8),
             const QuickSayButton(),
+            IconButton(
+              tooltip: '我的笔记本',
+              icon: const Icon(Icons.note_alt_outlined),
+              onPressed: () => openNotebook(context, app),
+            ),
             IconButton(tooltip: '阅读设置', icon: const Icon(Icons.text_fields_rounded), onPressed: () => showReadingSheet(context)),
           ]),
         ),
@@ -1018,18 +1040,37 @@ class _TextReaderState extends State<TextReader> {
                         )
                       else
                         GestureDetector(
-                          onLongPress: b.sourcePageNumber == null || app.rolePageCount == 0
-                              ? null
-                              : () {
-                                  HapticFeedback.mediumImpact();
-                                  app.updateReading(() {
+                          key: ValueKey('role-block-' + b.blockId),
+                          onTap: () => app.readerNotes.selectBlock(b.blockId),
+                          onLongPress: () {
+                            HapticFeedback.mediumImpact();
+                            app.readerNotes.quoteBlock(
+                              b.blockId,
+                              b.text,
+                              page: b.sourcePageNumber ?? app.page,
+                            );
+                            openNotebook(context, app);
+                          },
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: app.readerNotes.highlightedBlockId == b.blockId
+                                  ? scheme.primaryContainer.withValues(alpha: 0.5)
+                                  : null,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            padding: const EdgeInsets.only(bottom: 18, left: 4),
+                            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Expanded(child: Text(b.text, style: body)),
+                              if (b.sourcePageNumber != null && app.rolePageCount > 0)
+                                IconButton(
+                                  tooltip: '定位原稿第 ' + b.sourcePageNumber.toString() + ' 页',
+                                  icon: const Icon(Icons.menu_book_outlined, size: 20),
+                                  onPressed: () => app.updateReading(() {
                                     app.textMode = false;
                                     app.page = b.sourcePageNumber!;
-                                  });
-                                },
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 18),
-                            child: Text(b.text, style: body),
+                                  }),
+                                ),
+                            ]),
                           ),
                         ),
                   ]),
@@ -1038,7 +1079,7 @@ class _TextReaderState extends State<TextReader> {
             Padding(
               padding: const EdgeInsets.only(top: 24),
               child: Text(
-                hiddenLeft ? '后面的内容还盖着：切到「原稿」，按住第 ${app.openedPages + 1} 页翻开' : '长按任一段，跳到它所在的原稿页核对',
+                hiddenLeft ? '后面的内容还盖着：切到「原稿」，按住下一页翻开' : '点段落可高亮，长按可摘录；右侧图标可跳到原稿页',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14),
               ),
@@ -1047,6 +1088,6 @@ class _TextReaderState extends State<TextReader> {
         ),
         ),
       ),
-    ]);
+    ]));
   }
 }
