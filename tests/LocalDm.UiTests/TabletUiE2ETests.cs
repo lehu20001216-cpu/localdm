@@ -12,6 +12,7 @@ using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
+using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
@@ -314,6 +315,134 @@ public sealed class TabletUiE2ETests
                 await TabletSpeechE2ETests.WaitUntilAsync(() => !host.IsBusy);
             }
         });
+    }
+
+    [Fact]
+    public async Task Unreviewed_changed_page_is_absent_from_pc_public_handbook()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TabletSpeechE2ETests.TempRoot();
+            var (host, gateway, tts) = await TabletSpeechE2ETests.CreateHostAsync(root.Path);
+            try
+            {
+                var package = MakePublicPagePackage(reviewed: false);
+                host.Session.Attach(package, new Session
+                {
+                    SessionId = "s-review-denied",
+                    PackageId = package.PackageId,
+                    PackageVersion = package.Version,
+                    ManifestHash = package.ManifestHash,
+                    State = SessionState.Playing,
+                    CurrentPhaseId = package.Phases[0].PhaseId,
+                    ReleasedMaterialIds = [],
+                });
+                Assert.Empty(host.PublicHandbookSections);
+                Assert.DoesNotContain(package.Segments, segment => segment.Visibility == SegmentVisibility.Public);
+                Assert.Contains("PUBLIC_LAYER_REVIEW_REQUIRED",
+                    RealScriptPackageBuilder.Build("公共审核合成示例", 4,
+                        PublicPageFixture().Pages, PublicPageFixture().Sources,
+                        flow: PublicPageFixture().UnreviewedFlow).Readiness.IssueCategories);
+            }
+            finally
+            {
+                gateway.Gate.TrySetResult();
+                tts.SpeakGate.TrySetResult();
+                await TabletSpeechE2ETests.WaitUntilAsync(() => !host.IsBusy);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Reconfirm_changed_page_restores_explicit_public_access()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TabletSpeechE2ETests.TempRoot();
+            var (host, gateway, tts) = await TabletSpeechE2ETests.CreateHostAsync(root.Path);
+            try
+            {
+                var package = MakePublicPagePackage(reviewed: true);
+                host.Session.Attach(package, new Session
+                {
+                    SessionId = "s-review-approved",
+                    PackageId = package.PackageId,
+                    PackageVersion = package.Version,
+                    ManifestHash = package.ManifestHash,
+                    State = SessionState.Playing,
+                    CurrentPhaseId = package.Phases[0].PhaseId,
+                    ReleasedMaterialIds = [],
+                });
+                var section = Assert.Single(host.PublicHandbookSections);
+                Assert.Contains("合成公开说明", section.Text, StringComparison.Ordinal);
+                Assert.Single(package.Segments, segment => segment.Visibility == SegmentVisibility.Public);
+            }
+            finally
+            {
+                gateway.Gate.TrySetResult();
+                tts.SpeakGate.TrySetResult();
+                await TabletSpeechE2ETests.WaitUntilAsync(() => !host.IsBusy);
+            }
+        });
+    }
+
+    private static (RealScriptPackageBuilder.ExtractedPage[] Pages, SourceFile[] Sources, ScriptFlow UnreviewedFlow) PublicPageFixture()
+    {
+        var pages = new[]
+        {
+            new RealScriptPackageBuilder.ExtractedPage
+            {
+                Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer,
+                PageNumber = 1, SourcePageNumber = 1, PageLabel = "p1",
+                FileId = "f-public", SpanId = "sp-public", Text = "合成公开说明",
+            },
+        };
+        var files = new[]
+        {
+            new SourceFile
+            {
+                FileId = "f-public", PrivatePath = "synthetic.pdf",
+                ContentHash = new string('a', 64), PageCount = 1,
+                Origin = SourceOrder.ManifestOrder, ToolIdentity = "test",
+                ParseState = FileParseState.Complete,
+            },
+        };
+        var flow = new ScriptFlow
+        {
+            Layering = new ScriptLayering
+            {
+                OrganizerGroup = "组织",
+                PublicPageRefs = [new ScriptPageRef("组织", 1, "f-public")],
+            },
+            Steps =
+            [
+                new ScriptFlowStep
+                {
+                    StepId = "reveal", Title = "流程", Kind = ScriptStepKind.Reveal,
+                    SourceRef = "第 1 页",
+                },
+            ],
+        };
+        return (pages, files, flow);
+    }
+
+    private static ScriptPackage MakePublicPagePackage(bool reviewed)
+    {
+        var fixture = PublicPageFixture();
+        var flow = fixture.UnreviewedFlow;
+        if (reviewed)
+        {
+            var layer = flow.Layering!;
+            flow = flow with
+            {
+                Layering = layer with
+                {
+                    PublicLayerReviewConfirmed = true,
+                    PublicLayerReviewFingerprint = ScriptLayering.ComputeReviewFingerprint(fixture.Sources, layer),
+                },
+            };
+        }
+        return RealScriptPackageBuilder.Build("公共审核合成示例", 4, fixture.Pages, fixture.Sources, flow: flow).Package;
     }
 
     private sealed class FixedFeed(string id) : IPublicFeedSource
