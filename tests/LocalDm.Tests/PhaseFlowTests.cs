@@ -32,7 +32,7 @@ public sealed class PhaseFlowTests
             ParseState = FileParseState.Complete,
         }).ToArray();
 
-        var flow = TestScriptFlow.SingleRoundWithVote("1楼51-55", "现场30-35");
+        var flow = Reviewed(TestScriptFlow.SingleRoundWithVote("1楼51-55", "现场30-35"), sources);
         var result = RealScriptPackageBuilder.Build("测试剧本", 5, pages, sources, flow: flow);
         var pkg = result.Package;
 
@@ -633,7 +633,7 @@ public sealed class PhaseFlowTests
             ParseState = FileParseState.Complete,
         }).ToArray();
 
-        var flow = TestScriptFlow.SingleRoundWithVote("第二轮");
+        var flow = Reviewed(TestScriptFlow.SingleRoundWithVote("第二轮"), sources);
         var pkg = RealScriptPackageBuilder.Build("测试剧本", 5, pages, sources, flow: flow).Package;
 
         Assert.Contains(pkg.Roles, r => r.RoleId == "NPC-A");
@@ -671,13 +671,26 @@ public sealed class PhaseFlowTests
         }).ToArray();
 
         var result = RealScriptPackageBuilder.Build(
-            "测试剧本", 5, pages, sources, flow: TestScriptFlow.SingleRoundWithVote());
+            "测试剧本", 5, pages, sources, flow: Reviewed(TestScriptFlow.SingleRoundWithVote(), sources));
 
         Assert.Equal(0, result.MaterialGroupCount);
         var searchPhase = result.Package.Phases.First(p => p.PhaseId == "search");
         Assert.Contains(PublicAction.ReleaseMaterials, searchPhase.AllowedActions);
         Assert.Empty(searchPhase.MaterialIds);
     }
+    private static ScriptFlow Reviewed(ScriptFlow flow, IReadOnlyList<SourceFile> sources)
+    {
+        var layer = flow.Layering!;
+        return flow with
+        {
+            Layering = layer with
+            {
+                PublicLayerReviewConfirmed = true,
+                PublicLayerReviewFingerprint = ScriptLayering.ComputeReviewFingerprint(sources, layer),
+            },
+        };
+    }
+
     [Fact]
     public void Revert_moves_back_one_phase_and_keeps_released_materials()
     {
