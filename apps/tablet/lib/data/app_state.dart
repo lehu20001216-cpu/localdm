@@ -198,6 +198,7 @@ class AppState extends ChangeNotifier {
     api = null;
     await TabletApi.clearAddress();
     myRoleId = null;
+    unawaited(readerNotes.bind(null, null));
     openedPages = 0;
     page = 1;
     handbookPage = 1;
@@ -305,6 +306,8 @@ class AppState extends ChangeNotifier {
       return false;
     }
     if (_sessionId == incomingSessionId) return false;
+    // 切局先立即隐藏上一局角色笔记，异步再加载新身份。
+    unawaited(readerNotes.bind(null, null));
     final switchedFromKnown = _sessionId != null;
     if (switchedFromKnown) {
       _resetCardViews();
