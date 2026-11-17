@@ -251,7 +251,36 @@ public sealed record ScriptLayering
         ScriptLayering layering)
     {
         var hashByFile = files.ToDictionary(f => f.FileId, f => f.ContentHash, StringComparer.Ordinal);
+        // 审核凭据必须同时绑定全部来源文件与新旧分层规则。
+        // 旧 PublicPages 不能因没有 ScriptPageRef 就绕过内容哈希核验。
         var entries = new List<string>();
+        foreach (var file in files)
+        {
+            entries.Add($"file|{file.FileId}|{file.ContentHash}|{file.PageCount}");
+        }
+
+        entries.Add($"organizer|{layering.OrganizerGroup ?? string.Empty}");
+        foreach (var group in layering.TruthGroups)
+        {
+            entries.Add($"truth-group|{group}");
+        }
+        foreach (var kind in layering.GroupKinds)
+        {
+            entries.Add($"group-kind|{kind.Key}|{kind.Value}");
+        }
+        foreach (var page in layering.PublicPages)
+        {
+            entries.Add($"legacy-public|{page}");
+        }
+        foreach (var page in layering.TruthPages)
+        {
+            entries.Add($"legacy-truth|{page}");
+        }
+        foreach (var page in layering.IgnoredPages)
+        {
+            entries.Add($"legacy-ignored|{page}");
+        }
+
         void AddRefs(string layer, IReadOnlyList<ScriptPageRef> refs)
         {
             foreach (var r in refs)
@@ -267,7 +296,7 @@ public sealed record ScriptLayering
         AddRefs("Ignore", layering.IgnoredPageRefs);
         entries.Sort(StringComparer.Ordinal);
 
-        var raw = "layer-review-v1\n" + string.Join('\n', entries);
+        var raw = "layer-review-v2\n" + string.Join('\n', entries);
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)));
     }
 }
