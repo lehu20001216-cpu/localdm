@@ -968,6 +968,36 @@ class TextReader extends StatefulWidget {
 
 class _TextReaderState extends State<TextReader> {
   final _scroll = ScrollController();
+  final Map<String, GlobalKey> _blockKeys = {};
+  ReaderNotes? _notes;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = AppScope.of(context).readerNotes;
+    if (!identical(_notes, current)) {
+      _notes?.removeListener(_onHighlight);
+      _notes = current;
+      current.addListener(_onHighlight);
+      _onHighlight();
+    }
+  }
+
+  void _onHighlight() {
+    final selected = _notes?.highlightedBlockId;
+    if (selected == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _blockKeys[selected]?.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          alignment: 0.18,
+          duration: const Duration(milliseconds: 280),
+        );
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -982,6 +1012,7 @@ class _TextReaderState extends State<TextReader> {
 
   @override
   void dispose() {
+    _notes?.removeListener(_onHighlight);
     _scroll.dispose();
     super.dispose();
   }
@@ -1040,7 +1071,7 @@ class _TextReaderState extends State<TextReader> {
                         )
                       else
                         GestureDetector(
-                          key: ValueKey('role-block-' + b.blockId),
+                          key: _blockKeys.putIfAbsent(b.blockId, () => GlobalKey()),
                           onTap: () => app.readerNotes.selectBlock(b.blockId),
                           onLongPress: () {
                             HapticFeedback.mediumImpact();
