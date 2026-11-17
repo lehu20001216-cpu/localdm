@@ -396,11 +396,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                 ],
                 flow: new ScriptFlow
                 {
-                    Layering = new ScriptLayering
-                    {
-                        OrganizerGroup = "组织者手册",
-                        PublicPageRefs = [new ScriptPageRef("组织者手册", 1, "f-org")],
-                    },
+                    Layering = SignedPublicLayer("组织者手册", 1, "f-org", pdfPath, pdfHash),
                     Steps =
                     [
                         new ScriptFlowStep
@@ -413,7 +409,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                     ],
                 });
 
-            // 模拟旧版或未审核却带着 v4 manifest（含 PublicHandbookPageAssetIds）的包
+            // 先构造受审核的旧清单，再撤销签名，模拟被遗漏的未审核 v4 资产。
             var rawManifest = TabletPackagePreparer.Prepare(built.Package, assetsDir, allowPublicHandbook: true);
             Assert.NotEmpty(rawManifest.PublicHandbookPageAssetIds);
 
