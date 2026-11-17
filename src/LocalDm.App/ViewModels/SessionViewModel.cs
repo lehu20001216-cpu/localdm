@@ -888,6 +888,15 @@ public sealed class SessionViewModel : ObservableObject
         OnPropertyChanged(nameof(Busy));
     }
 
+    /// <summary>只改变 UI 当前朗读块，不修改或重新解释真相原文。</summary>
+    public void SetTruthReadingIndex(int index)
+    {
+        for (var i = 0; i < _truthBlocks.Count; i++)
+        {
+            _truthBlocks[i].IsReading = i == index;
+        }
+    }
+
     /// <summary>重新解析揭秘原文（只在原文变化时做，桌边刷新不用反复拆）。</summary>
     private void RefreshTruthBlocks()
     {
