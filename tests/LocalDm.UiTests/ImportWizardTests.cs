@@ -679,6 +679,49 @@ public sealed class ImportWizardTests
     }
 
     [Fact]
+    public async Task Changed_source_unreviewed_page_is_not_public_text()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var wizard = NewWizard(root.Path, new CapturingGateway([]));
+            var pagesA = new[]
+            {
+                new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "旧流程", FileId = "f-org", SpanId = "sp-1" },
+            };
+            var sourcesA = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('a', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            wizard.Groups.Add(new ImportGroupRow(new ScriptGroup { Name = "组织", RelativePath = "组织", Files = ["org.pdf"], Kind = ScriptGroupKind.Organizer, GuessReason = "test" }));
+            var setExt = typeof(ImportWizardViewModel).GetMethod("SetExtraction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var update = typeof(ImportWizardViewModel).GetMethod("UpdateLayeringPages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            setExt.Invoke(wizard, [new ScriptExtraction { Pages = pagesA, Sources = sourcesA, FailedPages = [], BlankFiles = [] }]);
+            update.Invoke(wizard, [Array.Empty<int>(), Array.Empty<int>(), null, null]);
+            wizard.LayeringPages[0].Layer = "公共流程";
+            wizard.ConfirmPublicLayerReviewCommand.Execute(null);
+            Assert.True(wizard.PublicLayerReviewConfirmed);
+
+            // 换源：同 FileId、不同 ContentHash，正文改为未揭秘内容
+            var pagesB = new[]
+            {
+                new RealScriptPackageBuilder.ExtractedPage { Group = "组织", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer, PageNumber = 1, PageLabel = "p1", SourcePageNumber = 1, Text = "未揭秘真相", FileId = "f-org", SpanId = "sp-1" },
+            };
+            var sourcesB = new[]
+            {
+                new SourceFile { FileId = "f-org", PrivatePath = "org.pdf", ContentHash = new string('b', 64), PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "t", ParseState = FileParseState.Complete },
+            };
+            setExt.Invoke(wizard, [new ScriptExtraction { Pages = pagesB, Sources = sourcesB, FailedPages = [], BlankFiles = [] }]);
+            await wizard.RedraftFlowWithSelectedPagesAsync();
+
+            var flow = wizard.BuildFlow();
+            var built = RealScriptPackageBuilder.Build("换源未复核包", 4, pagesB, sourcesB, flow: flow);
+            Assert.DoesNotContain(built.Package.Segments, s => s.Visibility == SegmentVisibility.Public && s.OriginalText.Contains("未揭秘真相", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
     public async Task Library_lists_the_new_package_after_a_finished_import()
     {
         await WpfRunner.RunAsync(async () =>

@@ -617,6 +617,76 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public void Unreviewed_public_page_is_private_in_built_package()
+    {
+        var root = TempDir();
+        try
+        {
+            var pdfPath = Path.Combine(root, "org.pdf");
+            PackageRoleSourceTests.WriteTwoPagePdf(pdfPath);
+            var pdfHash = TabletAssetBuilder.ComputeFileHash(pdfPath);
+
+            var built = RealScriptPackageBuilder.Build(
+                "未审核公开段包",
+                4,
+                [
+                    new RealScriptPackageBuilder.ExtractedPage
+                    {
+                        Group = "组织者手册",
+                        GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Organizer,
+                        PageNumber = 1,
+                        PageLabel = "p1",
+                        SourcePageNumber = 1,
+                        Text = "未审核正文",
+                        FileId = "f-org",
+                        SpanId = "sp-org-1",
+                    },
+                ],
+                [
+                    new SourceFile
+                    {
+                        FileId = "f-org",
+                        PrivatePath = pdfPath,
+                        ContentHash = pdfHash,
+                        PageCount = 2,
+                        Origin = SourceOrder.ManifestOrder,
+                        ToolIdentity = "test",
+                        ParseState = FileParseState.Complete,
+                    },
+                ],
+                flow: new ScriptFlow
+                {
+                    Layering = new ScriptLayering
+                    {
+                        OrganizerGroup = "组织者手册",
+                        PublicLayerReviewConfirmed = false,
+                        PublicPageRefs = [new ScriptPageRef("组织者手册", 1, "f-org")],
+                    },
+                    Steps =
+                    [
+                        new ScriptFlowStep
+                        {
+                            StepId = "reveal",
+                            Title = "揭秘",
+                            Kind = ScriptStepKind.Reveal,
+                            SourceRef = "第 1 页",
+                        },
+                    ],
+                });
+
+            Assert.DoesNotContain(built.Package.Segments, s => s.Visibility == SegmentVisibility.Public);
+            Assert.Empty(built.Package.Phases.SelectMany(p => p.PublicSegmentIds));
+            var assetsDir = Path.Combine(root, "assets");
+            var manifest = TabletPackagePreparer.Prepare(built.Package, assetsDir);
+            Assert.Empty(manifest.PublicHandbookPageAssetIds);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Legacy_unreviewed_v3_does_not_publish_handbook_pages()
     {
         var root = TempDir();
