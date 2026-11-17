@@ -335,6 +335,7 @@ public sealed class TabletUiE2ETests
                     ManifestHash = package.ManifestHash,
                     State = SessionState.Playing,
                     CurrentPhaseId = package.Phases[0].PhaseId,
+                    Revision = 0,
                     ReleasedMaterialIds = [],
                 });
                 Assert.Empty(host.PublicHandbookSections);
@@ -371,6 +372,7 @@ public sealed class TabletUiE2ETests
                     ManifestHash = package.ManifestHash,
                     State = SessionState.Playing,
                     CurrentPhaseId = package.Phases[0].PhaseId,
+                    Revision = 0,
                     ReleasedMaterialIds = [],
                 });
                 var section = Assert.Single(host.PublicHandbookSections);
