@@ -92,8 +92,7 @@ class Chapter {
           for (final (index, b) in (j['blocks'] as List).indexed)
             Block.fromJson(
               b as Map<String, dynamic>,
-              fallbackId: (j['chapterId'] as String? ?? j['title'] as String) +
-                  '-block-' + index.toString(),
+              fallbackId: '${j['chapterId'] as String? ?? j['title'] as String}-block-$index',
             ),
         ];
   final String title;

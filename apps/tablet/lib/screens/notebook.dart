@@ -81,12 +81,12 @@ class _NotebookPanelState extends State<NotebookPanel> {
                         itemBuilder: (context, index) {
                           final entry = notes.entries[index];
                           return Card(
-                            key: ValueKey('note-' + entry.id),
+                            key: ValueKey('note-${entry.id}'),
                             child: Padding(
                               padding: const EdgeInsets.all(8),
                               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                                 Row(children: [
-                                  Text('第 ' + entry.page.toString() + ' 页', style: TextStyle(color: scheme.primary)),
+                                  Text('第 ${entry.page} 页', style: TextStyle(color: scheme.primary)),
                                   if (entry.blockId != null)
                                     const Padding(
                                       padding: EdgeInsets.only(left: 8),

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -130,9 +129,9 @@ class ReaderNotes extends ChangeNotifier {
   List<InkStroke> strokesFor(int page) => List.unmodifiable(_byPage[page] ?? []);
 
   String _scope(String kind) =>
-      'localdm.' + kind + '.v1.' +
-      Uri.encodeComponent(_sessionId!) + '::' + Uri.encodeComponent(_roleId!);
-  String _pageKey(int page) => _scope('ink') + '.page.' + page.toString();
+      'localdm.$kind.v1.'
+      '${Uri.encodeComponent(_sessionId!)}::${Uri.encodeComponent(_roleId!)}';
+  String _pageKey(int page) => '${_scope('ink')}.page.$page';
 
   Future<void> bind(String? sessionId, String? roleId) async {
     if (_disposed) return;
@@ -153,7 +152,7 @@ class ReaderNotes extends ChangeNotifier {
     notifyListeners();
     if (!isBound) return;
 
-    final inkPrefix = _scope('ink') + '.page.';
+    final inkPrefix = '${_scope('ink')}.page.';
     final notebookKey = _scope('notebook');
     await _pendingWrites;
     if (epoch != _epoch) return;
@@ -268,7 +267,7 @@ class ReaderNotes extends ChangeNotifier {
     if (closest < 0 || distance > 0.035) return;
     strokes.removeAt(closest);
     notifyListeners();
-    unawaited(_savePage(page));
+    _savePage(page);
   }
 
   void _savePage(int page) {
@@ -281,7 +280,7 @@ class ReaderNotes extends ChangeNotifier {
   void addText(String text, {required int page}) {
     if (!isBound || text.trim().isEmpty) return;
     _entries.insert(0, NotebookEntry(
-      id: DateTime.now().microsecondsSinceEpoch.toString() + '-' + (++_entryIndex).toString(),
+      id: '${DateTime.now().microsecondsSinceEpoch}-${++_entryIndex}',
       page: page,
       text: text.trim(),
     ));
@@ -293,20 +292,20 @@ class ReaderNotes extends ChangeNotifier {
     if (!isBound || quote.trim().isEmpty) return;
     highlightedBlockId = blockId;
     _entries.insert(0, NotebookEntry(
-      id: DateTime.now().microsecondsSinceEpoch.toString() + '-' + (++_entryIndex).toString(),
+      id: '${DateTime.now().microsecondsSinceEpoch}-${++_entryIndex}',
       page: page,
       text: '',
       blockId: blockId,
       quote: quote,
     ));
     notifyListeners();
-    unawaited(_saveNotebook());
+    _saveNotebook();
   }
 
   void removeEntry(String id) {
     _entries.removeWhere((entry) => entry.id == id);
     notifyListeners();
-    unawaited(_saveNotebook());
+    _saveNotebook();
   }
 
   void _saveNotebook() {

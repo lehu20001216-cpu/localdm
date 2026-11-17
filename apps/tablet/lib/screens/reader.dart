@@ -646,7 +646,7 @@ class _InkPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (final stroke in [...strokes, if (draft != null) draft!]) {
+    for (final stroke in [...strokes, ?draft]) {
       if (stroke.points.isEmpty) continue;
       final paint = Paint()
         ..color = Color(stroke.color)
@@ -1094,7 +1094,7 @@ class _TextReaderState extends State<TextReader> {
                               Expanded(child: Text(b.text, style: body)),
                               if (b.sourcePageNumber != null && app.rolePageCount > 0)
                                 IconButton(
-                                  tooltip: '定位原稿第 ' + b.sourcePageNumber.toString() + ' 页',
+                                  tooltip: '定位原稿第 ${b.sourcePageNumber} 页',
                                   icon: const Icon(Icons.menu_book_outlined, size: 20),
                                   onPressed: () => app.updateReading(() {
                                     app.textMode = false;

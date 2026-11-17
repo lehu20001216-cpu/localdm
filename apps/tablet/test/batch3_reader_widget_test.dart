@@ -1,4 +1,5 @@
-import 'dart:convert';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localdm_tablet/data/app_state.dart';
@@ -8,9 +9,29 @@ import 'package:localdm_tablet/screens/notebook.dart';
 import 'package:localdm_tablet/screens/reader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-MemoryImage sampleImage() => MemoryImage(base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAMgAAABkCAIAAABM5OhcAAABGklEQVR4nO3SwQ3AIBDAsNL9dz6WIEJC9gR5ZM3MB6f9twN4k7FIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIvEBlOUA8XCwqj8AAAAAElFTkSuQmCC',
-));
+class _SampleImageProvider extends ImageProvider<_SampleImageProvider> {
+  const _SampleImageProvider(this.width, this.height);
+  final int width;
+  final int height;
+
+  @override
+  Future<_SampleImageProvider> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture<_SampleImageProvider>(this);
+
+  @override
+  ImageStreamCompleter loadImage(_SampleImageProvider key, ImageDecoderCallback decode) {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawRect(
+      Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      Paint()..color = Colors.white,
+    );
+    final future = recorder
+        .endRecording()
+        .toImage(width, height)
+        .then((img) => ImageInfo(image: img));
+    return OneFrameImageStreamCompleter(future);
+  }
+}
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -24,9 +45,9 @@ void main() {
     });
 
     final app = AppState();
-    await app.load();
+    await tester.runAsync(() => app.load());
     await app.readerNotes.bind('session', 'role');
-    final image = sampleImage();
+    const image = _SampleImageProvider(200, 100);
     await tester.pumpWidget(
       AppScope(
         state: app,
@@ -46,6 +67,8 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pumpAndSettle();
     final page = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Page');
     expect(page, findsOneWidget);
@@ -69,7 +92,7 @@ void main() {
 
   testWidgets('笔记面板可添加并移除本地条目', (tester) async {
     final app = AppState();
-    await app.load();
+    await tester.runAsync(() => app.load());
     await app.readerNotes.bind('session', 'role');
     await tester.pumpWidget(
       MaterialApp(home: Scaffold(body: NotebookPanel(app: app, onPage: (_) {}))),
