@@ -3,10 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localdm_tablet/data/reader_notes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<void> settlePersistence() async {
-  await Future<void>.delayed(const Duration(milliseconds: 30));
-}
-
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -26,7 +22,7 @@ void main() {
     expect(stroke.points.last.x, 0.5);
     expect(stroke.points.last.y, 0.5);
 
-    await settlePersistence();
+    await notes.flush();
     final reopened = ReaderNotes();
     await reopened.bind('synthetic-session', 'role-a');
     final restored = reopened.strokesFor(1).single;
@@ -43,7 +39,7 @@ void main() {
     expect(notes.strokesFor(1), isEmpty);
     expect(notes.strokesFor(2).single.tool, InkTool.highlighter);
 
-    await settlePersistence();
+    await notes.flush();
     await notes.bind('session-one', 'role-b');
     expect(notes.strokesFor(2), isEmpty);
     await notes.bind('session-two', 'role-a');
@@ -75,7 +71,7 @@ void main() {
     expect(notes.entries.first.blockId, 'block-a-2');
     expect(notes.entries.first.quote, '合成段落示例');
 
-    await settlePersistence();
+    await notes.flush();
     final reopened = ReaderNotes();
     await reopened.bind('session-one', 'role-a');
     expect(reopened.entries, hasLength(2));
