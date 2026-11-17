@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'api.dart';
 import 'models.dart';
+import 'reader_notes.dart';
 
 /// App 从打开到进入本局要经过的几步。每一步都是一整屏，不在同一页里插提示。
 enum Stage { connect, waitingStory, preparing, pickRole, inGame }
@@ -37,6 +38,7 @@ class AppState extends ChangeNotifier {
   late RoleBook book;
   late TableUi ui;
   final List<PublicMessage> messages = [];
+  final ReaderNotes readerNotes = ReaderNotes();
   final Map<String, CardViewState> cardViews = {};
   final Map<String, CardViewState> _lastServerCardViews = {};
   final Map<String, int> _cardViewLocalSeq = {};
@@ -48,6 +50,12 @@ class AppState extends ChangeNotifier {
   int? _generation;
 
   String? get sessionId => _sessionId;
+
+  /// 批注和侧边笔记只保存在本设备，严格按本局及所认领角色隔离。
+  Future<void> bindReaderNotes() => readerNotes.bind(
+        _sessionId ?? 'prototype-session',
+        myRoleId ?? catalog.mine ?? 'prototype-role',
+      );
   int get cardViewEpoch => _cardViewEpoch;
   Timer? _poller;
   int _connectToken = 0;
@@ -211,6 +219,7 @@ class AppState extends ChangeNotifier {
     _poller = null;
     api?.close();
     api = null;
+    readerNotes.dispose();
     super.dispose();
   }
 
@@ -358,6 +367,7 @@ class AppState extends ChangeNotifier {
     if (j == null || !identical(api, this.api)) return false;
     book = RoleBook.fromJson(j);
     myRoleId = j['roleId'] as String;
+    unawaited(bindReaderNotes());
     rolePageCount = j['sourcePageCount'] as int;
     handbookPageCount = (j['publicHandbookPageCount'] as int?) ?? (j['handbookPageCount'] as int? ?? 0);
     truthUnlocked = j['truthUnlocked'] as bool? ?? false;
@@ -445,6 +455,7 @@ class AppState extends ChangeNotifier {
       }
       catalog.claimedRoles.add(roleId);
       myRoleId = roleId;
+      unawaited(bindReaderNotes());
       openedPages = 0;
       stage = Stage.inGame;
       notifyListeners();
@@ -569,6 +580,7 @@ class AppState extends ChangeNotifier {
     api?.post('/tablet/release').ignore();
     catalog.claimedRoles.remove(myRoleId);
     myRoleId = null;
+    unawaited(readerNotes.bind(null, null));
     page = 1;
     handbookPage = 1;
     openedPages = 0;
