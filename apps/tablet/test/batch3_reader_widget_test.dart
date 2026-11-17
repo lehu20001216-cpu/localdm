@@ -1,5 +1,4 @@
-import 'dart:ui' as ui;
-
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localdm_tablet/data/app_state.dart';
@@ -9,15 +8,9 @@ import 'package:localdm_tablet/screens/notebook.dart';
 import 'package:localdm_tablet/screens/reader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<MemoryImage> sampleImage() async {
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder);
-  canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 200, 100), ui.Paint()..color = Colors.white);
-  final image = await recorder.endRecording().toImage(200, 100);
-  final data = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  return MemoryImage(data!.buffer.asUint8List());
-}
+MemoryImage sampleImage() => MemoryImage(base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAMgAAABkCAIAAABM5OhcAAABGklEQVR4nO3SwQ3AIBDAsNL9dz6WIEJC9gR5ZM3MB6f9twN4k7FIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIvEBlOUA8XCwqj8AAAAAElFTkSuQmCC',
+));
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -33,7 +26,7 @@ void main() {
     final app = AppState();
     await app.load();
     await app.readerNotes.bind('session', 'role');
-    final image = await sampleImage();
+    final image = sampleImage();
     await tester.pumpWidget(
       AppScope(
         state: app,
