@@ -43,10 +43,24 @@ public sealed class CliSandbox : IDisposable
     }
     public void Dispose()
     {
-        if (System.IO.Directory.Exists(Path))
-            try { System.IO.Directory.Delete(Path, recursive: true); }
-            catch (IOException) { /* locked files are cleaned on a subsequent launch */ }
-            catch (UnauthorizedAccessException) { }
+        if (!System.IO.Directory.Exists(Path)) return;
+        try { System.IO.Directory.Delete(Path, recursive: true); }
+        catch (IOException)
+        {
+            // An undeleted prompt is sensitive: do not report this request as clean.
+            EnsurePromptRemoved();
+        }
+        catch (UnauthorizedAccessException) { EnsurePromptRemoved(); }
+    }
+
+    private void EnsurePromptRemoved()
+    {
+        var prompt = System.IO.Path.Combine(Path, "system-prompt.txt");
+        try { if (File.Exists(prompt)) File.Delete(prompt); }
+        catch (Exception) { /* sanitized check below */ }
+        if (File.Exists(prompt))
+            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED,
+                "CLI 临时系统提示词清理失败，请检查临时文件目录。");
     }
 }
 

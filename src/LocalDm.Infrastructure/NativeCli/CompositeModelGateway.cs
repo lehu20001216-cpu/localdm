@@ -70,6 +70,12 @@ public sealed class CompositeModelGateway : IMagpieGateway
         {
             return await route.CompleteWithUsageAsync(request, timeout.Token);
         }
+        catch (DomainRuleException ex) when (
+            ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
+            timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型请求超时（120 秒）。");
+        }
         catch (DomainRuleException ex) when (CanFallback(request.ModelId, ex) && !timeout.IsCancellationRequested)
         {
             if (!await _claude.IsLoggedInAsync(timeout.Token)) throw;
@@ -106,6 +112,12 @@ public sealed class CompositeModelGateway : IMagpieGateway
                 {
                     bool next;
                     try { next = await reader.MoveNextAsync(); }
+                    catch (DomainRuleException ex) when (
+                        ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
+                        timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                    {
+                        throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型请求超时（120 秒）。");
+                    }
                     catch (DomainRuleException ex) when (!emitted && !fallbackUsed &&
                         CanFallback(model, ex) && !timeout.IsCancellationRequested)
                     {

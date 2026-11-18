@@ -41,11 +41,13 @@ public sealed class ClaudeCliGateway : NativeCliGatewayBase
             "--no-session-persistence", "--setting-sources", "",
             "--strict-mcp-config", "--disable-slash-commands",
         };
-        var system = request.Messages.Where(m => m.Role == "system").Select(m => m.Content).ToArray();
+        var system = request.Messages.Where(m => m.Role == "system").ToArray();
         if (system.Length > 0)
         {
             var file = Path.Combine(sandbox.Path, "system-prompt.txt");
-            await File.WriteAllTextAsync(file, string.Join("\n\n", system), new UTF8Encoding(false), cancellationToken);
+            await File.WriteAllTextAsync(file,
+                system.Length == 1 ? system[0].Content : CliMessageCodec.Serialize(system),
+                new UTF8Encoding(false), cancellationToken);
             args.Add("--system-prompt-file");
             args.Add(file);
         }
