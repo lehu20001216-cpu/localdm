@@ -15,6 +15,6 @@ public sealed class CliSandboxTests
         await new ClaudeCliGateway(r,CliFixtures.Resolver).CompleteAsync(CliFixtures.Request(),CancellationToken.None);
         var folder=Assert.Single(r.Requests).WorkingDirectory;
         Assert.Contains("LocalDm-CliSandbox",folder,StringComparison.OrdinalIgnoreCase);
-        Assert.False(Directory.Exists(folder));
+        Assert.False(System.IO.Directory.Exists(folder));
     }
 }
