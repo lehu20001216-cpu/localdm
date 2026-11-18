@@ -619,6 +619,13 @@ public static partial class TabletWebHost
             }
         }
 
+        // Explicit source content roots may point to checkout-specific Flutter builds.
+        var sourceBuild = Path.Combine(contentRoot, "apps", "tablet", "build", "web");
+        if (File.Exists(Path.Combine(sourceBuild, "index.html")))
+        {
+            return sourceBuild;
+        }
+
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
             var build = Path.Combine(dir.FullName, "apps", "tablet", "build", "web");

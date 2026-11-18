@@ -213,7 +213,16 @@ public sealed class TabletAppTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var emptyRoot = Path.Combine(Path.GetTempPath(), "localdm-flutter-repo-" + Guid.NewGuid().ToString("N"));
         var publishedRoot = Path.Combine(Path.GetTempPath(), "localdm-flutter-pub-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(emptyRoot);
+        // New Git worktrees lack ignored Flutter build output; synthesize the static assets.
+        var sourceFlutterRoot = Path.Combine(emptyRoot, "apps", "tablet", "build", "web");
+        Directory.CreateDirectory(Path.Combine(sourceFlutterRoot, "assets", "shaders"));
+        await File.WriteAllTextAsync(
+            Path.Combine(sourceFlutterRoot, "index.html"),
+            "<!doctype html><html><body><script src=\"flutter_bootstrap.js\"></script></body></html>",
+            ct);
+        await File.WriteAllTextAsync(
+            Path.Combine(sourceFlutterRoot, "assets", "shaders", "ink_sparkle.frag"),
+            "void main() {}", ct);
         Directory.CreateDirectory(Path.Combine(publishedRoot, "wwwroot", "app"));
         await File.WriteAllTextAsync(Path.Combine(publishedRoot, "wwwroot", "app", "index.html"), "<!-- published-app -->", ct);
         await File.WriteAllTextAsync(Path.Combine(publishedRoot, "wwwroot", "app", "test.frag"), "void main() {}", ct);
