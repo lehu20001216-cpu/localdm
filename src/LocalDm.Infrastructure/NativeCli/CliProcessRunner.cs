@@ -55,11 +55,10 @@ public sealed class CliProcessRunner : ICliProcessRunner
                 throw new InvalidOperationException("CLI 的 Windows 批处理路径或参数包含不安全字符。");
             static string Quote(string value) => "\"" + value + "\"";
             start.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
-            start.ArgumentList.Add("/d");
-            start.ArgumentList.Add("/s");
-            start.ArgumentList.Add("/c");
-            start.ArgumentList.Add("\"\"" + request.Executable + "\" " +
-                string.Join(" ", request.Arguments.Select(Quote)) + "\"");
+            // cmd.exe uses different quote rules: ArgumentList escapes embedded quotes
+            // for the CRT, but /s /c needs the quoted command line verbatim.
+            start.Arguments = "/d /s /c \"\"" + request.Executable + "\" " +
+                string.Join(" ", request.Arguments.Select(Quote)) + "\"";
         }
         else
         {
