@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Encodings.Web;
 using System.Threading;
 using System.Threading.Tasks;
 using LocalDm.Core.Domain;
@@ -23,7 +24,11 @@ public static class CliMessageCodec
                 throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "CLI 收到不支持的消息角色。");
             return new { role = m.Role, content = m.Content };
         }).ToArray();
-        return JsonSerializer.Serialize(new { messages = data });
+        // Keep CJK text literal in UTF-8 stdin; JSON role delimiters remain escaped.
+        return JsonSerializer.Serialize(new { messages = data }, new JsonSerializerOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        });
     }
 }
 
