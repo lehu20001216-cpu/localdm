@@ -375,6 +375,7 @@ public sealed class SetupViewModel : ObservableObject
     {
         var list = models.ToArray();
         return list.FirstOrDefault(m => m == "codex/gpt-6.1-sol")
+            ?? list.FirstOrDefault(m => m == "codex-cli/gpt-6.1-sol")
             ?? list.FirstOrDefault(m => m == "workbuddy-ai/deepseek-v4.1-flash")
             ?? list.FirstOrDefault(m => m == "codex-cli/gpt-5.4")
             ?? list.FirstOrDefault(m => m == "claude-cli/sonnet")

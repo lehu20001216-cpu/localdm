@@ -15,7 +15,7 @@ public sealed class CodexCliGateway : NativeCliGatewayBase
 
     protected override string Command => "codex";
     protected override string Label => "Codex";
-    protected override IReadOnlyList<string> Models => ["codex-cli/gpt-5.4", "codex-cli/o3"];
+    protected override IReadOnlyList<string> Models => ["codex-cli/gpt-6.1-sol", "codex-cli/gpt-6-luna", "codex-cli/gpt-5.4", "codex-cli/o3"];
     protected override IReadOnlyList<string> AuthArguments => ["login", "status"];
 
     protected override bool AuthenticationSucceeded(string output) =>
@@ -55,7 +55,7 @@ public sealed class CodexCliGateway : NativeCliGatewayBase
         {
             var item = Child(json, "item");
             var itemType = Property(item, "type");
-            if (itemType is not (null or "reasoning" or "agent_message"))
+            if (itemType is not (null or "reasoning" or "agent_message" or "error"))
                 return new CliOutputStep(Error: "CLI 出现未授权的工具调用");
             if (itemType != "agent_message" || type == "item.started" || state.ResponseMode)
                 return new CliOutputStep();
