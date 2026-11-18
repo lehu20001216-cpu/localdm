@@ -5,6 +5,7 @@ using LocalDm.Core.Hosting;
 using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Storage;
+using LocalDm.Infrastructure.NativeCli;
 
 namespace LocalDm.App.ViewModels;
 
@@ -317,7 +318,10 @@ public sealed class SetupViewModel : ObservableObject
         Status = "正在读取模型列表…";
         try
         {
-            if (_gateway is Infrastructure.Magpie.MagpieGateway magpie)
+            // Compose keeps the original Magpie instance so settings edits still reach it.
+            var magpie = (_gateway as CompositeModelGateway)?.Magpie
+                ?? _gateway as Infrastructure.Magpie.MagpieGateway;
+            if (magpie is not null)
             {
                 magpie.BaseUri = uri;
                 magpie.CallerKey = _settingsStore.LoadCallerKey(_settings.CallerKeyRef);
@@ -354,7 +358,7 @@ public sealed class SetupViewModel : ObservableObject
             SettingsSaved?.Invoke(this, _settings);
 
             // 列表成功不等于生成可用：这里只报告列表结果
-            Status = $"已连接本机模型服务，读取到 {models.Count} 个 model ID，已自动保存 model ID。";
+            Status = $"读取到 {models.Count} 个可用 model ID（Magpie 与本机 CLI），已自动保存 model ID。";
         }
         catch (DomainRuleException ex)
         {

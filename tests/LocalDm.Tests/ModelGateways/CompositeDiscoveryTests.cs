@@ -10,10 +10,11 @@ public sealed class CompositeDiscoveryTests
     [Fact]
     public async Task I004_ModelDiscoverySurvivesOfflineProvidersAndDeduplicates()
     {
-        var r = new FakeCliRunner();
-        r.Enqueue(CliFixtures.ClaudeAuth(), CliFixtures.Exit());
-        r.Enqueue(new CliProcessEvent(StdoutLine:"not logged in"), CliFixtures.Exit(1));
-        var gateway = new CompositeModelGateway(new FakeMagpie{Offline=true},new ClaudeCliGateway(r,CliFixtures.Resolver),new CodexCliGateway(r,CliFixtures.Resolver));
+        var claudeRunner = new FakeCliRunner();
+        var codexRunner = new FakeCliRunner();
+        claudeRunner.Enqueue(CliFixtures.ClaudeAuth(), CliFixtures.Exit());
+        codexRunner.Enqueue(new CliProcessEvent(StdoutLine:"not logged in"), CliFixtures.Exit(1));
+        var gateway = new CompositeModelGateway(new FakeMagpie{Offline=true},new ClaudeCliGateway(claudeRunner,CliFixtures.Resolver),new CodexCliGateway(codexRunner,CliFixtures.Resolver));
         var models = await gateway.ListModelsAsync(CancellationToken.None);
         Assert.Contains("claude-cli/sonnet",models);
         Assert.DoesNotContain("codex-cli/gpt-5.4",models);

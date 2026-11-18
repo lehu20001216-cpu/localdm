@@ -13,7 +13,8 @@ public sealed class CliProcessLifecycleTests
         var r=new FakeCliRunner{Block=true};
         using var cts=new CancellationTokenSource();
         cts.CancelAfter(25);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>new ClaudeCliGateway(r,CliFixtures.Resolver).CompleteAsync(CliFixtures.Request(),cts.Token));
+        var error = await Assert.ThrowsAsync<DomainRuleException>(()=>new ClaudeCliGateway(r,CliFixtures.Resolver).CompleteAsync(CliFixtures.Request(),cts.Token));
+        Assert.Equal(DomainErrorCode.REQUEST_CANCELLED,error.Code);
         Assert.Equal(1,r.Completed);
     }
 }

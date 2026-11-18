@@ -9,6 +9,7 @@ using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.Magpie;
+using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Storage;
 using LocalDm.Infrastructure.Voice;
 using LocalDm.Infrastructure.Voice.Dictation;
@@ -31,6 +32,7 @@ public sealed class AppComposition : IDisposable
     private AppComposition(
         SessionContext context,
         MagpieGateway magpie,
+        CompositeModelGateway modelGateway,
         TtsService tts,
         HostDirector director,
         HostInputController input,
@@ -39,12 +41,15 @@ public sealed class AppComposition : IDisposable
         _context = context;
         _ttsWarmup = ttsWarmup;
         Magpie = magpie;
+        ModelGateway = modelGateway;
         Tts = tts;
         Director = director;
         Input = input;
     }
 
     public MagpieGateway Magpie { get; }
+
+    public CompositeModelGateway ModelGateway { get; }
 
     public TtsService Tts { get; }
 
@@ -82,15 +87,16 @@ public sealed class AppComposition : IDisposable
             BaseUri = settings.MagpieBaseUri,
             CallerKey = context.Settings.LoadCallerKey(settings.CallerKeyRef),
         };
+        var modelGateway = new CompositeModelGateway(magpie, new ClaudeCliGateway(), new CodexCliGateway());
         var tts = new TtsService();
-        var director = new HostDirector(magpie, tts);
+        var director = new HostDirector(modelGateway, tts);
         var input = new HostInputController(new HostIntentRouter());
 
         // 探测 Edge-TTS 依赖要起 python 进程，最多几秒。放到后台先跑，
         // 之后界面线程问「有没有神经音色」就是瞬时的，不会在启动时卡住。
         var warmup = EdgeTtsEngine.WarmUpAsync();
 
-        return new AppComposition(context, magpie, tts, director, input, warmup);
+        return new AppComposition(context, magpie, modelGateway, tts, director, input, warmup);
     }
 
     public async Task<ShellViewModel> CreateShellAsync(CancellationToken cancellationToken)
@@ -101,7 +107,7 @@ public sealed class AppComposition : IDisposable
         // 别把主窗口的出现推迟到探测结束 —— 那正是我们要解决的「点了没反应」。
         await Task.WhenAny(_ttsWarmup, Task.Delay(TimeSpan.FromSeconds(1)));
 
-        var setup = new SetupViewModel(Settings, Magpie, Tts, Director);
+        var setup = new SetupViewModel(Settings, ModelGateway, Tts, Director);
         var dispatcher = new LocalDm.Core.Game.CommandDispatcher(_context.Store);
         _dictation = new DictationService(new DictationModelStore(_context.DataRoot));
         var host = new HostViewModel(
@@ -195,7 +201,7 @@ public sealed class AppComposition : IDisposable
                     OcrPythonPath = current.OcrPythonPath,
                 });
             },
-            new FlowDrafter(Magpie),
+            new FlowDrafter(ModelGateway),
             () => Settings.Load().ModelId);
 
         // 保存设置后把新地址与 caller key 同步到网关，不必重启；
