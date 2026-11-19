@@ -88,6 +88,8 @@ public sealed class SetupViewModel : ObservableObject
             {
                 ModelId = value.ModelId;
                 _modelProvider = nameof(ModelProvider.Magpie);
+                _selectedNativeModel = null;
+                OnPropertyChanged(nameof(SelectedNativeModel));
             }
         }
     }
@@ -102,6 +104,8 @@ public sealed class SetupViewModel : ObservableObject
             {
                 ModelId = value.ModelId;
                 _modelProvider = value.Provider.ToString();
+                _selectedMagpieModel = null;
+                OnPropertyChanged(nameof(SelectedMagpieModel));
             }
         }
     }
@@ -410,17 +414,26 @@ public sealed class SetupViewModel : ObservableObject
         {
             var selected = discovered.First(e => e.ModelId == preferred);
             // 读-改-写同锁，避免用启动时的快照覆盖其他页面的新设置。
-            var persisted = await _settingsStore.UpdateAsync(current =>
-                string.IsNullOrWhiteSpace(current.ModelId)
-                    ? current with { ModelId = selected.ModelId, ModelProvider = selected.Provider.ToString() }
-                    : null, cancellationToken);
-            if (string.IsNullOrWhiteSpace(ModelId) && _selectionVersion == selectionAtStart &&
-                persisted.ModelId == preferred)
+            try
             {
-                ModelId = preferred;
-                _modelProvider = selected.Provider.ToString();
-                _settings = persisted;
-                SettingsSaved?.Invoke(this, persisted);
+                var persisted = await _settingsStore.UpdateAsync(current =>
+                    string.IsNullOrWhiteSpace(current.ModelId)
+                        ? current with { ModelId = selected.ModelId, ModelProvider = selected.Provider.ToString() }
+                        : null, cancellationToken);
+                if (string.IsNullOrWhiteSpace(ModelId) && _selectionVersion == selectionAtStart &&
+                    persisted.ModelId == preferred)
+                {
+                    ModelId = preferred;
+                    _modelProvider = selected.Provider.ToString();
+                    _settings = persisted;
+                    SyncSelectedGroup();
+                    SettingsSaved?.Invoke(this, persisted);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            catch (Exception)
+            {
+                Status = "模型已发现，但默认选择保存失败；可在设置页手动保存。";
             }
         }
     }
@@ -453,8 +466,20 @@ public sealed class SetupViewModel : ObservableObject
             else NativeModels.Add(entry);
             if (!string.IsNullOrWhiteSpace(entry.ModelId) && !AvailableModels.Contains(entry.ModelId)) AvailableModels.Add(entry.ModelId);
         }
+        SyncSelectedGroup();
         OnPropertyChanged(nameof(AvailableModels));
         Status = $"发现 {entries.Count(e => !string.IsNullOrWhiteSpace(e.ModelId))} 个模型候选；原生 CLI 候选未经逐模型权限验证。";
+    }
+
+    private void SyncSelectedGroup()
+    {
+        var current = ModelEntries.FirstOrDefault(e =>
+            e.ModelId == ModelId && e.Provider.ToString() == _modelProvider);
+        _selectedMagpieModel = current?.Provider == ModelProvider.Magpie ? current : null;
+        _selectedNativeModel = current?.Provider is ModelProvider.ClaudeNative or ModelProvider.CodexNative
+            ? current : null;
+        OnPropertyChanged(nameof(SelectedMagpieModel));
+        OnPropertyChanged(nameof(SelectedNativeModel));
     }
 
     private async Task CheckConnectionAsync()
