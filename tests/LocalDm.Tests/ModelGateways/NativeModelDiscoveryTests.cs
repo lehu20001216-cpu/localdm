@@ -20,12 +20,13 @@ public sealed class NativeModelDiscoveryTests
     [Fact]
     public async Task I011_ProviderDiscoveryFailuresAreIsolatedAndPreserveSavedModels()
     {
-        var runner = new FakeCliRunner();
-        runner.Enqueue(CliFixtures.ClaudeAuth(), CliFixtures.Exit());
-        runner.Enqueue(new LocalDm.Infrastructure.NativeCli.CliProcessEvent(StdoutLine: "not logged in"), CliFixtures.Exit(1));
+        var claudeRunner = new FakeCliRunner();
+        var codexRunner = new FakeCliRunner();
+        claudeRunner.Enqueue(CliFixtures.ClaudeAuth(), CliFixtures.Exit());
+        codexRunner.Enqueue(new LocalDm.Infrastructure.NativeCli.CliProcessEvent(StdoutLine: "not logged in"), CliFixtures.Exit(1));
         var gateway = new CompositeModelGateway(new FakeMagpie { Offline = true },
-            new ClaudeCliGateway(runner, CliFixtures.Resolver),
-            new CodexCliGateway(runner, CliFixtures.Resolver));
+            new ClaudeCliGateway(claudeRunner, CliFixtures.Resolver),
+            new CodexCliGateway(codexRunner, CliFixtures.Resolver));
         var entries = await gateway.DiscoverModelsAsync(CancellationToken.None);
         Assert.Contains(entries, e => e.Provider == ModelProvider.ClaudeNative);
         Assert.DoesNotContain(entries, e => e.Provider == ModelProvider.CodexNative &&

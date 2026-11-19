@@ -122,7 +122,7 @@ public sealed class ShellViewModel : ObservableObject
         _wizard = wizard;
         _current = library;
         ShowLibraryCommand = new RelayCommand(() => { Current = _library; return Task.CompletedTask; });
-        ShowSetupCommand = new RelayCommand(() => { Current = _setup; return Task.CompletedTask; });
+        ShowSetupCommand = new RelayCommand(() => { Current = _setup; _ = _setup.RefreshModelsAsync(CancellationToken.None); return Task.CompletedTask; });
         ShowHostCommand = new RelayCommand(() => { Current = _host; return Task.CompletedTask; });
         ShowImportCommand = new RelayCommand(ShowImportAsync, () => _wizard is not null);
 

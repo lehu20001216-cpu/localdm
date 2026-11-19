@@ -16,8 +16,8 @@ public sealed class CompositeDiscoveryTests
         codexRunner.Enqueue(new CliProcessEvent(StdoutLine:"not logged in"), CliFixtures.Exit(1));
         var gateway = new CompositeModelGateway(new FakeMagpie{Offline=true},new ClaudeCliGateway(claudeRunner,CliFixtures.Resolver),new CodexCliGateway(codexRunner,CliFixtures.Resolver));
         var models = await gateway.ListModelsAsync(CancellationToken.None);
-        Assert.Contains("claude-cli/sonnet",models);
-        Assert.DoesNotContain("codex-cli/gpt-5.4",models);
+        Assert.Contains("claude/sonnet-5.5",models);
+        Assert.DoesNotContain("codex/gpt-6.2-sol",models);
         Assert.Equal(models.Distinct(StringComparer.Ordinal).Count(), models.Count);
     }
 }
