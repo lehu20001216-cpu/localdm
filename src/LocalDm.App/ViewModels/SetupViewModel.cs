@@ -427,7 +427,7 @@ public sealed class SetupViewModel : ObservableObject
 
     private void ApplyDiscovered(IReadOnlyList<ModelEntry> discovered)
     {
-        var entries = discovered.Where(e => !string.IsNullOrWhiteSpace(e.ModelId)).ToList();
+        var entries = discovered.ToList();
         if (!string.IsNullOrWhiteSpace(ModelId) &&
             !entries.Any(e => e.ModelId == ModelId && e.Provider.ToString() == _modelProvider))
         {
@@ -451,10 +451,10 @@ public sealed class SetupViewModel : ObservableObject
             ModelEntries.Add(entry);
             if (entry.Provider == ModelProvider.Magpie) MagpieModels.Add(entry);
             else NativeModels.Add(entry);
-            if (!AvailableModels.Contains(entry.ModelId)) AvailableModels.Add(entry.ModelId);
+            if (!string.IsNullOrWhiteSpace(entry.ModelId) && !AvailableModels.Contains(entry.ModelId)) AvailableModels.Add(entry.ModelId);
         }
         OnPropertyChanged(nameof(AvailableModels));
-        Status = $"发现 {entries.Count} 个模型候选；原生 CLI 候选未经逐模型权限验证。";
+        Status = $"发现 {entries.Count(e => !string.IsNullOrWhiteSpace(e.ModelId))} 个模型候选；原生 CLI 候选未经逐模型权限验证。";
     }
 
     private async Task CheckConnectionAsync()
