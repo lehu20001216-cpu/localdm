@@ -14,10 +14,8 @@ public sealed class NativeCliModelIdTests
     [InlineData("codex-cli/gpt-6.1-sol", "gpt-6.1-sol")]
     [InlineData("codex/gpt-6-luna", "gpt-6-luna")]
     public void I009_NativeCliUsesExactOfficialModelArgumentsAndRejectsInvalidIds(
-        string id, string expected)
-    {
+        string id, string expected) =>
         Assert.Equal(expected, ModelCatalog.ToCliArgument(id));
-    }
 
     [Theory]
     [InlineData("codex/")]
@@ -25,10 +23,8 @@ public sealed class NativeCliModelIdTests
     [InlineData("claude/sonnet;whoami")]
     [InlineData("codex/../../secret")]
     [InlineData("claude/claude/opus")]
-    public void InvalidCliIdIsRejected(string id)
-    {
+    public void InvalidCliIdIsRejected(string id) =>
         Assert.Throws<DomainRuleException>(() => ModelCatalog.ToCliArgument(id));
-    }
 
     [Theory]
     [InlineData("claude/sonnet-5.5", "claude-sonnet-5-5")]
@@ -48,8 +44,7 @@ public sealed class NativeCliModelIdTests
         else
         {
             runner.Enqueue(CliFixtures.CodexResult(),
-                new CliProcessEvent(StdoutLine: "{\\"type\\":\\"turn.completed\\"}"),
-                CliFixtures.Exit());
+                new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
             await new CodexCliGateway(runner, CliFixtures.Resolver)
                 .CompleteAsync(CliFixtures.Request(model), CancellationToken.None);
         }
