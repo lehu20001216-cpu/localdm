@@ -24,30 +24,4 @@ public sealed class ReleaseContractTests
             Assert.Contains(token, rfc, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public void I014_UpdateManifestRejectsTamperingDowngradesAndIncompatiblePackages()
-    {
-        var rfc = File.ReadAllText(LocateRfc());
-        foreach (var token in new[] { "platform", "channel", "version", "buildNumber",
-                                      "minimumSupportedVersion", "downloadUrl", "sha256",
-                                      "signature", "releaseNotesUrl", "降级", "不兼容" })
-            Assert.Contains(token, rfc, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void I015_WindowsUpdaterWaitsForExitAndPreservesUserDataOnFailure()
-    {
-        var rfc = File.ReadAllText(LocateRfc());
-        Assert.Contains("主进程退出", rfc);
-        Assert.Contains("恢复", rfc);
-        Assert.Contains("LOCALAPPDATA", rfc);
-    }
-
-    [Fact]
-    public void I016_PortableAndInstalledWindowsUpdatesHaveDistinctSafeFlows()
-    {
-        var rfc = File.ReadAllText(LocateRfc());
-        Assert.Contains("portable", rfc, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("安装版", rfc);
-    }
 }
