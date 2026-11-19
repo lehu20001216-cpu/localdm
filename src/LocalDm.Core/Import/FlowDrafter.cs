@@ -101,7 +101,8 @@ public sealed class FlowDrafter
     public async Task<FlowDraftResult> DraftAsync(
         FlowDraftInput input,
         string modelId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? modelProvider = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         var request = BuildMessages(input);
@@ -114,7 +115,7 @@ public sealed class FlowDrafter
                 : [.. request, new MagpieMessage { Role = "user", Content = $"上一次的输出不能用：{failure}。请严格按第 8 条的结构重新只输出 JSON。" }];
 
             var reply = await _gateway.CompleteAsync(
-                new MagpieCompletionRequest { ModelId = modelId, Messages = messages },
+                new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, Messages = messages },
                 cancellationToken);
 
             var parsed = TryParse(reply, input, out failure);

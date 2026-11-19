@@ -202,7 +202,8 @@ public sealed class AppComposition : IDisposable
                 });
             },
             new FlowDrafter(ModelGateway),
-            () => Settings.Load().ModelId);
+            () => Settings.Load().ModelId,
+            () => Settings.Load().ModelProvider);
 
         // 保存设置后把新地址与 caller key 同步到网关，不必重启；
         // 音色也要同步到主持台，否则主持台还在用启动时的旧音色朗读。

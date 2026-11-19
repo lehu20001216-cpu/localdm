@@ -363,6 +363,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     private readonly Func<ScriptImportService> _serviceFactory;
     private readonly FlowDrafter _drafter;
     private readonly Func<string?> _modelId;
+    private readonly Func<string?>? _modelProvider;
 
     private ImportWizardStep _step = ImportWizardStep.Folder;
     private string _folderPath = string.Empty;
@@ -389,12 +390,14 @@ public sealed class ImportWizardViewModel : ObservableObject
         string packagesDir,
         Func<ScriptImportService> serviceFactory,
         FlowDrafter drafter,
-        Func<string?> modelId)
+        Func<string?> modelId,
+        Func<string?>? modelProvider = null)
     {
         _packagesDir = packagesDir;
         _serviceFactory = serviceFactory;
         _drafter = drafter;
         _modelId = modelId;
+        _modelProvider = modelProvider;
 
         NextCommand = new RelayCommand(NextAsync, () => CanGoNext);
         BackCommand = new RelayCommand(BackAsync, () => CanGoBack);
@@ -980,7 +983,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             return;
         }
 
-        var result = await _drafter.DraftAsync(input, modelId, cancellationToken);
+        var result = await _drafter.DraftAsync(input, modelId, cancellationToken, _modelProvider?.Invoke());
         DraftAttempts = result.Attempts;
         if (!result.Succeeded)
         {
