@@ -30,6 +30,34 @@ public sealed class NativeCliModelIdTests
         Assert.Throws<DomainRuleException>(() => ModelCatalog.ToCliArgument(id));
     }
 
+    [Theory]
+    [InlineData("claude/sonnet-5.5", "claude-sonnet-5-5")]
+    [InlineData("claude/opus-5.5", "claude-opus-5-5")]
+    [InlineData("codex/gpt-6.2-sol", "gpt-6.2-sol")]
+    [InlineData("codex/gpt-6.1-sol", "gpt-6.1-sol")]
+    [InlineData("codex/gpt-6-luna", "gpt-6-luna")]
+    public async Task I009_RealCliInvocationUsesMappedArguments(string model, string expected)
+    {
+        var runner = new FakeCliRunner();
+        if (model.StartsWith("claude/", StringComparison.Ordinal))
+        {
+            runner.Enqueue(CliFixtures.ClaudeResult(), CliFixtures.Exit());
+            await new ClaudeCliGateway(runner, CliFixtures.Resolver)
+                .CompleteAsync(CliFixtures.Request(model), CancellationToken.None);
+        }
+        else
+        {
+            runner.Enqueue(CliFixtures.CodexResult(),
+                new CliProcessEvent(StdoutLine: "{\\"type\\":\\"turn.completed\\"}"),
+                CliFixtures.Exit());
+            await new CodexCliGateway(runner, CliFixtures.Resolver)
+                .CompleteAsync(CliFixtures.Request(model), CancellationToken.None);
+        }
+        var invocation = Assert.Single(runner.Requests);
+        Assert.Contains(expected, invocation.Arguments);
+        Assert.DoesNotContain(model, invocation.Arguments);
+    }
+
     [Fact]
     public void I008_CanonicalAndLegacyPrefixesRouteWithSafeSettingsMigration()
     {

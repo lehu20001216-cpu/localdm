@@ -146,7 +146,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
         if (!await IsLoggedInAsync(cancellationToken))
             throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, Label + " CLI 未安装或未登录。");
         return Models.Select(id => new ModelEntry(id, Provider, ModelAvailability.Unverified,
-            id, "CLI 已登录；未验证此模型的订阅权限")).ToArray();
+            id + "（未验证）", "CLI 已登录；未验证此模型的订阅权限")).ToArray();
     }
 
     public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
