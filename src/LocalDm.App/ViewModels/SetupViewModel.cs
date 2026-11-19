@@ -36,6 +36,12 @@ public sealed class SetupViewModel : ObservableObject
     private ChatWidthMode _chatWidthMode = ChatWidthMode.Standard;
     private bool _lightTheme;
     private bool _busy;
+    private bool _discovering;
+    private string? _modelProvider;
+    private long _discoveryVersion;
+    private long _selectionVersion;
+    private ModelEntry? _selectedMagpieModel;
+    private ModelEntry? _selectedNativeModel;
 
     public SetupViewModel(
         SettingsStore settingsStore,
@@ -56,6 +62,49 @@ public sealed class SetupViewModel : ObservableObject
     }
 
     public ObservableCollection<string> AvailableModels { get; } = [];
+    public ObservableCollection<ModelEntry> ModelEntries { get; } = [];
+    public ObservableCollection<ModelEntry> MagpieModels { get; } = [];
+    public ObservableCollection<ModelEntry> NativeModels { get; } = [];
+    public ObservableCollection<ModelGroup> ModelGroups { get; } =
+    [
+        new(ModelProvider.Magpie, "Magpie 接口模型"),
+        new(ModelProvider.ClaudeNative, "Claude 原生订阅"),
+        new(ModelProvider.CodexNative, "Codex 原生订阅"),
+    ];
+
+    public bool Discovering
+    {
+        get => _discovering;
+        private set => SetProperty(ref _discovering, value);
+    }
+
+    public ModelEntry? SelectedMagpieModel
+    {
+        get => _selectedMagpieModel;
+        set
+        {
+            if (SetProperty(ref _selectedMagpieModel, value) && value is not null &&
+                !string.IsNullOrEmpty(value.ModelId))
+            {
+                ModelId = value.ModelId;
+                _modelProvider = nameof(ModelProvider.Magpie);
+            }
+        }
+    }
+
+    public ModelEntry? SelectedNativeModel
+    {
+        get => _selectedNativeModel;
+        set
+        {
+            if (SetProperty(ref _selectedNativeModel, value) && value is not null &&
+                !string.IsNullOrEmpty(value.ModelId))
+            {
+                ModelId = value.ModelId;
+                _modelProvider = value.Provider.ToString();
+            }
+        }
+    }
 
     public ObservableCollection<VoiceOption> AvailableVoices { get; } = [];
 
@@ -99,7 +148,17 @@ public sealed class SetupViewModel : ObservableObject
     public string ModelId
     {
         get => _modelId;
-        set => SetProperty(ref _modelId, value);
+        set
+        {
+            if (SetProperty(ref _modelId, value))
+            {
+                _selectionVersion++;
+                if (ModelCatalog.ProviderFor(value) is { } provider)
+                    _modelProvider = provider.ToString();
+                else if (!string.IsNullOrWhiteSpace(value))
+                    _modelProvider = nameof(ModelProvider.Magpie);
+            }
+        }
     }
 
     public string MagpieBaseUri
@@ -276,6 +335,8 @@ public sealed class SetupViewModel : ObservableObject
         _settings = await _settingsStore.LoadAsync(cancellationToken);
         MagpieBaseUri = _settings.MagpieBaseUri.ToString();
         ModelId = _settings.ModelId ?? string.Empty;
+        _modelProvider = _settings.ModelProvider ??
+            ModelCatalog.ProviderFor(ModelId)?.ToString() ?? nameof(ModelProvider.Magpie);
         if (!string.IsNullOrWhiteSpace(ModelId) && !AvailableModels.Contains(ModelId))
         {
             AvailableModels.Add(ModelId);
@@ -304,93 +365,109 @@ public sealed class SetupViewModel : ObservableObject
         {
             _loadedVoiceId = VoiceId;
         }
+
+        // 启动时恢复设置后立即发现；不阻塞加载页面。
+        _ = RefreshModelsAsync(cancellationToken);
+    }
+
+    /// <summary>刷新结果按代次更新，避免旧结果覆盖新的用户操作。</summary>
+    public async Task RefreshModelsAsync(CancellationToken cancellationToken)
+    {
+        var version = Interlocked.Increment(ref _discoveryVersion);
+        var selectionAtStart = _selectionVersion;
+        Discovering = true;
+        IReadOnlyList<ModelEntry> discovered;
+        try
+        {
+            discovered = _gateway is CompositeModelGateway composite
+                ? await composite.DiscoverModelsAsync(cancellationToken)
+                : (await _gateway.ListModelsAsync(cancellationToken))
+                    .Select(id => new ModelEntry(id, ModelProvider.Magpie,
+                        ModelAvailability.Verified, id, "Magpie API"))
+                    .ToArray();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (version == Interlocked.Read(ref _discoveryVersion)) Discovering = false;
+            return;
+        }
+        catch (Exception)
+        {
+            discovered = [];
+        }
+
+        if (version != Interlocked.Read(ref _discoveryVersion)) return;
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+            await dispatcher.InvokeAsync(() => ApplyDiscovered(discovered));
+        else ApplyDiscovered(discovered);
+
+        if (version != Interlocked.Read(ref _discoveryVersion)) return;
+        Discovering = false;
+        var preferred = ModelCatalog.PreferredAvailable(discovered);
+        if (!string.IsNullOrWhiteSpace(preferred) &&
+            string.IsNullOrWhiteSpace(ModelId) && _selectionVersion == selectionAtStart)
+        {
+            var selected = discovered.First(e => e.ModelId == preferred);
+            // 读-改-写同锁，避免用启动时的快照覆盖其他页面的新设置。
+            var persisted = await _settingsStore.UpdateAsync(current =>
+                string.IsNullOrWhiteSpace(current.ModelId)
+                    ? current with { ModelId = selected.ModelId, ModelProvider = selected.Provider.ToString() }
+                    : null, cancellationToken);
+            if (string.IsNullOrWhiteSpace(ModelId) && _selectionVersion == selectionAtStart &&
+                persisted.ModelId == preferred)
+            {
+                ModelId = preferred;
+                _modelProvider = selected.Provider.ToString();
+                _settings = persisted;
+                SettingsSaved?.Invoke(this, persisted);
+            }
+        }
+    }
+
+    private void ApplyDiscovered(IReadOnlyList<ModelEntry> discovered)
+    {
+        var entries = discovered.Where(e => !string.IsNullOrWhiteSpace(e.ModelId)).ToList();
+        if (!string.IsNullOrWhiteSpace(ModelId) &&
+            !entries.Any(e => e.ModelId == ModelId && e.Provider.ToString() == _modelProvider))
+        {
+            var source = Enum.TryParse<ModelProvider>(_modelProvider, out var parsed)
+                ? parsed : ModelProvider.Magpie;
+            entries.Add(new ModelEntry(ModelId, source, ModelAvailability.Cached,
+                ModelId + "（当前选择，未验证）", "已保存设置"));
+        }
+        foreach (var cached in ModelEntries.Where(e =>
+            !string.IsNullOrWhiteSpace(e.ModelId) &&
+            !entries.Any(x => x.ModelId == e.ModelId && x.Provider == e.Provider)))
+            entries.Add(cached with { Availability = ModelAvailability.Cached,
+                DisplayName = cached.ModelId + "（上次发现，未验证）", DiscoveryMethod = "缓存" });
+
+        ModelEntries.Clear();
+        MagpieModels.Clear();
+        NativeModels.Clear();
+        AvailableModels.Clear();
+        foreach (var entry in entries.DistinctBy(e => (e.Provider, e.ModelId)))
+        {
+            ModelEntries.Add(entry);
+            if (entry.Provider == ModelProvider.Magpie) MagpieModels.Add(entry);
+            else NativeModels.Add(entry);
+            if (!AvailableModels.Contains(entry.ModelId)) AvailableModels.Add(entry.ModelId);
+        }
+        OnPropertyChanged(nameof(AvailableModels));
+        Status = $"发现 {entries.Count} 个模型候选；原生 CLI 候选未经逐模型权限验证。";
     }
 
     private async Task CheckConnectionAsync()
     {
-        if (!TryParseBaseUri(out var uri, out var error))
+        if (!TryParseBaseUri(out _, out var error))
         {
             Status = error;
             return;
         }
-
         Busy = true;
-        Status = "正在读取模型列表…";
-        try
-        {
-            // Compose keeps the original Magpie instance so settings edits still reach it.
-            var magpie = (_gateway as CompositeModelGateway)?.Magpie
-                ?? _gateway as Infrastructure.Magpie.MagpieGateway;
-            if (magpie is not null)
-            {
-                magpie.BaseUri = uri;
-                magpie.CallerKey = _settingsStore.LoadCallerKey(_settings.CallerKeyRef);
-            }
-            var models = await _gateway.ListModelsAsync(CancellationToken.None);
-            AvailableModels.Clear();
-            foreach (var model in models)
-            {
-                AvailableModels.Add(model);
-            }
-
-            ModelId = AvailableModels.Contains(_settings.ModelId ?? string.Empty)
-                ? _settings.ModelId!
-                : model_id_preferred(AvailableModels);
-
-            // 读到列表并选定 model ID 就是明确选择：立刻落盘，避免用户忘了点保存。
-            // 音色不能在这里用启动时的旧快照：主持台可能已经改过音色了。
-            _settings = new ToolSettings
-            {
-                MagpieBaseUri = uri,
-                ModelId = ModelId,
-                CallerKeyRef = _settings.CallerKeyRef,
-                MineruExecutable = _settings.MineruExecutable,
-                OcrPythonPath = OcrPythonPath,
-                VoiceId = ResolveVoiceId(),
-                AutoRead = AutoRead,
-                InputHint = _settings.InputHint,
-                ContextWindowTokens = ContextWindowTokens,
-                UiScale = UiScale,
-                ChatWidthMode = ChatWidthMode,
-                LightTheme = LightTheme,
-            };
-            await _settingsStore.SaveAsync(_settings, CancellationToken.None);
-            SettingsSaved?.Invoke(this, _settings);
-
-            // 列表成功不等于生成可用：这里只报告列表结果
-            Status = $"读取到 {models.Count} 个可用 model ID（Magpie 与本机 CLI），已自动保存 model ID。";
-        }
-        catch (DomainRuleException ex)
-        {
-            AvailableModels.Clear();
-            Status = ex.PublicReason;
-        }
-        finally
-        {
-            Busy = false;
-        }
+        try { await RefreshModelsAsync(CancellationToken.None); }
+        finally { Busy = false; }
     }
-
-    private static string model_id_preferred(IEnumerable<string> models)
-    {
-        var list = models.ToArray();
-        return list.FirstOrDefault(m => m == "codex/gpt-6.1-sol")
-            ?? list.FirstOrDefault(m => m == "codex-cli/gpt-6.1-sol")
-            ?? list.FirstOrDefault(m => m == "workbuddy-ai/deepseek-v4.1-flash")
-            ?? list.FirstOrDefault(m => m == "codex-cli/gpt-5.4")
-            ?? list.FirstOrDefault(m => m == "claude-cli/sonnet")
-            ?? list.FirstOrDefault(m => !DropsSystemMessage(m))
-            ?? string.Empty;
-    }
-
-    /// <summary>
-    /// group/auto… 与 auto/… 这一族路由实测不转发 system 消息（见 docs/evidence/us3/ai-dm-acceptance.md「环境备注」）。
-    /// 主持资料和提示词都在 system 里，默认选到它们，AI 就什么资料都拿不到，所以不作为默认值；
-    /// 用户仍可以手动选。
-    /// </summary>
-    private static bool DropsSystemMessage(string modelId) =>
-        modelId.StartsWith("group/auto", StringComparison.OrdinalIgnoreCase)
-        || modelId.StartsWith("auto/", StringComparison.OrdinalIgnoreCase);
 
     private void RefreshVoices()
     {
@@ -467,7 +544,10 @@ public sealed class SetupViewModel : ObservableObject
             _settings = new ToolSettings
             {
                 MagpieBaseUri = uri,
-                ModelId = string.IsNullOrWhiteSpace(ModelId) ? null : ModelId.Trim(),
+                ModelId = string.IsNullOrWhiteSpace(ModelId) ? null :
+                    (_modelProvider == nameof(ModelProvider.Magpie) ? ModelId.Trim()
+                        : ModelCatalog.Canonicalize(ModelId.Trim())),
+                ModelProvider = _modelProvider,
                 CallerKeyRef = _settings.CallerKeyRef,
                 MineruExecutable = string.IsNullOrWhiteSpace(MineruExecutable) ? null : MineruExecutable.Trim(),
                 OcrPythonPath = string.IsNullOrWhiteSpace(OcrPythonPath) ? null : OcrPythonPath.Trim(),
@@ -481,6 +561,16 @@ public sealed class SetupViewModel : ObservableObject
             };
             _settings.Validate();
             await _settingsStore.SaveAsync(_settings, CancellationToken.None);
+            if (_modelProvider != nameof(ModelProvider.Magpie))
+                ModelId = _settings.ModelId ?? string.Empty;
+            // Magpie 的地址只在明确保存时应用到活动网关。
+            var magpie = (_gateway as CompositeModelGateway)?.Magpie
+                ?? _gateway as Infrastructure.Magpie.MagpieGateway;
+            if (magpie is not null)
+            {
+                magpie.BaseUri = uri;
+                magpie.CallerKey = _settingsStore.LoadCallerKey(_settings.CallerKeyRef);
+            }
             Themes.ThemePalette.Apply(_settings.LightTheme);
             // 只在确实写盘成功后才推进「用户已改过音色」的标记：
             // 否则校验或写盘失败时，下一次保存会走「没改过」分支把本次选择丢掉。
