@@ -134,6 +134,7 @@ public sealed class SettingsStore
         {
             MagpieBaseUri = uri,
             ModelId = dto.ModelId,
+            ModelProvider = dto.ModelProvider,
             CallerKeyRef = dto.CallerKeyRef,
             MineruExecutable = dto.MineruExecutable,
             OcrPythonPath = dto.OcrPythonPath,
@@ -167,6 +168,22 @@ public sealed class SettingsStore
         }
     }
 
+    /// <summary>原子更新：在同一写锁中读取现有配置并仅修改所需字段。</summary>
+    public async Task<ToolSettings> UpdateAsync(
+        Func<ToolSettings, ToolSettings?> mutator, CancellationToken cancellationToken)
+    {
+        await WriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var current = Load();
+            var updated = mutator(current);
+            if (updated is null) return current;
+            WriteAtomically(Serialize(updated));
+            return updated;
+        }
+        finally { WriteLock.Release(); }
+    }
+
     /// <summary>
     /// 同步保存设置，供界面线程的即时保存使用（例如主持台切换音色）。
     /// 与 <see cref="SaveAsync"/> 共用同一份序列化与写盘逻辑，两条路径不会分叉。
@@ -190,6 +207,7 @@ public sealed class SettingsStore
     {
         MagpieBaseUri = settings.MagpieBaseUri.ToString(),
         ModelId = settings.ModelId,
+        ModelProvider = settings.ModelProvider,
         CallerKeyRef = settings.CallerKeyRef,
         MineruExecutable = settings.MineruExecutable,
         OcrPythonPath = settings.OcrPythonPath,
@@ -313,6 +331,7 @@ public sealed class SettingsStore
         public string? MagpieBaseUri { get; set; }
 
         public string? ModelId { get; set; }
+        public string? ModelProvider { get; set; }
 
         public string? CallerKeyRef { get; set; }
 

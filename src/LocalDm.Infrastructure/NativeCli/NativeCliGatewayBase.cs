@@ -96,6 +96,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
     protected abstract string Command { get; }
     protected abstract string Label { get; }
     protected abstract IReadOnlyList<string> Models { get; }
+    protected abstract ModelProvider Provider { get; }
     protected abstract IReadOnlyList<string> AuthArguments { get; }
     protected abstract bool AuthenticationSucceeded(string output);
     protected abstract Task<(IReadOnlyList<string> Arguments, string StandardInput)> PrepareAsync(
@@ -140,12 +141,16 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
         return exitCode == 0 && AuthenticationSucceeded(output.ToString());
     }
 
-    public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ModelEntry>> DiscoverModelsAsync(CancellationToken cancellationToken)
     {
         if (!await IsLoggedInAsync(cancellationToken))
             throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, Label + " CLI 未安装或未登录。");
-        return Models;
+        return Models.Select(id => new ModelEntry(id, Provider, ModelAvailability.Unverified,
+            id + "（未验证）", "CLI 已登录；未验证此模型的订阅权限")).ToArray();
     }
+
+    public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+        (await DiscoverModelsAsync(cancellationToken)).Select(m => m.ModelId).ToArray();
 
     public async Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
         (await CompleteWithUsageAsync(request, cancellationToken)).Content;
@@ -170,8 +175,10 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!Models.Contains(request.ModelId, StringComparer.Ordinal))
-            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, Label + " CLI 模型 ID 无效。");
+        // 旧配置仍可调用；白名单中的原生 ID 必须来自正确的 CLI。
+        if (ModelCatalog.ProviderFor(request.ModelId) != Provider)
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, Label + " CLI 模型来源无效。");
+        _ = ModelCatalog.ToCliArgument(request.ModelId);
         var executable = _resolve(Command);
         if (string.IsNullOrWhiteSpace(executable))
             throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, Label + " CLI 未安装或无法找到。");

@@ -12,6 +12,9 @@ public sealed record ToolSettings
     /// <summary>来自实际模型列表或用户明确填写的 model ID，不按显示名称猜测。</summary>
     public string? ModelId { get; init; }
 
+    /// <summary>模型来源，旧设置文件中可以为空。</summary>
+    public string? ModelProvider { get; init; }
+
     /// <summary>指向 DPAPI 密文的引用标识；原始 key 不序列化进普通设置与日志。</summary>
     public string? CallerKeyRef { get; init; }
 

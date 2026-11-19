@@ -27,29 +27,67 @@ public sealed class CompositeModelGateway : IMagpieGateway
     /// <summary>供设置页更新 loopback URI 和 caller key，保留原始 MagpieGateway。</summary>
     public MagpieGateway? Magpie => _magpie as MagpieGateway;
 
-    private IMagpieGateway Route(string modelId)
+    private IMagpieGateway Route(MagpieCompletionRequest request)
     {
+        var modelId = request.ModelId;
         if (string.IsNullOrWhiteSpace(modelId))
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "必须选择模型 ID。");
-        if (modelId.StartsWith("claude-cli/", StringComparison.Ordinal)) return _claude;
-        if (modelId.StartsWith("codex-cli/", StringComparison.Ordinal)) return _codex;
+
+        // 显式来源优先于前缀：Magpie 本身可能返回 claude/... 或 codex/...。
+        if (request.ModelProvider == nameof(ModelProvider.Magpie)) return _magpie;
+        var source = ModelCatalog.ProviderFor(modelId);
+        if (request.ModelProvider is nameof(ModelProvider.ClaudeNative) &&
+            source != ModelProvider.ClaudeNative ||
+            request.ModelProvider is nameof(ModelProvider.CodexNative) &&
+            source != ModelProvider.CodexNative)
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "模型 ID 与来源不匹配。");
+        if (source == ModelProvider.ClaudeNative)
+        {
+            _ = ModelCatalog.ToCliArgument(modelId);
+            return _claude;
+        }
+        if (source == ModelProvider.CodexNative)
+        {
+            _ = ModelCatalog.ToCliArgument(modelId);
+            return _codex;
+        }
+        if (request.ModelProvider is nameof(ModelProvider.ClaudeNative) or nameof(ModelProvider.CodexNative))
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "原生模型来源无效。");
         return _magpie;
+    }
+
+    public async Task<IReadOnlyList<ModelEntry>> DiscoverModelsAsync(CancellationToken cancellationToken)
+    {
+        async Task<IReadOnlyList<ModelEntry>> Fetch(
+            ModelProvider provider, Func<CancellationToken, Task<IReadOnlyList<ModelEntry>>> read)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            try { return await read(timeout.Token); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception)
+            {
+                return [new ModelEntry("", provider, ModelAvailability.Unavailable,
+                    "未连接或未登录", "本次检测失败")];
+            }
+        }
+        var magpie = Fetch(ModelProvider.Magpie, async ct =>
+            (await _magpie.ListModelsAsync(ct)).Select(id =>
+                new ModelEntry(id, ModelProvider.Magpie, ModelAvailability.Verified, id, "Magpie API"))
+                .ToArray());
+        var claude = Fetch(ModelProvider.ClaudeNative, ct => _claude.DiscoverModelsAsync(ct));
+        var codex = Fetch(ModelProvider.CodexNative, ct => _codex.DiscoverModelsAsync(ct));
+        await Task.WhenAll(magpie, claude, codex);
+        return (await magpie).Concat(await claude).Concat(await codex)
+            .DistinctBy(e => (e.Provider, e.ModelId)).ToArray();
     }
 
     public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken)
     {
-        async Task<IReadOnlyList<string>> TryListAsync(IMagpieGateway gateway)
-        {
-            try { return await gateway.ListModelsAsync(cancellationToken); }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception) { return []; }
-        }
-        var tasks = new[]
-        {
-            TryListAsync(_magpie), TryListAsync(_claude), TryListAsync(_codex)
-        };
-        await Task.WhenAll(tasks);
-        var result = tasks.SelectMany(t => t.Result).Distinct(StringComparer.Ordinal)
+        var result = (await DiscoverModelsAsync(cancellationToken))
+            .Where(m => m.Availability != ModelAvailability.Unavailable &&
+                        !string.IsNullOrWhiteSpace(m.ModelId))
+            .Select(m => m.ModelId).Distinct(StringComparer.Ordinal)
             .OrderBy(s => s, StringComparer.Ordinal).ToArray();
         if (result.Length == 0)
             throw new DomainRuleException(DomainErrorCode.MODEL_FAILED,
@@ -65,7 +103,7 @@ public sealed class CompositeModelGateway : IMagpieGateway
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        var route = Route(request.ModelId);
+        var route = Route(request);
         try
         {
             return await route.CompleteWithUsageAsync(request, timeout.Token);
@@ -82,7 +120,7 @@ public sealed class CompositeModelGateway : IMagpieGateway
             try
             {
                 return await _claude.CompleteWithUsageAsync(
-                    request with { ModelId = "claude-cli/sonnet" }, timeout.Token);
+                    request with { ModelId = "claude/sonnet-5.5", ModelProvider = nameof(ModelProvider.ClaudeNative) }, timeout.Token);
             }
             catch (DomainRuleException claudeError) when (IsClaudeQuota(claudeError))
             {
@@ -99,7 +137,7 @@ public sealed class CompositeModelGateway : IMagpieGateway
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
         var model = request.ModelId;
-        var route = Route(model);
+        var route = Route(request);
         var fallbackUsed = false;
         while (true)
         {
@@ -139,15 +177,14 @@ public sealed class CompositeModelGateway : IMagpieGateway
             if (!fallBackNow) yield break;
             fallbackUsed = true;
             route = _claude;
-            model = "claude-cli/sonnet";
+            model = "claude/sonnet-5.5";
         }
     }
 
     private static bool CanFallback(string modelId, DomainRuleException exception)
     {
         if (exception.Code != DomainErrorCode.MODEL_FAILED) return false;
-        if (!(modelId.StartsWith("codex-cli/", StringComparison.Ordinal) ||
-              modelId.StartsWith("codex/", StringComparison.Ordinal))) return false;
+        if (ModelCatalog.ProviderFor(modelId) != ModelProvider.CodexNative) return false;
         var reason = exception.PublicReason;
         return reason.Contains("额度已用完", StringComparison.Ordinal) ||
                reason.Contains("HTTP 429", StringComparison.OrdinalIgnoreCase) ||

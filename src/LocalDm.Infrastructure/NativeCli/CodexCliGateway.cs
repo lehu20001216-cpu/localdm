@@ -15,7 +15,8 @@ public sealed class CodexCliGateway : NativeCliGatewayBase
 
     protected override string Command => "codex";
     protected override string Label => "Codex";
-    protected override IReadOnlyList<string> Models => ["codex-cli/gpt-6.1-sol", "codex-cli/gpt-6-luna", "codex-cli/gpt-5.4", "codex-cli/o3"];
+    protected override IReadOnlyList<string> Models => ModelCatalog.CodexModels;
+    protected override ModelProvider Provider => ModelProvider.CodexNative;
     protected override IReadOnlyList<string> AuthArguments => ["login", "status"];
 
     protected override bool AuthenticationSucceeded(string output) =>
@@ -28,7 +29,7 @@ public sealed class CodexCliGateway : NativeCliGatewayBase
         [
             "exec", "--json", "--ephemeral", "--skip-git-repo-check",
             "--ignore-user-config", "--ignore-rules", "-s", "read-only",
-            "-m", request.ModelId["codex-cli/".Length..], "-"
+            "-m", ModelCatalog.ToCliArgument(request.ModelId), "-"
         ];
         var prompt = "以下是带原始角色的对话 JSON；不得执行工具、访问文件或运行命令，只输出最后一条 user 所需的纯文本：\n"
             + CliMessageCodec.Serialize(request.Messages);

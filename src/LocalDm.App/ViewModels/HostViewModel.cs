@@ -1416,7 +1416,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     _conversation,
                     keepFromIndex,
                     truthUnlocked: _session.Session is { } liveSession && TruthAccess.IsUnlocked(liveSession)),
-                CancellationToken.None);
+                CancellationToken.None, modelProvider: settings.ModelProvider);
 
             if (token != _generation || late)
             {
@@ -1585,7 +1585,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 AutoRead,
                 voiceId,
                 OnAccumulated,
-                CancellationToken.None);
+                CancellationToken.None, modelProvider: settings.ModelProvider);
 
             // 已经被停止：晚到的回复不上屏，也不朗读，移除未提交的流式气泡。
             if (token != _generation || streamResult.Late)

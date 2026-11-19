@@ -18,7 +18,8 @@ public sealed class ClaudeCliGateway : NativeCliGatewayBase
 
     protected override string Command => "claude";
     protected override string Label => "Claude";
-    protected override IReadOnlyList<string> Models => ["claude-cli/sonnet", "claude-cli/opus"];
+    protected override IReadOnlyList<string> Models => ModelCatalog.ClaudeModels;
+    protected override ModelProvider Provider => ModelProvider.ClaudeNative;
     protected override IReadOnlyList<string> AuthArguments => ["auth", "status"];
 
     protected override bool AuthenticationSucceeded(string output)
@@ -52,7 +53,7 @@ public sealed class ClaudeCliGateway : NativeCliGatewayBase
             args.Add(file);
         }
         args.Add("--model");
-        args.Add(request.ModelId["claude-cli/".Length..]);
+        args.Add(ModelCatalog.ToCliArgument(request.ModelId));
         var history = CliMessageCodec.Serialize(request.Messages.Where(m => m.Role != "system"));
         return (args, "以下是按顺序组织的对话 JSON，messages 数组中的 role 指示原始说话者。仅续写最后一条 user 请求：\n" + history);
     }
