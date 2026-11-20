@@ -18,13 +18,10 @@ public static class TabletMaterials
     public static ScriptPackage Ensure(ScriptPackage package, string packagePath)
     {
         ArgumentNullException.ThrowIfNull(package);
-        var hasReviewedPublicLayer = ScriptLayering.VerifyPackageReviewFingerprint(package);
 
-        if (package.Tablet is { ManifestVersion: TabletManifest.CurrentManifestVersion } existing)
+        if (package.Tablet is { ManifestVersion: TabletManifest.CurrentManifestVersion })
         {
-            return !hasReviewedPublicLayer && existing.PublicHandbookPageAssetIds.Count > 0
-                ? package with { Tablet = existing with { PublicHandbookPageAssetIds = [] } }
-                : package;
+            return package;
         }
 
         var assetsDir = AssetsDirectory(packagePath);
@@ -36,11 +33,6 @@ public static class TabletMaterials
         {
             if ((TryRead(accessControlledSidecar, assetsDir) ?? TryRead(sidecar, assetsDir)) is { } saved)
             {
-                if (!hasReviewedPublicLayer && saved.PublicHandbookPageAssetIds.Count > 0)
-                {
-                    saved = saved with { PublicHandbookPageAssetIds = [] };
-                }
-
                 return package with { Tablet = saved };
             }
 
@@ -49,8 +41,7 @@ public static class TabletMaterials
                 package,
                 assetsDir,
                 confirmed,
-                CardSheet.LoadAll(assetsDir),
-                allowPublicHandbook: hasReviewedPublicLayer);
+                CardSheet.LoadAll(assetsDir));
             Directory.CreateDirectory(assetsDir);
             // 有专属卡就只写带授权字段的旁路文件：老版本只认普通旁路文件，读不到就不会把专属卡公开。
             var hasPrivate = manifest.Cards.Values.Any(card => card.RequiresGrant);

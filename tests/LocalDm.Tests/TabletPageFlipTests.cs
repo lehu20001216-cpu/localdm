@@ -58,15 +58,15 @@ public sealed class TabletPageFlipTests
 
         Assert.True(state.TryClaim("k", content.Roles[0].RoleId));
 
-        Assert.False(state.OpenPage("k", 2));
-        Assert.Equal(0, state.Session("k").OpenedPages);
-
-        Assert.True(state.OpenPage("k", 1));
+        // 角色本全部页随时可翻开，不再限制必须逐页顺序翻开。
         Assert.True(state.OpenPage("k", 2));
         Assert.Equal(2, state.Session("k").OpenedPages);
 
-        Assert.False(state.OpenPage("k", 2));
+        Assert.True(state.OpenPage("k", 1));
         Assert.Equal(2, state.Session("k").OpenedPages);
+
+        Assert.True(state.OpenPage("k", 3));
+        Assert.Equal(3, state.Session("k").OpenedPages);
 
         state.Release("k");
         Assert.Equal(0, state.Session("k").OpenedPages);

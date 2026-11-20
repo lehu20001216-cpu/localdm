@@ -14,7 +14,7 @@ namespace LocalDm.Core.Tablet;
 /// </summary>
 public sealed record TabletManifest
 {
-    public const int CurrentManifestVersion = 4;
+    public const int CurrentManifestVersion = 5;
 
     public required int ManifestVersion { get; init; }
 

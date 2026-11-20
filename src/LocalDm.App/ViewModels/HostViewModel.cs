@@ -400,8 +400,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     public string MaterialsTitle => _session.HasRevealedText ? "公开材料与复盘" : "已公开材料";
 
-    /// <summary>顶栏的材料入口只在真有东西可看时才亮。</summary>
-    public bool HasMaterialsTab => _session.ReleasedMaterials.Count > 0 || _session.HasRevealedText;
+    /// <summary>顶栏的材料入口在有材料或真相时随时可打开。</summary>
+    public bool HasMaterialsTab => _session.ReleasedMaterials.Count > 0 || _session.HasRevealedText || _session.HasTruthBlocks;
 
     /// <summary>经审核为公共流程的组织者手册页（绝不含真相页或主持人私有页）。</summary>
     public IReadOnlyList<PublicHandbookSection> PublicHandbookSections =>
@@ -821,10 +821,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             AppendHost($"上一局停在「{phaseTitle}」，进度已经接上。安静开始，不会自动朗读。", fromModel: false);
         }
 
-        // 真相与复盘只在该显示时显示：装载新剧本时要复位。
-        // 用 TruthAccess 的同一套判定（含「已揭秘后暂停」），否则这里会把大屏关掉。
+        // 装载或恢复一局时先停在对话页；材料/真相区随时可从顶栏打开。
         ShowPublicHandbook = false;
-        ShowMaterials = TruthAccess.IsUnlocked(session);
+        ShowMaterials = false;
         _hadRevealedText = _session.HasRevealedText;
         OnPropertyChanged(nameof(MaterialsTitle));
         OnPropertyChanged(nameof(ShellTitle));
@@ -1139,11 +1138,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>按真相文档的原有块顺序朗读；只有 TruthAccess 解锁后执行。</summary>
+    /// <summary>按真相文档的原有块顺序朗读。</summary>
     private async Task SpeakTruthBlocksAsync()
     {
         var current = _session.Session;
-        if (current is null || !TruthAccess.IsUnlocked(current))
+        if (current is null)
         {
             return;
         }

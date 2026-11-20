@@ -363,8 +363,8 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <!-- 已公开的真相：宽幅按块渲染，标题用衬线，像翻到书的最后一章 -->
-                <StackPanel Visibility="{Binding Session.HasRevealedText, Converter={StaticResource BoolToVisibility}}"
+                <!-- 真相与复盘：宽幅按块渲染，随时可打开查看 -->
+                <StackPanel Visibility="{Binding Session.HasTruthBlocks, Converter={StaticResource BoolToVisibility}}"
                             Margin="0,36,0,0">
                     <TextBlock Text="结局与复盘" Style="{StaticResource PageTitle}" Margin="0,0,0,20" />
 

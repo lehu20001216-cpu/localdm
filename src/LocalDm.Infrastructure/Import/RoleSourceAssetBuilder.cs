@@ -36,19 +36,19 @@ public static class RoleSourceAssetBuilder
     }
 
     /// <summary>
-    /// 经审核可对玩家公开的组织者流程页，按包内文件顺序、文件内页序返回。
-    /// 只包含 <see cref="SegmentVisibility.Public"/> 对应的页；私有、真相与忽略页绝不进入。
+    /// 完整组织者手册原稿页，按包内文件顺序、文件内页序返回。
+    /// 排除角色本页与线索卡页，不按可见性筛选、不看审核指纹。
     /// </summary>
     public static IReadOnlyList<TabletAsset> MaterializeHandbook(ScriptPackage package, string assetRoot)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
-        return Materialize(HandbookPages(package, SegmentVisibility.Public), assetRoot, TabletAssetKind.HandbookPage, "handbook-page");
+        return Materialize(AllHandbookPages(package), assetRoot, TabletAssetKind.HandbookPage, "handbook-page");
     }
 
     /// <summary>
     /// 真相/复盘页（<see cref="SegmentVisibility.Truth"/>），按包内文件顺序、文件内页序返回。
-    /// 仅在服务端确认本局已揭秘后才允许下发给平板。
+    /// 对所有平板、所有玩家随时开放。
     /// </summary>
     public static IReadOnlyList<TabletAsset> MaterializeTruth(ScriptPackage package, string assetRoot)
     {
@@ -75,6 +75,47 @@ public static class RoleSourceAssetBuilder
 
         var fullAssetRoot = Path.GetFullPath(assetRoot);
         return Task.Run(() => MaterializeAsync(pages, fullAssetRoot, kind, idPrefix)).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// 完整组织者手册原稿页：所有已入包（存在 Segment）且不属于角色本、不属于线索卡的页，
+    /// 按来源文件顺序、文件内页序返回，不按 Visibility 筛选。
+    /// </summary>
+    private static RoleSourcePage[] AllHandbookPages(ScriptPackage package)
+    {
+        var spans = package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
+        var rolePages = package.Roles
+            .SelectMany(r => r.SourceSpanIds)
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
+        var materialPages = package.Materials
+            .SelectMany(m => m.SourceSpanIds)
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
+        var segmentPages = package.Segments
+            .SelectMany(s => s.SourceSpanIds)
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
+
+        var result = new List<RoleSourcePage>();
+        foreach (var file in package.SourceFiles)
+        {
+            for (var page = 1; page <= file.PageCount; page++)
+            {
+                var key = (file.FileId, page);
+                if (rolePages.Contains(key) || materialPages.Contains(key) || !segmentPages.Contains(key))
+                {
+                    continue;
+                }
+
+                result.Add(new RoleSourcePage(file, page, []));
+            }
+        }
+
+        return [.. result];
     }
 
     private static RoleSourcePage[] HandbookPages(ScriptPackage package, SegmentVisibility targetVisibility)
@@ -167,7 +208,7 @@ public static class RoleSourceAssetBuilder
             }
         }
 
-        var handbookPages = HandbookPages(package, SegmentVisibility.Public);
+        var handbookPages = AllHandbookPages(package);
         Add(hash, "handbook=" + handbookPages.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         foreach (var page in handbookPages)
         {

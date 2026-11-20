@@ -488,18 +488,22 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>翻开第 page 页：只有紧接着的下一页能翻，返回是否翻开。</summary>
+    /// <summary>翻开第 page 页：角色本全部页随时可翻开，不再限制顺序。</summary>
     public bool OpenPage(string key, int page)
     {
         lock (_claimGate)
         {
             var session = Session(key);
-            if (session.RoleId is null || page != session.OpenedPages + 1)
+            if (session.RoleId is null || page < 1)
             {
                 return false;
             }
 
-            session.OpenedPages = page;
+            if (page > session.OpenedPages)
+            {
+                session.OpenedPages = page;
+            }
+
             return true;
         }
     }

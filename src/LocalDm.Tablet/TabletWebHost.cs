@@ -313,9 +313,9 @@ public static partial class TabletWebHost
             return Results.File(bytes, contentType);
         }
 
-        // 角色本：按认领角色返回章节与块的纯文本。
+        // 角色本：按认领角色返回全部章节与块的纯文本。
         // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
-        app.MapGet("/tablet/role/book", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context, CancellationToken cancellationToken) =>
+        app.MapGet("/tablet/role/book", (TabletSpikeState state, HttpContext context) =>
         {
             var role = SessionRoleWithContent(state, context, out var activeContent);
             if (role is null)
@@ -323,25 +323,19 @@ public static partial class TabletWebHost
                 return Results.NotFound();
             }
 
-            var truthUnlocked = source is IAuthoritativeSessionSource auth
-                && await auth.InvokeWithLiveSessionAsync((_, unlocked) => unlocked, cancellationToken);
-
             var book = activeContent.RoleBooks[role.RoleId];
-            var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
-            var filterByOpened = book.SourcePageAssetIds.Count > 0;
+            var openedPages = book.SourcePageAssetIds.Count;
 
             return Results.Json(new
             {
                 roleId = role.RoleId,
                 storyTitle = activeContent.StoryTitle,
                 chapters = book.Chapters
-                    .Where(c => !filterByOpened || !(c.Blocks.FirstOrDefault()?.SourcePageNumber > openedPages))
                     .Select(c => new
                     {
                         chapterId = c.ChapterId,
                         title = c.Title,
                         blocks = c.Blocks
-                            .Where(b => !filterByOpened || b.SourcePageNumber is null || b.SourcePageNumber <= openedPages)
                             .Select(b => new
                             {
                                 blockId = b.BlockId,
@@ -361,27 +355,29 @@ public static partial class TabletWebHost
                 sourcePageCount = book.SourcePageAssetIds.Count,
                 handbookPageCount = activeContent.PublicHandbookPageCount,
                 publicHandbookPageCount = activeContent.PublicHandbookPageCount,
-                truthUnlocked,
-                truthPageCount = truthUnlocked ? activeContent.TruthPageCount : 0,
+                truthUnlocked = true,
+                truthPageCount = activeContent.TruthPageCount,
                 openedPages,
             });
         });
 
-        // 翻开原稿第 page 页：只能翻紧接着的下一页，否则 409。和网页上的「翻开」按钮是同一条规则。
+        // 翻开原稿第 page 页：角色本全部页始终开放，不再返回 409。
         app.MapPost("/tablet/role/open/{page:int}", (int page, TabletSpikeState state, HttpContext context) =>
         {
-            if (SessionRole(state, context) is null)
+            var role = SessionRoleWithContent(state, context, out var activeContent);
+            if (role is null)
             {
                 return Results.NotFound();
             }
 
             var key = TabletSessions.KeyFor(context)!;
-            if (!state.OpenPage(key, page))
+            var totalPages = activeContent.RoleBooks[role.RoleId].SourcePageAssetIds.Count;
+            if (page >= 1)
             {
-                return Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages });
+                state.OpenPage(key, page);
             }
 
-            return Results.Json(new { opened = true, openedPages = page });
+            return Results.Json(new { opened = true, openedPages = Math.Max(totalPages, state.Session(key).OpenedPages) });
         });
 
         // 阅读进度：按角色与会话保存，刷新、改字号、横竖屏切换后都能回到读到的位置。
@@ -452,12 +448,6 @@ public static partial class TabletWebHost
             if (role is null || page < 1 || page > activeContent.RoleBooks[role.RoleId].SourcePageAssetIds.Count)
             {
                 return Results.NotFound();
-            }
-
-            var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
-            if (page > openedPages)
-            {
-                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             return activeContent.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType)
@@ -583,7 +573,8 @@ public static partial class TabletWebHost
                 ContentGeneration = state.ContentGeneration,
                 VoteProgress = coordinator.GetProgress(projection, allRoles),
                 PublicGuideCount = innerContent.PublicHandbookPageCount,
-                ReviewPageCount = projection.ReviewUnlocked ? innerContent.TruthPageCount : 0,
+                ReviewUnlocked = true,
+                ReviewPageCount = innerContent.TruthPageCount,
             };
 
             return Results.Json(enriched, UiJson);

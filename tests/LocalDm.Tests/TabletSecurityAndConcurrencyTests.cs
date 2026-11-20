@@ -65,35 +65,24 @@ public sealed class TabletSecurityAndConcurrencyTests
 
         Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
 
-        // 未翻页（openedPages == 0）时：原稿页被拒绝，role/book 不泄露任何带页码的后续章节/块。
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+        // 认领后本角色角色本全部页直接开放，无需逐页翻开。
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
         using (var book0 = JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct)))
         {
-            Assert.Equal(0, book0.RootElement.GetProperty("openedPages").GetInt32());
-            Assert.Equal(0, book0.RootElement.GetProperty("chapters").GetArrayLength());
+            var totalPages = book0.RootElement.GetProperty("sourcePageCount").GetInt32();
+            Assert.True(totalPages >= 2);
+            Assert.Equal(totalPages, book0.RootElement.GetProperty("openedPages").GetInt32());
+            Assert.True(book0.RootElement.GetProperty("chapters").GetArrayLength() > 0);
         }
 
-        // 翻开第 1 页后，第 1 页可取，第 2 页仍被拒绝。
+        // /tablet/role/open 对任意合法页返回 200，不再 409。
+        Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
-
-        using (var book1 = JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct)))
-        {
-            Assert.Equal(1, book1.RootElement.GetProperty("openedPages").GetInt32());
-            var pages = book1.RootElement.GetProperty("chapters").EnumerateArray()
-                .SelectMany(c => c.GetProperty("blocks").EnumerateArray())
-                .Select(b => b.GetProperty("sourcePageNumber").ValueKind == JsonValueKind.Number
-                    ? b.GetProperty("sourcePageNumber").GetInt32()
-                    : (int?)null)
-                .Where(p => p is not null)
-                .ToArray();
-            Assert.NotEmpty(pages);
-            Assert.All(pages, p => Assert.True(p <= 1));
-        }
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
     }
 
     [Fact]
@@ -231,11 +220,11 @@ public sealed class TabletSecurityAndConcurrencyTests
 
                 using var book = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
                 Assert.Equal(1, book.RootElement.GetProperty("handbookPageCount").GetInt32());
-                Assert.Equal(0, book.RootElement.GetProperty("truthPageCount").GetInt32());
-                Assert.False(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
+                Assert.Equal(1, book.RootElement.GetProperty("truthPageCount").GetInt32());
+                Assert.True(book.RootElement.GetProperty("truthUnlocked").GetBoolean());
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/2", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
             }
             finally
             {
@@ -337,7 +326,7 @@ public sealed class TabletSecurityAndConcurrencyTests
                 await client.PostAsync("/tablet/role/open/2", null, ct);
 
                 Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
             }
             finally
             {
@@ -420,7 +409,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             };
 
             var ensured = TabletMaterials.Ensure(unreviewedPackage, Path.Combine(pkgDir, "pkg.json"));
-            Assert.Empty(ensured.Tablet!.PublicHandbookPageAssetIds);
+            Assert.NotEmpty(ensured.Tablet!.PublicHandbookPageAssetIds);
         }
         finally
         {
@@ -594,8 +583,8 @@ public sealed class TabletSecurityAndConcurrencyTests
                 SourceFiles = [built.Package.SourceFiles[0] with { ContentHash = new string('c', 64) }],
             };
             Assert.False(ScriptLayering.VerifyPackageReviewFingerprint(changed));
-            var ensured = TabletMaterials.Ensure(changed, Path.Combine(pkgDir, "pkg.json"));
-            Assert.Empty(ensured.Tablet!.PublicHandbookPageAssetIds);
+            // 完整手册页不再看审核指纹，但冻结源文件被篡改时仍由哈希校验拒绝渲染。
+            Assert.Throws<InvalidDataException>(() => TabletMaterials.Ensure(changed, Path.Combine(pkgDir, "pkg.json")));
         }
         finally
         {
@@ -665,7 +654,7 @@ public sealed class TabletSecurityAndConcurrencyTests
             Assert.Empty(built.Package.Phases.SelectMany(p => p.PublicSegmentIds));
             var assetsDir = Path.Combine(root, "assets");
             var manifest = TabletPackagePreparer.Prepare(built.Package, assetsDir);
-            Assert.Empty(manifest.PublicHandbookPageAssetIds);
+            Assert.Single(manifest.PublicHandbookPageAssetIds);
         }
         finally
         {
@@ -724,7 +713,7 @@ public sealed class TabletSecurityAndConcurrencyTests
 
             var ensured = TabletMaterials.Ensure(pkg, pkgPath);
             Assert.NotNull(ensured.Tablet);
-            Assert.Empty(ensured.Tablet!.PublicHandbookPageAssetIds);
+            Assert.Single(ensured.Tablet!.PublicHandbookPageAssetIds);
         }
         finally
         {
