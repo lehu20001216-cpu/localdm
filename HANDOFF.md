@@ -11,7 +11,7 @@
 - 在用的剧本库没动：瑾园孤花 `pkg-5913a3c9f94e-1` 仍是 codex 手切的旁路清单（搜证是手改挂上的）；K16 `pkg-dfd15543140c` 仍读手写的 `card-sheets.json`。
 
 ## 下一步
-1. 验收标准见共享笔记 `import-pipeline-fix-acceptance.md`（发起会话：`C:\Users\ASUS\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_8a330bd2-52ef-45cc-8f90-0ca904f53bcb\`）。用户已放开用 Read 工具读 `stories/`（不含 Bash 里的 python，被拦就停下问）。领取者三选一还没答。
+1. 验收标准见共享笔记 `import-pipeline-fix-acceptance.md`（发起会话：`C:\Users\ASUS\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_8a330bd2-52ef-45cc-8f90-0ca904f53bcb\`）。用户已接受这份标准（2026-11-20）。第 4 条领取者按 (a)：自己用 Read 看卡背缩略图来指定，汇报里只写数字。读 `stories/` 只放开了 Read 工具，Bash 里的 python 被拦就停下来问，不绕过。已核实翻页限页已删，平板代码与 4457436 一致。
 2. 在隔离数据目录（`LOCALDM_DATA_ROOT`）里从零导入 K16、瑾园孤花，全程只在向导里操作。核对卡数，再用规则引擎从开局走到揭晓。
 3. 验收过了以后，用新导入的包替换在用的 5913 包，删掉手改的旁路清单。
 
