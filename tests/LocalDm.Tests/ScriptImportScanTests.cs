@@ -81,6 +81,21 @@ public sealed class ScriptImportScanTests : IDisposable
     }
 
     [Fact]
+    public void Groups_without_a_known_word_wait_for_a_choice_instead_of_becoming_role_books()
+    {
+        var story = Directory.CreateDirectory(Path.Combine(_root, "剧本")).FullName;
+        WritePage(story, "人物剧本/甲/1.jpg");
+        WritePage(story, "道具/1.jpg");
+        WritePage(story, "杂项/1.jpg");
+
+        var scan = NewService().Scan(story);
+
+        Assert.Equal(ScriptGroupKind.Role, Assert.Single(scan.Groups, g => g.Name == "甲").Kind);
+        Assert.Equal(ScriptGroupKind.Material, Assert.Single(scan.Groups, g => g.Name == "道具").Kind);
+        Assert.Equal(ScriptGroupKind.Unconfirmed, Assert.Single(scan.Groups, g => g.Name == "杂项").Kind);
+    }
+
+    [Fact]
     public void Duplicate_leaf_names_use_relative_paths_so_they_stay_unique()
     {
         var story = Directory.CreateDirectory(Path.Combine(_root, "剧本")).FullName;

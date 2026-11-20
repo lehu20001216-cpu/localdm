@@ -284,9 +284,9 @@ public sealed class TabletPackageModeTests : IDisposable
 
         if (includeBrokenGroup)
         {
-            // 同一个编号两张正面：配不唯一，这一组必须整组暂停。
+            // 同一个名字两张正面（只差扩展名）：配不唯一，这一组必须整组暂停。
             var brokenFront = Path.Combine(sourcesDir, "9.png");
-            var brokenOther = Path.Combine(sourcesDir, "9另一个.png");
+            var brokenOther = Path.Combine(sourcesDir, "9.jpg");
             WritePng(brokenFront, 9);
             WritePng(brokenOther, 10);
             files.Add(SourceFileOf("card-9", brokenFront));

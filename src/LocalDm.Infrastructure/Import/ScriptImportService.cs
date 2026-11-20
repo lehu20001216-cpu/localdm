@@ -32,7 +32,10 @@ public sealed partial class ScriptImportService
     private static readonly string[] OrganizerKeywords = ["组织", "主持", "dm", "手册", "说明", "组织者"];
 
     /// <summary>线索卡的关键词。</summary>
-    private static readonly string[] MaterialKeywords = ["线索", "卡", "搜证", "抉择", "回忆", "记忆", "地点", "证物"];
+    private static readonly string[] MaterialKeywords = ["线索", "卡", "搜证", "抉择", "回忆", "记忆", "地点", "证物", "道具"];
+
+    /// <summary>角色本的关键词：多在父目录名里（「人物剧本/某角色」），叶子名常常就是角色名。</summary>
+    private static readonly string[] RoleKeywords = ["人物", "角色", "剧本"];
 
     /// <summary>
     /// 扫描文件夹，找出材料分组并猜类别。不读文件内容，不跑识别。
@@ -179,7 +182,14 @@ public sealed partial class ScriptImportService
             return group with { Kind = ScriptGroupKind.Material, GuessReason = material };
         }
 
-        return group with { Kind = ScriptGroupKind.Role, GuessReason = "没有认出关键词，按角色本处理" };
+        var role = MatchKeyword(group, RoleKeywords);
+        if (role is not null)
+        {
+            return group with { Kind = ScriptGroupKind.Role, GuessReason = role };
+        }
+
+        // 不再默认归成角色本：多出来的「角色本」会让 6 人本变成 7 份，还不会报错。
+        return group with { Kind = ScriptGroupKind.Unconfirmed, GuessReason = "没有认出类别，请选一个" };
     }
 
     /// <summary>先看名称，再看路径；命中就返回一句给界面的依据。</summary>

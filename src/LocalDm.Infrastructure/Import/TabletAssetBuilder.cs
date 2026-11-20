@@ -22,49 +22,109 @@ public static partial class TabletAssetBuilder
     /// 单卡配对候选：按文件名里的编号把「正面」与「卡背」配起来。
     /// 同一个编号出现两张正面、或只有卡背没有正面时，候选上会记下冲突，由调用方把整组标成未准备好。
     /// </summary>
-    public static IReadOnlyList<SingleCardCandidate> PairSingleCards(IReadOnlyList<string> filePaths)
+    /// <param name="textLength">
+    /// 「正 / 反」成对时哪面是卡面不写死：按整组识别出的字数猜，字多的那面是卡面（内容），另一面是列表面。
+    /// 不给时默认「正」是卡面。向导里可以按组翻转，翻转结果存进版式文件。
+    /// </param>
+    public static IReadOnlyList<SingleCardCandidate> PairSingleCards(
+        IReadOnlyList<string> filePaths,
+        Func<string, int>? textLength = null)
     {
         ArgumentNullException.ThrowIfNull(filePaths);
 
-        var byOrder = new Dictionary<int, (List<string> Fronts, List<string> Backs)>();
+        var byStem = new Dictionary<string, List<(string Path, CardSide Side)>>(StringComparer.Ordinal);
         foreach (var path in filePaths)
         {
-            var (order, isBack) = ParseCardFile(path);
-            if (!byOrder.TryGetValue(order, out var entry))
+            var (stem, side) = ParseCardFile(path);
+            if (!byStem.TryGetValue(stem, out var entry))
             {
-                entry = ([], []);
-                byOrder[order] = entry;
+                entry = [];
+                byStem[stem] = entry;
             }
 
-            (isBack ? entry.Backs : entry.Fronts).Add(path);
+            entry.Add((path, side));
         }
 
-        var candidates = new List<SingleCardCandidate>(byOrder.Count);
-        foreach (var (order, entry) in byOrder.OrderBy(pair => pair.Key))
+        // 正 / 反 成对的组：整组一起猜一次哪面是卡面，不逐张猜（逐张猜会让同组卡方向不一）。
+        var reverseIsFace = textLength is not null && ReverseSideHasMoreText(byStem.Values, textLength);
+
+        var stems = byStem.Keys.OrderBy(NaturalKey, StringComparer.Ordinal).ToArray();
+        var orders = SourceOrders(stems);
+        var candidates = new List<SingleCardCandidate>(stems.Length);
+        foreach (var stem in stems)
         {
+            var entry = byStem[stem];
+            var reverseIsBack = !(reverseIsFace && entry.Any(f => f.Side == CardSide.Front) && entry.Any(f => f.Side == CardSide.Reverse));
+            var fronts = entry.Where(f => IsFaceSide(f.Side, reverseIsBack)).Select(f => f.Path).Order(StringComparer.Ordinal).ToArray();
+            var backs = entry.Where(f => !IsFaceSide(f.Side, reverseIsBack)).Select(f => f.Path).Order(StringComparer.Ordinal).ToArray();
+
             var conflicts = new List<TabletNotReadyReason>();
-            if (entry.Fronts.Count == 0)
+            if (fronts.Length == 0)
             {
                 // 只有卡背
                 conflicts.Add(TabletNotReadyReason.MissingFront);
             }
-            else if (entry.Fronts.Count > 1 || entry.Backs.Count > 1)
+            else if (fronts.Length > 1 || backs.Length > 1)
             {
-                // 同一编号对上多张：正背面配不唯一
+                // 同一个名字对上多张：正背面配不唯一
                 conflicts.Add(TabletNotReadyReason.PairingConflict);
             }
 
             candidates.Add(new SingleCardCandidate
             {
-                SourceOrder = order,
-                FrontPath = entry.Fronts.OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault(),
-                BackPath = entry.Backs.OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault(),
+                SourceOrder = orders[stem],
+                Stem = stem,
+                FrontPath = fronts.FirstOrDefault(),
+                BackPath = backs.FirstOrDefault(),
                 Conflicts = conflicts,
             });
         }
 
         return candidates;
     }
+
+    private static bool IsFaceSide(CardSide side, bool reverseIsBack) => side switch
+    {
+        CardSide.Back => false,
+        CardSide.Reverse => !reverseIsBack,
+        CardSide.Front => reverseIsBack,
+        _ => true,
+    };
+
+    private static bool ReverseSideHasMoreText(
+        IEnumerable<List<(string Path, CardSide Side)>> stems,
+        Func<string, int> textLength)
+    {
+        int front = 0, reverse = 0;
+        foreach (var entry in stems.Where(e => e.Any(f => f.Side == CardSide.Front) && e.Any(f => f.Side == CardSide.Reverse)))
+        {
+            front += entry.Where(f => f.Side == CardSide.Front).Sum(f => textLength(f.Path));
+            reverse += entry.Where(f => f.Side == CardSide.Reverse).Sum(f => textLength(f.Path));
+        }
+
+        return reverse > front;
+    }
+
+    /// <summary>
+    /// 来源序号：每个名字里的编号互不相同时就用编号（纯数字文件名的卡号、卡片 ID 与以前一样）；
+    /// 编号撞了（「调查1」「随身物品1」）或有名字没编号，就按自然排序给 1..N。
+    /// </summary>
+    private static Dictionary<string, int> SourceOrders(IReadOnlyList<string> sortedStems)
+    {
+        var numbers = sortedStems.Select(stem => NumberRegex().Match(stem)).ToArray();
+        var useNumbers = numbers.All(m => m.Success && int.TryParse(m.Value, out _))
+            && numbers.Select(m => int.Parse(m.Value)).Distinct().Count() == numbers.Length;
+        var orders = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < sortedStems.Count; i++)
+        {
+            orders[sortedStems[i]] = useNumbers ? int.Parse(numbers[i].Value) : i + 1;
+        }
+
+        return orders;
+    }
+
+    /// <summary>自然排序键：数字补零，「调查2」排在「调查10」前面。</summary>
+    internal static string NaturalKey(string stem) => NumberRegex().Replace(stem, m => m.Value.PadLeft(10, '0'));
 
     /// <summary>
     /// 把整版切出来的每一格落盘成资产，返回资产清单。
@@ -163,16 +223,30 @@ public static partial class TabletAssetBuilder
     }
 
     /// <summary>
-    /// 从文件名里读「编号 + 是不是卡背」。
-    /// 只看文件名里的数字与「背 / back / b」这类通用字面，不认任何剧本专属别名。
+    /// 从文件名里读「名字主干 + 哪一面」。主干是去掉末尾正反标记后的文件名，正背面靠它配对，
+    /// 所以「调查1」「随身物品1」不会撞，没编号的「人物卡正 / 人物卡反」也能配上。
+    /// 只认「背 / 正 / 反 / back / front / b」这类通用字面，不认任何剧本专属别名。
     /// </summary>
-    internal static (int Order, bool IsBack) ParseCardFile(string path)
+    internal static (string Stem, CardSide Side) ParseCardFile(string path)
     {
-        var name = Path.GetFileNameWithoutExtension(path);
-        var isBack = BackMarkerRegex().IsMatch(name);
-        var match = NumberRegex().Match(name);
-        var order = match.Success && int.TryParse(match.Value, out var number) ? number : 0;
-        return (order, isBack);
+        var name = Path.GetFileNameWithoutExtension(path).Trim();
+        var marker = SideMarkerRegex().Match(name);
+        if (marker.Success && marker.Index > 0)
+        {
+            var word = marker.Groups["word"].Value.ToLowerInvariant();
+            var side = word switch
+            {
+                "正" or "正面" or "卡面" or "front" => CardSide.Front,
+                "反" or "反面" => CardSide.Reverse,
+                _ => CardSide.Back,
+            };
+            return (name[..marker.Index].TrimEnd(' ', '_', '-'), side);
+        }
+
+        // 「背」不在末尾（如「背3」）也算卡背：沿用以前的认法。
+        return name.Contains('背', StringComparison.Ordinal)
+            ? (name.Replace("背面", string.Empty, StringComparison.Ordinal).Replace("背", string.Empty, StringComparison.Ordinal), CardSide.Back)
+            : (name, CardSide.Plain);
     }
 
     internal static string SingleAssetRelativePath(string assetId, string extension) =>
@@ -196,19 +270,38 @@ public static partial class TabletAssetBuilder
         }
     }
 
-    /// <summary>卡背标记：中文「背 / 背面」或英文 back / b，大小写不限。</summary>
-    [GeneratedRegex(@"背|_?back\b|\bb$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex BackMarkerRegex();
+    /// <summary>文件名末尾的正反标记：卡背 / 卡面 / 背面 / 背 / 正面 / 正 / 反面 / 反 / back / front / 分隔符后的 b，大小写不限。</summary>
+    [GeneratedRegex(@"(?:[\s_\-]*(?<word>卡背面|卡背|背面|背|卡面|正面|正|反面|反|back|front)|[\s_\-]+(?<word>b))$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SideMarkerRegex();
 
     [GeneratedRegex(@"\d+")]
     private static partial Regex NumberRegex();
 }
 
-/// <summary>单卡配对的一个候选：一个编号 + 它的正背面文件与冲突。</summary>
+/// <summary>文件名标出的是哪一面。</summary>
+public enum CardSide
+{
+    /// <summary>没有标记：卡面。</summary>
+    Plain,
+
+    /// <summary>背 / back / b：卡背。</summary>
+    Back,
+
+    /// <summary>正 / front。</summary>
+    Front,
+
+    /// <summary>反：和「正」成对时哪面是卡面要猜、要人确认；单独配无标记文件时当卡背。</summary>
+    Reverse,
+}
+
+/// <summary>单卡配对的一个候选：一个名字主干 + 它的正背面文件与冲突。</summary>
 public sealed record SingleCardCandidate
 {
-    /// <summary>来源序号：文件名里的编号，也是同名卡的显示编号。</summary>
+    /// <summary>来源序号：名字里的编号互不相同时就是编号，否则按自然排序的位次。</summary>
     public required int SourceOrder { get; init; }
+
+    /// <summary>去掉正反标记后的文件名，同组里唯一。</summary>
+    public string Stem { get; init; } = string.Empty;
 
     public string? FrontPath { get; init; }
 

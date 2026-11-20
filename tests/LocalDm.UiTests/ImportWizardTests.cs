@@ -776,6 +776,119 @@ public sealed class ImportWizardTests
         });
     }
 
+    [Fact]
+    public async Task Unknown_groups_and_extra_role_books_block_the_groups_page()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var story = NewStory(root.Path);
+            Directory.CreateDirectory(Path.Combine(story, "杂项"));
+            File.WriteAllBytes(Path.Combine(story, "杂项", "1.jpg"), [.. OnePixelPng, 9]);
+            var wizard = NewWizard(root.Path);
+            wizard.SetFolder(story);
+            wizard.PlayerCount = 4;
+            await wizard.ScanAsync();
+
+            var unknown = Assert.Single(wizard.Groups, g => g.Name == "杂项");
+            Assert.Equal(ScriptGroupKind.Unconfirmed, unknown.Kind);
+            Assert.False(wizard.NextCommand.CanExecute(null));
+            Assert.Contains("杂项", wizard.Status, StringComparison.Ordinal);
+
+            unknown.Kind = ScriptGroupKind.Material;
+            Assert.True(wizard.NextCommand.CanExecute(null));
+
+            // 角色本比人数多：挡住。
+            foreach (var group in wizard.Groups.Where(g => g.Kind != ScriptGroupKind.Role).ToArray())
+            {
+                group.Kind = ScriptGroupKind.Role;
+            }
+
+            wizard.PlayerCount = 3;
+            Assert.False(wizard.CanGoNext);
+        });
+    }
+
+    [Fact]
+    public async Task The_done_page_confirms_card_sheets_and_recipients_without_editing_json()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var story = NewStory(root.Path);
+            var grid = Path.Combine(CardSheetFixtures(), "grid");
+            Directory.CreateDirectory(Path.Combine(story, "线索卡牌", "调查"));
+            foreach (var name in new[] { "调查1正.png", "调查1反.png", "随身物品1正.png", "随身物品1反.png" })
+            {
+                File.Copy(Path.Combine(grid, name), Path.Combine(story, "线索卡牌", "调查", name));
+            }
+
+            var wizard = NewWizard(root.Path);
+            var window = Show(WizardView(wizard));
+            try
+            {
+                wizard.SetFolder(story);
+                wizard.Title = "合成整版剧本";
+                wizard.PlayerCount = 4;
+                await wizard.ScanAsync();
+                await wizard.ExtractAndDraftAsync();
+                foreach (var row in wizard.FlowSteps)
+                {
+                    row.Hint = "按流程做下一步。";
+                    foreach (var choice in row.MaterialChoices)
+                    {
+                        choice.IsChecked = row.Kind == ScriptStepKind.Search;
+                    }
+                }
+
+                await wizard.BuildAsync();
+                Assert.True(wizard.IsDoneStep, wizard.Status);
+                // 整版没确认前：完成页要点名，不能只说「可以开局」。
+                Assert.Contains("整版还没确认", wizard.ReadinessText, StringComparison.Ordinal);
+                var group = Assert.Single(wizard.CardGroups, g => g.Name == "调查");
+                Assert.Equal(12, group.CardCount);
+                await WaitForRenderAsync();
+                // 默认不显示任何卡图：导入的人可能是玩家。
+                Assert.DoesNotContain(CollectVisuals<Image>(window), image => image.IsVisible);
+
+                group.RequiresGrant = true;
+                var first = group.Sheets.SelectMany(s => s.Cells).First(c => c.HasCard);
+                first.SelectedRole = "张三";
+                await WaitForRenderAsync();
+                ConversationVisualTests.Save(window, "import-card-sheets.png");
+                await wizard.SaveCardsAsync();
+
+                Assert.DoesNotContain("没准备好", wizard.ReadinessText, StringComparison.Ordinal);
+                Assert.Contains("专属 12 张", wizard.ReadinessText, StringComparison.Ordinal);
+                Assert.True(File.Exists(Path.Combine(root.Path, "data", "assets", CardSheet.LayoutsFileName)));
+                var reopened = CardSheetProposals.Propose(wizard.BuiltPackage!, CardSheet.LoadAll(Path.Combine(root.Path, "data", "assets")))
+                    .Where(p => p.GroupName == "调查")
+                    .ToArray();
+                Assert.Equal(2, reopened.Length);
+                Assert.All(reopened, p => Assert.True(p.Saved?.RequiresGrant));
+                Assert.Contains(reopened, p => p.Saved!.Recipients.Values.Contains("张三"));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    private static string CardSheetFixtures()
+    {
+        for (var dir = AppContext.BaseDirectory; dir is not null; dir = Path.GetDirectoryName(dir))
+        {
+            var candidate = Path.Combine(dir, "fixtures", "synthetic", "card-sheets");
+            if (Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        throw new DirectoryNotFoundException("找不到 fixtures/synthetic/card-sheets。");
+    }
+
     // ===== ④ 页确认后的流程字段 =====
 
     [Fact]

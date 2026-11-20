@@ -92,7 +92,7 @@ public sealed class FlowDrafter
             }
           ]
         }
-        stepId 用英文小写短词，各环节互不相同。offersOpeningSpeech 只在需要主持人开场讲背景的那一环写 true，其余写 false。materials 列出这一环要发给玩家的线索卡分组，只能用下面给出的分组名原文，不发就写 []。上面的页号和文字只是格式示例，按手册实际内容填写。
+        stepId 用英文小写短词，各环节互不相同。offersOpeningSpeech 只在需要主持人开场讲背景的那一环写 true，其余写 false。materials 列出这一环要发给玩家的线索卡分组，只能用下面给出的分组名原文，不发就写 []；kind 为搜证的环节要把这一轮能搜到的分组列全，不能留空。上面的页号和文字只是格式示例，按手册实际内容填写。
         """;
 
     /// <summary>

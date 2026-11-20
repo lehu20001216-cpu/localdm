@@ -147,10 +147,65 @@ def write_images(font_path: str) -> list:
     return results
 
 
+def draw_sheet(font_path: str, rows: int, cols: int, empty: set, face: bool, tag: str,
+               card=(200, 280), gap=24, margin=40):
+    """One synthetic card sheet. Label side: solid colour + big number; face side: bordered text."""
+    from PIL import Image, ImageDraw, ImageFont
+    w = margin * 2 + cols * card[0] + (cols - 1) * gap
+    h = margin * 2 + rows * card[1] + (rows - 1) * gap
+    img = Image.new("RGB", (w, h), (250, 250, 247))
+    d = ImageDraw.Draw(img)
+    big = ImageFont.truetype(font_path, 64)
+    small = ImageFont.truetype(font_path, 18)
+    n = 0
+    for r in range(rows):
+        for c in range(cols):
+            if (r, c) in empty:
+                continue
+            n += 1
+            x, y = margin + c * (card[0] + gap), margin + r * (card[1] + gap)
+            if face:
+                d.rectangle([x, y, x + card[0] - 1, y + card[1] - 1], fill=(255, 255, 255), outline=(60, 60, 60), width=3)
+                for i in range(5):
+                    d.text((x + 16, y + 20 + i * 44), f"合成{tag}卡面{n}·第{i + 1}行", font=small, fill=(20, 20, 20))
+            else:
+                d.rectangle([x, y, x + card[0] - 1, y + card[1] - 1], fill=(70 + 20 * n % 120, 90, 150))
+                d.text((x + 60, y + 100), str(n), font=big, fill=(255, 255, 255))
+    return img
+
+
+def write_card_sheets(font_path: str) -> None:
+    """Card-sheet fixtures for tablet card preparation: image 3x3 (one empty slot), PDF 2x3, one card per file."""
+    out = os.path.join(ROOT, "card-sheets")
+    for sub in ("grid", "single"):
+        os.makedirs(os.path.join(out, sub), exist_ok=True)
+    # 「正」is the label side, 「反」the face: the face is not fixed by the marker, the importer confirms it.
+    draw_sheet(font_path, 3, 3, {(2, 2)}, False, "调查").save(os.path.join(out, "grid", "调查1正.png"))
+    draw_sheet(font_path, 3, 3, {(2, 2)}, True, "调查").save(os.path.join(out, "grid", "调查1反.png"))
+    draw_sheet(font_path, 2, 2, set(), False, "随身").save(os.path.join(out, "grid", "随身物品1正.png"))
+    draw_sheet(font_path, 2, 2, set(), True, "随身").save(os.path.join(out, "grid", "随身物品1反.png"))
+    for k in (1, 2):
+        draw_sheet(font_path, 1, 1, set(), True, f"单{k}", margin=0).save(os.path.join(out, "single", f"{k}.png"))
+        draw_sheet(font_path, 1, 1, set(), False, f"单{k}", margin=0).save(os.path.join(out, "single", f"{k}背.png"))
+    doc = fitz.open()
+    for face in (False, True):
+        sheet = draw_sheet(font_path, 2, 3, {(1, 2)}, face, "册")
+        png = os.path.join(out, "_page.png")
+        sheet.save(png)
+        page = doc.new_page(width=sheet.width * 0.5, height=sheet.height * 0.5)
+        page.insert_image(page.rect, filename=png)
+        os.remove(png)
+    doc.save(os.path.join(out, "sheet.pdf"), garbage=4, deflate=True)
+    doc.close()
+
+
 def main() -> None:
     font_path = pick_font()
     if font_path is None:
         raise SystemExit("no CJK font found; cannot render synthetic CJK text")
+    if "--cards-only" in __import__("sys").argv:
+        write_card_sheets(font_path)
+        return
     text_pdf = write_text_pdf(font_path)
     scan_pdf = write_scan_pdf(font_path)
     images = write_images(font_path)

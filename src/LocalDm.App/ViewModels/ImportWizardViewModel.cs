@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Import;
+using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
 
 namespace LocalDm.App.ViewModels;
@@ -72,6 +73,7 @@ public sealed class ImportGroupRow : ObservableObject
         new("角色本", ScriptGroupKind.Role),
         new("线索卡", ScriptGroupKind.Material),
         new("不进包", ScriptGroupKind.Ignore),
+        new("待确认", ScriptGroupKind.Unconfirmed),
     ];
 
     public ScriptGroupKind Kind
@@ -116,6 +118,31 @@ public sealed class ImportFlowStepRow : ObservableObject
     /// </summary>
     public ScriptFlowStep? Source { get; init; }
 
+    /// <summary>这一环发哪些线索组：起草漏填（例如搜证挂了 0 份材料）时人在这里勾。</summary>
+    public ObservableCollection<ImportMaterialChoice> MaterialChoices { get; } = [];
+
+    public bool HasMaterialChoices => MaterialChoices.Count > 0;
+
+    /// <summary>搜证环节一组线索都没挂：界面上点名提醒。</summary>
+    public bool HasNoMaterials => Kind == ScriptStepKind.Search && MaterialChoices.Count > 0 && !MaterialChoices.Any(c => c.IsChecked);
+
+    internal void SetMaterialOptions(IEnumerable<string> names)
+    {
+        var selected = MaterialChoices.Count > 0
+            ? MaterialChoices.Where(c => c.IsChecked).Select(c => c.Name).ToHashSet(StringComparer.Ordinal)
+            : (Source?.MaterialIds ?? []).ToHashSet(StringComparer.Ordinal);
+        MaterialChoices.Clear();
+        foreach (var name in names)
+        {
+            var choice = new ImportMaterialChoice(name) { IsChecked = selected.Contains(name) };
+            choice.PropertyChanged += (_, _) => OnPropertyChanged(nameof(HasNoMaterials));
+            MaterialChoices.Add(choice);
+        }
+
+        OnPropertyChanged(nameof(HasNoMaterials));
+        OnPropertyChanged(nameof(HasMaterialChoices));
+    }
+
     public string Title
     {
         get => _title;
@@ -136,6 +163,7 @@ public sealed class ImportFlowStepRow : ObservableObject
             if (SetProperty(ref _kind, value))
             {
                 OnPropertyChanged(nameof(KindLabel));
+                OnPropertyChanged(nameof(HasNoMaterials));
                 Changed?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -253,12 +281,28 @@ public sealed class ImportFlowStepRow : ObservableObject
             SourceRef = string.IsNullOrWhiteSpace(SourceRef) ? null : SourceRef,
             AdvanceLabel = source?.AdvanceLabel,
             RevealLabel = source?.RevealLabel,
-            MaterialIds = source?.MaterialIds ?? [],
+            MaterialIds = MaterialChoices.Count > 0
+                ? [.. MaterialChoices.Where(c => c.IsChecked).Select(c => c.Name)]
+                : source?.MaterialIds ?? [],
             RequiresAllMaterials = source?.RequiresAllMaterials ?? false,
             PublicSegmentIds = source?.PublicSegmentIds ?? [],
             PublicGroups = source?.PublicGroups ?? [],
             OffersOpeningSpeech = source?.OffersOpeningSpeech ?? false,
         };
+    }
+}
+
+/// <summary>环节里可勾的一个线索组。</summary>
+public sealed class ImportMaterialChoice(string name) : ObservableObject
+{
+    private bool _isChecked;
+
+    public string Name { get; } = name;
+
+    public bool IsChecked
+    {
+        get => _isChecked;
+        set => SetProperty(ref _isChecked, value);
     }
 }
 
@@ -406,6 +450,7 @@ public sealed class ImportWizardViewModel : ObservableObject
         AddStepCommand = new RelayCommand(() => { AddStep(); return Task.CompletedTask; });
         BuildCommand = new RelayCommand(BuildAsync, () => CanBuild);
         OpenBuiltCommand = new RelayCommand(OpenBuiltAsync, () => _canStartAfterBuild);
+        SaveCardsCommand = new RelayCommand(SaveCardsAsync, () => !Busy && _built is not null);
         RedraftSelectedPagesCommand = new RelayCommand(() => RedraftFlowWithSelectedPagesAsync(), () => !Busy && _extraction is not null);
         ConfirmPublicLayerReviewCommand = new RelayCommand(() =>
         {
@@ -631,7 +676,10 @@ public sealed class ImportWizardViewModel : ObservableObject
     public bool CanGoNext => !Busy && Step switch
     {
         ImportWizardStep.Folder => Directory.Exists(FolderPath) && PlayerCount is >= 4 and <= 6,
-        ImportWizardStep.Groups => Groups.Count(group => group.Kind != ScriptGroupKind.Ignore) > 0,
+        // 有组还没选类别、或角色本比人数多，都不让往下走：多一份角色本会变成多一个角色。
+        ImportWizardStep.Groups => Groups.Count(group => group.Kind != ScriptGroupKind.Ignore) > 0
+            && Groups.All(group => group.Kind != ScriptGroupKind.Unconfirmed)
+            && Groups.Count(group => group.Kind == ScriptGroupKind.Role) <= PlayerCount,
         ImportWizardStep.Flow => CanBuild,
         _ => false,
     };
@@ -796,6 +844,9 @@ public sealed class ImportWizardViewModel : ObservableObject
 
             Step = ImportWizardStep.Groups;
             Status = BuildGroupWarnings(scan);
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Import",
+                $"分组：{scan.Groups.Count} 组，" + string.Join("，", scan.Groups.GroupBy(g => g.Kind).Select(g => $"{g.Key}×{g.Count()}")));
         }
         catch (Exception ex) when (ex is IOException or DirectoryNotFoundException or ArgumentException)
         {
@@ -812,7 +863,17 @@ public sealed class ImportWizardViewModel : ObservableObject
     {
         var warnings = new List<string>();
         var roleCount = Groups.Count(group => group.Kind == ScriptGroupKind.Role);
-        if (roleCount != PlayerCount)
+        var unconfirmed = Groups.Where(group => group.Kind == ScriptGroupKind.Unconfirmed).Select(group => group.Name).ToArray();
+        if (unconfirmed.Length > 0)
+        {
+            warnings.Add($"这些分组没认出类别，选好才能继续：{string.Join("、", unconfirmed)}。");
+        }
+
+        if (roleCount > PlayerCount)
+        {
+            warnings.Add($"角色本分组有 {roleCount} 个，比 {PlayerCount} 人多，改掉多出来的才能继续。");
+        }
+        else if (roleCount != PlayerCount)
         {
             warnings.Add($"角色本分组有 {roleCount} 个，这本是 {PlayerCount} 人；确认一下有没有分错。");
         }
@@ -870,6 +931,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             var extraction = await service.ExtractAsync(FolderPath, confirmed, progress, _extractionCts.Token);
             if (extraction.IsBlocked)
             {
+                LocalDm.Core.Diagnostics.RunLog.Write("Import", "识别预检没过：" + extraction.BlockedCode);
                 Status = "识别没有通过隐私预检或资料授权，已停下：" + extraction.BlockedReason;
                 ImportingText = string.Empty;
                 Step = ImportWizardStep.Groups;
@@ -877,6 +939,9 @@ public sealed class ImportWizardViewModel : ObservableObject
             }
 
             SetExtraction(extraction);
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Import",
+                $"识别完成：{extraction.Pages.Count} 页有字，{extraction.FailedPages.Count} 个文件出错，{extraction.BlankFiles.Count} 个文件没字");
             var nonRoleGroups = Groups
                 .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
                 .Select(row => row.Name)
@@ -889,6 +954,11 @@ public sealed class ImportWizardViewModel : ObservableObject
             await DraftFlowAsync(_extractionCts.Token);
             _extractionCts.Token.ThrowIfCancellationRequested();
             Step = ImportWizardStep.Flow;
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Import",
+                $"起草流程：{FlowSteps.Count} 个环节，模型调用 {DraftAttempts} 次，"
+                + $"搜证环节没挂线索 {FlowSteps.Count(s => s.HasNoMaterials)} 个，隐藏提示 {FlowSteps.Count(s => s.IsHidden)} 条"
+                + (DraftFailureReason is null ? string.Empty : "，起草失败"));
             Status = DraftFailureReason is null
                 ? "流程由 AI 起草，请逐条确认；带剧情的提示会显示「已隐藏」。"
                 : "AI 没能起草流程：" + DraftFailureReason + " 请自行填写环节。";
@@ -1257,6 +1327,11 @@ public sealed class ImportWizardViewModel : ObservableObject
 
     private void OnGroupRowChanged(object? sender, EventArgs e)
     {
+        if (Step == ImportWizardStep.Groups && _scan is not null)
+        {
+            Status = BuildGroupWarnings(_scan);
+        }
+
         OnPropertyChanged(nameof(CanGoNext));
         NextCommand.RaiseCanExecuteChanged();
     }
@@ -1264,8 +1339,12 @@ public sealed class ImportWizardViewModel : ObservableObject
     private void AddFlowStep(ImportFlowStepRow row)
     {
         row.Changed += OnFlowStepRowChanged;
+        row.SetMaterialOptions(MaterialGroupNames);
         FlowSteps.Add(row);
     }
+
+    private IEnumerable<string> MaterialGroupNames =>
+        Groups.Where(g => g.Kind == ScriptGroupKind.Material).Select(g => g.Name);
 
     private void ClearFlowSteps()
     {
@@ -1469,11 +1548,13 @@ public sealed class ImportWizardViewModel : ObservableObject
             var result = await _serviceFactory().BuildAsync(
                 _extraction with { BlankFilesConfirmed = BlankFilesConfirmed }, Title, PlayerCount, flow, CancellationToken.None);
             _built = result.Build.Package;
+            _builtPath = result.PackagePath;
+            _builtReadiness = result.Build.Readiness;
+            _emptySearchSteps = [.. flow.Steps.Where(s => s.Kind == ScriptStepKind.Search && s.MaterialIds.Count == 0).Select(s => s.Title)];
             _canStartAfterBuild = result.Build.Readiness.CanStart;
-            ReadinessText = result.Build.Readiness.CanStart
-                ? "这本可以开局。"
-                : "这本还不能开局，需要复核：" + string.Join("、", result.Build.Readiness.IssueCategories);
+            UpdateReadiness(result.Tablet);
             Step = ImportWizardStep.Done;
+            await LoadCardGroupsAsync();
             Status = "导入完成。";
             OnPropertyChanged(nameof(CanBuild));
             RaiseCommandStates();
@@ -1489,6 +1570,141 @@ public sealed class ImportWizardViewModel : ObservableObject
     }
 
     private ScriptPackage? _built;
+    private string? _builtPath;
+    private ReadinessReport? _builtReadiness;
+    private IReadOnlyList<string> _emptySearchSteps = [];
+
+    /// <summary>⑤ 页的平板线索卡：每个线索组一行，确认版式、设领取者。</summary>
+    public ObservableCollection<ImportCardGroupRow> CardGroups { get; } = [];
+
+    public bool HasCardGroups => CardGroups.Count > 0;
+
+    /// <summary>刚建好的包（完成页用）。</summary>
+    public ScriptPackage? BuiltPackage => _built;
+
+    public RelayCommand SaveCardsCommand { get; }
+
+    /// <summary>
+    /// 「这本可以开局」要把平板和搜证的问题一起说出来：
+    /// 只看包能不能开局，会出现「可以开局」但搜证没材料、平板一张卡都打不开。只说组名、张数和原因类别。
+    /// </summary>
+    private void UpdateReadiness(TabletManifest? tablet)
+    {
+        if (_builtReadiness is not { } readiness)
+        {
+            return;
+        }
+
+        var problems = new List<string>();
+        problems.AddRange(_emptySearchSteps.Select(title => $"搜证环节「{title}」没有挂任何线索"));
+        if (tablet is not null && tablet.Cards.Count > 0)
+        {
+            var ready = tablet.Cards.Values.Count(c => c.PreparationState == TabletCardPreparationState.Ready);
+            if (ready == 0)
+            {
+                problems.Add("平板上的线索卡一张都打不开");
+            }
+
+            foreach (var group in tablet.Groups.Values.Where(g => !g.IsReady).OrderBy(g => g.GroupName, StringComparer.Ordinal))
+            {
+                problems.Add($"线索组「{group.GroupName}」有 {group.NotReadyCardCount} 张没准备好（{NotReadyLabel(group.Reason)}）");
+            }
+        }
+
+        var cards = tablet is null
+            ? string.Empty
+            : $"平板线索卡 {tablet.Cards.Values.Count(c => c.PreparationState == TabletCardPreparationState.Ready)} 张可用，其中专属 {tablet.Cards.Values.Count(c => c.RequiresGrant)} 张。";
+        ReadinessText = readiness.CanStart
+            ? (problems.Count == 0 ? "这本可以开局。" : "这本可以开局，但：" + string.Join("；", problems) + "。") + cards
+            : "这本还不能开局，需要复核：" + string.Join("、", readiness.IssueCategories) + (problems.Count == 0 ? string.Empty : "；" + string.Join("；", problems));
+        LocalDm.Core.Diagnostics.RunLog.Write("Import", "完成页：" + (readiness.CanStart ? "可以开局" : "需复核") + $"，问题 {problems.Count} 条，" + cards);
+    }
+
+    private static string NotReadyLabel(TabletNotReadyReason? reason) => reason switch
+    {
+        TabletNotReadyReason.CropUnconfirmed => "整版还没确认，在下面确认线索卡",
+        TabletNotReadyReason.PairingConflict => "正反面配不上",
+        TabletNotReadyReason.MissingFront => "只有卡背",
+        TabletNotReadyReason.AssetMissing => "源文件缺失或被换过",
+        TabletNotReadyReason.NameMissing => "缺名称",
+        _ => "未知原因",
+    };
+
+    private async Task LoadCardGroupsAsync()
+    {
+        CardGroups.Clear();
+        if (_built is null || _builtPath is null || _built.Materials.Count == 0)
+        {
+            OnPropertyChanged(nameof(HasCardGroups));
+            return;
+        }
+
+        var package = _built;
+        var assets = TabletMaterials.AssetsDirectory(_builtPath);
+        try
+        {
+            var proposals = await Task.Run(() => CardSheetProposals.Propose(package, CardSheet.LoadAll(assets)));
+            var roles = package.Roles.Select(r => r.RoleId).ToArray();
+            foreach (var group in proposals.GroupBy(p => p.GroupName, StringComparer.Ordinal))
+            {
+                CardGroups.Add(new ImportCardGroupRow(group.Key, [.. group], roles));
+                LocalDm.Core.Diagnostics.RunLog.Write(
+                    "Import",
+                    $"线索组 {group.Key} 检测到 {group.Count()} 版：" + string.Join("，", group.Select(p => $"{p.Detected.Rows}×{p.Detected.Columns}/{p.Detected.CardCount} 张{(p.Detected.FaceMirrored ? "/镜像" : string.Empty)}{(p.Saved is null ? string.Empty : "/已确认过")}")));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or DomainRuleException or System.Text.Json.JsonException)
+        {
+            Status = "线索卡版式检测失败：" + ex.Message;
+            LocalDm.Core.Diagnostics.RunLog.Write("Import", "线索卡版式检测失败：" + ex.GetType().Name);
+        }
+
+        OnPropertyChanged(nameof(HasCardGroups));
+    }
+
+    /// <summary>把确认过的版式和领取者按源文件 hash 存起来，再按新版式重新准备平板材料。</summary>
+    public async Task SaveCardsAsync()
+    {
+        if (_built is null || _builtPath is null)
+        {
+            return;
+        }
+
+        var package = _built;
+        var path = _builtPath;
+        var removeKeys = CardGroups.SelectMany(g => g.Sheets).SelectMany(s => s.Proposal.Keys).ToArray();
+        var entries = new Dictionary<string, IReadOnlyList<CardSheet>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sheet in CardGroups.SelectMany(g => g.Sheets))
+        {
+            if (sheet.ToSheet() is { } entry)
+            {
+                // PDF 的几版共用一个文件 hash，要并在同一个键下。
+                entries[entry.Key] = entries.TryGetValue(entry.Key, out var existing) ? [.. existing, entry.Sheet] : [entry.Sheet];
+            }
+        }
+
+        Busy = true;
+        try
+        {
+            var tablet = await Task.Run(() =>
+            {
+                CardSheet.Save(TabletMaterials.AssetsDirectory(path), removeKeys, entries);
+                return TabletMaterials.Reprepare(package, path).Tablet;
+            });
+            LocalDm.Core.Diagnostics.RunLog.Write("Import", $"线索卡版式已确认：{entries.Count} 个源文件，{CardGroups.Sum(g => g.CardCount)} 张");
+            UpdateReadiness(tablet);
+            Status = "线索卡已确认，平板材料已重新准备。";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or DomainRuleException or UnauthorizedAccessException)
+        {
+            Status = "保存线索卡失败：" + ex.Message;
+            LocalDm.Core.Diagnostics.RunLog.Write("Import", "保存线索卡失败：" + ex.GetType().Name);
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
 
     /// <summary>起草失败的原因（给界面与验收看）；成功时为 null。</summary>
     public string? DraftFailureReason { get; private set; }
@@ -1580,11 +1796,15 @@ public sealed class ImportWizardViewModel : ObservableObject
                 .ExtractAsync(FolderPath, confirmed, progress, CancellationToken.None);
             if (extraction.IsBlocked)
             {
+                LocalDm.Core.Diagnostics.RunLog.Write("Import", "识别预检没过：" + extraction.BlockedCode);
                 Status = "识别没有通过隐私预检或资料授权，已停下：" + extraction.BlockedReason;
                 return;
             }
 
             SetExtraction(extraction);
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Import",
+                $"识别完成：{extraction.Pages.Count} 页有字，{extraction.FailedPages.Count} 个文件出错，{extraction.BlankFiles.Count} 个文件没字");
             var nonRoleGroups = Groups
                 .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
                 .Select(row => row.Name)
