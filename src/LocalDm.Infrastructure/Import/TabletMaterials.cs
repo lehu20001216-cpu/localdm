@@ -12,7 +12,9 @@ namespace LocalDm.Infrastructure.Import;
 /// </summary>
 public static class TabletMaterials
 {
-    private static readonly object Gate = new();
+    // 按剧本分锁：启动后台补旧包时，刚打开的那本不用排在别的剧本后面等（整理一本可能要一分钟）。
+    // shortcut: 资产目录按内容哈希命名，内容完全相同的两个包若同时整理会写同一批文件；目前只有后台单线程会遇到，真撞上再改成按哈希加锁。
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Gates = new(StringComparer.Ordinal);
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     public static ScriptPackage Ensure(ScriptPackage package, string packagePath)
@@ -29,7 +31,7 @@ public static class TabletMaterials
         // 老版本只认识普通旁路文件，避免它忽略授权字段而公开专属卡。
         var accessControlledSidecar = Path.Combine(assetsDir, package.PackageId + ".tablet.private.json");
 
-        lock (Gate)
+        lock (GateFor(package.PackageId))
         {
             if ((TryRead(accessControlledSidecar, assetsDir) ?? TryRead(sidecar, assetsDir)) is { } saved)
             {
@@ -57,7 +59,7 @@ public static class TabletMaterials
     {
         ArgumentNullException.ThrowIfNull(package);
         var assetsDir = AssetsDirectory(packagePath);
-        lock (Gate)
+        lock (GateFor(package.PackageId))
         {
             File.Delete(Path.Combine(assetsDir, package.PackageId + ".tablet.json"));
             File.Delete(Path.Combine(assetsDir, package.PackageId + ".tablet.private.json"));
@@ -65,6 +67,8 @@ public static class TabletMaterials
 
         return Ensure(package with { Tablet = null }, packagePath);
     }
+
+    private static object GateFor(string packageId) => Gates.GetOrAdd(packageId, _ => new object());
 
     public static string AssetsDirectory(string packagePath) => Path.GetFullPath(Path.Combine(
         Path.GetDirectoryName(Path.GetFullPath(packagePath))!, "..", "assets"));

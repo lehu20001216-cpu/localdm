@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import 'android_ink.dart';
 import 'app_state.dart';
@@ -108,7 +109,12 @@ class RolePdfExporter {
   static Future<({Uint8List? bytes, String? error})> _fetchPageBytes(AppState app, int n) async {
     final api = app.api;
     if (api != null) {
-      final resp = await api.get('/tablet/role/source/$n');
+      final http.Response resp;
+      try {
+        resp = await api.get('/tablet/role/source/$n');
+      } catch (_) {
+        return (bytes: null, error: '读取第 $n 页原稿失败：连不上电脑');
+      }
       if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) {
         return (bytes: null, error: '读取第 $n 页原稿失败（状态 ${resp.statusCode}）');
       }
