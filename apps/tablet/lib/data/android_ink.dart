@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import '../main.dart';
 import 'reader_notes.dart';
 
-/// 仅 Android 启用升级版 Flutter 手写笔引擎；iOS 保持原生 PencilKit，Web/桌面保持兼容。
 bool? debugForceAndroidInk;
 
 bool get isAndroidInkSupported =>
@@ -72,7 +71,6 @@ class AndroidInkStroke {
       };
 }
 
-/// Android 私有目录持久化桥接（localdm/android_notes）。
 class AndroidNotesStorage {
   AndroidNotesStorage._();
 
@@ -97,58 +95,43 @@ class AndroidNotesStorage {
     }
   }
 
+  static Future<void> _invoke(String method, Map<String, Object?> args) async {
+    if (!isAndroidInkSupported) return;
+    try {
+      await _channel.invokeMethod<void>(method, args);
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
   static Future<void> writePage({
     required String sessionKey,
     required String roleId,
     required String pageKey,
     required String data,
-  }) async {
-    if (!isAndroidInkSupported) return;
-    try {
-      await _channel.invokeMethod<void>('writePage', {
+  }) =>
+      _invoke('writePage', {
         'sessionKey': sessionKey,
         'roleId': roleId,
         'pageKey': pageKey,
         'data': data,
       });
-    } on MissingPluginException {
-      // 测试或非 Android 静默降级
-    } on PlatformException {
-      // 静默降级
-    }
-  }
 
   static Future<void> clearPage({
     required String sessionKey,
     required String roleId,
     required String pageKey,
-  }) async {
-    if (!isAndroidInkSupported) return;
-    try {
-      await _channel.invokeMethod<void>('clearPage', {
+  }) =>
+      _invoke('clearPage', {
         'sessionKey': sessionKey,
         'roleId': roleId,
         'pageKey': pageKey,
       });
-    } on MissingPluginException {
-      // 静默降级
-    } on PlatformException {
-      // 静默降级
-    }
-  }
 
-  static Future<void> clearOtherSessions({String? keepSessionKey}) async {
-    if (!isAndroidInkSupported) return;
-    try {
-      await _channel.invokeMethod<void>('clearOtherSessions', {
-        'keepSessionKey': ?keepSessionKey,
-      });
-    } on MissingPluginException {
-      // 静默降级
-    } on PlatformException {
-      // 静默降级
-    }
-  }
+  static Future<void> clearOtherSessions({String? keepSessionKey}) =>
+      _invoke('clearOtherSessions', {'keepSessionKey': ?keepSessionKey});
 }
 
 class _PageInkState {
@@ -161,8 +144,6 @@ class _PageInkState {
   Timer? saveTimer;
 }
 
-/// Android 全场景手写控制器：
-/// 按「sessionKey + roleId + pageKey」隔离，支持每页独立撤销/重做、多色、粗细与防抖文件落盘。
 class AndroidInkController extends ChangeNotifier {
   static const int maxUndoSteps = 80;
 
@@ -268,9 +249,7 @@ class AndroidInkController extends ChangeNotifier {
             state.strokes = parsed;
             state.version++;
           }
-        } catch (_) {
-          // 损坏文件静默忽略
-        }
+        } catch (_) {}
       }
       _notify();
     }());
@@ -477,11 +456,6 @@ class AndroidInkController extends ChangeNotifier {
   }
 }
 
-/// Android 笔迹叠加层：
-/// - 默认手写笔（PointerDeviceKind.stylus / invertedStylus）直接书写，手指留给外层缩放与翻页；
-/// - 开启「用手指书写」后，单指也可书写；
-/// - 双指点按 = 撤销当前页，三指点按 = 重做当前页；
-/// - 已完成笔迹烘焙到 ui.Picture 离屏缓存，避免长页 2000 笔重绘卡顿。
 class AndroidInkOverlay extends StatefulWidget {
   const AndroidInkOverlay({
     super.key,
@@ -500,13 +474,11 @@ class _AndroidInkOverlayState extends State<AndroidInkOverlay> {
   int? _activeDrawPointer;
   bool _activeForceEraser = false;
 
-  // 多指点按检测（双指撤销 / 三指重做）
   final Map<int, Offset> _touchDownPositions = {};
   int _maxSimultaneousTouches = 0;
   DateTime? _multiTouchStart;
   bool _multiTouchMoved = false;
 
-  // 离屏静态层缓存
   ui.Picture? _cachedPicture;
   int _cachedVersion = -1;
   Size _cachedSize = Size.zero;
@@ -560,7 +532,6 @@ class _AndroidInkOverlayState extends State<AndroidInkOverlay> {
       if (_touchDownPositions.length > _maxSimultaneousTouches) {
         _maxSimultaneousTouches = _touchDownPositions.length;
       }
-      // 第二根手指按下时如果正在手指书写，立刻取消笔迹并让位给缩放/多指手势
       if (_touchDownPositions.length >= 2 && _activeDrawPointer != null) {
         _activeDrawPointer = null;
         _activeForceEraser = false;
@@ -731,7 +702,6 @@ class _CachedInkPainter extends CustomPainter {
       !identical(oldDelegate.picture, picture) || oldDelegate.draft != draft;
 }
 
-/// Android 全场景手写工具栏：笔 / 荧光笔 / 橡皮 / 颜色 / 粗细 / 撤销 / 重做 / 清空本页。
 class AndroidInkToolbar extends StatelessWidget {
   const AndroidInkToolbar({
     super.key,

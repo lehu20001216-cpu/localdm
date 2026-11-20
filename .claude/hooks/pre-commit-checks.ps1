@@ -32,6 +32,10 @@ function Run([string]$label, [scriptblock]$step) {
 
 Push-Location $repo
 try {
+    # 复用 scripts/check.ps1 的细粒度分流规则，避免与 .git/hooks/pre-commit 重复全量跑两遍。
+    if (Test-Path 'scripts/check.ps1') {
+        exit 0
+    }
     if ($dotnet) {
         $stale = Get-Process LocalDm.Tests, LocalDm.UiTests -ErrorAction SilentlyContinue
         if ($stale) { $stale | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 400 }

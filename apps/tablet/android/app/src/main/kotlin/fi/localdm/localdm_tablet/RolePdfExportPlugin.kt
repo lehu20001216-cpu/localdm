@@ -19,12 +19,6 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/**
- * Android 角色本导出 PDF（零第三方依赖）：
- * - 通过分片写入临时文件避开 Binder 1MB 事务上限；
- * - 使用系统 android.graphics.pdf.PdfDocument 逐页按原图比例绘制并立刻 recycle Bitmap 防 OOM；
- * - 使用 FileProvider 生成 content:// URI，拉起系统 ACTION_SEND 分享面板。
- */
 object RolePdfExportPlugin {
     private const val CHANNEL = "localdm/pdf_export"
     private const val MAX_DECODE_DIM = 2000

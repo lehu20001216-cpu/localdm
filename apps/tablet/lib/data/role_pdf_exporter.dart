@@ -5,9 +5,6 @@ import 'android_ink.dart';
 import 'app_state.dart';
 import 'pencil_kit.dart';
 
-/// 角色本导出 PDF：收集本角色全部原稿页图片字节（按原顺序，不带笔迹、不含线索卡），
-/// iOS 经 MethodChannel 交给 UIGraphicsPDFRenderer；
-/// Android 经分片写入临时文件（避开 Binder 1MB 上限）交给 PdfDocument + FileProvider 分享。
 class RolePdfExporter {
   RolePdfExporter._();
 
@@ -22,7 +19,6 @@ class RolePdfExporter {
     return '$safe-角色本.pdf';
   }
 
-  /// 拉取本角色全部原稿页字节并触发原生 PDF 生成与分享；返回导出结果说明。
   static Future<({bool ok, String message})> export(AppState app) async {
     if (!isSupported) {
       return (ok: false, message: '导出 PDF 仅在 iPad 或安卓平板上可用');
@@ -127,7 +123,6 @@ class RolePdfExporter {
   }
 }
 
-/// 角色本顶栏「导出 PDF」按钮（iOS 与 Android 且有原稿页时显示）。
 class ExportRolePdfButton extends StatefulWidget {
   const ExportRolePdfButton({super.key, required this.app});
 

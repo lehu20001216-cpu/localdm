@@ -3,8 +3,6 @@ import Flutter
 import PencilKit
 import UIKit
 
-/// 负责把 PencilKit 笔迹按「本局 + 角色 + 页键」保存在 App 文档目录：
-/// Documents/LocalDmPencilNotes/<sessionKey>/<roleId>/<pageKey>.pkdrawing
 final class PencilNoteStore {
   static let shared = PencilNoteStore()
 
@@ -64,7 +62,6 @@ final class PencilNoteStore {
     }
   }
 
-  /// 换局或重开本局时清空其他局的笔迹目录，只保留 keepSessionKey（为空时全清）。
   func clearOtherSessions(keeping keepSessionKey: String?) {
     let keepName = keepSessionKey.map { sanitize($0) }
     ioQueue.async {
@@ -85,7 +82,6 @@ final class PencilNoteStore {
   }
 }
 
-/// 草稿纸背景视图：支持空白 / 横线 / 方格。
 final class DraftPaperBackgroundView: UIView {
   var style: String = "blank" {
     didSet {
@@ -148,7 +144,6 @@ final class DraftPaperBackgroundView: UIView {
   }
 }
 
-/// 图片内存缓存，避免翻页反复解码/请求。
 private final class PencilImageCache {
   static let shared = PencilImageCache()
   private let cache = NSCache<NSString, UIImage>()
@@ -204,7 +199,6 @@ private final class NightImageFilter {
   }
 }
 
-/// 持有全局 PKToolPicker 与活跃视图引用，处理全局控制命令。
 final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   static let shared = PencilCanvasManager()
 
@@ -290,7 +284,6 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   }
 }
 
-/// 容器视图：响应 layoutSubviews，确保底图与 PKCanvasView 始终按真实比例同尺寸对齐。
 private final class PencilPageContainerView: UIView {
   var onLayout: (() -> Void)?
 
@@ -300,7 +293,6 @@ private final class PencilPageContainerView: UIView {
   }
 }
 
-/// 整页原生 PencilKit 视图：UIScrollView 管缩放 + 原稿图片/草稿纸 + 同尺寸 PKCanvasView。
 final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollViewDelegate, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
   private let rootView = PencilPageContainerView()
   private let scrollView = UIScrollView()
@@ -435,7 +427,6 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   }
 
   private func setupGestures() {
-    // 双指点按 = 撤销
     let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap))
     undoTap.numberOfTouchesRequired = 2
     undoTap.numberOfTapsRequired = 1
@@ -443,7 +434,6 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     undoTap.delegate = self
     scrollView.addGestureRecognizer(undoTap)
 
-    // 三指点按 = 重做
     let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTap))
     redoTap.numberOfTouchesRequired = 3
     redoTap.numberOfTapsRequired = 1
@@ -765,7 +755,6 @@ final class PencilCanvasViewFactory: NSObject, FlutterPlatformViewFactory {
   }
 }
 
-/// 插件注册入口：挂载 PlatformViewFactory 和全局控制 MethodChannel。
 final class PencilCanvasPlugin: NSObject {
   static func register(with registry: FlutterPluginRegistry) {
     guard let registrar = registry.registrar(forPlugin: "PencilCanvasPlugin") else { return }

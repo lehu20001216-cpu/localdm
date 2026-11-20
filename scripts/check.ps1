@@ -6,24 +6,72 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 try {
-    $runDotnet = $true
-    $runFlutter = $true
+    $runDotnetFull = -not $StagedOnly
+    $runDotnetUnit = -not $StagedOnly
+    $runDotnetUi = -not $StagedOnly
+    $unitFilter = $null
+    $uiFilter = $null
+    $runFlutterAll = -not $StagedOnly
+    $flutterTestFiles = @()
+    $runFlutterAnalyze = -not $StagedOnly
     $runAndroidKotlin = $false
 
     if ($StagedOnly) {
         $staged = @(git diff --cached --name-only)
-        $runDotnet = [bool]($staged | Where-Object { $_ -match '^(src|tests)/|^LocalDm\.slnx$|^Directory\.(Build|Packages)\.props$|^global\.json$' })
-        $runFlutter = [bool]($staged | Where-Object { $_ -match '^apps/tablet/(lib|test)/|^apps/tablet/pubspec\.|^apps/tablet/dart_test\.yaml$' })
+        $changedCoreOrInfra = [bool]($staged | Where-Object { $_ -match '^src/(LocalDm\.Core|LocalDm\.Infrastructure|LocalDm\.Tablet)/' })
+        $changedApp = [bool]($staged | Where-Object { $_ -match '^src/LocalDm\.App/' })
+        $changedBuild = [bool]($staged | Where-Object { $_ -match '^LocalDm\.slnx$|^Directory\.(Build|Packages)\.props$|^global\.json$' })
+        $changedUnitTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.Tests/.*\.cs$' })
+        $changedUiTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.UiTests/.*\.cs$' })
+
+        if ($changedBuild -or $changedApp) {
+            $runDotnetFull = $true
+            $runDotnetUnit = $true
+            $runDotnetUi = $true
+        }
+        elseif ($changedCoreOrInfra) {
+            $runDotnetFull = $true
+            $runDotnetUnit = $true
+            # 仅改后端/平板服务未改 WPF App 时，提交前跳过 1 分钟的 WPF UI 测试（全量 check.ps1 仍会覆盖）。
+            $runDotnetUi = $false
+        }
+        else {
+            if ($changedUnitTests.Count -gt 0) {
+                $runDotnetUnit = $true
+                $names = @($changedUnitTests | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
+                if ($names.Count -gt 0 -and $names.Count -le 6) {
+                    $unitFilter = ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|'
+                }
+            }
+            if ($changedUiTests.Count -gt 0) {
+                $runDotnetUi = $true
+                $names = @($changedUiTests | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
+                if ($names.Count -gt 0 -and $names.Count -le 6) {
+                    $uiFilter = ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|'
+                }
+            }
+        }
+
+        $changedFlutterLib = [bool]($staged | Where-Object { $_ -match '^apps/tablet/lib/|^apps/tablet/pubspec\.|^apps/tablet/dart_test\.yaml$' })
+        $changedFlutterTests = @($staged | Where-Object { $_ -match '^apps/tablet/test/.*_test\.dart$' })
+        if ($changedFlutterLib) {
+            $runFlutterAnalyze = $true
+            $runFlutterAll = $true
+        }
+        elseif ($changedFlutterTests.Count -gt 0) {
+            $runFlutterAnalyze = $true
+            $flutterTestFiles = @($changedFlutterTests | ForEach-Object { $_ -replace '^apps/tablet/', '' })
+        }
+
         $runAndroidKotlin = [bool]($staged | Where-Object { $_ -match '^apps/tablet/android/' })
 
-        if (-not $runDotnet -and -not $runFlutter -and -not $runAndroidKotlin) {
+        if (-not $runDotnetFull -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runFlutterAnalyze -and -not $runAndroidKotlin) {
             Write-Host "仅改动文档或脚本，跳过构建与测试。"
             exit 0
         }
     }
 
-    if ($runDotnet) {
-        # 清理可能残留并锁住测试 DLL 的僵尸测试进程，避免 MSB3026 重试 10 次。
+    if ($runDotnetFull -or $runDotnetUnit -or $runDotnetUi) {
         $stale = Get-Process LocalDm.Tests, LocalDm.UiTests -ErrorAction SilentlyContinue
         if ($stale) {
             Write-Host "清理残留测试进程：$($stale.Id -join ', ')"
@@ -31,28 +79,64 @@ try {
             Start-Sleep -Milliseconds 400
         }
 
-        Write-Host "[dotnet 1/3] dotnet build LocalDm.slnx"
-        dotnet build LocalDm.slnx --no-restore -v q
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($runDotnetFull) {
+            Write-Host "[dotnet] dotnet build LocalDm.slnx"
+            dotnet build LocalDm.slnx --no-restore -v q
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        else {
+            if ($runDotnetUnit) {
+                Write-Host "[dotnet] dotnet build tests/LocalDm.Tests"
+                dotnet build tests/LocalDm.Tests --no-restore -v q
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            if ($runDotnetUi) {
+                Write-Host "[dotnet] dotnet build tests/LocalDm.UiTests"
+                dotnet build tests/LocalDm.UiTests --no-restore -v q
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+        }
 
-        Write-Host "[dotnet 2/3] dotnet test tests/LocalDm.Tests"
-        dotnet test tests/LocalDm.Tests --no-build -v q
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($runDotnetUnit) {
+            if ($unitFilter) {
+                Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitFilter)"
+                dotnet test tests/LocalDm.Tests --no-build --filter $unitFilter -v q
+            }
+            else {
+                Write-Host "[dotnet] dotnet test tests/LocalDm.Tests"
+                dotnet test tests/LocalDm.Tests --no-build -v q
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
 
-        Write-Host "[dotnet 3/3] dotnet test tests/LocalDm.UiTests"
-        dotnet test tests/LocalDm.UiTests --no-build -v q
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($runDotnetUi) {
+            if ($uiFilter) {
+                Write-Host "[dotnet] 定向 UI 测试 LocalDm.UiTests ($uiFilter)"
+                dotnet test tests/LocalDm.UiTests --no-build --filter $uiFilter -v q
+            }
+            else {
+                Write-Host "[dotnet] dotnet test tests/LocalDm.UiTests"
+                dotnet test tests/LocalDm.UiTests --no-build -v q
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
     }
 
     $flutterPs1 = Join-Path $repoRoot "apps\tablet\tool\flutter.ps1"
-    if ($runFlutter) {
+    if ($runFlutterAnalyze) {
         if (Test-Path (Join-Path $repoRoot ".tools\flutter\bin\flutter.bat")) {
-            Write-Host "[flutter 1/2] flutter analyze (apps/tablet)"
+            Write-Host "[flutter] flutter analyze (apps/tablet)"
             & pwsh -NoProfile -File $flutterPs1 analyze
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-            Write-Host "[flutter 2/2] flutter test (apps/tablet)"
-            & pwsh -NoProfile -File $flutterPs1 test
+            if ($runFlutterAll) {
+                Write-Host "[flutter] flutter test (apps/tablet)"
+                & pwsh -NoProfile -File $flutterPs1 test
+            }
+            elseif ($flutterTestFiles.Count -gt 0) {
+                Write-Host "[flutter] 定向测试 ($($flutterTestFiles -join ', '))"
+                & pwsh -NoProfile -File $flutterPs1 test @flutterTestFiles
+            }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
         else {

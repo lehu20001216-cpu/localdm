@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'app_state.dart';
 import '../main.dart';
 
-/// 草稿纸背景样式。
 enum DraftPaperStyle {
   blank('blank', '空白'),
   lined('lined', '横线'),
@@ -22,85 +21,52 @@ enum DraftPaperStyle {
       DraftPaperStyle.values.where((s) => s.wire == raw).firstOrNull ?? DraftPaperStyle.blank;
 }
 
-/// 仅 iOS（iPad）启用原生 PencilKit；安卓与 Web 保持原 Flutter 实现不动。
 bool? debugForceIOSPencilKit;
 
 bool get isIOSPencilKitSupported =>
     debugForceIOSPencilKit ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
 
-/// 全局 PencilKit 控制通道（localdm/pencil_kit）。
 class PencilKitBridge {
   PencilKitBridge._();
 
   static const MethodChannel _channel = MethodChannel('localdm/pencil_kit');
 
-  static Future<void> setFingerDrawing(bool enabled) async {
+  static Future<void> _invoke(String method, Map<String, Object?> args) async {
     if (!isIOSPencilKitSupported) return;
     try {
-      await _channel.invokeMethod<void>('setFingerDrawing', {'enabled': enabled});
+      await _channel.invokeMethod<void>(method, args);
     } on MissingPluginException {
-      // 非 iOS 或测试环境静默降级
+      return;
     }
   }
 
-  static Future<void> setToolPickerVisible(bool visible) async {
-    if (!isIOSPencilKitSupported) return;
-    try {
-      await _channel.invokeMethod<void>('setToolPickerVisible', {'visible': visible});
-    } on MissingPluginException {
-      // 非 iOS 或测试环境静默降级
-    }
-  }
+  static Future<void> setFingerDrawing(bool enabled) =>
+      _invoke('setFingerDrawing', {'enabled': enabled});
 
-  static Future<void> undo({String? pageKey}) async {
-    if (!isIOSPencilKitSupported) return;
-    try {
-      await _channel.invokeMethod<void>('undo', {'pageKey': ?pageKey});
-    } on MissingPluginException {
-      // 静默降级
-    }
-  }
+  static Future<void> setToolPickerVisible(bool visible) =>
+      _invoke('setToolPickerVisible', {'visible': visible});
 
-  static Future<void> redo({String? pageKey}) async {
-    if (!isIOSPencilKitSupported) return;
-    try {
-      await _channel.invokeMethod<void>('redo', {'pageKey': ?pageKey});
-    } on MissingPluginException {
-      // 静默降级
-    }
-  }
+  static Future<void> undo({String? pageKey}) =>
+      _invoke('undo', {'pageKey': ?pageKey});
+
+  static Future<void> redo({String? pageKey}) =>
+      _invoke('redo', {'pageKey': ?pageKey});
 
   static Future<void> clearPage({
     required String sessionKey,
     required String roleId,
     required String pageKey,
-  }) async {
-    if (!isIOSPencilKitSupported) return;
-    try {
-      await _channel.invokeMethod<void>('clearPage', {
+  }) =>
+      _invoke('clearPage', {
         'sessionKey': sessionKey,
         'roleId': roleId,
         'pageKey': pageKey,
       });
-    } on MissingPluginException {
-      // 静默降级
-    }
-  }
 
-  static Future<void> clearSession({String? keepSessionKey}) async {
-    if (!isIOSPencilKitSupported) return;
-    try {
-      await _channel.invokeMethod<void>('clearSession', {
-        'keepSessionKey': ?keepSessionKey,
-      });
-    } on MissingPluginException {
-      // 静默降级
-    }
-  }
+  static Future<void> clearSession({String? keepSessionKey}) =>
+      _invoke('clearSession', {'keepSessionKey': ?keepSessionKey});
 }
 
-/// iOS 整页原生 PencilKit 视图封装（UiKitView）：
-/// 外层 UIScrollView 管缩放 + 原稿图/草稿纸 + 同尺寸 PKCanvasView。
 class NativePencilPage extends StatefulWidget {
   const NativePencilPage({
     super.key,
@@ -168,9 +134,7 @@ class _NativePencilPageState extends State<NativePencilPage> {
       } else {
         setState(() {});
       }
-    } catch (_) {
-      // 假图不存在时留空
-    }
+    } catch (_) {}
   }
 
   Map<String, dynamic> _buildParams(AppState app) {
@@ -247,7 +211,6 @@ class _NativePencilPageState extends State<NativePencilPage> {
   }
 }
 
-/// iOS PencilKit 精简工具栏：开关系统 PKToolPicker + 撤销 + 重做 + 清空本页。
 class PencilKitToolbar extends StatelessWidget {
   const PencilKitToolbar({
     super.key,

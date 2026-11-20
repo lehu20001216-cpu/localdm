@@ -6,11 +6,6 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
 
-/**
- * Android 手写笔迹私有目录存储通道（localdm/android_notes）：
- * 路径：filesDir/LocalDmNotes/<sessionKey>/<roleId>/<pageKey>.json
- * 替代 SharedPreferences，避免大数据膨胀；后台单线程顺序原子落盘，换局自动删旧目录。
- */
 object AndroidNotesPlugin {
     private const val CHANNEL = "localdm/android_notes"
     private val ioExecutor = Executors.newSingleThreadExecutor()

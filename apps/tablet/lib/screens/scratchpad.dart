@@ -7,8 +7,6 @@ import '../data/pencil_kit.dart';
 import '../main.dart';
 import 'sheets.dart';
 
-/// 草稿本分区：支持多页（可加页），背景可选 空白 / 横线 / 方格。
-/// iOS 上整页使用原生 PencilKit（UIScrollView + 纸面背景 + PKCanvasView），按本局+角色+页保存。
 class ScratchpadScreen extends StatefulWidget {
   const ScratchpadScreen({super.key});
 

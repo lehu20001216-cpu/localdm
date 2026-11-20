@@ -1,9 +1,6 @@
 import Flutter
 import UIKit
 
-/// 角色本导出 PDF（iPad）：
-/// 接收 Dart 传来的本角色全部原稿页图片字节（按原顺序、不含笔迹、不含线索卡），
-/// 使用系统 UIGraphicsPDFRenderer 按每页原图比例生成 PDF，并通过 UIActivityViewController 分享。
 final class RolePdfExportPlugin: NSObject {
   static func register(with registry: FlutterPluginRegistry) {
     guard let registrar = registry.registrar(forPlugin: "RolePdfExportPlugin") else { return }
@@ -84,7 +81,6 @@ final class RolePdfExportPlugin: NSObject {
     }
   }
 
-  /// 按图片原比例缩放至标准 PDF 宽度（最长边约 1190pt，保持清晰且文件可控）。
   private static func normalizedPageSize(for image: UIImage) -> CGSize {
     let w = max(image.size.width * image.scale, 1)
     let h = max(image.size.height * image.scale, 1)
