@@ -5,7 +5,8 @@ Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机 Win
 **接手前先读根目录 `HANDOFF.md`**（从哪接着干）；用户已确认的需求和旧记录在 `docs/handoff-archive.md`，踩过的坑在 `LESSONS.md`。
 
 - 用户说的剧本名，先对 `stories/` 下的目录名（只列名字）。软件真正在用的数据在 `%LOCALAPPDATA%\LocalDm\packages`，`.appdata/` 是测试数据；核对是哪本只 grep `"Title"` 字段（值是 `\u` 转义的），不读正文。
-- 平板 App 的 Flutter 命令走 `pwsh apps/tablet/tool/flutter.ps1 <参数>`，它会设好 `.tools\` 下的环境变量。
+- 平板 App 的 Flutter 命令走 `pwsh apps/tablet/tool/flutter.ps1 <参数>`，它会设好 `.tools\` 下的环境变量；本机 `adb` 位于 `.tools\android-sdk\platform-tools\adb.exe`。
+- 发布 PC 版后做无剧透平板页数/状态码核验，直接跑 `pwsh -File scripts/verify-tablet-counts.ps1 -Title <剧本名>`。
 - 同时开两个会话时各用各的 worktree，不在同一个工作区里并行改。
 
 ## 必须遵守

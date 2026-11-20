@@ -1,4 +1,4 @@
-# Claude Code PreToolUse hook：拦 git commit，按要提交的路径跑项目检查，不过就退出 2 挡住提交。
+﻿# Claude Code PreToolUse hook：拦 git commit，按要提交的路径跑项目检查，不过就退出 2 挡住提交。
 #   src/、tests/、解决方案与构建配置 → dotnet build + LocalDm.Tests + LocalDm.UiTests
 #   apps/tablet/                   → flutter analyze + flutter test
 # 只改文档、脚本时什么都不跑。
@@ -19,7 +19,8 @@ if ($command -match '\bgit\b[^\n;|&]*\badd\b') {
 }
 
 $dotnet = $files | Where-Object { $_ -match '^(src|tests)/|^LocalDm\.slnx$|^Directory\.(Build|Packages)\.props$|^global\.json$' }
-$flutter = $files | Where-Object { $_ -match '^apps/tablet/(lib|test)/|^apps/tablet/pubspec\.' }
+$flutter = $files | Where-Object { $_ -match '^apps/tablet/(lib|test)/|^apps/tablet/pubspec\.|^apps/tablet/dart_test\.yaml$' }
+$androidKotlin = $files | Where-Object { $_ -match '^apps/tablet/android/' }
 
 function Run([string]$label, [scriptblock]$step) {
     $output = & $step 2>&1 | Out-String
@@ -32,6 +33,8 @@ function Run([string]$label, [scriptblock]$step) {
 Push-Location $repo
 try {
     if ($dotnet) {
+        $stale = Get-Process LocalDm.Tests, LocalDm.UiTests -ErrorAction SilentlyContinue
+        if ($stale) { $stale | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 400 }
         Run 'dotnet build LocalDm.slnx' { dotnet build LocalDm.slnx --nologo -v q }
         Run 'dotnet test tests/LocalDm.Tests' { dotnet test tests/LocalDm.Tests --no-build }
         Run 'dotnet test tests/LocalDm.UiTests' { dotnet test tests/LocalDm.UiTests --no-build }
@@ -39,6 +42,16 @@ try {
     if ($flutter) {
         Run 'flutter analyze' { pwsh -NoProfile -File apps/tablet/tool/flutter.ps1 analyze }
         Run 'flutter test' { pwsh -NoProfile -File apps/tablet/tool/flutter.ps1 test }
+    }
+    if ($androidKotlin -and (Test-Path 'apps/tablet/android/gradlew.bat')) {
+        Run 'android compileDebugKotlin' {
+            $tools = Join-Path $repo '.tools'
+            $env:ANDROID_HOME = Join-Path $tools 'android-sdk'
+            $env:ANDROID_USER_HOME = Join-Path $tools 'android-home'
+            $env:GRADLE_USER_HOME = Join-Path $tools 'gradle'
+            Push-Location (Join-Path $repo 'apps\tablet\android')
+            try { & '.\gradlew.bat' :app:compileDebugKotlin --quiet } finally { Pop-Location }
+        }
     }
 } finally {
     Pop-Location
