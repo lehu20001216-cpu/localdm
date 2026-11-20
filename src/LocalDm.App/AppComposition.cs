@@ -331,8 +331,8 @@ public sealed class AppComposition : IDisposable
 
         return orphaned.Length == 0
             ? null
-            : $"有 {orphaned.Length} 局存档绑定的剧本包已经不在了（通常是重新准备时流程被改写）。"
-              + "为了不跳过环节，不会用新包继续这一局；请找回原来的冻结包，或按新流程重开一局。";
+            : $"有 {orphaned.Length} 局旧存档用的是已被替换的剧本包（通常是这本剧本重新导入过），"
+              + "新包的环节可能对不上，所以不能接着玩；要玩这本请从下面的剧本列表重新开一局。";
     }
 
     /// <summary>

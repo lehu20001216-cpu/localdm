@@ -166,7 +166,7 @@ public sealed class LibraryViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 存档还在、但它绑定的冻结包不在了（通常是重新准备时流程被改写）时的说明。
+    /// 存档还在、但它绑定的冻结包不在了（通常是这本剧本重新导入过，旧包被换掉）时的说明。
     /// 这种情况必须明说「不能恢复」，不能静默忽略，也不能拿新包顶上去跳过环节。
     /// </summary>
     public string? OrphanNotice

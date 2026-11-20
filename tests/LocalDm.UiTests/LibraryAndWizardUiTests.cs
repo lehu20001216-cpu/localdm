@@ -125,13 +125,13 @@ public sealed class LibraryAndWizardUiTests
                 }
                 Assert.True(containers.Count >= 2);
 
+                // 一行一本：每行等高（长标题截断不撑高），且留得下标题加一行摘要
                 foreach (var item in containers)
                 {
-                    Assert.True(item.ActualHeight >= 128, $"卡片高度 {item.ActualHeight:0} 应 >= 128");
+                    Assert.True(item.ActualHeight >= 60, $"行高 {item.ActualHeight:0} 应 >= 60");
+                    Assert.True(Math.Abs(item.ActualHeight - containers[0].ActualHeight) < 1.5,
+                        $"行高不一致：{item.ActualHeight:0.0} vs {containers[0].ActualHeight:0.0}");
                 }
-                // 同行卡片等高
-                Assert.True(Math.Abs(containers[0].ActualHeight - containers[1].ActualHeight) < 1.5,
-                    $"同行卡片高度不一致：{containers[0].ActualHeight:0.0} vs {containers[1].ActualHeight:0.0}");
 
                 // 选中卡片描一圈强调色（ADR 0014 用描边代替「当前选中」徽章），未选中卡片不描
                 var selectedItem = containers.First(c => c.IsSelected);
