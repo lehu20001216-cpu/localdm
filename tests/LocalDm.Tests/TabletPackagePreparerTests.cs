@@ -115,7 +115,7 @@ public sealed class TabletPackagePreparerTests : IDisposable
             Spans = [span],
             Materials = [package.Materials[0] with { SourceSpanIds = [span.SpanId] }],
         };
-        var sheet = new PdfCardSheet
+        var sheet = new CardSheet
         {
             BackPage = 1,
             FacePage = 2,
@@ -129,7 +129,7 @@ public sealed class TabletPackagePreparerTests : IDisposable
         var manifest = TabletPackagePreparer.Prepare(
             package,
             Path.Combine(_root, "assets"),
-            pdfCardSheets: new Dictionary<string, IReadOnlyList<PdfCardSheet>> { [pdf.ContentHash] = [sheet] });
+            pdfCardSheets: new Dictionary<string, IReadOnlyList<CardSheet>> { [pdf.ContentHash] = [sheet] });
 
         Assert.True(manifest.Groups["round"].IsReady);
         var cards = manifest.Cards.Values.OrderBy(c => c.SourceOrder).ToArray();

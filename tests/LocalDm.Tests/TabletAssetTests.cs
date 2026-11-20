@@ -386,8 +386,9 @@ public sealed class TabletAssetTests : IDisposable
     [Fact]
     public void A_missing_front_or_a_conflicting_pair_makes_the_group_unprepared()
     {
-        // 两张正面都标 3 号：配对不明确，这一组不能分发。
-        var a = WritePng("c03.png", SolidBitmap(10, 10, (1, 2, 3)));
+        // 两张正面同名（只差扩展名）：配对不明确，这一组不能分发。
+        // 名字不同的「c03」「3」现在按名字主干分开，是两张卡，不再算撞号。
+        var a = WritePng("3.jpg", SolidBitmap(10, 10, (1, 2, 3)));
         var b = WritePng("3.png", SolidBitmap(10, 10, (4, 5, 6)));
 
         var candidates = TabletAssetBuilder.PairSingleCards([a, b]);

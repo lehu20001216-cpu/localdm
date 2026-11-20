@@ -213,17 +213,23 @@ public sealed partial class ScriptImportService
             JsonSerializer.Serialize(flow, options),
             cancellationToken);
 
+        LocalDm.Core.Diagnostics.RunLog.Write(
+            "Import",
+            $"建包 {built.Package.PackageId}：{built.Package.Phases.Count} 个环节，角色本 {built.RoleGroupCount} 份，线索组 {built.MaterialGroupCount} 个，"
+            + (built.Readiness.CanStart ? "可以开局" : "需复核：" + string.Join("、", built.Readiness.IssueCategories)));
+
         // 第一次导入就把平板材料备好；失败不拦导入，开局时还会再补一次。
+        LocalDm.Core.Tablet.TabletManifest? tablet = null;
         try
         {
-            await Task.Run(() => TabletMaterials.Ensure(built.Package, packagePath), cancellationToken);
+            tablet = (await Task.Run(() => TabletMaterials.Ensure(built.Package, packagePath), cancellationToken)).Tablet;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "导入时备平板材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
         }
 
-        return new ScriptImportResult { Build = built, PackagePath = packagePath, FlowPath = flowPath };
+        return new ScriptImportResult { Build = built, PackagePath = packagePath, FlowPath = flowPath, Tablet = tablet };
     }
 
     /// <summary>识别一页：先查缓存，未命中才调真正的识别实现，成功后写回缓存。</summary>

@@ -17,6 +17,9 @@ public enum ScriptGroupKind
 
     /// <summary>独立的真相/复盘手册：整组默认归为真相层，未揭秘前严格隔离。</summary>
     Truth = 4,
+
+    /// <summary>名字和路径里都没认出类别：要导入的人选一个，选之前不能继续。</summary>
+    Unconfirmed = 5,
 }
 
 /// <summary>
@@ -44,7 +47,7 @@ public sealed record ScriptGroup
     private int? _pageCount;
 
     /// <summary>类别：扫描时猜的，导入的人可改。</summary>
-    public ScriptGroupKind Kind { get; init; } = ScriptGroupKind.Role;
+    public ScriptGroupKind Kind { get; init; } = ScriptGroupKind.Unconfirmed;
 
     /// <summary>猜测依据，例如「名称含“线索”」。只说名字与路径，不含任何正文。</summary>
     public string GuessReason { get; init; } = string.Empty;

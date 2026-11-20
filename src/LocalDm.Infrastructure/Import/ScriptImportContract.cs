@@ -104,4 +104,7 @@ public sealed record ScriptImportResult
 
     /// <summary>流程声明文件的路径；以后「重新整理流程」从这里读。</summary>
     public required string FlowPath { get; init; }
+
+    /// <summary>导入时备好的平板清单；备失败时为 null（开局时还会再补一次）。</summary>
+    public LocalDm.Core.Tablet.TabletManifest? Tablet { get; init; }
 }

@@ -36,5 +36,5 @@
 - `agent-browser --auto-connect` 连不上 Chrome 136+ `chrome://inspect/#remote-debugging`（`/json/version` 404、`--cdp 9222` 超时）→ Chrome 默认只开 WebSocket 入口 → 直接用 `agent-browser --cdp "ws://127.0.0.1:9222/devtools/browser"`，PowerShell 里 `@eN` 必须加双引号 `"@eN"`。
 - `kyrieove` 的 GitHub Actions 接口被限（`workflow_dispatch` 422、`actions/runs` 返回 0），本机 `gh` 还有 `xburner23412` → 别让用户手点或贴 PAT → 直接跑 `scripts/build-ipa-remote.ps1` 推 `xburner23412/localdm-ipa` 打包并拉回 `artifacts/ipa/`。
 - 未核实的推断直接说成确定结论、还没穷尽本机 CLI/浏览器/备用账号就说「做不到」或让用户自己点 → 先用只读命令/工具实测边界，没核实标「推测：」，能用工具代劳的绝不丢给用户。
-- 整版图片线索卡在平板上一张都打不开、原因码全是 PairingConflict → 卡背正则只认「背/back/b」不认「反」，编号只取数字（调查1、随身物品1 撞号），图片也没有整版切卡路径（见 `docs/playtest/2026-11-20-import-retro-jinyuan.md`）→ 修好之前别手写清单绕过；先看首轮清单的 NotReadyReason。
+- 整版图片线索卡在平板上一张都打不开、原因码全是 PairingConflict → 卡背正则只认「背/back/b」不认「反」，编号只取数字（调查1、随身物品1 撞号），图片也没有整版切卡路径（见 `docs/playtest/2026-11-20-import-retro-jinyuan.md`）→ 已修（2026-11-20，`claude/import-pipeline-fix-58486f`）：整版在导入向导第 5 步确认，版式按源文件 hash 存 `assets/card-layouts.json`；别手写清单绕过，先看清单里的 NotReadyReason 和运行日志 `Import` 行。
 - 直接改 `packages/*.json` 的环节（如给搜证挂材料）后 `ContentHash` 不再匹配内容，软件复现不出这份包；走「重新整理流程」又会换 `PackageId`，按旧编号命名的旁路清单失联 → 手改只当临时救急，并在 HANDOFF 写明。
