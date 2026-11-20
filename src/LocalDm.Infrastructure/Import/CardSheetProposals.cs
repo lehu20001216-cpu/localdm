@@ -147,8 +147,8 @@ public static class CardSheetProposals
     }
 
     /// <summary>
-    /// PDF：确认过的整版照旧列出；没确认过的按（1,2）（3,4）… 两页一对检测，检测出不止一张卡才提出来，
-    /// 否则还是「一页一张卡」。哪页是列表面按识别字数猜：字少的是列表面。
+    /// PDF：确认过的整版照旧列出；没确认过的按（1,2）（3,4）… 两页一对检测后都列出来，
+    /// 人不确认就还是「一页一张卡」。哪页是列表面按识别字数猜：字少的是列表面。
     /// </summary>
     private static IEnumerable<SheetProposal> PdfProposals(
         string groupName,
@@ -187,18 +187,15 @@ public static class CardSheetProposals
 
             var listed = new SheetSide(pdf, a);
             var face = new SheetSide(pdf, b);
-            var detected = CardSheetDetector.Detect(listed.Load(), face.Load());
-            if (detected.CardCount > 1)
+            // 检测不出（扫描件卡缝不干净）也列出来：默认 1×1，人在向导里改行列；不确认就还是一页一张卡。
+            yield return new SheetProposal
             {
-                yield return new SheetProposal
-                {
-                    GroupName = groupName,
-                    Name = $"{name} 第 {a}/{b} 页",
-                    Listed = listed,
-                    Face = face,
-                    Detected = detected,
-                };
-            }
+                GroupName = groupName,
+                Name = $"{name} 第 {a}/{b} 页",
+                Listed = listed,
+                Face = face,
+                Detected = CardSheetDetector.Detect(listed.Load(), face.Load()),
+            };
         }
     }
 }

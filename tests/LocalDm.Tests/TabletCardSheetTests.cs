@@ -93,6 +93,26 @@ public sealed class TabletCardSheetTests : IDisposable
     }
 
     [Fact]
+    public void A_scanner_watermark_below_the_cards_does_not_stretch_the_grid()
+    {
+        // 手机扫描件右下角常有 App 水印：算进有效区域，等分线就对不上卡缝，整版退成 1×1。
+        var sheet = RasterImage.Load(Path.Combine(FixturePath.Locate(), "card-sheets", "grid", "调查1正.png"));
+        var page = new RasterImage(sheet.Width, sheet.Height + 120);
+        for (var y = 0; y < page.Height; y++)
+        {
+            for (var x = 0; x < page.Width; x++)
+            {
+                var watermark = y >= sheet.Height + 70 && y < sheet.Height + 90 && x >= page.Width - 160 && x < page.Width - 60;
+                page.Set(x, y, y < sheet.Height ? sheet.Get(x, y) : watermark ? ((byte)60, (byte)60, (byte)60) : ((byte)250, (byte)250, (byte)247));
+            }
+        }
+
+        var detected = CardSheetDetector.Detect(page, null);
+
+        Assert.Equal((3, 3, 8), (detected.Rows, detected.Columns, detected.CardCount));
+    }
+
+    [Fact]
     public void A_face_side_printed_mirrored_is_flagged()
     {
         var dir = Path.Combine(FixturePath.Locate(), "card-sheets", "grid");

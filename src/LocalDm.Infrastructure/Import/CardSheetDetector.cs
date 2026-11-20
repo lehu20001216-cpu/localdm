@@ -193,11 +193,47 @@ public static class CardSheetDetector
             return true;
         }
 
+        /// <summary>
+        /// 有东西的范围。两端和主体隔着空白、又不到全长 6% 的小块（扫描 App 水印、页码）不算：
+        /// 它们会把范围撑大，等分线就对不上卡缝了。
+        /// </summary>
         private static (int Start, int End) Span(double[] fractions, int length)
         {
-            var first = Array.FindIndex(fractions, v => v > 0.01);
-            var last = Array.FindLastIndex(fractions, v => v > 0.01);
-            return first < 0 ? (0, length) : (first, last + 1);
+            var runs = new List<(int Start, int End)>();
+            for (var i = 0; i < length; i++)
+            {
+                if (fractions[i] <= 0.01)
+                {
+                    continue;
+                }
+
+                var end = i;
+                while (end < length && fractions[end] > 0.01)
+                {
+                    end++;
+                }
+
+                runs.Add((i, end));
+                i = end;
+            }
+
+            if (runs.Count == 0)
+            {
+                return (0, length);
+            }
+
+            var small = length * 0.06;
+            while (runs.Count > 1 && runs[^1].End - runs[^1].Start < small)
+            {
+                runs.RemoveAt(runs.Count - 1);
+            }
+
+            while (runs.Count > 1 && runs[0].End - runs[0].Start < small)
+            {
+                runs.RemoveAt(0);
+            }
+
+            return (runs[0].Start, runs[^1].End);
         }
 
         private int Count(int x0, int x1, int y0, int y1)
