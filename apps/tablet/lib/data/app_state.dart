@@ -61,9 +61,6 @@ class AppState extends ChangeNotifier {
   /// 原生 PencilKit 笔迹使用的角色键。
   String get pencilRoleKey => myRoleId ?? catalog.mine ?? 'prototype-role';
 
-  /// iPad PencilKit「用手指书写」开关：默认关（.pencilOnly），打开即 .anyInput。
-  bool fingerDrawing = false;
-
   /// iPad 系统 PKToolPicker 工具板可见状态。
   bool pencilToolPickerVisible = false;
 
@@ -75,18 +72,32 @@ class AppState extends ChangeNotifier {
   DraftPaperStyle scratchpadStyleFor(int pageNum) =>
       _scratchpadStyles[pageNum] ?? DraftPaperStyle.blank;
 
-  void setFingerDrawing(bool enabled) {
-    if (fingerDrawing == enabled) return;
-    fingerDrawing = enabled;
-    unawaited(PencilKitBridge.setFingerDrawing(enabled));
-    unawaited(_saveFingerDrawingPref(enabled));
+  /// 角色本、手册、线索右侧的草稿面板：开着没开、占屏幕多宽，每台平板各记各的。
+  static const scratchPanelMin = 0.25;
+  static const scratchPanelMax = 0.6;
+  bool scratchPanelOpen = false;
+  double scratchPanelFraction = 1 / 3;
+
+  void toggleScratchPanel() {
+    scratchPanelOpen = !scratchPanelOpen;
+    unawaited(_savePref((p) => p.setBool('localdm.scratchPanelOpen', scratchPanelOpen)));
     notifyListeners();
   }
 
-  Future<void> _saveFingerDrawingPref(bool enabled) async {
+  void setScratchPanelFraction(double f) {
+    final next = f.clamp(scratchPanelMin, scratchPanelMax);
+    if (next == scratchPanelFraction) return;
+    scratchPanelFraction = next;
+    notifyListeners();
+  }
+
+  /// 拖完才存一次，拖动过程中不反复写盘。
+  void saveScratchPanelFraction() =>
+      unawaited(_savePref((p) => p.setDouble('localdm.scratchPanelFraction', scratchPanelFraction)));
+
+  Future<void> _savePref(Future<bool> Function(SharedPreferences) write) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('localdm.fingerDrawing', enabled);
+      await write(await SharedPreferences.getInstance());
     } catch (_) {}
   }
 
@@ -183,12 +194,13 @@ class AppState extends ChangeNotifier {
     catalog.claimedRoles.add('role-2');
   }
 
-  /// 真机启动时恢复「用手指书写」开关，并同步给 iOS 原生 PencilKit。
+  /// 真机启动时恢复草稿面板的开关和宽度。
   Future<void> loadLocalPrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      fingerDrawing = prefs.getBool('localdm.fingerDrawing') ?? false;
-      unawaited(PencilKitBridge.setFingerDrawing(fingerDrawing));
+      scratchPanelOpen = prefs.getBool('localdm.scratchPanelOpen') ?? false;
+      scratchPanelFraction = (prefs.getDouble('localdm.scratchPanelFraction') ?? scratchPanelFraction)
+          .clamp(scratchPanelMin, scratchPanelMax);
     } catch (_) {}
   }
 

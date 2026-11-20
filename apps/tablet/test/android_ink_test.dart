@@ -1,12 +1,10 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localdm_tablet/data/android_ink.dart';
 import 'package:localdm_tablet/data/app_state.dart';
 import 'package:localdm_tablet/data/pencil_kit.dart';
 import 'package:localdm_tablet/main.dart';
-import 'package:localdm_tablet/screens/sheets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -90,7 +88,7 @@ void main() {
     expect(restored.strokesFor('role_1'), isEmpty);
   });
 
-  testWidgets('Android 草稿本默认仅手写笔落笔，开启「用手指书写」后手指也可书写，且双指撤销三指重做', (tester) async {
+  testWidgets('Android 草稿本只有手写笔落笔，手指拖动不落笔，双指撤销三指重做', (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('localdm/android_notes'), (_) async => null);
 
@@ -108,7 +106,7 @@ void main() {
     expect(overlay, findsOneWidget);
     final center = tester.getCenter(overlay);
 
-    // 默认关「用手指书写」：手指拖动不落笔
+    // 手指拖动不落笔
     final touch = await tester.startGesture(center, kind: PointerDeviceKind.touch);
     await touch.moveBy(const Offset(40, 30));
     await touch.up();
@@ -139,26 +137,6 @@ void main() {
     await r3.up();
     await tester.pump();
     expect(app.androidInk.strokesFor('scratch_1'), hasLength(1));
-
-    // 打开阅读设置，显示并开启「用手指书写」
-    final ctx = tester.element(find.byType(Scaffold).first);
-    showReadingSheet(ctx);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('用手指书写'), findsOneWidget);
-    await tester.ensureVisible(find.byType(Switch));
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.byType(Switch));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(app.fingerDrawing, isTrue);
-    Navigator.of(ctx).pop();
-    await tester.pump(const Duration(milliseconds: 400));
-
-    // 开启后单指可落笔
-    final touch2 = await tester.startGesture(center, kind: PointerDeviceKind.touch);
-    await touch2.moveBy(const Offset(35, 25));
-    await touch2.up();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(app.androidInk.strokesFor('scratch_1'), hasLength(2));
+    await tester.pump(const Duration(milliseconds: 300)); // 等笔迹延迟保存跑完
   });
 }

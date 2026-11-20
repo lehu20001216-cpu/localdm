@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../data/android_ink.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
-import '../data/pencil_kit.dart';
 import '../main.dart';
 import '../widgets/markdown_text.dart';
 import 'talk.dart';
@@ -98,18 +96,6 @@ Future<void> showReadingSheet(BuildContext context) => _sheet(context, (context)
             onSelectionChanged: (v) => app.update(() => app.themePref = v.first),
           ),
         ),
-        if (isIOSPencilKitSupported || isAndroidInkSupported)
-          _row(
-            context,
-            '用手指书写',
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Switch(
-                value: app.fingerDrawing,
-                onChanged: app.setFingerDrawing,
-              ),
-            ),
-          ),
         const SizedBox(height: 8),
         Text('屏幕在 App 打开期间保持常亮。字号和读到哪页会存到电脑上，换天再开也在原处。',
             style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14, height: 1.5)),

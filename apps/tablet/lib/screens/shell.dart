@@ -59,10 +59,10 @@ class _ShellState extends State<Shell> {
       Section.scratchpad,
     ];
     final body = switch (app.section) {
-      Section.book => const RoleReader(),
-      Section.cards => const CardsScreen(),
+      Section.book => const ScratchPanelSplit(child: RoleReader()),
+      Section.cards => const ScratchPanelSplit(child: CardsScreen()),
       Section.talk => const TalkScreen(),
-      Section.handbook => const HandbookReader(),
+      Section.handbook => const ScratchPanelSplit(child: HandbookReader()),
       Section.scratchpad => const ScratchpadScreen(),
     };
     final content = Column(children: [

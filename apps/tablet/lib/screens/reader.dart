@@ -12,6 +12,7 @@ import '../data/role_pdf_exporter.dart';
 import '../main.dart';
 import 'sheets.dart';
 import 'notebook.dart';
+import 'scratchpad.dart';
 
 /// 原稿解码宽度上限：iPad Air 4 竖屏整页显示约 535pt 宽 ×2 倍屏 ≈ 1070px，
 /// 再大只在放大时有用；真实扫描页 1754 宽解码要 17MB/页，压到 1100 后约 7MB。
@@ -1017,16 +1018,28 @@ class _ReaderChrome extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(24, 10, 64, 10),
                 child: Row(children: [
                   Expanded(
+                    flex: 2,
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                       Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
                       Text('${labelOf(view)} · 共 $pageCount 页', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14)),
                     ]),
                   ),
-                  if (allowText) ExportRolePdfButton(app: app),
-                  if (allowText) const ModeSwitch(),
-                  const SizedBox(width: 8),
-                  const QuickSayButton(),
-                  IconButton(tooltip: '阅读设置', icon: const Icon(Icons.text_fields_rounded), onPressed: () => showReadingSheet(context)),
+                  // 右侧开了草稿面板时这里变窄：按钮组可横向滑动，不溢出
+                  Flexible(
+                    flex: 3,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      reverse: true,
+                      child: Row(children: [
+                        if (allowText) ExportRolePdfButton(app: app),
+                        if (allowText) const ModeSwitch(),
+                        const SizedBox(width: 8),
+                        const ScratchPanelButton(),
+                        const QuickSayButton(),
+                        IconButton(tooltip: '阅读设置', icon: const Icon(Icons.text_fields_rounded), onPressed: () => showReadingSheet(context)),
+                      ]),
+                    ),
+                  ),
                 ]),
               ),
             ),
@@ -1192,6 +1205,7 @@ class _TextReaderState extends State<TextReader> {
             ExportRolePdfButton(app: app),
             const ModeSwitch(),
             const SizedBox(width: 8),
+            const ScratchPanelButton(),
             const QuickSayButton(),
             IconButton(
               tooltip: '我的笔记本',

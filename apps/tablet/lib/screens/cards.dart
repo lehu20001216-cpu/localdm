@@ -10,6 +10,7 @@ import '../data/pencil_kit.dart';
 import '../main.dart';
 import 'reader.dart';
 import 'sheets.dart';
+import 'scratchpad.dart';
 
 String cardPath(String cardId, String side) => '/tablet/cards/${Uri.encodeComponent(cardId)}/$side';
 
@@ -112,6 +113,7 @@ class _CardWall extends StatelessWidget {
         sliver: SliverToBoxAdapter(
           child: Row(children: [
             Expanded(child: Text('线索卡 · ${cards.length} 张', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600))),
+            const ScratchPanelButton(),
             const QuickSayButton(),
           ]),
         ),

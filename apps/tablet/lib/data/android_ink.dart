@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../main.dart';
+import 'pencil_kit.dart';
 import 'reader_notes.dart';
 
 bool? debugForceAndroidInk;
@@ -515,12 +516,9 @@ class _AndroidInkOverlayState extends State<AndroidInkOverlay> {
     super.dispose();
   }
 
-  bool _isStylus(PointerDeviceKind kind) =>
-      kind == PointerDeviceKind.stylus || kind == PointerDeviceKind.invertedStylus;
-
   void _handlePointerDown(PointerDownEvent event, Size size) {
     final app = AppScope.of(context);
-    final isStylus = _isStylus(event.kind);
+    final isStylus = stylusKinds.contains(event.kind);
 
     if (event.kind == PointerDeviceKind.touch) {
       if (_touchDownPositions.isEmpty) {
@@ -540,11 +538,7 @@ class _AndroidInkOverlayState extends State<AndroidInkOverlay> {
       }
     }
 
-    final shouldDraw = isStylus ||
-        (app.fingerDrawing &&
-            event.kind == PointerDeviceKind.touch &&
-            _touchDownPositions.length == 1);
-    if (!shouldDraw || _activeDrawPointer != null) return;
+    if (!isStylus || _activeDrawPointer != null) return;
 
     _activeDrawPointer = event.pointer;
     _activeForceEraser = event.kind == PointerDeviceKind.invertedStylus;
@@ -634,15 +628,25 @@ class _AndroidInkOverlayState extends State<AndroidInkOverlay> {
               ? _ensureStaticPicture(strokes, version, size)
               : null;
 
-          return Listener(
+          // 笔落下立即认领，外层翻页、缩放、下滑关闭只收得到手指；Listener 照常收到原始事件来画线。
+          return RawGestureDetector(
             behavior: HitTestBehavior.translucent,
-            onPointerDown: (e) => _handlePointerDown(e, size),
-            onPointerMove: (e) => _handlePointerMove(e, size),
-            onPointerUp: (e) => _handlePointerUpOrCancel(e, cancelled: false),
-            onPointerCancel: (e) => _handlePointerUpOrCancel(e, cancelled: true),
-            child: CustomPaint(
-              painter: _CachedInkPainter(picture: picture, draft: draft),
-              child: const SizedBox.expand(),
+            gestures: {
+              EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                () => EagerGestureRecognizer(supportedDevices: stylusKinds),
+                (_) {},
+              ),
+            },
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (e) => _handlePointerDown(e, size),
+              onPointerMove: (e) => _handlePointerMove(e, size),
+              onPointerUp: (e) => _handlePointerUpOrCancel(e, cancelled: false),
+              onPointerCancel: (e) => _handlePointerUpOrCancel(e, cancelled: true),
+              child: CustomPaint(
+                painter: _CachedInkPainter(picture: picture, draft: draft),
+                child: const SizedBox.expand(),
+              ),
             ),
           );
         },

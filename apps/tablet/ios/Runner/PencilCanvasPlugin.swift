@@ -203,7 +203,6 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   static let shared = PencilCanvasManager()
 
   let toolPicker = PKToolPicker()
-  private(set) var fingerDrawingEnabled: Bool = false
   private(set) var toolPickerVisible: Bool = false
   private var activeViews = NSHashTable<PencilCanvasPlatformView>.weakObjects()
   private weak var focusedView: PencilCanvasPlatformView?
@@ -216,7 +215,6 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
 
   func register(_ view: PencilCanvasPlatformView) {
     activeViews.add(view)
-    view.applyFingerDrawing(fingerDrawingEnabled)
     if let tool = lastSelectedTool {
       view.applyTool(tool)
     }
@@ -236,13 +234,6 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
     focusedView = view
     toolPickerVisible = showPicker
     view.attachToolPicker(toolPicker, visible: showPicker)
-  }
-
-  func setFingerDrawing(_ enabled: Bool) {
-    fingerDrawingEnabled = enabled
-    for view in activeViews.allObjects {
-      view.applyFingerDrawing(enabled)
-    }
   }
 
   func setToolPickerVisible(_ visible: Bool) {
@@ -332,7 +323,6 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     self.backgroundStyle = params["backgroundStyle"] as? String
     self.nightMode = (params["nightMode"] as? String) ?? "off"
     self.zoomEnabled = (params["zoomEnabled"] as? Bool) ?? true
-    let initialFingerDrawing = (params["fingerDrawing"] as? Bool) ?? PencilCanvasManager.shared.fingerDrawingEnabled
     let initialShowPicker = (params["showToolPicker"] as? Bool) ?? PencilCanvasManager.shared.toolPickerVisible
 
     self.channel = FlutterMethodChannel(
@@ -343,7 +333,6 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
 
     setupHierarchy(frame: frame)
     setupGestures()
-    applyFingerDrawing(initialFingerDrawing)
 
     if let typedData = params["assetBytes"] as? FlutterStandardTypedData,
        let img = UIImage(data: typedData.data) {
@@ -401,6 +390,10 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     scrollView.showsVerticalScrollIndicator = false
     scrollView.backgroundColor = .clear
     scrollView.delaysContentTouches = false
+    // 只用 Apple Pencil 写字：缩放和平移只认手指，笔落下不会拖动原稿
+    let fingerOnly = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    scrollView.panGestureRecognizer.allowedTouchTypes = fingerOnly
+    scrollView.pinchGestureRecognizer?.allowedTouchTypes = fingerOnly
     rootView.addSubview(scrollView)
 
     contentContainer.backgroundColor = .clear
@@ -482,10 +475,6 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     isLoadingDrawing = false
     PencilNoteStore.shared.clearPage(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
     notifyUndoState()
-  }
-
-  func applyFingerDrawing(_ enabled: Bool) {
-    canvasView.drawingPolicy = enabled ? .anyInput : .pencilOnly
   }
 
   func applyTool(_ tool: PKTool) {
@@ -677,9 +666,6 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
         roleId = newRole
         pageKey = newPage
       }
-      if let finger = params["fingerDrawing"] as? Bool {
-        applyFingerDrawing(finger)
-      }
       if let zoom = params["zoomEnabled"] as? Bool {
         zoomEnabled = zoom
         scrollView.maximumZoomScale = zoom ? 4.0 : 1.0
@@ -766,10 +752,6 @@ final class PencilCanvasPlugin: NSObject {
     channel.setMethodCallHandler { call, result in
       let args = call.arguments as? [String: Any] ?? [:]
       switch call.method {
-      case "setFingerDrawing":
-        let enabled = (args["enabled"] as? Bool) ?? false
-        PencilCanvasManager.shared.setFingerDrawing(enabled)
-        result(nil)
       case "setToolPickerVisible":
         let visible = (args["visible"] as? Bool) ?? false
         PencilCanvasManager.shared.setToolPickerVisible(visible)

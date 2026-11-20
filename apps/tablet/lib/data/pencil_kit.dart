@@ -26,6 +26,13 @@ bool? debugForceIOSPencilKit;
 bool get isIOSPencilKitSupported =>
     debugForceIOSPencilKit ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
 
+/// 只用笔写字：笔落下立即归画布认领，外层翻页、缩放、下滑关闭只收得到手指。
+const stylusKinds = {PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus};
+
+final pencilOnlyGestureRecognizers = <Factory<OneSequenceGestureRecognizer>>{
+  Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer(supportedDevices: stylusKinds)),
+};
+
 class PencilKitBridge {
   PencilKitBridge._();
 
@@ -39,9 +46,6 @@ class PencilKitBridge {
       return;
     }
   }
-
-  static Future<void> setFingerDrawing(bool enabled) =>
-      _invoke('setFingerDrawing', {'enabled': enabled});
 
   static Future<void> setToolPickerVisible(bool visible) =>
       _invoke('setToolPickerVisible', {'visible': visible});
@@ -156,7 +160,6 @@ class _NativePencilPageState extends State<NativePencilPage> {
         'assetBytes': _fakeBytes,
       if (widget.backgroundStyle != null) 'backgroundStyle': widget.backgroundStyle!.wire,
       'nightMode': app.night.name,
-      'fingerDrawing': app.fingerDrawing,
       'zoomEnabled': widget.zoomEnabled,
       'showToolPicker': app.pencilToolPickerVisible,
     };
@@ -206,7 +209,7 @@ class _NativePencilPageState extends State<NativePencilPage> {
       creationParams: _buildParams(app),
       creationParamsCodec: const StandardMessageCodec(),
       onPlatformViewCreated: _onPlatformViewCreated,
-      gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+      gestureRecognizers: pencilOnlyGestureRecognizers,
     );
   }
 }
