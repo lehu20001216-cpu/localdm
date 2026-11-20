@@ -37,6 +37,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private string _headline = "平板服务没有启动";
     private string? _errorText;
     private string _joinedSummary = string.Empty;
+    private string _privateGrantStatus = string.Empty;
+    private bool _hasPrivateCards;
     private IReadOnlyList<JoinedRole> _joinedRoles = [];
     private string? _selectedAddress;
     private BitmapImage? _qrCode;
@@ -93,6 +95,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public bool HasError => _errorText is not null;
     public string JoinedSummary { get => _joinedSummary; private set => SetProperty(ref _joinedSummary, value); }
 
+    /// <summary>是否有已准备好、需要按角色授权的专属卡。</summary>
+    public bool HasPrivateCards { get => _hasPrivateCards; private set => SetProperty(ref _hasPrivateCards, value); }
+
+    /// <summary>只显示权限操作状态，不显示卡片内容。</summary>
+    public string PrivateGrantStatus { get => _privateGrantStatus; private set => SetProperty(ref _privateGrantStatus, value); }
+
     /// <summary>已认领的角色，每个带「释放」：平板丢了 Cookie 认不回角色时，在电脑上放开它重新认领。</summary>
     public IReadOnlyList<JoinedRole> JoinedRoles { get => _joinedRoles; private set => SetProperty(ref _joinedRoles, value); }
     public BitmapImage? QrCode { get => _qrCode; private set => SetProperty(ref _qrCode, value); }
@@ -123,6 +131,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             _package = null;
             _content.SetNone();
             _package = package;
+            PrivateGrantStatus = string.Empty;
             OnPropertyChanged(nameof(StoryTitle));
             if (package is null || string.IsNullOrEmpty(packagePath))
             {
@@ -238,10 +247,17 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         {
             JoinedSummary = string.Empty;
             JoinedRoles = [];
+            HasPrivateCards = false;
+            PrivateGrantStatus = string.Empty;
             return;
         }
 
         var state = server.Services.GetRequiredService<TabletSpikeState>();
+        var privateCards = _content.Cards
+            .Where(card => card.IsAvailable && _content.RequiresCardGrant(card.CardId))
+            .Select(card => (card.CardId, Label: card.Label, RecipientRoleId: _content.GetCardRecipientRoleId(card.CardId)))
+            .ToArray();
+        HasPrivateCards = privateCards.Length > 0;
         var claimed = state.ClaimedRoles;
         var admins = state.AdminRoles.ToHashSet(StringComparer.Ordinal);
         var joined = _content.Roles.Where(r => claimed.Contains(r.RoleId, StringComparer.Ordinal)).ToArray();
@@ -249,11 +265,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             ? string.Empty
             : $"已加入 {joined.Length} / {_content.Roles.Count}：{string.Join("、", joined.Select(r => admins.Contains(r.RoleId) ? $"{r.DisplayName}(管)" : r.DisplayName))}";
         JoinedRoles = joined
-            .Select(r =>
+            .Select((r, roleIndex) =>
             {
                 var isAdmin = admins.Contains(r.RoleId);
                 return new JoinedRole(
                     r.DisplayName,
+                    $"TabletCardGrantRole{roleIndex + 1}",
                     isAdmin,
                     new RelayCommand(() =>
                     {
@@ -265,7 +282,29 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     {
                         state.SetRoleAdmin(r.RoleId, !isAdmin);
                         return Task.CompletedTask;
-                    }));
+                    }),
+                    privateCards
+                        .Where(card => card.RecipientRoleId is null
+                            || string.Equals(card.RecipientRoleId, r.RoleId, StringComparison.Ordinal))
+                        .Select((card, cardIndex) => new JoinedPrivateCard(
+                            card.Label,
+                            state.HasCardGrant(card.CardId, r.RoleId),
+                            $"TabletCardGrant{roleIndex + 1}-{cardIndex + 1}",
+                            new RelayCommand(() =>
+                            {
+                                var granted = !state.HasCardGrant(card.CardId, r.RoleId);
+                                if (state.SetCardGrant(card.CardId, r.RoleId, granted))
+                                {
+                                    PrivateGrantStatus = "已更新专属材料授权。";
+                                    RefreshJoined();
+                                }
+                                else
+                                {
+                                    PrivateGrantStatus = "未能更新专属材料授权，请检查连接状态后重试。";
+                                }
+
+                                return Task.CompletedTask;
+                            }))).ToArray());
             })
             .ToArray();
     }
@@ -339,12 +378,25 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     }
 }
 
-/// <summary>电脑上显示的一个已认领角色，带释放与管理员授权命令。</summary>
+/// <summary>电脑上显示的一项按角色控制的专属材料权限。</summary>
+public sealed record JoinedPrivateCard(
+    string Label,
+    bool IsGranted,
+    string AutomationId,
+    RelayCommand ToggleGrantCommand)
+{
+    public string GrantStatus => IsGranted ? "已授权" : "未授权";
+    public string GrantActionLabel => IsGranted ? "撤销" : "授权";
+}
+
+/// <summary>电脑上显示的一个已认领角色，带释放、管理员与专属材料授权操作。</summary>
 public sealed record JoinedRole(
     string DisplayName,
+    string AutomationId,
     bool IsAdmin,
     RelayCommand ReleaseCommand,
-    RelayCommand ToggleAdminCommand)
+    RelayCommand ToggleAdminCommand,
+    IReadOnlyList<JoinedPrivateCard> PrivateCards)
 {
     public string AdminLabel => IsAdmin ? "取消管理员" : "设为管理员";
 }

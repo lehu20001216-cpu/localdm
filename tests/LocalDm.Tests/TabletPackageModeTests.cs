@@ -180,6 +180,21 @@ public sealed class TabletPackageModeTests : IDisposable
         Assert.Same(original, TabletMaterials.Ensure(original, packagePath));
     }
 
+    [Fact]
+    public void The_access_controlled_sidecar_has_priority_over_the_legacy_sidecar()
+    {
+        var (packagePath, cardId) = PrepareSyntheticPackage();
+        var bare = JsonSerializer.Deserialize<ScriptPackage>(File.ReadAllText(packagePath))! with { Tablet = null };
+        var publicManifest = TabletMaterials.Ensure(bare, packagePath).Tablet!;
+        var change = TabletQueries.Rename(publicManifest, cardId, "受限材料");
+        var path = Path.Combine(_root, "assets", bare.PackageId + ".tablet.private.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(change));
+
+        var loaded = TabletMaterials.Ensure(bare, packagePath);
+
+        Assert.Equal("受限材料", loaded.Tablet!.Cards[cardId].DisplayName);
+    }
+
     /// <summary>软件导入的真包把平板清单放在旁路文件里：独立服务也要能读，不能报「没有平板清单」。</summary>
     [Fact]
     public async Task Standalone_service_reads_the_sidecar_manifest()

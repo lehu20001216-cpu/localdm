@@ -79,6 +79,12 @@ public sealed record TabletCard
     /// <summary>卡背资产 ID；没有卡背时为 null。</summary>
     public string? BackAssetId { get; init; }
 
+    /// <summary>需要主持人按角色授权后才可查看的专属卡。</summary>
+    public bool RequiresGrant { get; init; }
+
+    /// <summary>已核对的目标角色；为空时由主持人在 PC 上选择领取者。</summary>
+    public string? RecipientRoleId { get; init; }
+
     public required TabletCardPreparationState PreparationState { get; init; }
 
     /// <summary>未准备好的脱敏原因分类；准备好时为 null。</summary>

@@ -37,6 +37,10 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public IReadOnlyList<TabletCatalogItem> Cards => _snapshot.Inner?.Cards ?? [];
 
+    public bool RequiresCardGrant(string cardId) => _snapshot.Inner?.RequiresCardGrant(cardId) ?? false;
+
+    public string? GetCardRecipientRoleId(string cardId) => _snapshot.Inner?.GetCardRecipientRoleId(cardId);
+
     public IReadOnlyDictionary<string, RoleBookText> RoleBooks => _snapshot.Inner?.RoleBooks ?? NoBooks;
 
     public void SetNone()

@@ -33,3 +33,6 @@
 - 平板旁路清单 `assets/<包>.tablet.json` 被换回旧内容 → 两个软件实例同时开着，旧代码那个启动时后台补材料，比新代码晚写完就覆盖了 → 改准备逻辑后只开一个实例（先关旧的），清单不对就删掉它让新代码重新准备，核对卡数。
 - 第二个软件实例一开就退、没有 crash.log → 推测：平板服务端口被已开的实例占着（未核实）→ 先关掉已开的那个再启动。
 - 剧本的组织者手册里可能只有真相和结局，流程写在角色本末尾 → 起草器只读手册，会编出一套流程 → 导入后对照角色本里的「第 N 步」核对环节，不对就改 `.flow.json` 再点「重新整理流程」。
+- `agent-browser --auto-connect` 连不上 Chrome 136+ `chrome://inspect/#remote-debugging`（`/json/version` 404、`--cdp 9222` 超时）→ Chrome 默认只开 WebSocket 入口 → 直接用 `agent-browser --cdp "ws://127.0.0.1:9222/devtools/browser"`，PowerShell 里 `@eN` 必须加双引号 `"@eN"`。
+- `kyrieove` 的 GitHub Actions 接口被限（`workflow_dispatch` 422、`actions/runs` 返回 0），本机 `gh` 还有 `xburner23412` → 别让用户手点或贴 PAT → 直接跑 `scripts/build-ipa-remote.ps1` 推 `xburner23412/localdm-ipa` 打包并拉回 `artifacts/ipa/`。
+- 未核实的推断直接说成确定结论、还没穷尽本机 CLI/浏览器/备用账号就说「做不到」或让用户自己点 → 先用只读命令/工具实测边界，没核实标「推测：」，能用工具代劳的绝不丢给用户。

@@ -24,8 +24,11 @@ public sealed class TabletSpikeState
 
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string CardId, string RoleId), TabletCardViewState> _privateCardViews = [];
+    private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
     private string? _activeSessionId;
+    private string? _startedSessionId;
 
     public TabletSpikeState(ITabletContent content)
     {
@@ -68,7 +71,10 @@ public sealed class TabletSpikeState
             }
 
             _cardViews.Clear();
+            _privateCardViews.Clear();
+            _cardGrants.Clear();
             _activeSessionId = null;
+            _startedSessionId = null;
         }
     }
 
@@ -78,6 +84,137 @@ public sealed class TabletSpikeState
     public IReadOnlyList<TabletRole> Roles => Content.Roles;
 
     public IReadOnlyList<TabletCatalogItem> Cards => Content.Cards;
+
+    public bool SetCardGrant(string cardId, string roleId, bool granted)
+    {
+        if (string.IsNullOrWhiteSpace(cardId) || string.IsNullOrWhiteSpace(roleId))
+        {
+            return false;
+        }
+
+        lock (_claimGate)
+        {
+            var (storyState, activeContent) = ResolveActiveContent();
+            var card = activeContent?.Cards.FirstOrDefault(item =>
+                string.Equals(item.CardId, cardId, StringComparison.Ordinal));
+            var recipientRoleId = activeContent?.GetCardRecipientRoleId(cardId);
+            if (_activeSessionId is null
+                || !string.Equals(_startedSessionId, _activeSessionId, StringComparison.Ordinal)
+                || storyState != TabletStoryState.Ready
+                || activeContent is null
+                || card is not { IsAvailable: true }
+                || !activeContent.RequiresCardGrant(cardId)
+                || (recipientRoleId is not null && !string.Equals(recipientRoleId, roleId, StringComparison.Ordinal))
+                || activeContent.Roles.All(role => !string.Equals(role.RoleId, roleId, StringComparison.Ordinal))
+                || !_sessions.Values.Any(session => string.Equals(session.RoleId, roleId, StringComparison.Ordinal)))
+            {
+                return false;
+            }
+
+            var key = (cardId, roleId);
+            var changed = granted ? _cardGrants.Add(key) : _cardGrants.Remove(key);
+            if (!granted)
+            {
+                _privateCardViews.Remove(key);
+            }
+
+            if (changed)
+            {
+                TabletSessions.RaiseChanged();
+            }
+
+            return changed;
+        }
+    }
+
+    public bool HasCardGrant(string cardId, string roleId)
+    {
+        if (string.IsNullOrWhiteSpace(cardId) || string.IsNullOrWhiteSpace(roleId))
+        {
+            return false;
+        }
+
+        lock (_claimGate)
+        {
+            var (storyState, activeContent) = ResolveActiveContent();
+            return storyState == TabletStoryState.Ready
+                && activeContent is not null
+                && activeContent.Cards.Any(card =>
+                    string.Equals(card.CardId, cardId, StringComparison.Ordinal) && card.IsAvailable)
+                && activeContent.RequiresCardGrant(cardId)
+                && activeContent.Roles.Any(role => string.Equals(role.RoleId, roleId, StringComparison.Ordinal))
+                && _cardGrants.Contains((cardId, roleId));
+        }
+    }
+
+    public string? RoleIdForSession(string? sessionKey)
+    {
+        lock (_claimGate)
+        {
+            return TryGetClaimedRoleLocked(sessionKey, out var roleId) ? roleId : null;
+        }
+    }
+
+    public bool SetSessionStarted(string sessionId, bool started, string? authoritativeSessionId)
+    {
+        lock (_claimGate)
+        {
+            SyncSessionLocked(authoritativeSessionId);
+            if (string.IsNullOrEmpty(sessionId)
+                || !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            _startedSessionId = started ? sessionId : null;
+            return true;
+        }
+    }
+
+    public IReadOnlyList<TabletCatalogItem> CardsForSession(string? sessionKey)
+    {
+        lock (_claimGate)
+        {
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null)
+            {
+                return [];
+            }
+
+            var roleId = TryGetClaimedRoleLocked(sessionKey, out var claimedRoleId) ? claimedRoleId : null;
+            return activeContent.Cards
+                .Where(card => !activeContent.RequiresCardGrant(card.CardId)
+                    || (roleId is not null && _cardGrants.Contains((card.CardId, roleId))))
+                .ToArray();
+        }
+    }
+
+    public bool CanReadCard(string? sessionKey, string cardId)
+    {
+        lock (_claimGate)
+        {
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null)
+            {
+                return false;
+            }
+
+            var card = activeContent.Cards.FirstOrDefault(item =>
+                string.Equals(item.CardId, cardId, StringComparison.Ordinal));
+            if (card is null || !card.IsAvailable)
+            {
+                return false;
+            }
+
+            if (!activeContent.RequiresCardGrant(cardId))
+            {
+                return true;
+            }
+
+            return TryGetClaimedRoleLocked(sessionKey, out var roleId)
+                && _cardGrants.Contains((cardId, roleId));
+        }
+    }
 
     /// <summary>取一个会话；不存在时建一份空的。</summary>
     public SessionEntry Session(string key) =>
@@ -285,7 +422,10 @@ public sealed class TabletSpikeState
             if (_activeSessionId is not null)
             {
                 _cardViews.Clear();
+                _privateCardViews.Clear();
+                _cardGrants.Clear();
                 _activeSessionId = null;
+                _startedSessionId = null;
             }
 
             return;
@@ -295,6 +435,9 @@ public sealed class TabletSpikeState
             && !string.Equals(_activeSessionId, normalized, StringComparison.Ordinal))
         {
             _cardViews.Clear();
+            _privateCardViews.Clear();
+            _cardGrants.Clear();
+            _startedSessionId = null;
         }
 
         _activeSessionId = normalized;
@@ -380,7 +523,22 @@ public sealed class TabletSpikeState
                 return CardViewUpdateStatus.Conflict;
             }
 
-            _cardViews.TryGetValue(cardId, out var prev);
+            var requiresGrant = activeContent.RequiresCardGrant(cardId);
+            if (requiresGrant && !_cardGrants.Contains((cardId, roleId)))
+            {
+                reason = "RoleGrantRequired";
+                return CardViewUpdateStatus.UnauthorizedRole;
+            }
+
+            TabletCardViewState? prev;
+            if (requiresGrant)
+            {
+                _privateCardViews.TryGetValue((cardId, roleId), out prev);
+            }
+            else
+            {
+                _cardViews.TryGetValue(cardId, out prev);
+            }
             current = prev;
             var currentVersion = prev?.Version ?? 0L;
             if (expectedVersion != currentVersion)
@@ -393,17 +551,89 @@ public sealed class TabletSpikeState
             var nextBack = card.HasBack && (showBack ?? prev?.ShowBack ?? false);
             updated = new TabletCardViewState(nextSeen, nextBack, currentVersion + 1);
             current = updated;
-            _cardViews[cardId] = updated;
+            if (requiresGrant)
+            {
+                _privateCardViews[(cardId, roleId)] = updated;
+            }
+            else
+            {
+                _cardViews[cardId] = updated;
+            }
             return CardViewUpdateStatus.Updated;
         }
     }
 
-    public IReadOnlyDictionary<string, TabletCardViewState> CardViewsSnapshot()
+    public IReadOnlyDictionary<string, TabletCardViewState> CardViewsSnapshot(string? roleId = null)
     {
         lock (_claimGate)
         {
-            return new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal);
+            var result = new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal);
+            if (roleId is not null)
+            {
+                foreach (var (key, view) in _privateCardViews)
+                {
+                    if (string.Equals(key.RoleId, roleId, StringComparison.Ordinal)
+                        && _cardGrants.Contains(key))
+                    {
+                        result[key.CardId] = view;
+                    }
+                }
+            }
+
+            return result;
         }
+    }
+
+    public bool TryGetCardImage(
+        string? sessionKey,
+        string cardId,
+        TabletCardSide side,
+        out byte[] bytes,
+        out string contentType,
+        out TabletQueryFailure failure)
+    {
+        lock (_claimGate)
+        {
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null)
+            {
+                bytes = [];
+                contentType = "application/octet-stream";
+                failure = TabletQueryFailure.NotFound;
+                return false;
+            }
+
+            if (activeContent.RequiresCardGrant(cardId)
+                && (!TryGetClaimedRoleLocked(sessionKey, out var roleId)
+                    || !_cardGrants.Contains((cardId, roleId))))
+            {
+                bytes = [];
+                contentType = "application/octet-stream";
+                failure = TabletQueryFailure.NotFound;
+                return false;
+            }
+
+            return activeContent.TryGetCardImage(cardId, side, out bytes, out contentType, out failure);
+        }
+    }
+
+    private bool TryGetClaimedRoleLocked(string? sessionKey, out string roleId)
+    {
+        roleId = string.Empty;
+        var (storyState, activeContent) = ResolveActiveContent();
+        if (string.IsNullOrEmpty(sessionKey)
+            || storyState != TabletStoryState.Ready
+            || activeContent is null
+            || !_sessions.TryGetValue(sessionKey, out var session)
+            || session.RoleId is not { } claimed
+            || !activeContent.RoleBooks.ContainsKey(claimed)
+            || activeContent.Roles.All(role => !string.Equals(role.RoleId, claimed, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        roleId = claimed;
+        return true;
     }
 
     /// <summary>日志里只记设备编号前 6 位：够区分设备，又不把整个键写进文件。App 键的「app-」前缀不占这 6 位。</summary>

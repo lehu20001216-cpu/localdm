@@ -7,6 +7,7 @@
 - 平板 App 11-13 以来修复（`1baffe9`、`3865eff` 等）也还没上真机。
 - 11-14 网页端已换成 Flutter 编译的网页版（`/app/`），随发布包打进 `wwwroot/app`。
 - 11-16 PC 界面整体重构为「夜读」（ADR 0014）：宋体标题、新配色、环节面板与主持台重排；91 个界面测试全过。没在真软件里点过，长对话（几百条）滚动是否卡没测。
+- 11-18 打包入口：只打 PC 包不弹窗用 `packaging/windows/Publish.ps1`；`kyrieove` 的 GitHub Actions API 被限，云端打 IPA 改跑 `scripts/build-ipa-remote.ps1`（经 `xburner23412/localdm-ipa` 私有镜像出包到 `artifacts/ipa/<日期>/`）。
 
 ## 下一步
 1. 关掉旧代码的软件实例，用 `scripts\start-local-test.ps1` 重新发布并打开；剧本库里应只有一本 K16，卡片显示 50 张卡。

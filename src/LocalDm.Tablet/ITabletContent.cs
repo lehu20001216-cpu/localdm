@@ -21,6 +21,10 @@ public interface ITabletContent
     /// <summary>卡目录：按名称列出全部卡，带分组与编号。</summary>
     IReadOnlyList<TabletCatalogItem> Cards { get; }
 
+    bool RequiresCardGrant(string cardId) => false;
+
+    string? GetCardRecipientRoleId(string cardId) => null;
+
     /// <summary>每个角色的阅读材料（只给本人）。</summary>
     IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; }
 

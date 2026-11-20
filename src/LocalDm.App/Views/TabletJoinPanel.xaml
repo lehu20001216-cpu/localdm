@@ -52,6 +52,9 @@
             </Grid>
             <TextBlock Text="{Binding JoinedSummary}" Style="{StaticResource ChatMeta}" FontSize="13" Margin="0,14,0,0"
                        Visibility="{Binding JoinedSummary, Converter={StaticResource NotEmptyToVisibility}}" />
+            <TextBlock Text="{Binding PrivateGrantStatus}" Style="{StaticResource ChatMeta}"
+                       FontSize="12" Margin="0,4,0,0"
+                       Visibility="{Binding PrivateGrantStatus, Converter={StaticResource NotEmptyToVisibility}}" />
             <!-- 平板关了浏览器或换 App 扫码会认不回角色：在这里释放后重新认领 -->
             <ItemsControl x:Name="TabletJoinedRoles" ItemsSource="{Binding JoinedRoles}" Margin="0,6,0,0">
                 <ItemsControl.ItemsPanel>
@@ -59,13 +62,49 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <StackPanel Orientation="Horizontal" Margin="0,6,8,0">
-                            <Button Content="{Binding DisplayName, StringFormat=释放「{0}」}" Command="{Binding ReleaseCommand}"
-                                    Style="{StaticResource ChipButton}" FontSize="12"
-                                    ToolTip="平板认不回这个角色时点这里，再在平板上重新选它；翻开的页要重新翻" />
-                            <Button Content="{Binding AdminLabel}" Command="{Binding ToggleAdminCommand}"
-                                    Style="{StaticResource ChipButton}" FontSize="12" Margin="4,0,0,0"
-                                    ToolTip="授予或撤销该平板的「全体」发言权限" />
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,6,8,0">
+                                <Button Content="{Binding DisplayName, StringFormat=释放「{0}」}" Command="{Binding ReleaseCommand}"
+                                        Style="{StaticResource ChipButton}" FontSize="12"
+                                        ToolTip="平板认不回这个角色时点这里，再在平板上重新选它；翻开的页要重新翻" />
+                                <Button Content="{Binding AdminLabel}" Command="{Binding ToggleAdminCommand}"
+                                        Style="{StaticResource ChipButton}" FontSize="12" Margin="4,0,0,0"
+                                        ToolTip="授予或撤销该平板的「全体」发言权限" />
+                            </StackPanel>
+                            <Expander Margin="0,6,0,0" Padding="0"
+                                      AutomationProperties.AutomationId="{Binding AutomationId}"
+                                      Visibility="{Binding DataContext.HasPrivateCards, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}">
+                                <Expander.Header>
+                                    <TextBlock Text="{Binding DisplayName, StringFormat=授权「{0}」的专属材料}"
+                                               FontSize="12" Foreground="{DynamicResource InkSoft}" />
+                                </Expander.Header>
+                                <ItemsControl ItemsSource="{Binding PrivateCards}" Margin="0,4,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource Bubble}" CornerRadius="8"
+                                                    Padding="8,5" Margin="0,0,0,4">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Label}" FontSize="12"
+                                                               VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding GrantStatus}"
+                                                               Style="{StaticResource ChatMeta}" FontSize="11"
+                                                               VerticalAlignment="Center" Margin="6,0" />
+                                                    <Button Grid.Column="2" Content="{Binding GrantActionLabel}"
+                                                            AutomationProperties.AutomationId="{Binding AutomationId}"
+                                                            Command="{Binding ToggleGrantCommand}"
+                                                            Style="{StaticResource ChipButton}" FontSize="11"
+                                                            Padding="8,3" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Expander>
                         </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

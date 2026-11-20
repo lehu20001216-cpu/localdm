@@ -193,20 +193,21 @@ public static partial class TabletWebHost
                 return Results.Unauthorized();
             }
 
-            var (liveSessionId, claimedRoles, cardViews) = await InvokeWithAuthoritativeSessionAsync(
+            var (liveSessionId, claimedRoles, cardViews, cards) = await InvokeWithAuthoritativeSessionAsync(
                 source,
                 liveId =>
                 {
                     state.SyncSession(liveId);
-                    return (liveId, state.ClaimedRoles, state.CardViewsSnapshot());
+                    var roleId = state.RoleIdForSession(key);
+                    return (liveId, state.ClaimedRoles, state.CardViewsSnapshot(roleId), state.CardsForSession(key));
                 },
                 context.RequestAborted);
 
-            var (storyState, storyTitle, roles, cards) = content is SwitchableTabletContent switchable
+            var (storyState, storyTitle, roles) = content is SwitchableTabletContent switchable
                 ? switchable.Snapshot is var snap
-                    ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.Roles ?? [], snap.Inner?.Cards ?? [])
+                    ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.Roles ?? [])
                     : default
-                : (content.StoryState, content.StoryTitle, content.Roles, content.Cards);
+                : (content.StoryState, content.StoryTitle, content.Roles);
 
             return Results.Json(new
             {
@@ -270,15 +271,21 @@ public static partial class TabletWebHost
         });
 
         // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
-        app.MapGet("/tablet/cards/{cardId}/front", (string cardId, ITabletContent content, HttpContext context) =>
-            CardImage(cardId, TabletCardSide.Front, content, context));
+        app.MapGet("/tablet/cards/{cardId}/front", (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
+            CardImage(cardId, TabletCardSide.Front, content, state, context));
 
-        app.MapGet("/tablet/cards/{cardId}/back", (string cardId, ITabletContent content, HttpContext context) =>
-            CardImage(cardId, TabletCardSide.Back, content, context));
+        app.MapGet("/tablet/cards/{cardId}/back", (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
+            CardImage(cardId, TabletCardSide.Back, content, state, context));
 
-        static IResult CardImage(string cardId, TabletCardSide side, ITabletContent content, HttpContext context)
+        static IResult CardImage(
+            string cardId,
+            TabletCardSide side,
+            ITabletContent content,
+            TabletSpikeState state,
+            HttpContext context)
         {
-            if (TabletSessions.KeyFor(context) is null)
+            var sessionKey = TabletSessions.KeyFor(context);
+            if (sessionKey is null)
             {
                 return Results.Unauthorized();
             }
@@ -288,10 +295,15 @@ public static partial class TabletWebHost
                 return Results.NotFound();
             }
 
-            if (!content.TryGetCardImage(cardId, side, out var bytes, out var contentType, out var failure))
+            if (!state.TryGetCardImage(sessionKey, cardId, side, out var bytes, out var contentType, out var failure))
             {
                 // 「这一组暂停分发」与「没有这张卡」是两回事：
                 // 前者 409（换组别的卡），后者 404。网页据此给不同的提示。
+                if (state.Content.RequiresCardGrant(cardId) && state.RoleIdForSession(sessionKey) is not null)
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+
                 return failure is TabletQueryFailure.GroupNotReady or TabletQueryFailure.AssetMissing
                     ? Results.Conflict(new { reason = failure.ToString() })
                     : Results.NotFound();
@@ -496,7 +508,7 @@ public static partial class TabletWebHost
                 liveId =>
                 {
                     state.SyncSession(liveId);
-                    return (liveId, state.CardViewsSnapshot());
+                    return (liveId, state.CardViewsSnapshot(state.RoleIdForSession(TabletSessions.KeyFor(context))));
                 },
                 context.RequestAborted);
             if (!string.Equals(snapshot.SessionId, liveSessionId, StringComparison.Ordinal))
@@ -554,6 +566,12 @@ public static partial class TabletWebHost
             {
                 return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局" }, statusCode: 404);
             }
+
+            var sessionStarted = projection.State is "Playing" or "Paused" or "Revealed" or "Completed";
+            await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId => state.SetSessionStarted(projection.SessionId, sessionStarted, liveId),
+                context.RequestAborted);
 
             var innerContent = activeRootContent is SwitchableTabletContent sw && sw.Snapshot.Inner is { } inner
                 ? inner

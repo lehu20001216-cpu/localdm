@@ -30,6 +30,116 @@ public sealed class TabletCardViewStateTests : IDisposable
     }
 
     [Fact]
+    public async Task Private_cards_require_a_role_grant_and_keep_flip_state_private()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        try
+        {
+            var port = FreePort();
+            var content = new PrivateCardContent();
+            var feed = new SwitchableFeed("session-private");
+            var app = TabletWebHost.Create(
+                content,
+                feed,
+                ["--urls", $"http://127.0.0.1:{port}"],
+                root);
+            await app.StartAsync(ct);
+            try
+            {
+                var baseAddress = new Uri($"http://127.0.0.1:{port}");
+                var roleOne = Device(baseAddress, "devicePrivateA0123456");
+                var roleTwo = Device(baseAddress, "devicePrivateB0123456");
+                var unclaimed = Device(baseAddress, "devicePrivateC0123456");
+                var state = app.Services.GetRequiredService<TabletSpikeState>();
+
+                Assert.Equal(HttpStatusCode.OK, (await roleOne.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await roleTwo.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+                await roleOne.GetStringAsync("/tablet/public?after=0", ct);
+                Assert.True(state.SetSessionStarted("session-private", true, "session-private"));
+
+                Assert.False(state.SetCardGrant("private-card", "role-missing", true));
+                Assert.False(state.SetCardGrant("private-card", "role-2", true));
+                Assert.False(state.SetCardGrant("public-card", "role-1", true));
+                Assert.False(state.SetCardGrant("private-card", "role-1", false));
+                Assert.False(state.HasCardGrant("private-card", "role-1"));
+
+                using (var privateCatalog = JsonDocument.Parse(await roleOne.GetStringAsync("/tablet/catalog", ct)))
+                {
+                    Assert.DoesNotContain(
+                        privateCatalog.RootElement.GetProperty("cards").EnumerateArray(),
+                        card => card.GetProperty("cardId").GetString() == "private-card");
+                }
+
+                Assert.Equal(HttpStatusCode.Forbidden, (await roleOne.GetAsync("/tablet/cards/private-card/front", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await unclaimed.GetAsync("/tablet/cards/private-card/front", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await roleOne.PostAsJsonAsync(
+                    "/tablet/cards/private-card/view",
+                    new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-private", generation = 0 },
+                    ct)).StatusCode);
+
+                Assert.True(state.SetCardGrant("private-card", "role-1", true));
+                Assert.True(state.HasCardGrant("private-card", "role-1"));
+                Assert.False(state.HasCardGrant("private-card", "role-2"));
+                using (var authorizedCatalog = JsonDocument.Parse(await roleOne.GetStringAsync("/tablet/catalog", ct)))
+                {
+                    Assert.Contains(
+                        authorizedCatalog.RootElement.GetProperty("cards").EnumerateArray(),
+                        card => card.GetProperty("cardId").GetString() == "private-card");
+                }
+                using (var otherCatalog = JsonDocument.Parse(await roleTwo.GetStringAsync("/tablet/catalog", ct)))
+                {
+                    Assert.DoesNotContain(
+                        otherCatalog.RootElement.GetProperty("cards").EnumerateArray(),
+                        card => card.GetProperty("cardId").GetString() == "private-card");
+                }
+
+                Assert.Equal(HttpStatusCode.OK, (await roleOne.GetAsync("/tablet/cards/private-card/front", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await roleOne.GetAsync("/tablet/cards/private-card/back", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await roleTwo.GetAsync("/tablet/cards/private-card/front", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await roleTwo.GetAsync("/tablet/cards/private-card/back", ct)).StatusCode);
+
+                Assert.Equal(HttpStatusCode.OK, (await roleOne.PostAsJsonAsync(
+                    "/tablet/cards/private-card/view",
+                    new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-private", generation = 0 },
+                    ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await roleTwo.PostAsJsonAsync(
+                    "/tablet/cards/private-card/view",
+                    new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-private", generation = 0 },
+                    ct)).StatusCode);
+
+                using (var authorizedPublic = JsonDocument.Parse(await roleOne.GetStringAsync("/tablet/public?after=0", ct)))
+                {
+                    var view = authorizedPublic.RootElement.GetProperty("cardViews").GetProperty("private-card");
+                    Assert.True(view.GetProperty("seen").GetBoolean());
+                    Assert.True(view.GetProperty("showBack").GetBoolean());
+                }
+                using (var otherPublic = JsonDocument.Parse(await roleTwo.GetStringAsync("/tablet/public?after=0", ct)))
+                {
+                    Assert.False(otherPublic.RootElement.GetProperty("cardViews").TryGetProperty("private-card", out _));
+                }
+
+                Assert.Equal(HttpStatusCode.OK, (await roleOne.PostAsync("/tablet/release", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await roleOne.GetAsync("/tablet/cards/private-card/front", ct)).StatusCode);
+                Assert.True(state.HasCardGrant("private-card", "role-1"));
+                var replacementDevice = Device(baseAddress, "devicePrivateD0123456");
+                Assert.Equal(HttpStatusCode.OK, (await replacementDevice.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await replacementDevice.GetAsync("/tablet/cards/private-card/front", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await roleTwo.GetAsync("/tablet/cards/public-card/front", ct)).StatusCode);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Shared_card_seen_and_flip_state_syncs_across_devices_and_respects_boundaries()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -712,6 +822,73 @@ public sealed class TabletCardViewStateTests : IDisposable
             contentType = "image/png";
             failure = TabletQueryFailure.NotFound;
             return false;
+        }
+
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType)
+        {
+            bytes = [];
+            contentType = "image/png";
+            return false;
+        }
+    }
+
+    private sealed class PrivateCardContent : ITabletContent
+    {
+        public string StoryTitle => "私有卡授权测试";
+
+        public IReadOnlyList<TabletRole> Roles { get; } =
+        [
+            new("role-1", "甲"),
+            new("role-2", "乙"),
+        ];
+
+        public IReadOnlyList<TabletCatalogItem> Cards { get; } =
+        [
+            new()
+            {
+                CardId = "public-card",
+                DisplayName = "普通卡",
+                Label = "普通卡",
+                GroupName = "公用材料",
+                SourceOrder = 1,
+                IsAvailable = true,
+            },
+            new()
+            {
+                CardId = "private-card",
+                DisplayName = "专属卡",
+                Label = "专属卡",
+                GroupName = "个人材料",
+                SourceOrder = 1,
+                IsAvailable = true,
+                HasBack = true,
+            },
+        ];
+
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } = new Dictionary<string, RoleBookText>
+        {
+            ["role-1"] = new() { RoleId = "role-1", Chapters = [] },
+            ["role-2"] = new() { RoleId = "role-2", Chapters = [] },
+        };
+
+        public bool RequiresCardGrant(string cardId) => string.Equals(cardId, "private-card", StringComparison.Ordinal);
+
+        public string? GetCardRecipientRoleId(string cardId) =>
+            string.Equals(cardId, "private-card", StringComparison.Ordinal) ? "role-1" : null;
+
+        public bool TryGetCardImage(
+            string cardId,
+            TabletCardSide side,
+            out byte[] bytes,
+            out string contentType,
+            out TabletQueryFailure failure)
+        {
+            var valid = cardId is "public-card" or "private-card"
+                && side == TabletCardSide.Front || cardId == "private-card" && side == TabletCardSide.Back;
+            bytes = valid ? [1, 2, 3] : [];
+            contentType = "image/png";
+            failure = valid ? TabletQueryFailure.None : TabletQueryFailure.NotFound;
+            return valid;
         }
 
         public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType)

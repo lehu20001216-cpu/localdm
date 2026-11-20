@@ -30,10 +30,12 @@ public static class TabletMaterials
         var assetsDir = Path.GetFullPath(Path.Combine(
             Path.GetDirectoryName(Path.GetFullPath(packagePath))!, "..", "assets"));
         var sidecar = Path.Combine(assetsDir, package.PackageId + ".tablet.json");
+        // 老版本只认识普通旁路文件，避免它忽略授权字段而公开专属卡。
+        var accessControlledSidecar = Path.Combine(assetsDir, package.PackageId + ".tablet.private.json");
 
         lock (Gate)
         {
-            if (TryRead(sidecar, assetsDir) is { } saved)
+            if ((TryRead(accessControlledSidecar, assetsDir) ?? TryRead(sidecar, assetsDir)) is { } saved)
             {
                 if (!hasReviewedPublicLayer && saved.PublicHandbookPageAssetIds.Count > 0)
                 {

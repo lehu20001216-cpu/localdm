@@ -45,6 +45,12 @@ public sealed class PackageTabletContent : ITabletContent
 
     public IReadOnlyList<TabletCatalogItem> Cards { get; }
 
+    public bool RequiresCardGrant(string cardId) =>
+        _manifest.Cards.TryGetValue(cardId, out var card) && card.RequiresGrant;
+
+    public string? GetCardRecipientRoleId(string cardId) =>
+        _manifest.Cards.TryGetValue(cardId, out var card) ? card.RecipientRoleId : null;
+
     public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; }
 
     public int HandbookPageCount => PublicHandbookPageCount;
