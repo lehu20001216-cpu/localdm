@@ -145,7 +145,8 @@ public sealed class AppComposition : IDisposable
             feedSource,
             speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
             ui: new CurrentSessionTabletUiSource(feedSource, () => host.Session, System.Windows.Application.Current.Dispatcher),
-            flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher));
+            flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
+            grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"));
         setup.Tablet = tablet;
         setup.Store = _context.Store as SessionStore;
         _tablet = tablet;

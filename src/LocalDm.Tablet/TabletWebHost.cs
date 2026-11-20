@@ -24,7 +24,8 @@ public static partial class TabletWebHost
         ITabletSpeech? speech = null,
         TimeProvider? time = null,
         ITabletUiSource? ui = null,
-        ITabletFlow? flow = null)
+        ITabletFlow? flow = null,
+        string? grantStorePath = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -41,7 +42,7 @@ public static partial class TabletWebHost
         builder.Services.AddRazorComponents()
             .AddInteractiveServerComponents();
         builder.Services.AddSingleton(content);
-        builder.Services.AddSingleton<TabletSpikeState>();
+        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath));
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton(source);
         builder.Services.AddSingleton(speech ?? new NoTabletSpeech());

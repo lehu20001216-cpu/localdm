@@ -30,6 +30,41 @@ public sealed class TabletCardViewStateTests : IDisposable
     }
 
     [Fact]
+    public void Card_grants_survive_a_restart_and_are_dropped_when_the_game_is_reset()
+    {
+        var root = TempDir();
+        try
+        {
+            var store = Path.Combine(root, "tablet-card-grants.json");
+            var first = new TabletSpikeState(new PrivateCardContent(), store);
+            Assert.True(first.TryClaim("devicePersistA0123456", "role-1"));
+            Assert.True(first.SetSessionStarted("session-private", true, "session-private"));
+            Assert.True(first.SetCardGrant("private-card", "role-1", true));
+
+            // 软件重启：新实例读回同一局的授权，平板重新认领后不必再授权一遍。
+            var restarted = new TabletSpikeState(new PrivateCardContent(), store);
+            Assert.True(restarted.SetSessionStarted("session-private", true, "session-private"));
+            Assert.True(restarted.HasCardGrant("private-card", "role-1"));
+
+            // 换了一局（另一个存档）不能读到这局的授权。
+            var otherGame = new TabletSpikeState(new PrivateCardContent(), store);
+            Assert.True(otherGame.SetSessionStarted("session-other", true, "session-other"));
+            Assert.False(otherGame.HasCardGrant("private-card", "role-1"));
+
+            // 同一存档重新开局（回到未开始）：旧授权作废，之后重启也不再带回来。
+            Assert.True(restarted.SetSessionStarted("session-private", false, "session-private"));
+            Assert.False(restarted.HasCardGrant("private-card", "role-1"));
+            var afterReset = new TabletSpikeState(new PrivateCardContent(), store);
+            Assert.True(afterReset.SetSessionStarted("session-private", true, "session-private"));
+            Assert.False(afterReset.HasCardGrant("private-card", "role-1"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Private_cards_require_a_role_grant_and_keep_flip_state_private()
     {
         var ct = TestContext.Current.CancellationToken;

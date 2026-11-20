@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
+using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -30,9 +32,13 @@ public sealed class TabletSpikeState
     private string? _activeSessionId;
     private string? _startedSessionId;
 
-    public TabletSpikeState(ITabletContent content)
+    private readonly string? _grantStorePath;
+
+    /// <param name="grantStorePath">专属卡授权的保存位置；为空时只存在内存里，软件重启后要重新授权。</param>
+    public TabletSpikeState(ITabletContent content, string? grantStorePath = null)
     {
         Content = content;
+        _grantStorePath = grantStorePath;
         if (content is SwitchableTabletContent switchable)
         {
             // 换剧本：所有设备的认领与阅读状态一并清掉，页面自动回到选角色页或等待页。
@@ -120,6 +126,7 @@ public sealed class TabletSpikeState
 
             if (changed)
             {
+                SaveGrantsLocked();
                 TabletSessions.RaiseChanged();
             }
 
@@ -166,8 +173,100 @@ public sealed class TabletSpikeState
                 return false;
             }
 
+            var wasStarted = string.Equals(_startedSessionId, sessionId, StringComparison.Ordinal);
             _startedSessionId = started ? sessionId : null;
+            if (started && !wasStarted)
+            {
+                LoadGrantsLocked(sessionId);
+            }
+            else if (!started)
+            {
+                // 同一存档回到未开始就是重新开局：上一局的授权作废。
+                // shortcut: 重开后没有平板轮询、软件就被关掉，下次开局仍会读回旧授权；真遇到再把开局次数写进授权文件。
+                if (wasStarted)
+                {
+                    _cardGrants.Clear();
+                    _privateCardViews.Clear();
+                }
+
+                ForgetGrantsLocked(sessionId);
+            }
+
             return true;
+        }
+    }
+
+    private sealed record SavedGrant(string CardId, string RoleId);
+
+    private sealed record SavedGrants(string SessionId, IReadOnlyList<SavedGrant> Grants);
+
+    private void LoadGrantsLocked(string sessionId)
+    {
+        if (_grantStorePath is null || !File.Exists(_grantStorePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var saved = JsonSerializer.Deserialize<SavedGrants>(File.ReadAllText(_grantStorePath));
+            if (saved is null || !string.Equals(saved.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            foreach (var grant in saved.Grants ?? [])
+            {
+                _cardGrants.Add((grant.CardId, grant.RoleId));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            RunLog.Write("Tablet", "读取专属卡授权失败，本局需重新授权：" + ex.GetType().Name);
+        }
+    }
+
+    // shortcut: 文件只存当前这一局；同时开着两局来回切换授权时，只保留最后授权的那局，真有需要再按存档分文件。
+    private void SaveGrantsLocked()
+    {
+        if (_grantStorePath is null || _activeSessionId is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var saved = new SavedGrants(
+                _activeSessionId,
+                _cardGrants.Select(g => new SavedGrant(g.CardId, g.RoleId)).ToArray());
+            var temp = _grantStorePath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(saved));
+            File.Move(temp, _grantStorePath, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RunLog.Write("Tablet", "保存专属卡授权失败，重启后需重新授权：" + ex.GetType().Name);
+        }
+    }
+
+    private void ForgetGrantsLocked(string sessionId)
+    {
+        if (_grantStorePath is null || !File.Exists(_grantStorePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var saved = JsonSerializer.Deserialize<SavedGrants>(File.ReadAllText(_grantStorePath));
+            if (saved is null || string.Equals(saved.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                File.Delete(_grantStorePath);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            RunLog.Write("Tablet", "清除旧局专属卡授权失败：" + ex.GetType().Name);
         }
     }
 

@@ -43,15 +43,18 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private string? _selectedAddress;
     private BitmapImage? _qrCode;
     private volatile bool _disposed;
+    private readonly string? _grantStorePath;
 
     public TabletJoinViewModel(
         IPublicFeedSource feed,
         string? contentRoot = null,
         ITabletSpeech? speech = null,
         ITabletUiSource? ui = null,
-        ITabletFlow? flow = null)
+        ITabletFlow? flow = null,
+        string? grantStorePath = null)
     {
         _feed = feed;
+        _grantStorePath = grantStorePath;
         _webRoot = contentRoot ?? AppContext.BaseDirectory;
         _speech = speech;
         _ui = ui;
@@ -179,7 +182,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 WebApplication? server = null;
                 try
                 {
-                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://0.0.0.0:{port}"], _webRoot, _speech, ui: _ui, flow: _flow);
+                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://0.0.0.0:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;
