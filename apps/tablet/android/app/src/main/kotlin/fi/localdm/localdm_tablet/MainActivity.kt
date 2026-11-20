@@ -7,5 +7,6 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         AndroidNotesPlugin.register(this, flutterEngine)
+        RolePdfExportPlugin.register(this, flutterEngine)
     }
 }
