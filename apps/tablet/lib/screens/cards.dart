@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../data/app_state.dart';
 import '../data/models.dart';
+import '../data/pencil_kit.dart';
 import '../main.dart';
 import 'reader.dart';
 import 'sheets.dart';
@@ -359,6 +360,56 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
+    if (isIOSPencilKitSupported) {
+      final side = _targetBack && _hasBack ? 'back' : 'front';
+      final pageKey = 'card_${widget.card.cardId}_$side';
+      return Column(mainAxisSize: MainAxisSize.max, children: [
+        Expanded(
+          child: NativePencilPage(
+            key: ValueKey('ios-card-${widget.card.cardId}-$side-${app.pencilSessionKey}-${app.pencilRoleKey}'),
+            pageKey: pageKey,
+            apiPath: cardPath(widget.card.cardId, side),
+            fakeAsset: 'assets/fake/${widget.card.cardId}_$side.jpg',
+            zoomEnabled: true,
+            onZoomChanged: widget.onZoomChanged,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(minimumSize: const Size(180, 48)),
+              onPressed: () {
+                _toggle();
+                setState(() {});
+              },
+              icon: const Icon(Icons.flip_rounded),
+              label: Text(!_hasBack ? '没有背面' : (_targetBack ? '看正面' : '翻到背面')),
+            ),
+            if (widget.onOpenViewer != null && !widget.zoomable)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(130, 48)),
+                onPressed: widget.onOpenViewer,
+                icon: const Icon(Icons.zoom_in_rounded),
+                label: const Text('放大查看'),
+              ),
+            PencilKitToolbar(pageKey: pageKey, compact: widget.zoomable),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Apple Pencil 可直接在卡面书写，双指点按撤销、三指点按重做',
+          style: TextStyle(
+            color: widget.zoomable ? Colors.white.withValues(alpha: 0.7) : Theme.of(context).colorScheme.onSurfaceVariant,
+            fontSize: 13,
+          ),
+        ),
+      ]);
+    }
     Widget face(String side) => ClipRRect(
           borderRadius: BorderRadius.circular(16),
           child: nightFilter(app.night, Image(image: _face(side), fit: BoxFit.contain)),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_state.dart';
+import '../data/pencil_kit.dart';
 import '../data/reader_notes.dart';
 import '../main.dart';
 import 'sheets.dart';
@@ -57,6 +58,9 @@ class RoleReader extends StatelessWidget {
                       page: app.page,
                       onPage: app.setPage,
                       asset: (n) => app.image('/tablet/role/source/$n', 'assets/fake/role_$n.jpg'),
+                      apiPathOf: (n) => '/tablet/role/source/$n',
+                      fakeAssetOf: (n) => 'assets/fake/role_$n.jpg',
+                      pageKeyPrefix: 'role',
                       allowText: true,
                       openedPages: app.openedPages,
                       onOpen: app.openPage,
@@ -114,6 +118,9 @@ class HandbookReader extends StatelessWidget {
                 page: app.truthPage,
                 onPage: app.setTruthPage,
                 asset: (n) => app.image('/tablet/truth/source/$n', 'assets/fake/handbook_$n.jpg'),
+                apiPathOf: (n) => '/tablet/truth/source/$n',
+                fakeAssetOf: (n) => 'assets/fake/handbook_$n.jpg',
+                pageKeyPrefix: 'truth',
                 allowText: false,
               )
             : PageReader(
@@ -122,6 +129,9 @@ class HandbookReader extends StatelessWidget {
                 page: app.handbookPage,
                 onPage: app.setHandbookPage,
                 asset: (n) => app.image('/tablet/handbook/source/$n', 'assets/fake/handbook_$n.jpg'),
+                apiPathOf: (n) => '/tablet/handbook/source/$n',
+                fakeAssetOf: (n) => 'assets/fake/handbook_$n.jpg',
+                pageKeyPrefix: 'handbook',
                 allowText: false,
               ),
       ),
@@ -142,6 +152,9 @@ class PageReader extends StatefulWidget {
     required this.onPage,
     required this.asset,
     required this.allowText,
+    this.apiPathOf,
+    this.fakeAssetOf,
+    this.pageKeyPrefix = 'page',
     this.openedPages,
     this.onOpen,
   });
@@ -152,6 +165,9 @@ class PageReader extends StatefulWidget {
   final ValueChanged<int> onPage;
   final ImageProvider Function(int page) asset;
   final bool allowText;
+  final String Function(int page)? apiPathOf;
+  final String Function(int page)? fakeAssetOf;
+  final String pageKeyPrefix;
   final int? openedPages; // null：不盖页（手册）
   final bool Function(int page)? onOpen;
 
@@ -204,7 +220,16 @@ class _PageReaderState extends State<PageReader> {
       reverseTransitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (context, a, _) => FadeTransition(
         opacity: a,
-        child: PageViewer(asset: widget.asset, page: p, lastPage: widget.openedPages ?? widget.pageCount, onPage: _followViewer, allowInk: widget.allowText),
+        child: PageViewer(
+          asset: widget.asset,
+          apiPathOf: widget.apiPathOf,
+          fakeAssetOf: widget.fakeAssetOf,
+          pageKeyPrefix: widget.pageKeyPrefix,
+          page: p,
+          lastPage: widget.openedPages ?? widget.pageCount,
+          onPage: _followViewer,
+          allowInk: widget.allowText,
+        ),
       ),
     ));
   }
@@ -224,6 +249,33 @@ class _PageReaderState extends State<PageReader> {
         nextToOpen: widget.openedPages! + 1,
         onOpen: () => widget.onOpen!(p),
       );
+    } else if (isIOSPencilKitSupported) {
+      final nativePage = NativePencilPage(
+        key: ValueKey('ios-page-${widget.pageKeyPrefix}-$p-${app.pencilSessionKey}-${app.pencilRoleKey}'),
+        pageKey: '${widget.pageKeyPrefix}_$p',
+        apiPath: widget.apiPathOf?.call(p),
+        fakeAsset: widget.fakeAssetOf?.call(p),
+        zoomEnabled: !spread,
+        onZoomChanged: spread
+            ? null
+            : (z) {
+                if (z != _zoomed) setState(() => _zoomed = z);
+              },
+      );
+      child = spread
+          ? Stack(fit: StackFit.expand, children: [
+              nativePage,
+              Positioned(
+                top: 8,
+                right: 8,
+                child: IconButton.filledTonal(
+                  tooltip: '全屏看这一页',
+                  icon: const Icon(Icons.open_in_full_rounded, size: 18),
+                  onPressed: () => _edgeJustTurned ? null : _openViewer(p),
+                ),
+              ),
+            ])
+          : nativePage;
     } else {
       final page = _Page(key: ValueKey('page-$p'), asset: widget.asset(p), page: p, available: app.pageCached(p), night: app.night, allowInk: widget.allowText);
       child = spread ? GestureDetector(onTap: () => _edgeJustTurned ? null : _openViewer(p), child: page) : page;
@@ -279,6 +331,12 @@ class _PageReaderState extends State<PageReader> {
                   ),
                 );
               }
+              if (isIOSPencilKitSupported && !_covered(first)) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                  child: _pageOrCover(app, first, spread: false),
+                );
+              }
               return _ZoomablePage(
                 onTap: () => _edgeJustTurned ? null : app.toggleImmersive(),
                 onZoomChanged: (z) {
@@ -311,7 +369,7 @@ class _PageReaderState extends State<PageReader> {
                   },
                 ),
               ),
-          if (app.immersive && spread)
+          if (app.immersive && (spread || isIOSPencilKitSupported))
             Positioned(
               top: 0,
               left: 0,
@@ -334,6 +392,7 @@ class _PageReaderState extends State<PageReader> {
               return a == b ? '第 $a 页' : '第 $a–$b 页';
             },
             pageCount: widget.pageCount,
+            currentPageKey: '${widget.pageKeyPrefix}_${widget.page}',
             allowText: widget.allowText,
             onSeek: (v) {
               // 滑条按「一屏」走：横屏一格是两页，所以 1→2、3→4 这种同一屏内的拖动不会被吞掉。
@@ -406,11 +465,24 @@ class _ZoomablePageState extends State<_ZoomablePage> with SingleTickerProviderS
 /// 横屏点开的单页全屏：黑底，只有这一页；左右滑到上一页/下一页（只到已翻开的页），
 /// 双击/双指放大，下拉或点关闭回去。
 class PageViewer extends StatefulWidget {
-  const PageViewer({super.key, required this.asset, required this.page, required this.lastPage, required this.onPage, this.allowInk = false});
+  const PageViewer({
+    super.key,
+    required this.asset,
+    required this.page,
+    required this.lastPage,
+    required this.onPage,
+    this.apiPathOf,
+    this.fakeAssetOf,
+    this.pageKeyPrefix = 'page',
+    this.allowInk = false,
+  });
   final ImageProvider Function(int page) asset;
   final int page; // 点开时的那一页
   final int lastPage; // 能滑到的最后一页
   final ValueChanged<int> onPage;
+  final String Function(int page)? apiPathOf;
+  final String Function(int page)? fakeAssetOf;
+  final String pageKeyPrefix;
   final bool allowInk;
 
   @override
@@ -461,18 +533,36 @@ class _PageViewerState extends State<PageViewer> {
                   });
                   widget.onPage(_page);
                 },
-                itemBuilder: (context, i) => _ZoomablePage(
-                  key: ValueKey('viewer-${i + 1}'),
-                  onTap: () {},
-                  zoomEnabled: true,
-                  onZoomChanged: (z) {
-                    if (i + 1 == _page && z != _zoomed) setState(() => _zoomed = z);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Center(child: _Page(asset: widget.asset(i + 1), page: i + 1, available: app.pageCached(i + 1), night: app.night, allowInk: widget.allowInk)),
-                  ),
-                ),
+                itemBuilder: (context, i) {
+                  if (isIOSPencilKitSupported) {
+                    final pageNum = i + 1;
+                    return Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: NativePencilPage(
+                        key: ValueKey('viewer-ios-${widget.pageKeyPrefix}-$pageNum-${app.pencilSessionKey}-${app.pencilRoleKey}'),
+                        pageKey: '${widget.pageKeyPrefix}_$pageNum',
+                        apiPath: widget.apiPathOf?.call(pageNum),
+                        fakeAsset: widget.fakeAssetOf?.call(pageNum),
+                        zoomEnabled: true,
+                        onZoomChanged: (z) {
+                          if (pageNum == _page && z != _zoomed) setState(() => _zoomed = z);
+                        },
+                      ),
+                    );
+                  }
+                  return _ZoomablePage(
+                    key: ValueKey('viewer-${i + 1}'),
+                    onTap: () {},
+                    zoomEnabled: true,
+                    onZoomChanged: (z) {
+                      if (i + 1 == _page && z != _zoomed) setState(() => _zoomed = z);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Center(child: _Page(asset: widget.asset(i + 1), page: i + 1, available: app.pageCached(i + 1), night: app.night, allowInk: widget.allowInk)),
+                    ),
+                  );
+                },
               ),
             ),
             Positioned(
@@ -485,6 +575,12 @@ class _PageViewerState extends State<PageViewer> {
                 onPressed: () => Navigator.pop(context),
               ),
             ),
+            if (isIOSPencilKitSupported)
+              Positioned(
+                top: 8,
+                left: 60,
+                child: PencilKitToolbar(pageKey: '${widget.pageKeyPrefix}_$_page', compact: true),
+              ),
             Positioned(
               top: 18,
               right: 24,
@@ -839,6 +935,7 @@ class _ReaderChrome extends StatelessWidget {
     required this.viewCount,
     required this.labelOf,
     required this.pageCount,
+    required this.currentPageKey,
     required this.allowText,
     required this.onSeek,
   });
@@ -849,6 +946,7 @@ class _ReaderChrome extends StatelessWidget {
   final int viewCount;
   final String Function(int view) labelOf;
   final int pageCount;
+  final String currentPageKey;
   final bool allowText;
   final ValueChanged<int> onSeek;
 
@@ -884,20 +982,25 @@ class _ReaderChrome extends StatelessWidget {
               ),
             ),
           ),
-          if (allowText)
+          if (allowText || isIOSPencilKitSupported)
             Material(
               color: bar,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(children: [
-                  ReaderInkToolbar(app: app),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: '打开笔记本',
-                    icon: const Icon(Icons.note_alt_outlined),
-                    onPressed: () => openNotebook(context, app),
-                  ),
+                  if (isIOSPencilKitSupported)
+                    PencilKitToolbar(pageKey: currentPageKey)
+                  else
+                    ReaderInkToolbar(app: app),
+                  if (allowText) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: '打开笔记本',
+                      icon: const Icon(Icons.note_alt_outlined),
+                      onPressed: () => openNotebook(context, app),
+                    ),
+                  ],
                 ]),
               ),
             ),

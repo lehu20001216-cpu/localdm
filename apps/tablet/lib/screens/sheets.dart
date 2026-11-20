@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/app_state.dart';
 import '../data/models.dart';
+import '../data/pencil_kit.dart';
 import '../main.dart';
 import '../widgets/markdown_text.dart';
 import 'talk.dart';
@@ -14,7 +15,7 @@ Future<T?> _sheet<T>(BuildContext context, Widget Function(BuildContext) body) =
         // 面板里改设置时实时重建，背后的页面也同时变化，看得到效果。
         animation: AppScope.of(context),
         builder: (context, _) => SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(28, 0, 28, 24 + MediaQuery.viewInsetsOf(context).bottom),
             child: body(context),
           ),
@@ -96,6 +97,18 @@ Future<void> showReadingSheet(BuildContext context) => _sheet(context, (context)
             onSelectionChanged: (v) => app.update(() => app.themePref = v.first),
           ),
         ),
+        if (isIOSPencilKitSupported)
+          _row(
+            context,
+            '用手指书写',
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Switch(
+                value: app.fingerDrawing,
+                onChanged: app.setFingerDrawing,
+              ),
+            ),
+          ),
         const SizedBox(height: 8),
         Text('屏幕在 App 打开期间保持常亮。字号和读到哪页会存到电脑上，换天再开也在原处。',
             style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14, height: 1.5)),

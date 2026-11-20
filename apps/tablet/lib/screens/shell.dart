@@ -5,6 +5,7 @@ import '../data/app_state.dart';
 import '../main.dart';
 import 'cards.dart';
 import 'reader.dart';
+import 'scratchpad.dart';
 import 'sheets.dart';
 import 'talk.dart';
 
@@ -55,12 +56,14 @@ class _ShellState extends State<Shell> {
       Section.cards,
       Section.talk,
       if (app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0)) Section.handbook,
+      Section.scratchpad,
     ];
     final body = switch (app.section) {
       Section.book => const RoleReader(),
       Section.cards => const CardsScreen(),
       Section.talk => const TalkScreen(),
       Section.handbook => const HandbookReader(),
+      Section.scratchpad => const ScratchpadScreen(),
     };
     final content = Column(children: [
       const OfflineBanner(),
@@ -112,6 +115,7 @@ String _label(Section s) => switch (s) {
       Section.cards => '线索',
       Section.talk => '对话',
       Section.handbook => '手册',
+      Section.scratchpad => '草稿',
     };
 
 Widget _icon(AppState app, Section s, bool selected) {
@@ -120,6 +124,7 @@ Widget _icon(AppState app, Section s, bool selected) {
     Section.cards => selected ? Icons.style : Icons.style_outlined,
     Section.talk => selected ? Icons.forum : Icons.forum_outlined,
     Section.handbook => selected ? Icons.menu_book : Icons.menu_book_outlined,
+    Section.scratchpad => selected ? Icons.draw : Icons.draw_outlined,
   };
   if (s == Section.talk && app.unreadTalk > 0) {
     return Badge(label: Text('${app.unreadTalk}'), child: Icon(icon));

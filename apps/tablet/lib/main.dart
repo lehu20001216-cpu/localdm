@@ -16,6 +16,7 @@ void main() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky); // 全屏：状态栏和导航条从边缘滑出才出现
   final state = AppState();
   await state.load();
+  await state.loadLocalPrefs();
   final link = Uri.base.queryParameters;
   state.applyLink(link);
   // 电脑上的平板服务托管的网页版（/app/）同源直连；装在平板上的 App 连上次存下的地址。

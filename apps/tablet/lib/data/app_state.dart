@@ -4,9 +4,11 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'models.dart';
+import 'pencil_kit.dart';
 import 'reader_notes.dart';
 
 /// App 从打开到进入本局要经过的几步。每一步都是一整屏，不在同一页里插提示。
@@ -14,7 +16,7 @@ enum Stage { connect, waitingStory, preparing, pickRole, inGame }
 
 enum NightMode { off, dim, invert }
 
-enum Section { book, cards, talk, handbook }
+enum Section { book, cards, talk, handbook, scratchpad }
 
 /// App 的全部状态。连上电脑后（[api] 不为空）数据都来自 /tablet/* 接口；
 /// 没连电脑时用 assets/fixtures 的假数据，给原型调试抽屉和 flutter test 用。
@@ -50,6 +52,74 @@ class AppState extends ChangeNotifier {
   int? _generation;
 
   String? get sessionId => _sessionId;
+
+  /// 原生 PencilKit 笔迹使用的本局键（含 generation，重开本局也能区分）。
+  String get pencilSessionKey => '${_sessionId ?? 'prototype-session'}_${_generation ?? catalog.generation}';
+
+  /// 原生 PencilKit 笔迹使用的角色键。
+  String get pencilRoleKey => myRoleId ?? catalog.mine ?? 'prototype-role';
+
+  /// iPad PencilKit「用手指书写」开关：默认关（.pencilOnly），打开即 .anyInput。
+  bool fingerDrawing = false;
+
+  /// iPad 系统 PKToolPicker 工具板可见状态。
+  bool pencilToolPickerVisible = false;
+
+  /// 草稿本页数、当前页与各页背景样式（换局时清空重置）。
+  int scratchpadPageCount = 1;
+  int scratchpadPage = 1;
+  final Map<int, DraftPaperStyle> _scratchpadStyles = {};
+
+  DraftPaperStyle scratchpadStyleFor(int pageNum) =>
+      _scratchpadStyles[pageNum] ?? DraftPaperStyle.blank;
+
+  void setFingerDrawing(bool enabled) {
+    if (fingerDrawing == enabled) return;
+    fingerDrawing = enabled;
+    unawaited(PencilKitBridge.setFingerDrawing(enabled));
+    unawaited(_saveFingerDrawingPref(enabled));
+    notifyListeners();
+  }
+
+  Future<void> _saveFingerDrawingPref(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('localdm.fingerDrawing', enabled);
+    } catch (_) {}
+  }
+
+  void setPencilToolPickerVisible(bool visible) {
+    if (pencilToolPickerVisible == visible) return;
+    pencilToolPickerVisible = visible;
+    unawaited(PencilKitBridge.setToolPickerVisible(visible));
+    notifyListeners();
+  }
+
+  int addScratchpadPage() {
+    scratchpadPageCount += 1;
+    scratchpadPage = scratchpadPageCount;
+    notifyListeners();
+    return scratchpadPage;
+  }
+
+  void setScratchpadPage(int p) {
+    final next = p.clamp(1, scratchpadPageCount);
+    if (scratchpadPage == next) return;
+    scratchpadPage = next;
+    notifyListeners();
+  }
+
+  void setScratchpadStyle(int pageNum, DraftPaperStyle style) {
+    if (_scratchpadStyles[pageNum] == style) return;
+    _scratchpadStyles[pageNum] = style;
+    notifyListeners();
+  }
+
+  void resetScratchpad() {
+    scratchpadPageCount = 1;
+    scratchpadPage = 1;
+    _scratchpadStyles.clear();
+  }
 
   /// 批注和侧边笔记只保存在本设备，严格按本局及所认领角色隔离。
   Future<void> bindReaderNotes() => readerNotes.bind(
@@ -109,6 +179,15 @@ class AppState extends ChangeNotifier {
     page = progress['sourcePageNumber'] as int;
     // 合成服务有一个角色已被别人占着，选角色页才有「已被认领」可看。
     catalog.claimedRoles.add('role-2');
+  }
+
+  /// 真机启动时恢复「用手指书写」开关，并同步给 iOS 原生 PencilKit。
+  Future<void> loadLocalPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      fingerDrawing = prefs.getBool('localdm.fingerDrawing') ?? false;
+      unawaited(PencilKitBridge.setFingerDrawing(fingerDrawing));
+    } catch (_) {}
   }
 
   /// 原型专用：网页版用网址参数直达某一屏，例如 ?stage=inGame&section=cards&page=3。
@@ -250,6 +329,8 @@ class AppState extends ChangeNotifier {
         if (catalog.sessionId != null) {
           _sessionId = catalog.sessionId!.isEmpty ? null : catalog.sessionId;
         }
+        resetScratchpad();
+        unawaited(PencilKitBridge.clearSession(keepSessionKey: pencilSessionKey));
       } else {
         _syncSessionId(catalog.sessionId);
       }
@@ -314,6 +395,10 @@ class AppState extends ChangeNotifier {
     }
     final resetMessages = switchedFromKnown || _nextSequence != 0;
     _sessionId = incomingSessionId;
+    if (switchedFromKnown) {
+      resetScratchpad();
+      unawaited(PencilKitBridge.clearSession(keepSessionKey: pencilSessionKey));
+    }
     if (resetMessages) {
       messages.clear();
       unreadTalk = 0;
