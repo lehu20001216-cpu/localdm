@@ -1,22 +1,30 @@
-# HANDOFF · 2026-11-20 · 修导入管线：让整版图片线索卡、专属卡不靠手工就能导进平板
+# HANDOFF · 2026-11-20 · 导入管线修复已写完，差真剧本验收
 
 ## 现在
-- 瑾园孤花（6 人）在用包 `pkg-5913a3c9f94e-1`，旧包已删。今天手改过：搜证环节挂了「调查线索」「道具」（备份 `%LOCALAPPDATA%\LocalDm\backup-jinyuan-20261120\`）。54 张整版卡是 codex 用仓库外脚本切的，写在 `assets/pkg-5913a3c9f94e.tablet.private.json`。
-- 已提交、未推送：专属卡按角色授权 `9ede3a7`、授权跨重启保存 `977c82f`（存 `%LOCALAPPDATA%\LocalDm\tablet-card-grants.json`）。全套测试通过。
-- 复盘已写：`docs/playtest/2026-11-20-import-retro-jinyuan.md`，未提交。管线断点、代码行号、修复方案 P1/P2 都在里面。
-- 未验证：真软件里搜证环节显示材料、授权重启恢复；真 iPad。
+- 修复在分支 `claude/import-pipeline-fix-58486f`，worktree 在 `D:\2\dev\dm\.claude\worktrees\import-pipeline-fix-58486f`。已提交 `fb04425`（代码）和 `abda4d9`（交接），没合进 main，没推送。复盘里的 P1 1–4、P2 5–7 都做了，定向测试已过。
+- 那个分支的 `HANDOFF.md` 写了每处改了什么、已知缺口，先读它。
+- 子会话做到一半撞了 5 小时额度，停在「开始验收」之前。
+- main 上还有：专属卡授权 `9ede3a7`、授权跨重启保存 `977c82f`、复盘 `4457436`，都没推送。
+- 正在用的剧本库没动：瑾园孤花仍是 `pkg-5913a3c9f94e-1`（codex 手切的旁路清单 + 手工挂的搜证材料，`ContentHash` 和内容对不上）。
 
-## 下一步
-1. 用户确认复盘里的修复方案（P1 1–4、P2 5–7），再问 `OpenPage` 不看环节就能翻页（`TabletSpikeState.cs:492`）要不要一起修。
-2. 确认后先写失败先行测试：`scripts/make-synthetic-fixtures.py` 造 PNG 整版 3×3、PDF 整版、一卡一文件三种；先跑 `TabletAssetBuilder` 现有测试，并用 K7、K16 的命名做回归。
-3. 验收在 `LOCALDM_DATA_ROOT` 指向的隔离目录里，从零导入 K16 和瑾园孤花，全程不手改 JSON。
+## 下一步（在 worktree 里做）
+1. 验收：`LOCALDM_DATA_ROOT` 指向 worktree 下的 `artifacts\accept`，启动 worktree 编出的软件，只在向导里操作，从零导入 `stories/K16-血色唐人街` 和 `stories/9-瑾园孤花（6人）`。用户已接受的标准：
+   - 两本都是 0 个「待确认」组，角色本 6 份；瑾园的道具组归为线索。
+   - K16 共 50 张卡全部 Ready：东逛逛 14、盛昌公寓 21、西逛逛 14、地图 1。
+   - 瑾园：调查线索 33 张 Ready；记忆 21 张 Ready 且都要授权；道具能出卡（AP 卡、人物卡按整版切，海报 1 张）；NotReady 预期为 0。
+   - 领取者用 (a)：自己用 Read 工具看卡背缩略图来指定，6 个角色每人 3–4 张，汇报里只写数字。
+   - 完成页文案里不出现「没挂任何线索」「没准备好」，搜证环节至少挂 1 组。
+   - 用导入出来的包跑规则引擎，从开局到揭晓 0 报错，搜证环节能放出材料（写一个不提交的临时测试驱动 `GameEngine`）。
+   - 全套测试通过；运行日志里有 `Import` 记录。
+2. 验收通过后：问用户要不要合进 main；再用新导入的包替换在用的 5913 包，删掉手改的旁路清单。
 
 ## 先读
-- `docs/playtest/2026-11-20-import-retro-jinyuan.md`（整份）。
-- `LESSONS.md` 末尾 2 条（正反配对、手改包后哈希不符）。
-- `src/LocalDm.Infrastructure/Import/TabletPackagePreparer.cs:60-112`、`TabletAssetBuilder.cs:169-204`、`PdfCardSheet.cs`。
+- worktree 里的 `HANDOFF.md`、`docs/playtest/2026-11-20-import-retro-jinyuan.md`。
+
+## 约束
+- 用户可能是瑾园孤花的玩家：汇报只写数字、文件名、函数名。
+- 读 `stories/` 只在用户级设置里放开了 Read 工具（`Read(//d/2/dev/dm/stories/**)`），Bash 里跑的 python 被拦就停下来问用户，不绕过。
+- 平板角色本翻页不按环节限制，用户已经决定。
 
 ## 等用户回答
-- 修复方案做多大（方案 2 的网格检测 + 向导确认是大头）。
-- 「正 / 反」哪面是卡面：推测这本是「反」，没看原件确认。
-- 旧问题：孽岛疑云旧版本是否删；无文字插图进不进平板；认领是否跨重启保留。
+- 孽岛疑云的旧版本删不删；无文字插图放不放进平板；认领要不要跨重启保留。
