@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/android_ink.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
 import '../data/pencil_kit.dart';
@@ -97,7 +98,7 @@ Future<void> showReadingSheet(BuildContext context) => _sheet(context, (context)
             onSelectionChanged: (v) => app.update(() => app.themePref = v.first),
           ),
         ),
-        if (isIOSPencilKitSupported)
+        if (isIOSPencilKitSupported || isAndroidInkSupported)
           _row(
             context,
             '用手指书写',

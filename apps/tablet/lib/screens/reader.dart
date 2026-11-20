@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/android_ink.dart';
 import '../data/app_state.dart';
 import '../data/pencil_kit.dart';
 import '../data/reader_notes.dart';
@@ -180,6 +181,7 @@ class _PageReaderState extends State<PageReader> {
   PageController? _pages;
   bool? _spread;
   bool _zoomed = false;
+  bool _drawingActive = false;
   bool _seeking = false;
   (Offset, DateTime)? _edgeDown;
   DateTime _edgeTurnedAt = DateTime(0);
@@ -278,7 +280,18 @@ class _PageReaderState extends State<PageReader> {
             ])
           : nativePage;
     } else {
-      final page = _Page(key: ValueKey('page-$p'), asset: widget.asset(p), page: p, available: app.pageCached(p), night: app.night, allowInk: widget.allowText);
+      final page = _Page(
+        key: ValueKey('page-$p'),
+        asset: widget.asset(p),
+        page: p,
+        available: app.pageCached(p),
+        night: app.night,
+        allowInk: widget.allowText,
+        inkPageKey: '${widget.pageKeyPrefix}_$p',
+        onDrawingActiveChanged: (d) {
+          if (d != _drawingActive) setState(() => _drawingActive = d);
+        },
+      );
       child = spread ? GestureDetector(onTap: () => _edgeJustTurned ? null : _openViewer(p), child: page) : page;
     }
     // 翻开那一下：盖页淡出、原稿轻微放大淡入。
@@ -311,9 +324,10 @@ class _PageReaderState extends State<PageReader> {
           PageView.builder(
             controller: _pages,
             itemCount: _viewCount,
-            physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+            physics: (_zoomed || _drawingActive) ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
             onPageChanged: (v) {
               _zoomed = false;
+              _drawingActive = false;
               widget.onPage(_firstPageOf(v));
               if (!_seeking) app.toggleImmersive(true); // 一翻页就收起控件，像实体书；拖滑条时不收
             },
@@ -343,7 +357,7 @@ class _PageReaderState extends State<PageReader> {
                 onZoomChanged: (z) {
                   if (z != _zoomed) setState(() => _zoomed = z);
                 },
-                zoomEnabled: !_covered(first),
+                zoomEnabled: !_covered(first) && !_drawingActive,
                 child: Padding(padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8), child: Center(child: _pageOrCover(app, first, spread: false))),
               );
             },
@@ -495,6 +509,7 @@ class _PageViewerState extends State<PageViewer> {
   late int _page = widget.page;
   double _drag = 0;
   bool _zoomed = false;
+  bool _drawingActive = false;
 
   @override
   void dispose() {
@@ -507,8 +522,8 @@ class _PageViewerState extends State<PageViewer> {
     final app = AppScope.of(context);
     final fade = (1 - _drag.abs() / 400).clamp(0.3, 1.0);
     return GestureDetector(
-      onVerticalDragUpdate: _zoomed ? null : (d) => setState(() => _drag += d.delta.dy),
-      onVerticalDragEnd: _zoomed
+      onVerticalDragUpdate: (_zoomed || _drawingActive) ? null : (d) => setState(() => _drag += d.delta.dy),
+      onVerticalDragEnd: (_zoomed || _drawingActive)
           ? null
           : (d) {
               if (_drag.abs() > 120 || d.velocity.pixelsPerSecond.dy.abs() > 900) {
@@ -526,11 +541,12 @@ class _PageViewerState extends State<PageViewer> {
               child: PageView.builder(
                 controller: _pages,
                 itemCount: widget.lastPage,
-                physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+                physics: (_zoomed || _drawingActive) ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
                 onPageChanged: (i) {
                   setState(() {
                     _page = i + 1;
                     _zoomed = false;
+                    _drawingActive = false;
                   });
                   widget.onPage(_page);
                 },
@@ -554,13 +570,25 @@ class _PageViewerState extends State<PageViewer> {
                   return _ZoomablePage(
                     key: ValueKey('viewer-${i + 1}'),
                     onTap: () {},
-                    zoomEnabled: true,
+                    zoomEnabled: !_drawingActive,
                     onZoomChanged: (z) {
                       if (i + 1 == _page && z != _zoomed) setState(() => _zoomed = z);
                     },
                     child: Padding(
                       padding: const EdgeInsets.all(16),
-                      child: Center(child: _Page(asset: widget.asset(i + 1), page: i + 1, available: app.pageCached(i + 1), night: app.night, allowInk: widget.allowInk)),
+                      child: Center(
+                        child: _Page(
+                          asset: widget.asset(i + 1),
+                          page: i + 1,
+                          available: app.pageCached(i + 1),
+                          night: app.night,
+                          allowInk: widget.allowInk,
+                          inkPageKey: '${widget.pageKeyPrefix}_${i + 1}',
+                          onDrawingActiveChanged: (d) {
+                            if (d != _drawingActive) setState(() => _drawingActive = d);
+                          },
+                        ),
+                      ),
                     ),
                   );
                 },
@@ -581,6 +609,16 @@ class _PageViewerState extends State<PageViewer> {
                 top: 8,
                 left: 60,
                 child: PencilKitToolbar(pageKey: '${widget.pageKeyPrefix}_$_page', compact: true),
+              )
+            else if (isAndroidInkSupported)
+              Positioned(
+                top: 8,
+                left: 60,
+                right: 90,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: AndroidInkToolbar(pageKey: '${widget.pageKeyPrefix}_$_page', compact: true),
+                ),
               ),
             Positioned(
               top: 18,
@@ -602,6 +640,8 @@ class _Page extends StatefulWidget {
     required this.available,
     required this.night,
     this.allowInk = false,
+    this.inkPageKey,
+    this.onDrawingActiveChanged,
   });
 
   final ImageProvider asset;
@@ -609,6 +649,8 @@ class _Page extends StatefulWidget {
   final bool available;
   final NightMode night;
   final bool allowInk;
+  final String? inkPageKey;
+  final ValueChanged<bool>? onDrawingActiveChanged;
 
   @override
   State<_Page> createState() => _PageState();
@@ -681,7 +723,12 @@ class _PageState extends State<_Page> {
                   Image(image: pageImage(widget.asset), fit: BoxFit.fill, gaplessPlayback: true),
                 ),
                 // 批注绘制在夜间模式矩阵外，因此荧光笔和墨迹不会被反色。
-                if (widget.allowInk)
+                if (isAndroidInkSupported && widget.inkPageKey != null)
+                  AndroidInkOverlay(
+                    pageKey: widget.inkPageKey!,
+                    onDrawingActiveChanged: widget.onDrawingActiveChanged,
+                  )
+                else if (widget.allowInk)
                   AnimatedBuilder(
                     animation: app.readerNotes,
                     builder: (context, _) {
@@ -984,7 +1031,7 @@ class _ReaderChrome extends StatelessWidget {
               ),
             ),
           ),
-          if (allowText || isIOSPencilKitSupported)
+          if (allowText || isIOSPencilKitSupported || isAndroidInkSupported)
             Material(
               color: bar,
               child: SingleChildScrollView(
@@ -993,6 +1040,8 @@ class _ReaderChrome extends StatelessWidget {
                 child: Row(children: [
                   if (isIOSPencilKitSupported)
                     PencilKitToolbar(pageKey: currentPageKey)
+                  else if (isAndroidInkSupported)
+                    AndroidInkToolbar(pageKey: currentPageKey)
                   else
                     ReaderInkToolbar(app: app),
                   if (allowText) ...[

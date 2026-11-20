@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'android_ink.dart';
 import 'api.dart';
 import 'models.dart';
 import 'pencil_kit.dart';
@@ -41,6 +42,7 @@ class AppState extends ChangeNotifier {
   late TableUi ui;
   final List<PublicMessage> messages = [];
   final ReaderNotes readerNotes = ReaderNotes();
+  final AndroidInkController androidInk = AndroidInkController();
   final Map<String, CardViewState> cardViews = {};
   final Map<String, CardViewState> _lastServerCardViews = {};
   final Map<String, int> _cardViewLocalSeq = {};
@@ -300,6 +302,7 @@ class AppState extends ChangeNotifier {
     api?.close();
     api = null;
     readerNotes.dispose();
+    androidInk.dispose();
     super.dispose();
   }
 
@@ -331,6 +334,7 @@ class AppState extends ChangeNotifier {
         }
         resetScratchpad();
         unawaited(PencilKitBridge.clearSession(keepSessionKey: pencilSessionKey));
+        androidInk.clearOtherSessions(pencilSessionKey);
       } else {
         _syncSessionId(catalog.sessionId);
       }
@@ -398,6 +402,7 @@ class AppState extends ChangeNotifier {
     if (switchedFromKnown) {
       resetScratchpad();
       unawaited(PencilKitBridge.clearSession(keepSessionKey: pencilSessionKey));
+      androidInk.clearOtherSessions(pencilSessionKey);
     }
     if (resetMessages) {
       messages.clear();

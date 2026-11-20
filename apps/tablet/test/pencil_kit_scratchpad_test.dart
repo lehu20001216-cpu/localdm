@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:localdm_tablet/data/android_ink.dart';
 import 'package:localdm_tablet/data/app_state.dart';
 import 'package:localdm_tablet/data/pencil_kit.dart';
 import 'package:localdm_tablet/main.dart';
@@ -11,10 +12,12 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     debugForceIOSPencilKit = null;
+    debugForceAndroidInk = null;
   });
 
   tearDown(() {
     debugForceIOSPencilKit = null;
+    debugForceAndroidInk = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('localdm/pencil_kit'), null);
   });
@@ -99,8 +102,9 @@ void main() {
     );
   });
 
-  testWidgets('非 iOS 模式（安卓/桌面）不显示「用手指书写」开关，保持原 Flutter 画笔', (tester) async {
+  testWidgets('桌面/网页模式（非 iOS/Android）不显示「用手指书写」开关，保持原 Flutter 画笔', (tester) async {
     debugForceIOSPencilKit = false;
+    debugForceAndroidInk = false;
     final app = AppState();
     await tester.runAsync(app.load);
     app.applyLink({'stage': 'inGame', 'section': 'book', 'opened': '3'});

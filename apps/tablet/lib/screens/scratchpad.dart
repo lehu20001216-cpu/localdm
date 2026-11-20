@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../data/android_ink.dart';
 import '../data/pencil_kit.dart';
 import '../main.dart';
 import 'sheets.dart';
@@ -18,6 +19,7 @@ class ScratchpadScreen extends StatefulWidget {
 class _ScratchpadScreenState extends State<ScratchpadScreen> {
   PageController? _pages;
   bool _zoomed = false;
+  bool _drawingActive = false;
 
   @override
   void dispose() {
@@ -100,7 +102,10 @@ class _ScratchpadScreenState extends State<ScratchpadScreen> {
                     onSelectionChanged: (v) => app.setScratchpadStyle(currentPage, v.first),
                   ),
                   const SizedBox(width: 8),
-                  if (isIOSPencilKitSupported) PencilKitToolbar(pageKey: pageKey),
+                  if (isIOSPencilKitSupported)
+                    PencilKitToolbar(pageKey: pageKey)
+                  else if (isAndroidInkSupported)
+                    AndroidInkToolbar(pageKey: pageKey),
                   const QuickSayButton(),
                   IconButton(
                     tooltip: '阅读设置',
@@ -119,9 +124,14 @@ class _ScratchpadScreenState extends State<ScratchpadScreen> {
           child: PageView.builder(
             controller: _pages,
             itemCount: pageCount,
-            physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+            physics: (_zoomed || _drawingActive)
+                ? const NeverScrollableScrollPhysics()
+                : const PageScrollPhysics(),
             onPageChanged: (index) {
-              setState(() => _zoomed = false);
+              setState(() {
+                _zoomed = false;
+                _drawingActive = false;
+              });
               app.setScratchpadPage(index + 1);
             },
             itemBuilder: (context, index) {
@@ -139,6 +149,20 @@ class _ScratchpadScreenState extends State<ScratchpadScreen> {
                       if (z != _zoomed) setState(() => _zoomed = z);
                     },
                   ),
+                );
+              }
+              if (isAndroidInkSupported) {
+                return _AndroidDraftPage(
+                  key: ValueKey('scratch-android-$pageNum-${app.pencilSessionKey}-${app.pencilRoleKey}'),
+                  pageKey: 'scratch_$pageNum',
+                  style: style,
+                  drawingActive: _drawingActive,
+                  onZoomChanged: (z) {
+                    if (z != _zoomed) setState(() => _zoomed = z);
+                  },
+                  onDrawingActiveChanged: (d) {
+                    if (d != _drawingActive) setState(() => _drawingActive = d);
+                  },
                 );
               }
               return Center(
@@ -202,4 +226,74 @@ class _FallbackDraftPaperPainter extends CustomPainter {
   @override
   bool shouldRepaint(_FallbackDraftPaperPainter oldDelegate) =>
       oldDelegate.style != style || oldDelegate.isDark != isDark;
+}
+
+class _AndroidDraftPage extends StatefulWidget {
+  const _AndroidDraftPage({
+    super.key,
+    required this.pageKey,
+    required this.style,
+    required this.drawingActive,
+    required this.onZoomChanged,
+    required this.onDrawingActiveChanged,
+  });
+
+  final String pageKey;
+  final DraftPaperStyle style;
+  final bool drawingActive;
+  final ValueChanged<bool> onZoomChanged;
+  final ValueChanged<bool> onDrawingActiveChanged;
+
+  @override
+  State<_AndroidDraftPage> createState() => _AndroidDraftPageState();
+}
+
+class _AndroidDraftPageState extends State<_AndroidDraftPage> {
+  final _zoom = TransformationController();
+
+  @override
+  void initState() {
+    super.initState();
+    _zoom.addListener(() {
+      widget.onZoomChanged(_zoom.value.getMaxScaleOnAxis() > 1.01);
+    });
+  }
+
+  @override
+  void dispose() {
+    _zoom.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return InteractiveViewer(
+      transformationController: _zoom,
+      minScale: 1,
+      maxScale: 4,
+      panEnabled: !widget.drawingActive,
+      scaleEnabled: !widget.drawingActive,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: AspectRatio(
+            aspectRatio: 1 / math.sqrt2,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Stack(fit: StackFit.expand, children: [
+                CustomPaint(
+                  painter: _FallbackDraftPaperPainter(style: widget.style, isDark: isDark),
+                ),
+                AndroidInkOverlay(
+                  pageKey: widget.pageKey,
+                  onDrawingActiveChanged: widget.onDrawingActiveChanged,
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

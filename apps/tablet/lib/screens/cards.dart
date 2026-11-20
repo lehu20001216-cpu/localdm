@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/android_ink.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
 import '../data/pencil_kit.dart';
@@ -272,6 +273,7 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
   bool _initializedSide = false;
   bool _targetBack = false;
   bool _wasZoomed = false;
+  bool _drawingActive = false;
   double? _lastGlobalY;
 
   bool get _hasBack => widget.card.hasBack;
@@ -412,7 +414,18 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
     }
     Widget face(String side) => ClipRRect(
           borderRadius: BorderRadius.circular(16),
-          child: nightFilter(app.night, Image(image: _face(side), fit: BoxFit.contain)),
+          child: Stack(fit: StackFit.passthrough, children: [
+            nightFilter(app.night, Image(image: _face(side), fit: BoxFit.contain)),
+            if (isAndroidInkSupported)
+              Positioned.fill(
+                child: AndroidInkOverlay(
+                  pageKey: 'card_${widget.card.cardId}_$side',
+                  onDrawingActiveChanged: (d) {
+                    if (d != _drawingActive) setState(() => _drawingActive = d);
+                  },
+                ),
+              ),
+          ]),
         );
 
     final card = GestureDetector(
@@ -443,6 +456,8 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
               transformationController: _zoom,
               minScale: 1,
               maxScale: 4,
+              panEnabled: !_drawingActive,
+              scaleEnabled: !_drawingActive,
               onInteractionStart: (details) {
                 _lastGlobalY = !_wasZoomed && details.pointerCount == 1 ? details.focalPoint.dy : null;
               },
@@ -490,6 +505,11 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
                 onPressed: widget.onOpenViewer,
                 icon: const Icon(Icons.zoom_in_rounded),
                 label: const Text('放大查看'),
+              ),
+            if (isAndroidInkSupported)
+              AndroidInkToolbar(
+                pageKey: 'card_${widget.card.cardId}_${_flip.value > 0.5 && _hasBack ? 'back' : 'front'}',
+                compact: widget.zoomable,
               ),
           ],
         ),
