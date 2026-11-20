@@ -13,5 +13,6 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     PencilCanvasPlugin.register(with: engineBridge.pluginRegistry)
+    RolePdfExportPlugin.register(with: engineBridge.pluginRegistry)
   }
 }

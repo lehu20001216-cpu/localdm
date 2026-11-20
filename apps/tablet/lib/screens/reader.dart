@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../data/app_state.dart';
 import '../data/pencil_kit.dart';
 import '../data/reader_notes.dart';
+import '../data/role_pdf_exporter.dart';
 import '../main.dart';
 import 'sheets.dart';
 import 'notebook.dart';
@@ -974,6 +975,7 @@ class _ReaderChrome extends StatelessWidget {
                       Text('${labelOf(view)} · 共 $pageCount 页', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14)),
                     ]),
                   ),
+                  if (allowText) ExportRolePdfButton(app: app),
                   if (allowText) const ModeSwitch(),
                   const SizedBox(width: 8),
                   const QuickSayButton(),
@@ -1138,6 +1140,7 @@ class _TextReaderState extends State<TextReader> {
               child: Text('${app.myRole?.displayName ?? ''} 的角色本 · 文字版',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
             ),
+            ExportRolePdfButton(app: app),
             const ModeSwitch(),
             const SizedBox(width: 8),
             const QuickSayButton(),
