@@ -287,7 +287,8 @@ class _ScratchpadPaneState extends State<ScratchpadPane> {
           backgroundStyle: style,
           zoomEnabled: true,
           onZoomChanged: (z) {
-            if (z != _zoomed) setState(() => _zoomed = z);
+            final current = app.scratchpadPage.clamp(1, app.scratchpadPageCount);
+            if (pageNum == current && z != _zoomed) setState(() => _zoomed = z);
           },
         ),
       );

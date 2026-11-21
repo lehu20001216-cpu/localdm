@@ -155,6 +155,22 @@ void main() {
     expect(pencilCalls.last.arguments, {'visible': true});
   });
 
+  testWidgets('还没点开线索页时，全部卡正面已在后台预加载（线索页一打开就看得见）', (tester) async {
+    PaintingBinding.instance.imageCache.clear();
+    resetCardPreload();
+    await pump(tester, landscape, {'stage': 'inGame', 'section': 'book'});
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+
+    final app = AppScope.of(tester.element(find.byType(Scaffold).first));
+    final cards = app.catalog.cards.where((c) => c.isAvailable).toList();
+    expect(cards, isNotEmpty);
+    for (final card in cards) {
+      final key = await cardFace(app, card.cardId, 'front').obtainKey(ImageConfiguration.empty);
+      expect(PaintingBinding.instance.imageCache.statusForKey(key).untracked, isFalse, reason: card.cardId);
+    }
+  });
+
   testWidgets('[iPad 原生] 第二轮 B/C/D：全屏无外层下滑手势、翻面复用同一原生画布、进线索页预加载缓存命中', (tester) async {
     debugForceIOSPencilKit = true;
     await pump(tester, landscape, {'stage': 'inGame', 'section': 'cards'});

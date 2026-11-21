@@ -29,10 +29,25 @@ bool get isIOSPencilKitSupported =>
 
 /// 只用笔写字：笔落下立即归画布认领，外层翻页、缩放、下滑关闭只收得到手指。
 const stylusKinds = {PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus};
+const _fingerKinds = {PointerDeviceKind.touch};
 
 final pencilOnlyGestureRecognizers = <Factory<OneSequenceGestureRecognizer>>{
-  Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer(supportedDevices: stylusKinds)),
+  Factory<EagerGestureRecognizer>(() => EagerGestureRecognizer(supportedDevices: stylusKinds)),
 };
+
+Set<Factory<OneSequenceGestureRecognizer>> buildNativePencilGestureRecognizers({
+  required bool tapEnabled,
+  required bool longPressEnabled,
+  required bool dismissEnabled,
+}) =>
+    <Factory<OneSequenceGestureRecognizer>>{
+      Factory<EagerGestureRecognizer>(() => EagerGestureRecognizer(supportedDevices: stylusKinds)),
+      if (tapEnabled) Factory<TapGestureRecognizer>(() => TapGestureRecognizer(supportedDevices: _fingerKinds)),
+      if (longPressEnabled)
+        Factory<LongPressGestureRecognizer>(() => LongPressGestureRecognizer(supportedDevices: _fingerKinds)),
+      if (dismissEnabled)
+        Factory<VerticalDragGestureRecognizer>(() => VerticalDragGestureRecognizer(supportedDevices: _fingerKinds)),
+    };
 
 class PencilKitBridge {
   PencilKitBridge._();
@@ -60,12 +75,12 @@ class PencilKitBridge {
   static Future<void> clearPage({
     required String sessionKey,
     required String roleId,
-    required String pageKey,
+    String? pageKey,
   }) =>
       _invoke('clearPage', {
         'sessionKey': sessionKey,
         'roleId': roleId,
-        'pageKey': pageKey,
+        'pageKey': ?pageKey,
       });
 
   static Future<void> clearSession({String? keepSessionKey}) =>
@@ -123,21 +138,44 @@ class _NativePencilPageState extends State<NativePencilPage> {
   Uint8List? _fakeBytes;
   String? _loadedAsset;
   bool _nativeReady = false;
+  late Set<Factory<OneSequenceGestureRecognizer>> _gestureRecognizers;
+
+  bool get _tapEnabled => widget.onTap != null;
+  bool get _longPressEnabled => widget.onLongPress != null;
+  bool get _dismissEnabled => widget.onDismissDragUpdate != null || widget.onDismissDragEnd != null;
 
   @override
   void initState() {
     super.initState();
+    _gestureRecognizers = buildNativePencilGestureRecognizers(
+      tapEnabled: _tapEnabled,
+      longPressEnabled: _longPressEnabled,
+      dismissEnabled: _dismissEnabled,
+    );
     _loadFakeAssetIfNeeded();
   }
 
   @override
   void didUpdateWidget(covariant NativePencilPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldTap = oldWidget.onTap != null;
+    final oldLongPress = oldWidget.onLongPress != null;
+    final oldDismiss = oldWidget.onDismissDragUpdate != null || oldWidget.onDismissDragEnd != null;
+    if (oldTap != _tapEnabled || oldLongPress != _longPressEnabled || oldDismiss != _dismissEnabled) {
+      _gestureRecognizers = buildNativePencilGestureRecognizers(
+        tapEnabled: _tapEnabled,
+        longPressEnabled: _longPressEnabled,
+        dismissEnabled: _dismissEnabled,
+      );
+    }
+    if (oldWidget.pageKey != widget.pageKey ||
+        oldWidget.apiPath != widget.apiPath ||
+        oldWidget.fakeAsset != widget.fakeAsset ||
+        oldWidget.backgroundStyle != widget.backgroundStyle) {
+      _nativeReady = false;
+    }
     if (oldWidget.fakeAsset != widget.fakeAsset) {
       _loadFakeAssetIfNeeded();
-    }
-    if (oldWidget.pageKey != widget.pageKey || oldWidget.apiPath != widget.apiPath) {
-      _nativeReady = false;
     }
     _pushConfig();
   }
@@ -211,6 +249,8 @@ class _NativePencilPageState extends State<NativePencilPage> {
     _viewChannel = channel;
     channel.setMethodCallHandler((call) async {
       switch (call.method) {
+        case 'onReady':
+          if (!_nativeReady && mounted) setState(() => _nativeReady = true);
         case 'onZoomChanged':
           final args = call.arguments as Map<dynamic, dynamic>?;
           widget.onZoomChanged?.call(args?['zoomed'] == true);
@@ -226,12 +266,6 @@ class _NativePencilPageState extends State<NativePencilPage> {
           final args = call.arguments as Map<dynamic, dynamic>?;
           final vy = (args?['velocityY'] as num?)?.toDouble() ?? 0;
           widget.onDismissDragEnd?.call(vy);
-        case 'onReady':
-          final args = call.arguments as Map<dynamic, dynamic>?;
-          final readyPageKey = args?['pageKey'] as String?;
-          if (mounted && (readyPageKey == null || readyPageKey == widget.pageKey) && !_nativeReady) {
-            setState(() => _nativeReady = true);
-          }
       }
     });
     _pushConfig();
@@ -264,18 +298,21 @@ class _NativePencilPageState extends State<NativePencilPage> {
             creationParams: _buildParams(app),
             creationParamsCodec: const StandardMessageCodec(),
             onPlatformViewCreated: _onPlatformViewCreated,
-            gestureRecognizers: pencilOnlyGestureRecognizers,
+            gestureRecognizers: _gestureRecognizers,
           );
     if (placeholder == null) return surface;
-    final bool showNative = kIsWeb || defaultTargetPlatform != TargetPlatform.iOS || _nativeReady;
+    // 原生画布底色透明，始终叠在占位图上：原生原稿图没加载出来也照样能写、能点。
+    // 不能等原生「就绪」再显示 UiKitView——Opacity 0 的平台视图不参与合成，笔和点击全部收不到。
+    // 原生就绪后撤掉底层占位图，避免缩放/回弹时露出静止占位图造成重影。
     return Stack(fit: StackFit.expand, children: [
-      Center(
-        child: nightFilter(
-          app.night,
-          Image(image: placeholder, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox()),
+      if (!_nativeReady)
+        Center(
+          child: nightFilter(
+            app.night,
+            Image(image: placeholder, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox()),
+          ),
         ),
-      ),
-      Opacity(opacity: showNative ? 1.0 : 0.0, child: surface),
+      surface,
     ]);
   }
 }
@@ -287,7 +324,7 @@ class PencilKitToolbar extends StatelessWidget {
     this.compact = false,
   });
 
-  final String pageKey;
+  final String? pageKey;
   final bool compact;
 
   @override

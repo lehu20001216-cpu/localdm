@@ -1,30 +1,25 @@
-# HANDOFF · 2026-11-21 · 正式命令行导入 + 「准备剧本」skill；《瑾园孤花》按 skill 重备并导入真实目录
+# HANDOFF · 2026-11-21 · 修平板笔迹/线索加载，等用户批准提交并重打 IPA/APK
 
-## 从哪接着干
-1. **《瑾园孤花》已按 skill 全流程重备并导入真实目录**：新包 `pkg-3df701d96854`，8 个环节，线索卡 63 张全可用，21 张专属，领取者都在。手册按页分层（用户拍板）。旧包 `pkg-a605b8e51212`、3 局旧局、导入前的 `card-layouts.json` 和存档库在 `%LOCALAPPDATA%\LocalDm\backup-replaced-20261121-161527`。
-   - 准备材料在 `artifacts/prepare/瑾园孤花/`（含剧情，不给用户直接看）。两轮核对：第一轮 20 条，修了 18 条；第二轮五项通过，留 2 条 P3（开场提示漏两个小点；第 1 步发人物卡的说法是推断，依据已注明）。
-   - 人物卡正反面已改正（`FaceMirrored`）；道具组、记忆组改在第 1 步发放，调查线索仍在第 4 步。
-2. **专属卡已改全开**（`c667ecb`，用户 11-21 拍板）：所有平板任何时候能看全部线索卡，清单里仍记归属。授权逻辑（`TabletSpikeState` 的 `_cardGrants`、PC 平板面板的授权栏）因此不再触发，先没拆，确定不要按角色发卡后整块删掉。剧本库「有一局存档暂时打不开」红框已删。新 PC 安装包 16:33 已静默装到本机，发布版核验《瑾园孤花》平板卡数 63。
-3. **待用户决定（P2）**：平板清单不单独标出真相页，手册 12 页都算公开手册页。按「全开」规则，内容都能看到，只是平板上不分「手册 / 真相」。要分开显示需要改 `TabletPackagePreparer`。
-4. 待用户验收：在 PC 剧本库打开《瑾园孤花》详情页，确认能开局；在平板上看人物卡正反面。
-5. **剧本库不再有任何旧存档提示**：「上一局还没走完 / 继续这一局」卡片已删，翻开同一本自动接上次进度（局号按包固定）；两局《孽岛疑云》孤儿存档已删，备份在 `%LOCALAPPDATA%\LocalDm\backup-orphans-20261121`。删卡片后的 PC 安装包还没出、没装。
-6. **提交前检查改成只跑相关测试**：`scripts/check.ps1 -StagedOnly` 选改到的测试文件和引用改动类型的测试文件，超过 15 个才跑全套；全套挪到 `Publish.ps1` 出包前。提交前要用户批准，一串改动只提交一次。
-7. 工作流文档「软件要改的地方」#2、#4 未做。
+## 现在
+- **工作区有未提交改动，等用户批准**（提交前必须用户说可以，见项目 CLAUDE.md）：
+  - `apps/tablet/lib/data/pencil_kit.dart`：去掉「原生就绪前 Opacity 0」，图片页原生画布始终叠在占位图上（修 iPad 图片页写不了字、单击不放大）。
+  - `apps/tablet/lib/screens/cards.dart`、`shell.dart`、`main.dart`：卡墙/详情/全屏共用 `cardFace()`；外壳一进游戏 `preloadCardFronts`；ImageCache 768MB。
+  - `apps/tablet/test/ipad_native_parity_test.dart`：新测试「还没点开线索页时全部卡正面已预加载」。
+- 已验证：flutter analyze 0 问题；`ipad_native_parity_test`、`batch1_bugs_test`、`pencil_kit_scratchpad_test` 35 个通过。
+- 未验证：真 iPad 上写字、单击放大、线索墙加载速度；原生端 URLSession 下载原稿图是否失败（推测 ATS/网络，未核实）。
+- PC：16:55 安装包已装本机（含专属卡全开、无旧存档提示/续局卡）；四本剧本发布版核验状态码全 200。《瑾园孤花》新包 `pkg-3df701d96854`。
 
-## 本轮做了
-- `cefbb22` 及之后的提交：`LocalDm.Probe --import-script`。
-  - 读剧本文件夹和 `.flow.json`，分组类别取 `Layering.GroupKinds`；版式和专属卡领取者沿用 `assets/card-layouts.json`（领取者就存在那里的 `Recipients`，按源文件 hash）；`--layouts` 可并入新版式。
-  - 建包走 `ScriptImportService.BuildAsync`，识别只读缓存，缺文件就停；建包前跑 `FlowSpoilerCheck`，有照抄就停。
-  - 同名旧包的 `.json`、`.flow.json`、`<包号>.tablet*.json` 挪进 `backup-replaced-<时间>`；存档库用 `VACUUM INTO` 整库留底后删绑旧包的局。
-  - 旧局按两路找：挪走的包号，加上存档库 `packages` 表里同标题的包号（包文件早已不在的旧版本）。演练副本里清掉了 3 局这种旧版瑾园的局。
-  - 建包失败的回滚（挪回旧文件、删新包文件、还原 `card-layouts.json`）没有测试，也没实跑过。
-- 识别缓存现在也记「跑完但没字」的文件（空记录），纯图卡不再每次重识别，只读缓存的导入也不会被它们挡住。
-- 风险：MinerU 偶尔返回空结果时会被缓存成空白，要删掉 `ocr-cache/<文件sha256>.json` 才会重新识别。
-- 演练（最终代码，`--data artifacts/import-dryrun-final`）：8 个环节，63 张卡全可用、21 张专属且领取者都在。平板清单除 `PreparedAt` 外与真实目录逐项相同，包文件逐字节相同。新包号与旧包号相同（`pkg-a605b8e51212`，包号按内容算）。真实数据目录没动。
+## 下一步
+1. 用户批准后：`git add` 上述 5 个文件并提交（钩子只跑相关 Flutter 测试）。
+2. 打 IPA：`pwsh -File scripts/build-ipa-remote.ps1`（推 xburner23412/localdm-ipa，拉回 `artifacts/ipa/`），复制成 `artifacts/绘合·Paletale.ipa`；打 APK：`pwsh apps/tablet/tool/flutter.ps1 build apk --release` 后复制成 `artifacts/绘合·Paletale.apk`。
+3. 用户要先做一轮「笔记与手指操作」潜在问题排查：提示词见上一会话 `/deepen` 输出（审查 `pencil_kit.dart`、`PencilCanvasPlugin.swift`、`reader.dart`、`cards.dart`、`scratchpad.dart`、`android_ink.dart` 的手势与笔迹链路，真机清单验收）。
 
-## 待用户真机验收（上一轮留下，仍未验；三端安装包路径见提交 2404eac 的 HANDOFF）
-1. 《瑾园孤花》道具组只有人物卡（8）与海报（1），秘密线索 00 排在组尾。
-2. 线索卡「标记已看过 / 取消已看过」两台平板互相同步。
-3. 竖卡/海报在卡墙和全屏完整显示；iPad 内存表现。
-4. 秘密线索与人物卡的正反面是否猜反（核对已确认人物卡配反，见上）。
-5. iPad 原生画布：双栏同步、双指缩放平移、下拉关闭、翻面不跳。
+## 先读
+- `LESSONS.md` 末尾三条（Opacity 0 平台视图、线索缓存键、钩子挑测试的盲区）。
+- `.agents/skills/prepare-script/SKILL.md`、`docs/prepare/script-preparation-workflow.md`（#2、#4 未做）。
+- 提交：`cefbb22`…`8336692`（导入命令、skill、专属卡全开、删旧存档提示、钩子只跑相关测试）。
+
+## 等用户回答
+- 是否批准提交上面 5 个文件并重打 IPA/APK。
+- 平板清单是否要单独分出「真相」页（P2，现在 12 页都算手册）。
+- 专属卡授权代码已不触发，是否整块删掉。

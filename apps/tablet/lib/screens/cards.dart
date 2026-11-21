@@ -31,26 +31,30 @@ class CardsScreen extends StatefulWidget {
   State<CardsScreen> createState() => _CardsScreenState();
 }
 
-class _CardsScreenState extends State<CardsScreen> {
-  static const int _maxPreloadCards = 48;
-  String? _selected;
-  String? _preloadedKey;
+/// 卡墙小图、详情、全屏共用的卡面图片：同一个缓存键，下载、解码一次处处可用。
+ImageProvider cardFace(AppState app, String cardId, String side) =>
+    pageImage(app.image(cardPath(cardId, side), 'assets/fake/${cardId}_$side.jpg'));
 
-  void _preloadFrontImages(AppState app, List<ClueCard> orderedCards) {
-    final available = orderedCards.where((c) => c.isAvailable).take(_maxPreloadCards).toList();
-    if (available.isEmpty) return;
-    final key = '${app.catalog.storyTitle}|${app.catalog.generation}|${available.map((c) => c.cardId).join(',')}';
-    if (_preloadedKey == key) return;
-    _preloadedKey = key;
+String? _preloadedKey;
 
-    // 按墙上顺序后台预加载所有卡正面，与详情页/全屏用完全一致的 pageImage provider，保证点小框右侧立刻出图。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final urls = <String>[];
+@visibleForTesting
+void resetCardPreload() => _preloadedKey = null;
+
+/// 一进游戏（不必先点开线索页）就按墙上顺序后台预加载全部卡正面：用户要求线索页一打开就全部看得见。
+/// 外壳每次重建都会调，同一批卡只预加载一次。
+void preloadCardFronts(BuildContext context, AppState app) {
+  final available = _orderCardsForWall(app.catalog.cards).where((c) => c.isAvailable).toList();
+  if (available.isEmpty) return;
+  final key = '${app.catalog.storyTitle}|${app.catalog.generation}|${app.myRoleId}|${available.map((c) => c.cardId).join(',')}';
+  if (_preloadedKey == key) return;
+  _preloadedKey = key;
+
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!context.mounted) return;
+    final urls = <String>[];
       final api = app.api;
       for (final card in available) {
-        final provider = pageImage(app.image(cardPath(card.cardId, 'front'), 'assets/fake/${card.cardId}_front.jpg'));
-        precacheImage(provider, context);
+        precacheImage(cardFace(app, card.cardId, 'front'), context);
         if (isIOSPencilKitSupported && api != null) {
           urls.add(
             api.base
@@ -64,14 +68,17 @@ class _CardsScreenState extends State<CardsScreen> {
       if (isIOSPencilKitSupported && urls.isNotEmpty) {
         PencilKitBridge.preloadImages(urls, deviceHeader: api?.device);
       }
-    });
-  }
+  });
+}
+
+class _CardsScreenState extends State<CardsScreen> {
+  String? _selected;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final cards = _orderCardsForWall(app.catalog.cards);
-    _preloadFrontImages(app, cards);
+    preloadCardFronts(context, app);
     return LayoutBuilder(builder: (context, c) {
       final twoPane = c.maxWidth >= 840;
       final selected = cards.where((x) => x.cardId == _selected && x.isAvailable).firstOrNull ??
@@ -236,13 +243,7 @@ class _CardTile extends StatelessWidget {
                             tag: card.cardId,
                             child: nightFilter(
                               app.night,
-                              Image(
-                                image: ResizeImage(
-                                  app.image(cardPath(card.cardId, 'front'), 'assets/fake/${card.cardId}_front.jpg'),
-                                  width: 480,
-                                ),
-                                fit: BoxFit.contain,
-                              ),
+                              Image(image: cardFace(app, card.cardId, 'front'), fit: BoxFit.contain, gaplessPlayback: true),
                             ),
                           ),
                           if (app.cardView(card.cardId).seen)

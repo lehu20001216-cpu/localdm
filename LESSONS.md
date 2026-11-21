@@ -39,3 +39,6 @@
 - 整版图片线索卡在平板上一张都打不开、原因码全是 PairingConflict → 卡背正则只认「背/back/b」不认「反」，编号只取数字（调查1、随身物品1 撞号），图片也没有整版切卡路径（见 `docs/playtest/2026-11-20-import-retro-jinyuan.md`）→ 已修（2026-11-20，`claude/import-pipeline-fix-58486f`）：整版在导入向导第 5 步确认，版式按源文件 hash 存 `assets/card-layouts.json`；别手写清单绕过，先看清单里的 NotReadyReason 和运行日志 `Import` 行。
 - 直接改 `packages/*.json` 的环节（如给搜证挂材料）后 `ContentHash` 不再匹配内容，软件复现不出这份包；走「重新整理流程」又会换 `PackageId`，按旧编号命名的旁路清单失联 → 手改只当临时救急，并在 HANDOFF 写明。
 - 验收时要看剧本卡的版式，Bash 里的 python 读 `stories/` 会被拦 → 不绕过 → 在导入向导第 5 步勾「按角色领取」显示列表面小图，截软件窗口看；平板清单里 `FrontAssetId` 是列表面（卡背/标签），`BackAssetId` 是翻过来的卡面正文，裁标签只裁 Front。
+- iPad 图片页笔写不上、单击不放大，草稿页正常 → `NativePencilPage` 用 `Opacity(0)` 等原生 `onReady` 才显示，Opacity 0 的平台视图不合成、收不到触摸；测试宿主不是 iOS，这段逻辑在 flutter test 里不生效，测试抓不到 → 原生画布一律直接显示（底色透明叠在占位图上）；动 iPad 原生画布显示/手势的改动必须真机验过再交 IPA。
+- 线索墙一张张慢慢出 → 卡墙小图（`ResizeImage` 480）和预加载（`pageImage` 1100）缓存键不同、预加载要等进线索页、默认 ImageCache 100MB 会挤掉 → 三处共用 `cardFace()`，外壳一进游戏就 `preloadCardFronts`，缓存调到 768MB；测试按 `cardFace` 的 key 查 `statusForKey`，别只查 currentSize>0。
+- 提交钩子按「引用改动类型的测试文件」挑测试，只认名字直接引用 → 间接用到的测试漏掉，由 `Publish.ps1` 出包前的全套兜底。

@@ -8,6 +8,11 @@ final class PencilNoteStore {
 
   private let fileManager = FileManager.default
   private let ioQueue = DispatchQueue(label: "localdm.pencilkit.store", qos: .utility)
+  private var memoryCache: [String: PKDrawing] = [:]
+
+  private func cacheKey(sessionKey: String, roleId: String, pageKey: String) -> String {
+    "\(sanitize(sessionKey))|\(sanitize(roleId))|\(sanitize(pageKey))"
+  }
 
   private var rootDirectory: URL {
     let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -29,18 +34,35 @@ final class PencilNoteStore {
       .appendingPathComponent("\(sanitize(pageKey)).pkdrawing", isDirectory: false)
   }
 
-  func loadDrawing(sessionKey: String, roleId: String, pageKey: String) -> PKDrawing {
-    let url = fileURL(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
-    guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-      return PKDrawing()
+  func cacheDrawing(_ drawing: PKDrawing, sessionKey: String, roleId: String, pageKey: String) {
+    let key = cacheKey(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+    ioQueue.async {
+      self.memoryCache[key] = drawing
     }
-    return (try? PKDrawing(data: data)) ?? PKDrawing()
+  }
+
+  func loadDrawing(sessionKey: String, roleId: String, pageKey: String) -> PKDrawing {
+    let key = cacheKey(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+    let url = fileURL(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+    return ioQueue.sync {
+      if let cached = self.memoryCache[key] {
+        return cached
+      }
+      guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+        return PKDrawing()
+      }
+      let loaded = (try? PKDrawing(data: data)) ?? PKDrawing()
+      self.memoryCache[key] = loaded
+      return loaded
+    }
   }
 
   func saveDrawing(_ drawing: PKDrawing, sessionKey: String, roleId: String, pageKey: String, sync: Bool = false) {
+    let key = cacheKey(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
     let data = drawing.dataRepresentation()
     let url = fileURL(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
     let work = {
+      self.memoryCache[key] = drawing
       let dir = url.deletingLastPathComponent()
       try? self.fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
       if drawing.strokes.isEmpty {
@@ -57,8 +79,10 @@ final class PencilNoteStore {
   }
 
   func clearPage(sessionKey: String, roleId: String, pageKey: String) {
+    let key = cacheKey(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
     let url = fileURL(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
     ioQueue.async {
+      self.memoryCache.removeValue(forKey: key)
       try? self.fileManager.removeItem(at: url)
     }
   }
@@ -66,6 +90,11 @@ final class PencilNoteStore {
   func clearOtherSessions(keeping keepSessionKey: String?) {
     let keepName = keepSessionKey.map { sanitize($0) }
     ioQueue.async {
+      if let keepName = keepName {
+        self.memoryCache = self.memoryCache.filter { $0.key.hasPrefix("\(keepName)|") }
+      } else {
+        self.memoryCache.removeAll()
+      }
       guard let entries = try? self.fileManager.contentsOfDirectory(
         at: self.rootDirectory,
         includingPropertiesForKeys: nil,
@@ -300,9 +329,17 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
     targetView(pageKey: pageKey)?.performRedo()
   }
 
-  func clearPage(sessionKey: String, roleId: String, pageKey: String) {
-    PencilNoteStore.shared.clearPage(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
-    for view in activeViews.allObjects where view.matches(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey) {
+  func clearPage(sessionKey: String, roleId: String, pageKey: String?) {
+    let effectiveKey: String
+    if let key = pageKey, !key.isEmpty {
+      effectiveKey = key
+    } else if let focused = focusedView ?? activeViews.allObjects.last {
+      effectiveKey = focused.pageKey
+    } else {
+      return
+    }
+    PencilNoteStore.shared.clearPage(sessionKey: sessionKey, roleId: roleId, pageKey: effectiveKey)
+    for view in activeViews.allObjects where view.matches(sessionKey: sessionKey, roleId: roleId, pageKey: effectiveKey) {
       view.clearCanvas()
     }
   }
@@ -324,9 +361,13 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   }
 
   private func targetView(pageKey: String?) -> PencilCanvasPlatformView? {
-    if let key = pageKey, !key.isEmpty,
-       let match = activeViews.allObjects.first(where: { $0.pageKey == key }) {
-      return match
+    if let key = pageKey, !key.isEmpty {
+      if let focused = focusedView, focused.pageKey == key {
+        return focused
+      }
+      if let match = activeViews.allObjects.first(where: { $0.pageKey == key }) {
+        return match
+      }
     }
     return focusedView ?? activeViews.allObjects.last
   }
@@ -374,6 +415,8 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   private var reportedReadyKey: String?
   /// 画布里笔迹当前的缩放：存储坐标 × drawingScale = 画布坐标。
   private var drawingScale: CGFloat = 1
+  private let undoTap = UITapGestureRecognizer()
+  private let redoTap = UITapGestureRecognizer()
   private let singleTap = UITapGestureRecognizer()
   private let doubleTap = UITapGestureRecognizer()
   private let longPress = UILongPressGestureRecognizer()
@@ -495,14 +538,14 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   }
 
   private func setupGestures() {
-    let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap))
+    undoTap.addTarget(self, action: #selector(handleTwoFingerTap))
     undoTap.numberOfTouchesRequired = 2
     undoTap.numberOfTapsRequired = 1
     undoTap.cancelsTouchesInView = false
     undoTap.delegate = self
     scrollView.addGestureRecognizer(undoTap)
 
-    let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTap))
+    redoTap.addTarget(self, action: #selector(handleThreeFingerTap))
     redoTap.numberOfTouchesRequired = 3
     redoTap.numberOfTapsRequired = 1
     redoTap.cancelsTouchesInView = false
@@ -525,8 +568,11 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
       g.delegate = self
       scrollView.addGestureRecognizer(g)
     }
-    // 能缩放时单击要等双击判定落空；不能缩放时 doubleTap 关掉，单击不用等。
+    // 能缩放时单击要等双击判定落空；同时避免长按、双指/三指点按误触单击。
     singleTap.require(toFail: doubleTap)
+    singleTap.require(toFail: longPress)
+    singleTap.require(toFail: undoTap)
+    singleTap.require(toFail: redoTap)
   }
 
   private func applyGestureSwitches(tap: Bool, longPress enabled: Bool, dismiss: Bool) {
@@ -586,7 +632,20 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     _ gestureRecognizer: UIGestureRecognizer,
     shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
   ) -> Bool {
-    true
+    let pair = [gestureRecognizer, otherGestureRecognizer]
+    if pair.contains(dismissPan) {
+      if let pinch = scrollView.pinchGestureRecognizer, pair.contains(pinch) {
+        return false
+      }
+      if pair.contains(longPress) {
+        return false
+      }
+    }
+    if pair.contains(singleTap) &&
+       (pair.contains(undoTap) || pair.contains(redoTap) || pair.contains(longPress)) {
+      return false
+    }
+    return true
   }
 
   @objc private func handleTwoFingerTap() {
@@ -676,8 +735,9 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     layoutContent()
   }
 
-  private func loadRemoteImage(urlString: String, deviceHeader: String?) {
+  private func loadRemoteImage(urlString: String, deviceHeader: String?, retryAllowed: Bool = true) {
     currentTask?.cancel()
+    currentTask = nil
     if let cached = PencilImageCache.shared.image(for: urlString) {
       applyRawImage(cached)
       return
@@ -688,16 +748,26 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
       request.setValue(device, forHTTPHeaderField: "X-LocalDm-Device")
     }
     let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
-      guard let self = self,
-            let http = response as? HTTPURLResponse,
-            http.statusCode == 200,
-            let data = data,
-            let img = UIImage(data: data)
-      else { return }
-      PencilImageCache.shared.set(img, for: urlString)
+      guard let self = self else { return }
+      if let http = response as? HTTPURLResponse,
+         http.statusCode == 200,
+         let data = data,
+         let img = UIImage(data: data) {
+        PencilImageCache.shared.set(img, for: urlString)
+        DispatchQueue.main.async {
+          self.currentTask = nil
+          if self.imageUrl == urlString {
+            self.applyRawImage(img)
+          }
+        }
+        return
+      }
       DispatchQueue.main.async {
-        if self.imageUrl == urlString {
-          self.applyRawImage(img)
+        self.currentTask = nil
+        guard retryAllowed, self.imageUrl == urlString, self.rawImage == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+          guard let self = self, self.imageUrl == urlString, self.rawImage == nil, self.currentTask == nil else { return }
+          self.loadRemoteImage(urlString: urlString, deviceHeader: deviceHeader, retryAllowed: false)
         }
       }
     }
@@ -793,6 +863,8 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
     guard !isLoadingDrawing else { return }
     PencilCanvasManager.shared.focus(self, showPicker: PencilCanvasManager.shared.toolPickerVisible)
+    let canonical = PencilGeometry.rescale(canvasView.drawing, from: drawingScale, to: 1)
+    PencilNoteStore.shared.cacheDrawing(canonical, sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
     broadcastCurrentDrawing()
     scheduleSave()
     notifyUndoState()
@@ -802,6 +874,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     saveWorkItem?.cancel()
     let work = DispatchWorkItem { [weak self] in
       guard let self = self else { return }
+      self.saveWorkItem = nil
       PencilNoteStore.shared.saveDrawing(
         PencilGeometry.rescale(self.canvasView.drawing, from: self.drawingScale, to: 1),
         sessionKey: self.sessionKey,
@@ -847,6 +920,13 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
         roleId = newRole
         pageKey = newPage
         reportedReadyKey = nil
+        if scrollView.zoomScale > 1.01 {
+          scrollView.zoomScale = 1.0
+        }
+        if lastReportedZoomed {
+          lastReportedZoomed = false
+          channel.invokeMethod("onZoomChanged", arguments: ["zoomed": false])
+        }
       }
       if let zoom = params["zoomEnabled"] as? Bool {
         zoomEnabled = zoom
@@ -873,12 +953,22 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
                 let img = UIImage(data: typedData.data) {
         backgroundStyle = nil
         applyRawImage(img)
-      } else if let url = params["imageUrl"] as? String, !url.isEmpty, url != imageUrl {
-        backgroundStyle = nil
-        imageUrl = url
-        reportedReadyKey = nil
-        deviceHeader = params["deviceHeader"] as? String
-        loadRemoteImage(urlString: url, deviceHeader: deviceHeader)
+      } else if let url = params["imageUrl"] as? String, !url.isEmpty {
+        let header = params["deviceHeader"] as? String
+        if url != imageUrl {
+          backgroundStyle = nil
+          imageUrl = url
+          reportedReadyKey = nil
+          deviceHeader = header
+          if PencilImageCache.shared.image(for: url) == nil {
+            rawImage = nil
+            imageView.image = nil
+          }
+          loadRemoteImage(urlString: url, deviceHeader: deviceHeader)
+        } else if rawImage == nil && currentTask == nil {
+          deviceHeader = header
+          loadRemoteImage(urlString: url, deviceHeader: deviceHeader)
+        }
       }
       if identityChanged {
         loadSavedDrawing()
@@ -952,12 +1042,11 @@ final class PencilCanvasPlugin: NSObject {
         result(nil)
       case "clearPage":
         if let sessionKey = args["sessionKey"] as? String,
-           let roleId = args["roleId"] as? String,
-           let pageKey = args["pageKey"] as? String {
+           let roleId = args["roleId"] as? String {
           PencilCanvasManager.shared.clearPage(
             sessionKey: sessionKey,
             roleId: roleId,
-            pageKey: pageKey
+            pageKey: args["pageKey"] as? String
           )
         }
         result(nil)

@@ -697,7 +697,7 @@ class AppState extends ChangeNotifier {
     messages.clear();
     _resetCardViews();
     _nextSequence = 0;
-    _sessionId = null;
+    resetScratchpad();
     unreadTalk = 0;
     hostBusy = false;
     hostSpeaking = false;

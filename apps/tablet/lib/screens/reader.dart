@@ -117,6 +117,7 @@ class HandbookReader extends StatelessWidget {
       Expanded(
         child: showTruth
             ? PageReader(
+                key: const ValueKey('handbook-truth'),
                 title: '真相复盘',
                 pageCount: app.truthPageCount,
                 page: app.truthPage,
@@ -128,6 +129,7 @@ class HandbookReader extends StatelessWidget {
                 allowText: false,
               )
             : PageReader(
+                key: const ValueKey('handbook-public'),
                 title: '公开流程手册',
                 pageCount: app.handbookPageCount,
                 page: app.handbookPage,
@@ -190,6 +192,22 @@ class _PageReaderState extends State<PageReader> {
 
   /// 边缘轻点刚翻过页：下面那页自己的轻点（收起控件、打开全屏）这次不再响应。
   bool get _edgeJustTurned => DateTime.now().difference(_edgeTurnedAt) < const Duration(milliseconds: 600);
+
+  @override
+  void didUpdateWidget(covariant PageReader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_spread != null && _pages?.hasClients == true) {
+      final targetView = _viewOf(widget.page);
+      final currentView = (_pages!.page ?? _pages!.initialPage.toDouble()).round();
+      if (targetView != currentView && targetView >= 0 && targetView < _viewCount) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _pages?.hasClients == true) {
+            _pages!.jumpToPage(targetView);
+          }
+        });
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -265,7 +283,7 @@ class _PageReaderState extends State<PageReader> {
         onZoomChanged: spread
             ? null
             : (z) {
-                if (z != _zoomed) setState(() => _zoomed = z);
+                if (p == widget.page && z != _zoomed) setState(() => _zoomed = z);
               },
         onTap: () => _edgeJustTurned ? null : (spread ? _openViewer(p) : app.toggleImmersive()),
       );
@@ -399,6 +417,7 @@ class _PageReaderState extends State<PageReader> {
             },
             pageCount: widget.pageCount,
             currentPageKey: '${widget.pageKeyPrefix}_${widget.page}',
+            pencilTargetPageKey: spread ? null : '${widget.pageKeyPrefix}_${widget.page}',
             allowText: widget.allowText,
             onSeek: (v) {
               // 滑条按「一屏」走：横屏一格是两页，所以 1→2、3→4 这种同一屏内的拖动不会被吞掉。
@@ -989,6 +1008,7 @@ class _ReaderChrome extends StatelessWidget {
     required this.labelOf,
     required this.pageCount,
     required this.currentPageKey,
+    this.pencilTargetPageKey,
     required this.allowText,
     required this.onSeek,
   });
@@ -1000,6 +1020,7 @@ class _ReaderChrome extends StatelessWidget {
   final String Function(int view) labelOf;
   final int pageCount;
   final String currentPageKey;
+  final String? pencilTargetPageKey;
   final bool allowText;
   final ValueChanged<int> onSeek;
 
@@ -1056,7 +1077,7 @@ class _ReaderChrome extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(children: [
                   if (isIOSPencilKitSupported)
-                    PencilKitToolbar(pageKey: currentPageKey)
+                    PencilKitToolbar(pageKey: pencilTargetPageKey)
                   else if (isAndroidInkSupported)
                     AndroidInkToolbar(pageKey: currentPageKey)
                   else

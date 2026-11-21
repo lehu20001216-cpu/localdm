@@ -51,6 +51,7 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
+    preloadCardFronts(context, app);
     final sections = [
       Section.book,
       Section.cards,

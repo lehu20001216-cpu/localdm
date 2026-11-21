@@ -13,6 +13,8 @@ import 'theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 一本最多六七十张卡，按详情尺寸解码每张约 7MB；默认 100MB 会边预加载边挤掉前面的，卡墙又变成一张张慢慢出。
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 768 << 20;
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky); // 全屏：状态栏和导航条从边缘滑出才出现
   final state = AppState();
   await state.load();
