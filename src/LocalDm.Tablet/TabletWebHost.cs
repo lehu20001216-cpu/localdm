@@ -313,7 +313,7 @@ public static partial class TabletWebHost
             return Results.File(bytes, contentType);
         }
 
-        // 角色本：按认领角色返回全部章节与块的纯文本。
+        // 角色本：按认领角色返回已翻开页的章节与块的纯文本（翻开进度由平板长按拆封推进）。
         // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
         app.MapGet("/tablet/role/book", (TabletSpikeState state, HttpContext context) =>
         {
@@ -324,18 +324,21 @@ public static partial class TabletWebHost
             }
 
             var book = activeContent.RoleBooks[role.RoleId];
-            var openedPages = book.SourcePageAssetIds.Count;
+            var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
+            var filterByOpened = book.SourcePageAssetIds.Count > 0;
 
             return Results.Json(new
             {
                 roleId = role.RoleId,
                 storyTitle = activeContent.StoryTitle,
                 chapters = book.Chapters
+                    .Where(c => !filterByOpened || !(c.Blocks.FirstOrDefault()?.SourcePageNumber > openedPages))
                     .Select(c => new
                     {
                         chapterId = c.ChapterId,
                         title = c.Title,
                         blocks = c.Blocks
+                            .Where(b => !filterByOpened || b.SourcePageNumber is null || b.SourcePageNumber <= openedPages)
                             .Select(b => new
                             {
                                 blockId = b.BlockId,
@@ -361,23 +364,22 @@ public static partial class TabletWebHost
             });
         });
 
-        // 翻开原稿第 page 页：角色本全部页始终开放，不再返回 409。
+        // 翻开原稿第 page 页：只能翻紧接着的下一页，否则 409。
+        // 原图接口不按翻开进度拦（导出 PDF 要全部页），盖页只在平板上做。
         app.MapPost("/tablet/role/open/{page:int}", (int page, TabletSpikeState state, HttpContext context) =>
         {
-            var role = SessionRoleWithContent(state, context, out var activeContent);
-            if (role is null)
+            if (SessionRole(state, context) is null)
             {
                 return Results.NotFound();
             }
 
             var key = TabletSessions.KeyFor(context)!;
-            var totalPages = activeContent.RoleBooks[role.RoleId].SourcePageAssetIds.Count;
-            if (page >= 1)
+            if (!state.OpenPage(key, page))
             {
-                state.OpenPage(key, page);
+                return Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages });
             }
 
-            return Results.Json(new { opened = true, openedPages = Math.Max(totalPages, state.Session(key).OpenedPages) });
+            return Results.Json(new { opened = true, openedPages = page });
         });
 
         // 阅读进度：按角色与会话保存，刷新、改字号、横竖屏切换后都能回到读到的位置。

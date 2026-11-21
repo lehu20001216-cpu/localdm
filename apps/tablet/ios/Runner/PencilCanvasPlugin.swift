@@ -11,7 +11,8 @@ final class PencilNoteStore {
 
   private var rootDirectory: URL {
     let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
-    return docs.appendingPathComponent("LocalDmPencilNotes", isDirectory: true)
+    // v2：笔迹按 PencilGeometry.canonicalWidth 存；旧目录里按屏幕坐标存的笔迹不再读取。
+    return docs.appendingPathComponent("LocalDmPencilNotes-v2", isDirectory: true)
   }
 
   private func sanitize(_ raw: String) -> String {
@@ -79,6 +80,22 @@ final class PencilNoteStore {
         try? self.fileManager.removeItem(at: entry)
       }
     }
+  }
+}
+
+/// 笔迹统一按「原稿宽 = canonicalWidth」的坐标存，显示时按画布实际宽度整体缩放，
+/// 页面变大变小（拉草稿面板、转屏、分屏、阅读页与全屏大图之间）笔迹都贴着原稿。
+enum PencilGeometry {
+  static let canonicalWidth: CGFloat = 1000
+
+  static func scale(forCanvasWidth width: CGFloat) -> CGFloat {
+    width / canonicalWidth
+  }
+
+  static func rescale(_ drawing: PKDrawing, from: CGFloat, to: CGFloat) -> PKDrawing {
+    guard from > 0, abs(to - from) > 0.0001 else { return drawing }
+    let k = to / from
+    return drawing.transformed(using: CGAffineTransform(scaleX: k, y: k))
   }
 }
 
@@ -238,9 +255,13 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
 
   func setToolPickerVisible(_ visible: Bool) {
     toolPickerVisible = visible
-    let target = focusedView ?? activeViews.allObjects.last
-    if let target = target {
-      target.attachToolPicker(toolPicker, visible: visible)
+    if visible {
+      (focusedView ?? activeViews.allObjects.last)?.attachToolPicker(toolPicker, visible: true)
+    } else {
+      // 双页、相邻页、草稿面板各有画布，哪个拿着工具栏都要收掉。
+      for view in activeViews.allObjects {
+        view.attachToolPicker(toolPicker, visible: false)
+      }
     }
   }
 
@@ -307,6 +328,11 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   private var saveWorkItem: DispatchWorkItem?
   private var isLoadingDrawing = false
   private var lastReportedZoomed = false
+  /// 画布里笔迹当前的缩放：存储坐标 × drawingScale = 画布坐标。
+  private var drawingScale: CGFloat = 1
+  private let singleTap = UITapGestureRecognizer()
+  private let doubleTap = UITapGestureRecognizer()
+  private let longPress = UILongPressGestureRecognizer()
 
   init(
     frame: CGRect,
@@ -323,6 +349,8 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     self.backgroundStyle = params["backgroundStyle"] as? String
     self.nightMode = (params["nightMode"] as? String) ?? "off"
     self.zoomEnabled = (params["zoomEnabled"] as? Bool) ?? true
+    let tapEnabled = (params["tapEnabled"] as? Bool) ?? false
+    let longPressEnabled = (params["longPressEnabled"] as? Bool) ?? false
     let initialShowPicker = (params["showToolPicker"] as? Bool) ?? PencilCanvasManager.shared.toolPickerVisible
 
     self.channel = FlutterMethodChannel(
@@ -333,6 +361,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
 
     setupHierarchy(frame: frame)
     setupGestures()
+    applyGestureSwitches(tap: tapEnabled, longPress: longPressEnabled)
 
     if let typedData = params["assetBytes"] as? FlutterStandardTypedData,
        let img = UIImage(data: typedData.data) {
@@ -436,6 +465,48 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
 
     // 避免双指点按误触发三指点按
     undoTap.require(toFail: redoTap)
+
+    let fingerOnly = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    singleTap.addTarget(self, action: #selector(handleSingleTap))
+    doubleTap.addTarget(self, action: #selector(handleDoubleTap(_:)))
+    longPress.addTarget(self, action: #selector(handleLongPress(_:)))
+    doubleTap.numberOfTapsRequired = 2
+    for g in [singleTap, doubleTap, longPress] as [UIGestureRecognizer] {
+      g.allowedTouchTypes = fingerOnly
+      g.cancelsTouchesInView = false
+      g.delegate = self
+      scrollView.addGestureRecognizer(g)
+    }
+    // 能缩放时单击要等双击判定落空；不能缩放时 doubleTap 关掉，单击不用等。
+    singleTap.require(toFail: doubleTap)
+  }
+
+  private func applyGestureSwitches(tap: Bool, longPress enabled: Bool) {
+    singleTap.isEnabled = tap
+    doubleTap.isEnabled = zoomEnabled
+    longPress.isEnabled = enabled
+  }
+
+  @objc private func handleSingleTap() {
+    channel.invokeMethod("onTap", arguments: nil)
+  }
+
+  @objc private func handleDoubleTap(_ g: UITapGestureRecognizer) {
+    guard zoomEnabled else { return }
+    if scrollView.zoomScale > 1.01 {
+      scrollView.setZoomScale(1, animated: true)
+      return
+    }
+    let p = g.location(in: contentContainer)
+    let k: CGFloat = 2.5
+    let size = CGSize(width: scrollView.bounds.width / k, height: scrollView.bounds.height / k)
+    scrollView.zoom(to: CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height), animated: true)
+  }
+
+  @objc private func handleLongPress(_ g: UILongPressGestureRecognizer) {
+    if g.state == .began {
+      channel.invokeMethod("onLongPress", arguments: nil)
+    }
   }
 
   func gestureRecognizer(
@@ -565,6 +636,14 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
       draftPaperView.frame = contentContainer.bounds
       canvasView.frame = contentContainer.bounds
       scrollView.contentSize = targetSize
+      let newScale = PencilGeometry.scale(forCanvasWidth: targetSize.width)
+      if abs(newScale - drawingScale) > 0.0001 {
+        isLoadingDrawing = true
+        canvasView.drawing = PencilGeometry.rescale(canvasView.drawing, from: drawingScale, to: newScale)
+        drawingScale = newScale
+        canvasView.undoManager?.removeAllActions() // 撤销记录是旧尺寸的笔画
+        isLoadingDrawing = false
+      }
       if previousScale > 1.01 && zoomEnabled {
         scrollView.zoomScale = min(previousScale, scrollView.maximumZoomScale)
       }
@@ -600,10 +679,10 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
 
   private func loadSavedDrawing() {
     isLoadingDrawing = true
-    canvasView.drawing = PencilNoteStore.shared.loadDrawing(
-      sessionKey: sessionKey,
-      roleId: roleId,
-      pageKey: pageKey
+    canvasView.drawing = PencilGeometry.rescale(
+      PencilNoteStore.shared.loadDrawing(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey),
+      from: 1,
+      to: drawingScale
     )
     canvasView.undoManager?.removeAllActions()
     isLoadingDrawing = false
@@ -622,7 +701,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     let work = DispatchWorkItem { [weak self] in
       guard let self = self else { return }
       PencilNoteStore.shared.saveDrawing(
-        self.canvasView.drawing,
+        PencilGeometry.rescale(self.canvasView.drawing, from: self.drawingScale, to: 1),
         sessionKey: self.sessionKey,
         roleId: self.roleId,
         pageKey: self.pageKey
@@ -637,7 +716,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     saveWorkItem?.cancel()
     saveWorkItem = nil
     PencilNoteStore.shared.saveDrawing(
-      canvasView.drawing,
+      PencilGeometry.rescale(canvasView.drawing, from: drawingScale, to: 1),
       sessionKey: sessionKey,
       roleId: roleId,
       pageKey: pageKey,
@@ -673,6 +752,10 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
           scrollView.zoomScale = 1.0
         }
       }
+      applyGestureSwitches(
+        tap: (params["tapEnabled"] as? Bool) ?? singleTap.isEnabled,
+        longPress: (params["longPressEnabled"] as? Bool) ?? longPress.isEnabled
+      )
       if let night = params["nightMode"] as? String, night != nightMode {
         nightMode = night
         if let raw = rawImage {

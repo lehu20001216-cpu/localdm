@@ -541,15 +541,14 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(roleId, bookRoot.GetProperty("roleId").GetString());
         Assert.Equal(3, bookRoot.GetProperty("sourcePageCount").GetInt32());
         Assert.Equal(2, bookRoot.GetProperty("handbookPageCount").GetInt32());
-        Assert.Equal(3, bookRoot.GetProperty("openedPages").GetInt32());
-        Assert.True(bookRoot.GetProperty("chapters").GetArrayLength() > 0);
-        Assert.Equal("ChapterTitle", bookRoot.GetProperty("chapters")[0].GetProperty("blocks")[0].GetProperty("kind").GetString());
+        Assert.Equal(0, bookRoot.GetProperty("openedPages").GetInt32());
+        Assert.Equal(0, bookRoot.GetProperty("chapters").GetArrayLength());
 
-        // 角色本全部页始终开放，/tablet/role/open 对任意合法页返回 200，不再 409
-        Assert.Equal(HttpStatusCode.OK, (await restarted.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
+        // 翻开只能翻下一页
+        Assert.Equal(HttpStatusCode.Conflict, (await restarted.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await restarted.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
         using var after = System.Text.Json.JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct));
-        Assert.Equal(3, after.RootElement.GetProperty("openedPages").GetInt32());
+        Assert.Equal(1, after.RootElement.GetProperty("openedPages").GetInt32());
         Assert.Equal("ChapterTitle", after.RootElement.GetProperty("chapters")[0].GetProperty("blocks")[0].GetProperty("kind").GetString());
 
         // 别的设备抢同一个角色：409 TAKEN；格式不对的编号当作没带

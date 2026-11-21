@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -254,32 +255,20 @@ class _PageReaderState extends State<PageReader> {
         onOpen: () => widget.onOpen!(p),
       );
     } else if (isIOSPencilKitSupported) {
-      final nativePage = NativePencilPage(
+      child = NativePencilPage(
         key: ValueKey('ios-page-${widget.pageKeyPrefix}-$p-${app.pencilSessionKey}-${app.pencilRoleKey}'),
         pageKey: '${widget.pageKeyPrefix}_$p',
         apiPath: widget.apiPathOf?.call(p),
         fakeAsset: widget.fakeAssetOf?.call(p),
+        placeholder: pageImage(widget.asset(p)),
         zoomEnabled: !spread,
         onZoomChanged: spread
             ? null
             : (z) {
                 if (z != _zoomed) setState(() => _zoomed = z);
               },
+        onTap: () => _edgeJustTurned ? null : (spread ? _openViewer(p) : app.toggleImmersive()),
       );
-      child = spread
-          ? Stack(fit: StackFit.expand, children: [
-              nativePage,
-              Positioned(
-                top: 8,
-                right: 8,
-                child: IconButton.filledTonal(
-                  tooltip: '全屏看这一页',
-                  icon: const Icon(Icons.open_in_full_rounded, size: 18),
-                  onPressed: () => _edgeJustTurned ? null : _openViewer(p),
-                ),
-              ),
-            ])
-          : nativePage;
     } else {
       final page = _Page(
         key: ValueKey('page-$p'),
@@ -375,7 +364,8 @@ class _PageReaderState extends State<PageReader> {
                 width: c.maxWidth * 0.18,
                 child: Listener(
                   behavior: HitTestBehavior.translucent,
-                  onPointerDown: (e) => _edgeDown = (e.position, DateTime.now()),
+                  // 只认手指：笔在页边点标点不翻页。
+                  onPointerDown: (e) => _edgeDown = e.kind == PointerDeviceKind.touch ? (e.position, DateTime.now()) : null,
                   onPointerUp: (e) {
                     final down = _edgeDown;
                     _edgeDown = null;
@@ -561,6 +551,7 @@ class _PageViewerState extends State<PageViewer> {
                         pageKey: '${widget.pageKeyPrefix}_$pageNum',
                         apiPath: widget.apiPathOf?.call(pageNum),
                         fakeAsset: widget.fakeAssetOf?.call(pageNum),
+                        placeholder: pageImage(widget.asset(pageNum)),
                         zoomEnabled: true,
                         onZoomChanged: (z) {
                           if (pageNum == _page && z != _zoomed) setState(() => _zoomed = z);

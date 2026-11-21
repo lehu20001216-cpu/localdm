@@ -65,24 +65,34 @@ public sealed class TabletSecurityAndConcurrencyTests
 
         Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
 
-        // 认领后本角色角色本全部页直接开放，无需逐页翻开。
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source", ct)).StatusCode);
+        // 原图接口不按翻开进度拦：导出 PDF 要全部页，盖页只在平板上做（2026-11-21 用户决定）。
         Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
+        // 未翻页（openedPages == 0）时：role/book 不给任何带页码的章节/块。
         using (var book0 = JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct)))
         {
-            var totalPages = book0.RootElement.GetProperty("sourcePageCount").GetInt32();
-            Assert.True(totalPages >= 2);
-            Assert.Equal(totalPages, book0.RootElement.GetProperty("openedPages").GetInt32());
-            Assert.True(book0.RootElement.GetProperty("chapters").GetArrayLength() > 0);
+            Assert.Equal(0, book0.RootElement.GetProperty("openedPages").GetInt32());
+            Assert.Equal(0, book0.RootElement.GetProperty("chapters").GetArrayLength());
         }
 
-        // /tablet/role/open 对任意合法页返回 200，不再 409。
-        Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
+        // 只能翻紧接着的下一页。
+        Assert.Equal(HttpStatusCode.Conflict, (await app.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+
+        using (var book1 = JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct)))
+        {
+            Assert.Equal(1, book1.RootElement.GetProperty("openedPages").GetInt32());
+            var pages = book1.RootElement.GetProperty("chapters").EnumerateArray()
+                .SelectMany(c => c.GetProperty("blocks").EnumerateArray())
+                .Select(b => b.GetProperty("sourcePageNumber").ValueKind == JsonValueKind.Number
+                    ? b.GetProperty("sourcePageNumber").GetInt32()
+                    : (int?)null)
+                .Where(p => p is not null)
+                .ToArray();
+            Assert.NotEmpty(pages);
+            Assert.All(pages, p => Assert.True(p <= 1));
+        }
     }
 
     [Fact]

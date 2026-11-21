@@ -27,6 +27,11 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: flutter build ios --release --no-codesign
+      - name: 原生单元测试（RunnerTests，模拟器）
+        run: |
+          DEST_ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPad' in x['name'] or 'iPhone' in x['name']))")
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -destination "id=$DEST_ID" -only-testing:RunnerTests CODE_SIGNING_ALLOWED=NO | tail -40
+          exit ${PIPESTATUS[0]}
       - name: 打包成 ipa
         run: |
           mkdir -p Payload

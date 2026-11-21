@@ -783,7 +783,10 @@ class AppState extends ChangeNotifier {
   }
 
   void toggleImmersive([bool? value]) {
-    immersive = value ?? !immersive;
+    final next = value ?? !immersive;
+    // 收起控件时笔工具栏跟着收起（开关按钮也藏起来了），恢复时回到之前的状态。
+    if (next != immersive && pencilToolPickerVisible) unawaited(PencilKitBridge.setToolPickerVisible(!next));
+    immersive = next;
     notifyListeners();
   }
 

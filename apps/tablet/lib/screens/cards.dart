@@ -364,56 +364,6 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    if (isIOSPencilKitSupported) {
-      final side = _targetBack && _hasBack ? 'back' : 'front';
-      final pageKey = 'card_${widget.card.cardId}_$side';
-      return Column(mainAxisSize: MainAxisSize.max, children: [
-        Expanded(
-          child: NativePencilPage(
-            key: ValueKey('ios-card-${widget.card.cardId}-$side-${app.pencilSessionKey}-${app.pencilRoleKey}'),
-            pageKey: pageKey,
-            apiPath: cardPath(widget.card.cardId, side),
-            fakeAsset: 'assets/fake/${widget.card.cardId}_$side.jpg',
-            zoomEnabled: true,
-            onZoomChanged: widget.onZoomChanged,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            FilledButton.tonalIcon(
-              style: FilledButton.styleFrom(minimumSize: const Size(180, 48)),
-              onPressed: () {
-                _toggle();
-                setState(() {});
-              },
-              icon: const Icon(Icons.flip_rounded),
-              label: Text(!_hasBack ? '没有背面' : (_targetBack ? '看正面' : '翻到背面')),
-            ),
-            if (widget.onOpenViewer != null && !widget.zoomable)
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(130, 48)),
-                onPressed: widget.onOpenViewer,
-                icon: const Icon(Icons.zoom_in_rounded),
-                label: const Text('放大查看'),
-              ),
-            PencilKitToolbar(pageKey: pageKey, compact: widget.zoomable),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Apple Pencil 可直接在卡面书写，双指点按撤销、三指点按重做',
-          style: TextStyle(
-            color: widget.zoomable ? Colors.white.withValues(alpha: 0.7) : Theme.of(context).colorScheme.onSurfaceVariant,
-            fontSize: 13,
-          ),
-        ),
-      ]);
-    }
     Widget face(String side) => ClipRRect(
           borderRadius: BorderRadius.circular(16),
           child: Stack(fit: StackFit.passthrough, children: [
@@ -430,29 +380,49 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
           ]),
         );
 
-    final card = GestureDetector(
-      behavior: widget.zoomable ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
-      onTap: !widget.zoomable ? widget.onOpenViewer : null,
-      onLongPress: _toggle,
-      child: AnimatedBuilder(
-        animation: _flip,
-        builder: (context, _) {
-          final t = Curves.easeInOutCubic.transform(_flip.value);
-          final back = t > 0.5;
-          return Transform(
-            alignment: Alignment.center,
-            transform: Matrix4.identity()
-              ..setEntry(3, 2, 0.0012)
-              ..rotateY(math.pi * t),
-            child: back ? Transform(alignment: Alignment.center, transform: Matrix4.rotationY(math.pi), child: face('back')) : widget.zoomable
-                    ? Hero(tag: widget.card.cardId, child: face('front')) // 只有全屏看卡才和卡墙配对飞过去，宽屏详情同屏有同 tag 会冲突
-                    : face('front'),
-          );
-        },
-      ),
-    );
+    Widget flipping() {
+      final t = Curves.easeInOutCubic.transform(_flip.value);
+      final back = t > 0.5;
+      return Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..setEntry(3, 2, 0.0012)
+          ..rotateY(math.pi * t),
+        child: back ? Transform(alignment: Alignment.center, transform: Matrix4.rotationY(math.pi), child: face('back')) : widget.zoomable
+                ? Hero(tag: widget.card.cardId, child: face('front')) // 只有全屏看卡才和卡墙配对飞过去，宽屏详情同屏有同 tag 会冲突
+                : face('front'),
+      );
+    }
 
-    final Widget stageChild = widget.zoomable
+    final side = _targetBack && _hasBack ? 'back' : 'front';
+    // iPad：缩放、点按、长按都由原生画布处理；翻面动画期间换成 Flutter 图片转过去。
+    final Widget card = isIOSPencilKitSupported
+        ? AnimatedBuilder(
+            animation: _flip,
+            builder: (context, _) => _flip.isAnimating
+                ? flipping()
+                : NativePencilPage(
+                    key: ValueKey('ios-card-${widget.card.cardId}-$side-${app.pencilSessionKey}-${app.pencilRoleKey}'),
+                    pageKey: 'card_${widget.card.cardId}_$side',
+                    apiPath: cardPath(widget.card.cardId, side),
+                    fakeAsset: 'assets/fake/${widget.card.cardId}_$side.jpg',
+                    placeholder: _face(side),
+                    zoomEnabled: widget.zoomable,
+                    onZoomChanged: widget.onZoomChanged,
+                    onTap: !widget.zoomable ? widget.onOpenViewer : null,
+                    onLongPress: _toggle,
+                  ),
+          )
+        : GestureDetector(
+            behavior: widget.zoomable ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
+            onTap: !widget.zoomable ? widget.onOpenViewer : null,
+            onLongPress: _toggle,
+            child: AnimatedBuilder(animation: _flip, builder: (context, _) => flipping()),
+          );
+
+    final Widget stageChild = isIOSPencilKitSupported
+        ? Expanded(child: card)
+        : widget.zoomable
         ? Expanded(
             child: InteractiveViewer(
               transformationController: _zoom,
@@ -508,7 +478,9 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
                 icon: const Icon(Icons.zoom_in_rounded),
                 label: const Text('放大查看'),
               ),
-            if (isAndroidInkSupported)
+            if (isIOSPencilKitSupported)
+              PencilKitToolbar(pageKey: 'card_${widget.card.cardId}_$side', compact: widget.zoomable)
+            else if (isAndroidInkSupported)
               AndroidInkToolbar(
                 pageKey: 'card_${widget.card.cardId}_${_flip.value > 0.5 && _hasBack ? 'back' : 'front'}',
                 compact: widget.zoomable,

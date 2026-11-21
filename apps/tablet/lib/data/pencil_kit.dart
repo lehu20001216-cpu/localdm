@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'app_state.dart';
 import '../main.dart';
+import '../screens/reader.dart' show nightFilter;
 
 enum DraftPaperStyle {
   blank('blank', '空白'),
@@ -80,6 +81,9 @@ class NativePencilPage extends StatefulWidget {
     this.backgroundStyle,
     this.zoomEnabled = true,
     this.onZoomChanged,
+    this.placeholder,
+    this.onTap,
+    this.onLongPress,
   });
 
   final String pageKey;
@@ -88,6 +92,13 @@ class NativePencilPage extends StatefulWidget {
   final DraftPaperStyle? backgroundStyle;
   final bool zoomEnabled;
   final ValueChanged<bool>? onZoomChanged;
+
+  /// Flutter 已缓存的同一张图：原生画布还没取到图时先垫在下面，不留白。
+  final ImageProvider? placeholder;
+
+  /// 手指单击 / 长按（原生识别，笔不触发）。缩放开着时单击要等双击判定落空。
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   @override
   State<NativePencilPage> createState() => _NativePencilPageState();
@@ -161,7 +172,9 @@ class _NativePencilPageState extends State<NativePencilPage> {
       if (widget.backgroundStyle != null) 'backgroundStyle': widget.backgroundStyle!.wire,
       'nightMode': app.night.name,
       'zoomEnabled': widget.zoomEnabled,
-      'showToolPicker': app.pencilToolPickerVisible,
+      'tapEnabled': widget.onTap != null,
+      'longPressEnabled': widget.onLongPress != null,
+      'showToolPicker': app.pencilToolPickerVisible && !app.immersive,
     };
   }
 
@@ -178,10 +191,14 @@ class _NativePencilPageState extends State<NativePencilPage> {
     final channel = MethodChannel('localdm/pencil_canvas_$viewId');
     _viewChannel = channel;
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'onZoomChanged') {
-        final args = call.arguments as Map<dynamic, dynamic>?;
-        final zoomed = args?['zoomed'] == true;
-        widget.onZoomChanged?.call(zoomed);
+      switch (call.method) {
+        case 'onZoomChanged':
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          widget.onZoomChanged?.call(args?['zoomed'] == true);
+        case 'onTap':
+          widget.onTap?.call();
+        case 'onLongPress':
+          widget.onLongPress?.call();
       }
     });
     _pushConfig();
@@ -197,20 +214,35 @@ class _NativePencilPageState extends State<NativePencilPage> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    // 在非 iOS 测试中开启 debugForceIOSPencilKit 时返回占位，避免在 Windows 测试宿主机触发 UiKitView 断言。
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
-      return SizedBox.expand(
-        key: ValueKey('pencil-native-${widget.pageKey}'),
-        child: const ColoredBox(color: Colors.transparent),
-      );
-    }
-    return UiKitView(
-      viewType: 'localdm/pencil_canvas',
-      creationParams: _buildParams(app),
-      creationParamsCodec: const StandardMessageCodec(),
-      onPlatformViewCreated: _onPlatformViewCreated,
-      gestureRecognizers: pencilOnlyGestureRecognizers,
-    );
+    final placeholder = widget.placeholder;
+    // 非 iOS 测试宿主上用假画布代替 UiKitView：手势和原生一致（只认手指，缩放开着时有双击）。
+    final Widget surface = kIsWeb || defaultTargetPlatform != TargetPlatform.iOS
+        ? GestureDetector(
+            key: ValueKey('pencil-native-${widget.pageKey}'),
+            behavior: HitTestBehavior.opaque,
+            supportedDevices: const {PointerDeviceKind.touch},
+            onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
+            onDoubleTap: widget.zoomEnabled && widget.onTap != null ? () {} : null,
+            child: const SizedBox.expand(),
+          )
+        : UiKitView(
+            viewType: 'localdm/pencil_canvas',
+            creationParams: _buildParams(app),
+            creationParamsCodec: const StandardMessageCodec(),
+            onPlatformViewCreated: _onPlatformViewCreated,
+            gestureRecognizers: pencilOnlyGestureRecognizers,
+          );
+    if (placeholder == null) return surface;
+    return Stack(fit: StackFit.expand, children: [
+      Center(
+        child: nightFilter(
+          app.night,
+          Image(image: placeholder, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox()),
+        ),
+      ),
+      surface,
+    ]);
   }
 }
 
