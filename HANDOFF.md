@@ -1,20 +1,26 @@
-# HANDOFF · 2026-11-20 · 材料全开（今晚）→ iPad 笔记重做 + 角色本导出 PDF
+# HANDOFF · 2026-11-21 · 三端安装包已出，等真机验笔记 / PDF / 材料全开
 
 ## 现在
 - 已验证：
-  - main 已含导入管线修复；PC 便携版 22:00 重新发布（`artifacts/publish/win-x64/LocalDm.exe`），apk 22:03 重新打包。没推送。
-  - 瑾园孤花 `pkg-2777cc38478a`、K16 `pkg-40105da17fad` 在真库里可开局；流程各 7 环节、0 校验问题。K16 用新流程（用户定的，已玩过）。
-  - 两本包平板清单手册页数都是 0、真相 12 / 8 —— 这就是平板「手册」页签消失的原因。
-- 未验证：新卡在真平板上的显示；ipa 用的是 11-18 版（平板代码那之后没变）。
+  - main 到 cadc6f2：手册/真相/角色本/全部线索卡对所有平板永远开放（eb5f2e2）；iPad 笔记改 PencilKit + 草稿侧边面板、只认笔（efac076、cadc6f2）；角色本导出 PDF（iPad 06f0b0e、安卓 0050c97）；安卓手写笔记（eff4f50）。
+  - PC 便携版 11-21 01:23 发布（`artifacts/publish/win-x64/LocalDm.exe`、`artifacts/LocalDm-win-x64.zip`），含最后一次 `src/` 改动 eeadda1。
+  - ipa：云端 run 44839264401 在 cadc6f2 上成功，已下到 `artifacts/ipa/20261121-cadc6f2/localdm-tablet-unsigned.ipa`（含 Runner、Info.plist）。
+  - apk：11-21 上午在 cadc6f2 上重打，输出 `artifacts/绘合·Paletale.apk`。
+  - 平板 analyze 无问题、flutter test 全过。没推送。
+- 未验证（只能真机）：Swift 部分本机编译不了，只靠云端编译通过 + 眼审。
 
-## 下一步
-1. **今晚必须**：按 `docs/plans/2026-11-20-open-materials-pencil-notes-pdf.md` 第一部分改电脑端（手册、真相、角色本全部页对所有平板永远开放），重新发布 PC 版，用瑾园孤花验页数。明天用户要玩瑾园孤花。
-2. 第二部分：iPad 笔记改 PencilKit；第三部分：角色本导出 PDF。云端打 ipa，用户真机验。
-3. 推送 main（用户说「推」再做）。
+## 下一步：真机清单（用户做）
+1. iloader 装 `artifacts/ipa/20261121-cadc6f2/localdm-tablet-unsigned.ipa` 到 iPad。
+2. 开 PC 版，开一局，iPad 扫码进；看手册/真相/线索卡页签都在、都能翻。
+3. 角色本上用笔写字：笔落得下、手指只翻页缩放；双指点撤销、三指点重做；关 App 重开笔迹还在。
+4. 角色本顶栏「草稿」从右侧拉出，可拖宽；全屏看图时页签同步。
+5. 角色本顶栏「导出 PDF」→ 分享面板出现、PDF 页数对。
+6. 安卓平板装 apk 重复 2、3、5（安卓用手写笔）。
+7. 有问题按现象记下来交给下个会话；都过了说「推」再推 main。
 
 ## 先读
-- `docs/decisions/0015-tablet-all-materials-open.md`（规则也在项目 `CLAUDE.md`）
-- `docs/plans/2026-11-20-open-materials-pencil-notes-pdf.md`
+- `docs/decisions/0015-tablet-all-materials-open.md`
+- `docs/plans/2026-11-20-open-materials-pencil-notes-pdf.md`（验收标准在各部分末尾）
 - `LESSONS.md` 末两条
 
 ## 已知缺口
