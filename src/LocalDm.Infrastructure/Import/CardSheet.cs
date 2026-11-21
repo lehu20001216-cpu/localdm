@@ -100,7 +100,8 @@ public sealed record CardSheet
         File.WriteAllText(path, JsonSerializer.Serialize(saved, new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    private static Dictionary<string, IReadOnlyList<CardSheet>> Read(string path)
+    /// <summary>读一份版式文件（格式同 card-layouts.json）；文件不存在返回空表。</summary>
+    public static Dictionary<string, IReadOnlyList<CardSheet>> Read(string path)
     {
         if (!File.Exists(path))
         {

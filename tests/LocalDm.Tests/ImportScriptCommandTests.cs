@@ -90,6 +90,18 @@ public sealed class ImportScriptCommandTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Data, "backup-replaced-20261121-150000")));
     }
 
+    [Fact]
+    public async Task A_hint_copied_from_the_handbook_stops_the_import()
+    {
+        var (story, flowPath, extractor, old) = await SeedOldPackageAsync();
+        File.WriteAllText(flowPath, File.ReadAllText(flowPath).Replace("把自己的角色本读完。", "的识别文字，长度足够当卡面"));
+
+        var exit = await ImportScriptCommand.RunAsync(Args(story, flowPath), extractor, _now);
+
+        Assert.Equal(2, exit);
+        Assert.True(File.Exists(Path.Combine(Data, "packages", old.PackageId + "-1.json")));
+    }
+
     private string[] Args(string story, string flowPath) =>
         ["--story", story, "--flow", flowPath, "--title", Title, "--players", "1", "--data", Data];
 
@@ -136,7 +148,7 @@ public sealed class ImportScriptCommandTests : IDisposable
                 new { stepId = "read", title = "阅本", kind = "Read", hint = "把自己的角色本读完。", conditions = new[] { "全员读完" }, sourceRef = "组织者手册第 1 页" },
                 new { stepId = "reveal", title = "真相", kind = "Reveal", hint = "公开真相。", conditions = Array.Empty<string>(), sourceRef = "组织者手册第 1 页" },
             },
-        }));
+        }, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
 
         var extractor = new CountingExtractor();
         var service = new ScriptImportService(new ScriptImportOptions { DataRoot = Data, Extractor = extractor });

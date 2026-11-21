@@ -251,14 +251,10 @@ public sealed partial class ScriptImportService
             SourceOrder.ManifestOrder,
             $"{identity.Tool} {identity.Version}");
 
-        var cached = ReadCache(hash);
-        if (cached is { Count: > 0 })
+        // 缓存里的空记录表示识别跑完了但没字（插图、纯图卡）：照样算空白，不再重识别。
+        if (ReadCache(hash) is { } cached)
         {
-            var fromCache = BuildSpans(source, cached);
-            if (fromCache.Count > 0)
-            {
-                return new ExtractedOne(source, fromCache, null);
-            }
+            return new ExtractedOne(source, BuildSpans(source, cached), null);
         }
 
         var result = await _extractor.ExtractAsync(fileId, path, consent, cancellationToken);
@@ -271,11 +267,6 @@ public sealed partial class ScriptImportService
         if (result.State is not ImportFileState.Complete)
         {
             return new ExtractedOne(source, [], null, ToolFailed: true);
-        }
-
-        if (result.Spans.Count == 0)
-        {
-            return new ExtractedOne(source, [], null);
         }
 
         WriteCache(hash, result.Spans);

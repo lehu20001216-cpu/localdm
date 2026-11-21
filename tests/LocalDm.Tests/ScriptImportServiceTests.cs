@@ -132,6 +132,13 @@ public sealed class ScriptImportServiceTests : IDisposable
             MinimalFlow(organizerGroup: "组织"),
             TestContext.Current.CancellationToken);
         Assert.True(File.Exists(result.PackagePath));
+
+        // 没字的文件也进缓存：再识别一次不调工具，仍报空白。
+        var callsBefore = extractor.Calls;
+        var again = await service.ExtractAsync(
+            story, service.Scan(story).Groups, progress: null, TestContext.Current.CancellationToken);
+        Assert.Equal(callsBefore, extractor.Calls);
+        Assert.Equal(extraction.BlankFiles, again.BlankFiles);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using LocalDm.Core.Domain;
+using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
@@ -94,11 +95,30 @@ public static class ImportScriptCommand
             return 2;
         }
 
+        // 和向导第 ④ 步同一个检查：提示或条件与手册、真相原文连续重合 7 字以上，软件会把它当照抄藏掉。只报位置不报原文。
+        var truthTexts = extraction.Pages
+            .Where(page => groups.Any(g => g.Name == page.Group && g.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth))
+            .Select(page => page.Text)
+            .ToArray();
+        var spoilers = FlowSpoilerCheck.Check(flow, truthTexts);
+        if (spoilers.Count > 0)
+        {
+            Console.WriteLine("! 这些条目和手册/真相原文连续重合 7 字以上，改写后再导入：" + string.Join("、", spoilers.Select(hit => $"第 {hit.StepIndex + 1} 步 {hit.Field}")));
+            return 2;
+        }
+
+        // 新剧本的版式与领取者：并进数据目录的 card-layouts.json（按源文件 hash，同 hash 以新的为准）。
+        if (DmAcceptanceProbe.ArgumentValue(args, "--layouts") is { } layoutsPath)
+        {
+            CardSheet.Save(Path.Combine(dataRoot, "assets"), [], CardSheet.Read(layoutsPath));
+        }
+
         var replaced = PackageReplacement.MoveOldPackages(dataRoot, title, now);
         ScriptImportResult result;
         try
         {
-            result = await service.BuildAsync(extraction, title, playerCount, flow, CancellationToken.None);
+            // 识别没出字的文件要人看过确认是插图或空白页：命令行用 --blank-ok 表示确认过。
+            result = await service.BuildAsync(extraction with { BlankFilesConfirmed = args.Contains("--blank-ok") }, title, playerCount, flow, CancellationToken.None);
             if (result.Tablet is null)
             {
                 throw new IOException("平板材料没准备出来，见运行日志 Tablet 行。");
