@@ -20,6 +20,7 @@ try {
         $staged = @(git diff --cached --name-only)
         $changedCoreOrInfra = [bool]($staged | Where-Object { $_ -match '^src/(LocalDm\.Core|LocalDm\.Infrastructure|LocalDm\.Tablet)/' })
         $changedApp = [bool]($staged | Where-Object { $_ -match '^src/LocalDm\.App/' })
+        $changedProbe = [bool]($staged | Where-Object { $_ -match '^tools/LocalDm\.Probe/' })
         $changedBuild = [bool]($staged | Where-Object { $_ -match '^LocalDm\.slnx$|^Directory\.(Build|Packages)\.props$|^global\.json$' })
         $changedUnitTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.Tests/.*\.cs$' })
         $changedUiTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.UiTests/.*\.cs$' })
@@ -34,6 +35,9 @@ try {
             $runDotnetUnit = $true
             # 仅改后端/平板服务未改 WPF App 时，提交前跳过 1 分钟的 WPF UI 测试（全量 check.ps1 仍会覆盖）。
             $runDotnetUi = $false
+        }
+        elseif ($changedProbe) {
+            $runDotnetFull = $true
         }
         else {
             if ($changedUnitTests.Count -gt 0) {
@@ -54,13 +58,18 @@ try {
 
         $changedFlutterLib = [bool]($staged | Where-Object { $_ -match '^apps/tablet/lib/|^apps/tablet/pubspec\.|^apps/tablet/dart_test\.yaml$' })
         $changedFlutterTests = @($staged | Where-Object { $_ -match '^apps/tablet/test/.*_test\.dart$' })
+        $changedIosNative = [bool]($staged | Where-Object { $_ -match '^apps/tablet/ios/' })
         if ($changedFlutterLib) {
             $runFlutterAnalyze = $true
             $runFlutterAll = $true
         }
-        elseif ($changedFlutterTests.Count -gt 0) {
+        elseif ($changedFlutterTests.Count -gt 0 -or $changedIosNative) {
             $runFlutterAnalyze = $true
-            $flutterTestFiles = @($changedFlutterTests | ForEach-Object { $_ -replace '^apps/tablet/', '' })
+            $files = @($changedFlutterTests | ForEach-Object { $_ -replace '^apps/tablet/', '' })
+            if ($changedIosNative -and -not ($files -contains 'test/ipad_native_parity_test.dart')) {
+                $files += 'test/ipad_native_parity_test.dart'
+            }
+            $flutterTestFiles = $files
         }
 
         $runAndroidKotlin = [bool]($staged | Where-Object { $_ -match '^apps/tablet/android/' })

@@ -60,12 +60,9 @@ public static class ImportWizardProbe
         report.AppendLine($"- 运行数据：`.local/import-acceptance/{Path.GetFileName(workRoot)}/data`（不进仓库）");
         report.AppendLine();
 
-        var magpie = new MagpieGateway
-        {
-            BaseUri = settings.MagpieBaseUri,
-            CallerKey = settingsStore.LoadCallerKey(settings.CallerKeyRef),
-        };
-        var gateway = new CompositeModelGateway(magpie, new ClaudeCliGateway(), new CodexCliGateway());
+        var gateway = CompositeModelGateway.CreateDefault(
+            settings.MagpieBaseUri,
+            settingsStore.LoadCallerKey(settings.CallerKeyRef));
 
         var wizard = new ImportWizardViewModel(
             dataRoot,

@@ -105,7 +105,13 @@ try {
 
     $rFirst = if ($roleTotal -gt 0) { (Invoke-WebRequest ($localUrl + 'tablet/role/source/1') -Headers $headers -NoProxy -UseBasicParsing -TimeoutSec 10).StatusCode } else { 0 }
     $rLast = if ($roleTotal -gt 0) { (Invoke-WebRequest ($localUrl + "tablet/role/source/$roleTotal") -Headers $headers -NoProxy -UseBasicParsing -TimeoutSec 10).StatusCode } else { 0 }
-    $openJump = if ($roleTotal -gt 0) { (Invoke-WebRequest ($localUrl + "tablet/role/open/$roleTotal") -Method Post -Headers $headers -NoProxy -UseBasicParsing -TimeoutSec 10).StatusCode } else { 0 }
+    # ADR 0015：角色本只能逐页翻开（跳页应 409，翻下一页 1 应 200）。
+    $openJump = if ($roleTotal -gt 1) {
+        (Invoke-WebRequest ($localUrl + "tablet/role/open/$roleTotal") -Method Post -Headers $headers -NoProxy -UseBasicParsing -TimeoutSec 10 -SkipHttpErrorCheck).StatusCode
+    } else { 0 }
+    $openNext = if ($roleTotal -gt 0) {
+        (Invoke-WebRequest ($localUrl + 'tablet/role/open/1') -Method Post -Headers $headers -NoProxy -UseBasicParsing -TimeoutSec 10).StatusCode
+    } else { 0 }
     $hbFirst = if ($hbTotal -gt 0) { (Invoke-WebRequest ($localUrl + 'tablet/handbook/source/1') -Headers $headers -NoProxy -UseBasicParsing -TimeoutSec 10).StatusCode } else { 0 }
     $hbLast = if ($hbTotal -gt 0) { (Invoke-WebRequest ($localUrl + "tablet/handbook/source/$hbTotal") -Headers $headers -NoProxy -UseBasicParsing -TimeoutSec 10).StatusCode } else { 0 }
     $trFirst = if ($truthTotal -gt 0) { (Invoke-WebRequest ($localUrl + 'tablet/truth/source/1') -Headers $headers -NoProxy -UseBasicParsing -TimeoutSec 10).StatusCode } else { 0 }
@@ -126,6 +132,7 @@ try {
         truthPageCount = $truthTotal
         roleFirstPageStatus = $rFirst
         roleLastPageStatus = $rLast
+        openNextStatus = $openNext
         openJumpStatus = $openJump
         handbookFirstStatus = $hbFirst
         handbookLastStatus = $hbLast

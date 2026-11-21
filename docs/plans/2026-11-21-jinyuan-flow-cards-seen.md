@@ -19,10 +19,10 @@
 ## H. 竖版/整页卡自适应，不裁切（Q4）
 - 原因：`apps/tablet/lib/screens/cards.dart` 约 144 行格子比例固定 `996/648*0.86`，图用 `BoxFit.cover`，竖卡和整页大图被裁。
 - 定：每个卡组按自己图片的真实宽高比排格子（竖卡→竖格、列数减少），一律 `contain`，全屏查看器同样。宽高比需要平板拿到：优先在资产清单里带宽高（`TabletAsset`），平板按它排；不要等图下载完再重排。
-- 可能「反过来」：正反面是整组按字多少猜的（`TabletAssetBuilder.cs` 约 49–57 行 `ReverseSideHasMoreText`）。秘密线索 00 的原文里 正 有内容、反 是通用封面。重导后**真机/截图看一眼秘密线索和人物卡正反**，不对再改猜法；这条未验证。
+- 可能「反过来」：正反面是整组按字多少猜的（`src/LocalDm.Infrastructure/Import/TabletAssetBuilder.cs` 约 49–57 行 `ReverseSideHasMoreText`）。秘密线索 00 的原文里 正 有内容、反 是通用封面。重导后**真机/截图看一眼秘密线索和人物卡正反**，不对再改猜法；这条未验证。
 
 ## I. 已看过：全手动、全桌共享、可取消（Q5、Q6）
-- 现状：自动标记三处——点格子（`cards.dart` `open()`）、双栏自动选中第一张（`_scheduleAutoSeen`）、点放大（`openZoom`）；客户端 `app_state.dart` 约 862 行 `prev.seen || seen` 与服务端 `TabletSpikeState.cs` 约 649 行 `nextSeen = prev.Seen || seen` 都只能变成已看过。公开卡全桌共享（`_cardViews`），专属卡按角色（`_privateCardViews`）。
+- 现状：自动标记三处——点格子（`apps/tablet/lib/screens/cards.dart` `open()`）、双栏自动选中第一张（`_scheduleAutoSeen`）、点放大（`openZoom`）；客户端 `apps/tablet/lib/data/app_state.dart` 约 862 行 `prev.seen || seen` 与服务端 `src/LocalDm.Tablet/TabletSpikeState.cs` 约 649 行 `nextSeen = prev.Seen || seen` 都只能变成已看过。公开卡全桌共享（`_cardViews`），专属卡按角色（`_privateCardViews`）。
 - 定：
   1. 删除全部自动标记。
   2. 详情页和全屏页各加一个「标记已看过 / 取消」切换按钮（文案按状态变），点一下切换。

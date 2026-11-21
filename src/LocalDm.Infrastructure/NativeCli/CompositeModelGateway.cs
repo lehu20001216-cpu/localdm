@@ -24,6 +24,17 @@ public sealed class CompositeModelGateway : IMagpieGateway
         _codex = codex;
     }
 
+    /// <summary>主程序与探针共用的默认模型网关装配入口，避免新增提供方时漂移。</summary>
+    public static CompositeModelGateway CreateDefault(Uri magpieBaseUri, string? callerKey)
+    {
+        var magpie = new MagpieGateway
+        {
+            BaseUri = magpieBaseUri,
+            CallerKey = callerKey,
+        };
+        return new CompositeModelGateway(magpie, new ClaudeCliGateway(), new CodexCliGateway());
+    }
+
     /// <summary>供设置页更新 loopback URI 和 caller key，保留原始 MagpieGateway。</summary>
     public MagpieGateway? Magpie => _magpie as MagpieGateway;
 

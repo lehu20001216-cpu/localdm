@@ -82,12 +82,10 @@ public sealed class AppComposition : IDisposable
     {
         var settings = await context.Settings.LoadAsync(cancellationToken);
 
-        var magpie = new MagpieGateway
-        {
-            BaseUri = settings.MagpieBaseUri,
-            CallerKey = context.Settings.LoadCallerKey(settings.CallerKeyRef),
-        };
-        var modelGateway = new CompositeModelGateway(magpie, new ClaudeCliGateway(), new CodexCliGateway());
+        var modelGateway = CompositeModelGateway.CreateDefault(
+            settings.MagpieBaseUri,
+            context.Settings.LoadCallerKey(settings.CallerKeyRef));
+        var magpie = modelGateway.Magpie!;
         var tts = new TtsService();
         var director = new HostDirector(modelGateway, tts);
         var input = new HostInputController(new HostIntentRouter());
