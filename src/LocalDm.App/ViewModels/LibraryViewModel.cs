@@ -16,15 +16,11 @@ public sealed class LibraryViewModel : ObservableObject
     private bool _hasPackages;
     private string _status = string.Empty;
     private LibraryPackageRow? _selected;
-    private bool _hasResumableSession;
-    private string _resumableTitle = string.Empty;
-    private string _resumableDetail = string.Empty;
 
     public LibraryViewModel(string packagesDir)
     {
         _packagesDir = packagesDir;
         OpenCommand = new RelayCommand(OpenSelectedAsync, () => _selected?.CanStart == true);
-        ContinueCommand = new RelayCommand(ContinueAsync, () => _hasResumableSession);
         ImportCommand = new RelayCommand(
             () => { ImportRequested?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; },
             () => !IsImporting);
@@ -79,9 +75,6 @@ public sealed class LibraryViewModel : ObservableObject
     /// <summary>用户选定一个剧本包后触发；参数是包本身。</summary>
     public event EventHandler<ScriptPackage>? PackageOpened;
 
-    /// <summary>主持人点了「继续这一局」；参数是要接着玩的包。</summary>
-    public event EventHandler<ScriptPackage>? ContinueRequested;
-
     public ObservableCollection<LibraryPackageRow> Packages { get; } = [];
 
     /// <summary>目录里全部版本，含被「已装订」列表折叠起来的旧版本：恢复存档按包标识找包，要用它。</summary>
@@ -122,73 +115,6 @@ public sealed class LibraryViewModel : ObservableObject
     }
 
     public RelayCommand OpenCommand { get; }
-
-    public RelayCommand ContinueCommand { get; }
-
-    /// <summary>有没有一局没走完的存档。</summary>
-    public bool HasResumableSession
-    {
-        get => _hasResumableSession;
-        private set
-        {
-            if (SetProperty(ref _hasResumableSession, value))
-            {
-                ContinueCommand.RaiseCanExecuteChanged();
-            }
-        }
-    }
-
-    /// <summary>没走完的那一局的剧本名。</summary>
-    public string ResumableTitle
-    {
-        get => _resumableTitle;
-        private set => SetProperty(ref _resumableTitle, value);
-    }
-
-    /// <summary>没走完的那一局停在哪里。</summary>
-    public string ResumableDetail
-    {
-        get => _resumableDetail;
-        private set => SetProperty(ref _resumableDetail, value);
-    }
-
-    /// <summary>
-    /// 登记一局没走完的存档。
-    /// 重启后主持人不该自己重新翻包找进度 —— 桌面上的软件要记得上一局。
-    /// </summary>
-    public void SetResumable(ScriptPackage package, Session session)
-    {
-        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
-        _resumablePackage = package;
-        ResumableTitle = package.Title;
-        ResumableDetail = $"停在「{phase?.Title ?? "当前环节"}」";
-        HasResumableSession = true;
-    }
-
-    /// <summary>
-    /// 清除「上一局还没走完」的入口。玩下去之后那张卡片就是过期信息，
-    /// 留着会让人以为还有一局没走完。
-    /// </summary>
-    public void ClearResumable()
-    {
-        _resumablePackage = null;
-        ResumableTitle = string.Empty;
-        ResumableDetail = string.Empty;
-        HasResumableSession = false;
-    }
-
-    private Task ContinueAsync()
-    {
-        if (_resumablePackage is not null)
-        {
-            ContinueRequested?.Invoke(this, _resumablePackage);
-            Status = $"继续「{_resumablePackage.Title}」。";
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private ScriptPackage? _resumablePackage;
 
     public Task LoadAsync(CancellationToken cancellationToken)
     {

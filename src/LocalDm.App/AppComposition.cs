@@ -176,7 +176,6 @@ public sealed class AppComposition : IDisposable
                 // 和换剧本走同一把锁：平板先回等待页、清掉认领，再按新局重开。
                 var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
                 await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package));
-                library.ClearResumable();
             }
             catch (Exception ex)
             {
@@ -257,94 +256,7 @@ public sealed class AppComposition : IDisposable
 
         await shell.InitializeAsync(cancellationToken);
 
-        // 找出一局没走完的存档并给出「继续这一局」入口：
-        // 重启后主持人不该自己重新翻包找进度。
-        var resumable = await FindResumableAsync(library, cancellationToken);
-        if (resumable is not null)
-        {
-            library.SetResumable(resumable.Value.Package, resumable.Value.Session);
-        }
-
-        library.ContinueRequested += async (_, package) =>
-        {
-            try
-            {
-                await LoadCurrentPackageAsync(package);
-                shell.ShowHostCommand.Execute(null);
-                // 这一局已经接上了，首页那张卡片不再有代表性。
-                library.ClearResumable();
-            }
-            catch (DomainRuleException ex)
-            {
-                LocalDm.Core.Diagnostics.RunLog.Write("App", "继续上一局被拒绝：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
-                host.ReportProblem(ex.PublicReason);
-            }
-            catch (Exception ex)
-            {
-                LocalDm.Core.Diagnostics.RunLog.Write("App", "继续上一局失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
-                host.ReportProblem("继续这一局失败，请重试。");
-            }
-        };
-
-        // 每次回到首页都重算一次：那局可能已经玩完了。
-        shell.LibraryShown += async (_, _) =>
-        {
-            var latest = await FindResumableAsync(library, CancellationToken.None);
-            if (latest is null)
-            {
-                library.ClearResumable();
-            }
-            else
-            {
-                library.SetResumable(latest.Value.Package, latest.Value.Session);
-            }
-        };
-
         return shell;
-    }
-
-    /// <summary>
-    /// 找出最近动过的一局未完成存档（按存储层的 updated_at 降序）。
-    /// 若主持台当前已经装载着这一局，则不再重复显示「上一局还没走完」（左侧导航栏已有「本局」入口）；
-    /// 若主持台刚翻开一本新剧本（尚未点开始，Revision == 0），也不拿旧局出来顶替当前正在准备的这一局。
-    /// </summary>
-    private async Task<(ScriptPackage Package, Session Session)?> FindResumableAsync(
-        LibraryViewModel library,
-        CancellationToken cancellationToken)
-    {
-        if (_host?.Session.Package is not null)
-        {
-            return null;
-        }
-
-        // 包目录里的剧本 + 内置演示剧本（演示不在目录里，但它的存档也可能没走完）
-        var byPackageId = library.AllPackages
-            .Select(r => r.Package)
-            .Append(DemoPackage.Create())
-            .GroupBy(p => p.PackageId, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-
-        var stored = await _context.Store.ListSessionsAsync(cancellationToken);
-        foreach (var item in stored)
-        {
-            if (item.State == SessionState.Completed || item.Revision == 0)
-            {
-                continue;
-            }
-
-            if (!byPackageId.TryGetValue(item.PackageId, out var package))
-            {
-                continue;
-            }
-
-            var session = await _context.Store.LoadSessionAsync(item.SessionId, cancellationToken);
-            if (session is not null && session.State != SessionState.Completed && session.Revision > 0)
-            {
-                return (package, session);
-            }
-        }
-
-        return null;
     }
 
     /// <summary>软件启动后调一次：起平板服务，并在后台给已有剧本包补平板材料（读旁路文件，没有才准备）。</summary>

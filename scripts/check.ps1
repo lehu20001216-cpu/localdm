@@ -25,34 +25,51 @@ try {
         $changedUnitTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.Tests/.*\.cs$' })
         $changedUiTests = @($staged | Where-Object { $_ -match '^tests/LocalDm\.UiTests/.*\.cs$' })
 
-        if ($changedBuild -or $changedApp) {
-            $runDotnetFull = $true
+        # 提交前只跑和改动有关的测试（用户 11-21 要求，小改动不跑全套）；全套在 Publish.ps1 出包前跑。
+        # 有关 = 改到的测试文件 + 引用了改动源文件里所定义类型的测试文件（.xaml 等按文件名算）。
+        # shortcut: 只按名字直接引用找，间接用到的测试漏掉由出包前的全套兜底；相关测试超过 15 个就直接跑全套。
+        function Get-RelatedTests([string[]]$sourceFiles, [string[]]$testFiles, [string]$testDir) {
+            $types = foreach ($file in $sourceFiles) {
+                if ($file -match '\.cs$' -and (Test-Path $file)) {
+                    [regex]::Matches((Get-Content $file -Raw), '\b(?:class|record|struct|interface|enum)\s+(\w+)') | ForEach-Object { $_.Groups[1].Value }
+                }
+                else {
+                    [System.IO.Path]::GetFileNameWithoutExtension($file)
+                }
+            }
+            $names = @($testFiles | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) })
+            $types = @($types | Where-Object { $_ } | Select-Object -Unique)
+            if ($types.Count -gt 0) {
+                $pattern = '\b(' + ($types -join '|') + ')\b'
+                $names += Get-ChildItem $testDir -Recurse -Filter *.cs |
+                    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and (Select-String -Path $_.FullName -Pattern $pattern -Quiet) } |
+                    ForEach-Object { $_.BaseName }
+            }
+            return @($names | Select-Object -Unique)
+        }
+
+        function Get-Filter([string[]]$names) {
+            if ($names.Count -le 15) { return ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|' }
+            return $null
+        }
+
+        $changedSource = @($staged | Where-Object { $_ -match '^src/|^tools/LocalDm\.Probe/' })
+        $runDotnetFull = $changedBuild -or $changedCoreOrInfra -or $changedApp -or $changedProbe
+        if ($changedBuild) {
             $runDotnetUnit = $true
             $runDotnetUi = $true
         }
-        elseif ($changedCoreOrInfra) {
-            $runDotnetFull = $true
-            $runDotnetUnit = $true
-            # 仅改后端/平板服务未改 WPF App 时，提交前跳过 1 分钟的 WPF UI 测试（全量 check.ps1 仍会覆盖）。
-            $runDotnetUi = $false
-        }
-        elseif ($changedProbe) {
-            $runDotnetFull = $true
-        }
         else {
-            if ($changedUnitTests.Count -gt 0) {
+            $unitNames = Get-RelatedTests $changedSource $changedUnitTests 'tests/LocalDm.Tests'
+            if ($unitNames.Count -gt 0) {
                 $runDotnetUnit = $true
-                $names = @($changedUnitTests | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
-                if ($names.Count -gt 0 -and $names.Count -le 6) {
-                    $unitFilter = ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|'
-                }
+                $unitFilter = Get-Filter $unitNames
             }
-            if ($changedUiTests.Count -gt 0) {
+            # WPF 界面测试只在改了界面或界面测试时才可能相关。
+            $uiNames = if ($changedApp -or $changedUiTests.Count -gt 0) { Get-RelatedTests @($staged | Where-Object { $_ -match '^src/LocalDm\.App/' }) $changedUiTests 'tests/LocalDm.UiTests' } else { @() }
+            if ($uiNames.Count -gt 0) {
                 $runDotnetUi = $true
-                $names = @($changedUiTests | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
-                if ($names.Count -gt 0 -and $names.Count -le 6) {
-                    $uiFilter = ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|'
-                }
+                $uiFilter = Get-Filter $uiNames
             }
         }
 

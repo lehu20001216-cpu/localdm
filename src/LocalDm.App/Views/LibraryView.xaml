@@ -40,36 +40,6 @@
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="40,16,40,20" MaxWidth="960" HorizontalAlignment="Stretch">
 
-                <!--
-                    上一局还没走完：这是打开软件后最可能要做的事，放在最上面、给最大的按钮。
-                -->
-                <Border Margin="0,0,0,24" Padding="24,20" CornerRadius="18"
-                        Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                        Visibility="{Binding HasResumableSession, Converter={StaticResource BoolToVisibility}}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource SealWash}"
-                                VerticalAlignment="Center" Margin="0,0,18,0">
-                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="16"
-                                       Foreground="{DynamicResource OnSealWash}" />
-                        </Border>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="上一局还没走完" Style="{StaticResource Eyebrow}" />
-                            <TextBlock Text="{Binding ResumableTitle}" Style="{StaticResource DisplaySmall}" FontSize="19"
-                                       Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding ResumableDetail}" Style="{StaticResource ChatMeta}" FontSize="13"
-                                       Margin="0,4,0,0" />
-                        </StackPanel>
-                        <Button x:Name="ContinueButton" Grid.Column="2" Content="继续这一局" Command="{Binding ContinueCommand}"
-                                Style="{StaticResource SealButton}" Padding="22,10" Margin="18,0,0,0"
-                                VerticalAlignment="Center" />
-                    </Grid>
-                </Border>
-
                 <!-- 正在导入：点一下回到向导 -->
                 <Border Margin="0,0,0,16" Padding="18,12" CornerRadius="14"
                         Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Seal}"

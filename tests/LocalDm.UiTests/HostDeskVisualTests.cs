@@ -129,10 +129,10 @@ public sealed class HostDeskVisualTests
     }
 
     /// <summary>
-    /// 重启后要能找到上一局：首页应当给出「继续这一局」入口。
+    /// 重启后再翻开同一本就接着上次的进度；剧本库不挂「继续上一局」之类的提示（用户 11-21 要求）。
     /// </summary>
     [Fact]
-    public async Task Unfinished_session_is_offered_as_continue_entry_on_restart()
+    public async Task Reopening_the_same_script_after_restart_resumes_its_progress()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -158,21 +158,11 @@ public sealed class HostDeskVisualTests
             {
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
 
-                Assert.True(shell.Library.HasResumableSession, "重启后应当找得到上一局。");
-                Assert.Contains("非真实剧本", shell.Library.ResumableTitle, StringComparison.Ordinal);
-                Assert.Contains("搜证", shell.Library.ResumableDetail, StringComparison.Ordinal);
-
-                // 点「继续这一局」应当直接回到主持台并恢复进度
-                shell.Library.ContinueCommand.Execute(null);
+                await shell.Host.LoadDemoAsync();
                 await WaitForRenderAsync();
 
                 Assert.Equal("搜证", shell.Host.Session.PhaseTitle);
                 Assert.Equal(2, shell.Host.Session.Revision);
-
-                // 已经装载在主持台时，切回剧本库不再重复挂出「上一局还没走完」（左侧导航栏已有「本局」）。
-                shell.ShowLibraryCommand.Execute(null);
-                await WaitForRenderAsync();
-                Assert.False(shell.Library.HasResumableSession, "当前局已装载，不应再显示旧局提示。");
             }
         });
     }
@@ -228,7 +218,6 @@ public sealed class HostDeskVisualTests
                 await WaitForRenderAsync();
 
                 Assert.False(shell.Library.HasPackages, "本机还没有剧本包。");
-                Assert.False(shell.Library.HasResumableSession, "没有存档。");
                 Assert.False(string.IsNullOrWhiteSpace(shell.Library.EmptyStateText));
 
                 Save(window, "library-empty.png");

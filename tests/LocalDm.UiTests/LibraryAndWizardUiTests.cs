@@ -32,19 +32,6 @@ public sealed class LibraryAndWizardUiTests
         {
             using var root = new TempRoot();
             using var shell = await TestShell.OpenAsync(root.Path, packageCount: 4);
-            var sample = DemoPackage.Create();
-            var session = new Session
-            {
-                SessionId = "test-session",
-                PackageId = sample.PackageId,
-                PackageVersion = sample.Version,
-                ManifestHash = sample.ManifestHash,
-                State = SessionState.Playing,
-                CurrentPhaseId = sample.Phases[0].PhaseId,
-                Revision = 1,
-                ReleasedMaterialIds = [],
-            };
-            shell.Shell.Library.SetResumable(sample, session);
 
             var window = NewWindow(shell.Shell, 1280, 720, uiScale: 2.0);
             WpfRunner.ShowOffscreen(window);
@@ -72,11 +59,6 @@ public sealed class LibraryAndWizardUiTests
                 Assert.True(openBounds.Right <= content.ActualWidth + 1,
                     $"「翻开这本，开始这一局」超出右边界：{openBounds.Right:0} > {content.ActualWidth:0}");
 
-                var continueBtn = Assert.IsType<Button>(view.FindName("ContinueButton"));
-                Assert.Equal(Visibility.Visible, continueBtn.Visibility);
-                var continueBounds = BoundsIn(content, continueBtn);
-                Assert.True(continueBounds.Bottom <= content.ActualHeight + 1,
-                    $"「继续这一局」被裁掉：底部 {continueBounds.Bottom:0} > {content.ActualHeight:0}");
 
                 SaveAudit(window, "library-1280x720-200pct.png");
             }

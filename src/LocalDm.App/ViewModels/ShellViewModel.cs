@@ -208,19 +208,9 @@ public sealed class ShellViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsSetupActive));
                 OnPropertyChanged(nameof(IsLibraryActive));
                 OnPropertyChanged(nameof(CanReturnToSession));
-
-                if (ReferenceEquals(value, _library))
-                {
-                    // 回到剧本库：刷新「上一局还没走完」的入口，
-                    // 否则那张卡片会一直停在启动时的旧阶段上。
-                    LibraryShown?.Invoke(this, EventArgs.Empty);
-                }
             }
         }
     }
-
-    /// <summary>切回首页时触发。</summary>
-    public event EventHandler? LibraryShown;
 
     public RelayCommand ShowLibraryCommand { get; }
 

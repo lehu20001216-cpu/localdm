@@ -19,6 +19,10 @@ $publishDir = Join-Path $repo 'artifacts\publish\win-x64'
 $artifacts = Join-Path $repo 'artifacts'
 $zipPath = Join-Path $artifacts 'LocalDm-win-x64.zip'
 
+# 提交前只跑相关测试，全套放在出包前跑：没过就不出包。
+pwsh -NoProfile -File (Join-Path $repo 'scripts\check.ps1')
+if ($LASTEXITCODE -ne 0) { throw "全套检查没过（scripts/check.ps1），不出包。" }
+
 # -r win-x64 会往 packages.lock.json 加一个 target 弄脏主树，发布后还原。
 $locks = Get-ChildItem -Path $repo -Recurse -Filter packages.lock.json | Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules)[\\/]' }
 $lockBytes = @{}
