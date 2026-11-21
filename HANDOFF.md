@@ -13,8 +13,11 @@
   - 读剧本文件夹和 `.flow.json`，分组类别取 `Layering.GroupKinds`；版式和专属卡领取者沿用 `assets/card-layouts.json`（领取者就存在那里的 `Recipients`，按源文件 hash）；`--layouts` 可并入新版式。
   - 建包走 `ScriptImportService.BuildAsync`，识别只读缓存，缺文件就停；建包前跑 `FlowSpoilerCheck`，有照抄就停。
   - 同名旧包的 `.json`、`.flow.json`、`<包号>.tablet*.json` 挪进 `backup-replaced-<时间>`；存档库用 `VACUUM INTO` 整库留底后删绑旧包的局。
+  - 旧局按两路找：挪走的包号，加上存档库 `packages` 表里同标题的包号（包文件早已不在的旧版本）。演练副本里清掉了 3 局这种旧版瑾园的局。
+  - 建包失败的回滚（挪回旧文件、删新包文件、还原 `card-layouts.json`）没有测试，也没实跑过。
 - 识别缓存现在也记「跑完但没字」的文件（空记录），纯图卡不再每次重识别，只读缓存的导入也不会被它们挡住。
-- 演练（`--data artifacts/import-dryrun-20261121`）：8 个环节，63 张卡全可用、21 张专属且领取者都在。平板清单除 `PreparedAt` 外与真实目录逐项相同，包文件逐字节相同。新包号与旧包号相同（`pkg-a605b8e51212`，包号按内容算）。真实数据目录没动。
+- 风险：MinerU 偶尔返回空结果时会被缓存成空白，要删掉 `ocr-cache/<文件sha256>.json` 才会重新识别。
+- 演练（最终代码，`--data artifacts/import-dryrun-final`）：8 个环节，63 张卡全可用、21 张专属且领取者都在。平板清单除 `PreparedAt` 外与真实目录逐项相同，包文件逐字节相同。新包号与旧包号相同（`pkg-a605b8e51212`，包号按内容算）。真实数据目录没动。
 
 ## 待用户真机验收（上一轮留下，仍未验；三端安装包路径见提交 2404eac 的 HANDOFF）
 1. 《瑾园孤花》道具组只有人物卡（8）与海报（1），秘密线索 00 排在组尾。

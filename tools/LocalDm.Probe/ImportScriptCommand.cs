@@ -107,16 +107,18 @@ public static class ImportScriptCommand
             return 2;
         }
 
-        // 新剧本的版式与领取者：并进数据目录的 card-layouts.json（按源文件 hash，同 hash 以新的为准）。
-        if (DmAcceptanceProbe.ArgumentValue(args, "--layouts") is { } layoutsPath)
-        {
-            CardSheet.Save(Path.Combine(dataRoot, "assets"), [], CardSheet.Read(layoutsPath));
-        }
-
         var replaced = PackageReplacement.MoveOldPackages(dataRoot, title, now);
-        ScriptImportResult result;
+        ScriptImportResult? result = null;
         try
         {
+            // 新剧本的版式与领取者：并进数据目录的 card-layouts.json（按源文件 hash，同 hash 以新的为准），并前先留底。
+            if (DmAcceptanceProbe.ArgumentValue(args, "--layouts") is { } layoutsPath)
+            {
+                var assetsDir = Path.Combine(dataRoot, "assets");
+                replaced.CopyBeforeChange(Path.Combine(assetsDir, CardSheet.LayoutsFileName));
+                CardSheet.Save(assetsDir, [], CardSheet.Read(layoutsPath));
+            }
+
             // 识别没出字的文件要人看过确认是插图或空白页：命令行用 --blank-ok 表示确认过。
             result = await service.BuildAsync(extraction with { BlankFilesConfirmed = args.Contains("--blank-ok") }, title, playerCount, flow, CancellationToken.None);
             if (result.Tablet is null)
@@ -124,8 +126,15 @@ public static class ImportScriptCommand
                 throw new IOException("平板材料没准备出来，见运行日志 Tablet 行。");
             }
         }
-        catch (Exception ex) when (ex is DomainRuleException or IOException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // 新包号和旧的不同时，新写的包文件要删掉，否则库里会多出一份。
+            if (result is not null)
+            {
+                File.Delete(result.PackagePath);
+                File.Delete(result.FlowPath);
+            }
+
             replaced.Restore();
             Console.WriteLine("! 建包失败，旧包已放回原处：" + ex.Message);
             return 1;

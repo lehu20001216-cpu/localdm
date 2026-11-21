@@ -298,6 +298,24 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>登记过这个标题的全部包号（包文件可能早已不在）。</summary>
+    public async Task<IReadOnlyList<string>> ListPackageIdsByTitleAsync(string title, CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT DISTINCT package_id FROM packages WHERE title = $t";
+        command.Parameters.AddWithValue("$t", title);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var ids = new List<string>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            ids.Add(reader.GetString(0));
+        }
+
+        return ids;
+    }
+
     /// <summary>登记已冻结剧本包（只读引用）。</summary>
     public async Task RegisterPackageAsync(
         ScriptPackage package,

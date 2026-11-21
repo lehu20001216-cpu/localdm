@@ -45,6 +45,9 @@ public sealed class ImportScriptCommandTests : IDisposable
         {
             await store.SaveSessionAsync(SyntheticPackage.NewSession("old-game") with { PackageId = old.PackageId }, ct);
             await store.SaveSessionAsync(SyntheticPackage.NewSession("other-game"), ct);
+            // 更早一版的同名包：包文件早已不在，存档库里还登记着、还有局绑着它。
+            await store.RegisterPackageAsync(old with { PackageId = "pkg-older" }, ct);
+            await store.SaveSessionAsync(SyntheticPackage.NewSession("older-game") with { PackageId = "pkg-older" }, ct);
         }
 
         var callsBefore = extractor.Calls;

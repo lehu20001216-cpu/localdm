@@ -11,10 +11,13 @@ namespace LocalDm.Infrastructure.Import;
 public sealed class PackageReplacement
 {
     private readonly List<(string From, string To)> _moved = [];
+    private readonly List<(string From, string To)> _copied = [];
+    private readonly string _title;
 
-    private PackageReplacement(string backupDirectory, IReadOnlyList<string> packageIds)
+    private PackageReplacement(string backupDirectory, string title, IReadOnlyList<string> packageIds)
     {
         BackupDirectory = backupDirectory;
+        _title = title;
         PackageIds = packageIds;
     }
 
@@ -40,7 +43,7 @@ public sealed class PackageReplacement
                 .ToArray()
             : [];
 
-        var replacement = new PackageReplacement(backup, old.Select(item => item.Info.PackageId).Distinct(StringComparer.Ordinal).ToArray());
+        var replacement = new PackageReplacement(backup, title, old.Select(item => item.Info.PackageId).Distinct(StringComparer.Ordinal).ToArray());
         foreach (var (path, _) in old)
         {
             replacement.Move(path);
@@ -56,32 +59,61 @@ public sealed class PackageReplacement
         return replacement;
     }
 
-    /// <summary>建包失败：把挪走的文件放回原处。</summary>
+    /// <summary>改之前先拷一份进备份目录（例如要并入新版式的 card-layouts.json）；失败时 <see cref="Restore"/> 拷回去。</summary>
+    public void CopyBeforeChange(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(BackupDirectory);
+        var target = Path.Combine(BackupDirectory, Path.GetFileName(path));
+        File.Copy(path, target, overwrite: true);
+        _copied.Add((path, target));
+    }
+
+    /// <summary>建包失败：挪走的文件放回原处，覆盖同名的新文件（新包号可能和旧的相同）。</summary>
     public void Restore()
     {
         foreach (var (from, to) in Enumerable.Reverse(_moved))
         {
-            File.Move(to, from);
+            File.Move(to, from, overwrite: true);
+        }
+
+        foreach (var (from, to) in _copied)
+        {
+            File.Copy(to, from, overwrite: true);
         }
 
         _moved.Clear();
+        _copied.Clear();
     }
 
-    /// <summary>新包建好以后：存档库整库留底，再删掉绑旧包号的局。返回删掉的局数。</summary>
+    /// <summary>
+    /// 新包建好以后：存档库整库留底，再删掉绑旧包的局。旧包号除了挪走的包文件，
+    /// 还算上存档库里登记过同一标题、包文件早已不在的包。返回删掉的局数。
+    /// </summary>
     public async Task<int> RemoveOldSessionsAsync(string dataRoot, CancellationToken cancellationToken)
     {
         var dbPath = Path.Combine(dataRoot, "sessions.db");
-        if (PackageIds.Count == 0 || !File.Exists(dbPath))
+        if (!File.Exists(dbPath))
         {
             return 0;
         }
 
         using var store = new SessionStore(dbPath);
+        var oldIds = PackageIds.Union(await store.ListPackageIdsByTitleAsync(_title, cancellationToken), StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        var stale = (await store.ListSessionsAsync(cancellationToken))
+            .Where(session => oldIds.Contains(session.PackageId))
+            .ToArray();
+        if (stale.Length == 0)
+        {
+            return 0;
+        }
+
         Directory.CreateDirectory(BackupDirectory);
         await store.BackupToAsync(Path.Combine(BackupDirectory, "sessions.db"), cancellationToken);
-        var stale = (await store.ListSessionsAsync(cancellationToken))
-            .Where(session => PackageIds.Contains(session.PackageId, StringComparer.Ordinal))
-            .ToArray();
         foreach (var session in stale)
         {
             await store.DeleteSessionAsync(session.SessionId, cancellationToken);
