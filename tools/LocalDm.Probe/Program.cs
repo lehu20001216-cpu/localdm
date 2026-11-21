@@ -15,6 +15,11 @@ if (args.Length > 0 && args[0] == "--build-package")
     return await BuildPackageProbe.RunAsync(args.Skip(1).ToArray());
 }
 
+if (args.Length > 0 && args[0] == "--import-script")
+{
+    return await ImportScriptCommand.RunAsync(args.Skip(1).ToArray());
+}
+
 if (args.Length > 0 && args[0] == "--dm-acceptance")
 {
     return await DmAcceptanceProbe.RunAsync(args.Skip(1).ToArray());
@@ -64,6 +69,7 @@ Console.WriteLine("LocalDm.Probe:");
 Console.WriteLine("  --speech [--out <dir>] [--model <id>] [--voice <name>]");
 Console.WriteLine("  --import --story <dir> [--pages N] [--tier Flash|Basic|Standard|Advanced] [--out <dir>]");
 Console.WriteLine("  --build-package --story <剧本根目录> [--title T] [--players 5] [--out <dir>] [--data <dir>]");
+Console.WriteLine("  --import-script --story <剧本文件夹> --flow <流程.flow.json> --title <剧本名> --players N [--data <dir>]   正式导入，替换同名旧包旧局，默认写 %LOCALAPPDATA%\\LocalDm");
 Console.WriteLine("  --dm-acceptance [--data <dir>] [--settings <file>] [--out <dir>] [--phase story|chat|untuned|compare] [--model <id>]");
 Console.WriteLine("  --prepare-tablet --package <包.json> [--assets <目录>] [--out <包.json>]");
 Console.WriteLine("  --dictation-check [--model-dir <目录>]");

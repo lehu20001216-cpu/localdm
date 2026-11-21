@@ -183,7 +183,7 @@ public static class BuildPackageProbe
     /// 读取流程声明文件。流程必须由准备者按剧本原文写出，软件不提供默认流程。
     /// 缺省时返回 null，包会因此停在 NeedsReview。
     /// </summary>
-    private static ScriptFlow? LoadFlow(string? path)
+    public static ScriptFlow? LoadFlow(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
         {

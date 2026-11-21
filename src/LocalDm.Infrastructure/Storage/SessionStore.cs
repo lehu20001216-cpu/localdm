@@ -287,6 +287,17 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         }
     }
 
+    /// <summary>把整个存档库拷成一份一致的快照（含 WAL 里还没落盘的部分），删记录前用来留底。</summary>
+    public async Task BackupToAsync(string destinationPath, CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "VACUUM INTO $path";
+        command.Parameters.AddWithValue("$path", Path.GetFullPath(destinationPath));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     /// <summary>登记已冻结剧本包（只读引用）。</summary>
     public async Task RegisterPackageAsync(
         ScriptPackage package,
