@@ -508,57 +508,65 @@ class _PageViewerState extends State<PageViewer> {
     super.dispose();
   }
 
+  void _onDismissDragUpdate(double dy) {
+    if (_zoomed || _drawingActive) return;
+    setState(() => _drag += dy);
+  }
+
+  void _onDismissDragEnd(double velocityY) {
+    if (_zoomed || _drawingActive) {
+      if (_drag != 0) setState(() => _drag = 0);
+      return;
+    }
+    if (_drag.abs() > 120 || velocityY.abs() > 900) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _drag = 0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final fade = (1 - _drag.abs() / 400).clamp(0.3, 1.0);
-    return GestureDetector(
-      onVerticalDragUpdate: (_zoomed || _drawingActive) ? null : (d) => setState(() => _drag += d.delta.dy),
-      onVerticalDragEnd: (_zoomed || _drawingActive)
-          ? null
-          : (d) {
-              if (_drag.abs() > 120 || d.velocity.pixelsPerSecond.dy.abs() > 900) {
-                Navigator.pop(context);
-              } else {
-                setState(() => _drag = 0);
-              }
-            },
-      child: Material(
-        color: Colors.black.withValues(alpha: 0.95 * fade),
-        child: SafeArea(
-          child: Stack(children: [
-            Transform.translate(
-              offset: Offset(0, _drag),
-              child: PageView.builder(
-                controller: _pages,
-                itemCount: widget.lastPage,
-                physics: (_zoomed || _drawingActive) ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
-                onPageChanged: (i) {
-                  setState(() {
-                    _page = i + 1;
-                    _zoomed = false;
-                    _drawingActive = false;
-                  });
-                  widget.onPage(_page);
-                },
-                itemBuilder: (context, i) {
-                  if (isIOSPencilKitSupported) {
-                    final pageNum = i + 1;
-                    return Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: NativePencilPage(
-                        key: ValueKey('viewer-ios-${widget.pageKeyPrefix}-$pageNum-${app.pencilSessionKey}-${app.pencilRoleKey}'),
-                        pageKey: '${widget.pageKeyPrefix}_$pageNum',
-                        apiPath: widget.apiPathOf?.call(pageNum),
-                        fakeAsset: widget.fakeAssetOf?.call(pageNum),
-                        placeholder: pageImage(widget.asset(pageNum)),
-                        zoomEnabled: true,
-                        onZoomChanged: (z) {
-                          if (pageNum == _page && z != _zoomed) setState(() => _zoomed = z);
-                        },
-                      ),
-                    );
-                  }
+    final body = Material(
+      color: Colors.black.withValues(alpha: 0.95 * fade),
+      child: SafeArea(
+        child: Stack(children: [
+          Transform.translate(
+            offset: Offset(0, _drag),
+            child: PageView.builder(
+              controller: _pages,
+              itemCount: widget.lastPage,
+              physics: (_zoomed || _drawingActive) ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+              onPageChanged: (i) {
+                setState(() {
+                  _page = i + 1;
+                  _zoomed = false;
+                  _drawingActive = false;
+                });
+                widget.onPage(_page);
+              },
+              itemBuilder: (context, i) {
+                if (isIOSPencilKitSupported) {
+                  final pageNum = i + 1;
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: NativePencilPage(
+                      key: ValueKey('viewer-ios-${widget.pageKeyPrefix}-$pageNum-${app.pencilSessionKey}-${app.pencilRoleKey}'),
+                      pageKey: '${widget.pageKeyPrefix}_$pageNum',
+                      apiPath: widget.apiPathOf?.call(pageNum),
+                      fakeAsset: widget.fakeAssetOf?.call(pageNum),
+                      placeholder: pageImage(widget.asset(pageNum)),
+                      zoomEnabled: true,
+                      onZoomChanged: (z) {
+                        if (pageNum == _page && z != _zoomed) setState(() => _zoomed = z);
+                      },
+                      onDismissDragUpdate: _onDismissDragUpdate,
+                      onDismissDragEnd: _onDismissDragEnd,
+                    ),
+                  );
+                }
                   return _ZoomablePage(
                     key: ValueKey('viewer-${i + 1}'),
                     onTap: () {},
@@ -619,7 +627,12 @@ class _PageViewerState extends State<PageViewer> {
             ),
           ]),
         ),
-      ),
+      );
+    if (isIOSPencilKitSupported) return body;
+    return GestureDetector(
+      onVerticalDragUpdate: (_zoomed || _drawingActive) ? null : (d) => _onDismissDragUpdate(d.delta.dy),
+      onVerticalDragEnd: (_zoomed || _drawingActive) ? null : (d) => _onDismissDragEnd(d.velocity.pixelsPerSecond.dy),
+      child: body,
     );
   }
 }

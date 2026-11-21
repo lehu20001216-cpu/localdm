@@ -39,22 +39,28 @@ public static class TabletQueries
         var duplicated = DuplicatedNames(manifest.Cards.Values);
 
         return Ordered(manifest)
-            .Select(card => new TabletCatalogItem
+            .Select(card =>
             {
-                CardId = card.CardId,
-                DisplayName = card.DisplayName,
-                GroupName = card.GroupName,
-                SourceOrder = card.SourceOrder,
-                // 同名时显示分组与编号：两个「现场照片」必须分得开
-                Label = duplicated.Contains(card.DisplayName)
-                    ? $"{card.DisplayName}（{card.GroupName} · {card.SourceOrder}）"
-                    : card.DisplayName,
-                IsAvailable = card.PreparationState == TabletCardPreparationState.Ready
-                              && GroupIsReady(manifest, card.GroupName),
-                NotReadyReason = card.PreparationState == TabletCardPreparationState.Ready
-                    ? manifest.Groups.TryGetValue(card.GroupName, out var group) ? group.Reason : null
-                    : card.NotReadyReason,
-                HasBack = card.BackAssetId is not null,
+                manifest.Assets.TryGetValue(card.FrontAssetId, out var frontAsset);
+                return new TabletCatalogItem
+                {
+                    CardId = card.CardId,
+                    DisplayName = card.DisplayName,
+                    GroupName = card.GroupName,
+                    SourceOrder = card.SourceOrder,
+                    // 同名时显示分组与编号：两个「现场照片」必须分得开
+                    Label = duplicated.Contains(card.DisplayName)
+                        ? $"{card.DisplayName}（{card.GroupName} · {card.SourceOrder}）"
+                        : card.DisplayName,
+                    IsAvailable = card.PreparationState == TabletCardPreparationState.Ready
+                                  && GroupIsReady(manifest, card.GroupName),
+                    NotReadyReason = card.PreparationState == TabletCardPreparationState.Ready
+                        ? manifest.Groups.TryGetValue(card.GroupName, out var group) ? group.Reason : null
+                        : card.NotReadyReason,
+                    HasBack = card.BackAssetId is not null,
+                    FrontWidth = frontAsset?.PixelWidth,
+                    FrontHeight = frontAsset?.PixelHeight,
+                };
             })
             .ToArray();
     }
@@ -176,10 +182,15 @@ public static class TabletQueries
         return manifest.Cards.Values
             .OrderBy(card => ranked.TryGetValue(card.GroupName, out var rank) ? rank : int.MaxValue)
             .ThenBy(card => card.GroupName, StringComparer.Ordinal)
+            .ThenBy(card => IsSecretCard(card) ? 1 : 0)
             .ThenBy(card => card.SourceOrder)
             .ThenBy(card => card.CardId, StringComparer.Ordinal)
             .ToArray();
     }
+
+    /// <summary>含「秘密」字样的卡排到同组最后，避免排在组首过于显眼；仍保持全开可点。</summary>
+    private static bool IsSecretCard(TabletCard card) =>
+        card.DisplayName.Contains("秘密", StringComparison.Ordinal);
 
     /// <summary>每个分组在目录里的位置：按整组最小来源序号从小到大，序号相同再按组名。</summary>
     private static Dictionary<string, int> GroupOrder(TabletManifest manifest)
@@ -229,6 +240,12 @@ public sealed record TabletCatalogItem
 
     /// <summary>有没有卡背：平板 App 据此决定长按翻面，不必请求背面看是不是 404。</summary>
     public bool HasBack { get; init; }
+
+    /// <summary>正面图片像素宽（可选），供平板按真实比例排格子。</summary>
+    public int? FrontWidth { get; init; }
+
+    /// <summary>正面图片像素高（可选），供平板按真实比例排格子。</summary>
+    public int? FrontHeight { get; init; }
 }
 
 public enum TabletCardSide

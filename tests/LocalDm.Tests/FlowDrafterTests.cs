@@ -244,6 +244,34 @@ public sealed class FlowDrafterTests
         Assert.Equal(input.OrganizerPages.Count, CountOccurrences(user, "第 "));
     }
 
+    [Fact]
+    public async Task Empty_organizer_pages_are_rejected_without_calling_the_model()
+    {
+        var gateway = new ScriptedGateway(GoodJson);
+        var input = Input() with { OrganizerPages = [] };
+
+        var result = await new FlowDrafter(gateway).DraftAsync(input, "test-model", TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Flow);
+        Assert.Equal(0, gateway.CallCount);
+    }
+
+    [Fact]
+    public async Task Placeholder_fallback_flow_from_model_is_rejected_and_retried()
+    {
+        var fallbackJson = GoodJson
+            .Replace("拿到角色本，读到写着先不要翻页的地方为止。", "未提供手册依据页，以下为待核对的通用流程。")
+            .Replace("组织者手册第 2 页", "组织者手册第 N 页");
+        var gateway = new ScriptedGateway(fallbackJson, GoodJson);
+
+        var result = await new FlowDrafter(gateway).DraftAsync(Input(), "test-model", TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(2, result.Attempts);
+        Assert.Equal(2, gateway.CallCount);
+    }
+
     private static int CountOccurrences(string text, string needle)
     {
         var count = 0;

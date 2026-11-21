@@ -331,6 +331,69 @@ public sealed class TabletPackagePreparerTests : IDisposable
         Assert.Empty(manifest.Assets);
     }
 
+    [Fact]
+    public void Small_high_count_token_sheet_is_excluded_from_tablet_while_normal_cards_and_sizes_stay()
+    {
+        // 道具组里有 8×8 小像素物理计数卡（64 张、单格 610×429）和一张普通海报（单卡 16×24）：
+        // 物理计数卡不进平板，海报保留，并且资产与目录都带真实宽高。
+        var package = CreatePackage(("道具", "AP卡正.png", 1), ("道具", "海报.png", 2)) with { PlayerCount = 6 };
+        var posterFile = package.SourceFiles[1];
+        File.WriteAllBytes(posterFile.PrivatePath, PngCodec.Encode(new RasterImage(16, 24)));
+        var tokenFile = package.SourceFiles[0];
+        package = package with
+        {
+            SourceFiles =
+            [
+                tokenFile,
+                posterFile with { ContentHash = TabletAssetBuilder.ComputeFileHash(posterFile.PrivatePath) },
+            ],
+        };
+
+        var tokenSheet = new CardSheet
+        {
+            BackPage = 1,
+            FacePage = 1,
+            Rows = 8,
+            Columns = 8,
+            BackRegion = new PixelRegion(0, 0, 8 * 610, 8 * 429),
+            FaceRegion = new PixelRegion(0, 0, 8 * 610, 8 * 429),
+        };
+
+        var manifest = TabletPackagePreparer.Prepare(
+            package,
+            Path.Combine(_root, "assets"),
+            new HashSet<string>(["道具"], StringComparer.Ordinal),
+            pdfCardSheets: new Dictionary<string, IReadOnlyList<CardSheet>> { [tokenFile.ContentHash] = [tokenSheet] });
+
+        Assert.True(manifest.Groups["道具"].IsReady);
+        var onlyCard = Assert.Single(manifest.Cards.Values);
+        Assert.Equal("海报", onlyCard.DisplayName);
+        var frontAsset = manifest.Assets[onlyCard.FrontAssetId];
+        Assert.Equal(16, frontAsset.PixelWidth);
+        Assert.Equal(24, frontAsset.PixelHeight);
+
+        var catalogItem = Assert.Single(TabletQueries.BuildCatalog(manifest));
+        Assert.Equal(16, catalogItem.FrontWidth);
+        Assert.Equal(24, catalogItem.FrontHeight);
+    }
+
+    [Fact]
+    public void Secret_cards_are_sorted_to_the_end_of_their_group_in_catalog()
+    {
+        var package = CreatePackage(
+            ("记忆", "秘密线索00.png", 1),
+            ("记忆", "线索01.png", 2),
+            ("记忆", "线索02.png", 3));
+
+        var manifest = TabletPackagePreparer.Prepare(
+            package,
+            Path.Combine(_root, "assets"),
+            new HashSet<string>(["记忆"], StringComparer.Ordinal));
+
+        var names = TabletQueries.BuildCatalog(manifest).Select(c => c.DisplayName).ToArray();
+        Assert.Equal(["线索01", "线索02", "秘密线索00"], names);
+    }
+
     private ScriptPackage CreatePackage(params (string Group, string FileName, byte Marker)[] sourceSpecs)
     {
         var sourceFiles = new List<SourceFile>();

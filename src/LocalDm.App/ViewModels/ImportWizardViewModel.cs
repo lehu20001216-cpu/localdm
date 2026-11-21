@@ -1010,20 +1010,25 @@ public sealed class ImportWizardViewModel : ObservableObject
         var truthGroupSet = truthGroupNames.ToHashSet(StringComparer.Ordinal);
         var selectedFlowPages = _selectedFlowDraftPages;
         var fileById = _extraction.Sources.ToDictionary(f => f.FileId, f => Path.GetFileName(f.PrivatePath), StringComparer.Ordinal);
-        var draftPages = selectedFlowPages.Count > 0
-            ? _extraction.Pages
-                .Where(page => !truthGroupSet.Contains(page.Group)
-                               && selectedFlowPages.Contains((page.Group, page.FileId, page.PageNumber)))
-                .Select(page =>
-                {
-                    var fileName = fileById.GetValueOrDefault(page.FileId, page.FileId);
-                    return new FlowDraftPage(page.PageNumber, $"[{page.Group} {fileName} 第{page.PageNumber}页]\n{page.Text}");
-                })
-                .ToArray()
-            : _extraction.Pages
-                .Where(page => organizerGroupNames.Contains(page.Group))
-                .Select(page => new FlowDraftPage(page.PageNumber, page.Text))
+        FlowDraftPage[] draftPages;
+        if (selectedFlowPages.Count > 0)
+        {
+            var picked = _extraction.Pages
+                .Where(page => selectedFlowPages.Contains((page.Group, page.FileId, page.PageNumber)))
                 .ToArray();
+            draftPages = NumberDraftPages(picked, fileById);
+        }
+        else
+        {
+            var organizerPages = _extraction.Pages
+                .Where(page => organizerGroupNames.Contains(page.Group))
+                .ToArray();
+            // 没有单独的组织者手册分组时，自动从真相手册/游戏说明分组提取流程依据页（FlowDrafter 会自动标出 truthPages 并过剧透检查）。
+            var sourcePages = organizerPages.Length > 0
+                ? organizerPages
+                : _extraction.Pages.Where(page => truthGroupSet.Contains(page.Group)).ToArray();
+            draftPages = NumberDraftPages(sourcePages, fileById);
+        }
         var input = new FlowDraftInput
         {
             Title = Title,
@@ -1080,6 +1085,32 @@ public sealed class ImportWizardViewModel : ObservableObject
 
         UpdateLayeringPages(result.Flow.Layering?.TruthPages ?? [], result.Flow.Layering?.IgnoredPages ?? [], preservedLayers: preservedLayers);
         ApplySpoilerCheck();
+    }
+
+    private static FlowDraftPage[] NumberDraftPages(
+        IReadOnlyList<RealScriptPackageBuilder.ExtractedPage> pages,
+        IReadOnlyDictionary<string, string> fileById)
+    {
+        if (pages.Count == 0)
+        {
+            return [];
+        }
+
+        // 多张独立图片每张的 PageNumber 都是 1：如果存在重复页号，按顺序编成 1..N，避免校验 maxPage 越界。
+        var hasDuplicatePageNumbers = pages.Select(p => p.PageNumber).Distinct().Count() != pages.Count;
+        var result = new FlowDraftPage[pages.Count];
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var page = pages[i];
+            var pageNumber = hasDuplicatePageNumbers ? i + 1 : page.PageNumber;
+            var fileName = fileById.GetValueOrDefault(page.FileId, page.FileId);
+            var text = hasDuplicatePageNumbers
+                ? $"[{page.Group} {fileName}]\n{page.Text}"
+                : page.Text;
+            result[i] = new FlowDraftPage(pageNumber, text);
+        }
+
+        return result;
     }
 
     /// <summary>逐条过剧透检查：命中的只标隐藏，不显示原文。</summary>

@@ -128,7 +128,8 @@ class _FakeCardServer {
       final prev = cardViews[cardId];
       final showBack = (card['hasBack'] == true) && ((raw['showBack'] as bool?) ?? (prev?['showBack'] as bool? ?? false));
       final nextVer = ((prev?['version'] as int?) ?? 0) + 1;
-      final next = {'seen': true, 'showBack': showBack, 'version': nextVer};
+      final seen = (raw['seen'] as bool?) ?? (prev?['seen'] as bool? ?? false);
+      final next = {'seen': seen, 'showBack': showBack, 'version': nextVer};
       cardViews[cardId] = next;
       return _json(next);
     }
@@ -281,15 +282,21 @@ void main() {
     await tester.pumpWidget(_wrap(state, const CardsScreen()));
     await _settleImages(tester);
 
-    // 先点卡墙上的卡片，再点翻到背面。
+    // 先点卡墙上的卡片，再点翻到背面；点卡本身不自动标已看过，手动点「标记已看过」后全桌同步。
     await tester.tap(find.text('双面物证').first);
     await _settleImages(tester);
     await tester.tap(find.text('翻到背面'));
     await _settleImages(tester);
 
     expect(find.text('看正面'), findsOneWidget);
-    expect(find.text('已看过'), findsWidgets);
+    expect(find.text('已看过'), findsNothing);
     expect(pc.cardViews['card-1']?['showBack'], isTrue);
+    expect(pc.cardViews['card-1']?['seen'], isFalse);
+
+    await tester.tap(find.text('标记已看过'));
+    await _settleImages(tester);
+    expect(find.text('已看过'), findsOneWidget);
+    expect(find.text('取消已看过'), findsOneWidget);
     expect(pc.cardViews['card-1']?['seen'], isTrue);
 
     // 离开线索卡页再回来：必须仍停在背面并保留已看过标记。
@@ -299,15 +306,20 @@ void main() {
     await _settleImages(tester);
 
     expect(find.text('看正面'), findsOneWidget);
-    expect(find.text('已看过'), findsWidgets);
+    expect(find.text('已看过'), findsOneWidget);
 
-    // 另一台平板通过轮询拿到全桌共享状态：卡墙与默认卡片也同步呈现已看过与背面。
+    // 另一台平板通过轮询拿到全桌共享状态：卡墙与默认卡片也同步呈现已看过与背面，且可手动取消。
     final other = await _connectedState(tester, pc);
     await tester.pumpWidget(_wrap(other, const CardsScreen()));
     await _settleImages(tester);
 
     expect(find.text('看正面'), findsOneWidget);
-    expect(find.text('已看过'), findsWidgets);
+    expect(find.text('已看过'), findsOneWidget);
+    await tester.tap(find.text('取消已看过'));
+    await _settleImages(tester);
+    expect(find.text('已看过'), findsNothing);
+    expect(find.text('标记已看过'), findsOneWidget);
+    expect(pc.cardViews['card-1']?['seen'], isFalse);
   });
 
   testWidgets('#8 横屏宽屏下点击右侧卡片详情可打开全屏大图查看器', (tester) async {
@@ -441,7 +453,7 @@ void main() {
     expect(serverShowBack, isFalse);
   });
 
-  testWidgets('F-008 横屏首次默认显示第一张可用卡片时即标为已看过，其余卡仍未读', (tester) async {
+  testWidgets('F-008 进入线索页或点卡片不自动标已看过，必须点按钮手动切换', (tester) async {
     tester.view.physicalSize = const Size(1194, 834);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -452,11 +464,16 @@ void main() {
     await tester.pumpWidget(_wrap(state, const CardsScreen()));
     await _settleImages(tester);
 
-    expect(state.cardView('card-1').seen, isTrue);
+    expect(state.cardView('card-1').seen, isFalse);
     expect(state.cardView('card-crop').seen, isFalse);
+    expect(find.text('已看过'), findsNothing);
+    expect(pc.cardViews, isEmpty);
+
+    await tester.tap(find.text('标记已看过'));
+    await _settleImages(tester);
+    expect(state.cardView('card-1').seen, isTrue);
     expect(find.text('已看过'), findsOneWidget);
     expect(pc.cardViews['card-1']?['seen'], isTrue);
-    expect(pc.cardViews.containsKey('card-crop'), isFalse);
   });
 
   testWidgets('F-009 服务器拒绝卡片更新后应回滚乐观状态，且后续轮询清理服务端不存在的旧记录', (tester) async {
@@ -473,7 +490,7 @@ void main() {
     expect(state.cardView('card-1').seen, isTrue);
 
     pc.viewOverride = (cardId, body) async => _json({'reason': 'GroupNotReady'}, 409);
-    await tester.runAsync(() => state.recordCardView('card-crop'));
+    await tester.runAsync(() => state.recordCardView('card-crop', seen: true));
     expect(state.cardView('card-crop').seen, isFalse, reason: '服务器 409 拒绝后应立即回滚本地已看过状态');
 
     // 服务器后续轮询返回空快照时，客户端必须清掉服务端已不存在的陈旧条目。
@@ -491,9 +508,9 @@ void main() {
     pc.viewOverride = (cardId, body) => firstGate.future;
 
     await tester.runAsync(() async {
-      final f1 = state.recordCardView('card-1', showBack: true);
+      final f1 = state.recordCardView('card-1', seen: true, showBack: true);
       await Future<void>.delayed(Duration.zero);
-      final f2 = state.recordCardView('card-1', showBack: false);
+      final f2 = state.recordCardView('card-1', seen: true, showBack: false);
 
       // 第一笔请求遇网络异常断开，第二笔已在队列中等待。
       firstGate.completeError(http.ClientException('network drop'));
@@ -516,7 +533,7 @@ void main() {
 
     // 排队操作在尚未重发前若电脑已重启新局（s1 -> s2），旧局待发意图必须被丢弃，绝不能重发写入新局。
     pc.viewOverride = (cardId, body) async => throw http.ClientException('offline');
-    await tester.runAsync(() => state.recordCardView('card-crop'));
+    await tester.runAsync(() => state.recordCardView('card-crop', seen: true));
     pc.viewOverride = null;
     pc.sessionId = 's2';
     pc.cardViews.clear();
@@ -524,7 +541,7 @@ void main() {
     expect(pc.cardViews, isEmpty, reason: '切换新局后不得重发上一局滞留的卡片操作');
   });
 
-  testWidgets('Landscape_default_card_is_seen_again_after_session_restart', (tester) async {
+  testWidgets('Landscape_default_card_stays_unseen_after_session_restart_until_toggled', (tester) async {
     tester.view.physicalSize = const Size(1194, 834);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -534,17 +551,19 @@ void main() {
 
     await tester.pumpWidget(_wrap(state, const CardsScreen()));
     await _settleImages(tester);
-    expect(pc.cardViews['card-1']?['seen'], isTrue);
-    expect(pc.viewPosts.where((p) => p.cardId == 'card-1' && p.body['sessionId'] == 's1').length, 1);
+    expect(pc.cardViews, isEmpty);
 
-    // 同 generation 下重启到新对局 s2，保持 CardsScreen 不卸载。
+    await tester.tap(find.text('标记已看过'));
+    await _settleImages(tester);
+    expect(pc.cardViews['card-1']?['seen'], isTrue);
+
+    // 同 generation 下重启到新对局 s2，保持 CardsScreen 不卸载：旧局已看过清零，不再自动标记。
     pc.sessionId = 's2';
     pc.cardViews.clear();
     await tester.runAsync(state.poll);
     await _settleImages(tester);
 
-    expect(state.cardView('card-1').seen, isTrue, reason: '同一 generation 开启新局后，横屏默认展示卡应再次标记已看');
-    expect(pc.cardViews['card-1']?['seen'], isTrue);
-    expect(pc.viewPosts.where((p) => p.cardId == 'card-1' && p.body['sessionId'] == 's2').length, 1);
+    expect(state.cardView('card-1').seen, isFalse);
+    expect(pc.cardViews, isEmpty);
   });
 }

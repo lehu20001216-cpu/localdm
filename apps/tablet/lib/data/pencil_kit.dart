@@ -70,6 +70,14 @@ class PencilKitBridge {
 
   static Future<void> clearSession({String? keepSessionKey}) =>
       _invoke('clearSession', {'keepSessionKey': ?keepSessionKey});
+
+  static Future<void> preloadImages(List<String> urls, {String? deviceHeader}) =>
+      urls.isEmpty
+          ? Future<void>.value()
+          : _invoke('preloadImages', {
+              'urls': urls,
+              if (deviceHeader != null && deviceHeader.isNotEmpty) 'deviceHeader': deviceHeader,
+            });
 }
 
 class NativePencilPage extends StatefulWidget {
@@ -84,6 +92,8 @@ class NativePencilPage extends StatefulWidget {
     this.placeholder,
     this.onTap,
     this.onLongPress,
+    this.onDismissDragUpdate,
+    this.onDismissDragEnd,
   });
 
   final String pageKey;
@@ -93,12 +103,16 @@ class NativePencilPage extends StatefulWidget {
   final bool zoomEnabled;
   final ValueChanged<bool>? onZoomChanged;
 
-  /// Flutter 已缓存的同一张图：原生画布还没取到图时先垫在下面，不留白。
+  /// Flutter 已缓存的同一张图：原生画布还没取到图或还没摆好位置时先垫在下面，不留白也不跳动。
   final ImageProvider? placeholder;
 
   /// 手指单击 / 长按（原生识别，笔不触发）。缩放开着时单击要等双击判定落空。
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+
+  /// 未放大时单指下拉关闭回调（由原生识别，不与双指缩放冲突）。
+  final ValueChanged<double>? onDismissDragUpdate;
+  final ValueChanged<double>? onDismissDragEnd;
 
   @override
   State<NativePencilPage> createState() => _NativePencilPageState();
@@ -108,6 +122,7 @@ class _NativePencilPageState extends State<NativePencilPage> {
   MethodChannel? _viewChannel;
   Uint8List? _fakeBytes;
   String? _loadedAsset;
+  bool _nativeReady = false;
 
   @override
   void initState() {
@@ -120,6 +135,9 @@ class _NativePencilPageState extends State<NativePencilPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.fakeAsset != widget.fakeAsset) {
       _loadFakeAssetIfNeeded();
+    }
+    if (oldWidget.pageKey != widget.pageKey || oldWidget.apiPath != widget.apiPath) {
+      _nativeReady = false;
     }
     _pushConfig();
   }
@@ -174,6 +192,7 @@ class _NativePencilPageState extends State<NativePencilPage> {
       'zoomEnabled': widget.zoomEnabled,
       'tapEnabled': widget.onTap != null,
       'longPressEnabled': widget.onLongPress != null,
+      'dismissEnabled': widget.onDismissDragUpdate != null || widget.onDismissDragEnd != null,
       'showToolPicker': app.pencilToolPickerVisible && !app.immersive,
     };
   }
@@ -199,6 +218,20 @@ class _NativePencilPageState extends State<NativePencilPage> {
           widget.onTap?.call();
         case 'onLongPress':
           widget.onLongPress?.call();
+        case 'onDismissDragUpdate':
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          final dy = (args?['dy'] as num?)?.toDouble();
+          if (dy != null) widget.onDismissDragUpdate?.call(dy);
+        case 'onDismissDragEnd':
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          final vy = (args?['velocityY'] as num?)?.toDouble() ?? 0;
+          widget.onDismissDragEnd?.call(vy);
+        case 'onReady':
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          final readyPageKey = args?['pageKey'] as String?;
+          if (mounted && (readyPageKey == null || readyPageKey == widget.pageKey) && !_nativeReady) {
+            setState(() => _nativeReady = true);
+          }
       }
     });
     _pushConfig();
@@ -234,6 +267,7 @@ class _NativePencilPageState extends State<NativePencilPage> {
             gestureRecognizers: pencilOnlyGestureRecognizers,
           );
     if (placeholder == null) return surface;
+    final bool showNative = kIsWeb || defaultTargetPlatform != TargetPlatform.iOS || _nativeReady;
     return Stack(fit: StackFit.expand, children: [
       Center(
         child: nightFilter(
@@ -241,7 +275,7 @@ class _NativePencilPageState extends State<NativePencilPage> {
           Image(image: placeholder, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox()),
         ),
       ),
-      surface,
+      Opacity(opacity: showNative ? 1.0 : 0.0, child: surface),
     ]);
   }
 }

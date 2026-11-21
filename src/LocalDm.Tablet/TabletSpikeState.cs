@@ -26,7 +26,6 @@ public sealed class TabletSpikeState
 
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string CardId, string RoleId), TabletCardViewState> _privateCardViews = [];
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
     private string? _activeSessionId;
@@ -77,7 +76,6 @@ public sealed class TabletSpikeState
             }
 
             _cardViews.Clear();
-            _privateCardViews.Clear();
             _cardGrants.Clear();
             _activeSessionId = null;
             _startedSessionId = null;
@@ -119,10 +117,6 @@ public sealed class TabletSpikeState
 
             var key = (cardId, roleId);
             var changed = granted ? _cardGrants.Add(key) : _cardGrants.Remove(key);
-            if (!granted)
-            {
-                _privateCardViews.Remove(key);
-            }
 
             if (changed)
             {
@@ -186,7 +180,6 @@ public sealed class TabletSpikeState
                 if (wasStarted)
                 {
                     _cardGrants.Clear();
-                    _privateCardViews.Clear();
                 }
 
                 ForgetGrantsLocked(sessionId);
@@ -521,7 +514,6 @@ public sealed class TabletSpikeState
             if (_activeSessionId is not null)
             {
                 _cardViews.Clear();
-                _privateCardViews.Clear();
                 _cardGrants.Clear();
                 _activeSessionId = null;
                 _startedSessionId = null;
@@ -534,7 +526,6 @@ public sealed class TabletSpikeState
             && !string.Equals(_activeSessionId, normalized, StringComparison.Ordinal))
         {
             _cardViews.Clear();
-            _privateCardViews.Clear();
             _cardGrants.Clear();
             _startedSessionId = null;
         }
@@ -629,15 +620,7 @@ public sealed class TabletSpikeState
                 return CardViewUpdateStatus.UnauthorizedRole;
             }
 
-            TabletCardViewState? prev;
-            if (requiresGrant)
-            {
-                _privateCardViews.TryGetValue((cardId, roleId), out prev);
-            }
-            else
-            {
-                _cardViews.TryGetValue(cardId, out prev);
-            }
+            _cardViews.TryGetValue(cardId, out var prev);
             current = prev;
             var currentVersion = prev?.Version ?? 0L;
             if (expectedVersion != currentVersion)
@@ -646,40 +629,21 @@ public sealed class TabletSpikeState
                 return CardViewUpdateStatus.Conflict;
             }
 
-            var nextSeen = (prev?.Seen == true) || seen;
+            var nextSeen = seen;
             var nextBack = card.HasBack && (showBack ?? prev?.ShowBack ?? false);
             updated = new TabletCardViewState(nextSeen, nextBack, currentVersion + 1);
             current = updated;
-            if (requiresGrant)
-            {
-                _privateCardViews[(cardId, roleId)] = updated;
-            }
-            else
-            {
-                _cardViews[cardId] = updated;
-            }
+            _cardViews[cardId] = updated;
             return CardViewUpdateStatus.Updated;
         }
     }
 
     public IReadOnlyDictionary<string, TabletCardViewState> CardViewsSnapshot(string? roleId = null)
     {
+        _ = roleId;
         lock (_claimGate)
         {
-            var result = new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal);
-            if (roleId is not null)
-            {
-                foreach (var (key, view) in _privateCardViews)
-                {
-                    if (string.Equals(key.RoleId, roleId, StringComparison.Ordinal)
-                        && _cardGrants.Contains(key))
-                    {
-                        result[key.CardId] = view;
-                    }
-                }
-            }
-
-            return result;
+            return new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal);
         }
     }
 

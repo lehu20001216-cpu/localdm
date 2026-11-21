@@ -40,6 +40,9 @@ public sealed record CardSheet
     /// <summary>领取者：槽位键（<see cref="SlotKey"/>）→ 角色（角色本分组名）。没写的槽位由主持人开局时选。</summary>
     public IReadOnlyDictionary<string, string> Recipients { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>人工标记这一版不进平板（例如纯物理计数标记）。</summary>
+    public bool ExcludeFromTablet { get; init; }
+
     public const string LayoutsFileName = "card-layouts.json";
 
     public static string SlotKey(GridSlot slot) => $"r{slot.Row}c{slot.Column}";

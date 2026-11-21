@@ -14,7 +14,7 @@ namespace LocalDm.Core.Tablet;
 /// </summary>
 public sealed record TabletManifest
 {
-    public const int CurrentManifestVersion = 5;
+    public const int CurrentManifestVersion = 6;
 
     public required int ManifestVersion { get; init; }
 
@@ -201,6 +201,12 @@ public sealed record TabletAsset
     public PixelRegion? CropRegion { get; init; }
 
     public GridSlot? Slot { get; init; }
+
+    /// <summary>图片像素宽（供平板按真实比例排格子，避免竖卡/整页裁切）。</summary>
+    public int? PixelWidth { get; init; }
+
+    /// <summary>图片像素高（供平板按真实比例排格子，避免竖卡/整页裁切）。</summary>
+    public int? PixelHeight { get; init; }
 }
 
 public enum TabletAssetKind

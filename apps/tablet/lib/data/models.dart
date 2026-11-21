@@ -16,7 +16,9 @@ class ClueCard {
         sourceOrder = j['sourceOrder'] as int,
         isAvailable = j['isAvailable'] as bool,
         notReadyReason = j['notReadyReason'] as String?,
-        hasBack = j['hasBack'] as bool? ?? false;
+        hasBack = j['hasBack'] as bool? ?? false,
+        frontWidth = (j['frontWidth'] as num?)?.toInt(),
+        frontHeight = (j['frontHeight'] as num?)?.toInt();
   final String cardId;
   bool hasBack;
   final String displayName;
@@ -24,6 +26,13 @@ class ClueCard {
   final int sourceOrder;
   bool isAvailable;
   final String? notReadyReason;
+  final int? frontWidth;
+  final int? frontHeight;
+
+  double? get frontAspectRatio =>
+      (frontWidth != null && frontHeight != null && frontWidth! > 0 && frontHeight! > 0)
+          ? frontWidth! / frontHeight!
+          : null;
 }
 
 class CardViewState {

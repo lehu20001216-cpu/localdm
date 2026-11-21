@@ -164,9 +164,10 @@ final class DraftPaperBackgroundView: UIView {
 private final class PencilImageCache {
   static let shared = PencilImageCache()
   private let cache = NSCache<NSString, UIImage>()
+  private let preloadQueue = DispatchQueue(label: "localdm.pencilkit.preload", qos: .utility)
 
   init() {
-    cache.countLimit = 40
+    cache.countLimit = 60
   }
 
   func image(for key: String) -> UIImage? {
@@ -175,6 +176,32 @@ private final class PencilImageCache {
 
   func set(_ image: UIImage, for key: String) {
     cache.setObject(image, forKey: key as NSString)
+  }
+
+  func preload(urls: [String], deviceHeader: String?) {
+    let limited = Array(urls.prefix(48))
+    preloadQueue.async { [weak self] in
+      guard let self = self else { return }
+      for urlString in limited {
+        if self.image(for: urlString) != nil { continue }
+        guard let url = URL(string: urlString) else { continue }
+        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 10)
+        if let device = deviceHeader, !device.isEmpty {
+          request.setValue(device, forHTTPHeaderField: "X-LocalDm-Device")
+        }
+        let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+          defer { sem.signal() }
+          if let http = response as? HTTPURLResponse,
+             http.statusCode == 200,
+             let data = data,
+             let img = UIImage(data: data) {
+            self.set(img, for: urlString)
+          }
+        }.resume()
+        _ = sem.wait(timeout: .now() + 10)
+      }
+    }
   }
 }
 
@@ -280,6 +307,22 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
     }
   }
 
+  /// 同页多画布（例如双栏阅读页 + 全屏大图、线索详情 + 放大查看）实时同步笔迹。
+  func broadcastDrawing(
+    _ canonicalDrawing: PKDrawing,
+    from sender: PencilCanvasPlatformView,
+    sessionKey: String,
+    roleId: String,
+    pageKey: String
+  ) {
+    for view in activeViews.allObjects {
+      guard view !== sender,
+            view.matches(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+      else { continue }
+      view.applySyncedDrawing(canonicalDrawing)
+    }
+  }
+
   private func targetView(pageKey: String?) -> PencilCanvasPlatformView? {
     if let key = pageKey, !key.isEmpty,
        let match = activeViews.allObjects.first(where: { $0.pageKey == key }) {
@@ -328,11 +371,13 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   private var saveWorkItem: DispatchWorkItem?
   private var isLoadingDrawing = false
   private var lastReportedZoomed = false
+  private var reportedReadyKey: String?
   /// 画布里笔迹当前的缩放：存储坐标 × drawingScale = 画布坐标。
   private var drawingScale: CGFloat = 1
   private let singleTap = UITapGestureRecognizer()
   private let doubleTap = UITapGestureRecognizer()
   private let longPress = UILongPressGestureRecognizer()
+  private let dismissPan = UIPanGestureRecognizer()
 
   init(
     frame: CGRect,
@@ -351,6 +396,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     self.zoomEnabled = (params["zoomEnabled"] as? Bool) ?? true
     let tapEnabled = (params["tapEnabled"] as? Bool) ?? false
     let longPressEnabled = (params["longPressEnabled"] as? Bool) ?? false
+    let dismissEnabled = (params["dismissEnabled"] as? Bool) ?? false
     let initialShowPicker = (params["showToolPicker"] as? Bool) ?? PencilCanvasManager.shared.toolPickerVisible
 
     self.channel = FlutterMethodChannel(
@@ -361,7 +407,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
 
     setupHierarchy(frame: frame)
     setupGestures()
-    applyGestureSwitches(tap: tapEnabled, longPress: longPressEnabled)
+    applyGestureSwitches(tap: tapEnabled, longPress: longPressEnabled, dismiss: dismissEnabled)
 
     if let typedData = params["assetBytes"] as? FlutterStandardTypedData,
        let img = UIImage(data: typedData.data) {
@@ -470,8 +516,10 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     singleTap.addTarget(self, action: #selector(handleSingleTap))
     doubleTap.addTarget(self, action: #selector(handleDoubleTap(_:)))
     longPress.addTarget(self, action: #selector(handleLongPress(_:)))
+    dismissPan.addTarget(self, action: #selector(handleDismissPan(_:)))
+    dismissPan.maximumNumberOfTouches = 1
     doubleTap.numberOfTapsRequired = 2
-    for g in [singleTap, doubleTap, longPress] as [UIGestureRecognizer] {
+    for g in [singleTap, doubleTap, longPress, dismissPan] as [UIGestureRecognizer] {
       g.allowedTouchTypes = fingerOnly
       g.cancelsTouchesInView = false
       g.delegate = self
@@ -481,10 +529,35 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     singleTap.require(toFail: doubleTap)
   }
 
-  private func applyGestureSwitches(tap: Bool, longPress enabled: Bool) {
+  private func applyGestureSwitches(tap: Bool, longPress enabled: Bool, dismiss: Bool) {
     singleTap.isEnabled = tap
     doubleTap.isEnabled = zoomEnabled
     longPress.isEnabled = enabled
+    dismissPan.isEnabled = dismiss
+  }
+
+  @objc private func handleDismissPan(_ g: UIPanGestureRecognizer) {
+    guard scrollView.zoomScale <= 1.01 else { return }
+    switch g.state {
+    case .changed:
+      let delta = g.translation(in: rootView).y
+      g.setTranslation(.zero, in: rootView)
+      channel.invokeMethod("onDismissDragUpdate", arguments: ["dy": Double(delta)])
+    case .ended, .cancelled, .failed:
+      let vy = g.velocity(in: rootView).y
+      channel.invokeMethod("onDismissDragEnd", arguments: ["velocityY": Double(vy)])
+    default:
+      break
+    }
+  }
+
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    if gestureRecognizer === dismissPan {
+      guard scrollView.zoomScale <= 1.01 else { return false }
+      let v = dismissPan.velocity(in: rootView)
+      return v.y > 0 && abs(v.y) > abs(v.x)
+    }
+    return true
   }
 
   @objc private func handleSingleTap() {
@@ -527,6 +600,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   func performUndo() {
     if canvasView.undoManager?.canUndo == true {
       canvasView.undoManager?.undo()
+      broadcastCurrentDrawing()
       scheduleSave()
       notifyUndoState()
     }
@@ -535,9 +609,29 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   func performRedo() {
     if canvasView.undoManager?.canRedo == true {
       canvasView.undoManager?.redo()
+      broadcastCurrentDrawing()
       scheduleSave()
       notifyUndoState()
     }
+  }
+
+  func applySyncedDrawing(_ canonicalDrawing: PKDrawing) {
+    isLoadingDrawing = true
+    canvasView.drawing = PencilGeometry.rescale(canonicalDrawing, from: 1, to: drawingScale)
+    canvasView.undoManager?.removeAllActions()
+    isLoadingDrawing = false
+    notifyUndoState()
+  }
+
+  private func broadcastCurrentDrawing() {
+    let canonical = PencilGeometry.rescale(canvasView.drawing, from: drawingScale, to: 1)
+    PencilCanvasManager.shared.broadcastDrawing(
+      canonical,
+      from: self,
+      sessionKey: sessionKey,
+      roleId: roleId,
+      pageKey: pageKey
+    )
   }
 
   func clearCanvas() {
@@ -649,19 +743,26 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
       }
     }
     centerContentInScrollView()
+    notifyReadyIfNeeded()
   }
 
+  /// 直接把 contentContainer 摆在 scrollView 居中位置，不用 contentInset，避免首帧 contentOffset 不同步导致贴左跳动。
   private func centerContentInScrollView() {
+    scrollView.contentInset = .zero
     let boundsSize = scrollView.bounds.size
-    let contentSize = scrollView.contentSize
-    let horizontalInset = max(0, (boundsSize.width - contentSize.width) * 0.5)
-    let verticalInset = max(0, (boundsSize.height - contentSize.height) * 0.5)
-    scrollView.contentInset = UIEdgeInsets(
-      top: verticalInset,
-      left: horizontalInset,
-      bottom: verticalInset,
-      right: horizontalInset
-    )
+    let contentSize = contentContainer.frame.size
+    let offsetX = max(0, (boundsSize.width - contentSize.width) * 0.5)
+    let offsetY = max(0, (boundsSize.height - contentSize.height) * 0.5)
+    contentContainer.frame.origin = CGPoint(x: offsetX, y: offsetY)
+  }
+
+  private func notifyReadyIfNeeded() {
+    let hasVisual = rawImage != nil || (backgroundStyle != nil && !backgroundStyle!.isEmpty)
+    guard hasVisual, rootView.bounds.width > 1, rootView.bounds.height > 1 else { return }
+    let key = "\(pageKey)|\(imageUrl ?? backgroundStyle ?? "")"
+    if reportedReadyKey == key { return }
+    reportedReadyKey = key
+    channel.invokeMethod("onReady", arguments: ["pageKey": pageKey])
   }
 
   func viewForZooming(in scrollView: UIScrollView) -> UIView? {
@@ -692,6 +793,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
     guard !isLoadingDrawing else { return }
     PencilCanvasManager.shared.focus(self, showPicker: PencilCanvasManager.shared.toolPickerVisible)
+    broadcastCurrentDrawing()
     scheduleSave()
     notifyUndoState()
   }
@@ -744,6 +846,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
         sessionKey = newSession
         roleId = newRole
         pageKey = newPage
+        reportedReadyKey = nil
       }
       if let zoom = params["zoomEnabled"] as? Bool {
         zoomEnabled = zoom
@@ -754,7 +857,8 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
       }
       applyGestureSwitches(
         tap: (params["tapEnabled"] as? Bool) ?? singleTap.isEnabled,
-        longPress: (params["longPressEnabled"] as? Bool) ?? longPress.isEnabled
+        longPress: (params["longPressEnabled"] as? Bool) ?? longPress.isEnabled,
+        dismiss: (params["dismissEnabled"] as? Bool) ?? dismissPan.isEnabled
       )
       if let night = params["nightMode"] as? String, night != nightMode {
         nightMode = night
@@ -772,6 +876,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
       } else if let url = params["imageUrl"] as? String, !url.isEmpty, url != imageUrl {
         backgroundStyle = nil
         imageUrl = url
+        reportedReadyKey = nil
         deviceHeader = params["deviceHeader"] as? String
         loadRemoteImage(urlString: url, deviceHeader: deviceHeader)
       }
@@ -859,6 +964,11 @@ final class PencilCanvasPlugin: NSObject {
       case "clearSession":
         let keep = args["keepSessionKey"] as? String
         PencilNoteStore.shared.clearOtherSessions(keeping: keep)
+        result(nil)
+      case "preloadImages":
+        let urls = (args["urls"] as? [String]) ?? []
+        let deviceHeader = args["deviceHeader"] as? String
+        PencilImageCache.shared.preload(urls: urls, deviceHeader: deviceHeader)
         result(nil)
       default:
         result(FlutterMethodNotImplemented)

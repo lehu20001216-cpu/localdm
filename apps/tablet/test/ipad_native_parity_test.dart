@@ -154,4 +154,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(pencilCalls.last.arguments, {'visible': true});
   });
+
+  testWidgets('[iPad 原生] 第二轮 B/C/D：全屏无外层下滑手势、翻面复用同一原生画布、进线索页预加载缓存命中', (tester) async {
+    debugForceIOSPencilKit = true;
+    await pump(tester, landscape, {'stage': 'inGame', 'section': 'cards'});
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+
+    // 预加载应把卡片正面写入 Flutter ImageCache，点开右侧/放大直接命中缓存。
+    expect(PaintingBinding.instance.imageCache.currentSize, greaterThan(0));
+
+    // 翻面前后 NativePencilPage 的 key 保持不变（复用同一个原生画布，不销毁重建）。
+    final keyBefore = tester.widget<NativePencilPage>(find.byType(NativePencilPage).first).key;
+    await tester.tap(find.text('翻到背面'));
+    await tester.pumpAndSettle();
+    final keyAfter = tester.widget<NativePencilPage>(find.byType(NativePencilPage).first).key;
+    expect(keyAfter, equals(keyBefore));
+
+    // 打开全屏看卡：iPad 原生分支外层不能挂 Flutter 垂直拖拽手势（避免抢走双指缩放）。
+    await tester.tap(find.text('放大查看'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CardViewer), findsOneWidget);
+    final viewerMaterial = find.descendant(of: find.byType(CardViewer), matching: find.byType(Material)).first;
+    final outerGesture = find.ancestor(of: viewerMaterial, matching: find.byType(GestureDetector));
+    final hasVerticalDrag = outerGesture
+        .evaluate()
+        .map((e) => e.widget as GestureDetector)
+        .any((g) => g.onVerticalDragUpdate != null || g.onVerticalDragEnd != null);
+    expect(hasVerticalDrag, isFalse);
+  });
 }

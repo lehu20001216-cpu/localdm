@@ -32,23 +32,37 @@ class CardsScreen extends StatefulWidget {
 }
 
 class _CardsScreenState extends State<CardsScreen> {
+  static const int _maxPreloadCards = 48;
   String? _selected;
-  String? _autoRecordedCardKey;
+  String? _preloadedKey;
 
-  void _scheduleAutoSeen(AppState app, ClueCard? selected, bool twoPane) {
-    if (!twoPane || selected == null) {
-      _autoRecordedCardKey = null;
-      return;
-    }
-    final key = '${app.catalog.generation}|${app.sessionId ?? ''}|${app.cardViewEpoch}|${selected.cardId}';
-    if (app.cardView(selected.cardId).seen || _autoRecordedCardKey == key) return;
-    _autoRecordedCardKey = key;
+  void _preloadFrontImages(AppState app, List<ClueCard> orderedCards) {
+    final available = orderedCards.where((c) => c.isAvailable).take(_maxPreloadCards).toList();
+    if (available.isEmpty) return;
+    final key = '${app.catalog.storyTitle}|${app.catalog.generation}|${available.map((c) => c.cardId).join(',')}';
+    if (_preloadedKey == key) return;
+    _preloadedKey = key;
+
+    // 按墙上顺序后台预加载所有卡正面，与详情页/全屏用完全一致的 pageImage provider，保证点小框右侧立刻出图。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final cur = AppScope.of(context);
-      final stillAvailable = cur.catalog.cards.where((x) => x.cardId == selected.cardId && x.isAvailable).firstOrNull;
-      if (stillAvailable != null) {
-        cur.recordCardView(stillAvailable.cardId);
+      final urls = <String>[];
+      final api = app.api;
+      for (final card in available) {
+        final provider = pageImage(app.image(cardPath(card.cardId, 'front'), 'assets/fake/${card.cardId}_front.jpg'));
+        precacheImage(provider, context);
+        if (isIOSPencilKitSupported && api != null) {
+          urls.add(
+            api.base
+                .resolve(
+                  '${cardPath(card.cardId, 'front')}?v=${Uri.encodeQueryComponent('${app.catalog.storyTitle}|${app.catalog.generation}|${app.myRoleId}')}',
+                )
+                .toString(),
+          );
+        }
+      }
+      if (isIOSPencilKitSupported && urls.isNotEmpty) {
+        PencilKitBridge.preloadImages(urls, deviceHeader: api?.device);
       }
     });
   }
@@ -56,14 +70,13 @@ class _CardsScreenState extends State<CardsScreen> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final cards = app.catalog.cards;
+    final cards = _orderCardsForWall(app.catalog.cards);
+    _preloadFrontImages(app, cards);
     return LayoutBuilder(builder: (context, c) {
       final twoPane = c.maxWidth >= 840;
       final selected = cards.where((x) => x.cardId == _selected && x.isAvailable).firstOrNull ??
           (twoPane ? cards.where((x) => x.isAvailable).firstOrNull : null);
-      _scheduleAutoSeen(app, selected, twoPane);
       void open(ClueCard card) {
-        app.recordCardView(card.cardId);
         if (twoPane) {
           setState(() => _selected = card.cardId);
         } else {
@@ -91,6 +104,44 @@ class _CardsScreenState extends State<CardsScreen> {
       ]);
     });
   }
+}
+
+List<ClueCard> _orderCardsForWall(List<ClueCard> cards) {
+  final groups = <String, List<ClueCard>>{};
+  for (final c in cards) {
+    (groups[c.groupName] ??= []).add(c);
+  }
+  final ordered = <ClueCard>[];
+  for (final list in groups.values) {
+    final normal = list.where((c) => !c.displayName.contains('秘密'));
+    final secret = list.where((c) => c.displayName.contains('秘密'));
+    ordered
+      ..addAll(normal)
+      ..addAll(secret);
+  }
+  return ordered;
+}
+
+double _groupTileAspectRatio(List<ClueCard> list) {
+  final ratios = [
+    for (final c in list)
+      if (c.frontAspectRatio != null) c.frontAspectRatio!,
+  ]..sort();
+  if (ratios.isEmpty) return 996 / 648 * 0.86;
+  final median = ratios[ratios.length ~/ 2];
+  return (median * 0.86).clamp(0.55, 1.85);
+}
+
+int _groupColumns(List<ClueCard> list, int defaultColumns) {
+  final ratios = [
+    for (final c in list)
+      if (c.frontAspectRatio != null) c.frontAspectRatio!,
+  ]..sort();
+  if (ratios.isEmpty) return defaultColumns;
+  final median = ratios[ratios.length ~/ 2];
+  // 竖版大卡减少列数，保证卡面文字清晰不局促。
+  if (median < 0.85 && defaultColumns > 2) return defaultColumns - 1;
+  return defaultColumns;
 }
 
 class _CardWall extends StatelessWidget {
@@ -138,10 +189,10 @@ class _CardWall extends StatelessWidget {
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           sliver: SliverGrid.count(
-            crossAxisCount: columns,
+            crossAxisCount: _groupColumns(list, columns),
             mainAxisSpacing: 14,
             crossAxisSpacing: 14,
-            childAspectRatio: 996 / 648 * 0.86,
+            childAspectRatio: _groupTileAspectRatio(list),
             children: [for (final c in list) _CardTile(card: c, selected: c.cardId == selectedId, onTap: () => onOpen(c))],
           ),
         ),
@@ -178,25 +229,37 @@ class _CardTile extends StatelessWidget {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(9),
                 child: card.isAvailable
-                    ? Stack(fit: StackFit.expand, children: [
-                        Hero(
-                          tag: card.cardId,
-                          child: nightFilter(app.night, Image(image: ResizeImage(app.image(cardPath(card.cardId, 'front'), 'assets/fake/${card.cardId}_front.jpg'), width: 480), fit: BoxFit.cover)),
-                        ),
-                        if (app.cardView(card.cardId).seen)
-                          Positioned(
-                            top: 6,
-                            right: 6,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.68),
-                                borderRadius: BorderRadius.circular(999),
+                    ? Container(
+                        color: scheme.surfaceContainerHigh,
+                        child: Stack(fit: StackFit.expand, children: [
+                          Hero(
+                            tag: card.cardId,
+                            child: nightFilter(
+                              app.night,
+                              Image(
+                                image: ResizeImage(
+                                  app.image(cardPath(card.cardId, 'front'), 'assets/fake/${card.cardId}_front.jpg'),
+                                  width: 480,
+                                ),
+                                fit: BoxFit.contain,
                               ),
-                              child: const Text('已看过', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white)),
                             ),
                           ),
-                      ])
+                          if (app.cardView(card.cardId).seen)
+                            Positioned(
+                              top: 6,
+                              right: 6,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.68),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Text('已看过', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white)),
+                              ),
+                            ),
+                        ]),
+                      )
                     : Container(
                         color: scheme.surfaceContainerHigh,
                         alignment: Alignment.center,
@@ -231,7 +294,6 @@ class _CardDetail extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     void openZoom() {
-      AppScope.of(context).recordCardView(card.cardId);
       _openCardViewer(context, card);
     }
 
@@ -344,7 +406,6 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
   void _toggle() {
     final app = AppScope.of(context);
     if (!_hasBack) {
-      app.recordCardView(widget.card.cardId);
       HapticFeedback.lightImpact();
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -354,6 +415,20 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
     HapticFeedback.mediumImpact();
     _targetBack = !_targetBack;
     if (_targetBack) {
+      precacheImage(_face('back'), context);
+      final api = app.api;
+      if (isIOSPencilKitSupported && api != null) {
+        PencilKitBridge.preloadImages(
+          [
+            api.base
+                .resolve(
+                  '${cardPath(widget.card.cardId, 'back')}?v=${Uri.encodeQueryComponent('${app.catalog.storyTitle}|${app.catalog.generation}|${app.myRoleId}')}',
+                )
+                .toString(),
+          ],
+          deviceHeader: api.device,
+        );
+      }
       _flip.forward();
     } else {
       _flip.reverse();
@@ -395,23 +470,29 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
     }
 
     final side = _targetBack && _hasBack ? 'back' : 'front';
-    // iPad：缩放、点按、长按都由原生画布处理；翻面动画期间换成 Flutter 图片转过去。
+    // iPad：翻面复用同一个原生画布（key 不含 side），动画期间保持原生画布存活并在上方用 Flutter 翻面图过渡，避免重建与跳动。
     final Widget card = isIOSPencilKitSupported
         ? AnimatedBuilder(
             animation: _flip,
-            builder: (context, _) => _flip.isAnimating
-                ? flipping()
-                : NativePencilPage(
-                    key: ValueKey('ios-card-${widget.card.cardId}-$side-${app.pencilSessionKey}-${app.pencilRoleKey}'),
-                    pageKey: 'card_${widget.card.cardId}_$side',
-                    apiPath: cardPath(widget.card.cardId, side),
-                    fakeAsset: 'assets/fake/${widget.card.cardId}_$side.jpg',
-                    placeholder: _face(side),
-                    zoomEnabled: widget.zoomable,
-                    onZoomChanged: widget.onZoomChanged,
-                    onTap: !widget.zoomable ? widget.onOpenViewer : null,
-                    onLongPress: _toggle,
-                  ),
+            builder: (context, _) {
+              final native = NativePencilPage(
+                key: ValueKey('ios-card-${widget.card.cardId}-${app.pencilSessionKey}-${app.pencilRoleKey}'),
+                pageKey: 'card_${widget.card.cardId}_$side',
+                apiPath: cardPath(widget.card.cardId, side),
+                fakeAsset: 'assets/fake/${widget.card.cardId}_$side.jpg',
+                placeholder: _face(side),
+                zoomEnabled: widget.zoomable,
+                onZoomChanged: widget.onZoomChanged,
+                onTap: !widget.zoomable ? widget.onOpenViewer : null,
+                onLongPress: _toggle,
+                onDismissDragUpdate: widget.zoomable ? widget.onDismissDragUpdate : null,
+                onDismissDragEnd: widget.zoomable ? widget.onDismissDragEnd : null,
+              );
+              return Stack(fit: StackFit.expand, children: [
+                Offstage(offstage: _flip.isAnimating, child: native),
+                if (_flip.isAnimating) Center(child: flipping()),
+              ]);
+            },
           )
         : GestureDetector(
             behavior: widget.zoomable ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
@@ -471,6 +552,26 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
               icon: const Icon(Icons.flip_rounded),
               label: Text(!_hasBack ? '没有背面' : (_flip.value > 0.5 ? '看正面' : '翻到背面')),
             ),
+            Builder(builder: (context) {
+              final seen = app.cardView(widget.card.cardId).seen;
+              return seen
+                  ? FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(minimumSize: const Size(156, 52)),
+                      onPressed: () => app.toggleCardSeen(widget.card.cardId),
+                      icon: const Icon(Icons.visibility_rounded),
+                      label: const Text('取消已看过'),
+                    )
+                  : OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(156, 52),
+                        foregroundColor: widget.zoomable ? Colors.white : null,
+                        side: widget.zoomable ? const BorderSide(color: Colors.white54) : null,
+                      ),
+                      onPressed: () => app.toggleCardSeen(widget.card.cardId),
+                      icon: const Icon(Icons.visibility_outlined),
+                      label: const Text('标记已看过'),
+                    );
+            }),
             if (widget.onOpenViewer != null && !widget.zoomable)
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(minimumSize: const Size(140, 52)),
@@ -538,39 +639,42 @@ class _CardViewerState extends State<CardViewer> {
   @override
   Widget build(BuildContext context) {
     final fade = (1 - _drag.abs() / 400).clamp(0.3, 1.0);
+    final body = Material(
+      color: Colors.black.withValues(alpha: 0.92 * fade),
+      child: SafeArea(
+        child: Stack(children: [
+          Transform.translate(
+            offset: Offset(0, _drag),
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: FlipCard(
+                card: widget.card,
+                zoomable: true,
+                onZoomChanged: _onZoomChanged,
+                onDismissDragUpdate: _onDismissDragUpdate,
+                onDismissDragEnd: _onDismissDragEnd,
+              ),
+            ),
+          ),
+          Positioned(
+            top: 8,
+            left: 8,
+            child: IconButton(
+              tooltip: '关闭',
+              color: Colors.white,
+              icon: const Icon(Icons.close_rounded, size: 28),
+              onPressed: () => Navigator.pop(context),
+            ),
+          ),
+        ]),
+      ),
+    );
+    // iPad 原生画布时去掉外层下滑手势，避免抢走双指缩放；未放大时的单指下拉关闭由原生 UIScrollView 回调。
+    if (isIOSPencilKitSupported) return body;
     return GestureDetector(
       onVerticalDragUpdate: _zoomed ? null : (d) => _onDismissDragUpdate(d.delta.dy),
       onVerticalDragEnd: _zoomed ? null : (d) => _onDismissDragEnd(d.velocity.pixelsPerSecond.dy),
-      child: Material(
-        color: Colors.black.withValues(alpha: 0.92 * fade),
-        child: SafeArea(
-          child: Stack(children: [
-            Transform.translate(
-              offset: Offset(0, _drag),
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: FlipCard(
-                  card: widget.card,
-                  zoomable: true,
-                  onZoomChanged: _onZoomChanged,
-                  onDismissDragUpdate: _onDismissDragUpdate,
-                  onDismissDragEnd: _onDismissDragEnd,
-                ),
-              ),
-            ),
-            Positioned(
-              top: 8,
-              left: 8,
-              child: IconButton(
-                tooltip: '关闭',
-                color: Colors.white,
-                icon: const Icon(Icons.close_rounded, size: 28),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ),
-          ]),
-        ),
-      ),
+      child: body,
     );
   }
 }

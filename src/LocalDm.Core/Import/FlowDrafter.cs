@@ -105,6 +105,16 @@ public sealed class FlowDrafter
         string? modelProvider = null)
     {
         ArgumentNullException.ThrowIfNull(input);
+        if (input.OrganizerPages.Count == 0)
+        {
+            return new FlowDraftResult
+            {
+                Flow = null,
+                FailureReason = "没有找到组织者手册或游戏说明页，无法起草流程。",
+                Attempts = 0,
+            };
+        }
+
         var request = BuildMessages(input);
         string? failure = null;
 
@@ -218,6 +228,12 @@ public sealed class FlowDrafter
             return null;
         }
 
+        if (dto.Steps.Any(IsPlaceholderFallbackStep))
+        {
+            failure = "输出包含占位页码或通用兜底流程，请依据提供的说明页写出真实流程";
+            return null;
+        }
+
         var steps = dto.Steps.Select((step, index) => new ScriptFlowStep
         {
             // 模型漏写 stepId 时按顺序补一个：它只是内部标识，导入的人看不到，不值得为此整份重来。
@@ -312,6 +328,16 @@ public sealed class FlowDrafter
         }
 
         return null;
+    }
+
+    /// <summary>模型未读到说明页时容易编「待核对的通用流程」或照抄提示词里的「第 N 页」占位符。</summary>
+    private static bool IsPlaceholderFallbackStep(DraftStepDto step)
+    {
+        var hint = step.Hint ?? string.Empty;
+        var sourceRef = step.SourceRef ?? string.Empty;
+        return hint.Contains("未提供手册依据页", StringComparison.Ordinal)
+               || hint.Contains("待核对的通用流程", StringComparison.Ordinal)
+               || sourceRef.Contains("第 N 页", StringComparison.Ordinal);
     }
 
     /// <summary>模型偶尔会把 JSON 包在 ``` 里：去掉围栏再解析，别为格式小事重试一次。</summary>

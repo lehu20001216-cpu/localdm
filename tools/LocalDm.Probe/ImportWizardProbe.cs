@@ -7,6 +7,7 @@ using LocalDm.Core.Domain;
 using LocalDm.Core.Import;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.Magpie;
+using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Storage;
 
 namespace LocalDm.Infrastructure.Probe;
@@ -59,11 +60,12 @@ public static class ImportWizardProbe
         report.AppendLine($"- 运行数据：`.local/import-acceptance/{Path.GetFileName(workRoot)}/data`（不进仓库）");
         report.AppendLine();
 
-        var gateway = new MagpieGateway
+        var magpie = new MagpieGateway
         {
             BaseUri = settings.MagpieBaseUri,
             CallerKey = settingsStore.LoadCallerKey(settings.CallerKeyRef),
         };
+        var gateway = new CompositeModelGateway(magpie, new ClaudeCliGateway(), new CodexCliGateway());
 
         var wizard = new ImportWizardViewModel(
             dataRoot,
@@ -76,7 +78,8 @@ public static class ImportWizardProbe
                 OcrPythonPath = settings.OcrPythonPath,
             }),
             new FlowDrafter(gateway),
-            () => modelId);
+            () => modelId,
+            () => settings.ModelProvider);
 
         // 回归核对：用已有的流程文件跟新代码重建一次，不重新起草（模型每次文字不同，包标识没法比）。
         if (DmAcceptanceProbe.ArgumentValue(args, "--reuse") is { } reusePath)
@@ -113,10 +116,11 @@ public static class ImportWizardProbe
         report.AppendLine($"- 页数合计：{wizard.Groups.Where(g => g.Kind != ScriptGroupKind.Ignore).Sum(g => g.PageCount)}");
         report.AppendLine();
 
-        if (organizer is null)
+        var hasTruth = wizard.Groups.Any(group => group.Kind == ScriptGroupKind.Truth);
+        if (organizer is null && !hasTruth)
         {
-            Console.WriteLine("! 没有认出组织者手册，停止。");
-            report.AppendLine("**结论**：② 页没能认出组织者手册，验收中止。");
+            Console.WriteLine("! 没有认出组织者手册或真相手册，停止。");
+            report.AppendLine("**结论**：② 页没能认出组织者手册或真相手册，验收中止。");
             WriteReport(report, outFile);
             return 2;
         }

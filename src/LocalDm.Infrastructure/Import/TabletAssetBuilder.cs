@@ -177,6 +177,8 @@ public static partial class TabletAssetBuilder
                 GridRegion = layout.Region,
                 CropRegion = cut.Region,
                 Slot = cut.Slot,
+                PixelWidth = cut.Region.Width,
+                PixelHeight = cut.Region.Height,
             });
         }
 
@@ -197,6 +199,7 @@ public static partial class TabletAssetBuilder
         ArgumentException.ThrowIfNullOrWhiteSpace(imagePath);
 
         var bytes = File.ReadAllBytes(imagePath);
+        var (pixelWidth, pixelHeight) = ReadImageDimensions(bytes, imagePath);
         var extension = Path.GetExtension(imagePath).TrimStart('.').ToLowerInvariant();
         var relativePath = SingleAssetRelativePath(assetId, extension);
         var file = Path.Combine(assetRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
@@ -212,7 +215,48 @@ public static partial class TabletAssetBuilder
             SourceFileId = sourceFileId,
             SourceContentHash = PngCodec.Sha256(bytes),
             SourcePageNumber = 1,
+            PixelWidth = pixelWidth,
+            PixelHeight = pixelHeight,
         };
+    }
+
+    /// <summary>读图片像素宽高：优先直接读 PNG IHDR 头，其他格式（JPG/WEBP 等）回退 WIC 解码。</summary>
+    internal static (int? Width, int? Height) ReadImageDimensions(byte[] bytes, string? fallbackPath = null)
+    {
+        if (bytes.Length >= 24
+            && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[12] == (byte)'I' && bytes[13] == (byte)'H' && bytes[14] == (byte)'D' && bytes[15] == (byte)'R')
+        {
+            var width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+            var height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+            if (width > 0 && height > 0)
+            {
+                return (width, height);
+            }
+        }
+
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var img = RasterImage.Load(stream);
+            return img.Width > 0 && img.Height > 0 ? (img.Width, img.Height) : (null, null);
+        }
+        catch
+        {
+            if (fallbackPath is not null && File.Exists(fallbackPath))
+            {
+                try
+                {
+                    var img = RasterImage.Load(fallbackPath);
+                    return img.Width > 0 && img.Height > 0 ? (img.Width, img.Height) : (null, null);
+                }
+                catch
+                {
+                }
+            }
+
+            return (null, null);
+        }
     }
 
     /// <summary>文件内容 hash（SHA-256 小写十六进制），与来源文件同一算法。</summary>

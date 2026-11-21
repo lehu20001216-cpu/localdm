@@ -151,7 +151,8 @@ public sealed class TabletCardViewStateTests : IDisposable
                 }
                 using (var otherPublic = JsonDocument.Parse(await roleTwo.GetStringAsync("/tablet/public?after=0", ct)))
                 {
-                    Assert.False(otherPublic.RootElement.GetProperty("cardViews").TryGetProperty("private-card", out _));
+                    var sharedView = otherPublic.RootElement.GetProperty("cardViews").GetProperty("private-card");
+                    Assert.True(sharedView.GetProperty("seen").GetBoolean());
                 }
 
                 Assert.Equal(HttpStatusCode.OK, (await roleOne.PostAsync("/tablet/release", null, ct)).StatusCode);
@@ -256,6 +257,34 @@ public sealed class TabletCardViewStateTests : IDisposable
                     Assert.True(views.GetProperty("card-single").GetProperty("seen").GetBoolean());
                     Assert.False(views.GetProperty("card-single").GetProperty("showBack").GetBoolean());
                     Assert.False(views.TryGetProperty("card-paused", out _));
+                }
+
+                // 角色 B 可以取消已看过（seen=false），A 也能同步看到未看过状态，旧版本冲突返回当前值。
+                using var unmark = await tabletB.PostAsJsonAsync(
+                    "/tablet/cards/card-back/view",
+                    new { seen = false, showBack = true, expectedVersion = 1L, sessionId = "session-1", generation = 0 },
+                    ct);
+                Assert.Equal(HttpStatusCode.OK, unmark.StatusCode);
+                using (var unmarkJson = JsonDocument.Parse(await unmark.Content.ReadAsStringAsync(ct)))
+                {
+                    Assert.False(unmarkJson.RootElement.GetProperty("seen").GetBoolean());
+                    Assert.Equal(2L, unmarkJson.RootElement.GetProperty("version").GetInt64());
+                }
+
+                using (var staleConflict = await tabletA.PostAsJsonAsync(
+                    "/tablet/cards/card-back/view",
+                    new { seen = true, showBack = true, expectedVersion = 1L, sessionId = "session-1", generation = 0 },
+                    ct))
+                {
+                    Assert.Equal(HttpStatusCode.Conflict, staleConflict.StatusCode);
+                    using var conflictJson = JsonDocument.Parse(await staleConflict.Content.ReadAsStringAsync(ct));
+                    Assert.False(conflictJson.RootElement.GetProperty("current").GetProperty("seen").GetBoolean());
+                    Assert.Equal(2L, conflictJson.RootElement.GetProperty("current").GetProperty("version").GetInt64());
+                }
+
+                using (var docA = JsonDocument.Parse(await tabletA.GetStringAsync("/tablet/public?after=0", ct)))
+                {
+                    Assert.False(docA.RootElement.GetProperty("cardViews").GetProperty("card-back").GetProperty("seen").GetBoolean());
                 }
             }
             finally

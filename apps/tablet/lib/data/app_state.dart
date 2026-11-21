@@ -853,13 +853,13 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 记录线索卡的已看与正反面状态；无网络原型保留在内存，连电脑时按卡串行排队提交并校验版本与对局。
-  Future<void> recordCardView(String cardId, {bool seen = true, bool? showBack}) async {
+  /// 记录线索卡的已看与正反面状态；已看过为全手动切换（可取消），无网络原型保留在内存，连电脑时按卡串行排队提交并校验版本与对局。
+  Future<void> recordCardView(String cardId, {bool? seen, bool? showBack}) async {
     final card = catalog.cards.where((c) => c.cardId == cardId).firstOrNull;
     if (card == null || !card.isAvailable) return;
     final prev = cardView(cardId);
     final next = CardViewState(
-      seen: prev.seen || seen,
+      seen: seen ?? prev.seen,
       showBack: card.hasBack && (showBack ?? prev.showBack),
       version: prev.version,
     );
@@ -874,7 +874,7 @@ class AppState extends ChangeNotifier {
 
     final queued = _queuedCardViewIntents[cardId];
     _queuedCardViewIntents[cardId] = (
-      seen: (queued?.seen ?? false) || next.seen,
+      seen: seen ?? queued?.seen ?? next.seen,
       showBack: showBack ?? queued?.showBack,
     );
 
@@ -883,6 +883,10 @@ class AppState extends ChangeNotifier {
       await worker;
     }
   }
+
+  /// 手动切换一张线索卡的「已看过 / 未看过」状态。
+  Future<void> toggleCardSeen(String cardId) =>
+      recordCardView(cardId, seen: !cardView(cardId).seen);
 
   Future<void>? _ensureCardViewWorker(TabletApi api, String cardId) {
     if (!_queuedCardViewIntents.containsKey(cardId)) return null;
@@ -952,7 +956,7 @@ class AppState extends ChangeNotifier {
               final newer = _queuedCardViewIntents[cardId];
               _queuedCardViewIntents[cardId] = newer == null
                   ? intent
-                  : (seen: intent.seen || newer.seen, showBack: newer.showBack ?? intent.showBack);
+                  : (seen: newer.seen, showBack: newer.showBack ?? intent.showBack);
             }
             return;
           }
@@ -995,7 +999,7 @@ class AppState extends ChangeNotifier {
           if (attempt == 0 && response.statusCode == 409 && errBody?['reason'] == 'VersionConflict' && errBody?['current'] is Map<String, dynamic>) {
             final serverCur = CardViewState.fromJson(errBody!['current'] as Map<String, dynamic>);
             _lastServerCardViews[cardId] = serverCur;
-            if (intent.showBack == null && serverCur.seen) {
+            if (intent.showBack == null && serverCur.seen == intent.seen) {
               if ((_cardViewLocalSeq[cardId] ?? 0) == dispatchedSeq && !_queuedCardViewIntents.containsKey(cardId)) {
                 cardViews[cardId] = serverCur;
                 notifyListeners();

@@ -76,7 +76,7 @@ public static class TabletPackagePreparer
             var distinctFiles = groupFiles.DistinctBy(f => f.FileId).ToArray();
             if (distinctFiles.Length > 0 && distinctFiles.All(f => ScriptFileTypes.IsPdf(f.PrivatePath)))
             {
-                PlanPdfPages(material.MaterialId, distinctFiles, plans, cards, groups, sheetsByHash, roleIds);
+                PlanPdfPages(material.MaterialId, distinctFiles, plans, cards, groups, sheetsByHash, roleIds, package.PlayerCount);
                 continue;
             }
 
@@ -112,12 +112,20 @@ public static class TabletPackagePreparer
 
             var resolved = candidates.Select(candidate => ResolvePair(candidate, files, sheetsByHash)).ToArray();
             var hasSheets = resolved.Any(pair => pair.Sheets is not null);
+            var groupPlansBefore = plans.Count;
+            var excludedSheets = 0;
             foreach (var (candidate, pair) in candidates.Zip(resolved))
             {
                 if (pair.Sheets is { } pairSheets)
                 {
                     foreach (var sheet in pairSheets)
                     {
+                        if (IsPhysicalTokenSheet(sheet, package.PlayerCount))
+                        {
+                            excludedSheets++;
+                            continue;
+                        }
+
                         PlanSheetCards(material.MaterialId, sheet, pair.Listed!, pair.Face, candidate.Stem, ref sheetOrder, plans, roleIds);
                     }
 
@@ -171,15 +179,22 @@ public static class TabletPackagePreparer
                 plans.Add(plan);
             }
 
+            // 整组只有被过滤掉的物理计数标记卡时，不放进平板也不报未准备好。
+            var producedCount = plans.Count - groupPlansBefore;
+            if (notReady == 0 && producedCount == 0 && excludedSheets > 0)
+            {
+                continue;
+            }
+
             // 分组状态与卡用同一个分组名（MaterialId）：两边对不上，
             // 查组就会查不到，整组会被当成没准备好。
             groups[material.MaterialId] = new TabletGroupPreparationState
             {
                 GroupName = material.MaterialId,
-                Readiness = notReady == 0 && candidates.Count > 0
+                Readiness = notReady == 0 && producedCount > 0
                     ? TabletGroupReadiness.Ready
                     : TabletGroupReadiness.NotReady,
-                Reason = notReady == 0 && candidates.Count > 0
+                Reason = notReady == 0 && producedCount > 0
                     ? null
                     : firstReason ?? TabletNotReadyReason.AssetMissing,
                 NotReadyCardCount = notReady,
@@ -361,7 +376,8 @@ public static class TabletPackagePreparer
         Dictionary<string, TabletCard> cards,
         Dictionary<string, TabletGroupPreparationState> groups,
         IReadOnlyDictionary<string, IReadOnlyList<CardSheet>> sheetsByHash,
-        IReadOnlySet<string> roleIds)
+        IReadOnlySet<string> roleIds,
+        int playerCount)
     {
         var order = 0;
         var notReady = 0;
@@ -410,7 +426,10 @@ public static class TabletPackagePreparer
 
                 if (sheet is not null)
                 {
-                    PlanSheetCards(materialId, sheet, pdf, pdf, namePrefix: null, ref order, plans, roleIds);
+                    if (!IsPhysicalTokenSheet(sheet, playerCount))
+                    {
+                        PlanSheetCards(materialId, sheet, pdf, pdf, namePrefix: null, ref order, plans, roleIds);
+                    }
                     continue;
                 }
 
@@ -443,6 +462,34 @@ public static class TabletPackagePreparer
             Reason = notReady == 0 && order > 0 ? null : TabletNotReadyReason.AssetMissing,
             NotReadyCardCount = notReady,
         };
+    }
+
+    /// <summary>
+    /// 通用规则判断一张整版是不是物理计数/行动点小标记（不进平板）：
+    /// 1. 人工明确标了 <see cref="CardSheet.ExcludeFromTablet"/>；或
+    /// 2. 网格切出数量大于玩家数（且至少 12 张），并且单格像素很小（最大边 ≤ 750 且面积 ≤ 35 万像素）。
+    /// </summary>
+    internal static bool IsPhysicalTokenSheet(CardSheet sheet, int playerCount)
+    {
+        if (sheet.ExcludeFromTablet)
+        {
+            return true;
+        }
+
+        var slotCount = sheet.EffectiveSlots().Count;
+        if (slotCount < 12 || slotCount <= Math.Max(playerCount, 1))
+        {
+            return false;
+        }
+
+        var cellWidth = sheet.Columns > 0 ? sheet.BackRegion.Width / sheet.Columns : 0;
+        var cellHeight = sheet.Rows > 0 ? sheet.BackRegion.Height / sheet.Rows : 0;
+        if (cellWidth <= 0 || cellHeight <= 0)
+        {
+            return false;
+        }
+
+        return Math.Max(cellWidth, cellHeight) <= 750 && (long)cellWidth * cellHeight <= 350_000L;
     }
 
     /// <summary>
@@ -625,6 +672,8 @@ public static class TabletPackagePreparer
             GridRegion = layout.Region,
             CropRegion = cut.Region,
             Slot = cut.Slot,
+            PixelWidth = cut.Region.Width,
+            PixelHeight = cut.Region.Height,
         };
 
         static CroppedCard Assert1(IReadOnlyList<CroppedCard> cuts) =>
@@ -636,6 +685,7 @@ public static class TabletPackagePreparer
         var file = Path.Combine(assetRoot, plan.FrontRelativePath.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllBytes(file, png);
+        var (pixelWidth, pixelHeight) = TabletAssetBuilder.ReadImageDimensions(png);
 
         return new TabletAsset
         {
@@ -646,6 +696,8 @@ public static class TabletPackagePreparer
             SourceFileId = pdf.FileId,
             SourceContentHash = pdf.ContentHash,
             SourcePageNumber = plan.PdfPage,
+            PixelWidth = pixelWidth,
+            PixelHeight = pixelHeight,
         };
     }
 
