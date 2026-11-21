@@ -1,31 +1,33 @@
-# HANDOFF · 2026-11-21 · 三端安装包已出，等真机验笔记 / PDF / 材料全开
+# HANDOFF · 2026-11-21 · iPad 原生画布补齐旧手势，等真机验
 
 ## 现在
-- 已验证：
-  - main 到 cadc6f2：手册/真相/角色本/全部线索卡对所有平板永远开放（eb5f2e2）；iPad 笔记改 PencilKit + 草稿侧边面板、只认笔（efac076、cadc6f2）；角色本导出 PDF（iPad 06f0b0e、安卓 0050c97）；安卓手写笔记（eff4f50）。
-  - PC 便携版 11-21 01:23 发布（`artifacts/publish/win-x64/LocalDm.exe`、`artifacts/LocalDm-win-x64.zip`），含最后一次 `src/` 改动 eeadda1。
-  - ipa：云端 run 44839264401 在 cadc6f2 上成功，已下到 `artifacts/ipa/20261121-cadc6f2/localdm-tablet-unsigned.ipa`（含 Runner、Info.plist）。
-  - apk：11-21 上午在 cadc6f2 上重打，输出 `artifacts/绘合·Paletale.apk`。
-  - 平板 analyze 无问题、flutter test 全过。没推送。
-- 未验证（只能真机）：Swift 部分本机编译不了，只靠云端编译通过 + 眼审。
+- 已验证：81020ed 本机全量通过（flutter 100 条、dotnet 两套）。新增 `apps/tablet/test/ipad_native_parity_test.dart`，Flutter / iPad 两条分支各跑一遍，在 cadc6f2 上 iPad 分支 9 条失败、修复后全过。
+- 对照表：`docs/plans/2026-11-21-ipad-native-parity.md`（17 条行为，#编号对应测试名）。
+- 云端 run 44892764751（81020ed）编译通过，RunnerTests 3 条在模拟器上通过。
+- 未验证：单击/双击/长按的原生识别、笔迹缩放、工具栏收起都要真机看。
+- 安装包：ipa `artifacts/ipa/20261121-81020ed/localdm-tablet-unsigned.ipa`；apk `artifacts/绘合·Paletale.apk`（12:08）；PC 版 `artifacts/publish/win-x64/LocalDm.exe`（12:08，服务器翻页规则改了，必须用新 PC 版）。
 
 ## 下一步：真机清单（用户做）
-1. iloader 装 `artifacts/ipa/20261121-cadc6f2/localdm-tablet-unsigned.ipa` 到 iPad。
-2. 开 PC 版，开一局，iPad 扫码进；看手册/真相/线索卡页签都在、都能翻。
-3. 角色本上用笔写字：笔落得下、手指只翻页缩放；双指点撤销、三指点重做；关 App 重开笔迹还在。
-4. 角色本顶栏「草稿」从右侧拉出，可拖宽；全屏看图时页签同步。
-5. 角色本顶栏「导出 PDF」→ 分享面板出现、PDF 页数对。
-6. 安卓平板装 apk 重复 2、3、5（安卓用手写笔）。
-7. 有问题按现象记下来交给下个会话；都过了说「推」再推 main。
+1. 横屏：手指单击左页/右页 → 全屏看这一页；笔点页面只写字。右上角不再有双箭头。（#1 #2）
+2. 竖屏：单击页面中间 → 顶栏收起/出现；双击 → 放大，再双击还原。（#3 #4）
+3. 笔在左右页边点句号 → 不翻页；手指点页边 → 翻页。（#5）
+4. 沉浸模式点左上角菜单 → 控件出来，页码不变。（B）
+5. 底栏铅笔按钮开关系统笔工具栏；翻页/单击收起控件时工具栏一起收起，再显示控件时回来；横屏两页都试。（#14）
+6. 角色本写几笔 → 拉宽右侧草稿面板、转屏、点开全屏大图 → 笔迹都贴着原稿。（#15）
+7. 线索卡：单击卡面放大；长按翻面有动画；卡面上能写字。（#10 #11）
+8. 打开线索卡、翻角色本页：图片立刻出来不留白。录屏量一下耗时，把数字给 Claude 定验收线。（#6 #12）
+9. 新开一局：角色本后面的页盖着，长按只能拆下一页；导出 PDF 仍是全部页。（#13）
+10. 断开电脑后翻到已看过的页，看是否还显示。（#7）
 
 ## 先读
-- `docs/decisions/0015-tablet-all-materials-open.md`
-- `docs/plans/2026-11-20-open-materials-pencil-notes-pdf.md`（验收标准在各部分末尾）
-- `LESSONS.md` 末两条
+- `docs/plans/2026-11-21-ipad-native-parity.md`
+- `docs/decisions/0015-tablet-all-materials-open.md`（11-21 更正：角色本不在全开范围）
 
 ## 已知缺口
+- 旧笔迹不迁移（存储换了 v2 目录，旧目录没删，只是不读）。
 - 手机扫描整版卡要人在向导第 5 步填行列；向导行列上限 8，超出静默丢弃。
 - 起草器只读手册，流程写在角色本里的剧本会被起草成通用流程。
 
 ## 等用户回答
 - 孽岛疑云的旧版本删不删；无文字插图放不放进平板。
+- main 推不推（说「推」再推）。
