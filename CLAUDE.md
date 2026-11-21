@@ -4,7 +4,7 @@ Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机 Win
 
 **接手前先读根目录 `HANDOFF.md`**（从哪接着干）；用户已确认的需求和旧记录在 `docs/handoff-archive.md`，踩过的坑在 `LESSONS.md`。
 
-- 用户说的剧本名，先对 `stories/` 下的目录名（只列名字）。软件真正在用的数据在 `%LOCALAPPDATA%\LocalDm\packages`，`.appdata/` 是测试数据；核对是哪本只 grep `"Title"` 字段（值是 `\u` 转义的），不读正文。
+- 用户说的剧本名，先对 `stories/` 下的目录名（只列名字）。软件真正在用的数据在 `%LOCALAPPDATA%\LocalDm\packages`，`.appdata/` 是测试数据；只确认是哪一本时 grep `"Title"` 字段即可（值是 `\u` 转义的）。
 - 全量构建与测试直接跑 `pwsh -File scripts/check.ps1`（它会自动杀残留进程、构建并分项目跑 .NET 单测/UI 测试与 Flutter 检查）。
 - 平板 App 的 Flutter 命令走 `pwsh apps/tablet/tool/flutter.ps1 <参数>`，它会设好 `.tools\` 下的环境变量；本机 `adb` 位于 `.tools\android-sdk\platform-tools\adb.exe`。
 - 发布 PC 版后做无剧透平板页数/状态码核验，直接跑 `pwsh -File scripts/verify-tablet-counts.ps1 -Title <剧本名>`。
@@ -14,7 +14,7 @@ Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机 Win
 
 - **对用户说的每一句话都用中文**，包括工具调用之间的一两句进度说明、后台任务回调后的播报、问题轮次。技能名、路径、代码、命令保持原样。用户已多次指出长会话里会滑成英文，每条消息发出前检查。
 
-- 不读取、不打印、不提交 `stories/`、`.appdata/`、`.local/` 下的文件：那里是剧本原文、含真相的剧本包和验收对话记录。仓库里的文档不写剧本正文、卡面或真相。
+- `stories/`、`.appdata/`、`.local/` 下是剧本原文、含真相的剧本包和验收对话记录：**准备和核对剧本时可以读全部原件**（用户 11-21 授权，按 `docs/prepare/script-preparation-workflow.md` 做），但不打印到给用户的汇报里、不提交。汇报只写页码、通过或不通过、数字。仓库里的文档不写剧本正文、卡面或真相。
 - 不删除、不跳过测试来让测试通过。唯一例外：`EdgeTtsTests` 里会真的出声的语音用例，用户授权在本机有中文系统音色时跳过。
 - 提交前检查由 `.claude/hooks/pre-commit-checks.ps1` 自动跑：改了 `src/`、`tests/` 跑 dotnet 构建与两套测试，改了 `apps/tablet/` 跑 flutter analyze 与 test，不过就挡住提交。新 worktree 先跑 `scripts/sync-local-fixtures.ps1`。提交信息用中文。
 - 不为某一本剧本写专属规则或专属提示词措辞：软件要对任何剧本通用。
