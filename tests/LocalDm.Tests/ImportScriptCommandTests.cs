@@ -78,6 +78,11 @@ public sealed class ImportScriptCommandTests : IDisposable
         Assert.True(card.RequiresGrant);
         Assert.Equal("张三", card.RecipientRoleId);
         Assert.Equal(TabletCardPreparationState.Ready, card.PreparationState);
+
+        // 专属卡全开：清单里记着归谁，平板上不需要授权。
+        var content = new LocalDm.Tablet.PackageTabletContent(old with { Tablet = manifest }, Path.Combine(Data, "assets", manifest.AssetRootFingerprint));
+        Assert.Contains(content.Cards, c => c.CardId == card.CardId);
+        Assert.False(content.RequiresCardGrant(card.CardId));
     }
 
     [Fact]

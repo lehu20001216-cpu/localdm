@@ -45,8 +45,10 @@ public sealed class PackageTabletContent : ITabletContent
 
     public IReadOnlyList<TabletCatalogItem> Cards { get; }
 
-    public bool RequiresCardGrant(string cardId) =>
-        _manifest.Cards.TryGetValue(cardId, out var card) && card.RequiresGrant;
+    // 用户定的规则：全部线索卡（含专属卡）所有平板任何时候都能看，看不看玩家自己决定，不要授权门槛。
+    // 清单里的 RequiresGrant / RecipientRoleId 照留，只用来标「这张归谁」。
+    // shortcut: TabletSpikeState 的授权逻辑和 PC 平板面板的授权栏因此不再触发，先留着不拆；确定不再要按角色发卡时整块删掉。
+    public bool RequiresCardGrant(string cardId) => false;
 
     public string? GetCardRecipientRoleId(string cardId) =>
         _manifest.Cards.TryGetValue(cardId, out var card) ? card.RecipientRoleId : null;

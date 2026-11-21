@@ -265,10 +265,6 @@ public sealed class AppComposition : IDisposable
             library.SetResumable(resumable.Value.Package, resumable.Value.Session);
         }
 
-        // 存档还在、绑定的包不在了：必须明说不能恢复。
-        // 否则重新准备时改了流程，旧存档会静静消失（或者更糟：被新包顶上去跳过新环节）。
-        library.SetOrphanNotice(await DescribeOrphanedSessionsAsync(library, cancellationToken));
-
         library.ContinueRequested += async (_, package) =>
         {
             try
@@ -305,32 +301,6 @@ public sealed class AppComposition : IDisposable
         };
 
         return shell;
-    }
-
-    /// <summary>
-    /// 找出「存档还在、绑定的冻结包不在了」的局面并给出一句说明。
-    /// 只读绑定信息，不碰剧情内容。
-    /// </summary>
-    private async Task<string?> DescribeOrphanedSessionsAsync(
-        LibraryViewModel library,
-        CancellationToken cancellationToken)
-    {
-        var knownPackageIds = library.AllPackages
-            .Select(r => r.PackageId)
-            .Append(DemoPackage.PackageId)
-            .ToHashSet(StringComparer.Ordinal);
-
-        var stored = await _context.Store.ListSessionsAsync(cancellationToken);
-        var orphaned = stored
-            .Where(s => s.State != SessionState.Completed
-                        && s.Revision > 0
-                        && !knownPackageIds.Contains(s.PackageId))
-            .ToArray();
-
-        return orphaned.Length == 0
-            ? null
-            : $"有 {orphaned.Length} 局旧存档用的是已被替换的剧本包（通常是这本剧本重新导入过），"
-              + "新包的环节可能对不上，所以不能接着玩；要玩这本请从下面的剧本列表重新开一局。";
     }
 
     /// <summary>

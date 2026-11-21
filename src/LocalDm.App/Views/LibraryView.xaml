@@ -89,18 +89,6 @@
                     </Grid>
                 </Border>
 
-                <!-- 存档在、包不在：明说不能恢复，不用新包顶上去跳过环节 -->
-                <Border Margin="0,0,0,16" Padding="18,14" CornerRadius="14"
-                        Background="{DynamicResource ErrorWash}"
-                        Visibility="{Binding HasOrphanNotice, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <TextBlock Text="有一局存档暂时打不开" FontSize="14" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource SealDeep}" />
-                        <TextBlock Text="{Binding OrphanNotice}" TextWrapping="Wrap" FontSize="13"
-                                   Foreground="{DynamicResource Ink}" LineHeight="21" Margin="0,6,0,0" />
-                    </StackPanel>
-                </Border>
-
                 <!-- 已装订的剧本：一行一本，剧本多了往下排；外层 ScrollViewer 统一滚动 -->
                 <ListBox x:Name="PackageList" ItemsSource="{Binding Packages}"
                          SelectedItem="{Binding Selected, Mode=TwoWay}"

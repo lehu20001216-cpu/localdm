@@ -166,28 +166,6 @@ public sealed class LibraryViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 存档还在、但它绑定的冻结包不在了（通常是这本剧本重新导入过，旧包被换掉）时的说明。
-    /// 这种情况必须明说「不能恢复」，不能静默忽略，也不能拿新包顶上去跳过环节。
-    /// </summary>
-    public string? OrphanNotice
-    {
-        get => _orphanNotice;
-        private set
-        {
-            if (SetProperty(ref _orphanNotice, value))
-            {
-                OnPropertyChanged(nameof(HasOrphanNotice));
-            }
-        }
-    }
-
-    private string? _orphanNotice;
-
-    public bool HasOrphanNotice => !string.IsNullOrWhiteSpace(OrphanNotice);
-
-    public void SetOrphanNotice(string? text) => OrphanNotice = text;
-
-    /// <summary>
     /// 清除「上一局还没走完」的入口。玩下去之后那张卡片就是过期信息，
     /// 留着会让人以为还有一局没走完。
     /// </summary>
