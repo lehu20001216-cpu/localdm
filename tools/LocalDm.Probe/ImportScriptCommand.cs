@@ -96,6 +96,14 @@ public static class ImportScriptCommand
         }
 
         // 和向导第 ④ 步同一个检查：提示或条件与手册、真相原文连续重合 7 字以上，软件会把它当照抄藏掉。只报位置不报原文。
+        // 公共页要人确认过才生效（向导第 ④ 步那个勾）。准备流程里检查者对着原文核过分页，就用 --confirm-public 代替那个勾，
+        // 指纹绑定当前源文件和分层，源文件或分层一变就失效。
+        if (args.Contains("--confirm-public"))
+        {
+            var confirmed = layering with { PublicLayerReviewConfirmed = true };
+            flow = flow with { Layering = confirmed with { PublicLayerReviewFingerprint = ScriptLayering.ComputeReviewFingerprint(extraction.Sources, confirmed) } };
+        }
+
         var truthTexts = extraction.Pages
             .Where(page => groups.Any(g => g.Name == page.Group && g.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth))
             .Select(page => page.Text)

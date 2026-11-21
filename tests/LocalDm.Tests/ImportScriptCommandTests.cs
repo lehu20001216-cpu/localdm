@@ -105,6 +105,20 @@ public sealed class ImportScriptCommandTests : IDisposable
         Assert.True(File.Exists(Path.Combine(Data, "packages", old.PackageId + "-1.json")));
     }
 
+    [Fact]
+    public async Task Confirm_public_binds_the_review_to_the_current_sources()
+    {
+        var (story, flowPath, extractor, old) = await SeedOldPackageAsync();
+
+        var exit = await ImportScriptCommand.RunAsync([.. Args(story, flowPath), "--confirm-public"], extractor, _now);
+
+        Assert.Equal(0, exit);
+        var saved = BuildPackageProbe.LoadFlow(Path.Combine(Data, "packages", old.PackageId + "-1.flow.json"))!;
+        var package = JsonSerializer.Deserialize<ScriptPackage>(File.ReadAllText(Path.Combine(Data, "packages", old.PackageId + "-1.json")))!;
+        Assert.True(saved.Layering!.PublicLayerReviewConfirmed);
+        Assert.Equal(ScriptLayering.ComputeReviewFingerprint(package.SourceFiles, saved.Layering with { PublicLayerReviewFingerprint = null }), saved.Layering.PublicLayerReviewFingerprint);
+    }
+
     private string[] Args(string story, string flowPath) =>
         ["--story", story, "--flow", flowPath, "--title", Title, "--players", "1", "--data", Data];
 

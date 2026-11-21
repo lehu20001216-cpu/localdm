@@ -71,9 +71,10 @@ dotnet run --project tools/LocalDm.Probe -- --import-script --story "stories\<�
 - 切好的卡图在 `$t\assets\<指纹目录>\cards\`，清单是 `$t\assets\<包号>.tablet*.json`：每张卡的 `FrontAssetId`、`BackAssetId` 指向 `Assets[...]` 的 `RelativePath`。随机抽查每组的正反面配对，专属卡全部查。
 - 命令报「和手册/真相原文连续重合 7 字以上」时，改写那几步的 `Hint` 或 `Conditions` 后重跑。软件会把照抄当剧透藏掉。
 
-- 报告「能开局：否：PUBLIC_LAYER_REVIEW_REQUIRED」：手册分了公共页和真相页，软件要人在导入向导里确认公共页，命令行没有这个确认入口。整组手册标 `Truth` 不会触发这一条。两种做法选哪个由用户定，列进第 5 步的分歧。
+- 手册按页分层：规则页放 `PublicPageRefs`（AI 主持人中途能读），真相页放 `TruthPageRefs`（揭晓后才读），只给主持人的页放 `HostOnlyPageRefs`。平板上手册永远全开，分层只管 AI 主持人什么时候能读到哪页。
+- 公共页要确认过才生效，否则报「能开局：否：PUBLIC_LAYER_REVIEW_REQUIRED」。试导入先不带 `--confirm-public`；第 4 步检查者核过分页（没有真相页混进公共页）之后，第 3、6 步命令加 `--confirm-public`。
 
-**完成标准**：命令退出码 0；报告「能开局：是」，或者不能开局的原因已列进分歧；每组卡数等于 `counts.md`；可用数等于卡数；专属数等于第 2 步分类里的专属张数。
+**完成标准**：命令退出码 0；报告「能开局：是」（第 4 步之前可以是 PUBLIC_LAYER_REVIEW_REQUIRED）；每组卡数等于 `counts.md`；可用数等于卡数；专属数等于第 2 步分类里的专属张数。
 
 ## 第 4 步：核对（独立检查者）
 
@@ -88,7 +89,8 @@ dotnet run --project tools/LocalDm.Probe -- --import-script --story "stories\<�
 
 1. **查漏**：从原文出发，逐页读手册和每个角色本的流程、规则部分。原文写了、流程没写的环节或规则都列出来。
 2. **查依据**：逐条看 `flow-evidence.md`。句子是不是真在标的那一页？`Hint`、`Conditions` 的意思有没有偏离原文？推进条件里是不是混进了玩法规则？
-3. **查数量**：对着原件重数每组卡数和专属卡归属，与 `counts.md` 和试导入报告对。
+3. **查数量**：对着原件重数每组卡数和专属卡归属，与 `counts.md` 和试导入报告对。每组线索卡是否在原文说的那一步发放（环节的 `MaterialIds`），有没有哪组哪一步都没发。
+4. **查分层**：手册每页的分层对不对，公共页里有没有真相。
 
 **完成标准**：三项都写了结论（通过，或问题列表）；每条问题能定位到页码和图片。
 
