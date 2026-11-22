@@ -99,9 +99,45 @@ class _RoleTile extends StatelessWidget {
               Text(role.displayName, style: text.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               Text(taken ? '已被认领' : '可以选', style: text.bodyMedium?.copyWith(color: taken ? scheme.onSurfaceVariant : scheme.primary)),
+              if (role.publicDescription != null || role.publicImageUrl != null)
+                TextButton.icon(
+                  onPressed: () => _showPublicIntroduction(context, role),
+                  icon: const Icon(Icons.info_outline_rounded, size: 18),
+                  label: const Text('人物介绍'),
+                ),
             ]),
           ),
         ),
+      ),
+    );
+  }
+
+  void _showPublicIntroduction(BuildContext context, Role role) {
+    final app = AppScope.of(context);
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${role.displayName} · 人物介绍'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (role.publicImageUrl != null)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 400),
+                  child: Image(image: app.image(role.publicImageUrl!, ''), fit: BoxFit.contain),
+                ),
+              if (role.publicDescription != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: SelectableText(role.publicDescription!),
+                ),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('关闭')),
+        ],
       ),
     );
   }
