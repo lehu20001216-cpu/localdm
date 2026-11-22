@@ -280,6 +280,7 @@ public sealed class TabletCardViewStateTests : IDisposable
                     using var conflictJson = JsonDocument.Parse(await staleConflict.Content.ReadAsStringAsync(ct));
                     Assert.False(conflictJson.RootElement.GetProperty("current").GetProperty("seen").GetBoolean());
                     Assert.Equal(2L, conflictJson.RootElement.GetProperty("current").GetProperty("version").GetInt64());
+                    Assert.False(conflictJson.RootElement.GetProperty("current").TryGetProperty("showBack", out _));
                 }
 
                 using (var docA = JsonDocument.Parse(await tabletA.GetStringAsync("/tablet/public?after=0", ct)))
@@ -542,6 +543,13 @@ public sealed class TabletCardViewStateTests : IDisposable
                         ct)).StatusCode);
 
                 // B 省略必要字段必须返回 400，且不能覆盖现有 seen/version。
+                // 旧版客户端只发送 showBack 时也不能意外把 seen 写成 true。
+                Assert.Equal(
+                    HttpStatusCode.BadRequest,
+                    (await tabletB.PostAsJsonAsync(
+                        "/tablet/cards/card-back/view",
+                        new { showBack = true, expectedVersion = 1L, sessionId = "session-1", generation = 0 },
+                        ct)).StatusCode);
                 Assert.Equal(
                     HttpStatusCode.BadRequest,
                     (await tabletB.PostAsJsonAsync(
