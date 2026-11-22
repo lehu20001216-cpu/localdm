@@ -165,7 +165,7 @@ public sealed class LibraryAndWizardUiTests
 
                 var emptyCard = Assert.IsType<Border>(view.FindName("EmptyGuideCard"));
                 Assert.Equal(Visibility.Visible, emptyCard.Visibility);
-                var emptyImportBtn = FindVisual<Button>(emptyCard, b => Equals(b.Content, "导入新剧本"));
+                var emptyImportBtn = FindVisual<Button>(emptyCard, b => Equals(b.Content, "导入剧本"));
                 Assert.NotNull(emptyImportBtn);
                 Assert.True(emptyImportBtn!.IsVisible);
 
