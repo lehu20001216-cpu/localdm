@@ -3,9 +3,13 @@
 class Role {
   Role.fromJson(Map<String, dynamic> j)
       : roleId = j['roleId'] as String,
-        displayName = j['displayName'] as String;
+        displayName = j['displayName'] as String,
+        publicDescription = j['publicDescription'] as String?,
+        publicImageUrl = j['publicImageUrl'] as String?;
   final String roleId;
   final String displayName;
+  final String? publicDescription;
+  final String? publicImageUrl;
 }
 
 class ClueCard {
