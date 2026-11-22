@@ -147,7 +147,7 @@ public sealed class TabletCardViewStateTests : IDisposable
                 {
                     var view = authorizedPublic.RootElement.GetProperty("cardViews").GetProperty("private-card");
                     Assert.True(view.GetProperty("seen").GetBoolean());
-                    Assert.True(view.GetProperty("showBack").GetBoolean());
+                    Assert.False(view.TryGetProperty("showBack", out _));
                 }
                 using (var otherPublic = JsonDocument.Parse(await roleTwo.GetStringAsync("/tablet/public?after=0", ct)))
                 {
@@ -176,7 +176,7 @@ public sealed class TabletCardViewStateTests : IDisposable
     }
 
     [Fact]
-    public async Task Shared_card_seen_and_flip_state_syncs_across_devices_and_respects_boundaries()
+    public async Task Shared_card_seen_syncs_across_devices_without_syncing_flip_direction()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = TempDir();
@@ -210,14 +210,14 @@ public sealed class TabletCardViewStateTests : IDisposable
                 Assert.Equal(HttpStatusCode.OK, (await tabletA.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await tabletB.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
 
-                // A 翻看有背面的卡，并翻到背面。
+                // A 报告已看过；旧客户端即使发送 showBack，服务端也不得持久化该设备的翻面。
                 using var updateBack = await tabletA.PostAsJsonAsync(
                     "/tablet/cards/card-back/view",
                     new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
                     ct);
                 Assert.Equal(HttpStatusCode.OK, updateBack.StatusCode);
 
-                // A 打开只有正面的卡，客户端伪造 showBack=true 时服务端必须压回 false。
+                // 单面卡：旧客户端发送 showBack=true，也只更新 seen，不返回设备翻面。
                 using var updateSingle = await tabletA.PostAsJsonAsync(
                     "/tablet/cards/card-single/view",
                     new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
@@ -225,7 +225,7 @@ public sealed class TabletCardViewStateTests : IDisposable
                 Assert.Equal(HttpStatusCode.OK, updateSingle.StatusCode);
                 using var singleJson = JsonDocument.Parse(await updateSingle.Content.ReadAsStringAsync(ct));
                 Assert.True(singleJson.RootElement.GetProperty("seen").GetBoolean());
-                Assert.False(singleJson.RootElement.GetProperty("showBack").GetBoolean());
+                Assert.False(singleJson.RootElement.TryGetProperty("showBack", out _));
 
                 // 暂停分发、未知卡、越界路径全部拒绝且不写入状态。
                 Assert.Equal(
@@ -247,15 +247,15 @@ public sealed class TabletCardViewStateTests : IDisposable
                         new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
                         ct)).StatusCode);
 
-                // B 通过 /tablet/public 和 /tablet/catalog 都能同步看到共享状态。
+                // B 在 public 与 catalog 中只同步 seen/version；两台设备的朝向由各自本地维护。
                 foreach (var endpoint in new[] { "/tablet/public?after=0", "/tablet/catalog" })
                 {
                     using var doc = JsonDocument.Parse(await tabletB.GetStringAsync(endpoint, ct));
                     var views = doc.RootElement.GetProperty("cardViews");
                     Assert.True(views.GetProperty("card-back").GetProperty("seen").GetBoolean());
-                    Assert.True(views.GetProperty("card-back").GetProperty("showBack").GetBoolean());
+                    Assert.False(views.GetProperty("card-back").TryGetProperty("showBack", out _));
                     Assert.True(views.GetProperty("card-single").GetProperty("seen").GetBoolean());
-                    Assert.False(views.GetProperty("card-single").GetProperty("showBack").GetBoolean());
+                    Assert.False(views.GetProperty("card-single").TryGetProperty("showBack", out _));
                     Assert.False(views.TryGetProperty("card-paused", out _));
                 }
 
@@ -469,9 +469,9 @@ public sealed class TabletCardViewStateTests : IDisposable
                 Assert.Equal(HttpStatusCode.OK, first.StatusCode);
                 using var firstDoc = JsonDocument.Parse(await first.Content.ReadAsStringAsync(ct));
                 Assert.Equal(1L, firstDoc.RootElement.GetProperty("version").GetInt64());
-                Assert.True(firstDoc.RootElement.GetProperty("showBack").GetBoolean());
+                Assert.False(firstDoc.RootElement.TryGetProperty("showBack", out _));
 
-                // 陈旧版本必须拒绝，不得覆盖当前背面。
+                // 陈旧版本必须拒绝，不得覆盖当前 seen/version。
                 using var staleVersion = await tablet.PostAsJsonAsync(
                     "/tablet/cards/card-back/view",
                     new { seen = true, showBack = false, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
@@ -493,7 +493,7 @@ public sealed class TabletCardViewStateTests : IDisposable
 
                 using var snapshot = JsonDocument.Parse(await tablet.GetStringAsync("/tablet/public?after=0", ct));
                 var views = snapshot.RootElement.GetProperty("cardViews");
-                Assert.True(views.GetProperty("card-back").GetProperty("showBack").GetBoolean());
+                Assert.False(views.GetProperty("card-back").TryGetProperty("showBack", out _));
                 Assert.False(views.TryGetProperty("card-single", out _));
             }
             finally
@@ -541,7 +541,7 @@ public sealed class TabletCardViewStateTests : IDisposable
                         new { seen = true, showBack = true, expectedVersion = 0L, sessionId = "session-1", generation = 0 },
                         ct)).StatusCode);
 
-                // B 省略 expectedVersion、sessionId 或 generation，均必须返回 400 且不能覆盖现有背面状态。
+                // B 省略必要字段必须返回 400，且不能覆盖现有 seen/version。
                 Assert.Equal(
                     HttpStatusCode.BadRequest,
                     (await tabletB.PostAsJsonAsync(
@@ -572,7 +572,7 @@ public sealed class TabletCardViewStateTests : IDisposable
 
                 using var snapshot = JsonDocument.Parse(await tabletA.GetStringAsync("/tablet/public?after=0", ct));
                 var cardBack = snapshot.RootElement.GetProperty("cardViews").GetProperty("card-back");
-                Assert.True(cardBack.GetProperty("showBack").GetBoolean());
+                Assert.False(cardBack.TryGetProperty("showBack", out _));
                 Assert.Equal(1L, cardBack.GetProperty("version").GetInt64());
             }
             finally
