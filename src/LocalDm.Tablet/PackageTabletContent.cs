@@ -34,9 +34,37 @@ public sealed class PackageTabletContent : ITabletContent
 
         Cards = TabletQueries.BuildCatalog(_manifest);
 
-        Roles = package.Roles.Select(role => new TabletRole(role.RoleId, role.RoleId)).ToArray();
+        Roles = package.Roles.Select(role => PublicRole(role.RoleId)).ToArray();
         _roleSourcePages = BuildRoleSourcePages(package, _manifest.Assets);
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
+    }
+
+    private TabletRole PublicRole(string roleId)
+    {
+        if (!_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info) || !info.ApprovedForSelection)
+            return new TabletRole(roleId, roleId);
+        var image = info.ImageAssetId is { Length: > 0 } assetId
+            && _manifest.Assets.TryGetValue(assetId, out var entry)
+            && entry.Kind == TabletAssetKind.PublicRoleIntroduction;
+        return new TabletRole(roleId, roleId,
+            string.IsNullOrWhiteSpace(info.Description) ? null : info.Description,
+            image ? $"/tablet/roles/{Uri.EscapeDataString(roleId)}/introduction/image" : null);
+    }
+
+    /// <summary>图片只按已批准角色清单与类型白名单读取，不能请求任意原图。</summary>
+    public bool TryGetPublicRoleImage(string roleId, out byte[] bytes, out string contentType)
+    {
+        bytes = [];
+        contentType = "application/octet-stream";
+        if (!Roles.Any(r => r.RoleId == roleId && r.PublicImageUrl is not null)
+            || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info)
+            || info.ImageAssetId is not { Length: > 0 } assetId
+            || !_manifest.Assets.TryGetValue(assetId, out var asset)
+            || asset.Kind != TabletAssetKind.PublicRoleIntroduction
+            || !TryReadAsset(asset.RelativePath, asset.ContentHash, out bytes, out var path))
+            return false;
+        contentType = ContentTypeFor(path);
+        return true;
     }
 
     public string StoryTitle => _storyTitle;
