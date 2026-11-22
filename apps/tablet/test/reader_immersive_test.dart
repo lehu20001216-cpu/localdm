@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localdm_tablet/data/app_state.dart';
 import 'package:localdm_tablet/main.dart';
-import 'package:localdm_tablet/screens/reader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
