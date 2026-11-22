@@ -426,7 +426,7 @@ public sealed class ThemeAndControlsUiTests
                     main.Activate();
                     await WaitIdleAsync();
 
-                    var composerBorder = FindDescendant<Border>(main, "ComposerBorder")!;
+                    var composerBorder = FindDescendant<Border>(main, "ComposerDock")!;
                     var inputBox = FindDescendant<TextBox>(main, "InputBox")!;
                     var unfocusedRule = Assert.IsType<System.Windows.Media.SolidColorBrush>(composerBorder.FindResource("Rule"));
                     AssertBrushColor(composerBorder.BorderBrush, unfocusedRule.Color.ToString());
@@ -436,7 +436,7 @@ public sealed class ThemeAndControlsUiTests
                     await WaitIdleAsync();
 
                     Assert.True(composerBorder.IsKeyboardFocusWithin);
-                    AssertBrushColor(composerBorder.BorderBrush, "#FFE8B66E");
+                    AssertBrushColor(composerBorder.BorderBrush, "#FF79A6FF");
 
                     var navTablet = FindDescendant<Button>(main, "NavTablet")!;
                     var tabletSheet = FindDescendant<Grid>(main, "TabletJoinSheet")!;
