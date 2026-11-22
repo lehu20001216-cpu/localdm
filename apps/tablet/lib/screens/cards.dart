@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -36,38 +37,49 @@ ImageProvider cardFace(AppState app, String cardId, String side) =>
     pageImage(app.image(cardPath(cardId, side), 'assets/fake/${cardId}_$side.jpg'));
 
 String? _preloadedKey;
+int _preloadEpoch = 0;
 
 @visibleForTesting
-void resetCardPreload() => _preloadedKey = null;
+void resetCardPreload() {
+  _preloadedKey = null;
+  _preloadEpoch++;
+}
 
-/// 一进游戏（不必先点开线索页）就按墙上顺序后台预加载全部卡正面：用户要求线索页一打开就全部看得见。
-/// 外壳每次重建都会调，同一批卡只预加载一次。
+/// 背景卡图只运行一批任务、每批最多 3 个并发；真实显示始终优先。
+/// iOS 原生画布按需复用自己的 URLCache，不再启动第二轮全量下载。
 void preloadCardFronts(BuildContext context, AppState app) {
   final available = _orderCardsForWall(app.catalog.cards).where((c) => c.isAvailable).toList();
   if (available.isEmpty) return;
-  final key = '${app.catalog.storyTitle}|${app.catalog.generation}|${app.myRoleId}|${available.map((c) => c.cardId).join(',')}';
+  final key = '${app.catalog.storyTitle}|${app.catalog.generation}|${app.catalog.sessionId}|${app.myRoleId}|${available.map((c) => c.cardId).join(',')}';
   if (_preloadedKey == key) return;
   _preloadedKey = key;
+  final epoch = ++_preloadEpoch;
 
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!context.mounted) return;
-    final urls = <String>[];
-      final api = app.api;
-      for (final card in available) {
-        precacheImage(cardFace(app, card.cardId, 'front'), context);
-        if (isIOSPencilKitSupported && api != null) {
-          urls.add(
-            api.base
-                .resolve(
-                  '${cardPath(card.cardId, 'front')}?v=${Uri.encodeQueryComponent('${app.catalog.storyTitle}|${app.catalog.generation}|${app.myRoleId}')}',
-                )
-                .toString(),
-          );
-        }
+    if (!context.mounted || epoch != _preloadEpoch) return;
+    unawaited(() async {
+      var failed = false;
+      for (var start = 0; start < available.length; start += 3) {
+        if (!context.mounted || epoch != _preloadEpoch) return;
+        final batch = available.skip(start).take(3);
+        await Future.wait(batch.map((card) async {
+          try {
+            var error = false;
+            await precacheImage(
+              cardFace(app, card.cardId, 'front'),
+              context,
+              onError: (_, __) => error = true,
+            );
+            if (error) failed = true;
+          } catch (_) {
+            failed = true;
+          }
+        }));
       }
-      if (isIOSPencilKitSupported && urls.isNotEmpty) {
-        PencilKitBridge.preloadImages(urls, deviceHeader: api?.device);
+      if (failed && _preloadedKey == key && epoch == _preloadEpoch) {
+        _preloadedKey = null; // 允许失败资产在下次界面刷新时重试。
       }
+    }());
   });
 }
 
@@ -243,7 +255,7 @@ class _CardTile extends StatelessWidget {
                             tag: card.cardId,
                             child: nightFilter(
                               app.night,
-                              Image(image: cardFace(app, card.cardId, 'front'), fit: BoxFit.contain, gaplessPlayback: true),
+                              Image(image: cardFace(app, card.cardId, app.cardView(card.cardId).seen && card.hasBack ? 'back' : 'front'), fit: BoxFit.contain, gaplessPlayback: true),
                             ),
                           ),
                           if (app.cardView(card.cardId).seen)
@@ -366,7 +378,7 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 打开卡就先解码背面，翻到一半时背面已就绪，不闪空白。
-    if (_hasBack) precacheImage(_face('back'), context);
+    if (_hasBack && !isIOSPencilKitSupported) precacheImage(_face('back'), context);
     _syncSideFromApp();
   }
 
@@ -416,20 +428,7 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
     HapticFeedback.mediumImpact();
     _targetBack = !_targetBack;
     if (_targetBack) {
-      precacheImage(_face('back'), context);
-      final api = app.api;
-      if (isIOSPencilKitSupported && api != null) {
-        PencilKitBridge.preloadImages(
-          [
-            api.base
-                .resolve(
-                  '${cardPath(widget.card.cardId, 'back')}?v=${Uri.encodeQueryComponent('${app.catalog.storyTitle}|${app.catalog.generation}|${app.myRoleId}')}',
-                )
-                .toString(),
-          ],
-          deviceHeader: api.device,
-        );
-      }
+      if (!isIOSPencilKitSupported) precacheImage(_face('back'), context);
       _flip.forward();
     } else {
       _flip.reverse();
