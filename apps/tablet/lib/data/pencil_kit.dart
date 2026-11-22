@@ -213,7 +213,7 @@ class _NativePencilPageState extends State<NativePencilPage> {
     final url = (api != null && widget.apiPath != null)
         ? api.base
             .resolve(
-              '${widget.apiPath}?v=${Uri.encodeQueryComponent('${app.catalog.storyTitle}|${app.catalog.generation}|${app.myRoleId}')}',
+              '${widget.apiPath}?v=${Uri.encodeQueryComponent('${app.catalog.storyTitle}|${app.catalog.generation}|${app.catalog.sessionId ?? app.sessionId}|${app.myRoleId}')}',
             )
             .toString()
         : null;
