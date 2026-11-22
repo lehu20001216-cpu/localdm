@@ -438,7 +438,12 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _pollTable(TabletApi api) async {
-    final pub = await api.json('/tablet/public?after=$_nextSequence');
+    // 公共消息与桌面 UI 并行读取，缩短一次完整轮询占用的连接时长。
+    final results = await Future.wait([
+      api.json('/tablet/public?after=$_nextSequence'),
+      api.json('/tablet/ui'),
+    ]);
+    final pub = results[0];
     if (!identical(api, this.api)) return;
     if (pub != null) {
       final resetNeeded = _syncSessionId(pub['sessionId'] as String?);
@@ -453,7 +458,7 @@ class AppState extends ChangeNotifier {
       hostBusy = host['busy'] as bool;
       hostSpeaking = host['speaking'] as bool;
     }
-    final table = await api.json('/tablet/ui');
+    final table = results[1];
     if (!identical(api, this.api)) return;
     ui = table != null ? TableUi.fromJson(table) : TableUi.waiting();
     final voteKey = '${ui.sessionId}::${ui.voteRoundId ?? '${ui.phaseId}:${ui.revision}'}';
