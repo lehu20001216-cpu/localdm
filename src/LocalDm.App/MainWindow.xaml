@@ -194,8 +194,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="&#xEA80;" Style="{StaticResource Icon}" FontSize="15"
-                                           Foreground="{DynamicResource Seal}" VerticalAlignment="Top" Margin="0,3,10,0" />
+                                <Path Data="M8,2 L14,5 L14,11 L8,14 L2,11 L2,5 Z M5,8 L11,8" Style="{StaticResource LinearIcon}" Stroke="{DynamicResource Seal}" VerticalAlignment="Top" Margin="0,3,10,0" />
                                 <StackPanel Grid.Column="1">
                                     <TextBlock x:Name="PhaseHint" Text="{Binding Session.Hint}" FontSize="14" LineHeight="22"
                                                LineStackingStrategy="BlockLineHeight"
@@ -355,7 +354,7 @@
                                     IsEnabled="{Binding Session.CanRestart}"
                                     Visibility="{Binding Session.IsRestartVisible, Converter={StaticResource BoolToVisibility}}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE777;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,6,0" />
+                                    <Path Data="M13,6 A5,5 0 1 0 13,10 M13,2 L13,6 L9,6" Style="{StaticResource LinearIcon}" Margin="0,0,6,0" />
                                     <TextBlock Text="重新开始本局" />
                                 </StackPanel>
                             </Button>
@@ -423,7 +422,7 @@
                                 AutomationProperties.Name="关闭平板面板" ToolTip="关闭（Esc）"
                                 Style="{StaticResource IconButton}" HorizontalAlignment="Right" VerticalAlignment="Top"
                                 Margin="0,12,12,0">
-                            <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="12" />
+                            <Path Data="M3,3 L13,13 M13,3 L3,13" Style="{StaticResource LinearIcon}"  />
                         </Button>
                     </Grid>
                 </Border>
