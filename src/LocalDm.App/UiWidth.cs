@@ -22,7 +22,9 @@ public static class UiWidth
             return;
         }
 
-        host.ChatMaxWidth = ToolSettings.ChatMaxWidth(mode) ?? double.PositiveInfinity;
+        host.ChatMaxWidth = mode == ChatWidthMode.Standard
+            ? 736
+            : ToolSettings.ChatMaxWidth(mode) ?? double.PositiveInfinity;
         host.BubbleMaxWidth = ToolSettings.ChatBubbleMaxWidth(mode) ?? double.PositiveInfinity;
     }
 }
