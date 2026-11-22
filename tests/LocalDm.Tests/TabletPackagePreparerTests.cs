@@ -375,6 +375,9 @@ public sealed class TabletPackagePreparerTests : IDisposable
         var catalogItem = Assert.Single(TabletQueries.BuildCatalog(manifest));
         Assert.Equal(16, catalogItem.FrontWidth);
         Assert.Equal(24, catalogItem.FrontHeight);
+        // 平板按内容哈希把卡面存到本地：目录必须带上正面哈希，无背面时背面哈希为空。
+        Assert.Equal(frontAsset.ContentHash, catalogItem.FrontHash);
+        Assert.Equal(onlyCard.BackAssetId is null ? null : manifest.Assets[onlyCard.BackAssetId].ContentHash, catalogItem.BackHash);
     }
 
     [Fact]

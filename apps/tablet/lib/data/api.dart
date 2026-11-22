@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 import 'dart:math';
 
 import 'package:flutter/widgets.dart';
@@ -75,7 +77,29 @@ class TabletApi {
     return response.statusCode == 200 ? jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic> : null;
   }
 
+  /// 下载一张图片的原始字节：200 且是图片才算数，其余返回 null。单张给足 30 秒，Wi-Fi 慢也能拉完。
+  Future<List<int>?> imageBytes(String path) async {
+    final response = await _client.get(base.resolve(path), headers: _headers).timeout(const Duration(seconds: 30));
+    final type = response.headers['content-type'] ?? '';
+    return response.statusCode == 200 && type.startsWith('image/') && response.bodyBytes.isNotEmpty ? response.bodyBytes : null;
+  }
+
   ImageProvider image(String path) => NetworkImage(base.resolve(path).toString(), headers: _headers);
 
   void close() => _client.close();
+}
+
+/// 连不上电脑的几种原因，提示要说清是哪一种、该怎么做。
+enum LinkFailure { timeout, refused, unreachable, notLocalDm, other }
+
+/// errno 在 Android（Linux）、iOS（Darwin）、Windows 上各不相同，三套都认。
+LinkFailure classifyLinkFailure(Object error) {
+  if (error is TimeoutException) return LinkFailure.timeout;
+  if (error is StateError) return LinkFailure.notLocalDm; // 地址能连上，但 catalog 不是 200
+  if (error is SocketException) {
+    final code = error.osError?.errorCode;
+    if (const {111, 61, 10061}.contains(code)) return LinkFailure.refused;
+    if (const {101, 113, 110, 51, 65, 60, 10051, 10065, 10060}.contains(code)) return LinkFailure.unreachable;
+  }
+  return LinkFailure.other;
 }

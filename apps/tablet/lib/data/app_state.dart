@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'android_ink.dart';
 import 'api.dart';
+import 'card_store.dart';
 import 'models.dart';
 import 'pencil_kit.dart';
 import 'reader_notes.dart';
@@ -169,6 +171,33 @@ class AppState extends ChangeNotifier {
   Object? debugLastPollError;
   bool hostSpeaking = false;
   bool hostBusy = false;
+
+  /// 最近一次没连上的原因；连上后清空。
+  LinkFailure? linkFailure;
+
+  /// 连不上时给人看的原因和做法。
+  String get linkFailureText {
+    final at = serverAddress;
+    final ios = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    return switch (linkFailure) {
+      LinkFailure.timeout => '电脑 6 秒没回应（可能正忙或 Wi-Fi 不稳），正在自动重试。一直这样：看电脑上软件是否还开着。',
+      LinkFailure.refused => '$at 上的平板服务没开。请确认电脑上软件开着；电脑左下角平板入口显示的地址和 $at 不一样时，点「重新扫码」。',
+      LinkFailure.unreachable => ios
+          ? '找不到 $at。请确认平板和电脑连同一个 Wi-Fi，并在 iPad「设置 › 隐私与安全性 › 本地网络」里打开「绘合·Paletale」。'
+          : '找不到 $at。请确认平板和电脑连同一个 Wi-Fi（电脑开了热点时连电脑热点）。',
+      LinkFailure.notLocalDm => '$at 不是本软件的平板服务，可能地址变了。请重新扫电脑上的二维码。',
+      _ => ios
+          ? '连不上 $at。请确认同一 Wi-Fi，并在 iPad「设置 › 隐私与安全性 › 本地网络」里打开「绘合·Paletale」开关，或重新扫码。'
+          : '连不上 $at。请确认平板和电脑在同一 Wi-Fi，或重新扫码。',
+    };
+  }
+
+  /// 线索卡本地存档与准备进度：[cardsPrepared] / [cardsToPrepare]，两者相等就是都准备好了。
+  CardStore cardStore = CardStore();
+  int cardsPrepared = 0;
+  int cardsToPrepare = 0;
+  bool _preparingCards = false;
+  Set<String> _keptCardKeys = const {};
   int unreadTalk = 0;
   bool curtain = false;
   bool nextClaimTaken = false;
@@ -380,6 +409,8 @@ class AppState extends ChangeNotifier {
         await _flushQueuedCardViews(api);
       }
       if (token != _connectToken || !identical(api, this.api)) return;
+      unawaited(_prepareCards(api));
+      linkFailure = null;
       reconnectAttempt = 0;
       debugLastPollError = null;
       if (!online) {
@@ -389,6 +420,7 @@ class AppState extends ChangeNotifier {
     } catch (error) {
       if (token != _connectToken || !identical(api, this.api)) return; // 旧连接出错与新连接无关
       debugLastPollError = error;
+      linkFailure = classifyLinkFailure(error);
       reconnectAttempt++;
       if (online && reconnectAttempt >= 3) {
         online = false;
@@ -526,6 +558,72 @@ class AppState extends ChangeNotifier {
 
   /// 原稿页、卡面的图片：连着电脑走接口，原型走打包进 App 的假图。
   /// 不同剧本、角色、局的原稿共用同一路径，Flutter 按网址缓存解码后的图，所以网址带上这三样，换了就不会拿到旧图。
+  /// 线索卡卡面：本地存过就读本地文件，否则照旧走网络。
+  ImageProvider cardImage(String cardId, String side) {
+    final key = _cardKey(cardId, side);
+    return (key == null ? null : cardStore.image(key)) ?? image('/tablet/cards/${Uri.encodeComponent(cardId)}/$side', 'assets/fake/${cardId}_$side.jpg');
+  }
+
+  /// iPad 原生画布用：卡面本地文件的 file:// 网址；不是卡面或还没存就返回 null。
+  String? localCardUrl(String apiPath) {
+    final m = RegExp(r'^/tablet/cards/([^/]+)/(front|back)$').firstMatch(apiPath);
+    if (m == null) return null;
+    final key = _cardKey(Uri.decodeComponent(m.group(1)!), m.group(2)!);
+    return key == null ? null : cardStore.fileUrl(key);
+  }
+
+  String? _cardKey(String cardId, String side) {
+    final card = catalog.cards.where((c) => c.cardId == cardId).firstOrNull;
+    final hash = side == 'back' ? card?.backHash : card?.frontHash;
+    return hash == null ? null : '$cardId|$side|$hash';
+  }
+
+  /// 把全部已放出的卡面存到平板上：每批 3 张，失败的下次轮询再补。只有一个在跑。
+  Future<void> _prepareCards(TabletApi api) async {
+    if (_preparingCards || !cardStore.supported) return;
+    _preparingCards = true;
+    try {
+      await cardStore.open();
+      final all = <String>{};
+      final missing = <(String, String)>[];
+      var total = 0;
+      for (final card in catalog.cards) {
+        for (final side in ['front', if (card.hasBack) 'back']) {
+          final key = _cardKey(card.cardId, side);
+          if (key == null) continue;
+          all.add(key);
+          if (!card.isAvailable) continue;
+          total++;
+          if (!cardStore.has(key)) missing.add((key, '/tablet/cards/${Uri.encodeComponent(card.cardId)}/$side'));
+        }
+      }
+      // 电脑换剧本、材料准备中时目录会短暂为空：空的不清理，免得把存好的卡全删了。
+      if (all.isNotEmpty && !setEquals(all, _keptCardKeys)) {
+        await cardStore.keepOnly(all);
+        _keptCardKeys = all;
+      }
+      cardsToPrepare = total;
+      cardsPrepared = total - missing.length;
+      notifyListeners();
+      for (var i = 0; i < missing.length; i += 3) {
+        await Future.wait(missing.skip(i).take(3).map((item) async {
+          try {
+            final bytes = await api.imageBytes(item.$2);
+            if (bytes == null) return;
+            await cardStore.save(item.$1, bytes);
+            cardsPrepared++;
+          } catch (_) {}
+        }));
+        if (!identical(api, this.api)) return;
+        notifyListeners();
+      }
+    } catch (_) {
+      // 存储出错不影响看卡：照旧走网络。
+    } finally {
+      _preparingCards = false;
+    }
+  }
+
   ImageProvider image(String apiPath, String fakeAsset) =>
       api?.image('$apiPath?v=${Uri.encodeQueryComponent('${catalog.storyTitle}|${catalog.generation}|${catalog.sessionId ?? _sessionId}|$myRoleId')}') ??
       AssetImage(fakeAsset);

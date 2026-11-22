@@ -68,6 +68,7 @@ class _ShellState extends State<Shell> {
     };
     final content = Column(children: [
       const OfflineBanner(),
+      const CardPrepBanner(),
       Expanded(
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 220),
@@ -248,7 +249,10 @@ class OfflineBanner extends StatelessWidget {
                     const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5)),
                     const SizedBox(width: 14),
                     Expanded(
-                      child: Text('和电脑断开了，正在重连。已经打开过的页还能看。',
+                      child: Text(
+                          app.linkFailure == null
+                              ? '和电脑断开了，正在重连。已经打开过的页还能看。'
+                              : '和电脑断开了：${app.linkFailureText} 已经打开过的页还能看。',
                           style: TextStyle(color: scheme.onSurface, fontSize: 15)),
                     ),
                     TextButton(
@@ -259,6 +263,33 @@ class OfflineBanner extends StatelessWidget {
                   ]),
                 ),
               ),
+            ),
+    );
+  }
+}
+
+/// 线索卡还在存到平板上时的细进度条；存完自动收起。
+class CardPrepBanner extends StatelessWidget {
+  const CardPrepBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final busy = app.online && app.cardsToPrepare > 0 && app.cardsPrepared < app.cardsToPrepare;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      child: !busy
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+              child: Row(children: [
+                Text('准备线索卡 ${app.cardsPrepared}/${app.cardsToPrepare}',
+                    style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+                const SizedBox(width: 12),
+                Expanded(child: LinearProgressIndicator(value: app.cardsPrepared / app.cardsToPrepare)),
+              ]),
             ),
     );
   }

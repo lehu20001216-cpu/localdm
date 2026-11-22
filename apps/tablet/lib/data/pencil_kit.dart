@@ -210,13 +210,14 @@ class _NativePencilPageState extends State<NativePencilPage> {
 
   Map<String, dynamic> _buildParams(AppState app) {
     final api = app.api;
-    final url = (api != null && widget.apiPath != null)
+    final local = widget.apiPath == null ? null : app.localCardUrl(widget.apiPath!);
+    final url = local ?? ((api != null && widget.apiPath != null)
         ? api.base
             .resolve(
               '${widget.apiPath}?v=${Uri.encodeQueryComponent('${app.catalog.storyTitle}|${app.catalog.generation}|${app.catalog.sessionId ?? app.sessionId}|${app.myRoleId}')}',
             )
             .toString()
-        : null;
+        : null);
     return <String, dynamic>{
       'sessionKey': app.pencilSessionKey,
       'roleId': app.pencilRoleKey,

@@ -33,8 +33,7 @@ class CardsScreen extends StatefulWidget {
 }
 
 /// 卡墙小图、详情、全屏共用的卡面图片：同一个缓存键，下载、解码一次处处可用。
-ImageProvider cardFace(AppState app, String cardId, String side) =>
-    pageImage(app.image(cardPath(cardId, side), 'assets/fake/${cardId}_$side.jpg'));
+ImageProvider cardFace(AppState app, String cardId, String side) => pageImage(app.cardImage(cardId, side));
 
 String? _preloadedKey;
 int _preloadEpoch = 0;
@@ -45,10 +44,12 @@ void resetCardPreload() {
   _preloadEpoch++;
 }
 
-/// 背景卡图只运行一批任务、每批最多 3 个并发；真实显示始终优先。
-/// iOS 原生画布按需复用自己的 URLCache，不再启动第二轮全量下载。
+/// 背景解码卡图，每批最多 3 个并发；真实显示始终优先。
+/// 能存本地的平台只解码已经存到平板上的卡，下载交给 AppState 的卡片准备，不再走两遍网络。
 void preloadCardFronts(BuildContext context, AppState app) {
-  final available = _orderCardsForWall(app.catalog.cards).where((c) => c.isAvailable).toList();
+  final available = _orderCardsForWall(app.catalog.cards)
+      .where((c) => c.isAvailable && (!app.cardStore.supported || app.api == null || app.localCardUrl(cardPath(c.cardId, 'front')) != null))
+      .toList();
   if (available.isEmpty) return;
   final key = '${app.catalog.storyTitle}|${app.catalog.generation}|${app.catalog.sessionId}|${app.myRoleId}|${available.map((c) => c.cardId).join(',')}';
   if (_preloadedKey == key) return;

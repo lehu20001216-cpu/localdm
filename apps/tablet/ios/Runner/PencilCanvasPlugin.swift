@@ -755,8 +755,8 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     }
     let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
       guard let self = self else { return }
-      if let http = response as? HTTPURLResponse,
-         http.statusCode == 200,
+      // 平板本地存好的卡面是 file:// 网址，没有 HTTP 状态码。
+      if url.isFileURL || (response as? HTTPURLResponse)?.statusCode == 200,
          let data = data,
          let img = UIImage(data: data) {
         PencilImageCache.shared.set(img, for: urlString)

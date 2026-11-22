@@ -42,6 +42,7 @@ public static class TabletQueries
             .Select(card =>
             {
                 manifest.Assets.TryGetValue(card.FrontAssetId, out var frontAsset);
+                var backAsset = card.BackAssetId is { } backId && manifest.Assets.TryGetValue(backId, out var back) ? back : null;
                 return new TabletCatalogItem
                 {
                     CardId = card.CardId,
@@ -60,6 +61,8 @@ public static class TabletQueries
                     HasBack = card.BackAssetId is not null,
                     FrontWidth = frontAsset?.PixelWidth,
                     FrontHeight = frontAsset?.PixelHeight,
+                    FrontHash = frontAsset?.ContentHash,
+                    BackHash = backAsset?.ContentHash,
                 };
             })
             .ToArray();
@@ -246,6 +249,12 @@ public sealed record TabletCatalogItem
 
     /// <summary>正面图片像素高（可选），供平板按真实比例排格子。</summary>
     public int? FrontHeight { get; init; }
+
+    /// <summary>正面内容哈希：平板据此把卡面存在本地，哈希变了才重新下载。</summary>
+    public string? FrontHash { get; init; }
+
+    /// <summary>背面内容哈希；没有背面时为空。</summary>
+    public string? BackHash { get; init; }
 }
 
 public enum TabletCardSide

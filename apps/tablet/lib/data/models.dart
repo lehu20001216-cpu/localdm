@@ -22,8 +22,13 @@ class ClueCard {
         notReadyReason = j['notReadyReason'] as String?,
         hasBack = j['hasBack'] as bool? ?? false,
         frontWidth = (j['frontWidth'] as num?)?.toInt(),
-        frontHeight = (j['frontHeight'] as num?)?.toInt();
+        frontHeight = (j['frontHeight'] as num?)?.toInt(),
+        frontHash = j['frontHash'] as String?,
+        backHash = j['backHash'] as String?;
   final String cardId;
+  /// 卡面内容哈希：平板据此把卡面存到本地，电脑上卡面换了哈希也跟着变。
+  final String? frontHash;
+  final String? backHash;
   bool hasBack;
   final String displayName;
   final String groupName;
