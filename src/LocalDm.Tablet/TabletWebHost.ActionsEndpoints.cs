@@ -1,0 +1,258 @@
+using LocalDm.Core.Tablet;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace LocalDm.Tablet;
+
+public static partial class TabletWebHost
+{
+    private static void MapActionAndVoteEndpoints(WebApplication app)
+    {
+        // 平板发言：支持管理员切换「全体」身份（非管理员伪造 speakerMode=all 一律 403）。
+        app.MapPost("/tablet/say", async (TabletSpeechService service, HttpContext context) =>
+        {
+            SayRequest? request = null;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<SayRequest>(UiJson, context.RequestAborted);
+            }
+            catch
+            {
+                // body 缺失或不是 JSON → 当作 null
+            }
+
+            var result = await service.SayAsync(TabletSessions.KeyFor(context), request?.Text, request?.SpeakerMode);
+            return Results.Json(
+                new
+                {
+                    ok = result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed,
+                    code = result.CodeText,
+                    message = result.Message,
+                },
+                statusCode: result.HttpStatus);
+        });
+
+        // 平板流程控制：必须携带确认时的权威上下文（SessionId, ContentGeneration, PhaseId, ExpectedRevision, OperationId）。
+        app.MapPost("/tablet/flow", async (
+            TabletSpikeState state,
+            ITabletUiSource ui,
+            ITabletFlow flow,
+            TabletSpeechService speechService,
+            HttpContext context,
+            CancellationToken cancellationToken) =>
+        {
+            if (TabletSessions.KeyFor(context) is null)
+            {
+                return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, statusCode: 401);
+            }
+
+            var role = SessionRole(state, context);
+            if (role is null)
+            {
+                return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色。" }, statusCode: 403);
+            }
+
+            FlowActionRequest? request;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<FlowActionRequest>(UiJson, cancellationToken);
+            }
+            catch
+            {
+                request = null;
+            }
+
+            if (request is null
+                || string.IsNullOrWhiteSpace(request.SessionId)
+                || request.ContentGeneration is null
+                || string.IsNullOrWhiteSpace(request.PhaseId)
+                || request.ExpectedRevision is null
+                || string.IsNullOrWhiteSpace(request.OperationId))
+            {
+                return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "缺少权威对局上下文或操作编号。" }, statusCode: 400);
+            }
+
+            var projection = await ui.ReadAsync(0, speechService.HostBusy, speechService.HostSpeaking, cancellationToken);
+            if (projection is null)
+            {
+                return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局。" }, statusCode: 409);
+            }
+
+            if (!string.Equals(projection.SessionId, request.SessionId, StringComparison.Ordinal)
+                || state.ContentGeneration != request.ContentGeneration.Value
+                || !string.Equals(projection.PhaseId, request.PhaseId, StringComparison.Ordinal)
+                || projection.Revision != request.ExpectedRevision.Value)
+            {
+                return Results.Json(new { ok = false, code = "STALE_CONTEXT", message = "对局状态已变化，请刷新后再确认。" }, statusCode: 409);
+            }
+
+            var control = projection.Controls.FirstOrDefault(c => c.Kind == request.Kind);
+            if (control is null || !control.Visible || !control.Enabled)
+            {
+                return Results.Json(new { ok = false, code = "ACTION_UNAVAILABLE", message = "当前环节不允许该操作。" }, statusCode: 409);
+            }
+
+            var actionContext = new TabletActionContext(
+                request.SessionId,
+                request.ContentGeneration.Value,
+                request.PhaseId,
+                request.ExpectedRevision.Value,
+                request.OperationId,
+                ExpectedIntent: request.Kind);
+            var result = await flow.ExecuteAsync(request.Kind, actionContext, role.DisplayName, cancellationToken);
+            return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
+        });
+
+        // 平板独立匿名投票：每人每轮一票，严格幂等；投齐时仅一个请求获得汇总提交资格。
+        app.MapPost("/tablet/vote", async (
+            TabletSpikeState state,
+            ITabletUiSource ui,
+            ITabletFlow flow,
+            TabletVoteCoordinator coordinator,
+            TabletSpeechService speechService,
+            HttpContext context,
+            CancellationToken cancellationToken) =>
+        {
+            if (TabletSessions.KeyFor(context) is null)
+            {
+                return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, statusCode: 401);
+            }
+
+            var role = SessionRoleWithContent(state, context, out var activeContent);
+            if (role is null)
+            {
+                return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色。" }, statusCode: 403);
+            }
+
+            VoteBallotRequest? request;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<VoteBallotRequest>(UiJson, cancellationToken);
+            }
+            catch
+            {
+                request = null;
+            }
+
+            if (request is null
+                || string.IsNullOrWhiteSpace(request.TargetRoleId)
+                || string.IsNullOrWhiteSpace(request.OperationId)
+                || string.IsNullOrWhiteSpace(request.SessionId)
+                || request.ContentGeneration is null
+                || string.IsNullOrWhiteSpace(request.PhaseId)
+                || request.ExpectedRevision is null)
+            {
+                return Results.Json(new { ok = false, code = "INVALID_VOTE", message = "投票参数或权威上下文不完整。" }, statusCode: 400);
+            }
+
+            var projection = await ui.ReadAsync(0, speechService.HostBusy, speechService.HostSpeaking, cancellationToken);
+            if (projection is null)
+            {
+                return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局。" }, statusCode: 409);
+            }
+
+            var submitControl = projection.Controls.FirstOrDefault(c => c.Kind == TabletUiControlKind.SubmitVote);
+            if (submitControl is null || !submitControl.Visible || projection.VoteSummary is not null)
+            {
+                return Results.Json(new { ok = false, code = "NOT_VOTE_PHASE", message = "当前不是投票环节或已完成计票。" }, statusCode: 409);
+            }
+
+            if (!string.Equals(projection.SessionId, request.SessionId, StringComparison.Ordinal)
+                || state.ContentGeneration != request.ContentGeneration.Value
+                || !string.Equals(projection.PhaseId, request.PhaseId, StringComparison.Ordinal)
+                || projection.Revision != request.ExpectedRevision.Value
+                || (request.VoteRoundId is not null && !string.Equals(projection.VoteRoundId, request.VoteRoundId, StringComparison.Ordinal)))
+            {
+                return Results.Json(new { ok = false, code = "STALE_CONTEXT", message = "投票轮次或对局状态已变化，请刷新后重试。" }, statusCode: 409);
+            }
+
+            var allRoles = activeContent.Roles.Select(r => r.RoleId).ToArray();
+            if (!allRoles.Contains(request.TargetRoleId, StringComparer.Ordinal))
+            {
+                return Results.Json(new { ok = false, code = "UNKNOWN_TARGET", message = "投票对象不存在。" }, statusCode: 400);
+            }
+
+            var roundKey = TabletVoteCoordinator.RoundKeyOf(projection);
+            var ballot = coordinator.SubmitBallot(
+                roundKey,
+                role.RoleId,
+                request.TargetRoleId,
+                request.OperationId,
+                allRoles);
+
+            if (ballot.OperationConflict)
+            {
+                return Results.Json(
+                    new { ok = false, code = "OPERATION_CONFLICT", message = "操作编号与已有投票不一致。" },
+                    statusCode: 409);
+            }
+
+            if (ballot.AlreadyVoted)
+            {
+                return Results.Json(
+                    new
+                    {
+                        ok = false,
+                        code = "ALREADY_VOTED",
+                        message = "你已经投过票了，每人每轮只能投一票。",
+                        submittedCount = ballot.SubmittedCount,
+                        requiredCount = ballot.RequiredCount,
+                    },
+                    statusCode: 409);
+            }
+
+            if (ballot.ShouldAggregateNow && ballot.AggregatedCounts is not null && ballot.SummaryOperationId is not null)
+            {
+                var summaryContext = new TabletActionContext(
+                    projection.SessionId,
+                    state.ContentGeneration,
+                    projection.PhaseId,
+                    projection.Revision,
+                    ballot.SummaryOperationId,
+                    roundKey);
+                // 使用主机生命周期完成最终汇总提交，不因最后一位玩家断网中断落库
+                var submitResult = await flow.SubmitVoteAsync(
+                    ballot.AggregatedCounts,
+                    summaryContext,
+                    role.DisplayName,
+                    CancellationToken.None);
+                if (submitResult.Ok)
+                {
+                    coordinator.MarkAggregationCommitted(roundKey);
+                }
+                else
+                {
+                    coordinator.MarkAggregationFailed(roundKey);
+                    return Results.Json(
+                        new { ok = false, code = submitResult.Code, message = submitResult.Message },
+                        statusCode: submitResult.HttpStatus);
+                }
+            }
+
+            return Results.Json(new
+            {
+                ok = true,
+                submittedCount = ballot.SubmittedCount,
+                requiredCount = ballot.RequiredCount,
+                completed = ballot.SubmittedCount >= ballot.RequiredCount && ballot.RequiredCount > 0,
+            });
+        });
+    }
+
+    private sealed record FlowActionRequest(
+        TabletUiControlKind Kind,
+        string? OperationId,
+        string? SessionId,
+        int? ContentGeneration,
+        string? PhaseId,
+        int? ExpectedRevision);
+
+    private sealed record VoteBallotRequest(
+        string? TargetRoleId,
+        string? OperationId,
+        string? SessionId,
+        int? ContentGeneration,
+        string? PhaseId,
+        int? ExpectedRevision,
+        string? VoteRoundId);
+}

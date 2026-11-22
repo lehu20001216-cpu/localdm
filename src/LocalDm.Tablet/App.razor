@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="utf-8" />
+    <title>绘合·Paletale · 平板</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base href="/" />
+    <script>if (!location.search.includes('legacy=1')) location.replace('/app/' + location.search);</script>
+    <link rel="stylesheet" href="reader.css" />
+    <link rel="stylesheet" href="custom.css" />
+    <HeadOutlet />
+</head>
+
+<body>
+    <Router AppAssembly="typeof(TabletWebHost).Assembly">
+        <Found Context="routeData">
+            <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+        <NotFound>
+            <p>找不到这一页。</p>
+        </NotFound>
+    </Router>
+    <script src="reader-pagination.js"></script>
+    <script src="tablet-shell.js"></script>
+    <script src="photo-viewer.js"></script>
+    <script src="page-flip.js"></script>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+
+</html>

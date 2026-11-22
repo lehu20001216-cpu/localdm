@@ -1,0 +1,291 @@
+using System.IO;
+using System.Windows;
+using LocalDm.App.Demo;
+using LocalDm.App.Input;
+using LocalDm.App.ViewModels;
+using LocalDm.Core.Domain;
+using LocalDm.Core.Hosting;
+using LocalDm.Core.Import;
+using LocalDm.Core.Ports;
+using LocalDm.Infrastructure.Import;
+using LocalDm.Infrastructure.Magpie;
+using LocalDm.Infrastructure.NativeCli;
+using LocalDm.Infrastructure.Storage;
+using LocalDm.Infrastructure.Voice;
+using LocalDm.Infrastructure.Voice.Dictation;
+
+namespace LocalDm.App;
+
+/// <summary>
+/// 组合根：唯一装配外部适配器与视图模型的地方。
+/// 不把原包、工具 stderr 或私有剧本对象绑定到界面；界面只拿到脱敏状态与公开投影。
+/// </summary>
+public sealed class AppComposition : IDisposable
+{
+    private readonly SessionContext _context;
+    private readonly Task _ttsWarmup;
+    private IDictationService? _dictation;
+    private HostViewModel? _host;
+    private TabletJoinViewModel? _tablet;
+    private LibraryViewModel? _library;
+
+    private AppComposition(
+        SessionContext context,
+        MagpieGateway magpie,
+        CompositeModelGateway modelGateway,
+        TtsService tts,
+        HostDirector director,
+        HostInputController input,
+        Task ttsWarmup)
+    {
+        _context = context;
+        _ttsWarmup = ttsWarmup;
+        Magpie = magpie;
+        ModelGateway = modelGateway;
+        Tts = tts;
+        Director = director;
+        Input = input;
+    }
+
+    public MagpieGateway Magpie { get; }
+
+    public CompositeModelGateway ModelGateway { get; }
+
+    public TtsService Tts { get; }
+
+    public HostDirector Director { get; }
+
+    public HostInputController Input { get; }
+
+    public SettingsStore Settings => _context.Settings;
+
+    /// <summary>
+    /// 界面缩放与对话宽度变了：窗口据此改 LayoutTransform 与宽度绑定。
+    /// 组合根不认识窗口，由宿主（App）挂上来。
+    /// </summary>
+    public Action<ToolSettings>? ApplyUiSettings { get; set; }
+
+    public string DataRoot => _context.DataRoot;
+
+    public ISessionStore Store => _context.Store;
+
+    public static async Task<AppComposition> CreateAsync(CancellationToken cancellationToken)
+    {
+        var context = await SessionContext.OpenAsync(dataRoot: null, cancellationToken);
+        return await CreateFromContextAsync(context, cancellationToken);
+    }
+
+    /// <summary>供自动化测试注入独立的临时数据根目录。</summary>
+    public static async Task<AppComposition> CreateFromContextAsync(
+        SessionContext context,
+        CancellationToken cancellationToken)
+    {
+        var settings = await context.Settings.LoadAsync(cancellationToken);
+
+        var modelGateway = CompositeModelGateway.CreateDefault(
+            settings.MagpieBaseUri,
+            context.Settings.LoadCallerKey(settings.CallerKeyRef));
+        var magpie = modelGateway.Magpie!;
+        var tts = new TtsService();
+        var director = new HostDirector(modelGateway, tts);
+        var input = new HostInputController(new HostIntentRouter());
+
+        // 探测 Edge-TTS 依赖要起 python 进程，最多几秒。放到后台先跑，
+        // 之后界面线程问「有没有神经音色」就是瞬时的，不会在启动时卡住。
+        var warmup = EdgeTtsEngine.WarmUpAsync();
+
+        return new AppComposition(context, magpie, modelGateway, tts, director, input, warmup);
+    }
+
+    public async Task<ShellViewModel> CreateShellAsync(CancellationToken cancellationToken)
+    {
+        var settings = await Settings.LoadAsync(cancellationToken);
+
+        // 探测最长 5 秒：有界等待，超时先放行。
+        // 别把主窗口的出现推迟到探测结束 —— 那正是我们要解决的「点了没反应」。
+        await Task.WhenAny(_ttsWarmup, Task.Delay(TimeSpan.FromSeconds(1)));
+
+        var setup = new SetupViewModel(Settings, ModelGateway, Tts, Director);
+        var dispatcher = new LocalDm.Core.Game.CommandDispatcher(_context.Store);
+        _dictation = new DictationService(new DictationModelStore(_context.DataRoot));
+        var host = new HostViewModel(
+            Director,
+            // 每次都从磁盘读当前设置：设置页刚保存的 model ID 立刻生效
+            () => Settings.Load(),
+            Input.Router,
+            dispatcher,
+            _context.Store,
+            Tts,
+            // 主持台切换音色：读改写当前设置，不覆盖其它字段。
+            // 写失败要把原因带回界面，不能静默丢掉这次选择。
+            voiceId =>
+            {
+                try
+                {
+                    var current = Settings.Load();
+                    Settings.Save(current with { VoiceId = voiceId });
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Settings", "保存音色失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.Message)));
+                    return "设置文件写入失败";
+                }
+            },
+            _dictation);
+        var library = new LibraryViewModel(Path.Combine(_context.DataRoot, "packages"));
+        _host = host;
+        var feedSource = new CurrentSessionPublicFeedSource(
+            (LocalDm.Core.Ports.IPublicMessageFeed)_context.Store,
+            () => host.Session,
+            System.Windows.Application.Current.Dispatcher);
+        var tablet = new TabletJoinViewModel(
+            feedSource,
+            speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
+            ui: new CurrentSessionTabletUiSource(feedSource, () => host.Session, System.Windows.Application.Current.Dispatcher),
+            flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
+            grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"));
+        setup.Tablet = tablet;
+        setup.Store = _context.Store as SessionStore;
+        _tablet = tablet;
+        library.Tablet = tablet;
+        _library = library;
+
+        async Task LoadCurrentPackageAsync(ScriptPackage package)
+        {
+            // 先关旧局的网页，再换桌面会话，避免旧卡目录读到新局的消息。
+            var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
+            await tablet.SetPackageAsync(package, row?.FilePath, async () =>
+            {
+                await host.LoadPackageAsync(package);
+                if (!ReferenceEquals(host.Session.Package, package))
+                {
+                    throw new DomainRuleException(
+                        DomainErrorCode.PACKAGE_MISMATCH,
+                        string.IsNullOrWhiteSpace(host.Status)
+                            ? "桌面剧本未装载完成，平板服务保持关闭。"
+                            : host.Status);
+                }
+            });
+        }
+
+        host.Session.RestartRequested += async (_, package) =>
+        {
+            try
+            {
+                // 和换剧本走同一把锁：平板先回等待页、清掉认领，再按新局重开。
+                var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
+                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package));
+            }
+            catch (Exception ex)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("App", "重新开始失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
+                host.ReportProblem("重新开始失败，原来的进度没有动。");
+            }
+        };
+
+        // 导入向导：识别与建包走同一份服务，起草流程用同一个模型。
+        // 服务每次现造：设置页刚改的 MinerU / OCR 路径立刻生效。
+        var wizard = new ImportWizardViewModel(
+            _context.DataRoot,
+            Path.Combine(_context.DataRoot, "packages"),
+            () =>
+            {
+                var current = Settings.Load();
+                return new ScriptImportService(new ScriptImportOptions
+                {
+                    DataRoot = _context.DataRoot,
+                    MineruExecutable = current.MineruExecutable,
+                    OcrPythonPath = current.OcrPythonPath,
+                });
+            },
+            new FlowDrafter(ModelGateway),
+            () => Settings.Load().ModelId,
+            () => Settings.Load().ModelProvider);
+
+        // 保存设置后把新地址与 caller key 同步到网关，不必重启；
+        // 音色也要同步到主持台，否则主持台还在用启动时的旧音色朗读。
+        setup.SettingsSaved += (_, saved) =>
+        {
+            Magpie.BaseUri = saved.MagpieBaseUri;
+            Magpie.CallerKey = Settings.LoadCallerKey(saved.CallerKeyRef);
+            host.ApplySettingsVoice(saved.VoiceId);
+            ApplyUiSettings?.Invoke(saved);
+        };
+
+        // 启动时先把上次的缩放与对话宽度交给窗口。
+        ApplyUiSettings?.Invoke(settings);
+
+        // 先建立壳，再让首页的开局动作装入剧本（切页由 ShellViewModel 负责）
+        var shell = new ShellViewModel(library, setup, host, wizard);
+
+        // 导入建好一本：装进主持台，并把剧本库刷新一遍（新剧本要出现在列表里）。
+        shell.ImportCompleted += async (_, package) =>
+        {
+            try
+            {
+                await library.LoadAsync(CancellationToken.None);
+                await LoadCurrentPackageAsync(package);
+                shell.ShowHostCommand.Execute(null);
+            }
+            catch (Exception ex)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("App", "导入后装载剧本失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
+                host.ReportProblem("导入完成，但装载失败，请从剧本库重新打开。");
+            }
+        };
+        library.PackageOpened += async (_, package) =>
+        {
+            try
+            {
+                await LoadCurrentPackageAsync(package);
+            }
+            catch (DomainRuleException ex)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("App", "装载剧本被拒绝：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
+                host.ReportProblem(ex.PublicReason);
+            }
+            catch (Exception ex)
+            {
+                // 事件处理器是 async void：异常必须在这里吃掉，
+                // 否则会变成未处理异常把整个应用带走。
+                LocalDm.Core.Diagnostics.RunLog.Write("App", "装载剧本失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
+                host.ReportProblem("装载剧本失败，请重试或换一个剧本。");
+            }
+        };
+
+        await shell.InitializeAsync(cancellationToken);
+
+        return shell;
+    }
+
+    /// <summary>软件启动后调一次：起平板服务，并在后台给已有剧本包补平板材料（读旁路文件，没有才准备）。</summary>
+    public async Task StartTabletAsync()
+    {
+        if (_tablet is null) { return; }
+        await _tablet.StartAsync();
+        var rows = _library?.AllPackages.ToArray() ?? [];
+        _ = Task.Run(() =>
+        {
+            foreach (var row in rows.Where(r => r.Package.Tablet is null && !string.IsNullOrEmpty(r.FilePath)))
+            {
+                try { LocalDm.Infrastructure.Import.TabletMaterials.Ensure(row.Package, row.FilePath); }
+                catch (Exception ex) { LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "后台补材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name))); }
+            }
+        });
+    }
+
+    public Task StopTabletAsync() => _tablet?.DisposeAsync().AsTask() ?? Task.CompletedTask;
+
+    public void Dispose()
+    {
+        if (_tablet is not null)
+        {
+            Task.Run(async () => await _tablet.DisposeAsync()).GetAwaiter().GetResult();
+        }
+        _host?.Dispose();
+        _dictation?.Dispose();
+        Tts.Dispose();
+        Magpie.Dispose();
+        _context.Dispose();
+    }}

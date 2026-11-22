@@ -1,0 +1,749 @@
+using System.IO;
+using System.Security.Cryptography;
+using Microsoft.Net.Http.Headers;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using LocalDm.Core.Tablet;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.FileProviders;
+
+namespace LocalDm.Tablet;
+
+public static partial class TabletWebHost
+{
+    private static readonly JsonSerializerOptions UiJson = new(JsonSerializerDefaults.Web)
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static WebApplication Create(
+        ITabletContent content,
+        IPublicFeedSource source,
+        string[] args,
+        string contentRoot,
+        ITabletSpeech? speech = null,
+        TimeProvider? time = null,
+        ITabletUiSource? ui = null,
+        ITabletFlow? flow = null,
+        string? grantStorePath = null)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = args,
+            ApplicationName = typeof(TabletWebHost).Assembly.GetName().Name,
+            ContentRootPath = contentRoot,
+            WebRootPath = Path.Combine(contentRoot, "wwwroot"),
+        });
+        if (args.Contains("--urls") is false && builder.Configuration["urls"] is not { Length: > 0 })
+        {
+            builder.WebHost.UseUrls("http://127.0.0.1:5099");
+        }
+
+        builder.Services.AddRazorComponents()
+            .AddInteractiveServerComponents();
+        builder.Services.AddSingleton(content);
+        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath));
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddSingleton(source);
+        builder.Services.AddSingleton(speech ?? new NoTabletSpeech());
+        builder.Services.AddSingleton(time ?? TimeProvider.System);
+        builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
+        builder.Services.AddSingleton<ITabletFlow>(flow ?? new NoTabletFlow());
+        builder.Services.AddSingleton<TabletVoteCoordinator>();
+        builder.Services.AddSingleton<TabletSpeechService>();
+        var app = builder.Build();
+        // 当数据源未实现 IAuthoritativeSessionSource（仅测试替身/静态源）时串行化回退读取与会话状态更新；
+        // 真实桌面会话通过 IAuthoritativeSessionSource 直接在 WPF Dispatcher 串行边界内完成实时校验与写入。
+        var sessionSyncGate = new SemaphoreSlim(1, 1);
+
+        async Task<T> InvokeWithAuthoritativeSessionAsync<T>(
+            IPublicFeedSource feedSource,
+            Func<string, T> action,
+            CancellationToken ct)
+        {
+            if (feedSource is IAuthoritativeSessionSource authoritative)
+            {
+                return await authoritative.InvokeWithCurrentSessionAsync(action, ct);
+            }
+
+            await sessionSyncGate.WaitAsync(ct);
+            try
+            {
+                var snap = await feedSource.ReadAsync(long.MaxValue, ct);
+                return action(snap.SessionId);
+            }
+            finally
+            {
+                sessionSyncGate.Release();
+            }
+        }
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/tablet"))
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                // 图片鉴权由端点完成后才允许私有缓存，动态接口始终 no-store。
+                context.Response.OnStarting(() =>
+                {
+                    if (context.Request.Method == "GET"
+                        && context.Response.StatusCode == StatusCodes.Status200OK
+                        && context.Response.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        context.Response.Headers.CacheControl = "private, max-age=3600";
+                    }
+                    return Task.CompletedTask;
+                });
+            }
+            if ((context.Request.Path == "/" || context.Request.Path.StartsWithSegments("/app"))
+                && TabletSessions.KeyFor(context) is null)
+            {
+                TabletSessions.Issue(context);
+            }
+            if (context.Request.Path.Equals("/app", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.Redirect("/app/" + context.Request.QueryString);
+                return;
+            }
+            await next(context);
+        });
+        app.UseAntiforgery();
+
+        // Debug 下 wwwroot 留在源目录；内容根指到输出目录时把它作为静态文件源。
+        // blazor.web.js 在 Debug 输出里不存在（只在 publish 产物里），
+        // 所以测试与真实探针都用 publish 产物运行，见 TabletBlazorHost。
+        var sharedFrameworkRoot = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "src", "LocalDm.Tablet", "wwwroot"));
+        var staticFileOptions = new StaticFileOptions
+        {
+            OnPrepareResponse = context =>
+            {
+                var extension = Path.GetExtension(context.File.Name);
+                if (extension.Equals(".css", StringComparison.OrdinalIgnoreCase)
+                    || extension.Equals(".js", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Context.Response.Headers.CacheControl = "no-cache";
+                }
+            },
+        };
+        if (Directory.Exists(Path.Combine(builder.Environment.ContentRootPath, "wwwroot")))
+        {
+            app.UseStaticFiles(staticFileOptions);
+        }
+        else if (Directory.Exists(sharedFrameworkRoot))
+        {
+            staticFileOptions.FileProvider = new PhysicalFileProvider(sharedFrameworkRoot);
+            app.UseStaticFiles(staticFileOptions);
+        }
+
+        // 平板 App 的网页版（apps/tablet 用 --base-href /app/ 构建）同源托管在 /app/，不用开跨域。
+        if (FindFlutterWebBuild(builder.Environment.ContentRootPath) is { } flutterWeb)
+        {
+            var flutterProvider = new PhysicalFileProvider(flutterWeb);
+            app.UseDefaultFiles(new DefaultFilesOptions { RequestPath = "/app", FileProvider = flutterProvider });
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                RequestPath = "/app",
+                FileProvider = flutterProvider,
+                ServeUnknownFileTypes = true,
+                DefaultContentType = "application/octet-stream",
+                OnPrepareResponse = context =>
+                {
+                    var extension = Path.GetExtension(context.File.Name);
+                    if (extension.Equals(".html", StringComparison.OrdinalIgnoreCase)
+                        || extension.Equals(".js", StringComparison.OrdinalIgnoreCase)
+                        || extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
+                        || extension.Equals(".wasm", StringComparison.OrdinalIgnoreCase))
+                    {
+                        context.Context.Response.Headers.CacheControl = "no-cache";
+                    }
+                },
+            });
+        }
+
+        // 释放角色：让别的会话可以认领；同时清掉本会话的阅读状态。
+        app.MapPost("/tablet/release", (TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is not null)
+            {
+                state.Release(key);
+                TabletSessions.RaiseChanged();
+            }
+
+            return Results.Json(new { released = true });
+        });
+
+        // 认领角色：同一角色被别的会话占用时返回 409。网页按钮与测试都走这一个入口，
+        // 保证「界面能点到」和「接口能被验证」是同一套逻辑。
+        app.MapPost("/tablet/claim", (string? roleId, TabletSpikeState state, HttpContext context) =>
+        {
+            // 没有会话 Cookie 的请求先发一个：认领必须落到某个具体会话上，
+            // 否则「谁认领的」无从谈起。
+            var key = TabletSessions.KeyFor(context) ?? TabletSessions.Issue(context);
+            var result = state.TryClaimDetailed(key, roleId);
+            if (result == TabletSpikeState.ClaimResult.NotFound)
+            {
+                return Results.NotFound();
+            }
+
+            if (result == TabletSpikeState.ClaimResult.Claimed)
+            {
+                TabletSessions.RaiseChanged();
+                return Results.Json(new { claimed = true, roleId });
+            }
+
+            return Results.Conflict(new { claimed = false, reason = "TAKEN" });
+        });
+
+        // 图片走 HTTP 响应，不 Base64 进连接消息；按 ID 解析，不按名称拼路径。
+        // 同时给出「已被认领的角色」清单：真实设备上要能看到别人占了哪个角色。
+        app.MapGet("/tablet/catalog", async (ITabletContent content, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            var (liveSessionId, claimedRoles, cardViews, cards) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    state.SyncSession(liveId);
+                    var roleId = state.RoleIdForSession(key);
+                    return (liveId, state.ClaimedRoles, state.CardViewsSnapshot(roleId), state.CardsForSession(key));
+                },
+                context.RequestAborted);
+
+            var (storyState, storyTitle, roles) = content is SwitchableTabletContent switchable
+                ? switchable.Snapshot is var snap
+                    ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.Roles ?? [])
+                    : default
+                : (content.StoryState, content.StoryTitle, content.Roles);
+
+            return Results.Json(new
+            {
+                storyTitle,
+                storyState = storyState.ToString(),
+                generation = state.ContentGeneration,
+                sessionId = liveSessionId,
+                roles,
+                cards,
+                claimedRoles,
+                // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
+                mine = state.Session(key).RoleId ?? string.Empty,
+                isAdmin = state.IsAdmin(key),
+                cardViews,
+            });
+        });
+
+        // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在真实会话串行边界内按实时对局/代次/版本号原子校验。
+        app.MapPost("/tablet/cards/{cardId}/view", async (string cardId, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            var (valid, body) = await TryReadCardViewRequestAsync(context.Request, context.RequestAborted);
+            if (!valid || body is null)
+            {
+                return Results.BadRequest();
+            }
+
+            var (status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    var result = state.TryUpdateCardView(
+                        key,
+                        cardId,
+                        body.Seen!.Value,
+                        body.ShowBack,
+                        body.ExpectedVersion!.Value,
+                        body.SessionId!,
+                        body.Generation!.Value,
+                        liveId,
+                        out var upd,
+                        out var cur,
+                        out var rsn);
+                    return (result, upd, cur, rsn);
+                },
+                context.RequestAborted);
+
+            return status switch
+            {
+                TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
+                TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
+                TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
+                _ => Results.NotFound(),
+            };
+        });
+
+        // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
+        app.MapGet("/tablet/cards/{cardId}/front", (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
+            CardImage(cardId, TabletCardSide.Front, content, state, context));
+
+        app.MapGet("/tablet/cards/{cardId}/back", (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
+            CardImage(cardId, TabletCardSide.Back, content, state, context));
+
+        static IResult CardImage(
+            string cardId,
+            TabletCardSide side,
+            ITabletContent content,
+            TabletSpikeState state,
+            HttpContext context)
+        {
+            var sessionKey = TabletSessions.KeyFor(context);
+            if (sessionKey is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            if (cardId.Contains('/') || cardId.Contains('\\') || cardId.Contains(".."))
+            {
+                return Results.NotFound();
+            }
+
+            if (!state.TryGetCardImage(sessionKey, cardId, side, out var bytes, out var contentType, out var failure))
+            {
+                // 「这一组暂停分发」与「没有这张卡」是两回事：
+                // 前者 409（换组别的卡），后者 404。网页据此给不同的提示。
+                if (state.Content.RequiresCardGrant(cardId) && state.RoleIdForSession(sessionKey) is not null)
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+
+                return failure is TabletQueryFailure.GroupNotReady or TabletQueryFailure.AssetMissing
+                    ? Results.Conflict(new { reason = failure.ToString() })
+                    : Results.NotFound();
+            }
+
+            return CacheImage(bytes, contentType, context);
+        }
+
+        // 公开人物图片：仅从审核通过且类型匹配的清单资产读取，不返回本地路径。
+        app.MapGet("/tablet/roles/{roleId}/introduction/image", (string roleId, TabletSpikeState state, HttpContext context) =>
+        {
+            if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
+            var active = state.Content is SwitchableTabletContent sw ? sw.Snapshot.Inner : state.Content;
+            return active is PackageTabletContent content
+                   && content.TryGetPublicRoleImage(roleId, out var bytes, out var type)
+                ? CacheImage(bytes, type, context)
+                : Results.NotFound();
+        });
+
+        // 角色本：按认领角色返回已翻开页的章节与块的纯文本（翻开进度由平板长按拆封推进）。
+        // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
+        app.MapGet("/tablet/role/book", (TabletSpikeState state, HttpContext context) =>
+        {
+            var role = SessionRoleWithContent(state, context, out var activeContent);
+            if (role is null)
+            {
+                return Results.NotFound();
+            }
+
+            var book = activeContent.RoleBooks[role.RoleId];
+            var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
+            var filterByOpened = book.SourcePageAssetIds.Count > 0;
+
+            return Results.Json(new
+            {
+                roleId = role.RoleId,
+                storyTitle = activeContent.StoryTitle,
+                chapters = book.Chapters
+                    .Where(c => !filterByOpened || !(c.Blocks.FirstOrDefault()?.SourcePageNumber > openedPages))
+                    .Select(c => new
+                    {
+                        chapterId = c.ChapterId,
+                        title = c.Title,
+                        blocks = c.Blocks
+                            .Where(b => !filterByOpened || b.SourcePageNumber is null || b.SourcePageNumber <= openedPages)
+                            .Select(b => new
+                            {
+                                blockId = b.BlockId,
+                                kind = b.Kind.ToString(),
+                                text = b.Text,
+                                sourcePageNumber = b.SourcePageNumber,
+                                imageAssetId = b.ImageAssetId,
+                                imageCaption = b.ImageCaption,
+                            }),
+                    }),
+                confidence = new
+                {
+                    totalBlocks = book.Confidence.TotalBlocks,
+                    suspectBlocks = book.Confidence.EmptyOrSuspectBlocks,
+                    hasSourcePages = book.Confidence.HasSourcePages,
+                },
+                sourcePageCount = book.SourcePageAssetIds.Count,
+                handbookPageCount = activeContent.PublicHandbookPageCount,
+                publicHandbookPageCount = activeContent.PublicHandbookPageCount,
+                truthUnlocked = true,
+                truthPageCount = activeContent.TruthPageCount,
+                openedPages,
+            });
+        });
+
+        // 翻开原稿第 page 页：只能翻紧接着的下一页，否则 409。
+        // 原图接口不按翻开进度拦（导出 PDF 要全部页），盖页只在平板上做。
+        app.MapPost("/tablet/role/open/{page:int}", (int page, TabletSpikeState state, HttpContext context) =>
+        {
+            if (SessionRole(state, context) is null)
+            {
+                return Results.NotFound();
+            }
+
+            var key = TabletSessions.KeyFor(context)!;
+            if (!state.OpenPage(key, page))
+            {
+                return Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages });
+            }
+
+            return Results.Json(new { opened = true, openedPages = page });
+        });
+
+        // 阅读进度：按角色与会话保存，刷新、改字号、横竖屏切换后都能回到读到的位置。
+        app.MapGet("/tablet/role/progress", (TabletSpikeState state, HttpContext context) =>
+        {
+            var role = SessionRole(state, context);
+            if (role is null)
+            {
+                return Results.NotFound();
+            }
+
+            var session = state.Session(TabletSessions.KeyFor(context)!);
+            return Results.Json(new
+            {
+                roleId = role.RoleId,
+                characterOffset = session.ReadingOffset,
+                settings = new
+                {
+                    fontSize = session.Settings.FontSize,
+                    lineSpacing = session.Settings.LineSpacing,
+                    focusMode = session.Settings.FocusMode,
+                    preferText = session.Settings.PreferText,
+                    sourcePageNumber = session.Settings.SourcePageNumber,
+                    columns = session.Settings.Columns,
+                },
+            });
+        });
+
+        app.MapPost("/tablet/role/progress", (
+            global::ReadingProgressRequest? request,
+            TabletSpikeState state,
+            HttpContext context) =>
+        {
+            var role = SessionRole(state, context);
+            if (role is null || request is null)
+            {
+                return Results.NotFound();
+            }
+
+            var session = state.Session(TabletSessions.KeyFor(context)!);
+            session.ReadingOffset = Math.Max(0, request.CharacterOffset);
+            session.Settings = ReadingSettings.Clamp(new ReadingSettings
+            {
+                FontSize = request.FontSize,
+                LineSpacing = request.LineSpacing,
+                FocusMode = request.FocusMode,
+                PreferText = request.PreferText ?? session.Settings.PreferText,
+                SourcePageNumber = Math.Clamp(request.SourcePageNumber ?? session.Settings.SourcePageNumber,
+                    1, Math.Max(1, state.Content.RoleBooks[role.RoleId].SourcePageAssetIds.Count)),
+                Columns = request.Columns ?? session.Settings.Columns,
+            });
+            return Results.Json(new { saved = true, characterOffset = session.ReadingOffset });
+        });
+
+        // 原稿页核对入口：返回本人角色的原稿图，不给别人的，也不给物理路径。
+        app.MapGet("/tablet/role/source", (TabletSpikeState state, HttpContext context) =>
+            RoleSourcePage(state, context, 1));
+
+        app.MapGet("/tablet/role/source/{page:int}", (int page, TabletSpikeState state, HttpContext context) =>
+            RoleSourcePage(state, context, page));
+
+        static IResult RoleSourcePage(
+            TabletSpikeState state,
+            HttpContext context,
+            int page)
+        {
+            var role = SessionRoleWithContent(state, context, out var activeContent);
+            if (role is null || page < 1 || page > activeContent.RoleBooks[role.RoleId].SourcePageAssetIds.Count)
+            {
+                return Results.NotFound();
+            }
+
+            return activeContent.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType)
+                ? CacheImage(bytes, contentType, context)
+                : Results.NotFound();
+        }
+
+        MapHandbookAndTruthEndpoints(app);
+        MapActionAndVoteEndpoints(app);
+
+        // 停止主持朗读。
+        app.MapPost("/tablet/say/stop", (TabletSpeechService service, HttpContext context) =>
+        {
+            var stopped = service.Stop(TabletSessions.KeyFor(context), out var failure);
+            if (failure is TabletSayCode.NoSessionKey)
+            {
+                return Results.Json(
+                    new { ok = false, code = "NO_SESSION_KEY", message = "请先从电脑上的二维码或网址重新打开本页。" },
+                    statusCode: 401);
+            }
+
+            if (failure is TabletSayCode.NoRole)
+            {
+                return Results.Json(
+                    new { ok = false, code = "NO_ROLE", message = "请先认领角色" },
+                    statusCode: 403);
+            }
+
+            return Results.Json(new { stopped });
+        });
+
+        // 公开消息：按序号取。断线重连时带着上次的序号来要，就只拿新的。
+        // 没有浏览器会话就拒绝：平板必须先加入这一局，不能凭猜来读。
+        app.MapGet("/tablet/public", async (IPublicFeedSource source, TabletSpikeState state, TabletSpeechService speechService, HttpContext context) =>
+        {
+            if (TabletSessions.KeyFor(context) is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            if (!TryParseAfter(context, out var after))
+            {
+                return Results.BadRequest();
+            }
+
+            var snapshot = await source.ReadAsync(after, context.RequestAborted);
+            var (liveSessionId, cardViews) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId =>
+                {
+                    state.SyncSession(liveId);
+                    return (liveId, state.CardViewsSnapshot(state.RoleIdForSession(TabletSessions.KeyFor(context))));
+                },
+                context.RequestAborted);
+            if (!string.Equals(snapshot.SessionId, liveSessionId, StringComparison.Ordinal))
+            {
+                // 查库等待期间桌面已切局：不得沿用或暴露旧局消息/对局号，直接以实时对局空段响应。
+                snapshot = new PublicFeedSnapshot
+                {
+                    SessionId = liveSessionId,
+                    Messages = [],
+                    NextSequence = 0,
+                };
+            }
+
+            return Results.Json(new
+            {
+                sessionId = snapshot.SessionId,
+                generation = state.ContentGeneration,
+                phase = new { id = snapshot.PhaseId, title = snapshot.PhaseTitle },
+                messages = snapshot.Messages.Select(m => new
+                {
+                    sequence = m.Sequence,
+                    messageId = m.MessageId,
+                    author = m.Author.ToString(),
+                    kind = m.Kind.ToString(),
+                    text = m.Text,
+                    createdAt = m.CreatedAt.ToString("O"),
+                }),
+                nextSequence = snapshot.NextSequence,
+                host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking },
+                cardViews,
+            });
+        });
+
+        app.MapGet("/tablet/ui", async (
+            ITabletUiSource ui,
+            ITabletContent activeRootContent,
+            TabletSpikeState state,
+            TabletVoteCoordinator coordinator,
+            TabletSpeechService speechService,
+            HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            if (!TryParseAfter(context, out var after))
+            {
+                return Results.BadRequest();
+            }
+
+            var projection = await ui.ReadAsync(after, speechService.HostBusy, speechService.HostSpeaking, context.RequestAborted);
+            if (projection is null)
+            {
+                return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局" }, statusCode: 404);
+            }
+
+            var sessionStarted = projection.State is "Playing" or "Paused" or "Revealed" or "Completed";
+            await InvokeWithAuthoritativeSessionAsync(
+                source,
+                liveId => state.SetSessionStarted(projection.SessionId, sessionStarted, liveId),
+                context.RequestAborted);
+
+            var innerContent = activeRootContent is SwitchableTabletContent sw && sw.Snapshot.Inner is { } inner
+                ? inner
+                : activeRootContent;
+            var allRoles = innerContent.Roles.Select(r => r.RoleId).ToArray();
+            var enriched = projection with
+            {
+                ContentGeneration = state.ContentGeneration,
+                VoteProgress = coordinator.GetProgress(projection, allRoles),
+                PublicGuideCount = innerContent.PublicHandbookPageCount,
+                ReviewUnlocked = true,
+                ReviewPageCount = innerContent.TruthPageCount,
+            };
+
+            return Results.Json(enriched, UiJson);
+        });
+
+        app.MapRazorComponents<App>()
+            .AddInteractiveServerRenderMode();
+
+        return app;
+    }
+
+    /// <summary>从 Cookie 解析本人角色；没有会话或没有认领时返回 null。</summary>
+    private static TabletRole? SessionRole(TabletSpikeState state, HttpContext context) =>
+        SessionRoleWithContent(state, context, out _);
+
+    private static TabletRole? SessionRoleWithContent(TabletSpikeState state, HttpContext context, out ITabletContent activeContent)
+    {
+        activeContent = state.Content;
+        var key = TabletSessions.KeyFor(context);
+        if (key is null)
+        {
+            return null;
+        }
+
+        if (state.Content is SwitchableTabletContent switchable)
+        {
+            var snap = switchable.Snapshot;
+            if (snap.State != TabletStoryState.Ready || snap.Inner is null)
+            {
+                return null;
+            }
+
+            activeContent = snap.Inner;
+        }
+
+        var roleId = state.Session(key).RoleId;
+        return roleId is null
+            ? null
+            : activeContent.RoleBooks.ContainsKey(roleId)
+                ? activeContent.Roles.FirstOrDefault(r => r.RoleId == roleId)
+                : null;
+    }
+
+    private static string? FindFlutterWebBuild(string contentRoot)
+    {
+        foreach (var root in new[] { contentRoot, AppContext.BaseDirectory })
+        {
+            var published = Path.Combine(root, "wwwroot", "app");
+            if (File.Exists(Path.Combine(published, "index.html")))
+            {
+                return published;
+            }
+        }
+
+        // Explicit source content roots may point to checkout-specific Flutter builds.
+        var sourceBuild = Path.Combine(contentRoot, "apps", "tablet", "build", "web");
+        if (File.Exists(Path.Combine(sourceBuild, "index.html")))
+        {
+            return sourceBuild;
+        }
+
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var build = Path.Combine(dir.FullName, "apps", "tablet", "build", "web");
+            if (File.Exists(Path.Combine(build, "index.html")))
+            {
+                return build;
+            }
+        }
+
+        return null;
+    }
+
+    private static IResult CacheImage(byte[] bytes, string contentType, HttpContext context)
+    {
+        // 鉴权已在端点完成。FileHttpResult 内建 If-None-Match 处理，只有授权后才有 304。
+        context.Response.Headers.CacheControl = "private, max-age=3600";
+        var tag = new EntityTagHeaderValue($"\"{Convert.ToHexString(SHA256.HashData(bytes))}\"");
+        return Results.File(bytes, contentType, entityTag: tag);
+    }
+
+    private static bool TryParseAfter(HttpContext context, out long after)
+    {
+        after = 0;
+        if (!context.Request.Query.ContainsKey("after")) return true;
+        return long.TryParse(context.Request.Query["after"], out after) && after >= 0;
+    }
+
+    private static async Task<(bool Valid, CardViewRequest? Request)> TryReadCardViewRequestAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.ContentLength is 0)
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            var payload = await JsonSerializer.DeserializeAsync<CardViewRequest>(
+                request.Body,
+                UiJson,
+                cancellationToken);
+            if (payload is null
+                || string.IsNullOrWhiteSpace(payload.SessionId)
+                || payload.Generation is not >= 0
+                || payload.ExpectedVersion is not >= 0
+                || payload.Seen is null)
+            {
+                return (false, null);
+            }
+
+            return (true, payload);
+        }
+        catch (JsonException)
+        {
+            return (false, null);
+        }
+    }
+
+    private sealed record CardViewRequest(
+        bool? Seen,
+        bool? ShowBack,
+        long? ExpectedVersion,
+        string? SessionId,
+        int? Generation);
+
+    private sealed record SayRequest(string? Text, string? SpeakerMode = null);
+
+    private sealed class NoTabletFlow : ITabletFlow
+    {
+        public Task<TabletFlowActionResult> ExecuteAsync(
+            TabletUiControlKind kind,
+            TabletActionContext context,
+            string actorLabel,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new TabletFlowActionResult(false, "NOT_SUPPORTED", "当前未启用平板流程控制。", 409));
+
+        public Task<TabletFlowActionResult> SubmitVoteAsync(
+            IReadOnlyDictionary<string, int> counts,
+            TabletActionContext context,
+            string actorLabel,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new TabletFlowActionResult(false, "NOT_SUPPORTED", "当前未启用平板投票汇总。", 409));
+    }
+}

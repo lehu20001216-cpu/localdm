@@ -1,0 +1,113 @@
+using System.Windows.Threading;
+using LocalDm.App.ViewModels;
+using LocalDm.Core.Domain;
+using LocalDm.Core.Ports;
+using LocalDm.Core.Tablet;
+
+namespace LocalDm.App;
+
+/// <summary>
+/// 桌面这一局的公开消息来源：给平板的那一段。
+///
+/// 消息从存档里按序号取（<see cref="IPublicMessageFeed"/>），
+/// 当前环节取主持台现在的投影。平板只读这一份，不碰模型记忆。
+/// </summary>
+public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthoritativeSessionSource
+{
+    /// <summary>一次最多给多少条。平板按序号补发，不需要一次拿全。</summary>
+    public const int PageSize = 200;
+
+    private readonly IPublicMessageFeed _feed;
+    private readonly Func<SessionViewModel> _session;
+    private readonly Dispatcher? _dispatcher;
+
+    public CurrentSessionPublicFeedSource(
+        IPublicMessageFeed feed,
+        Func<SessionViewModel> session,
+        Dispatcher? dispatcher = null)
+    {
+        _feed = feed ?? throw new ArgumentNullException(nameof(feed));
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+        _dispatcher = dispatcher;
+    }
+
+    public async Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken)
+    {
+        var (sessionId, phaseId, phaseTitle) = await ReadSessionSnapshotAsync(cancellationToken);
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            // 还没装载任何一局：没有「本局」可给。
+            return new PublicFeedSnapshot
+            {
+                SessionId = string.Empty,
+                Messages = [],
+                NextSequence = after,
+            };
+        }
+
+        var messages = await _feed.ReadPublicMessagesAsync(sessionId, after, PageSize, cancellationToken);
+
+        // 下一序号就是这一段的最后一个序号；没有新消息时保持原样，绝不跳号。
+        var next = messages.Count > 0 ? messages[^1].Sequence : after;
+
+        return new PublicFeedSnapshot
+        {
+            SessionId = sessionId,
+            PhaseId = phaseId,
+            PhaseTitle = phaseTitle,
+            Messages = messages,
+            NextSequence = next,
+        };
+    }
+
+    public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        T Run() => action(_session().Session?.SessionId ?? string.Empty);
+
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+        {
+            return Task.FromResult(Run());
+        }
+
+        return _dispatcher.InvokeAsync(Run, DispatcherPriority.Normal, cancellationToken).Task;
+    }
+
+    public Task<T> InvokeWithLiveSessionAsync<T>(Func<string, bool, T> action, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        T Run()
+        {
+            var session = _session().Session;
+            return action(session?.SessionId ?? string.Empty, session is not null && TruthAccess.IsUnlocked(session));
+        }
+
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+        {
+            return Task.FromResult(Run());
+        }
+
+        return _dispatcher.InvokeAsync(Run, DispatcherPriority.Normal, cancellationToken).Task;
+    }
+
+    private Task<(string SessionId, string PhaseId, string PhaseTitle)> ReadSessionSnapshotAsync(CancellationToken cancellationToken)
+    {
+        (string, string, string) Read()
+        {
+            var view = _session();
+            return (
+                view.Session?.SessionId ?? string.Empty,
+                view.Session?.CurrentPhaseId ?? string.Empty,
+                view.PhaseTitle);
+        }
+
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+        {
+            return Task.FromResult(Read());
+        }
+
+        return _dispatcher.InvokeAsync(Read, DispatcherPriority.Normal, cancellationToken).Task;
+    }
+}

@@ -1,0 +1,31 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Zinc dark palette; compatibility keys are maintained for existing view bindings. -->
+    <SolidColorBrush x:Key="Paper" Color="#FF09090B" />
+    <SolidColorBrush x:Key="PaperDeep" Color="#FF141417" />
+    <SolidColorBrush x:Key="PaperDim" Color="#FF18181B" />
+    <SolidColorBrush x:Key="Bubble" Color="#FF27272A" />
+    <SolidColorBrush x:Key="AvatarWash" Color="#FF34343B" />
+    <SolidColorBrush x:Key="Ink" Color="#FFFAFAFA" />
+    <SolidColorBrush x:Key="InkSoft" Color="#FFD4D4D8" />
+    <SolidColorBrush x:Key="Muted" Color="#FFA1A1AA" />
+    <SolidColorBrush x:Key="Rule" Color="#FF2C2C31" />
+    <SolidColorBrush x:Key="BorderInteractive" Color="#FF777784" />
+    <SolidColorBrush x:Key="Silver" Color="#FFB6B6C3" />
+    <SolidColorBrush x:Key="Seal" Color="#FF79A6FF" />
+    <SolidColorBrush x:Key="SealHover" Color="#FF9DBBFF" />
+    <SolidColorBrush x:Key="OnSeal" Color="#FF09090B" />
+    <SolidColorBrush x:Key="SealWash" Color="#FF1A2A50" />
+    <SolidColorBrush x:Key="OnSealWash" Color="#FFE3EEFF" />
+    <SolidColorBrush x:Key="SealDeep" Color="#FFFFB4AD" />
+    <SolidColorBrush x:Key="ErrorWash" Color="#FF351A24" />
+    <SolidColorBrush x:Key="Scrim" Color="#B3000000" />
+    <SolidColorBrush x:Key="ScrollThumb" Color="#88777784" />
+    <SolidColorBrush x:Key="SuccessText" Color="#FF63E0A4" />
+    <SolidColorBrush x:Key="CanvasSurface" Color="#FF09090B" />
+    <SolidColorBrush x:Key="SidebarSurface" Color="#FF141417" />
+    <SolidColorBrush x:Key="CardSurface" Color="#FF18181B" />
+    <SolidColorBrush x:Key="MessageSurface" Color="#FF27272A" />
+    <SolidColorBrush x:Key="PrimaryAccent" Color="#FF79A6FF" />
+    <Color x:Key="ShadowColor">#FF000000</Color>
+</ResourceDictionary>
