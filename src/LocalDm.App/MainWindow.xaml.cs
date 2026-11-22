@@ -26,8 +26,8 @@ public partial class MainWindow
 {
     private SettingsStore? _settingsStore;
 
-    /// <summary>环节面板宽度与自动收起的门槛（都按缩放前的布局宽度算）。</summary>
-    private const double PhasePanelWidth = 288, NarrowWidth = 1000;
+    /// <summary>环节面板宽度与自动收起的门槛（采用新的右侧详情栏，按缩放前的布局宽度算）。</summary>
+    private const double PhasePanelWidth = 296, NarrowWidth = 1000;
 
     private bool? _wasNarrow;
 
