@@ -285,7 +285,7 @@ class _PageReaderState extends State<PageReader> {
             : (z) {
                 if (p == widget.page && z != _zoomed) setState(() => _zoomed = z);
               },
-        onTap: () => _edgeJustTurned ? null : (spread ? _openViewer(p) : app.toggleImmersive()),
+        onTap: spread ? () { if (!_edgeJustTurned) _openViewer(p); } : null,
       );
     } else {
       final page = _Page(
@@ -337,14 +337,13 @@ class _PageReaderState extends State<PageReader> {
               _zoomed = false;
               _drawingActive = false;
               widget.onPage(_firstPageOf(v));
-              if (!_seeking) app.toggleImmersive(true); // 一翻页就收起控件，像实体书；拖滑条时不收
             },
             itemBuilder: (context, v) {
               final first = _firstPageOf(v);
               if (spread) {
                 final pages = [first, if (first + 1 <= widget.pageCount) first + 1];
                 return GestureDetector(
-                  onTap: () => _edgeJustTurned ? null : app.toggleImmersive(), // 只有点到两页之外的空白才会到这里
+                  // 页外空白不再切换沉浸模式。
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -361,7 +360,7 @@ class _PageReaderState extends State<PageReader> {
                 );
               }
               return _ZoomablePage(
-                onTap: () => _edgeJustTurned ? null : app.toggleImmersive(),
+                onTap: () {}, // 单击阅读页不再隐式切换沉浸模式
                 onZoomChanged: (z) {
                   if (z != _zoomed) setState(() => _zoomed = z);
                 },
@@ -393,7 +392,7 @@ class _PageReaderState extends State<PageReader> {
                   },
                 ),
               ),
-          if (app.immersive && (spread || isIOSPencilKitSupported))
+          if (app.immersive)
             Positioned(
               top: 0,
               left: 0,
