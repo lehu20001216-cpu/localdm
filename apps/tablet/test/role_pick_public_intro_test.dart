@@ -1,9 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localdm_tablet/data/app_state.dart';
 import 'package:localdm_tablet/data/models.dart';
 import 'package:localdm_tablet/main.dart';
-import 'package:localdm_tablet/screens/role_pick.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
