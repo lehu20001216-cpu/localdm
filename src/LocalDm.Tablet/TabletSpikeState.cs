@@ -13,7 +13,7 @@ namespace LocalDm.Tablet;
 /// </summary>
 public sealed class TabletSpikeState
 {
-    public sealed record TabletCardViewState(bool Seen, bool ShowBack, long Version = 1);
+    public sealed record TabletCardViewState(bool Seen, long Version = 1);
 
     public enum CardViewUpdateStatus
     {
@@ -534,7 +534,7 @@ public sealed class TabletSpikeState
     }
 
     /// <summary>
-    /// 记录线索卡在全桌范围内的已看与正反面朝向：
+    /// 全桌只共享已看状态。旧客户端传入的 showBack 被忽略：翻面严格属于设备本地状态。
     /// 同一把锁内先同步权威对局身份，再强校验请求角色、对局/代次与状态版本号，无背面的卡强行置为正面。
     /// </summary>
     public CardViewUpdateStatus TryUpdateCardView(
@@ -630,8 +630,8 @@ public sealed class TabletSpikeState
             }
 
             var nextSeen = seen;
-            var nextBack = card.HasBack && (showBack ?? prev?.ShowBack ?? false);
-            updated = new TabletCardViewState(nextSeen, nextBack, currentVersion + 1);
+            _ = showBack; // 兼容旧请求的入参，但绝不广播或持久化。
+            updated = new TabletCardViewState(nextSeen, currentVersion + 1);
             current = updated;
             _cardViews[cardId] = updated;
             return CardViewUpdateStatus.Updated;
