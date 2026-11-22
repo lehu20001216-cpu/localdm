@@ -1,7 +1,7 @@
 namespace LocalDm.Core.Tablet;
 
 /// <summary>平板上的一个角色：只有标识与显示名，不含任何私密内容。</summary>
-public sealed record TabletRole(string RoleId, string DisplayName);
+public sealed record TabletRole(string RoleId, string DisplayName, string? PublicDescription = null, string? PublicImageUrl = null);
 
 /// <summary>合成卡片目录项：名称、分组与来源序号。</summary>
 public sealed record TabletSpikeCard(string CardId, string DisplayName, string GroupName, int SourceOrder);
