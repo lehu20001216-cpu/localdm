@@ -1,4 +1,4 @@
-# 仅验证当前功能分支相对 main 的路径范围；不得读取受保护目录内容。
+# 仅验证当前功能分支相对 main 的路径范围；允许 src/LocalDm.App、UI 测试及本检查脚本；不得读取受保护目录内容。
 $ErrorActionPreference = 'Stop'
 $changed = @(git diff --name-only main...HEAD)
 $disallowed = @($changed | Where-Object {
