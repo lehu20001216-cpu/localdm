@@ -892,7 +892,10 @@ class AppState extends ChangeNotifier {
     if (next.seen == prev.seen && next.showBack == prev.showBack) return;
 
     cardViews[cardId] = next;
-    _cardViewLocalSeq[cardId] = (_cardViewLocalSeq[cardId] ?? 0) + 1;
+    // 仅 seen 写入能使旧的在途 seen 意图失效；本地翻面不得冲掉断线重试队列。
+    if (next.seen != prev.seen) {
+      _cardViewLocalSeq[cardId] = (_cardViewLocalSeq[cardId] ?? 0) + 1;
+    }
     notifyListeners();
 
     // 仅共享 seen：showBack 的改变完全在本地生效，不产生网络请求。
