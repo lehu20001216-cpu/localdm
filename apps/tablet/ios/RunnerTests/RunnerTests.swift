@@ -36,4 +36,18 @@ class RunnerTests: XCTestCase {
     let d = drawing()
     XCTAssertEqual(PencilGeometry.rescale(d, from: 0.7, to: 0.7).bounds, d.bounds)
   }
+  func testImageCacheUsesBoundedMemoryAndPersistentURLCache() {
+    _ = PencilImageCache.shared
+    XCTAssertGreaterThanOrEqual(URLCache.shared.diskCapacity, 512 * 1024 * 1024)
+    XCTAssertGreaterThanOrEqual(URLCache.shared.memoryCapacity, 64 * 1024 * 1024)
+
+    let tiny = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+      UIColor.blue.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+    }
+    let key = "synthetic-memory-image"
+    PencilImageCache.shared.set(tiny, for: key)
+    XCTAssertNotNil(PencilImageCache.shared.image(for: key))
+  }
+
 }
