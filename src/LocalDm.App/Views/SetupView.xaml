@@ -14,18 +14,48 @@
         一列居中的设置页：每组一张卡，组内一行一个设置，左名字右控件。
         说明一律放进 ToolTip，屏幕上只留名字和控件。
     -->
-    <Grid>
+    <Grid x:Name="SettingsWorkspace">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-
-        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="40,32,40,32" MaxWidth="680" HorizontalAlignment="Stretch">
-                <TextBlock Text="偏好设置" Style="{StaticResource PageTitle}" />
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid Grid.Row="0" Grid.ColumnSpan="2" Margin="24,18,24,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="设置" Style="{StaticResource PageTitle}" />
+                <TextBlock Text="模型、外观、平板服务与高级选项" Style="{StaticResource ChatMeta}" Margin="0,5,0,0" />
+            </StackPanel>
+            <Button x:Name="TopSaveButton" Grid.Column="1" Content="保存设置" Command="{Binding SaveCommand}"
+                    Style="{StaticResource SealButton}" Padding="16,8" Margin="0" VerticalAlignment="Center" />
+        </Grid>
+        <Border Grid.Row="1" Grid.RowSpan="2" Grid.Column="0"
+                Background="{DynamicResource PaperDeep}" BorderBrush="{DynamicResource Rule}"
+                BorderThickness="0,1,1,0">
+            <StackPanel x:Name="SettingsCategoryRail" Margin="12,16,12,0">
+                <Button Content="模型与语音" Tag="ModelSection" Click="OnSettingsCategoryClick"
+                        Style="{StaticResource QuietButton}" Padding="12,10" HorizontalContentAlignment="Left" />
+                <Button Content="外观与缩放" Tag="AppearanceSection" Click="OnSettingsCategoryClick"
+                        Style="{StaticResource TopBarButton}" Padding="12,10" HorizontalContentAlignment="Left" />
+                <Button Content="平板服务" Tag="TabletSection" Click="OnSettingsCategoryClick"
+                        Style="{StaticResource TopBarButton}" Padding="12,10" HorizontalContentAlignment="Left" />
+                <Button Content="高级与诊断" Tag="AdvancedSection" Click="OnSettingsCategoryClick"
+                        Style="{StaticResource TopBarButton}" Padding="12,10" HorizontalContentAlignment="Left" />
+            </StackPanel>
+        </Border>
+        <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="24,0,24,26" MaxWidth="880" HorizontalAlignment="Stretch">
+                <TextBlock Text="模型与语音" Style="{StaticResource DisplaySmall}" Margin="0,4,0,4" />
 
                 <!-- ===== 模型 ===== -->
-                <TextBlock Text="模型" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
+                <TextBlock x:Name="ModelSection" Text="模型" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
                 <Border Style="{StaticResource SettingCard}" Margin="0">
                     <StackPanel>
                         <Grid Style="{StaticResource SettingRow}">
@@ -157,7 +187,7 @@
                 </Border>
 
                 <!-- ===== 界面 ===== -->
-                <TextBlock Text="界面" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
+                <TextBlock x:Name="AppearanceSection" Text="外观与缩放" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
                 <Border Style="{StaticResource SettingCard}" Margin="0">
                     <StackPanel>
                         <Grid Style="{StaticResource SettingRow}">
@@ -214,7 +244,7 @@
                 </Border>
 
                 <!-- ===== 平板 ===== -->
-                <TextBlock Text="平板" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
+                <TextBlock x:Name="TabletSection" Text="平板服务" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
                 <Border x:Name="TabletConnectionSection" DataContext="{Binding Tablet}" Style="{StaticResource SettingCard}" Margin="0">
                     <StackPanel>
                         <Grid Style="{StaticResource SettingRow}">
@@ -255,7 +285,7 @@
                 </Border>
 
                 <!-- ===== 高级：四个折叠段收进同一张卡 ===== -->
-                <TextBlock Text="高级" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
+                <TextBlock x:Name="AdvancedSection" Text="高级与诊断" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
                 <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
                         CornerRadius="16" Padding="12,6">
                     <StackPanel>
@@ -337,10 +367,10 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- ===== 吸底固定状态与保存栏 ===== -->
-        <Border Grid.Row="1" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0"
-                Background="{DynamicResource Paper}" Padding="40,14,40,16">
-            <Grid MaxWidth="680" HorizontalAlignment="Stretch">
+        <!-- 低视口仍可访问的固定保存状态栏 -->
+        <Border Grid.Row="2" Grid.Column="1" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0"
+                Background="{DynamicResource Paper}" Padding="24,10,24,12">
+            <Grid MaxWidth="880" HorizontalAlignment="Stretch">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
