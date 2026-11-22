@@ -16,7 +16,7 @@
         ② 页只有分组名、相对路径、页数、文件类型与猜测依据；
         ④ 页只有流程与页号，带剧情的提示显示「已隐藏」。
     -->
-    <Grid x:Name="WizardWorkspace" UseLayoutRounding="True">
+    <Grid x:Name="WizardWorkspace" SizeChanged="OnWizardWorkspaceSizeChanged" UseLayoutRounding="True">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
