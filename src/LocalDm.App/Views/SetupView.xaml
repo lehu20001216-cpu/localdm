@@ -146,7 +146,7 @@
                                 <Button x:Name="PreviewVoiceButton" Command="{Binding PreviewVoiceCommand}"
                                         Style="{StaticResource QuietButton}" MinHeight="36" Height="36" Padding="14,0" Margin="8,0,0,0">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,6,0" />
+                                        <Path Data="M4,2 L13,8 L4,14 Z" Style="{StaticResource LinearIcon}" Margin="0,0,6,0" />
                                         <TextBlock Text="试听" />
                                     </StackPanel>
                                 </Button>
