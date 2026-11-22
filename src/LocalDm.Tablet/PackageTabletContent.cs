@@ -41,8 +41,9 @@ public sealed class PackageTabletContent : ITabletContent
 
     private TabletRole PublicRole(string roleId)
     {
-        if (_manifest.PublicRoleIntroductions is null || _manifest.PublicRoleIntroductions is null
-            || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info) || !info.ApprovedForSelection)
+        if (_manifest.PublicRoleIntroductions is null
+            || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info)
+            || !info.ApprovedForSelection)
             return new TabletRole(roleId, roleId);
         var image = info.ImageAssetId is { Length: > 0 } assetId
             && _manifest.Assets.TryGetValue(assetId, out var entry)
@@ -58,6 +59,7 @@ public sealed class PackageTabletContent : ITabletContent
         bytes = [];
         contentType = "application/octet-stream";
         if (!Roles.Any(r => r.RoleId == roleId && r.PublicImageUrl is not null)
+            || _manifest.PublicRoleIntroductions is null
             || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info)
             || info.ImageAssetId is not { Length: > 0 } assetId
             || !_manifest.Assets.TryGetValue(assetId, out var asset)
