@@ -6,9 +6,17 @@ import 'package:localdm_tablet/main.dart';
 import 'package:localdm_tablet/screens/cards.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-bool showsFace(WidgetTester tester, String id, String side) =>
-    tester.widgetList<Image>(find.byType(Image))
-        .any((image) => image.image.toString().contains('${id}_$side.'));
+// 只检查卡墙的 Hero 小图，不把右侧详情的正反面动画占位图算进来。
+bool showsFace(WidgetTester tester, String id, String side) {
+  final tile = find.byWidgetPredicate((widget) => widget is Hero && widget.tag == id);
+  final images = find.descendant(of: tile, matching: find.byType(Image));
+  return tester.widgetList<Image>(images).any((image) {
+    final source = image.image is ResizeImage
+        ? (image.image as ResizeImage).imageProvider
+        : image.image;
+    return source is AssetImage && source.assetName == 'assets/fake/${id}_$side.jpg';
+  });
+}
 
 void main() {
   testWidgets('I018/I019 卡墙已看过显示双面卡正文，取消恢复；单面卡不翻', (tester) async {
