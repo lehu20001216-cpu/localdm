@@ -126,10 +126,9 @@ class _FakeCardServer {
       final card = cards.where((c) => c['cardId'] == cardId).firstOrNull;
       if (card == null) return _json({'ok': false}, 404);
       final prev = cardViews[cardId];
-      final showBack = (card['hasBack'] == true) && ((raw['showBack'] as bool?) ?? (prev?['showBack'] as bool? ?? false));
       final nextVer = ((prev?['version'] as int?) ?? 0) + 1;
       final seen = (raw['seen'] as bool?) ?? (prev?['seen'] as bool? ?? false);
-      final next = {'seen': seen, 'showBack': showBack, 'version': nextVer};
+      final next = {'seen': seen, 'version': nextVer};
       cardViews[cardId] = next;
       return _json(next);
     }
@@ -290,8 +289,8 @@ void main() {
 
     expect(find.text('看正面'), findsOneWidget);
     expect(find.text('已看过'), findsNothing);
-    expect(pc.cardViews['card-1']?['showBack'], isTrue);
-    expect(pc.cardViews['card-1']?['seen'], isFalse);
+    expect(pc.viewPosts, isEmpty, reason: '本地翻面绝不发网络请求');
+    expect(pc.cardViews['card-1'], isNull);
 
     await tester.tap(find.text('标记已看过'));
     await _settleImages(tester);
@@ -308,12 +307,12 @@ void main() {
     expect(find.text('看正面'), findsOneWidget);
     expect(find.text('已看过'), findsOneWidget);
 
-    // 另一台平板通过轮询拿到全桌共享状态：卡墙与默认卡片也同步呈现已看过与背面，且可手动取消。
+    // 另一台平板通过轮询只同步已看状态；右侧初始翻面方向独立。
     final other = await _connectedState(tester, pc);
     await tester.pumpWidget(_wrap(other, const CardsScreen()));
     await _settleImages(tester);
 
-    expect(find.text('看正面'), findsOneWidget);
+    expect(find.text('翻到背面'), findsOneWidget);
     expect(find.text('已看过'), findsOneWidget);
     await tester.tap(find.text('取消已看过'));
     await _settleImages(tester);
@@ -401,56 +400,18 @@ void main() {
     expect(find.byType(CardViewer), findsNothing);
   });
 
-  testWidgets('F-007 连续快翻正反面时，旧请求晚返回不能覆盖最新操作意图', (tester) async {
+  testWidgets('F-007 快速本地翻面不产生网络写入，也不受轮询回滚干扰', (tester) async {
     final pc = _FakeCardServer();
     final state = await _connectedState(tester, pc);
-
-    final pending = <({Completer<http.Response> gate, Map<String, dynamic> body})>[];
-    var serverShowBack = false;
-    var serverVer = 0;
-    pc.viewOverride = (cardId, body) {
-      final gate = Completer<http.Response>();
-      pending.add((gate: gate, body: body));
-      return gate.future;
-    };
-
     await tester.runAsync(() async {
-      final f1 = state.recordCardView('card-1', showBack: true);
-      final f2 = state.recordCardView('card-1', showBack: false);
-      await Future<void>.delayed(Duration.zero);
-
-      if (pending.length >= 2) {
-        // 未修复的并发实现会同时放出 2 个请求：故意让第 2 个先返回，第 1 个最后返回以复现乱序覆盖。
-        final p1 = pending[0];
-        final p2 = pending[1];
-        serverVer++;
-        serverShowBack = p2.body['showBack'] == true;
-        p2.gate.complete(_json({'seen': true, 'showBack': serverShowBack, 'version': serverVer}));
-        await f2;
-        serverVer++;
-        serverShowBack = p1.body['showBack'] == true;
-        p1.gate.complete(_json({'seen': true, 'showBack': serverShowBack, 'version': serverVer}));
-        await f1;
-      } else {
-        // 串行合并队列：第 1 个完成前不会发第 2 个，且旧响应不会覆盖更新的本地意图。
-        final p1 = pending[0];
-        serverVer++;
-        serverShowBack = p1.body['showBack'] == true;
-        p1.gate.complete(_json({'seen': true, 'showBack': serverShowBack, 'version': serverVer}));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(state.cardView('card-1').showBack, isFalse, reason: '旧请求的响应不能回写覆盖本地最新的正面意图');
-        if (pending.length > 1) {
-          final p2 = pending[1];
-          serverVer++;
-          serverShowBack = p2.body['showBack'] == true;
-          p2.gate.complete(_json({'seen': true, 'showBack': serverShowBack, 'version': serverVer}));
-        }
-        await Future.wait([f1, f2]);
-      }
+      await state.recordCardView('card-1', showBack: true);
+      expect(state.cardView('card-1').showBack, isTrue);
+      await state.recordCardView('card-1', showBack: false);
+      expect(state.cardView('card-1').showBack, isFalse);
+      await state.poll();
     });
-
+    expect(pc.viewPosts, isEmpty);
     expect(state.cardView('card-1').showBack, isFalse);
-    expect(serverShowBack, isFalse);
   });
 
   testWidgets('F-008 进入线索页或点卡片不自动标已看过，必须点按钮手动切换', (tester) async {
@@ -522,14 +483,14 @@ void main() {
     await tester.runAsync(state.poll);
 
     expect(pc.cardViews['card-1']?['seen'], isTrue, reason: '网络恢复后，排队中的操作应最终提交到服务器');
-    expect(pc.cardViews['card-1']?['showBack'], isFalse);
+    expect(pc.cardViews['card-1']?.containsKey('showBack'), isFalse);
     expect(state.cardView('card-1').showBack, isFalse);
 
-    // 确认轮询不再被队列卡住：其他平板在服务端更新朝向后，下轮轮询能同步回来。
+    // 确认轮询不再被队列卡住：即使旧服务端意外带有方向字段也不能覆盖本地。
     final nextVer = (pc.cardViews['card-1']?['version'] as int? ?? 1) + 1;
     pc.cardViews['card-1'] = {'seen': true, 'showBack': true, 'version': nextVer};
     await tester.runAsync(state.poll);
-    expect(state.cardView('card-1').showBack, isTrue, reason: '队列排空后，后续轮询必须正常同步服务器最新朝向');
+    expect(state.cardView('card-1').showBack, isFalse, reason: '远端朝向必须被忽略');
 
     // 排队操作在尚未重发前若电脑已重启新局（s1 -> s2），旧局待发意图必须被丢弃，绝不能重发写入新局。
     pc.viewOverride = (cardId, body) async => throw http.ClientException('offline');
