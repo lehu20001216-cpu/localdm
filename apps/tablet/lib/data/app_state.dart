@@ -391,7 +391,7 @@ class AppState extends ChangeNotifier {
       }
       notifyListeners();
       // 连续失败时丢弃可能失效的 keep-alive 连接；下一轮 poll 使用新客户端。
-      if (reconnectAttempt >= 2 && serverAddress.isNotEmpty && identical(api, this.api)) {
+      if (reconnectAttempt >= 2 && reconnectAttempt % 3 == 2 && serverAddress.isNotEmpty && identical(api, this.api)) {
         this.api = TabletApi(api.base, api.device);
         api.close();
         ++_connectToken; // 旧网络请求结果不得覆盖重建后的状态。
@@ -944,6 +944,13 @@ class AppState extends ChangeNotifier {
       }
       return;
     }
+    void restorePending(({bool seen, bool? showBack}) intent, int dispatchedSeq) {
+      // 网络传输替换后仍要保留本局最新意图；旧局或更早的本地操作不可重放。
+      if (_cardViewEpoch != epoch || _generation != generation || _sessionId != sessionId) return;
+      if ((_cardViewLocalSeq[cardId] ?? 0) != dispatchedSeq) return;
+      _queuedCardViewIntents.putIfAbsent(cardId, () => intent);
+    }
+
     try {
       while (true) {
         final intent = _queuedCardViewIntents.remove(cardId);
@@ -966,20 +973,13 @@ class AppState extends ChangeNotifier {
               'generation': generation,
             });
           } catch (_) {
-            // F-011：传输异常时保留仍属本局的最新待发意图，不在无 worker 时制造假 busy，待下次成功 poll() 后恢复提交。
-            if (identical(api, this.api) &&
-                _cardViewEpoch == epoch &&
-                _generation == generation &&
-                _sessionId == sessionId) {
-              final newer = _queuedCardViewIntents[cardId];
-              _queuedCardViewIntents[cardId] = newer == null
-                  ? intent
-                  : newer;
-            }
+            // 新连接替换旧连接时也保留当前对局最新的待提交已看意图。
+            restorePending(intent, dispatchedSeq);
             return;
           }
 
           if (!identical(api, this.api) || _cardViewEpoch != epoch || _generation != generation || _sessionId != sessionId) {
+            restorePending(intent, dispatchedSeq);
             return;
           }
 
