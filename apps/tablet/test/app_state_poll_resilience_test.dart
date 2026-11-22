@@ -52,11 +52,13 @@ void main() {
         calls++;
         return gate.future;
       }));
+    // testWidgets 使用 fake clock；用 tester.pump() 驱动请求而非等待不会前进的真实定时器。
     final first = app.poll();
-    await Future<void>.delayed(Duration.zero);
+    await tester.pump();
     await Future.wait([app.poll(), app.poll(), app.refreshNow()]);
-    expect(calls, 1);
+    expect(calls, 1, reason: '已有未完成轮询时不能向服务器发出第二批请求');
     gate.complete(catalog());
+    await tester.pump();
     await first;
     expect(calls, 1);
   });
