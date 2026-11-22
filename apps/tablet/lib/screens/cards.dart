@@ -378,7 +378,8 @@ class _FlipCardState extends State<FlipCard> with SingleTickerProviderStateMixin
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 打开卡就先解码背面，翻到一半时背面已就绪，不闪空白。
-    if (_hasBack && !isIOSPencilKitSupported) precacheImage(_face('back'), context);
+    // 仅预热正在显示的详情卡背面以保证翻面动画，禁止整批双栈预取。
+    if (_hasBack) precacheImage(_face('back'), context);
     _syncSideFromApp();
   }
 
