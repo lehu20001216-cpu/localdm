@@ -186,7 +186,6 @@ class _PageReaderState extends State<PageReader> {
   bool? _spread;
   bool _zoomed = false;
   bool _drawingActive = false;
-  bool _seeking = false;
   (Offset, DateTime)? _edgeDown;
   DateTime _edgeTurnedAt = DateTime(0);
 
@@ -420,9 +419,7 @@ class _PageReaderState extends State<PageReader> {
             allowText: widget.allowText,
             onSeek: (v) {
               // 滑条按「一屏」走：横屏一格是两页，所以 1→2、3→4 这种同一屏内的拖动不会被吞掉。
-              _seeking = true;
               _pages!.jumpToPage(v);
-              _seeking = false;
             },
           ),
         ]),
