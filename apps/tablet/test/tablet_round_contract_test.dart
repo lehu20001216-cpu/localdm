@@ -94,6 +94,8 @@ void main() {
       }),
     );
     await tester.runAsync(app.poll);
+    expect(app.debugLastPollError, isNull,
+        reason: '完整轮询必须成功；异常：${app.debugLastPollError}');
     expect(app.sessionId, 'synthetic-session');
     expect(app.stage, Stage.inGame);
     expect(app.online, isTrue);
