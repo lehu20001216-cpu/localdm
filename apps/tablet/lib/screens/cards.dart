@@ -68,7 +68,7 @@ void preloadCardFronts(BuildContext context, AppState app) {
             await precacheImage(
               cardFace(app, card.cardId, 'front'),
               context,
-              onError: (_, __) => error = true,
+              onError: (_, __) { error = true; },
             );
             if (error) failed = true;
           } catch (_) {
