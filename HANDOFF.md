@@ -1,26 +1,24 @@
-# HANDOFF · 2026-11-21 · 平板笔记/手势修复已出包，等今晚实战反馈后统一收尾
+# HANDOFF · 2026-11-22 · 断线已修并出包；下一步按新流程写快速更新脚本
 
 ## 现在
-- **已提交 `da37533`**（钩子全量 107 项 Flutter 测试通过，云端 iOS RunnerTests 通过）：
-  - 修复平板笔记与手指操作排查出的全部 P0/P1（横屏 `UiKitView` 手势声明防单击被外层抢占、线索卡翻面清空旧面图防遮挡、原稿下载失败自动重试与断网重连恢复、原生就绪后撤掉底层占位图防重影、换角色保留 `sessionId` 且重置草稿、手册公开流程/真相独立 `PageReader`、全屏/双页撤销优先当前书写焦点页、原生手势防串扰、笔迹内存缓存 + 串行读盘防丢笔）。
-  - 含上一轮图片页笔迹显示修复与线索卡正面预加载（768MB ImageCache）。
-- **已出包**（PC 端沿用 16:55 本机安装包，无需重打）：
-  - iPad：`artifacts/绘合·Paletale.ipa`（13.84 MB，基于 `da37533`）
-  - Android：`artifacts/绘合·Paletale.apk`（72.1 MB，基于 `da37533`）
-- **待真机实战验收**：12 项手势/笔迹清单与线索墙加载速度实测（`T1–T4`）。
+- 已验证（提交 `53a4ad6`、`5a868e8`，本机 main 比 origin 领先，未推送）：
+  - 平板断线根因修好：取卡图读盘移出全局锁 + 整组校验缓存。6 台压测心跳 p99 10.3 s → 53 ms（`scripts/tablet-load/`）。
+  - 平板连上电脑就把线索卡存到本地（顶部「准备线索卡 n/m」），断线提示说明原因。
+  - 三个包都基于 `5a868e8`：`artifacts/LocalDm-Setup-x64.exe`、`artifacts/绘合·Paletale.ipa`、`artifacts/绘合·Paletale.apk`。电脑和 6 台平板必须一起换。
+- 未验证：真机下载速度、实战是否还断、断 Wi-Fi 后多久恢复；推测心跳经 WPF Dispatcher 在电脑界面忙时也会拖慢（未量）。
+- 用户设备：5 台 iPad + 1 台 vivo pad。
 
-## 今晚玩完后一起改（已记录，暂不动代码）
-1. **平板偶发提示「和电脑断开了」**：
-   - `apps/tablet/lib/data/app_state.dart`：`poll()` 容错次数为 0，单次 6s 超时或后台切回旧 keep-alive 失效即弹断线横幅 → 改为连续失败 2–3 次再弹横幅。
-   - `apps/tablet/lib/screens/cards.dart`：`preloadCardFronts` 一次性并发拉取全部卡正面，挤占同 host 连接/带宽把 2s 心跳挤超时 → 改为每次限流并发 3–4 张分批预加载。
-2. **本次排查留待后续的 P2/P3**：
-   - P2-1：iPad 断网时超出前后 2 页的原稿未检查 `app.pageCached(p)`（`reader.dart:257-271`）。
-   - P2-2：竖屏草稿面板拖动条宽度仅 16px，手指偏难抓（`scratchpad.dart:93`）。
-   - P2-3：Android 双指极快轻捏（≤320ms 且 ≤18px）可能误触撤销（`android_ink.dart:587-596`）。
-3. **遗留待确认**：
-   - 平板清单是否要单独分出「真相」页（P2，现在 12 页都算手册）。
-   - 专属卡授权代码已不触发，是否整块删掉。
+## 下一步
+1. 按 `docs/decisions/0016-dev-workflow-fast-loop.md` 用 `/orch` 派 agy 写：`scripts/dev-deploy.ps1`（检查软件在跑、备份、`dotnet publish`、`robocopy` 同步、`-Rollback`）和 `scripts/android-install.ps1`（`adb pair/connect/install -r`）。Claude 只验收。
+2. `scripts/check.ps1` 的 `Get-Filter`：相关测试 >15 个时退回全量单测，改成仍只跑相关的。
+3. 写 `scripts/pregame-check.ps1`：对已安装版本跑 6 台平板压测，开局前用。
+4. 实测后核对 0016 里的验收标准草案。
 
 ## 先读
-- `LESSONS.md` 末尾三条（Opacity 0 平台视图、线索缓存键、钩子挑测试的盲区）。
-- `.agents/skills/prepare-script/SKILL.md`、`docs/prepare/script-preparation-workflow.md`（#2、#4 未做）。
+- `docs/decisions/0016-dev-workflow-fast-loop.md`
+- `LESSONS.md` 末尾（锁内读盘、协议字段新旧混用、Git Bash 改写 `/app/`）
+- `CODING_STANDARDS.md` 第 4 条
+
+## 旧遗留（11-21，未做）
+- P2：iPad 断网时超出前后 2 页的原稿未查 `app.pageCached(p)`（`reader.dart` PageReader）；竖屏草稿拖动条只有 16px（`scratchpad.dart`）；Android 双指极快轻捏可能误触撤销（`android_ink.dart`）。
+- 待确认：平板清单是否单独分出「真相」页；专属卡授权代码已不触发，是否整块删掉。

@@ -7,7 +7,8 @@
     {"name": "LocalDm.Tests", "cmd": ["dotnet", "test", "tests/LocalDm.Tests", "--no-build"]},
     {"name": "LocalDm.UiTests", "cmd": ["dotnet", "test", "tests/LocalDm.UiTests", "--no-build"]},
     {"name": "flutter analyze", "cmd": ["pwsh", "-NoProfile", "-File", "apps/tablet/tool/flutter.ps1", "analyze"]},
-    {"name": "flutter test", "cmd": ["pwsh", "-NoProfile", "-File", "apps/tablet/tool/flutter.ps1", "test"]}
+    {"name": "flutter test", "cmd": ["pwsh", "-NoProfile", "-File", "apps/tablet/tool/flutter.ps1", "test"]},
+    {"name": "flutter build web", "cmd": ["pwsh", "-NoProfile", "-File", "apps/tablet/tool/flutter.ps1", "build", "web", "--base-href=/app/"]}
   ],
   "notes": [
     "不读取、不提交 stories/、.appdata/、.local/；代码、测试、文档、提交信息里不写剧本正文、卡面或真相",

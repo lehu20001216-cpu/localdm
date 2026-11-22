@@ -14,6 +14,8 @@ try {
     $runFlutterAll = -not $StagedOnly
     $flutterTestFiles = @()
     $runFlutterAnalyze = -not $StagedOnly
+    # 网页版内嵌进 PC 包：改了平板 lib 就编一次，dart:io 之类的平台库误用在提交时就暴露（全套检查不编，Publish.ps1 出包时编）。
+    $runFlutterWeb = $false
     $runAndroidKotlin = $false
 
     if ($StagedOnly) {
@@ -79,6 +81,7 @@ try {
         if ($changedFlutterLib) {
             $runFlutterAnalyze = $true
             $runFlutterAll = $true
+            $runFlutterWeb = $true
         }
         elseif ($changedFlutterTests.Count -gt 0 -or $changedIosNative) {
             $runFlutterAnalyze = $true
@@ -164,6 +167,12 @@ try {
                 & pwsh -NoProfile -File $flutterPs1 test @flutterTestFiles
             }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            if ($runFlutterWeb) {
+                Write-Host "[flutter] flutter build web (apps/tablet)"
+                & pwsh -NoProfile -File $flutterPs1 build web --base-href=/app/
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
         }
         else {
             Write-Host "[flutter] 跳过：未找到 .tools\flutter\bin\flutter.bat"

@@ -41,4 +41,7 @@
 - 验收时要看剧本卡的版式，Bash 里的 python 读 `stories/` 会被拦 → 不绕过 → 在导入向导第 5 步勾「按角色领取」显示列表面小图，截软件窗口看；平板清单里 `FrontAssetId` 是列表面（卡背/标签），`BackAssetId` 是翻过来的卡面正文，裁标签只裁 Front。
 - iPad 图片页笔写不上、单击不放大，草稿页正常 → `NativePencilPage` 用 `Opacity(0)` 等原生 `onReady` 才显示，Opacity 0 的平台视图不合成、收不到触摸；测试宿主不是 iOS，这段逻辑在 flutter test 里不生效，测试抓不到 → 原生画布一律直接显示（底色透明叠在占位图上）；动 iPad 原生画布显示/手势的改动必须真机验过再交 IPA。
 - 线索墙一张张慢慢出 → 卡墙小图（`ResizeImage` 480）和预加载（`pageImage` 1100）缓存键不同、预加载要等进线索页、默认 ImageCache 100MB 会挤掉 → 三处共用 `cardFace()`，外壳一进游戏就 `preloadCardFronts`，缓存调到 768MB；测试按 `cardFace` 的 key 查 `statusForKey`，别只查 currentSize>0。
+- 平板偶发「和电脑断开了」→ 心跳要拿的全局锁里在读盘/算哈希（11-20 取卡图进锁，整批预加载时心跳排队超 6 秒）→ 锁里只做判断，重活挪到锁外；`TabletCardReadLockTests` 守着；加大重试/横幅阈值只是藏症状。
+- 改了电脑↔平板的 JSON 字段（如 11-22 去掉 `showBack`）→ 旧平板 App 配新电脑会出怪行为（翻面后被回复翻回正面）→ 正式版电脑和平板一起换；只换电脑 DLL 的应急包要基于平板已装的那个提交。
+- Git Bash 里跑 `flutter build web --base-href /app/` 报 base-href 不以 / 开头 → MSYS 把 `/app/` 改写成 Windows 路径，`--base-href=/app/` 写法也照样被改 → 命令前加 `MSYS_NO_PATHCONV=1`，或在 PowerShell 里跑。
 - 提交钩子按「引用改动类型的测试文件」挑测试，只认名字直接引用 → 间接用到的测试漏掉，由 `Publish.ps1` 出包前的全套兜底。
