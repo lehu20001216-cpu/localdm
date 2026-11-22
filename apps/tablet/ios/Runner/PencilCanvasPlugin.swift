@@ -190,7 +190,7 @@ final class DraftPaperBackgroundView: UIView {
   }
 }
 
-private final class PencilImageCache {
+final class PencilImageCache {
   static let shared = PencilImageCache()
   private let cache = NSCache<NSString, UIImage>()
   private let preloadQueue = DispatchQueue(label: "localdm.pencilkit.preload", qos: .utility)
