@@ -512,7 +512,6 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                                         <Border x:Name="ComposerBorder" Grid.Row="0" Style="{StaticResource ComposerFrame}" Padding="10,4,8,6" Background="Transparent" BorderThickness="0" CornerRadius="8">
                     <Grid>
@@ -595,8 +594,15 @@
                         </Button>
                     </Grid>
                 </Border>
-                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="6,6,0,5">
-                            <Button x:Name="DockReleaseButton" Content="{Binding Session.ReleaseLabel}"
+                        
+                                        <Grid Grid.Row="1" Margin="6,2,6,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <!-- 快捷意图：只在对话里用得上，待开局和忙碌时不摆 -->
+                    <WrapPanel x:Name="SuggestionBar" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="DockReleaseButton" Content="{Binding Session.ReleaseLabel}"
                                     Command="{Binding Session.ReleaseMaterialsCommand}" Style="{StaticResource QuietButton}"
                                     FontSize="12" Padding="12,5" Margin="0,0,8,0"
                                     IsEnabled="{Binding Session.CanReleaseMaterials}"
@@ -606,20 +612,13 @@
                                     FontSize="12" Padding="12,5" Margin="0,0,8,0"
                                     IsEnabled="{Binding Session.CanAdvance}"
                                     Visibility="{Binding Session.IsAdvanceVisible, Converter={StaticResource BoolToVisibility}}" />
-                            <TextBlock Text="{Binding Session.ActionHint}" Style="{StaticResource ChatMeta}"
-                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                                        <Grid Grid.Row="2" Margin="6,2,6,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <!-- 快捷意图：只在对话里用得上，待开局和忙碌时不摆 -->
-                    <WrapPanel x:Name="SuggestionBar" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
-                               Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}">
+                            
+
                         <Button x:Name="AskStatusButton" Content="现在该做什么？"
+                                 Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}"
                                 Command="{Binding AskStatusCommand}" Style="{StaticResource ChipButton}" />
                         <Button x:Name="AskRulesButton" Content="再讲一次规则"
+                                 Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}"
                                 Command="{Binding AskRulesCommand}" Style="{StaticResource ChipButton}" />
                         <Button Content="请主持人开场" Command="{Binding OpeningSpeechCommand}"
                                 Style="{StaticResource ChipButton}"
