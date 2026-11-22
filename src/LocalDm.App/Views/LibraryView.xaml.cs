@@ -25,8 +25,9 @@ public partial class LibraryView : UserControl
             return;
 
         var compact = LibraryWorkspace.ActualWidth < 920;
-        LibraryDetailsPanel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        OpenButton.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        var hasPackages = DataContext is LibraryViewModel { HasPackages: true };
+        LibraryDetailsPanel.Visibility = !compact && hasPackages ? Visibility.Visible : Visibility.Collapsed;
+        OpenButton.Visibility = compact && hasPackages ? Visibility.Visible : Visibility.Collapsed;
 
         var width = LibraryWorkspace.ActualWidth - (compact ? 48 : 368);
         var columns = width >= 830 ? 3 : width >= 550 ? 2 : 1;
