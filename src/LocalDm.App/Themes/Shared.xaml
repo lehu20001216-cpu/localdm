@@ -4,13 +4,7 @@
                     xmlns:themes="clr-namespace:LocalDm.App.Themes"
                     xmlns:sys="clr-namespace:System;assembly=System.Runtime">
 
-    <!--
-      「夜读」（ADR 0014）：围桌的房间常常很暗，默认深色；唯一强调色是旧金。
-      标题用衬线（剧本像一本书），正文与控件用无衬线；层次靠字号、字重和留白，不靠说明小字。
-      字号阶梯只用：12 说明 / 13 次要 / 14 控件 / 15 正文 / 17 对话 / 20 区块标题 / 26 页面标题。
-      颜色在 Palette.Dark / Palette.Light 里，由 ThemePalette 运行时按设置加载与热切换。
-      按钮与开关模板均沿用原生控件基类，保留自动化与无障碍交互模式。
-    -->
+    <!-- T3 Code / Linear 风格的中性 Zinc 桌面工作区：统一语义资源和 4/8 DIP 间距。 -->
     <ResourceDictionary.MergedDictionaries>
         <themes:ThemePalette />
     </ResourceDictionary.MergedDictionaries>
@@ -28,9 +22,10 @@
     <!-- 西文与数字走 Segoe，中文落到雅黑：雅黑的屏幕微调在小字号下最清楚。键名 MainWindow.xaml.cs 按名字取。 -->
     <FontFamily x:Key="BodyFace">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Microsoft YaHei</FontFamily>
     <!-- 标题用思源宋体；没装的机器退回雅黑，层级仍靠字号与字重成立。 -->
-    <FontFamily x:Key="DisplayFace">Noto Serif SC, Source Han Serif SC, Source Han Serif CN, Microsoft YaHei UI</FontFamily>
+    <FontFamily x:Key="DisplayFace">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, sans-serif</FontFamily>
     <!-- 系统自带图标字体：Win11 用 Fluent Icons，Win10 退到 MDL2，两者码位相同。 -->
     <FontFamily x:Key="IconFace">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    <FontFamily x:Key="MonoFace">Consolas, Cascadia Mono, monospace</FontFamily>
 
     <!--
       阴影只挂在卡片背后单独一层的 Border 上（见 SheetShadowLayer）：
@@ -60,7 +55,7 @@
 
     <Style x:Key="DisplaySmall" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource DisplayFace}" />
-        <Setter Property="FontSize" Value="22" />
+        <Setter Property="FontSize" Value="20" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource Ink}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
@@ -68,7 +63,7 @@
 
     <!-- 页面标题：剧本库 / 偏好设置 / 导入新剧本 -->
     <Style x:Key="PageTitle" TargetType="TextBlock" BasedOn="{StaticResource DisplaySmall}">
-        <Setter Property="FontSize" Value="26" />
+        <Setter Property="FontSize" Value="20" />
     </Style>
 
     <!-- 小眉题：标题上方那一行，说明「这是第几环」「这是哪一组」 -->
@@ -104,6 +99,20 @@
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
     </Style>
 
+    <!-- 核心按钮使用 16 DIP、1.5 DIP 圆角线性矢量图标；旧图标字体仅作为渐进兼容。 -->
+    <Style x:Key="LinearIcon" TargetType="Path">
+        <Setter Property="Width" Value="16" />
+        <Setter Property="Height" Value="16" />
+        <Setter Property="Stretch" Value="Uniform" />
+        <Setter Property="Stroke" Value="{DynamicResource InkSoft}" />
+        <Setter Property="StrokeThickness" Value="1.5" />
+        <Setter Property="StrokeStartLineCap" Value="Round" />
+        <Setter Property="StrokeEndLineCap" Value="Round" />
+        <Setter Property="StrokeLineJoin" Value="Round" />
+        <Setter Property="Fill" Value="Transparent" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
     <!-- ===== 按钮 ===== -->
     <!-- 默认按钮：浅一档的实底（M3 tonal），主行动用 SealButton -->
     <Style TargetType="Button">
@@ -126,7 +135,7 @@
                     <Border x:Name="Shell" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="12" SnapsToDevicePixels="True">
+                            CornerRadius="8" SnapsToDevicePixels="True">
                         <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"
                                           HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalAlignment="Center"
@@ -169,7 +178,7 @@
                     <Border x:Name="Shell" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="12" SnapsToDevicePixels="True">
+                            CornerRadius="8" SnapsToDevicePixels="True">
                         <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"
                                           HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalAlignment="Center"
@@ -211,7 +220,7 @@
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Shell" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="1" CornerRadius="12" SnapsToDevicePixels="True">
+                            BorderThickness="1" CornerRadius="8" SnapsToDevicePixels="True">
                         <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center"
                                           Margin="{TemplateBinding Padding}" RecognizesAccessKey="False" />
@@ -314,12 +323,12 @@
     <!-- 主持人的话要隔着桌子也能读：17px、行距 1.8 -->
     <Style x:Key="ChatBody" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource BodyFace}" />
-        <Setter Property="FontSize" Value="17" />
-        <Setter Property="LineHeight" Value="31" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="LineHeight" Value="24" />
         <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
         <Setter Property="Foreground" Value="{DynamicResource Ink}" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
     </Style>
 
     <Style x:Key="ChatMeta" TargetType="TextBlock">
@@ -425,7 +434,7 @@
         <Setter Property="Background" Value="{DynamicResource PaperDim}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Rule}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="18" />
+        <Setter Property="CornerRadius" Value="16" />
         <Setter Property="Padding" Value="18,12,12,10" />
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -442,7 +451,7 @@
         <Setter Property="Background" Value="{DynamicResource PaperDim}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Rule}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="20,6" />
         <Setter Property="Margin" Value="0,0,0,10" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -450,7 +459,7 @@
 
     <!-- 设置行：左名字、右控件，行高至少 56 -->
     <Style x:Key="SettingRow" TargetType="Grid">
-        <Setter Property="MinHeight" Value="56" />
+        <Setter Property="MinHeight" Value="48" />
     </Style>
 
     <Style x:Key="RowDivider" TargetType="Border">
@@ -588,9 +597,9 @@
                         <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
                                IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="Fade">
                             <Grid Margin="6,4,6,14">
-                            <Border Style="{StaticResource SheetShadowLayer}" CornerRadius="12" />
+                            <Border Style="{StaticResource SheetShadowLayer}" CornerRadius="8" />
                             <Border Background="{DynamicResource Bubble}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                                    CornerRadius="12" Padding="4"
+                                    CornerRadius="8" Padding="4"
                                     MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
                                     MaxHeight="{TemplateBinding MaxDropDownHeight}">
                                 <Grid>
@@ -1024,11 +1033,11 @@
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid>
                         <Border x:Name="Shell" Background="{TemplateBinding Background}" BorderThickness="1"
-                                BorderBrush="{DynamicResource Rule}" Padding="{TemplateBinding Padding}" CornerRadius="16">
+                                BorderBrush="{DynamicResource Rule}" Padding="{TemplateBinding Padding}" CornerRadius="12">
                             <ContentPresenter />
                         </Border>
                         <!-- 选中描边单独一层叠在上面：粗细变化不推动内容 -->
-                        <Border x:Name="Ring" BorderThickness="2" BorderBrush="Transparent" CornerRadius="16"
+                        <Border x:Name="Ring" BorderThickness="2" BorderBrush="Transparent" CornerRadius="12"
                                 IsHitTestVisible="False" />
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -1091,10 +1100,10 @@
         </Setter>
         <Style.Triggers>
             <Trigger Property="Orientation" Value="Vertical">
-                <Setter Property="Width" Value="11" />
+                <Setter Property="Width" Value="6" />
             </Trigger>
             <Trigger Property="Orientation" Value="Horizontal">
-                <Setter Property="Height" Value="11" />
+                <Setter Property="Height" Value="6" />
             </Trigger>
         </Style.Triggers>
     </Style>
