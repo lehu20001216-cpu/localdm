@@ -164,6 +164,9 @@ class AppState extends ChangeNotifier {
 
   bool online = true;
   int reconnectAttempt = 0;
+  // 测试诊断：保留上次轮询的异常，避免 catch 吞掉根因；不输出到 UI 或日志。
+  @visibleForTesting
+  Object? debugLastPollError;
   bool hostSpeaking = false;
   bool hostBusy = false;
   int unreadTalk = 0;
@@ -378,12 +381,14 @@ class AppState extends ChangeNotifier {
       }
       if (token != _connectToken || !identical(api, this.api)) return;
       reconnectAttempt = 0;
+      debugLastPollError = null;
       if (!online) {
         online = true;
       }
       notifyListeners();
-    } catch (_) {
+    } catch (error) {
       if (token != _connectToken || !identical(api, this.api)) return; // 旧连接出错与新连接无关
+      debugLastPollError = error;
       reconnectAttempt++;
       if (online && reconnectAttempt >= 3) {
         online = false;
