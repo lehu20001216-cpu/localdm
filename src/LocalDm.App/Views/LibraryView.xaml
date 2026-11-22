@@ -145,6 +145,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="LibraryStatusLabel" Text="{Binding Status}" FontSize="12"
+                       Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}"
                        Foreground="{DynamicResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center" />
             <Button x:Name="OpenButton" Grid.Column="1" Content="打开选中剧本"
                     Command="{Binding OpenCommand}" Style="{StaticResource SealButton}"
