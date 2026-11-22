@@ -121,11 +121,12 @@ void main() {
       // 卡面图片要真解码出来才有尺寸，Flutter 分支才点得到。
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await tester.pump();
-      final face = find.descendant(of: find.byType(FlipCard), matching: find.byType(Image)).first;
-      await tester.longPress(face);
+      // 正反图会在动画期间交替离屏；直接对可见的 FlipCard 区域操作，避免点到旧面 Image。
+      final card = find.byType(FlipCard).first;
+      await tester.longPress(card);
       await tester.pumpAndSettle();
       expect(find.text('看正面'), findsOneWidget);
-      await tester.tap(face);
+      await tester.tap(card);
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(find.byType(CardViewer), findsOneWidget);
