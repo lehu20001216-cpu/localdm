@@ -12,7 +12,7 @@ public sealed class TabletPublicRoleIntroductionTests
         var role = new TabletRole("synthetic-1", "合成角色");
         Assert.Null(role.PublicDescription);
         Assert.Null(role.PublicImageUrl);
-        Assert.Empty(TabletManifest.Empty.PublicRoleIntroductions);
+        Assert.Null(TabletManifest.Empty.PublicRoleIntroductions);
     }
 
     [Fact]
