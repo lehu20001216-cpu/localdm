@@ -161,7 +161,7 @@ public sealed class HostAndSetupUiTests
                 {
                     var card = FindVisualAncestor<Border>(exp);
                     Assert.NotNull(card);
-                    Assert.Equal(16, card!.CornerRadius.TopLeft);
+                    Assert.Equal(12, card!.CornerRadius.TopLeft);
                     Assert.Equal(paperDim, card.Background);
                 }
             }
