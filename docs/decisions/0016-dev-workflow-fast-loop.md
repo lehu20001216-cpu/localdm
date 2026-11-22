@@ -11,10 +11,11 @@
 1. **电脑端开发时不出安装包**：`LocalDm.iss` 只是把 `artifacts/publish/win-x64` 复制进安装目录，运行数据在 `%LOCALAPPDATA%\LocalDm`。开发时关软件 → `dotnet publish` → `robocopy` 同步进 `%LOCALAPPDATA%\Programs\LocalDm`（先备份、可还原）。安装器只在出正式版时做。
 2. **平板**：vivo pad 用 `.tools\android-sdk\platform-tools\adb.exe` 无线 `install -r`；iPad 只改 `apps/tablet/lib/` 界面逻辑时先用网页版 `/app/` 试，改 `ios/`、`dart:io` 功能、Pencil 手势、要看真实网络表现时才重打 ipa，攒一批再装。
 3. **测试分层**：改着跑定向测试；提交跑 `check.ps1 -StagedOnly`（含改平板 lib 时编网页版，用户决定保留）；全量只在 `Publish.ps1`。
-4. **分工**：ChatGPT（`chatgpt-review`）写范围清楚、门禁能判的功能；agy（`/orch` 任务卡）做小改动、补测试、写脚本；Claude 只做查根因（压测、日志）、定方案、验收、协议兼容判断、读剧本原件。
-5. **批准点**：ChatGPT 流程以用户说「合并」为准；本机提交一批改动问一次。
-6. **开局前压测**：对已安装版本用 `scripts/tablet-load/run.sh` 模拟 6 台平板。
-7. **会话超过 200k 就交接换新会话。**
+4. **分工**：ChatGPT（`chatgpt-review`）写范围清楚、门禁能判的大块功能；T3 Code 轻量子模型（优先 **Gemini 4 Hydrogen**，替代旧 `/orch` 任务卡）做小改动、补测试、写脚本；主模型只做查根因（压测、日志）、定方案、验收、协议兼容判断、读剧本原件。
+5. **批准点**：① 查 Bug 根因与多文件方案先过目拍板（小改动跳过，改完直接交验收）；② ChatGPT 流程以用户说「合并」为准，本机一串改动做完提交前问一次。
+6. **开局前压测**：对已安装版本跑 `pwsh -File scripts/pregame-check.ps1`（底层调用 `scripts/tablet-load/load.mjs` 模拟 6 台平板）。
+7. **会话超过 300k 就写 `HANDOFF.md` 交接换新会话**（原 200k，2026-11-22 用户调整为 300k）。
+8. **统一入口**：整套流程已沉淀为项目内 skill `/dm-optimize`（`.agents/skills/dm-optimize/SKILL.md`）。
 
 ## 待用户确认的验收标准（草案）
 只改电脑端改完到看到效果 ≤2 分钟；安卓 ≤4 分钟不碰平板；同等功能 Claude token ≤0.4M（本次 0.94M）；实战「断开了」0 次。

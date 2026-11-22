@@ -9,10 +9,11 @@
 - 用户设备：5 台 iPad + 1 台 vivo pad。
 
 ## 下一步
-1. 按 `docs/decisions/0016-dev-workflow-fast-loop.md` 用 `/orch` 派 agy 写：`scripts/dev-deploy.ps1`（检查软件在跑、备份、`dotnet publish`、`robocopy` 同步、`-Rollback`）和 `scripts/android-install.ps1`（`adb pair/connect/install -r`）。Claude 只验收。
-2. `scripts/check.ps1` 的 `Get-Filter`：相关测试 >15 个时退回全量单测，改成仍只跑相关的。
-3. 写 `scripts/pregame-check.ps1`：对已安装版本跑 6 台平板压测，开局前用。
-4. 实测后核对 0016 里的验收标准草案。
+1. ~~按 `docs/decisions/0016-dev-workflow-fast-loop.md` 写 `scripts/dev-deploy.ps1`、`scripts/android-install.ps1`、`scripts/pregame-check.ps1`，并改 `scripts/check.ps1` 去掉 >15 退回全量单测~~ → **已完成**，并已沉淀为 `/dm-optimize` skill（`.agents/skills/dm-optimize/SKILL.md`）。
+   - 已实测：`dev-deploy.ps1`（52.2 秒，退出码 0，锁文件自动还原）、`pregame-check.ps1`（6 台模拟 10 秒：心跳 p50 3ms / p99 937ms / 失败 0/30，卡图 600/600，退出码 0）。
+   - 未实测：`android-install.ps1` 真机无线安装（当前未连 vivo pad）、`dev-deploy.ps1 -Rollback` 回滚分支。
+2. 下次可直接用 `/dm-optimize` 处理下面旧遗留或新需求。
+3. 核对 0016 里的验收标准草案（目前电脑端快速更新 52.2 秒，已满足 ≤2 分钟）。
 
 ## 先读
 - `docs/decisions/0016-dev-workflow-fast-loop.md`

@@ -11,6 +11,8 @@ try {
     $runDotnetUi = -not $StagedOnly
     $unitFilter = $null
     $uiFilter = $null
+    $unitNames = @()
+    $uiNames = @()
     $runFlutterAll = -not $StagedOnly
     $flutterTestFiles = @()
     $runFlutterAnalyze = -not $StagedOnly
@@ -29,7 +31,7 @@ try {
 
         # 提交前只跑和改动有关的测试（用户 11-21 要求，小改动不跑全套）；全套在 Publish.ps1 出包前跑。
         # 有关 = 改到的测试文件 + 引用了改动源文件里所定义类型的测试文件（.xaml 等按文件名算）。
-        # shortcut: 只按名字直接引用找，间接用到的测试漏掉由出包前的全套兜底；相关测试超过 15 个就直接跑全套。
+        # shortcut: 只按名字直接引用找，间接用到的测试漏掉由出包前的全套兜底。
         function Get-RelatedTests([string[]]$sourceFiles, [string[]]$testFiles, [string]$testDir) {
             $types = foreach ($file in $sourceFiles) {
                 if ($file -match '\.cs$' -and (Test-Path $file)) {
@@ -51,7 +53,7 @@ try {
         }
 
         function Get-Filter([string[]]$names) {
-            if ($names.Count -le 15) { return ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|' }
+            if ($names.Count -gt 0) { return ($names | ForEach-Object { "FullyQualifiedName~$_" }) -join '|' }
             return $null
         }
 
@@ -128,7 +130,8 @@ try {
 
         if ($runDotnetUnit) {
             if ($unitFilter) {
-                Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitFilter)"
+                $unitSummary = if ($unitNames.Count -gt 5) { "共 $($unitNames.Count) 个测试类: $(($unitNames | Select-Object -First 5) -join ', ')..." } else { $unitFilter }
+                Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitSummary)"
                 dotnet test tests/LocalDm.Tests --no-build --filter $unitFilter -v q
             }
             else {
@@ -140,7 +143,8 @@ try {
 
         if ($runDotnetUi) {
             if ($uiFilter) {
-                Write-Host "[dotnet] 定向 UI 测试 LocalDm.UiTests ($uiFilter)"
+                $uiSummary = if ($uiNames.Count -gt 5) { "共 $($uiNames.Count) 个测试类: $(($uiNames | Select-Object -First 5) -join ', ')..." } else { $uiFilter }
+                Write-Host "[dotnet] 定向 UI 测试 LocalDm.UiTests ($uiSummary)"
                 dotnet test tests/LocalDm.UiTests --no-build --filter $uiFilter -v q
             }
             else {
