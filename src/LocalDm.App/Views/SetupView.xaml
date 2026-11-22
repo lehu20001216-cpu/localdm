@@ -287,7 +287,7 @@
                 <!-- ===== 高级：四个折叠段收进同一张卡 ===== -->
                 <TextBlock x:Name="AdvancedSection" Text="高级与诊断" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
                 <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                        CornerRadius="16" Padding="12,6">
+                        CornerRadius="12" Padding="12,6">
                     <StackPanel>
                         <Expander Padding="8,4,8,14">
                             <Expander.Header>
