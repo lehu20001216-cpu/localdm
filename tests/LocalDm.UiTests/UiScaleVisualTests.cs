@@ -97,23 +97,16 @@ public sealed class UiScaleVisualTests
                 Assert.True(inputBounds.Right <= content.ActualWidth + 1,
                     $"输入区超出了右边界：{inputBounds.Right:0} > {content.ActualWidth:0}");
 
-                // 左侧栏放不下时可以滚动：整栏的 ScrollViewer 确实可滚，
-                // 底部的「偏好设置」滚到底之后完整落在窗口里。
-                var rail = FindByName<ScrollViewer>(content, "RailScroll");
-                Assert.NotNull(rail);
-                Assert.Equal(ScrollBarVisibility.Auto, rail!.VerticalScrollBarVisibility);
-                Assert.True(rail.ScrollableHeight > 0,
-                    "200% 下左栏内容应当高于视口，从而改为滚动而不是被裁掉。");
-
+                // 44 DIP 集成导航在高缩放下保持可达，不再检查已废除的双层竖栏。
+                var nav = FindByName<Border>(content, "GlobalTopBar");
+                Assert.NotNull(nav);
                 var setup = FindByName<Button>(content, "NavSetup");
                 Assert.NotNull(setup);
-                rail.ScrollToEnd();
-                await WaitForRenderAsync();
                 var setupBounds = BoundsIn(content, setup!);
                 Assert.True(setupBounds.Bottom <= content.ActualHeight + 1,
-                    $"左栏底部的按钮滚到底之后仍被裁掉：{setupBounds.Bottom:0} > {content.ActualHeight:0}");
-                Assert.True(setupBounds.Top >= -1,
-                    $"左栏底部的按钮滚不到可见区域：顶部 {setupBounds.Top:0}");
+                    $"顶部设置入口被裁掉：{setupBounds.Bottom:0} > {content.ActualHeight:0}");
+                Assert.True(setupBounds.Right <= content.ActualWidth + 1,
+                    $"顶部设置入口超出窗口：{setupBounds.Right:0} > {content.ActualWidth:0}");
             }
             finally
             {
@@ -146,10 +139,10 @@ public sealed class UiScaleVisualTests
                 // 标准档：封顶 980
                 UiWidth.ApplyChatWidth(shell.Shell, ChatWidthMode.Standard);
                 await WaitForRenderAsync();
-                Assert.Equal(980, shell.Shell.Host.ChatMaxWidth);
+                Assert.Equal(736, shell.Shell.Host.ChatMaxWidth);
                 Assert.Equal(620, shell.Shell.Host.BubbleMaxWidth);
-                Assert.True(column.ActualWidth <= 981,
-                    $"标准档不该超过 980，实际 {column.ActualWidth:0}");
+                Assert.True(column.ActualWidth <= 737,
+                    $"标准档不该超过 736，实际 {column.ActualWidth:0}");
 
                 // 宽档：封顶 1320
                 UiWidth.ApplyChatWidth(shell.Shell, ChatWidthMode.Wide);
