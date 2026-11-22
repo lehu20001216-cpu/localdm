@@ -41,7 +41,8 @@ public sealed class PackageTabletContent : ITabletContent
 
     private TabletRole PublicRole(string roleId)
     {
-        if (!_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info) || !info.ApprovedForSelection)
+        if (_manifest.PublicRoleIntroductions is null || _manifest.PublicRoleIntroductions is null
+            || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info) || !info.ApprovedForSelection)
             return new TabletRole(roleId, roleId);
         var image = info.ImageAssetId is { Length: > 0 } assetId
             && _manifest.Assets.TryGetValue(assetId, out var entry)
