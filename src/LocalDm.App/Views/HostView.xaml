@@ -23,7 +23,8 @@
             对话时写当前环节名：隔着桌子的玩家抬头就知道现在在干什么。
             看材料时换成材料页的名字。
         -->
-        <Border Grid.Row="0" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="28,0,20,0">
+        <Border Grid.Row="0" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="28,0,20,0"
+                Visibility="{Binding ShowBackToChat, Converter={StaticResource BoolToVisibility}}">
             <Grid x:Name="TopBarGrid" Height="42">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
