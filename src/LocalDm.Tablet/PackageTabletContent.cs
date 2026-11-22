@@ -17,6 +17,7 @@ public sealed class PackageTabletContent : ITabletContent
     private readonly string _assetRoot;
     private readonly string _storyTitle;
     private readonly IReadOnlyDictionary<string, IReadOnlyList<RoleSourcePage>> _roleSourcePages;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _verifiedGroups = new(StringComparer.Ordinal);
 
     public PackageTabletContent(ScriptPackage package, string assetRoot)
     {
@@ -166,6 +167,13 @@ public sealed class PackageTabletContent : ITabletContent
     {
         requestedBytes = [];
         requestedPath = string.Empty;
+        // 整组已校验通过：只读这一张（仍校验哈希）。每张都重读整组，几台平板一起预加载就把电脑拖到心跳超时。
+        if (_verifiedGroups.ContainsKey(requestedCard.GroupName))
+        {
+            return _manifest.Assets.TryGetValue(requestedAssetId, out var known)
+                && TryReadAsset(known.RelativePath, known.ContentHash, out requestedBytes, out requestedPath);
+        }
+
         var readAssets = new Dictionary<string, (byte[] Bytes, string Path)>(StringComparer.Ordinal);
 
         foreach (var card in _manifest.Cards.Values.Where(card => string.Equals(
@@ -186,6 +194,7 @@ public sealed class PackageTabletContent : ITabletContent
             return false;
         }
 
+        _verifiedGroups.TryAdd(requestedCard.GroupName, true);
         requestedBytes = requested.Bytes;
         requestedPath = requested.Path;
         return true;

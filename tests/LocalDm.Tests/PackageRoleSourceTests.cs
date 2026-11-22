@@ -262,6 +262,44 @@ public sealed class PackageRoleSourceTests : IDisposable
     }
 
     [Fact]
+    public void Verified_card_group_reads_only_the_requested_asset_but_still_checks_its_hash()
+    {
+        var assetRoot = Path.Combine(_root, "verified-card-assets");
+        Directory.CreateDirectory(assetRoot);
+        var aBytes = SolidPng(0x21);
+        var bBytes = SolidPng(0x43);
+        File.WriteAllBytes(Path.Combine(assetRoot, "card-a.png"), aBytes);
+        File.WriteAllBytes(Path.Combine(assetRoot, "card-b.png"), bBytes);
+        var manifest = TabletManifest.Empty with
+        {
+            AssetRootFingerprint = new string('c', 64),
+            Cards = new Dictionary<string, TabletCard>(StringComparer.Ordinal)
+            {
+                ["card-a"] = Card("card-a", "asset-a"),
+                ["card-b"] = Card("card-b", "asset-b"),
+            },
+            Groups = new Dictionary<string, TabletGroupPreparationState>(StringComparer.Ordinal)
+            {
+                ["group"] = new TabletGroupPreparationState { GroupName = "group", Readiness = TabletGroupReadiness.Ready },
+            },
+            Assets = new Dictionary<string, TabletAsset>(StringComparer.Ordinal)
+            {
+                ["asset-a"] = CardAsset("asset-a", "card-a.png", aBytes, "card-a"),
+                ["asset-b"] = CardAsset("asset-b", "card-b.png", bBytes, "card-b"),
+            },
+        };
+        var content = new PackageTabletContent(CreatePackage([], [], [], []) with { Roles = [], Tablet = manifest }, assetRoot);
+        Assert.True(content.TryGetCardImage("card-a", TabletCardSide.Front, out _, out _, out _));
+
+        // 组已校验：兄弟卡丢了不再拖累这一张；但这一张自己被改了照样拒绝。
+        File.Delete(Path.Combine(assetRoot, "card-b.png"));
+        Assert.True(content.TryGetCardImage("card-a", TabletCardSide.Front, out var bytes, out _, out _));
+        Assert.Equal(aBytes, bytes);
+        File.WriteAllBytes(Path.Combine(assetRoot, "card-a.png"), SolidPng(0x77));
+        Assert.False(content.TryGetCardImage("card-a", TabletCardSide.Front, out _, out _, out _));
+    }
+
+    [Fact]
     public void Package_content_preserves_has_back_flag_from_manifest()
     {
         var cards = new Dictionary<string, TabletCard>(StringComparer.Ordinal)

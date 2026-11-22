@@ -655,29 +655,30 @@ public sealed class TabletSpikeState
         out string contentType,
         out TabletQueryFailure failure)
     {
+        ITabletContent? activeContent;
         lock (_claimGate)
         {
-            var (storyState, activeContent) = ResolveActiveContent();
-            if (storyState != TabletStoryState.Ready || activeContent is null)
+            (var storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready
+                || activeContent is null
+                || (activeContent.RequiresCardGrant(cardId)
+                    && (!TryGetClaimedRoleLocked(sessionKey, out var roleId)
+                        || !_cardGrants.Contains((cardId, roleId)))))
             {
-                bytes = [];
-                contentType = "application/octet-stream";
-                failure = TabletQueryFailure.NotFound;
-                return false;
+                activeContent = null;
             }
-
-            if (activeContent.RequiresCardGrant(cardId)
-                && (!TryGetClaimedRoleLocked(sessionKey, out var roleId)
-                    || !_cardGrants.Contains((cardId, roleId))))
-            {
-                bytes = [];
-                contentType = "application/octet-stream";
-                failure = TabletQueryFailure.NotFound;
-                return false;
-            }
-
-            return activeContent.TryGetCardImage(cardId, side, out bytes, out contentType, out failure);
         }
+
+        if (activeContent is null)
+        {
+            bytes = [];
+            contentType = "application/octet-stream";
+            failure = TabletQueryFailure.NotFound;
+            return false;
+        }
+
+        // 读盘和校验哈希放在锁外：几十台次并发取卡时，不能让心跳（catalog）排在后面等到超时。
+        return activeContent.TryGetCardImage(cardId, side, out bytes, out contentType, out failure);
     }
 
     private bool TryGetClaimedRoleLocked(string? sessionKey, out string roleId)
