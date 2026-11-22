@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -90,7 +91,11 @@ void main() {
         };
         return payload == null
             ? http.Response('', 404)
-            : http.Response(jsonEncode(payload), 200);
+            : http.Response.bytes(
+                utf8.encode(jsonEncode(payload)),
+                200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
+              );
       }),
     );
     await tester.runAsync(app.poll);
