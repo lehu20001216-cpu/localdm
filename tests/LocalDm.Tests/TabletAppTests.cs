@@ -479,7 +479,11 @@ public sealed class TabletAppTests : IDisposable
         }), ct);
         var firstSource = await client.GetByteArrayAsync("/tablet/role/source/1", ct);
         using var sourceResponse = await client.GetAsync("/tablet/role/source/1", ct);
-        Assert.True(sourceResponse.Headers.CacheControl?.NoStore);
+        Assert.Equal(HttpStatusCode.OK, sourceResponse.StatusCode);
+        Assert.True(sourceResponse.Headers.CacheControl?.Private);
+        Assert.False(sourceResponse.Headers.CacheControl?.NoStore);
+        Assert.Equal(TimeSpan.FromHours(1), sourceResponse.Headers.CacheControl?.MaxAge);
+        Assert.NotNull(sourceResponse.Headers.ETag);
         var secondSource = await client.GetByteArrayAsync("/tablet/role/source/2", ct);
         Assert.NotEqual(firstSource, secondSource);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/role/source/4", ct)).StatusCode);
@@ -489,6 +493,17 @@ public sealed class TabletAppTests : IDisposable
         Assert.Contains("\"roleId\":\"role-2\"", progress, StringComparison.Ordinal);
         Assert.Contains("\"characterOffset\":0", progress, StringComparison.Ordinal);
         Assert.NotEqual(firstSource, await client.GetByteArrayAsync("/tablet/role/source/1", ct));
+        // 即使设备携带换角前的 ETag，服务器也必须先按当前角色授权读取图片，再决定是否返回 304。
+        using (var conditional = new HttpRequestMessage(HttpMethod.Get, "/tablet/role/source/1"))
+        {
+            conditional.Headers.IfNoneMatch.Add(sourceResponse.Headers.ETag!);
+            using var changedRoleResponse = await client.SendAsync(conditional, ct);
+            Assert.Equal(HttpStatusCode.OK, changedRoleResponse.StatusCode);
+            Assert.True(changedRoleResponse.Headers.CacheControl?.Private);
+            Assert.NotNull(changedRoleResponse.Headers.ETag);
+            Assert.NotEqual(sourceResponse.Headers.ETag!.ToString(), changedRoleResponse.Headers.ETag!.ToString());
+            Assert.NotEqual(firstSource, await changedRoleResponse.Content.ReadAsByteArrayAsync(ct));
+        }
         await client.PostAsync("/tablet/release", null, ct);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/role/book", ct)).StatusCode);
         using var anonymous = new HttpClient();

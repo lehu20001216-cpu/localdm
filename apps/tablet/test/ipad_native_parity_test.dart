@@ -68,14 +68,14 @@ void main() {
       expect(find.byTooltip('全屏看这一页'), findsNothing);
     });
 
-    testWidgets('$tag #3 竖屏手指单击页面中间：切换收起控件', (tester) async {
+    testWidgets('$tag #3 竖屏手指单击页面中间：不改变沉浸模式', (tester) async {
       force();
       final state = await pump(tester, portrait, book);
       final before = state.immersive;
       await tester.tapAt(const Offset(410, 600));
       await tester.pump(const Duration(milliseconds: 500)); // 等过双击判定
       await tester.pumpAndSettle();
-      expect(state.immersive, !before);
+      expect(state.immersive, before);
       expect(state.page, 1);
       expect(find.byType(PageViewer), findsNothing);
     });
@@ -121,11 +121,12 @@ void main() {
       // 卡面图片要真解码出来才有尺寸，Flutter 分支才点得到。
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await tester.pump();
-      final face = find.descendant(of: find.byType(FlipCard), matching: find.byType(Image)).first;
-      await tester.longPress(face);
+      // 正反图会在动画期间交替离屏；直接对可见的 FlipCard 区域操作，避免点到旧面 Image。
+      final card = find.byType(FlipCard).first;
+      await tester.longPress(card);
       await tester.pumpAndSettle();
       expect(find.text('看正面'), findsOneWidget);
-      await tester.tap(face);
+      await tester.tap(card);
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(find.byType(CardViewer), findsOneWidget);
@@ -155,11 +156,11 @@ void main() {
     expect(pencilCalls.last.arguments, {'visible': true});
   });
 
-  testWidgets('还没点开线索页时，全部卡正面已在后台预加载（线索页一打开就看得见）', (tester) async {
+  testWidgets('还没点开线索页时，后台按限流批次预加载卡片正面', (tester) async {
     PaintingBinding.instance.imageCache.clear();
     resetCardPreload();
     await pump(tester, landscape, {'stage': 'inGame', 'section': 'book'});
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
     await tester.pump();
 
     final app = AppScope.of(tester.element(find.byType(Scaffold).first));

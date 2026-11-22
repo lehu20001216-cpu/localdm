@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.Cryptography;
+using Microsoft.Net.Http.Headers;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -82,6 +84,17 @@ public static partial class TabletWebHost
             if (context.Request.Path.StartsWithSegments("/tablet"))
             {
                 context.Response.Headers.CacheControl = "no-store";
+                // 图片鉴权由端点完成后才允许私有缓存，动态接口始终 no-store。
+                context.Response.OnStarting(() =>
+                {
+                    if (context.Request.Method == "GET"
+                        && context.Response.StatusCode == StatusCodes.Status200OK
+                        && context.Response.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        context.Response.Headers.CacheControl = "private, max-age=3600";
+                    }
+                    return Task.CompletedTask;
+                });
             }
             if ((context.Request.Path == "/" || context.Request.Path.StartsWithSegments("/app"))
                 && TabletSessions.KeyFor(context) is null)
@@ -248,7 +261,7 @@ public static partial class TabletWebHost
                     var result = state.TryUpdateCardView(
                         key,
                         cardId,
-                        body.Seen ?? true,
+                        body.Seen!.Value,
                         body.ShowBack,
                         body.ExpectedVersion!.Value,
                         body.SessionId!,
@@ -310,8 +323,19 @@ public static partial class TabletWebHost
                     : Results.NotFound();
             }
 
-            return Results.File(bytes, contentType);
+            return CacheImage(bytes, contentType, context);
         }
+
+        // 公开人物图片：仅从审核通过且类型匹配的清单资产读取，不返回本地路径。
+        app.MapGet("/tablet/roles/{roleId}/introduction/image", (string roleId, TabletSpikeState state, HttpContext context) =>
+        {
+            if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
+            var active = state.Content is SwitchableTabletContent sw ? sw.Snapshot.Inner : state.Content;
+            return active is PackageTabletContent content
+                   && content.TryGetPublicRoleImage(roleId, out var bytes, out var type)
+                ? CacheImage(bytes, type, context)
+                : Results.NotFound();
+        });
 
         // 角色本：按认领角色返回已翻开页的章节与块的纯文本（翻开进度由平板长按拆封推进）。
         // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
@@ -453,7 +477,7 @@ public static partial class TabletWebHost
             }
 
             return activeContent.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType)
-                ? Results.File(bytes, contentType)
+                ? CacheImage(bytes, contentType, context)
                 : Results.NotFound();
         }
 
@@ -650,6 +674,14 @@ public static partial class TabletWebHost
         return null;
     }
 
+    private static IResult CacheImage(byte[] bytes, string contentType, HttpContext context)
+    {
+        // 鉴权已在端点完成。FileHttpResult 内建 If-None-Match 处理，只有授权后才有 304。
+        context.Response.Headers.CacheControl = "private, max-age=3600";
+        var tag = new EntityTagHeaderValue($"\"{Convert.ToHexString(SHA256.HashData(bytes))}\"");
+        return Results.File(bytes, contentType, entityTag: tag);
+    }
+
     private static bool TryParseAfter(HttpContext context, out long after)
     {
         after = 0;
@@ -675,7 +707,8 @@ public static partial class TabletWebHost
             if (payload is null
                 || string.IsNullOrWhiteSpace(payload.SessionId)
                 || payload.Generation is not >= 0
-                || payload.ExpectedVersion is not >= 0)
+                || payload.ExpectedVersion is not >= 0
+                || payload.Seen is null)
             {
                 return (false, null);
             }

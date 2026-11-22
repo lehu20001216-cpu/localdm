@@ -192,13 +192,20 @@ void main() {
     pc
       ..title = '新本'
       ..bookFails = true;
+    // 模拟服务采用内存 MockClient；不能把重试连接换成真实的 pc:5188 TCP 连接。
+    state.serverAddress = '';
     await state.poll();
-    expect(state.online, isFalse);
+    expect(state.online, isTrue, reason: '第一次完整轮询失败不能误报已建立的连接断开');
+    await state.poll();
+    expect(state.online, isTrue, reason: '第二次完整轮询失败仍保持在线');
+    await state.poll();
+    expect(state.online, isFalse, reason: '连续第三次失败才显示断线');
 
     // 网络恢复后，即使 catalog.storyTitle 与上一轮相同，也应补拉新本
     pc.bookFails = false;
     await state.poll();
     expect(state.online, isTrue);
+    expect(state.reconnectAttempt, 0);
     expect(state.book.storyTitle, '新本');
   });
 

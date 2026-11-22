@@ -30,6 +30,10 @@ public sealed record TabletManifest
 
     public required IReadOnlyDictionary<string, TabletAsset> Assets { get; init; }
 
+    /// <summary>仅允许经人工明确确认可以在选角前公开的角色介绍；旧包默认没有。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, TabletPublicRoleIntroduction>? PublicRoleIntroductions { get; init; }
+
     /// <summary>旧版 v3 混装字段（v4 起始终为空，Fail-Closed 不再服务）。</summary>
     public IReadOnlyList<string> HandbookPageAssetIds { get; init; } = [];
 
@@ -209,6 +213,14 @@ public sealed record TabletAsset
     public int? PixelHeight { get; init; }
 }
 
+/// <summary>通用候选资料须经人工批准后才能进入选角接口，不从角色本自动提取。</summary>
+public sealed record TabletPublicRoleIntroduction
+{
+    public bool ApprovedForSelection { get; init; }
+    public string? Description { get; init; }
+    public string? ImageAssetId { get; init; }
+}
+
 public enum TabletAssetKind
 {
     CardFront = 0,
@@ -223,6 +235,9 @@ public enum TabletAssetKind
 
     /// <summary>真相复盘原稿页（揭秘前严格禁止读取）。</summary>
     TruthPage = 4,
+
+    /// <summary>经审核可用于选角的公开人物图片。</summary>
+    PublicRoleIntroduction = 5,
 }
 
 /// <summary>整版图上的一格：行、列都从 0 开始，与有效区域左上角对齐。</summary>

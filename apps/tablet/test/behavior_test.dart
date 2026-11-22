@@ -53,11 +53,14 @@ void main() {
     expect(state.catalog.claimedRoles, contains('role-4'));
   });
 
-  testWidgets('竖屏轻点右侧翻到下一页，翻页后控件收起', (tester) async {
+  testWidgets('竖屏轻点右侧翻页不隐式收起控件，显式按钮仍可进入沉浸', (tester) async {
     final state = await pump(tester, const Size(820, 1180), {'stage': 'inGame', 'section': 'book', 'page': '1', 'text': '0'});
     await tester.tapAt(const Offset(800, 600));
     await tester.pumpAndSettle();
     expect(state.page, 2);
+    expect(state.immersive, isFalse);
+    await tester.tap(find.byTooltip('收起控件'));
+    await tester.pumpAndSettle();
     expect(state.immersive, isTrue);
   });
 
@@ -143,9 +146,13 @@ void main() {
     expect(find.text('第 2 页'), findsOneWidget);
   });
 
-  testWidgets('横屏翻页收起控件后，左上角按钮能把导航栏调回来', (tester) async {
+  testWidgets('横屏翻页不隐式收起控件，按钮可进出沉浸', (tester) async {
     final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'book', 'page': '1', 'text': '0'});
     await tester.tapAt(const Offset(1160, 400));
+    await tester.pumpAndSettle();
+    expect(state.page, 3);
+    expect(state.immersive, isFalse);
+    await tester.tap(find.byTooltip('收起控件'));
     await tester.pumpAndSettle();
     expect(state.immersive, isTrue);
     await tester.tap(find.byTooltip('显示导航和控件'));
@@ -153,20 +160,25 @@ void main() {
     expect(state.immersive, isFalse);
   });
 
-  testWidgets('竖屏轻点页面中间收起控件，再点一下调回来', (tester) async {
+  testWidgets('竖屏轻点页面不切换沉浸，使用显式按钮进出', (tester) async {
     final state = await pump(tester, const Size(820, 1180), {'stage': 'inGame', 'section': 'book', 'page': '1', 'text': '0'});
-    // 页面还绑了双击放大，单击要等过了双击判定时间（300ms）才算数。
-    await tester.tapAt(const Offset(410, 600));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(state.immersive, isTrue);
     await tester.tapAt(const Offset(410, 600));
     await tester.pump(const Duration(milliseconds: 400));
     expect(state.immersive, isFalse);
+    await tester.tap(find.byTooltip('收起控件'));
+    await tester.pumpAndSettle();
+    expect(state.immersive, isTrue);
+    await tester.tap(find.byTooltip('显示导航和控件'));
+    await tester.pumpAndSettle();
+    expect(state.immersive, isFalse);
   });
 
-  testWidgets('手册横屏翻页收起控件后，左上角按钮同样能调回', (tester) async {
+  testWidgets('手册横屏翻页不隐式收起控件，显式按钮可进出', (tester) async {
     final state = await pump(tester, const Size(1180, 820), {'stage': 'inGame', 'section': 'handbook'});
     await tester.tapAt(const Offset(1160, 400));
+    await tester.pumpAndSettle();
+    expect(state.immersive, isFalse);
+    await tester.tap(find.byTooltip('收起控件'));
     await tester.pumpAndSettle();
     expect(state.immersive, isTrue);
     await tester.tap(find.byTooltip('显示导航和控件'));

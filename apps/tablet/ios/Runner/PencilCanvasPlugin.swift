@@ -190,13 +190,18 @@ final class DraftPaperBackgroundView: UIView {
   }
 }
 
-private final class PencilImageCache {
+final class PencilImageCache {
   static let shared = PencilImageCache()
   private let cache = NSCache<NSString, UIImage>()
   private let preloadQueue = DispatchQueue(label: "localdm.pencilkit.preload", qos: .utility)
 
   init() {
     cache.countLimit = 60
+    cache.totalCostLimit = 128 * 1024 * 1024
+    // 合成线索图可能超过 NSCache 上限；授权版本化图片可由系统磁盘 URLCache 继续复用。
+    let diskCache = URLCache.shared
+    diskCache.memoryCapacity = max(diskCache.memoryCapacity, 64 * 1024 * 1024)
+    diskCache.diskCapacity = max(diskCache.diskCapacity, 512 * 1024 * 1024)
   }
 
   func image(for key: String) -> UIImage? {
@@ -204,7 +209,8 @@ private final class PencilImageCache {
   }
 
   func set(_ image: UIImage, for key: String) {
-    cache.setObject(image, forKey: key as NSString)
+    let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? Int(image.size.width * image.size.height * 4)
+    cache.setObject(image, forKey: key as NSString, cost: max(0, cost))
   }
 
   func preload(urls: [String], deviceHeader: String?) {

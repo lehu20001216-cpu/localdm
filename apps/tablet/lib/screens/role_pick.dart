@@ -47,7 +47,9 @@ class RolePickScreen extends StatelessWidget {
                   crossAxisCount: columns,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 16,
-                  childAspectRatio: 1.2, // 4–6 个角色在 iPad 横屏一屏放下，不用滚
+                  childAspectRatio: app.catalog.roles.any((r) => r.publicDescription != null || r.publicImageUrl != null)
+                      ? 0.92
+                      : 1.2, // 有公开介绍时给按钮留出空间，旧包保持原尺寸
                   children: [for (final r in app.catalog.roles) _RoleTile(role: r, taken: !app.ownsOrFree(r.roleId))],
                 ),
               ),
@@ -88,20 +90,56 @@ class _RoleTile extends StatelessWidget {
               Expanded(
                 child: Center(
                   child: CircleAvatar(
-                    radius: 40,
+                    radius: role.publicDescription != null || role.publicImageUrl != null ? 30 : 40,
                     backgroundColor: taken ? scheme.surfaceContainerHighest : scheme.primaryContainer,
                     child: taken
                         ? Icon(Icons.lock_outline_rounded, size: 36, color: scheme.onSurfaceVariant)
-                        : Text(mark, style: TextStyle(fontSize: 40, fontWeight: FontWeight.w600, color: scheme.onPrimaryContainer)),
+                        : Text(mark, style: TextStyle(fontSize: role.publicDescription != null || role.publicImageUrl != null ? 30 : 40, fontWeight: FontWeight.w600, color: scheme.onPrimaryContainer)),
                   ),
                 ),
               ),
               Text(role.displayName, style: text.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               Text(taken ? '已被认领' : '可以选', style: text.bodyMedium?.copyWith(color: taken ? scheme.onSurfaceVariant : scheme.primary)),
+              if (role.publicDescription != null || role.publicImageUrl != null)
+                TextButton.icon(
+                  onPressed: () => _showPublicIntroduction(context, role),
+                  icon: const Icon(Icons.info_outline_rounded, size: 18),
+                  label: const Text('人物介绍'),
+                ),
             ]),
           ),
         ),
+      ),
+    );
+  }
+
+  void _showPublicIntroduction(BuildContext context, Role role) {
+    final app = AppScope.of(context);
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${role.displayName} · 人物介绍'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (role.publicImageUrl != null)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 400),
+                  child: Image(image: app.image(role.publicImageUrl!, ''), fit: BoxFit.contain),
+                ),
+              if (role.publicDescription != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: SelectableText(role.publicDescription!),
+                ),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('关闭')),
+        ],
       ),
     );
   }
