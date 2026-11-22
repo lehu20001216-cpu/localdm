@@ -58,7 +58,7 @@
                             Style="{StaticResource TopBarButton}"
                             Visibility="{Binding ShowBackToChat, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE8BD;" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
+                            <Path Data="M3,3 L13,3 Q15,3 15,5 L15,11 Q15,13 13,13 L8,13 L4,16 L4,13 L3,13 Q1,13 1,11 L1,5 Q1,3 3,3" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" />
                             <TextBlock Text="回到对话" />
                         </StackPanel>
                     </Button>
@@ -66,7 +66,7 @@
                             Style="{StaticResource TopBarButton}"
                             Visibility="{Binding HasPublicHandbook, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE82D;" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
+                            <Path Data="M2,3 L7,2 L7,15 L2,14 Z M7,2 L14,3 L14,14 L7,15" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" />
                             <TextBlock Text="公开流程手册" />
                         </StackPanel>
                     </Button>
@@ -74,7 +74,7 @@
                             Style="{StaticResource TopBarButton}"
                             Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
+                            <Path Data="M2,5 L8,2 L14,5 L8,8 Z M2,9 L8,12 L14,9 M2,12 L8,15 L14,12" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" />
                             <TextBlock Text="已公开材料" />
                         </StackPanel>
                     </Button>
@@ -89,8 +89,7 @@
                     Background="{DynamicResource SealWash}"
                     Visibility="{Binding Session.IsPausedNow, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE769;" Style="{StaticResource Icon}" FontSize="13"
-                               Foreground="{DynamicResource OnSealWash}" Margin="0,0,10,0" />
+                    <Path Data="M5,3 L5,13 M11,3 L11,13" Style="{StaticResource LinearIcon}" Stroke="{DynamicResource OnSealWash}" Margin="0,0,10,0" />
                     <TextBlock Text="本局已暂停，进度已保存。你仍然可以提问；准备继续时，点左下「继续本局」。"
                                FontSize="13" Foreground="{DynamicResource OnSealWash}" TextWrapping="Wrap" />
                 </StackPanel>
@@ -106,8 +105,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="14"
-                               Foreground="{DynamicResource SealDeep}" Margin="0,0,10,0" />
+                    <Path Data="M8,2 L15,14 L1,14 Z M8,6 L8,10 M8,12 L8,12" Style="{StaticResource LinearIcon}" Stroke="{DynamicResource SealDeep}" Margin="0,0,10,0" />
                     <TextBlock Grid.Column="1" Text="{Binding PublicSyncErrorText}" TextWrapping="Wrap"
                                FontSize="13" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
                     <Button Grid.Column="2" Content="重试同步" Command="{Binding RetryPublicSyncCommand}"
@@ -134,8 +132,7 @@
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource SealWash}"
                                                 VerticalAlignment="Center" Margin="0,0,10,0">
-                                            <TextBlock Text="&#xE767;" Style="{StaticResource Icon}" FontSize="11"
-                                                       Foreground="{DynamicResource OnSealWash}" />
+                                            <Path Data="M8,1 L9.5,6.5 L15,8 L9.5,9.5 L8,15 L6.5,9.5 L1,8 L6.5,6.5 Z" Style="{StaticResource LinearIcon}" Stroke="{DynamicResource OnSealWash}" />
                                         </Border>
                                         <TextBlock Text="{Binding AuthorName}" FontSize="13" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource Seal}" VerticalAlignment="Center" />
@@ -160,7 +157,7 @@
                                                 Width="26" Height="26" Margin="4,0,0,0" ToolTip="重播这一段"
                                                 AutomationProperties.Name="重播"
                                                 Visibility="{Binding CanReplay, Converter={StaticResource BoolToVisibility}}">
-                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" />
+                                            <Path Data="M4,2 L13,8 L4,14 Z" Style="{StaticResource LinearIcon}"  />
                                         </Button>
                                     </StackPanel>
                                     <TextBlock x:Name="HostProse" controls:MarkdownInlineBehavior.Text="{Binding Text}" Style="{StaticResource ChatBody}"
@@ -337,8 +334,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="14"
-                                               Foreground="{DynamicResource Silver}" Margin="0,0,12,0" />
+                                    <Path Data="M2,5 L8,2 L14,5 L8,8 Z M2,9 L8,12 L14,9 M2,12 L8,15 L14,12" Style="{StaticResource LinearIcon}" Stroke="{DynamicResource Silver}" Margin="0,0,12,0" />
                                     <TextBlock Grid.Column="1" Text="{Binding}" FontSize="15" VerticalAlignment="Center"
                                                Foreground="{DynamicResource Ink}" />
                                     <TextBlock Grid.Column="2" Text="已发放" Style="{StaticResource ChatMeta}"
@@ -578,7 +574,7 @@
                                 </Style>
                             </Button.Style>
                             <!-- 图标放进带 Icon 样式的 TextBlock：按钮上的 FontFamily 会被隐式 TextBlock 样式盖成正文字体，显示成方框 -->
-                            <TextBlock Text="&#xE720;" Style="{StaticResource Icon}" FontSize="15" />
+                            <Path Data="M6,3 Q6,1 8,1 Q10,1 10,3 L10,9 Q10,12 8,12 Q6,12 6,9 Z M3,8 Q3,14 8,14 Q13,14 13,8 M8,14 L8,16 M5,16 L11,16" Style="{StaticResource LinearIcon}"  />
                         </Button>
 
                         <!-- 停止随忙碌出现；空输入时发送不可点 -->
@@ -588,13 +584,13 @@
                                 Foreground="{DynamicResource Paper}"
                                 ToolTip="停止生成或朗读"
                                 Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" FontSize="12" />
+                            <Path Data="M4,4 L12,4 L12,12 L4,12 Z" Style="{StaticResource LinearIcon}"  />
                         </Button>
                         <Button x:Name="SendButton" Grid.Column="2" Width="36" Height="36" VerticalAlignment="Bottom"
                                 Command="{Binding SendCommand}" Style="{StaticResource SendButton}"
                                 IsEnabled="{Binding CanSend}" ToolTip="发送（Enter）· Shift+Enter 换行 · 中文组合输入不会误发"
                                 Visibility="{Binding ShowStop, Converter={StaticResource InverseBoolToVisibility}}">
-                            <TextBlock Text="&#xE74A;" Style="{StaticResource Icon}" FontSize="14" />
+                            <Path Data="M2,7 L14,2 L9,14 L7,9 L2,7 Z M7,9 L14,2" Style="{StaticResource LinearIcon}"  />
                         </Button>
                     </Grid>
                 </Border>
