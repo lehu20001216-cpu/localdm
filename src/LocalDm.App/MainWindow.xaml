@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:LocalDm.App.ViewModels"
         xmlns:views="clr-namespace:LocalDm.App.Views"
-        Title="绘合·Paletale" Icon="Assets/app.ico" Height="860" Width="1360" MinHeight="560" MinWidth="1040"
+        Title="LocalDm" Icon="Assets/app.ico" Height="860" Width="1360" MinHeight="560" MinWidth="1040"
         WindowStartupLocation="CenterScreen"
-        FontFamily="{DynamicResource BodyFace}" FontSize="15"
+        FontFamily="{DynamicResource BodyFace}" FontSize="14"
         Foreground="{DynamicResource Ink}"
         Background="{DynamicResource Paper}"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
@@ -55,174 +55,139 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <Grid x:Name="UiScaleRoot" SizeChanged="OnRootSizeChanged">
-        <!--
-            整窗缩放：放在内容根的 LayoutTransform 上，布局跟着一起缩放，
-            放大后按钮与左栏才会落到真实的可用范围里。
-        -->
+
+    <Grid x:Name="UiScaleRoot" SizeChanged="OnRootSizeChanged" UseLayoutRounding="True" SnapsToDevicePixels="True">
         <Grid.LayoutTransform>
             <ScaleTransform x:Name="UiScale" ScaleX="1" ScaleY="1" />
         </Grid.LayoutTransform>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
+        <!-- 集成式顶部导航：剧本库 / 本局 / 设置，不再使用双层左竖栏 -->
+        <Border x:Name="GlobalTopBar" Grid.Row="0" Height="44" BorderBrush="{DynamicResource Rule}"
+                BorderThickness="0,0,0,1" Background="{DynamicResource PaperDeep}" Padding="14,0">
+            <DockPanel LastChildFill="True">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ModelStatusLine}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center"
+                               Margin="0,0,12,0" />
+                    <Button x:Name="RailStopButton" DataContext="{Binding Host}"
+                            Command="{Binding StopCommand}" Content="停止" AutomationProperties.Name="停止"
+                            Style="{StaticResource TopBarButton}" Margin="0,0,6,0"
+                            Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" />
+                    <Button x:Name="NavTablet" Content="平板连接" AutomationProperties.Name="平板"
+                            Click="OnTabletEntryClick" Style="{StaticResource TopBarButton}" Margin="0,0,6,0" />
+                    <Button x:Name="PhaseDial" Content="环节详情" AutomationProperties.Name="环节面板"
+                            Click="OnDialClick" Style="{StaticResource TopBarButton}" Margin="0"
+                            Visibility="{Binding IsHostActive, Converter={StaticResource BoolToVisibility}}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="LocalDm" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Foreground="{DynamicResource Ink}" Margin="2,0,22,0" />
+                    <Button x:Name="NavLibrary" Content="剧本库" Command="{Binding ShowLibraryCommand}"
+                            AutomationProperties.Name="剧本库" Tag="{Binding IsLibraryActive}"
+                            Style="{StaticResource TopBarButton}" Margin="0,0,4,0" />
+                    <Button x:Name="NavSession" Content="本局" Command="{Binding ShowHostCommand}"
+                            AutomationProperties.Name="本局" Tag="{Binding IsHostActive}"
+                            Visibility="{Binding HasSession, Converter={StaticResource BoolToVisibility}}"
+                            Style="{StaticResource TopBarButton}" Margin="0,0,4,0" />
+                    <Button x:Name="NavSetup" Content="设置" Command="{Binding ShowSetupCommand}"
+                            AutomationProperties.Name="设置" Tag="{Binding IsSetupActive}"
+                            Style="{StaticResource TopBarButton}" Margin="0,0,14,0" />
+                    <TextBlock Text="{Binding Host.Session.PublicTitle}" Style="{StaticResource ChatMeta}"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="240"
+                               Visibility="{Binding HasSession, Converter={StaticResource BoolToVisibility}}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
 
-        <!--
-            ===== 导航栏 =====
-            顶上是环节表盘，中间是去哪一页，底部是停止与平板入口。
-            和环节面板同一层底色，读起来是一整条侧栏；窗口变矮、缩放变大时整栏滚动。
-        -->
-        <Border x:Name="NavRailBorder" Grid.Column="0" Width="76" Background="{DynamicResource PaperDeep}"
-                BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,1,0">
-            <ScrollViewer x:Name="RailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <!-- 边距放在两组按钮上，不放在这个 Grid 上：它和视口一样高，再加边距就永远多出一截要滚 -->
-                <Grid MinHeight="{Binding ViewportHeight, ElementName=RailScroll}">
+        <!-- 可水平滚动的真实阶段数据，当前阶段在窄屏下仍可访问 -->
+        <Border Grid.Row="1" Height="38" Background="{DynamicResource Paper}"
+                BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1"
+                Visibility="{Binding IsHostActive, Converter={StaticResource BoolToVisibility}}">
+            <DockPanel LastChildFill="True">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <Button Command="{Binding Host.ShowPublicHandbookCommand}" Content="流程手册"
+                            Style="{StaticResource TopBarButton}" Margin="0,0,6,0" />
+                    <Button Command="{Binding Host.ShowMaterialsCommand}" Content="已公开材料"
+                            Style="{StaticResource TopBarButton}" Margin="0,0,10,0" />
+                </StackPanel>
+                <ScrollViewer x:Name="PhaseStepper" Height="38"
+                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                              Margin="12,0,8,0">
+                    <ItemsControl x:Name="PhaseRail" ItemsSource="{Binding Host.Session.PhaseRail}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border x:Name="PhaseTab" Background="Transparent" CornerRadius="6"
+                                        BorderBrush="Transparent" BorderThickness="1" Padding="9,4" Margin="1,3">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="16" Height="16" Margin="0,0,7,0">
+                                            <Ellipse Stroke="{DynamicResource Muted}" StrokeThickness="1" />
+                                            <TextBlock x:Name="PhaseNumber" Text="{Binding Number}" FontSize="10"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource Muted}" />
+                                            <Path x:Name="CompletedMark" Data="M3,8 L7,12 L13,4" Visibility="Collapsed"
+                                                  Stroke="{DynamicResource SuccessText}" StrokeThickness="1.5"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Grid>
+                                        <TextBlock x:Name="PhaseName" Text="{Binding Title}" FontSize="12"
+                                                   Foreground="{DynamicResource Muted}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsPast}" Value="True">
+                                        <Setter TargetName="CompletedMark" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="PhaseNumber" Property="Visibility" Value="Collapsed" />
+                                        <Setter TargetName="PhaseName" Property="Foreground" Value="{DynamicResource InkSoft}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                        <Setter TargetName="PhaseTab" Property="Background" Value="{DynamicResource Bubble}" />
+                                        <Setter TargetName="PhaseTab" Property="BorderBrush" Value="{DynamicResource BorderInteractive}" />
+                                        <Setter TargetName="PhaseNumber" Property="Foreground" Value="{DynamicResource Seal}" />
+                                        <Setter TargetName="PhaseName" Property="Foreground" Value="{DynamicResource Ink}" />
+                                        <Setter TargetName="PhaseName" Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Background="{DynamicResource Paper}">
+                <ContentControl Content="{Binding Current}" />
+            </Border>
+
+            <!-- 右侧详情和操作面板。所有敏感业务动作仍调用原命令。 -->
+            <Border x:Name="PhasePanel" Grid.Column="1" Width="296" ClipToBounds="True"
+                    Background="{DynamicResource PaperDeep}"
+                    BorderBrush="{DynamicResource Rule}" BorderThickness="1,0,0,0"
+                    DataContext="{Binding Host}"
+                    Visibility="{Binding DataContext.IsHostActive,
+                        RelativeSource={RelativeSource AncestorType=Window},
+                        Converter={StaticResource BoolToVisibility}}">
+                <Grid Width="295" HorizontalAlignment="Left">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-
-                    <StackPanel Grid.Row="0" Margin="0,20,0,0">
-                        <!-- 环节表盘：一眼看到第几环；点它收起或展开环节面板 -->
-                        <Button x:Name="PhaseDial" Click="OnDialClick" Margin="0,0,0,26" Cursor="Hand"
-                                AutomationProperties.Name="环节面板" ToolTip="收起或展开环节面板"
-                                Visibility="{Binding IsHostActive, Converter={StaticResource BoolToVisibility}}">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Grid Width="44" Height="44" Background="Transparent" HorizontalAlignment="Center">
-                                        <Ellipse x:Name="Track" Stroke="{DynamicResource Rule}" StrokeThickness="3" Margin="1.5" />
-                                        <Path Stroke="{DynamicResource Seal}" StrokeThickness="3"
-                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                              Data="{Binding Host.Session.PhaseFraction, Converter={StaticResource ProgressArc}}" />
-                                        <TextBlock Text="{Binding Host.Session.PhaseProgress}" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource Ink}"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Grid>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Track" Property="Stroke" Value="{DynamicResource BorderInteractive}" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
-
-                        <Button x:Name="NavLibrary" Content="&#xE8F1;" AutomationProperties.Name="剧本库"
-                                Style="{StaticResource NavRailButton}" Tag="{Binding IsLibraryActive}"
-                                Command="{Binding ShowLibraryCommand}" />
-                        <Button x:Name="NavSession" Content="&#xE8BD;" AutomationProperties.Name="本局"
-                                Style="{StaticResource NavRailButton}" Tag="{Binding IsHostActive}"
-                                Command="{Binding ShowHostCommand}"
-                                Visibility="{Binding HasSession, Converter={StaticResource BoolToVisibility}}" />
-                        <Button x:Name="NavSetup" Content="&#xE713;" AutomationProperties.Name="设置"
-                                Style="{StaticResource NavRailButton}" Tag="{Binding IsSetupActive}"
-                                Command="{Binding ShowSetupCommand}"
-                                ToolTip="{Binding ModelStatusLine}" />
-                        <TextBlock Text="未选模型" FontSize="12" HorizontalAlignment="Center"
-                                   Foreground="{DynamicResource SealDeep}" Margin="0,-6,0,10"
-                                   Visibility="{Binding IsModelMissing, Converter={StaticResource BoolToVisibility}}" />
-                    </StackPanel>
-
-                    <StackPanel Grid.Row="2" DataContext="{Binding Host}" Margin="0,0,0,16">
-                        <!--
-                            停止放在导航栏而不是输入区里：生成或播音期间可能已经切到
-                            「公开材料与复盘」或设置页，那时输入区是折叠的，只在输入区放停止键就找不到它。
-                        -->
-                        <Button x:Name="RailStopButton" Content="&#xE71A;" AutomationProperties.Name="停止"
-                                Style="{StaticResource NavRailButton}" Command="{Binding StopCommand}"
-                                ToolTip="停止生成或朗读，游戏进度不变"
-                                Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" />
-                        <Button x:Name="NavTablet" Content="&#xED14;" AutomationProperties.Name="平板"
-                                Style="{StaticResource NavRailButton}" Click="OnTabletEntryClick" Margin="0"
-                                ToolTip="{Binding DataContext.Library.Tablet.SelectedAddress,
-                                                  RelativeSource={RelativeSource AncestorType=Window},
-                                                  TargetNullValue=点开看大二维码，平板扫码加入}" />
-                    </StackPanel>
-                </Grid>
-            </ScrollViewer>
-        </Border>
-
-        <!--
-            ===== 环节面板 =====
-            只管「现在到哪、还差什么、我能做什么」。上半是这一局的进度，下半钉住动作：
-            进度可以滚，按钮永远在原地。窗口窄时自动收起，点表盘再展开。
-        -->
-        <Border x:Name="PhasePanel" Grid.Column="1" Width="288" ClipToBounds="True"
-                Background="{DynamicResource PaperDeep}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,1,0"
-                DataContext="{Binding Host}"
-                Visibility="{Binding DataContext.IsHostActive,
-                                     RelativeSource={RelativeSource AncestorType=Window},
-                                     Converter={StaticResource BoolToVisibility}}">
-            <Grid Width="287" HorizontalAlignment="Left">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <ScrollViewer x:Name="PhasePanelScroll" Grid.Row="0"
-                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="16,22,18,12">
-                        <TextBlock Text="{Binding Session.PlayerCount, StringFormat={}{0} 位玩家}"
-                                   Style="{StaticResource Eyebrow}" Margin="6,0,0,0" />
-                        <TextBlock Text="{Binding Session.PublicTitle}" Style="{StaticResource RailTitle}" Margin="6,6,0,20" />
-
-                        <!-- 环节列表：走过的打勾，当前的整行亮起，没到的只有序号 -->
-                        <ItemsControl x:Name="PhaseRail" ItemsSource="{Binding Session.PhaseRail}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="0,0,0,2" Height="38">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="38" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border x:Name="PhaseRowBg" Grid.ColumnSpan="3" CornerRadius="10" Background="Transparent" />
-                                        <Border x:Name="Badge" Width="22" Height="22" CornerRadius="11" Margin="8,0,0,0"
-                                                HorizontalAlignment="Left" BorderThickness="1.5"
-                                                BorderBrush="{DynamicResource Rule}" Background="Transparent">
-                                            <Grid>
-                                                <TextBlock x:Name="Num" Text="{Binding Number}" FontSize="12"
-                                                           Foreground="{DynamicResource Muted}"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                <TextBlock x:Name="Tick" Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="11"
-                                                           Foreground="{DynamicResource Muted}" Visibility="Collapsed" />
-                                            </Grid>
-                                        </Border>
-                                        <TextBlock x:Name="Title" Grid.Column="1" Text="{Binding Title}" FontSize="14"
-                                                   Foreground="{DynamicResource Muted}" Margin="4,0,0,0"
-                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="2" Text="{Binding Status}" FontSize="12"
-                                                   Foreground="{DynamicResource Seal}" VerticalAlignment="Center"
-                                                   Margin="6,0,10,0" />
-                                    </Grid>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsPast}" Value="True">
-                                            <Setter TargetName="Badge" Property="BorderBrush" Value="Transparent" />
-                                            <Setter TargetName="Badge" Property="Background" Value="{DynamicResource Bubble}" />
-                                            <Setter TargetName="Num" Property="Visibility" Value="Collapsed" />
-                                            <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
-                                            <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource InkSoft}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
-                                            <Setter TargetName="PhaseRowBg" Property="Background" Value="{DynamicResource Bubble}" />
-                                            <Setter TargetName="Badge" Property="BorderBrush" Value="{DynamicResource Seal}" />
-                                            <Setter TargetName="Badge" Property="Background" Value="{DynamicResource Seal}" />
-                                            <Setter TargetName="Num" Property="Foreground" Value="{DynamicResource OnSeal}" />
-                                            <Setter TargetName="Num" Property="FontWeight" Value="Bold" />
-                                            <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource Ink}" />
-                                            <Setter TargetName="Title" Property="FontWeight" Value="SemiBold" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <!-- 当前环节要做的事：剧本给的那一句，加上进入下一环的条件 -->
-                        <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                    <ScrollViewer x:Name="PhasePanelScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="14,18,14,10">
+                            <TextBlock Text="当前指引" Style="{StaticResource Eyebrow}" Margin="0,0,0,10" />
+                                                    <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
                                 CornerRadius="12" Padding="14,12" Margin="0,14,0,0">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -245,11 +210,26 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- ===== 可用动作：点一下就是确认 ===== -->
-                <Border Grid.Row="1" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Padding="16,14,18,12">
+                            <TextBlock Text="已公开材料" Style="{StaticResource Eyebrow}" Margin="0,20,0,8" />
+                            <Border Background="{DynamicResource PaperDim}" CornerRadius="8" Padding="12">
+                                <ItemsControl ItemsSource="{Binding Session.ReleasedMaterials}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" FontSize="12" Foreground="{DynamicResource InkSoft}"
+                                                       TextTrimming="CharacterEllipsis" Margin="0,3" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                            <TextBlock Text="平板状态" Style="{StaticResource Eyebrow}" Margin="0,20,0,8" />
+                            <TextBlock Text="{Binding DataContext.Library.Tablet.Status,
+                                RelativeSource={RelativeSource AncestorType=Window}}"
+                                FontSize="12" Foreground="{DynamicResource InkSoft}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" MaxHeight="360"
+                                  HorizontalScrollBarVisibility="Disabled">
+                                        <Border BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Padding="16,14,18,12">
                     <StackPanel>
                         <Button x:Name="StartButton" Content="{Binding Session.StartLabel}"
                                 Command="{Binding Session.StartCommand}"
@@ -382,28 +362,24 @@
                         </Grid>
                     </StackPanel>
                 </Border>
-            </Grid>
-        </Border>
-
-        <!-- 主区：对话 / 公开材料 / 剧本库 / 设置 -->
-        <Border Grid.Column="2" Background="{DynamicResource Paper}">
-            <ContentControl Content="{Binding Current}" />
-        </Border>
-
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
         <!--
             ===== 重新开始的确认面板 =====
             不可撤销，所以从底部滑出、背景压暗；点暗处等于取消。
             放在 UiScaleRoot 里面横跨三列：跟着整窗缩放一起变大。
         -->
-        <Grid x:Name="RestartSheet" Grid.ColumnSpan="3" DataContext="{Binding Host.Session}"
+        <Grid x:Name="RestartSheet" Grid.RowSpan="3" DataContext="{Binding Host.Session}"
               Visibility="{Binding IsRestartConfirming, Converter={StaticResource BoolToVisibility}}">
             <Border Background="{DynamicResource Scrim}" MouseLeftButtonDown="OnScrimClick" />
             <Grid Style="{StaticResource RiseIn}" VerticalAlignment="Bottom" HorizontalAlignment="Center"
                   Width="520" MaxWidth="{Binding ActualWidth, ElementName=UiScaleRoot}" Margin="0,0,0,24">
-                <Border Style="{StaticResource SheetShadowLayer}" CornerRadius="20" />
+                <Border Style="{StaticResource SheetShadowLayer}" CornerRadius="12" />
                 <Border x:Name="RestartSheetCard"
                         Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                        CornerRadius="20" Padding="28,26,28,24">
+                        CornerRadius="12" Padding="28,26,28,24">
                     <StackPanel>
                         <TextBlock Text="重新开始本局？" Style="{StaticResource DisplaySmall}" />
                         <TextBlock Text="{Binding RestartWarning}" FontSize="14" LineHeight="23" TextWrapping="Wrap"
@@ -432,15 +408,15 @@
             挂在 UiScaleRoot 内横跨三列，天然跟随 Ctrl+滚轮 整窗缩放与深浅主题热切换；
             点暗处遮罩或按 Esc 收起。
         -->
-        <Grid x:Name="TabletJoinSheet" Grid.ColumnSpan="3" Visibility="Collapsed">
+        <Grid x:Name="TabletJoinSheet" Grid.RowSpan="3" Visibility="Collapsed">
             <Border Background="{DynamicResource Scrim}" MouseLeftButtonDown="OnTabletScrimClick" />
             <Grid Style="{StaticResource RiseIn}" VerticalAlignment="Center" HorizontalAlignment="Center"
                   MaxHeight="700" MaxWidth="{Binding ActualWidth, ElementName=UiScaleRoot}">
-                <Border Style="{StaticResource SheetShadowLayer}" CornerRadius="22" />
+                <Border Style="{StaticResource SheetShadowLayer}" CornerRadius="12" />
                 <Border x:Name="TabletJoinSheetCard"
                         Background="{DynamicResource PaperDim}"
                         BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                        CornerRadius="22" Padding="6">
+                        CornerRadius="12" Padding="6">
                     <Grid>
                         <views:TabletJoinPanel x:Name="InWindowTabletJoinPanel" DataContext="{Binding Library.Tablet}" />
                         <Button x:Name="CloseTabletSheetButton" Click="OnCloseTabletSheetClick"
@@ -453,5 +429,6 @@
                 </Border>
             </Grid>
         </Grid>
+
     </Grid>
 </Window>
