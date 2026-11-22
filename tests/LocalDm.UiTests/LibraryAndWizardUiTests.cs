@@ -1,3 +1,4 @@
+using System.Windows.Controls.Primitives;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -91,11 +92,10 @@ public sealed class LibraryAndWizardUiTests
                 var list = Assert.IsType<ListBox>(view!.FindName("PackageList"));
                 Assert.Equal(Visibility.Visible, list.Visibility);
 
-                // 内容区 MaxWidth=960
-                var scroll = FindVisual<ScrollViewer>(view);
-                Assert.NotNull(scroll);
-                var innerContent = Assert.IsAssignableFrom<FrameworkElement>(scroll!.Content);
-                Assert.Equal(960, innerContent.MaxWidth);
+                // 现采用左侧自适应三列网格，标准桌面应保留实际网格空间。
+                var libraryGrid = Assert.IsType<Grid>(view.Content);
+                Assert.True(libraryGrid.ActualWidth > 0);
+                Assert.NotNull(FindVisual<UniformGrid>(list));
 
                 var containers = new List<ListBoxItem>();
                 for (var i = 0; i < list.Items.Count; i++)
@@ -128,7 +128,7 @@ public sealed class LibraryAndWizardUiTests
                 Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(unselectedRing!.BorderBrush).Color);
 
                 // 「重新整理流程」升级为轻量次级按钮（有边框）
-                var refineBtn = FindVisual<Button>(selectedItem, b => Equals(b.Content, "重新整理流程"));
+                var refineBtn = FindVisual<Button>(selectedItem, b => Equals(b.Content, "整理"));
                 Assert.NotNull(refineBtn);
                 Assert.NotEqual(0, refineBtn!.BorderThickness.Left);
 
