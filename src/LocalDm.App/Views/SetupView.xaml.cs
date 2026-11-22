@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 
 namespace LocalDm.App.Views;
@@ -11,5 +12,12 @@ public partial class SetupView : UserControl
     public SetupView()
     {
         InitializeComponent();
+    }
+
+    /// <summary>左侧分类锚点仅滚动页面，不更改设置的保存语义。</summary>
+    private void OnSettingsCategoryClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string targetName } && FindName(targetName) is FrameworkElement section)
+            section.BringIntoView();
     }
 }
