@@ -31,8 +31,8 @@ public sealed record TabletManifest
     public required IReadOnlyDictionary<string, TabletAsset> Assets { get; init; }
 
     /// <summary>仅允许经人工明确确认可以在选角前公开的角色介绍；旧包默认没有。</summary>
-    public IReadOnlyDictionary<string, TabletPublicRoleIntroduction> PublicRoleIntroductions { get; init; }
-        = new Dictionary<string, TabletPublicRoleIntroduction>(StringComparer.Ordinal);
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, TabletPublicRoleIntroduction>? PublicRoleIntroductions { get; init; }
 
     /// <summary>旧版 v3 混装字段（v4 起始终为空，Fail-Closed 不再服务）。</summary>
     public IReadOnlyList<string> HandbookPageAssetIds { get; init; } = [];
