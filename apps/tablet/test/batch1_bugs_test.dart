@@ -464,6 +464,11 @@ void main() {
   testWidgets('Network_failure_does_not_strand_card_view_queue', (tester) async {
     final pc = _FakeCardServer();
     final state = await _connectedState(tester, pc);
+    // 模拟已认领角色并获得 public 权威会话；只有进入本局后才允许提交或重试 seen。
+    state.stage = Stage.inGame;
+    state.myRoleId = 'role-1';
+    await tester.runAsync(state.poll);
+    expect(state.sessionId, pc.sessionId);
 
     final firstGate = Completer<http.Response>();
     pc.viewOverride = (cardId, body) => firstGate.future;
