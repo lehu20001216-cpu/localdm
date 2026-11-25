@@ -568,7 +568,7 @@
                                     <Button.ContentTemplate>
                                         <DataTemplate>
                                             <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"
-                                                       FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                       FontSize="{StaticResource TypeCaption}" />
                                         </DataTemplate>
                                     </Button.ContentTemplate>
                                 </Button>
@@ -580,7 +580,7 @@
                                     <Button.ContentTemplate>
                                         <DataTemplate>
                                             <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"
-                                                       FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                       FontSize="{StaticResource TypeCaption}" />
                                         </DataTemplate>
                                     </Button.ContentTemplate>
                                 </Button>
