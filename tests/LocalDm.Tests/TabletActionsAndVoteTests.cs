@@ -97,9 +97,8 @@ public sealed class TabletActionsAndVoteTests
             var content = new FakeTabletContent();
             var roles = content.Roles;
             var speech = new RecordingSpeech();
-            var port = FreePort();
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root, speech);
-            await app.StartAsync(ct);
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, speech);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var state = app.Services.GetRequiredService<TabletSpikeState>();
@@ -147,9 +146,8 @@ public sealed class TabletActionsAndVoteTests
         {
             var content = new FakeTabletContent();
             var roles = content.Roles;
-            var port = FreePort();
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root, new RecordingSpeech());
-            await app.StartAsync(ct);
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, new RecordingSpeech());
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var state = app.Services.GetRequiredService<TabletSpikeState>();
@@ -213,15 +211,14 @@ public sealed class TabletActionsAndVoteTests
                 HostSpeaking = false,
             };
 
-            var port = FreePort();
             var app = TabletWebHost.Create(
                 content,
                 new EmptyPublicFeedSource(),
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root,
                 ui: new FakeUiSource(projection),
                 flow: flow);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var clients = new List<HttpClient>();
@@ -344,9 +341,8 @@ public sealed class TabletActionsAndVoteTests
                 HostSpeaking = false,
             };
 
-            var port = FreePort();
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root, ui: new FakeUiSource(projection), flow: flow);
-            await app.StartAsync(ct);
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, ui: new FakeUiSource(projection), flow: flow);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var clients = new List<HttpClient>();
@@ -439,9 +435,8 @@ public sealed class TabletActionsAndVoteTests
             TabletUiProjection BuildProj() => TabletUiProjector.Project(pkg, session, feed, false, false);
             var dynamicUi = new DynamicUiSource(() => BuildProj());
 
-            var port = FreePort();
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root, ui: dynamicUi, flow: flow);
-            await app.StartAsync(ct);
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, ui: dynamicUi, flow: flow);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 using var client0 = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
@@ -492,12 +487,4 @@ public sealed class TabletActionsAndVoteTests
             Task.FromResult<TabletUiProjection?>(factory() with { HostBusy = hostBusy, HostSpeaking = hostSpeaking });
     }
 
-    private static int FreePort()
-    {
-        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 }
