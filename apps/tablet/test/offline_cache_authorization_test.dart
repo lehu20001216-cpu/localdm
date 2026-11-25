@@ -44,4 +44,25 @@ void main() {
     await prepare;
     expect(cache.has(hidden), isFalse);
   });
+  test('offline_cache_adapters_enforce_full_identity_authorization_revision_and_async_isolation', () async {
+    final dir = Directory.systemTemp.createTempSync('cache-origin-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final cache = OfflineReaderCache.at(dir.path);
+    const a = ReaderCacheScope(server: 'http://PC:80', device: 'd', package: 'p',
+      session: 's', role: 'r', generation: 1, revision: 'v');
+    const b = ReaderCacheScope(server: 'http://pc/', device: 'd', package: 'p',
+      session: 's', role: 'r', generation: 1, revision: 'v');
+    const path = '/tablet/role/source/1';
+    await cache.activate(a, {path});
+    await cache.prepare((_) async => Uint8List.fromList([1, 2]));
+    await cache.saveSnapshot(a.server, a.device, {'identity': a.identity}, () => true);
+    final reopened = OfflineReaderCache.at(dir.path);
+    await reopened.activate(b, {path});
+    expect(reopened.has(path), isTrue);
+    expect(await reopened.readSnapshot(b.server, b.device), {'identity': b.identity});
+    await reopened.activate(b, {});
+    expect(reopened.has(path), isFalse);
+    await reopened.forgetSnapshot(b.server, b.device);
+    expect(await cache.readSnapshot(a.server, a.device), isNull);
+  });
 }

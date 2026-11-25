@@ -35,7 +35,7 @@ public sealed class ModernActionHierarchyTests
                 host.ShowPublicHandbook = surface == "handbook";
                 await UiScaleVisualTests.WaitForRenderAsync();
                 var buttons = UiScaleVisualTests.Visuals<Button>(window.UiRoot)
-                    .Where(b => !UiScaleVisualTests.EffectiveBounds(b, window.UiRoot).IsEmpty).ToArray();
+                    .Where(b => b.IsVisible && b.ActualWidth > 0 && b.ActualHeight > 0).ToArray();
                 int Count(ICommand command) => buttons.Count(b => ReferenceEquals(b.Command, command));
                 Assert.Equal(surface == "materials" ? 0 : 1, Count(host.ShowMaterialsCommand));
                 Assert.Equal(host.HasPublicHandbook && surface != "handbook" ? 1 : 0, Count(host.ShowPublicHandbookCommand));

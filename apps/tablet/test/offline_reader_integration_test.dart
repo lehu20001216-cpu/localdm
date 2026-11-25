@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -25,6 +26,8 @@ void main() {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC';
     final requests = <String>[];
     var mine = 'role-a';
+    Completer<http.Response>? pendingBook;
+    final bookRequested = Completer<void>();
     http.Response json(Object value) => http.Response(jsonEncode(value), 200, headers: {'content-type': 'application/json'});
     app.api = TabletApi(Uri.parse('http://pc:5188/'), 'device', MockClient((r) async {
       switch (r.url.path) {
@@ -33,6 +36,10 @@ void main() {
             'sessionId': 'session', 'roles': [{'roleId': 'role-a', 'displayName': '合成角色'}],
             'claimedRoles': [if (mine.isNotEmpty) mine], 'mine': mine, 'cards': []});
         case '/tablet/role/book':
+          if (pendingBook != null) {
+            if (!bookRequested.isCompleted) bookRequested.complete();
+            return pendingBook!.future;
+          }
           return mine.isEmpty ? http.Response('', 404) : json({'storyTitle': '合成项目', 'roleId': 'role-a',
             'chapters': [], 'sourcePageCount': 12, 'openedPages': 9, 'publicHandbookPageCount': 1,
             'truthUnlocked': false, 'truthPageCount': 0});
@@ -72,6 +79,15 @@ void main() {
       expect(provider, isNot(isA<AssetImage>()));
       await expectLater(provider.obtainKey(ImageConfiguration.empty), throwsStateError);
     }
+    // Catalog 已重新可达但授权书尚未确认时，旧缓存不得继续读取。
+    pendingBook = Completer<http.Response>();
+    final reconnect = app.poll();
+    await bookRequested.future;
+    expect(app.pageCached(9), isFalse);
+    expect(app.pageAvailable(9), isFalse);
+    pendingBook!.complete(http.Response('', 503));
+    await reconnect;
+    pendingBook = null;
     mine = '';
     await app.poll();
     expect(app.stage, Stage.pickRole);
