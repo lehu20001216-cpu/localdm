@@ -16,7 +16,7 @@ public sealed class ModernHostVisualContractTests
         Assert.Same(prose, prose.Parent!.Elements().First());
         var attribution = Named(host,"HostAttribution");
         Assert.Same(prose.Parent, attribution.Parent);
-        Assert.False(attribution.Descendants().Any(e => e.Name.LocalName == "Border" && Attr(e,"CornerRadius") == "11"));
+        Assert.DoesNotContain(attribution.Descendants(), e => e.Name.LocalName == "Border" && Attr(e,"CornerRadius") == "11");
         var stage = Named(host,"StageEventRow");
         Assert.Equal("{DynamicResource PaperDim}",Attr(stage,"Background"));
         Assert.True(Has(stage,"TextBlock","Foreground","{DynamicResource InkSoft}"));
@@ -42,14 +42,14 @@ public sealed class ModernHostVisualContractTests
         var host = View("Host");
         var input = Named(host,"InputBox");
         Assert.Equal("True",Attr(input,"AcceptsReturn"));
-        Assert.True(Named(host,"ComposerBorder").Descendants().Contains(input));
+        Assert.Contains(input, Named(host,"ComposerBorder").Descendants());
         var suggestion = Named(host,"SuggestionBar");
-        Assert.True(suggestion.Descendants().Contains(Named(host,"ComposerToolDivider")));
+        Assert.Contains(Named(host,"ComposerToolDivider"), suggestion.Descendants());
         var footer = Named(host,"ComposerFooter");
         var send = Named(host,"SendButton");
-        Assert.True(footer.Descendants().Contains(send));
-        Assert.True(footer.Descendants().Contains(Named(host,"DictationButton")));
-        Assert.True(footer.Descendants().Contains(Named(host,"StopButton")));
+        Assert.Contains(send, footer.Descendants());
+        Assert.Contains(Named(host,"DictationButton"), footer.Descendants());
+        Assert.Contains(Named(host,"StopButton"), footer.Descendants());
         Assert.Equal("{StaticResource SendButton}",Attr(send,"Style"));
     }
 }

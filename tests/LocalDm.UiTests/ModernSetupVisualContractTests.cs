@@ -25,7 +25,7 @@ public sealed class ModernSetupVisualContractTests
     public void ModernSetup_UsesFlatSettingsGroups_AlignedControlsAndSingleTopRightSaveAction()
     {
         var setup = View("Setup");
-        var save = Assert.Single(setup.Descendants().Where(e => e.Name.LocalName == "Button" && Attr(e,"Command") == "{Binding SaveCommand}"));
+        var save = Assert.Single(setup.Descendants(), e => e.Name.LocalName == "Button" && Attr(e,"Command") == "{Binding SaveCommand}");
         Assert.Equal("0",Attr(save.Parent!,"Grid.Row"));
         Assert.Equal("1",Attr(save,"Grid.Column"));
         Assert.Equal("Transparent",Setter(Key(Read("Themes/Shared.xaml"),"SettingCard"),"Background"));
