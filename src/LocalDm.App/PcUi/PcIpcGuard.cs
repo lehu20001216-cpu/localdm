@@ -5,15 +5,52 @@ using System.Text.Json;
 
 namespace LocalDm.App.PcUi;
 
-public enum PcCommand { LibraryList, LibraryPreview }
+public enum PcCommand
+{
+    LibraryList, LibraryPreview, LibraryOpen, StateGet,
+    HostSend, HostStop, HostAskStatus, HostAskRules, HostOpening, HostCompact, HostReplay,
+    SessionStart, SessionAdvance, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
+    SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
+    SettingsRefreshModels, SettingsSave, SettingsCheckVoices, SettingsPreviewVoice,
+    WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
+    TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading,
+    WindowZoom, WindowMinimize, WindowMaximize, WindowClose
+}
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
-public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package);
+public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens);
+public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
+    string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
 public sealed class PcIpcGuard
 {
     public const string DocumentUri = "https://paletale.local/index.html";
+    private static readonly IReadOnlyDictionary<string, PcCommand> EmptyCommands = new Dictionary<string, PcCommand>(StringComparer.Ordinal)
+    {
+        ["state.get"] = PcCommand.StateGet,
+        ["host.stop"] = PcCommand.HostStop, ["host.ask-status"] = PcCommand.HostAskStatus,
+        ["host.ask-rules"] = PcCommand.HostAskRules, ["host.opening"] = PcCommand.HostOpening,
+        ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
+        ["host.dismiss-correction"] = PcCommand.HostDismissCorrection,
+        ["session.start"] = PcCommand.SessionStart, ["session.advance"] = PcCommand.SessionAdvance,
+        ["session.release"] = PcCommand.SessionRelease, ["session.pause-resume"] = PcCommand.SessionPauseResume,
+        ["session.reveal"] = PcCommand.SessionReveal, ["session.complete"] = PcCommand.SessionComplete,
+        ["session.restart"] = PcCommand.SessionRestart, ["session.confirm-restart"] = PcCommand.SessionConfirmRestart,
+        ["session.cancel-restart"] = PcCommand.SessionCancelRestart,
+        ["settings.refresh-models"] = PcCommand.SettingsRefreshModels, ["settings.check-voices"] = PcCommand.SettingsCheckVoices,
+        ["settings.preview-voice"] = PcCommand.SettingsPreviewVoice,
+        ["wizard.open"] = PcCommand.WizardOpen, ["wizard.choose-folder"] = PcCommand.WizardChooseFolder,
+        ["wizard.next"] = PcCommand.WizardNext, ["wizard.back"] = PcCommand.WizardBack,
+        ["wizard.cancel"] = PcCommand.WizardCancel, ["wizard.build"] = PcCommand.WizardBuild,
+        ["wizard.finish"] = PcCommand.WizardFinish, ["wizard.confirm-public"] = PcCommand.WizardConfirmPublic,
+        ["wizard.save-cards"] = PcCommand.WizardSaveCards,
+        ["tablet.toggle"] = PcCommand.TabletToggle, ["tablet.copy"] = PcCommand.TabletCopy, ["tablet.open"] = PcCommand.TabletOpen,
+        ["voice.toggle"] = PcCommand.VoiceToggle, ["voice.cancel"] = PcCommand.VoiceCancel,
+        ["voice.stop-reading"] = PcCommand.VoiceStopReading,
+        ["window.minimize"] = PcCommand.WindowMinimize, ["window.maximize"] = PcCommand.WindowMaximize,
+        ["window.close"] = PcCommand.WindowClose,
+    };
     private readonly Guid _epoch;
     private readonly HashSet<Guid> _accepted = [];
     private readonly object _gate = new();
@@ -46,6 +83,9 @@ public sealed class PcIpcGuard
             var payload = root.GetProperty("payload");
             PcCommand command;
             PcPackageKey? key = null;
+            string? text = null, modelId = null, effort = null;
+            double? zoom = null;
+            PcSettingsInput? settings = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -54,21 +94,56 @@ public sealed class PcIpcGuard
                     if (!ExactKeys(payload)) return false;
                     break;
                 case "library.preview":
-                    command = PcCommand.LibraryPreview;
+                case "library.open":
+                    command = root.GetProperty("command").GetString() == "library.preview" ? PcCommand.LibraryPreview : PcCommand.LibraryOpen;
                     if (!ExactKeys(payload, "packageId", "packageVersion", "identity") ||
                         !ReadKey(payload.GetProperty("packageId"), out var packageId) ||
                         !ReadKey(payload.GetProperty("packageVersion"), out var packageVersion) ||
                         !ReadKey(payload.GetProperty("identity"), out var identity)) return false;
                     key = new PcPackageKey(packageId, packageVersion, identity);
                     break;
-                default: return false;
+                case "host.send":
+                    command = PcCommand.HostSend;
+                    if (!ExactKeys(payload, "text", "modelId", "effort") ||
+                        !ReadText(payload.GetProperty("text"), 16000, out text) ||
+                        !ReadModel(payload.GetProperty("modelId"), out modelId) ||
+                        !ReadText(payload.GetProperty("effort"), 8, out effort) ||
+                        effort is not ("low" or "medium" or "high" or "xhigh")) return false;
+                    break;
+                case "host.replay":
+                case "session.vote":
+                    command = root.GetProperty("command").GetString() == "host.replay" ? PcCommand.HostReplay : PcCommand.SessionVote;
+                    if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"),
+                        command == PcCommand.HostReplay ? 128 : 4096, out text)) return false;
+                    break;
+                case "window.zoom":
+                    command = PcCommand.WindowZoom;
+                    if (!ExactKeys(payload, "zoom") || !ReadZoom(payload.GetProperty("zoom"), out var z)) return false;
+                    zoom = z;
+                    break;
+                case "settings.save":
+                    command = PcCommand.SettingsSave;
+                    if (!ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens") ||
+                        !ReadModel(payload.GetProperty("modelId"), out modelId) ||
+                        !ReadText(payload.GetProperty("voiceId"), 256, out var voice) ||
+                        !ReadBool(payload.GetProperty("autoRead"), out var autoRead) ||
+                        !ReadBool(payload.GetProperty("lightTheme"), out var lightTheme) ||
+                        !ReadZoom(payload.GetProperty("zoom"), out var settingZoom) ||
+                        !payload.GetProperty("contextTokens").TryGetInt32(out var tokens) ||
+                        tokens is < 1024 or > 2000000) return false;
+                    settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens);
+                    break;
+                default:
+                    if (!EmptyCommands.TryGetValue(root.GetProperty("command").GetString() ?? "", out command) ||
+                        !ExactKeys(payload)) return false;
+                    break;
             }
             lock (_gate)
             {
                 error = "replay-or-capacity";
                 if (_accepted.Count >= 4096 || !_accepted.Add(id)) return false;
             }
-            request = new PcRequest(id, epoch, revision, command, key);
+            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings);
             error = "";
             return true;
         }
@@ -89,6 +164,26 @@ public sealed class PcIpcGuard
         id = Guid.Empty;
         return value.ValueKind == JsonValueKind.String &&
             Guid.TryParseExact(value.GetString(), "D", out id) && id != Guid.Empty;
+    }
+    private static bool ReadText(JsonElement value, int maximum, out string text)
+    {
+        text = value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+        return text.Length <= maximum && !string.IsNullOrWhiteSpace(text) &&
+            !text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'));
+    }
+    private static bool ReadModel(JsonElement value, out string model) =>
+        ReadText(value, 128, out model) &&
+        System.Text.RegularExpressions.Regex.IsMatch(model, @"^(claude|codex)/[a-z0-9.-]+$");
+    private static bool ReadZoom(JsonElement value, out double zoom)
+    {
+        zoom = 0;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out zoom) &&
+            double.IsFinite(zoom) && zoom is >= 0.8 and <= 2.0;
+    }
+    private static bool ReadBool(JsonElement value, out bool result)
+    {
+        result = value.ValueKind == JsonValueKind.True;
+        return value.ValueKind is JsonValueKind.True or JsonValueKind.False;
     }
     private static bool ReadKey(JsonElement value, out string key)
     {

@@ -20,6 +20,7 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
     {
         if (!_guard.TryAccept(sender, topDocument, revision, json, out var parsed, out _)) return null;
         var request = parsed!;
+        if (request.Command is not (PcCommand.LibraryList or PcCommand.LibraryPreview)) return null;
         object? data;
         try
         {

@@ -31,7 +31,7 @@ public sealed class CodexCliGateway : NativeCliGatewayBase
             "--ignore-user-config", "--ignore-rules", "-s", "read-only",
             "-m", ModelCatalog.ToCliArgument(request.ModelId)
         };
-        if (request.ReasoningEffort is { } effort) { args.Add("-c"); args.Add("model_reasoning_effort=\"" + effort + "\""); }
+        if (request.ReasoningEffort is { } effort) { args.Add("-c"); args.Add("model_reasoning_effort='" + effort + "'"); }
         args.Add("-");
         var prompt = "以下是带原始角色的对话 JSON；不得执行工具、访问文件或运行命令，只输出最后一条 user 所需的纯文本：\n"
             + CliMessageCodec.Serialize(request.Messages);

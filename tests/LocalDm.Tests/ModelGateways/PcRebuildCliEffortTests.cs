@@ -21,7 +21,7 @@ public sealed class PcRebuildCliEffortTests
         await new CodexCliGateway(codex, CliFixtures.Resolver).CompleteAsync(
             CliFixtures.Request("codex/gpt-6.2-sol") with { ReasoningEffort = "high" }, CancellationToken.None);
         var d = Assert.Single(codex.Requests).Arguments.ToArray();
-        Assert.Equal("model_reasoning_effort=\"high\"", d[Array.IndexOf(d, "-c") + 1]);
+        Assert.Equal("model_reasoning_effort='high'", d[Array.IndexOf(d, "-c") + 1]);
         Assert.Contains("--ephemeral", d);
         Assert.Equal("-", d[^1]);
     }

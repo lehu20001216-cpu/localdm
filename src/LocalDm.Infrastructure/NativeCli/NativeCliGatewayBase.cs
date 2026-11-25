@@ -84,6 +84,9 @@ public sealed record CliOutputStep(
     string? Error = null,
     bool Quota = false);
 
+public sealed record CliCapabilityReport(string? Version, bool SupportsEffortFlag, IReadOnlyList<string> AdvertisedEfforts,
+    bool ModelEntitlementsVerified);
+
 public abstract class NativeCliGatewayBase : IMagpieGateway
 {
     protected readonly ICliProcessRunner Runner;
@@ -114,6 +117,46 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
             ["CLAUDE_CODE_USE_BEDROCK"] = null,
             ["CLAUDE_CODE_USE_VERTEX"] = null,
         };
+
+    /// <summary>Read the installed CLI's own version and help. This is a capability probe, not an inference or entitlement check.</summary>
+    public async Task<CliCapabilityReport> DiscoverCapabilitiesAsync(CancellationToken cancellationToken)
+    {
+        var executable = _resolve(Command);
+        if (string.IsNullOrWhiteSpace(executable)) return new(null, false, [], false);
+        using var sandbox = CliSandbox.Create();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        async Task<string?> ReadAsync(IReadOnlyList<string> args)
+        {
+            var output = new StringBuilder();
+            int? exit = null;
+            await foreach (var item in Runner.RunAsync(new CliProcessRequest(executable, args, sandbox.Path,
+                EnvironmentOverrides: SafeEnvironment), timeout.Token))
+            {
+                if (item.StdoutLine is { } line && output.Length < 65536)
+                    output.AppendLine(line[..Math.Min(line.Length, 65536 - output.Length)]);
+                if (item.ExitCode is int code) exit = code;
+            }
+            return exit == 0 ? output.ToString() : null;
+        }
+        try
+        {
+            var rawVersion = await ReadAsync(["--version"]);
+            var versionMatch = System.Text.RegularExpressions.Regex.Match(rawVersion ?? "", @"\b\d+\.\d+\.\d+(?:[-.][A-Za-z0-9]+)*\b");
+            var version = versionMatch.Success ? versionMatch.Value : null;
+            var help = await ReadAsync(Provider == ModelProvider.ClaudeNative ? ["--help"] : ["exec", "--help"]);
+            if (version is null || help is null) return new(version, false, [], false);
+            var lines = help.Split('\n');
+            var option = lines.FirstOrDefault(line => line.Contains(Provider == ModelProvider.ClaudeNative
+                ? "--effort" : "model_reasoning_effort", StringComparison.Ordinal));
+            if (option is null) return new(version, false, [], false);
+            var advertised = new[] { "low", "medium", "high", "xhigh", "max" }.Where(level =>
+                System.Text.RegularExpressions.Regex.IsMatch(option, @"\b" + level + @"\b")).ToArray();
+            return new(version, true, advertised, false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception) { return new(null, false, [], false); }
+    }
 
     public async Task<bool> IsLoggedInAsync(CancellationToken cancellationToken)
     {
