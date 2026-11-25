@@ -1,0 +1,55 @@
+# 绘合 · Paletale PC UI 原型
+
+**审批阶段：仅浏览器原型。没有连接 .NET、CLI、平板服务、真实文件或存档。**
+
+## 本机启动（PowerShell）
+
+从仓库根目录执行：
+
+```powershell
+git switch feat/pc-ui-rebuild-20261125
+git pull --ff-only
+cd apps/pc-ui
+node --version
+npm --version
+npm ci
+npm run dev
+```
+
+浏览器打开 http://127.0.0.1:4173/ 。推荐 Node 22.16.0 / npm 10.9.2，端口被占用时明确报错，不自动改端口。关闭终端服务即可退出，不会停止或修改已安装 PC 应用。
+
+## 验收清单
+
+- 主持台开局前：中央准备舞台、唯一开始入口；勾选模拟开局阻塞或 CLI 失败，开始按钮禁用。
+- 对话：实际输入、Enter 发送、Shift+Enter 换行、模拟流式回复、停止、模拟语音、暂停/恢复；切换主题和页面保留草稿。右上原型工具可选择五种会话状态。
+- 监看：零接入、多设备（长名称）、未知、失联、重连；窄屏点击实时监看打开可关闭的抽屉；只读数据。
+- 设置：模型通道、超时、模拟检测失败、语音、外观、平板开关及保存反馈；宽屏对齐、窄屏堆叠。
+- 库与向导：搜索、空库筛选、选择、打开、导入；五状态六区域、校验失败、返回及可选材料。所有输入均为合成数据。
+- 深浅主题逐页确认；窗口缩至 640×360 CSS px 检查对话及发送按钮。此项不是 Windows 200% DPI 证据。
+
+## 原型门禁
+
+先安装锁定依赖和浏览器，再执行完整原型检查：
+
+```powershell
+npm ci
+npx playwright install chromium
+npm run check
+```
+
+check 执行 typecheck、ESLint、Vitest、生产静态构建及 Playwright（使用构建产物）。不复用已运行服务。先关闭 dev 服务。仓库范围检查另从根目录执行：
+
+```powershell
+pwsh -NoProfile -File scripts/test-pc-ui-scope.ps1
+```
+
+本次未在云端安装 npm 包或运行测试。先行测试提交为 bd18b9c3dc902e5b3a1b0c2067aa43c03898b56d，随后实现。未取得实际 RED/GREEN 运行证据。锁文件由已公开的 npm 锁定条目构造，保留版本、registry 地址和 integrity，并裁剪无关依赖；本机 npm ci 必须成功才可称为已验证的锁定安装。来源：
+- samm-the-dev/react-vite-starter package-lock.json blob 9f9eea4363506db4f67bc470e22a134acfb767f8
+- AliRadmanesh/vitest-playwright-demo package-lock.json blob 2ef4c98d8b0b8afc15e1bd448c5785a87edcf1d9（Playwright 1.52.0，待本机批准更新并重新锁定）
+- Sakib62/vite-react-ts-tailwind-shadcn-router-starter-kit package-lock.json blob 9073d4e222a89eaef82200d0bff100d25f3d4b67（Radix Slot）
+
+## 分阶段约束
+
+原型覆盖 I03、I07–I11 的浏览器验证，并为 I05、I12–I14 提供原型侧测试，不宣称生产不变量完成。原型中浏览器无原生窗口权限，窗口控制、真实 DPI、真实语音、CLI、授权与存档等由后续生产阶段验证。现有 WPF 范围测试中旧的全分支路径白名单尚需用户批准迁移；不修改旧断言，不宣称历史六项门禁通过。生产接入前必须明确批准当前原型 HEAD，随后取得历史测试映射以及可能需要的中央 NuGet 配置修改授权。生产部署暂不执行。
+
+共享按钮使用 shadcn/ui 的 Slot + CVA 组件模式及 Zinc 语义 Token，其他原型控件采用统一 CSS 原语及浏览器原生可访问控件。来源 https://github.com/shadcn-ui/ui （MIT）；未复制品牌素材。图标使用 lucide-react。
