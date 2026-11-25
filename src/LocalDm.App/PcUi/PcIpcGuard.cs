@@ -109,7 +109,7 @@ public sealed class PcIpcGuard
                         !ReadText(payload.GetProperty("text"), 16000, out text) ||
                         !ReadModel(payload.GetProperty("modelId"), out modelId) ||
                         !ReadText(payload.GetProperty("effort"), 8, out effort) ||
-                        effort is not ("low" or "medium" or "high" or "xhigh")) return false;
+                        effort is not ("default" or "low" or "medium" or "high" or "xhigh")) return false;
                     break;
                 case "host.replay":
                 case "session.vote":

@@ -18,7 +18,7 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     bool IsListening, string DictationHint, string InputText, string Status, string ContextUsage,
     string? PendingCorrection, IReadOnlyList<PcHostMessage> Messages,
     IReadOnlyList<PcAction> Actions, string DictationPartial = "", double DictationLevel = 0, bool DictationProcessing = false);
-public sealed record PcModel(string Id, string Provider, string Label, string Availability);
+public sealed record PcModel(string Id, string Provider, string Label, string Availability, IReadOnlyList<string>? SupportedReasoningEfforts = null);
 public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
     int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
@@ -98,7 +98,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
-                    new PcModel(m.ModelId, m.ProviderLabel, m.DisplayName, m.Availability.ToString())).ToArray(),
+                    new PcModel(m.ModelId, m.ProviderLabel, m.DisplayName, m.Availability.ToString(), m.SupportedReasoningEfforts)).ToArray(),
                 setup.AvailableVoices.Select(v => new PcVoice(v.Name, v.DisplayName)).ToArray()),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
@@ -182,12 +182,15 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     {
         if (!shell.Host.CanSendWithModel || request.Text is null || request.ModelId is null || request.Effort is null ||
             !ModelCatalog.TryResolveSelection(request.ModelId, null, out _)) return false;
-        try { ModelCatalog.ValidateReasoningEffort(request.ModelId, request.Effort); }
+        var effort = request.Effort == "default" ? null : request.Effort;
+        if (effort is not null && !shell.Setup.NativeModels.Any(m => m.ModelId == request.ModelId &&
+            m.Availability != ModelAvailability.Unavailable && m.SupportedReasoningEfforts.Contains(effort, StringComparer.Ordinal))) return false;
+        try { ModelCatalog.ValidateReasoningEffort(request.ModelId, effort); }
         catch (DomainRuleException) { return false; }
-        _ = ObserveSendAsync(request.Text, request.ModelId, request.Effort);
+        _ = ObserveSendAsync(request.Text, request.ModelId, effort);
         return true;
     }
-    private async Task ObserveSendAsync(string text, string model, string effort)
+    private async Task ObserveSendAsync(string text, string model, string? effort)
     {
         try { await shell.Host.SendWithModelAsync(text, model, effort); }
         catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }

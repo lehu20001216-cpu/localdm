@@ -338,7 +338,7 @@ public sealed class SetupViewModel : ObservableObject
         try
         {
             discovered = _gateway is CompositeModelGateway composite
-                ? await composite.DiscoverModelsAsync(cancellationToken)
+                ? await composite.DiscoverModelsWithCapabilitiesAsync(cancellationToken)
                 : (await _gateway.ListModelsAsync(cancellationToken))
                     .Where(id => ModelCatalog.TryResolveSelection(id, null, out _))
                     .Select(id => new ModelEntry(id, ModelCatalog.ProviderFor(id)!.Value,
@@ -381,7 +381,7 @@ public sealed class SetupViewModel : ObservableObject
             !string.IsNullOrWhiteSpace(e.ModelId) &&
             !entries.Any(x => x.ModelId == e.ModelId && x.Provider == e.Provider)))
             entries.Add(cached with { Availability = ModelAvailability.Cached,
-                DisplayName = cached.ModelId + "（上次发现，未验证）", DiscoveryMethod = "缓存" });
+                DisplayName = cached.ModelId + "（上次发现，未验证）", DiscoveryMethod = "缓存", SupportedReasoningEfforts = [] });
 
         var selectedId = ModelId;
         var selectedProvider = _modelProvider;

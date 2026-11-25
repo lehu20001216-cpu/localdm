@@ -987,7 +987,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     /// <summary>Explicit selection for one desktop request; never changes saved defaults.
     /// The same immutable settings and effort are used for prompt budgeting, compaction and reply.</summary>
-    public async Task SendWithModelAsync(string text, string modelId, string effort)
+    public async Task SendWithModelAsync(string text, string modelId, string? effort)
     {
         if (IsBusy || IsListening || _dictationBusy || _session.Session is null ||
             string.IsNullOrWhiteSpace(text)) return;

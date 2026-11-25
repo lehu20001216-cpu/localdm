@@ -35,7 +35,7 @@ function ProductionHost({state,run}:{state:PcShellSnapshot;run:Run}){
   const [draft,setDraft]=useState('')
   const [vote,setVote]=useState('')
   const [modelOverride,setModelOverride]=useState('')
-  const [effort,setEffort]=useState<'low'|'medium'|'high'|'xhigh'>('low')
+  const [effort,setEffort]=useState<'default'|'low'|'medium'|'high'|'xhigh'>('default')
   const [submitting,setSubmitting]=useState(false)
   const [dictationUsed,setDictationUsed]=useState('')
   const composing=useRef(false)
@@ -43,12 +43,14 @@ function ProductionHost({state,run}:{state:PcShellSnapshot;run:Run}){
   const session=state.session,host=state.host
   const model=modelOverride||state.setup.modelId
   const candidates=state.setup.models.filter(m=>m.availability!=='Unavailable')
+  const supported=candidates.find(m=>m.id===model)?.supportedReasoningEfforts??[]
+  const selectedEffort=effort==='default'||supported.includes(effort)?effort:'default'
   const canSend=host.canSend&&!!draft.trim()&&!!model&&model!=='none'&&!submitting
   useEffect(()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight},[host.messages])
   async function send(){
     if(!canSend)return
     const sent=draft;setSubmitting(true)
-    try{if(await run({command:'host.send',payload:{text:sent,modelId:model,effort}}))setDraft(old=>old===sent?'':old)}
+    try{if(await run({command:'host.send',payload:{text:sent,modelId:model,effort:selectedEffort}}))setDraft(old=>old===sent?'':old)}
     finally{setSubmitting(false)}
   }
   function key(e:KeyboardEvent<HTMLTextAreaElement>){if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&!composing.current&&e.keyCode!==229){e.preventDefault();void send()}}
@@ -69,7 +71,7 @@ function ProductionHost({state,run}:{state:PcShellSnapshot;run:Run}){
         {host.inputText&&host.inputText!==dictationUsed&&<Button variant="secondary" size="sm" onClick={()=>{setDraft(old=>old?old.trimEnd()+' '+host.inputText:host.inputText);setDictationUsed(host.inputText)}}>填入听写结果</Button>}
         </div>
         <div data-testid="composer" className="composer"><Textarea className="composer-input" aria-label="主持输入" value={draft} rows={2} onChange={e=>setDraft(e.target.value)} onKeyDown={key} onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}}/>
-        <div data-testid="composer-toolbar" className="composer-toolbar"><Button variant="ghost" size="icon" aria-label={host.isListening?'停止录音':'语音输入'} disabled={!host.dictationAvailable} onClick={()=>void run({command:'voice.toggle',payload:{}})}>{host.isListening?<Square size={16}/>:<Mic size={16}/>}</Button>{host.isListening&&<Button variant="ghost" size="sm" onClick={()=>void run({command:'voice.cancel',payload:{}})}>取消</Button>}<span className="composer-spacer"/><div className="composer-model-controls"><Choice label="主持模型" value={model||'none'} onChange={v=>{setModelOverride(v);setEffort('low')}} options={[{value:'none',label:'未选择模型'},...candidates.map(m=>({value:m.id,label:m.label}))]}/><Choice label="思考强度" value={effort} onChange={v=>setEffort(v as typeof effort)} options={[{value:'low',label:'快速'},{value:'medium',label:'均衡'},{value:'high',label:'深度'},{value:'xhigh',label:'极深'}]}/></div>{host.isBusy?<Button size="icon" aria-label="停止" onClick={()=>void run({command:'host.stop',payload:{}})}><Square size={16}/></Button>:<Button size="icon" aria-label="发送" disabled={!canSend||model==='none'} onClick={()=>void send()}><ArrowUp size={18}/></Button>}</div></div><p className="composer-hint">Enter 发送 · Shift + Enter 换行 · 模型档位需由实际 CLI 验证</p>
+        <div data-testid="composer-toolbar" className="composer-toolbar"><Button variant="ghost" size="icon" aria-label={host.isListening?'停止录音':'语音输入'} disabled={!host.dictationAvailable} onClick={()=>void run({command:'voice.toggle',payload:{}})}>{host.isListening?<Square size={16}/>:<Mic size={16}/>}</Button>{host.isListening&&<Button variant="ghost" size="sm" onClick={()=>void run({command:'voice.cancel',payload:{}})}>取消</Button>}<span className="composer-spacer"/><div className="composer-model-controls"><Choice label="主持模型" value={model||'none'} onChange={v=>{setModelOverride(v);setEffort('default')}} options={[{value:'none',label:'未选择模型'},...candidates.map(m=>({value:m.id,label:m.label}))]}/><Choice label="思考强度" value={selectedEffort} onChange={v=>setEffort(v as typeof effort)} options={[{value:'default',label:'CLI 默认'},{value:'low',label:'快速',disabled:!supported.includes('low')},{value:'medium',label:'均衡',disabled:!supported.includes('medium')},{value:'high',label:'深度',disabled:!supported.includes('high')},{value:'xhigh',label:'极深',disabled:!supported.includes('xhigh')}]}/></div>{host.isBusy?<Button size="icon" aria-label="停止" onClick={()=>void run({command:'host.stop',payload:{}})}><Square size={16}/></Button>:<Button size="icon" aria-label="发送" disabled={!canSend||model==='none'} onClick={()=>void send()}><ArrowUp size={18}/></Button>}</div></div><p className="composer-hint">Enter 发送 · Shift + Enter 换行 · 模型档位需由实际 CLI 验证</p>
       </div></>}
     </section>{!narrow&&<aside className="monitor-sidebar"><header className="monitor-header">实时监看</header><Monitor state={state} run={run}/></aside>}
     {narrow&&drawer&&<Sheet title={drawer==='flow'?'会话流程':'实时监看'} onClose={()=>setDrawer(null)} returnFocus={trigger}>{drawer==='flow'?<Flow state={state}/>:<Monitor state={state} run={run}/>}</Sheet>}

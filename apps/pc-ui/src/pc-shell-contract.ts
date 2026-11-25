@@ -12,7 +12,7 @@ export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;ligh
 export type PcActionRequest=
   |{command:EmptyCommand;payload:Record<string,never>}
   |{command:'library.open';payload:PcPackageKey}
-  |{command:'host.send';payload:{text:string;modelId:string;effort:'low'|'medium'|'high'|'xhigh'}}
+  |{command:'host.send';payload:{text:string;modelId:string;effort:'default'|'low'|'medium'|'high'|'xhigh'}}
   |{command:'host.replay'|'session.vote';payload:{text:string}}
   |{command:'window.zoom';payload:{zoom:number}}
   |{command:'settings.save';payload:PcSettingsInput}
@@ -21,7 +21,7 @@ export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean
 export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[]}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean}
 export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[]}
-export type PcModel={id:string;provider:string;label:string;availability:string}
+export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]}
 export type PcVoice={id:string;label:string}
 export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[]}
 export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:{name:string;pageCount:number;kind:string}[];flow:{title:string;kind:string;hint:string;editable:boolean}[];actions:PcAction[]}
@@ -46,7 +46,8 @@ const session=object({hasSession:bool,sessionId:nullable(str),revision:int,state
 const message=object({id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool})
 const hostFields={isBusy:bool,isGenerating:bool,isSpeaking:bool,canSend:bool,dictationAvailable:bool,isListening:bool,dictationHint:str,inputText:str,status:str,contextUsage:str,pendingCorrection:nullable(str),messages:array(message),actions:array(action)}
 const host:Validator=v=>object(hostFields)(v)||object({...hostFields,dictationPartial:str,dictationLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1,dictationProcessing:bool})(v)
-const model=object({id:str,provider:str,label:str,availability:str})
+const modelFields={id:str,provider:str,label:str,availability:str}
+const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supportedReasoningEfforts:array(x=>x==='low'||x==='medium'||x==='high'||x==='xhigh')})(v)
 const setup=object({modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))})
 const wizard=object({step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,groups:array(object({name:str,pageCount:int,kind:str})),flow:array(object({title:str,kind:str,hint:str,editable:bool})),actions:array(action)})
 const tablet=object({running:bool,summary:str,status:str,error:nullable(str),localUrl:str,joinedRoles:array(str)})

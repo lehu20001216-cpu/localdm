@@ -9,6 +9,7 @@ public sealed record ModelEntry(
     string ModelId, ModelProvider Provider, ModelAvailability Availability,
     string DisplayName, string DiscoveryMethod)
 {
+    public IReadOnlyList<string> SupportedReasoningEfforts { get; init; } = [];
     public string ProviderLabel => Provider == ModelProvider.ClaudeNative ? "Claude CLI" : "Codex CLI";
 }
 public sealed record ModelGroup(ModelProvider Provider, string Title);
@@ -93,14 +94,22 @@ public static class ModelCatalog
 
     /// <summary>Conservative argument allowlist, not verified subscription capabilities.
     /// The installed CLI still decides availability; no retry or provider fallback.</summary>
+    public static IReadOnlyList<string> AllowedReasoningEfforts(string modelId)
+    {
+        var canonical = Canonicalize(modelId);
+        if (canonical == "codex/gpt-6.2-sol") return ["low", "medium", "high", "xhigh"];
+        return ClaudeModels.Contains(canonical, StringComparer.Ordinal) || CodexModels.Contains(canonical, StringComparer.Ordinal)
+            ? ["low", "medium", "high"] : [];
+    }
+
+    public static IReadOnlyList<string> IntersectAdvertisedEfforts(string modelId, CliCapabilityReport report) =>
+        report.SupportsEffortFlag ? AllowedReasoningEfforts(modelId)
+            .Where(level => report.AdvertisedEfforts.Contains(level, StringComparer.Ordinal)).ToArray() : [];
+
     public static void ValidateReasoningEffort(string modelId, string? effort)
     {
         if (effort is null) return;
-        var canonical = Canonicalize(modelId);
-        var listed = ClaudeModels.Contains(canonical, StringComparer.Ordinal) ||
-                     CodexModels.Contains(canonical, StringComparer.Ordinal);
-        if (listed && (effort is "low" or "medium" or "high" ||
-            effort == "xhigh" && canonical == "codex/gpt-6.2-sol")) return;
+        if (AllowedReasoningEfforts(modelId).Contains(effort, StringComparer.Ordinal)) return;
         throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "所选 CLI 模型的思考档位不受支持。");
     }
 

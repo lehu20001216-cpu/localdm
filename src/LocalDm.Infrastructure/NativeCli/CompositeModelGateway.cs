@@ -63,6 +63,29 @@ public sealed class CompositeModelGateway : IMagpieGateway
             .DistinctBy(e => (e.Provider, e.ModelId)).ToArray();
     }
 
+    /// <summary>Read installed CLI help without generation or entitlement claims. Model allowlist
+    /// intersects actual advertised flags; an unknown flag set leaves only the CLI default.</summary>
+    public async Task<IReadOnlyList<ModelEntry>> DiscoverModelsWithCapabilitiesAsync(CancellationToken cancellationToken)
+    {
+        var entries = await DiscoverModelsAsync(cancellationToken);
+        async Task<CliCapabilityReport> Probe(ModelProvider provider, NativeCliGatewayBase gateway)
+        {
+            if (!entries.Any(e => e.Provider == provider && e.Availability != ModelAvailability.Unavailable))
+                return new(null, false, [], false);
+            return await gateway.DiscoverCapabilitiesAsync(cancellationToken);
+        }
+        var claude = Probe(ModelProvider.ClaudeNative, _claude);
+        var codex = Probe(ModelProvider.CodexNative, _codex);
+        await Task.WhenAll(claude, codex);
+        var c = await claude;
+        var d = await codex;
+        return entries.Select(e => e with
+        {
+            SupportedReasoningEfforts = ModelCatalog.IntersectAdvertisedEfforts(e.ModelId,
+                e.Provider == ModelProvider.ClaudeNative ? c : d)
+        }).ToArray();
+    }
+
     public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken)
     {
         var result = (await DiscoverModelsAsync(cancellationToken))

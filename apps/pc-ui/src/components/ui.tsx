@@ -24,8 +24,8 @@ export function Button({className,variant,size,asChild=false,type='button',...pr
 export function Status({tone='neutral',children}:{tone?:'neutral'|'success'|'warning'|'error';children:ReactNode}){
   return <span className={cn('status',tone)}><span className="status-dot"/>{children}</span>
 }
-export function Choice({id,label,value,onChange,options}:{id?:string;label:string;value:string;onChange:(value:string)=>void;options:readonly (string|{value:string;label:string})[]}){
-  return <Select value={value} onValueChange={onChange}><SelectTrigger id={id} aria-label={label} className="choice-trigger"><SelectValue/></SelectTrigger><SelectContent position="popper" className="choice-content">{options.map(option=>{const item=typeof option==='string'?{value:option,label:option}:option;return <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>})}</SelectContent></Select>
+export function Choice({id,label,value,onChange,options}:{id?:string;label:string;value:string;onChange:(value:string)=>void;options:readonly (string|{value:string;label:string;disabled?:boolean})[]}){
+  return <Select value={value} onValueChange={onChange}><SelectTrigger id={id} aria-label={label} className="choice-trigger"><SelectValue/></SelectTrigger><SelectContent position="popper" className="choice-content">{options.map(option=>{const item=typeof option==='string'?{value:option,label:option}:option;return <SelectItem key={item.value} value={item.value} disabled={'disabled' in item&&item.disabled===true}>{item.label}</SelectItem>})}</SelectContent></Select>
 }
 export function Toggle({id,label,checked,onChange,kind='switch',className}:{id?:string;label:string;checked:boolean;onChange:(value:boolean)=>void;kind?:'switch'|'checkbox';className?:string}){
   return <label className={className??'check-control'}>{kind==='switch'?<Switch id={id} aria-label={label} checked={checked} onCheckedChange={onChange}/>:<Checkbox id={id} aria-label={label} checked={checked} onCheckedChange={value=>onChange(value===true)}/>}<span>{label}</span></label>
