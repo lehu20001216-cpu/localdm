@@ -12,7 +12,7 @@ public sealed class PcRebuildStreamingVoiceTests
         var partial = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         session.Partial += p => partial.TrySetResult(p.Text);
         Assert.True(session.TryAccept(new byte[1024]));
-        Assert.Equal("合成增量", await partial.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal("合成增量", await partial.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
         Assert.False(frames.Finished);
         session.Cancel();
         var result = await session.CompleteAsync();
@@ -38,8 +38,8 @@ public sealed class PcRebuildStreamingVoiceTests
         using var synth = new FakePcm();
         var sink = new FakeSink();
         using var playback = new StreamingPcmTurn(synth, sink);
-        var task = playback.PlaySentenceAsync("合成文本", 1.15f, CancellationToken.None);
-        await sink.First.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var task = playback.PlaySentenceAsync("合成文本", 1.15f, TestContext.Current.CancellationToken);
+        await sink.First.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         Assert.False(task.IsCompleted);
         playback.Stop();
         synth.Release.TrySetResult();
