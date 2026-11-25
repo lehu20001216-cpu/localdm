@@ -513,6 +513,7 @@
     <!-- 设置行：左名字、右控件，行高至少 56 -->
     <!-- 共享分组头、详情键值行和操作组。颜色沿用主题语义资源。 -->
     <Style x:Key="FlatSectionHeader" TargetType="HeaderedContentControl">
+        <Setter Property="Focusable" Value="False" />
         <Setter Property="Margin" Value="0,16,0,8" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
@@ -532,6 +533,7 @@
         </Setter>
     </Style>
     <Style x:Key="DetailKeyValueRow" TargetType="HeaderedContentControl">
+        <Setter Property="Focusable" Value="False" />
         <Setter Property="Margin" Value="0,4,0,4" />
         <Setter Property="Template">
             <Setter.Value>

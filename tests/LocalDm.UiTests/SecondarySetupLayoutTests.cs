@@ -30,7 +30,7 @@ public sealed class SecondarySetupLayoutTests
     [Fact]
     public async Task Setup_AllSettingRowsShareControlColumnWidthAlignmentAndResponsiveBounds()
     {
-        await WpfRunner.RunAsync(() =>
+        await WpfRunner.RunAsync(async () =>
         {
             var view = new SetupView();
             var model = Assert.IsType<ComboBox>(view.FindName("NativeModelSelector"));
@@ -51,6 +51,7 @@ public sealed class SecondarySetupLayoutTests
                 Assert.InRange(Math.Abs(context.TransformToAncestor(view).Transform(new Point()).X - x), 0, tolerance);
                 Assert.InRange(Math.Abs(voice.TransformToAncestor(view).Transform(new Point()).X - x), 0, tolerance);
                 window.Width = 640;
+                await Task.Delay(100);
                 window.UpdateLayout();
                 Assert.True(model.ActualWidth > 0 && model.ActualWidth < 220);
                 foreach (var field in new FrameworkElement[] { model, context, voice })
@@ -60,7 +61,6 @@ public sealed class SecondarySetupLayoutTests
                 }
             }
             finally { window.Close(); }
-            return Task.CompletedTask;
         });
     }
 

@@ -273,7 +273,7 @@
                             <Border x:Name="ReleasedMaterialsCard" Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,10">
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><Path Data="M1,5 L8,1 L15,5 L8,9 Z M1,8 L8,12 L15,8 M1,11 L8,15 L15,11" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" /><TextBlock Text="已公开材料" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" /></StackPanel>
-                                    <DockPanel Margin="0,0,0,6"><TextBlock DockPanel.Dock="Right" Text="{Binding Session.ReleasedMaterials.Count}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" /><TextBlock Text="已公开条目" Style="{StaticResource ChatMeta}" /></DockPanel>
+                                    <HeaderedContentControl Header="已公开条目" Content="{Binding Session.ReleasedMaterials.Count}" Style="{StaticResource DetailKeyValueRow}" />
                                     <ItemsControl ItemsSource="{Binding Session.ReleasedMaterials}">
                                         <ItemsControl.ItemTemplate><DataTemplate>
                                             <Border BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Padding="0,7">
