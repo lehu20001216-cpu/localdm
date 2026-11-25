@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:LocalDm.App.ViewModels"
         xmlns:views="clr-namespace:LocalDm.App.Views"
-        Title="LocalDm" Icon="Assets/app.ico" Height="860" Width="1360" MinHeight="560" MinWidth="1040"
+        Title="LocalDm" Icon="Assets/app.ico" Height="860" Width="1360" MinHeight="360" MinWidth="640"
         WindowStartupLocation="CenterScreen"
         FontFamily="{DynamicResource BodyFace}" FontSize="{DynamicResource TypeBody}"
         Foreground="{DynamicResource Ink}"
@@ -71,7 +71,7 @@
                 BorderThickness="0,0,0,1" Background="{DynamicResource PaperDeep}" Padding="14,0">
             <DockPanel LastChildFill="True">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding ModelStatusLine}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center"
+                    <TextBlock x:Name="GlobalModelStatus" Text="{Binding ModelStatusLine}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center"
                                Margin="0,0,12,0" />
                     <Button x:Name="RailStopButton" Command="{Binding Host.StopCommand}" Content="停止" AutomationProperties.Name="停止" Margin="0,0,8,0">
                         <Button.Style>
@@ -103,7 +103,7 @@
                             Visibility="{Binding IsHostActive, Converter={StaticResource BoolToVisibility}}" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="LocalDm" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" VerticalAlignment="Center"
+                    <TextBlock x:Name="GlobalBrand" Text="LocalDm" ToolTip="{Binding ModelStatusLine}" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" VerticalAlignment="Center"
                                Foreground="{DynamicResource Ink}" Margin="2,0,22,0" />
                     <Button x:Name="NavLibrary" Content="剧本库" Command="{Binding ShowLibraryCommand}"
                             AutomationProperties.Name="剧本库" Tag="{Binding IsLibraryActive}"
@@ -151,7 +151,7 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <TextBlock Text="{Binding Host.Session.PublicTitle}" Style="{StaticResource ChatMeta}"
+                    <TextBlock x:Name="GlobalSessionTitle" Text="{Binding Host.Session.PublicTitle}" Style="{StaticResource ChatMeta}"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="240"
                                Visibility="{Binding HasSession, Converter={StaticResource BoolToVisibility}}" />
                 </StackPanel>
@@ -181,7 +181,8 @@
                         </Button.Style>
                     </Button>
                     <Button Command="{Binding Host.ShowMaterialsCommand}" Content="已公开材料"
-                            Style="{StaticResource TopBarButton}" Margin="0,0,10,0" />
+                            Style="{StaticResource TopBarButton}" Margin="0,0,10,0"
+                            Visibility="{Binding Host.ShowConversation, Converter={StaticResource BoolToVisibility}}" />
                 </StackPanel>
                 <ScrollViewer x:Name="PhaseStepper" Height="38"
                               HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
@@ -420,7 +421,7 @@
                             次要动作一行排开：暂停在左，重新开始在右、离主按钮最远。
                             重新开始不可撤销，点了从底部滑出确认面板（见窗口最上层的 RestartSheet）。
                         -->
-                        <Grid Margin="-8,10,-8,0">
+                        <Grid Margin="0,10,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -470,9 +471,7 @@
             <Grid Style="{StaticResource RiseIn}" VerticalAlignment="Bottom" HorizontalAlignment="Center"
                   Width="520" MaxWidth="{Binding ActualWidth, ElementName=UiScaleRoot}" Margin="0,0,0,24">
                 <Border Style="{StaticResource SheetShadowLayer}" CornerRadius="12" />
-                <Border x:Name="RestartSheetCard"
-                        Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                        CornerRadius="12" Padding="28,26,28,24">
+                <Border x:Name="RestartSheetCard" Style="{StaticResource SheetSurface}" Padding="28,26,28,24">
                     <StackPanel>
                         <TextBlock Text="重新开始本局？" Style="{StaticResource DisplaySmall}" />
                         <TextBlock Text="{Binding RestartWarning}" FontSize="{StaticResource TypeBody}" LineHeight="23" TextWrapping="Wrap"
@@ -501,10 +500,7 @@
             <Grid Style="{StaticResource RiseIn}" VerticalAlignment="Center" HorizontalAlignment="Center"
                   MaxHeight="700" MaxWidth="{Binding ActualWidth, ElementName=UiScaleRoot}">
                 <Border Style="{StaticResource SheetShadowLayer}" CornerRadius="12" />
-                <Border x:Name="TabletJoinSheetCard"
-                        Background="{DynamicResource PaperDim}"
-                        BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                        CornerRadius="12" Padding="6">
+                <Border x:Name="TabletJoinSheetCard" Style="{StaticResource SheetSurface}" Padding="6">
                     <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                         <views:TabletJoinPanel x:Name="InWindowTabletJoinPanel" Grid.Row="1" DataContext="{Binding Library.Tablet}" />

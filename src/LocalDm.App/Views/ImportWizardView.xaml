@@ -44,11 +44,13 @@
 
         <!-- ===== 中间滚动内容区 ===== -->
         <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="24,18,24,24" HorizontalAlignment="Stretch">
+            <StackPanel x:Name="WizardContentStack" Margin="24,18,24,24" HorizontalAlignment="Stretch">
+                <Expander x:Name="CompactValidationExpander" Header="导入校验" Visibility="Collapsed" Margin="0,0,0,12" />
                 <!-- ===== ① 选文件夹 ===== -->
-                <Border Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
+                <Border x:Name="WizardArea1" Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
                         Visibility="{Binding IsFolderStep, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
+                        <TextBlock x:Name="WizardHeading1" Text="1 · 选文件夹" Style="{StaticResource WizardAreaHeader}" />
                         <TextBlock Text="剧本文件夹" Style="{StaticResource RailLabel}" Margin="0,0,0,6" />
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -76,7 +78,8 @@
                 </Border>
 
                 <!-- ===== ② 分类确认 ===== -->
-                <StackPanel Visibility="{Binding IsGroupsStep, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel x:Name="WizardArea2" Visibility="{Binding IsGroupsStep, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="WizardHeading2" Text="2 · 确认分类" Style="{StaticResource WizardAreaHeader}" />
                     <ItemsControl x:Name="GroupList" ItemsSource="{Binding Groups}" Margin="0,4,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -108,9 +111,10 @@
                 </StackPanel>
 
                 <!-- ===== ③ 识别 ===== -->
-                <Border Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
+                <Border x:Name="WizardArea3" Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
                         Visibility="{Binding IsExtractingStep, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
+                        <TextBlock x:Name="WizardHeading3" Text="3 · 识别进度" Style="{StaticResource WizardAreaHeader}" />
                         <TextBlock x:Name="ProgressLabel" Text="{Binding ProgressText}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold"
                                    Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding EstimatedRemainingText}" Style="{StaticResource ChatMeta}"
@@ -127,7 +131,8 @@
                 </Border>
 
                 <!-- ===== ④ 流程确认 ===== -->
-                <StackPanel Visibility="{Binding IsFlowStep, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel x:Name="WizardArea4" Visibility="{Binding IsFlowStep, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="WizardHeading4" Text="4 · 确认流程" Style="{StaticResource WizardAreaHeader}" />
                     <Border Background="{DynamicResource SealWash}"
                             CornerRadius="12" Padding="16,12">
                         <TextBlock x:Name="FlowNoticeLabel" Text="{Binding FlowNotice}" FontSize="{StaticResource TypeBody}"
@@ -167,7 +172,7 @@
                                         <StackPanel Grid.Column="0">
                                             <TextBlock Text="环节名称" Style="{StaticResource RailLabel}" Margin="0,0,0,4" />
                                             <TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}"
-                                                     FontSize="{StaticResource TypeBody}" MinHeight="34" Padding="8,5"
+                                                     FontSize="{StaticResource TypeBody}" MinHeight="36" Padding="8,5"
                                                      VerticalContentAlignment="Center" />
 
                                             <StackPanel Margin="0,10,0,0"
@@ -283,7 +288,8 @@
                 </StackPanel>
 
                 <!-- ===== ⑤ 完成 ===== -->
-                <StackPanel Visibility="{Binding IsDoneStep, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel x:Name="WizardArea5" Visibility="{Binding IsDoneStep, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="WizardHeading5" Text="5 · 完成与就绪检查" Style="{StaticResource WizardAreaHeader}" />
                     <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1"
                             CornerRadius="0" Padding="0,16">
                         <StackPanel>
@@ -297,8 +303,8 @@
                     </Border>
 
                     <!-- 平板线索卡：自动检测的整版，人确认或微调；默认不显示卡图 -->
-                    <StackPanel Margin="0,18,0,0" Visibility="{Binding HasCardGroups, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="平板线索卡" Style="{StaticResource RailLabel}" Margin="0,0,0,8" />
+                    <StackPanel x:Name="WizardArea6" Margin="0,18,0,0" Visibility="{Binding HasCardGroups, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="WizardHeading6" Text="6 · 平板材料确认（如适用）" Style="{StaticResource WizardAreaHeader}" />
                         <ItemsControl x:Name="CardGroupList" ItemsSource="{Binding CardGroups}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -322,10 +328,10 @@
                                                         <StackPanel Margin="0,8,0,0">
                                                             <WrapPanel>
                                                                 <TextBlock Text="{Binding Name}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center" MinWidth="140" />
-                                                                <TextBox Text="{Binding Rows, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="32" Margin="8,0,4,0"
+                                                                <TextBox Text="{Binding Rows, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="36" Margin="8,0,4,0"
                                                                          VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
                                                                 <TextBlock Text="×" VerticalAlignment="Center" />
-                                                                <TextBox Text="{Binding Columns, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="32" Margin="4,0,12,0"
+                                                                <TextBox Text="{Binding Columns, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="36" Margin="4,0,12,0"
                                                                          VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
                                                                 <TextBlock Text="{Binding Summary}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center" Margin="0,0,12,0" />
                                                                 <CheckBox Content="卡面左右镜像" IsChecked="{Binding Mirrored, Mode=TwoWay}" VerticalAlignment="Center"

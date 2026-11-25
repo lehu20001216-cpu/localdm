@@ -512,6 +512,18 @@
 
     <!-- 设置行：左名字、右控件，行高至少 56 -->
     <!-- 共享分组头、详情键值行和操作组。颜色沿用主题语义资源。 -->
+    <Style x:Key="SheetSurface" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource PaperDim}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Rule}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style x:Key="WizardAreaHeader" TargetType="TextBlock" BasedOn="{StaticResource RailLabel}">
+        <Setter Property="FontSize" Value="{StaticResource TypeEmphasis}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Margin" Value="0,0,0,12" />
+    </Style>
     <Style x:Key="FlatSectionHeader" TargetType="HeaderedContentControl">
         <Setter Property="Focusable" Value="False" />
         <Setter Property="Margin" Value="0,16,0,8" />

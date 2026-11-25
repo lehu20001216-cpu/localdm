@@ -107,6 +107,7 @@ class _ScratchDivider extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onHorizontalDragUpdate: (d) => onDrag(d.delta.dx),
         onHorizontalDragEnd: (_) => onDragEnd(),
+        onHorizontalDragCancel: onDragEnd,
         child: Container(
           width: hitWidth,
           color: scheme.surfaceContainerHigh,

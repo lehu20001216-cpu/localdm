@@ -14,11 +14,22 @@ public partial class ImportWizardView : UserControl
 
     private void OnWizardWorkspaceSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        // 整窗 200% UI Scale 时视口收窄，隐藏附加栏位，保证编辑和按钮可达。
+        // 窄屏保留同一个校验面板：移入滚动区的可展开入口，不复制状态或校验逻辑。
         var compact = e.NewSize.Width < 900;
         WizardWorkspace.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 184);
         WizardWorkspace.ColumnDefinitions[2].Width = new GridLength(compact ? 0 : 296);
-        WizardValidationPanel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (compact && !ReferenceEquals(CompactValidationExpander.Content, WizardValidationPanel))
+        {
+            WizardWorkspace.Children.Remove(WizardValidationPanel);
+            CompactValidationExpander.Content = WizardValidationPanel;
+            CompactValidationExpander.Visibility = Visibility.Visible;
+        }
+        else if (!compact && ReferenceEquals(CompactValidationExpander.Content, WizardValidationPanel))
+        {
+            CompactValidationExpander.Content = null;
+            WizardWorkspace.Children.Add(WizardValidationPanel);
+            CompactValidationExpander.Visibility = Visibility.Collapsed;
+        }
     }
 
     /// <summary>选剧本文件夹。用系统的文件夹选择框，不自己造一个。</summary>

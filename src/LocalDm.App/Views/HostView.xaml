@@ -66,8 +66,18 @@
                         </StackPanel>
                     </Button>
                     <Button x:Name="PublicHandbookButton" Command="{Binding ShowPublicHandbookCommand}"
-                            Style="{StaticResource TopBarButton}"
-                            Visibility="{Binding HasPublicHandbook, Converter={StaticResource BoolToVisibility}}">
+                            >
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource TopBarButton}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger><MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding HasPublicHandbook}" Value="True" />
+                                        <Condition Binding="{Binding ShowMaterials}" Value="True" />
+                                    </MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
                         <StackPanel Orientation="Horizontal">
                             <Path Data="M2,3 L7,2 L7,15 L2,14 Z M7,2 L14,3 L14,14 L7,15" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" />
                             <TextBlock Text="公开流程手册" />
@@ -75,7 +85,7 @@
                     </Button>
                     <Button x:Name="MaterialsButton" Command="{Binding ShowMaterialsCommand}"
                             Style="{StaticResource TopBarButton}"
-                            Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}">
+                            Visibility="{Binding ShowPublicHandbook, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="M2,5 L8,2 L14,5 L8,8 Z M2,9 L8,12 L14,9 M2,12 L8,15 L14,12" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" />
                             <TextBlock Text="已公开材料" />
@@ -588,12 +598,12 @@
                         <Border x:Name="ComposerToolDivider" Width="1" Height="18" Background="{DynamicResource Rule}" Margin="0,0,8,0" VerticalAlignment="Center" Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}" />
                         <Button x:Name="AskStatusButton" Content="现在该做什么？"
                                  Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}"
-                                Command="{Binding AskStatusCommand}" Style="{StaticResource ChipButton}" />
+                                Command="{Binding AskStatusCommand}" Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}" />
                         <Button x:Name="AskRulesButton" Content="再讲一次规则"
                                  Visibility="{Binding ShowSuggestions, Converter={StaticResource BoolToVisibility}}"
-                                Command="{Binding AskRulesCommand}" Style="{StaticResource ChipButton}" />
+                                Command="{Binding AskRulesCommand}" Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}" />
                         <Button x:Name="DockOpeningSpeechButton" Content="请主持人开场" Command="{Binding OpeningSpeechCommand}"
-                                Style="{StaticResource ChipButton}"
+                                Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
                                 Visibility="{Binding ShowOpeningSpeech, Converter={StaticResource BoolToVisibility}}" />
                     </WrapPanel>
 

@@ -64,14 +64,12 @@ public partial class HostView : UserControl
         {
             if (compact)
             {
-                button.SetResourceReference(Control.FontSizeProperty, "TypeCaption");
                 button.MinHeight = 24;
                 button.Padding = new Thickness(6, 2, 6, 2);
                 button.Margin = new Thickness(0, 0, 4, 0);
             }
             else
             {
-                button.ClearValue(Control.FontSizeProperty);
                 button.ClearValue(MinHeightProperty);
                 button.ClearValue(Control.PaddingProperty);
                 button.ClearValue(MarginProperty);
