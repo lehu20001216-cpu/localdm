@@ -66,6 +66,15 @@ foreach ($l in $locks) {
 }
 
 try {
+    Push-Location (Join-Path $repoRoot 'apps/pc-ui')
+    try {
+        & npm ci | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'PC 前端锁定依赖安装失败。' }
+        & npm run check | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'PC 前端检查失败。' }
+        if (-not (Test-Path 'dist/index.html' -PathType Leaf)) { throw 'PC 前端构建产物缺失。' }
+    }
+    finally { Pop-Location }
     if ($BuildWeb) {
         Write-Host '==> 构建平板网页端 (flutter build web)...' -ForegroundColor Cyan
         & pwsh -NoProfile -File (Join-Path $repoRoot 'apps\tablet\tool\flutter.ps1') build web --release --no-web-resources-cdn --base-href /app/ | Out-Host

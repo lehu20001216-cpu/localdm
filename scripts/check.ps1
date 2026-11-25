@@ -110,6 +110,8 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
+    # UI 运行时门禁依赖真实前端产物，包括仅改动 C# 的暂存检查。
+    if ($runDotnetUi) { $runPcUi = $true }
     if ($runPcUi) {
         Push-Location (Join-Path $repoRoot "apps/pc-ui")
         try {
@@ -128,6 +130,9 @@ try {
             }
         }
         finally { Pop-Location }
+        if (-not (Test-Path (Join-Path $repoRoot 'apps/pc-ui/dist/index.html') -PathType Leaf)) {
+            throw 'PC 前端构建未生成 dist/index.html。'
+        }
     }
 
     if ($runDotnetFull -or $runDotnetUnit -or $runDotnetUi) {

@@ -438,3 +438,34 @@ select,input:not([type=checkbox]):not([type=search]) { min-width:0; border:1px s
 .voice-static-level span { display:block; height:100%; background:var(--focus); }
 .voice-window-menu { display:flex; justify-content:flex-end; gap:var(--s2); margin-top:var(--s2); }
 @media (prefers-reduced-motion:reduce) { .voice-particles { display:none; } .voice-static-level { display:block; } }
+
+/* Production host: keep the chat viewport flexible even with long action/voice content. */
+[data-testid=production-app] .host-layout { grid-template-rows:minmax(0,1fr); }
+[data-testid=production-app] .host-center { overflow:hidden; }
+[data-testid=production-app] .chat-scroll { flex:1 1 0; }
+[data-testid=production-app] .production-composer-extras { min-height:0; min-width:0; }
+[data-testid=production-app] .production-composer-extras:empty { display:none; }
+@media (max-height:420px) {
+  [data-testid=production-app] { --chrome-height:32px; }
+  [data-testid=production-app] .app-bar { flex:none; }
+  [data-testid=production-app] .app-bar .ui-button { min-height:28px; height:28px; }
+  [data-testid=production-app] .brand-mark { width:22px; height:22px; }
+  [data-testid=production-app] .workspace-header { height:28px; min-height:28px; flex:none; }
+  [data-testid=production-app] .workspace-header .ui-button { min-height:26px; height:26px; }
+  [data-testid=production-app] .chat-scroll { min-height:min(140px,45%); }
+  [data-testid=production-app] .composer-wrap { display:flex; flex-direction:column; flex:0 1 auto; min-height:0; max-height:calc(100% - 168px); overflow:auto; padding:2px var(--s3); }
+  [data-testid=production-app] .production-composer-extras { flex:0 1 auto; overflow:auto; max-height:64px; }
+  [data-testid=production-app] .composer { flex:none; }
+  [data-testid=production-app] .composer [data-slot=textarea] { height:32px; min-height:32px; padding:4px var(--s3) 0; }
+  [data-testid=production-app] .composer-toolbar { padding:2px var(--s2); gap:var(--s1); }
+  [data-testid=production-app] .composer-toolbar .ui-button { height:26px; min-height:26px; }
+  [data-testid=production-app] .composer-model-controls { flex:0 1 auto; overflow:hidden; }
+  [data-testid=production-app] .composer-model-controls [data-slot=select-trigger] { min-width:0; max-width:120px; height:26px; }
+  [data-testid=production-app] .production-action-strip { padding:1px 0; }
+  [data-testid=production-app] .production-action-strip .ui-button { height:26px; min-height:26px; }
+  [data-testid=production-app] .voice-window { margin:2px 0; padding:4px var(--s3); }
+  [data-testid=production-app] .voice-window-top { min-height:22px; }
+  [data-testid=production-app] .voice-window-caption { max-height:2.5em; }
+  [data-testid=production-app] .voice-window .voice-round { width:28px; height:28px; min-height:28px; }
+  [data-testid=production-app] .composer-hint { display:none; }
+}
