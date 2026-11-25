@@ -12,11 +12,15 @@ import 'reader_cache_storage_stub.dart'
 /// 身份来自已确认的服务端投影；不能用当前显示页或在线状态推断缓存。
 class ReaderCacheScope {
   const ReaderCacheScope({required this.server, required this.device,
-    required this.package, required this.session, required this.role, required this.generation});
+    required this.package, required this.session, required this.role, required this.generation, this.revision = ''});
   final String server, device, package, session, role;
   final int generation;
+  final String revision;
 
-  String get identity => jsonEncode([server, device, package, session, role, generation]);
+  String get authorityIdentity => jsonEncode([server, device, package, session, role, generation]);
+  String get identity => jsonEncode([authorityIdentity, revision]);
+  ReaderCacheScope withRevision(String value) => ReaderCacheScope(server: server, device: device,
+    package: package, session: session, role: role, generation: generation, revision: value);
   String key(String path) => sha256.convert(utf8.encode(jsonEncode([identity, path]))).toString();
 }
 
@@ -38,6 +42,7 @@ class OfflineReaderCache {
   bool _busy = false;
   String? lastError;
   Future<void> _snapshotOperations = Future.value();
+  Future<void> _resourceOperations = Future.value();
 
   String _snapshotKey(String server, String device) =>
       sha256.convert(utf8.encode(jsonEncode(['authorization', server, device]))).toString();
@@ -109,6 +114,13 @@ class OfflineReaderCache {
     }
   }
 
+  Future<void> recheck() async {
+    final scope = _scope;
+    if (scope == null || busy) return;
+    await _resourceOperations;
+    await activate(scope, _allowed);
+  }
+
   void invalidate() {
     ++_epoch;
     _scope = null;
@@ -147,7 +159,11 @@ class OfflineReaderCache {
             continue;
           }
           final digest = sha256.convert(data).toString();
-          await _store.write(scope.key(path), data, digest);
+          final write = _resourceOperations.then((_) async {
+            if (epoch == _epoch) await _store.write(scope.key(path), data, digest);
+          });
+          _resourceOperations = write.then<void>((_) {}, onError: (Object _) {});
+          await write;
           if (epoch != _epoch) return;
           final persisted = await _store.read(scope.key(path));
           if (epoch != _epoch) return;
@@ -179,12 +195,17 @@ class OfflineReaderCache {
     _verified.clear();
     lastError = null;
     if (scope == null) return;
-    for (final path in paths) {
-      try {
-        await _store.remove(scope.key(path));
-      } catch (_) {
-        lastError = '部分离线文件未能清理。';
+    final epoch = _epoch;
+    final cleanup = _resourceOperations.then((_) async {
+      for (final path in paths) {
+        try {
+          await _store.remove(scope.key(path));
+        } catch (_) {
+          if (epoch == _epoch) lastError = '部分离线文件未能清理。';
+        }
       }
-    }
+    });
+    _resourceOperations = cleanup.then<void>((_) {}, onError: (Object _) {});
+    await cleanup;
   }
 }

@@ -26,7 +26,7 @@ void main() {
     expect(cache.has(hidden), isFalse);
     for (final other in [
       scope(server: 'http://other:5188/'), scope(device: 'other'), scope(package: 'other'),
-      scope(session: 'other'), scope(role: 'other'), scope(generation: 2),
+      scope(session: 'other'), scope(role: 'other'), scope(generation: 2), scope().withRevision('new-local-version'),
     ]) {
       await cache.activate(other, {path});
       expect(cache.has(path), isFalse);

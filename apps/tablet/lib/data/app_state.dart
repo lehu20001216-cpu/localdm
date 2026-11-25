@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:math' as math;
+import 'dart:typed_data' as typed;
 import 'dart:ui' as image_codec;
 
 import 'package:flutter/foundation.dart';
@@ -201,6 +202,10 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic>? _confirmedReaderBook;
   Map<String, dynamic>? _confirmedReaderCatalog;
   String? _readerCacheIdentity;
+  String? _readerCacheRevision;
+  String? _readerCardVersions;
+  bool _checkingReaderCache = false;
+  bool get readerCacheBusy => readerCache.busy || _checkingReaderCache;
   Set<String> _readerCachePaths = {};
   int _readerCacheEpoch = 0;
   bool _catalogConfirmedSinceConnect = false;
@@ -1238,6 +1243,9 @@ class AppState extends ChangeNotifier {
     ++_readerCacheEpoch;
     readerCache.invalidate();
     _readerCacheIdentity = null;
+    _readerCacheRevision = null;
+    _readerCardVersions = null;
+    _checkingReaderCache = false;
     _readerCachePaths = {};
     _confirmedReaderBook = null;
     _confirmedReaderCatalog = null;
@@ -1275,31 +1283,51 @@ class AppState extends ChangeNotifier {
     };
   }
 
+  String _newReaderRevision() {
+    final random = math.Random.secure();
+    return List.generate(32, (_) => random.nextInt(16).toRadixString(16)).join();
+  }
+
+  String _cardVersions(Catalog cat) {
+    final cards = cat.cards.where((c) => c.isAvailable).toList()
+      ..sort((a, b) => a.cardId.compareTo(b.cardId));
+    return jsonEncode([for (final c in cards) [c.cardId, c.frontHash, c.backHash, c.hasBack]]);
+  }
+
   Future<void> _syncReaderCache(TabletApi client, {bool forceRefresh = false}) async {
     final roleBook = _confirmedReaderBook;
     final catJson = _confirmedReaderCatalog;
     if (roleBook == null || catJson == null || !identical(api, client) || stage != Stage.inGame) return;
     final cat = Catalog.fromJson(catJson);
-    final scope = _readerScope(client, cat, roleBook);
-    if (scope == null || scope.role != myRoleId || scope.session != _sessionId ||
-        scope.generation != _generation) {
+    final authority = _readerScope(client, cat, roleBook);
+    if (authority == null || authority.role != myRoleId || authority.session != _sessionId ||
+        authority.generation != _generation) {
       _resetReaderAuthorization();
       return;
     }
     final paths = _authorizedReaderPaths(cat, roleBook);
-    final sameIdentity = _readerCacheIdentity == scope.identity;
-    if (sameIdentity && !forceRefresh && setEquals(paths, _readerCachePaths)) return;
+    final versions = _cardVersions(cat);
+    final sameIdentity = _readerCacheIdentity == authority.authorityIdentity;
+    final sameVersions = _readerCardVersions == versions;
+    if (sameIdentity && sameVersions && !forceRefresh && setEquals(paths, _readerCachePaths)) return;
+    final reuse = sameIdentity && sameVersions && !forceRefresh &&
+        _readerCacheRevision != null && _readerCachePaths.every(paths.contains);
+    // 重新确认时创建独立版本空间，避免相同会话及进程代数复用旧磁盘资源。
+    final revision = reuse ? _readerCacheRevision! : _newReaderRevision();
+    final scope = authority.withRevision(revision);
     final epoch = ++_readerCacheEpoch;
-    _readerCacheIdentity = scope.identity;
+    _readerCacheIdentity = authority.authorityIdentity;
+    _readerCacheRevision = revision;
+    _readerCardVersions = versions;
     _readerCachePaths = paths;
     bool current() => identical(api, client) && epoch == _readerCacheEpoch &&
         myRoleId == scope.role && _sessionId == scope.session && _generation == scope.generation;
     // 重新联网须重新验证资源，不能只靠可能重置的服务端 generation 判断跨重启版本。
-    await readerCache.activate(scope, paths, reuse: sameIdentity && !forceRefresh);
+    await readerCache.activate(scope, paths, reuse: reuse);
     if (!current()) return;
     try {
       await readerCache.saveSnapshot(scope.server, scope.device, {
-        'identity': scope.identity, 'catalog': catJson, 'book': roleBook,
+        'identity': scope.identity, 'revision': revision, 'catalog': catJson, 'book': roleBook,
         'page': page, 'textMode': textMode,
       }, current);
     } catch (_) {
@@ -1315,8 +1343,11 @@ class AppState extends ChangeNotifier {
       final catJson = saved['catalog'] as Map<String, dynamic>;
       final roleBook = saved['book'] as Map<String, dynamic>;
       final cat = Catalog.fromJson(catJson);
-      final scope = _readerScope(client, cat, roleBook);
-      if (scope == null || saved['identity'] != scope.identity) return;
+      final authority = _readerScope(client, cat, roleBook);
+      final revision = saved['revision'] as String?;
+      if (authority == null || revision == null || revision.isEmpty) return;
+      final scope = authority.withRevision(revision);
+      if (saved['identity'] != scope.identity) return;
       final paths = _authorizedReaderPaths(cat, roleBook);
       final epoch = ++_readerCacheEpoch;
       await readerCache.activate(scope, paths);
@@ -1325,7 +1356,9 @@ class AppState extends ChangeNotifier {
       book = RoleBook.fromJson(roleBook);
       _confirmedReaderCatalog = catJson;
       _confirmedReaderBook = roleBook;
-      _readerCacheIdentity = scope.identity;
+      _readerCacheIdentity = scope.authorityIdentity;
+      _readerCacheRevision = revision;
+      _readerCardVersions = _cardVersions(cat);
       _readerCachePaths = paths;
       _sessionId = scope.session;
       _generation = scope.generation;
@@ -1353,14 +1386,19 @@ class AppState extends ChangeNotifier {
 
   Future<void> prepareReaderCache() async {
     final client = api;
-    if (client == null || !readerCacheCanPrepare || readerCache.busy) return;
+    if (client == null || !readerCacheCanPrepare || readerCacheBusy) return;
     final epoch = _readerCacheEpoch;
     bool current() => identical(api, client) && epoch == _readerCacheEpoch && online;
+    _checkingReaderCache = true;
+    notifyListeners();
+    try { await readerCache.recheck(); }
+    finally { if (epoch == _readerCacheEpoch) _checkingReaderCache = false; }
+    if (!current()) return;
     final work = readerCache.prepare((path) async {
       if (!current() || !_readerCachePaths.contains(path)) return null;
       final bytes = await client.imageBytes(path);
       if (bytes == null || !current() || !_readerCachePaths.contains(path)) return null;
-      final data = Uint8List.fromList(bytes);
+      final data = typed.Uint8List.fromList(bytes);
       // HTTP 200 仍可能返回破损图片，必须先能真实解码。
       final codec = await image_codec.instantiateImageCodec(data, targetWidth: 1, targetHeight: 1);
       try {

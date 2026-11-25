@@ -21,7 +21,7 @@ void main() {
     addTearDown(app.dispose);
     await app.load();
     app.stage = Stage.waitingStory;
-    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aR1sAAAAASUVORK5CYII=';
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC';
     final requests = <String>[];
     var mine = 'role-a';
     http.Response json(Object value) => http.Response(jsonEncode(value), 200, headers: {'content-type': 'application/json'});

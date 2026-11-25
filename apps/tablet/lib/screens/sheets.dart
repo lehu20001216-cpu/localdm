@@ -100,14 +100,14 @@ Future<void> showReadingSheet(BuildContext context) => _sheet(context, (context)
           const Divider(),
           Text('离线阅读准备', style: Theme.of(context).textTheme.titleMedium),
           Text('已验证并存储 ${app.readerCache.ready}/${app.readerCache.total} 项；缺少 ${app.readerCache.missing} 项。仅包括最后确认已授权的资源。'),
-          if (app.readerCache.busy && app.readerCache.total > 0)
+          if (app.readerCacheBusy && app.readerCache.total > 0)
             LinearProgressIndicator(value: app.readerCache.ready / app.readerCache.total),
           if (app.readerCache.lastError != null) Text(app.readerCache.lastError!),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            FilledButton(onPressed: app.readerCacheCanPrepare && !app.readerCache.busy ? app.prepareReaderCache : null,
+            FilledButton(onPressed: app.readerCacheCanPrepare && !app.readerCacheBusy ? app.prepareReaderCache : null,
               child: Text(app.readerCache.complete ? '检查已存资源' : '准备 / 重试离线资源')),
-            if (app.readerCache.busy) TextButton(onPressed: app.cancelReaderCache, child: const Text('取消下载')),
-            TextButton(onPressed: app.readerCache.busy ? null : app.clearReaderCache, child: const Text('清理本局缓存')),
+            if (app.readerCacheBusy) TextButton(onPressed: app.cancelReaderCache, child: const Text('取消下载')),
+            TextButton(onPressed: app.readerCacheBusy ? null : app.clearReaderCache, child: const Text('清理本局缓存')),
           ]),
         ],
         const SizedBox(height: 8),
