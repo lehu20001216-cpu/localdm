@@ -369,7 +369,7 @@ public sealed class ThemeAndControlsUiTests
 
                     AssertBrushColor(main.Background, "#FF09090B");
                     AssertBrushColor(navRail.Background, "#FF141417");
-                    AssertBrushColor(settingCard.Background, "#00000000");
+                    Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(settingCard.Background).Color);
                     AssertBrushColor(settingCard.BorderBrush, "#FF2C2C31");
 
                     lightBox.IsChecked = true;
@@ -379,7 +379,7 @@ public sealed class ThemeAndControlsUiTests
                     Assert.True(shell.Setup.LightTheme);
                     AssertBrushColor(main.Background, "#FFFCFCFD");
                     AssertBrushColor(navRail.Background, "#FFFAFAFA");
-                    AssertBrushColor(settingCard.Background, "#00000000");
+                    Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(settingCard.Background).Color);
                     AssertBrushColor(settingCard.BorderBrush, "#FFE4E4E7");
 
                     lightBox.IsChecked = false;
@@ -389,7 +389,7 @@ public sealed class ThemeAndControlsUiTests
                     Assert.False(shell.Setup.LightTheme);
                     AssertBrushColor(main.Background, "#FF09090B");
                     AssertBrushColor(navRail.Background, "#FF141417");
-                    AssertBrushColor(settingCard.Background, "#00000000");
+                    Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(settingCard.Background).Color);
                     AssertBrushColor(settingCard.BorderBrush, "#FF2C2C31");
                 }
                 finally

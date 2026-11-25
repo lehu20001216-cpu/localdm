@@ -13,7 +13,7 @@ public sealed class ModernChangeScopeContractTests
     [Fact]
     public void ModernUiChanges_StayWithinPresentationScope_AndPreserveExistingTestContracts()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        DirectoryInfo? root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName,"LocalDm.slnx"))) root=root.Parent;
         Assert.NotNull(root);
         // 只读取 Git 路径和测试差异，不读取任何被保护的数据文件。
@@ -42,7 +42,7 @@ public sealed class ModernChangeScopeContractTests
         var output=process.StandardOutput.ReadToEndAsync();
         var error=process.StandardError.ReadToEndAsync();
         Assert.True(process.WaitForExit(15000),"Git 范围检查超时");
-        Assert.Equal(0,process.ExitCode);
+        Assert.True(process.ExitCode==0,error.GetAwaiter().GetResult());
         return output.GetAwaiter().GetResult();
     }
 }
