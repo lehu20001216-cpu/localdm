@@ -16,6 +16,7 @@ internal sealed class TabletBlazorHost : IDisposable
     private readonly Process _process;
     private readonly string _directory;
     private readonly int _port;
+    private int _disposed;
 
     private TabletBlazorHost(Process process, string directory, int port)
     {
@@ -45,6 +46,8 @@ internal sealed class TabletBlazorHost : IDisposable
         startInfo.ArgumentList.Add(TabletTestEndpoint.ListenUrl);
         startInfo.ArgumentList.Add("--Logging:LogLevel:Microsoft.Hosting.Lifetime");
         startInfo.ArgumentList.Add("Information");
+        startInfo.ArgumentList.Add("--Logging:Console:FormatterName");
+        startInfo.ArgumentList.Add("simple");
 
         // 服务可以按环境变量切到真实剧本包模式。
         foreach (var (key, value) in environment ?? new Dictionary<string, string>())
@@ -147,6 +150,8 @@ internal sealed class TabletBlazorHost : IDisposable
 
     public void Dispose()
     {
+        // 停止服务专项测试显式释放后，using 再次释放也必须安全。
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try
         {
             if (!_process.HasExited)
