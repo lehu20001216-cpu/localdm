@@ -25,7 +25,7 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         object? data;
         try
         {
-            var rows = request.Command is PcCommand.LibraryList or PcCommand.LibraryPreview ? catalog() : [];
+            IReadOnlyList<LibraryPackageRow> rows = request.Command is PcCommand.LibraryList or PcCommand.LibraryPreview ? catalog() : [];
             data = request.Command switch
             {
                 PcCommand.LibraryList => rows.Select(row => new PcLibraryRow(

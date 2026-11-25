@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using LocalDm.App.ViewModels;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -26,6 +27,14 @@ public sealed class PcWebViewWindow : Window
     private bool _closed;
     private bool _navigationStarted;
     private bool _documentLoaded;
+    private PcShellCommandRouter? _router;
+    private readonly DispatcherTimer _updates = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly JsonSerializerOptions _wireJson = new(JsonSerializerDefaults.Web);
+    private Guid _epoch;
+    private long _snapshotRevision;
+    private string? _lastSnapshot;
+    private DateTime _lastPublished;
+    private Action<double>? _persistZoom;
 
     public WebView2 Browser { get; } = new();
     public bool HasInitializationError { get; private set; }
@@ -75,7 +84,8 @@ public sealed class PcWebViewWindow : Window
                 e.Handled = true;
             }
         };
-        Closed += (_, _) => { _closed = true; _ready.TrySetCanceled(); Browser.Dispose(); };
+        Closed += (_, _) => { _closed = true; _updates.Stop(); _ready.TrySetCanceled(); Browser.Dispose(); };
+        _updates.Tick += (_, _) => PublishSnapshot();
     }
 
     private static void AddChromeButton(Panel parent, string text, string name, Action action)
@@ -89,6 +99,47 @@ public sealed class PcWebViewWindow : Window
 
     public void ToggleMaximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     public void ApplyZoom(double zoom) => Browser.ZoomFactor = double.IsFinite(zoom) ? Math.Clamp(zoom, 0.8, 2.0) : 1.0;
+
+    public void AttachShell(ShellViewModel shell, Action<double>? persistZoom = null)
+    {
+        if (_initialization is not null || _router is not null) throw new InvalidOperationException("必须在加载前接入宿主。");
+        _persistZoom = persistZoom;
+        _router = new PcShellCommandRouter(shell, this, HandleWindowCommand);
+    }
+    private bool HandleWindowCommand(PcRequest request)
+    {
+        switch (request.Command)
+        {
+            case PcCommand.WindowZoom when request.Zoom is { } zoom:
+                ApplyZoom(zoom); _persistZoom?.Invoke(zoom); return true;
+            case PcCommand.WindowMinimize: WindowState = WindowState.Minimized; return true;
+            case PcCommand.WindowMaximize: ToggleMaximize(); return true;
+            case PcCommand.WindowClose: Dispatcher.BeginInvoke(new Action(Close)); return true;
+            default: return false;
+        }
+    }
+    private long RefreshRevision()
+    {
+        if (_router is null) return _revision();
+        var json = JsonSerializer.Serialize(_router.Snapshot(), _wireJson);
+        if (!string.Equals(_lastSnapshot, json, StringComparison.Ordinal))
+        {
+            _lastSnapshot = json; _snapshotRevision++;
+        }
+        return _snapshotRevision;
+    }
+    private void PublishSnapshot(bool force = false)
+    {
+        if (_router is null || !_documentLoaded || _closed || Browser.CoreWebView2 is not { } core ||
+            core.Source != PcIpcGuard.DocumentUri) return;
+        var before = _snapshotRevision;
+        var revision = RefreshRevision();
+        if (!force && revision == before && DateTime.UtcNow - _lastPublished < TimeSpan.FromSeconds(1)) return;
+        using var data = JsonDocument.Parse(_lastSnapshot!);
+        core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "snapshot", version = 1,
+            epoch = _epoch, revision, data = data.RootElement }, _wireJson));
+        _lastPublished = DateTime.UtcNow;
+    }
 
     public Task InitializeBrowserAsync() => _initialization ??= InitializeCoreAsync();
 
@@ -129,27 +180,29 @@ public sealed class PcWebViewWindow : Window
                     !(uri.AbsolutePath == "/index.html" || uri.AbsolutePath.StartsWith("/assets/", StringComparison.Ordinal)))
                     e.Response = environment.CreateWebResourceResponse(null, 403, "Forbidden", "Content-Type: text/plain");
             };
-            var epoch = Guid.NewGuid();
-            _endpoint = new PcLibraryEndpoint(epoch, _catalog);
-            var initial = JsonSerializer.Serialize(new { epoch, revision = _revision() });
+            _epoch = Guid.NewGuid();
+            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch);
+            var initial = JsonSerializer.Serialize(new { epoch = _epoch, revision = RefreshRevision() });
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                "if(window===window.top&&location.href==='https://paletale.local/index.html'){Object.defineProperty(window,'__paletaleContext',{value:Object.freeze(" + initial + "),writable:false,configurable:false});}");
+                "if(window===window.top&&location.href==='https://paletale.local/index.html'){Object.defineProperty(window,'__paletaleContext',{value:Object.freeze(" + initial + "),writable:false,configurable:false});Object.defineProperty(window,'__paletaleMode',{value:'" + (_router is null ? "library" : "shell") + "',writable:false,configurable:false});}");
+            core.ContentLoading += (_, _) => { if (!_closed) _documentLoaded = true; };
             core.WebMessageReceived += (_, e) =>
             {
                 if (_closed || !_documentLoaded || _endpoint is null) return;
-                var response = _endpoint.Handle(e.Source, core.Source, _revision(), e.WebMessageAsJson);
+                var response = _endpoint.Handle(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
                 if (response is not null && !_closed && core.Source == PcIpcGuard.DocumentUri)
                     core.PostWebMessageAsJson(response);
+                PublishSnapshot(force: true);
             };
             core.NavigationCompleted += (_, e) =>
             {
                 if (_closed) return;
                 if (e.IsSuccess && core.Source == PcIpcGuard.DocumentUri)
-                { _documentLoaded = true; _ready.TrySetResult(); }
+                { _documentLoaded = true; _ready.TrySetResult(); PublishSnapshot(force: true); if (_router is not null) _updates.Start(); }
                 else
                 { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
             };
-            core.ProcessFailed += (_, _) => { _documentLoaded = false; ShowFailure(); };
+            core.ProcessFailed += (_, _) => { _documentLoaded = false; _updates.Stop(); ShowFailure(); };
             core.Navigate(PcIpcGuard.DocumentUri);
         }
         catch

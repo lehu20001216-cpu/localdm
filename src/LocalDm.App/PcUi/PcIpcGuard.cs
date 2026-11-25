@@ -7,7 +7,7 @@ namespace LocalDm.App.PcUi;
 
 public enum PcCommand
 {
-    LibraryList, LibraryPreview, LibraryOpen, StateGet,
+    LibraryList, LibraryPreview, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
     HostSend, HostStop, HostAskStatus, HostAskRules, HostOpening, HostCompact, HostReplay,
     SessionStart, SessionAdvance, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
@@ -29,6 +29,7 @@ public sealed class PcIpcGuard
     private static readonly IReadOnlyDictionary<string, PcCommand> EmptyCommands = new Dictionary<string, PcCommand>(StringComparer.Ordinal)
     {
         ["state.get"] = PcCommand.StateGet,
+        ["nav.library"] = PcCommand.NavLibrary, ["nav.host"] = PcCommand.NavHost, ["nav.settings"] = PcCommand.NavSettings,
         ["host.stop"] = PcCommand.HostStop, ["host.ask-status"] = PcCommand.HostAskStatus,
         ["host.ask-rules"] = PcCommand.HostAskRules, ["host.opening"] = PcCommand.HostOpening,
         ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
@@ -130,7 +131,7 @@ public sealed class PcIpcGuard
                         !ReadBool(payload.GetProperty("lightTheme"), out var lightTheme) ||
                         !ReadZoom(payload.GetProperty("zoom"), out var settingZoom) ||
                         !payload.GetProperty("contextTokens").TryGetInt32(out var tokens) ||
-                        tokens is < 1024 or > 2000000) return false;
+                        tokens is < 8192 or > 2000000) return false;
                     settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens);
                     break;
                 default:
@@ -173,7 +174,7 @@ public sealed class PcIpcGuard
     }
     private static bool ReadModel(JsonElement value, out string model) =>
         ReadText(value, 128, out model) &&
-        System.Text.RegularExpressions.Regex.IsMatch(model, @"^(claude|codex)/[a-z0-9.-]+$");
+        System.Text.RegularExpressions.Regex.IsMatch(model, @"^(claude|codex|claude-cli|codex-cli)/[a-z0-9.-]+$");
     private static bool ReadZoom(JsonElement value, out double zoom)
     {
         zoom = 0;
