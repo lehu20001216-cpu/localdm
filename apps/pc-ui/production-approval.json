@@ -1,0 +1,7 @@
+{
+  "prototypeHead": "03189ee2e6a1f460c5ab61061a946f125dab3fae",
+  "requestId": "req-20261125-162534-011",
+  "approved": true,
+  "scope": "production integration and explicitly approved technical voice/CLI paths",
+  "note": "User approval of the exact browser prototype; not evidence of completed integration, test execution or deployment."
+}

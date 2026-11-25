@@ -21,7 +21,7 @@ public sealed class ExpandedRefactorScopeTests
     public void ExpandedRefactor_PreservesHistoricalScopeExistingTestsAndRetirementMappingsAndEnforcesSixGateContracts()
     {
         var root = Root();
-        var paths = Git(root, "diff", "--name-status", "--no-renames", ApprovedVisualHead, "HEAD");
+        var paths = Git(root, "diff", "--name-status", "--no-renames", ApprovedVisualHead, PcRebuildBaselineContractTests.AcceptedBaseline);
         foreach (var line in paths.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var fields = line.TrimEnd('\r').Split('\t');
@@ -38,7 +38,7 @@ public sealed class ExpandedRefactorScopeTests
                 Assert.NotEqual("D", fields[0]);
         }
 
-        var diff = Git(root, "diff", "--unified=0", ApprovedVisualHead, "HEAD", "--", "tests", "apps/tablet/test");
+        var diff = Git(root, "diff", "--unified=0", ApprovedVisualHead, PcRebuildBaselineContractTests.AcceptedBaseline, "--", "tests", "apps/tablet/test");
         Assert.DoesNotContain(diff.Split('\n').Where(l => l.StartsWith("+", StringComparison.Ordinal) && !l.StartsWith("+++", StringComparison.Ordinal)),
             l => System.Text.RegularExpressions.Regex.IsMatch(l, @"\[\s*(Fact|Theory)\s*\([^\]]*\bSkip\s*=|\bskip\s*:\s*(true|['""])"));
     }

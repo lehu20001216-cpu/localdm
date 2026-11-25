@@ -105,13 +105,27 @@ try {
         }
     }
 
+    if (-not $StagedOnly) {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot "test-pc-ui-scope.ps1")
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
     if ($runPcUi) {
         Push-Location (Join-Path $repoRoot "apps/pc-ui")
         try {
             npm ci
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            npm run check
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($StagedOnly) {
+                # 截图验收需要已提交的干净工作区；暂存检查不冒充全量门禁。
+                foreach ($gate in @('typecheck', 'lint', 'test', 'build')) {
+                    npm run $gate
+                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                }
+            }
+            else {
+                npm run check
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
         }
         finally { Pop-Location }
     }

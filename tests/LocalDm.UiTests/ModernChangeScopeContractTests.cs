@@ -52,7 +52,7 @@ public sealed class ModernChangeScopeContractTests
         DirectoryInfo? root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "LocalDm.slnx"))) root = root.Parent;
         Assert.NotNull(root);
-        var paths = Git(root!.FullName, "diff", "--name-only", "--no-renames", ContinuationBaseline, "HEAD");
+        var paths = Git(root!.FullName, "diff", "--name-only", "--no-renames", ContinuationBaseline, PcRebuildBaselineContractTests.AcceptedBaseline);
         foreach (var path in paths.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(p => p.TrimEnd('\r')))
         {
             Assert.DoesNotMatch(@"(?i)(^|/)(stories|\.appdata|\.local)(/|$)", path);

@@ -73,14 +73,21 @@ Test-Scope $continuationBaseline $acceptedBaseline $continuationAllowed
 Assert-TestChanges -Range @($continuationBaseline,$acceptedBaseline)
 $acceptedAncestor = @(Invoke-GitChecked -GitArgs @('merge-base',$acceptedBaseline,'HEAD'))
 if ($acceptedAncestor.Count -ne 1 -or $acceptedAncestor[0] -ne $acceptedBaseline) { throw '未完整继承已验收的上一轮提交。' }
-# 原型尚未获批：本阶段有意禁止生产接入与任何旧测试迁移。
+# 原型阶段仍按原始规则检验，生产阶段只能从明确批准的准确版本开始。
+$approvedPrototype = '03189ee2e6a1f460c5ab61061a946f125dab3fae'
+$approval = Get-Content (Join-Path $PSScriptRoot '../apps/pc-ui/production-approval.json') -Raw | ConvertFrom-Json
+if ($approval.prototypeHead -cne $approvedPrototype -or $approval.requestId -cne 'req-20261125-162534-011' -or $approval.approved -ne $true) { throw '缺少精确原型审批证据。' }
+$approvedAncestor = @(Invoke-GitChecked -GitArgs @('merge-base',$approvedPrototype,'HEAD'))
+if ($approvedAncestor.Count -ne 1 -or $approvedAncestor[0] -ne $approvedPrototype) { throw '生产改动未继承批准原型。' }
 $prototypeAllowed = '^(apps/pc-ui/|tests/LocalDm\.UiTests/PcRebuild[^/]+\.cs$|scripts/test-pc-ui-scope\.ps1$)'
-Test-Scope $acceptedBaseline 'HEAD' $prototypeAllowed
-Assert-TestChanges -Range @($acceptedBaseline,'HEAD')
-Test-WorkingTreeScope -Allowed $prototypeAllowed
-$prototypeChanged = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames',$acceptedBaseline,'HEAD'))
-$historicalTestChanges = @(Invoke-GitChecked -GitArgs @('diff','--name-status','--no-renames',$acceptedBaseline,'HEAD','--','tests') | Where-Object { $_ -notmatch '^A\s' })
+Test-Scope $acceptedBaseline $approvedPrototype $prototypeAllowed
+Assert-TestChanges -Range @($acceptedBaseline,$approvedPrototype)
+$historicalTestChanges = @(Invoke-GitChecked -GitArgs @('diff','--name-status','--no-renames',$acceptedBaseline,$approvedPrototype,'--','tests') | Where-Object { $_ -notmatch '^A\s' })
 if ($historicalTestChanges.Count -gt 0) { throw '原型阶段不允许修改任何既有测试。' }
-$generated = @($prototypeChanged | Where-Object { $_ -match '(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)' })
+$productionAllowed = '^(apps/pc-ui/|src/LocalDm\.App/|src/LocalDm\.Infrastructure/(Voice/|NativeCli/|LocalDm\.Infrastructure\.csproj$|packages\.lock\.json$)|src/LocalDm\.Core/(Ports/(ExternalPorts|IDictationService)\.cs$|Hosting/(HostDirector|StreamingSentenceSplitter)\.cs$|LocalDm\.Core\.csproj$|packages\.lock\.json$)|tests/|Directory\.Packages\.props$|scripts/(check|dev-deploy|Publish|test-pc-ui-scope)\.ps1$)'
+Test-Scope $approvedPrototype 'HEAD' $productionAllowed
+Assert-TestChanges -Range @($approvedPrototype,'HEAD')
+Test-WorkingTreeScope -Allowed $productionAllowed
+$generated = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames',$acceptedBaseline,'HEAD') | Where-Object { $_ -match '(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)' })
 if ($generated.Count -gt 0) { throw '不允许提交前端依赖或生成产物。' }
-Write-Host '历史范围、已验收基线、原型隔离及测试保护检查通过。'
+Write-Host '历史范围、准确原型审批、生产增量范围及测试保护检查通过。'
