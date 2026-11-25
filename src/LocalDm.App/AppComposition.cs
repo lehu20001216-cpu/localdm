@@ -78,7 +78,7 @@ public sealed class AppComposition : IDisposable
         await context.Settings.RetireLegacyModelSettingsAsync(cancellationToken);
 
         var modelGateway = CompositeModelGateway.CreateDefault();
-        var tts = new TtsService();
+        var tts = new TtsService(context.DataRoot);
         var director = new HostDirector(modelGateway, tts);
         var input = new HostInputController(new HostIntentRouter());
 

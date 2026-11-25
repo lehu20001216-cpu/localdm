@@ -307,7 +307,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private long _dictationGeneration;
     public bool StopReadingOnly()
     {
-        if (_tts is null || (!IsSpeaking && !_tts.IsSpeaking)) return false;
+        if (_tts is null || (!IsSpeaking && !_tts.IsSpeaking && !IsGenerating)) return false;
         _tts.Stop();
         IsSpeaking = false;
         return true;
@@ -2201,7 +2201,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         if (!IsListening)
         {
-            _tts?.Stop();
+            if (!StopReadingOnly()) _tts?.Stop();
             DictationHint = "";
             _dictationBusy = true;
             var generation = ++_dictationGeneration;
