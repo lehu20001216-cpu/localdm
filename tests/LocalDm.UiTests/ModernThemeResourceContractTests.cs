@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Threading.Tasks;
+using LocalDm.App;
 using LocalDm.App.Themes;
 using LocalDm.App.Views;
 using Xunit;
@@ -11,6 +12,29 @@ namespace LocalDm.UiTests;
 
 public sealed class ModernThemeResourceContractTests
 {
+    [Fact]
+    public async Task MainWindow_ResolvesBodyFontFromOwnResources_WithoutApplicationTheme()
+    {
+        await WpfRunner.RunAsync(() =>
+        {
+            // WpfRunner 使用普通 Application；窗口自身必须能够解析共享字号。
+            var window = new MainWindow();
+            try
+            {
+                Assert.Equal(14d, Assert.IsType<double>(window.FindResource("TypeBody")));
+                Assert.Equal(14d, window.FontSize);
+                Assert.Equal(
+                    Assert.IsType<FontFamily>(window.FindResource("BodyFace")).Source,
+                    window.FontFamily.Source);
+            }
+            finally
+            {
+                window.Close();
+            }
+            return Task.CompletedTask;
+        });
+    }
+
     [Fact]
     public async Task ModernTheme_AllTargetViewsResolveSharedSemanticResources_AndRespondToThemeChanges()
     {

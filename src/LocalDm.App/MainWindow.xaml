@@ -5,7 +5,7 @@
         xmlns:views="clr-namespace:LocalDm.App.Views"
         Title="LocalDm" Icon="Assets/app.ico" Height="860" Width="1360" MinHeight="560" MinWidth="1040"
         WindowStartupLocation="CenterScreen"
-        FontFamily="{DynamicResource BodyFace}" FontSize="{StaticResource TypeBody}"
+        FontFamily="{DynamicResource BodyFace}" FontSize="{DynamicResource TypeBody}"
         Foreground="{DynamicResource Ink}"
         Background="{DynamicResource Paper}"
         UseLayoutRounding="True" SnapsToDevicePixels="True">

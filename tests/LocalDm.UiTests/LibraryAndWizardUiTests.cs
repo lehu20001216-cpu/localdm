@@ -253,9 +253,22 @@ public sealed partial class LibraryAndWizardUiTests
                     Assert.Equal(Visibility.Collapsed, extractionIssue.Visibility);
                 }
 
-                var flowList = Assert.IsType<ItemsControl>(view.FindName("FlowStepList"));
+                var flowList = Assert.IsType<ListBox>(view.FindName("FlowStepList"));
+                Assert.Same(wizard.FlowSteps, flowList.ItemsSource);
+                Assert.Equal(SelectionMode.Single, flowList.SelectionMode);
                 Assert.NotNull(FindVisual<TextBlock>(flowList, t => t.Text == "环节名称"));
                 Assert.NotNull(FindVisual<TextBlock>(flowList, t => t.Text == "进入条件（每行一条）"));
+                // 新的可选择环节卡必须保留真实条目绑定，并显示所选卡片的主题描边。
+                Assert.NotEmpty(flowList.Items);
+                flowList.SelectedIndex = 0;
+                await WaitForRenderAsync();
+                var selectedFlowItem = Assert.IsType<ListBoxItem>(flowList.ItemContainerGenerator.ContainerFromIndex(0));
+                Assert.True(selectedFlowItem.IsSelected);
+                var selectedFlowBorder = FindVisual<Border>(selectedFlowItem, b => b.Padding == new Thickness(12, 10, 12, 10));
+                Assert.NotNull(selectedFlowBorder);
+                Assert.Equal(
+                    Assert.IsType<SolidColorBrush>(view.FindResource("Seal")).Color,
+                    Assert.IsType<SolidColorBrush>(selectedFlowBorder!.BorderBrush).Color);
                 SaveAudit(shellRoot, "wizard-step4-1280x720.png");
 
                 // ⑤ 完成：技术码映射中文 & 隐藏上一步/下一步
