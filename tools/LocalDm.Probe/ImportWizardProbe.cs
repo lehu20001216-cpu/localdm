@@ -6,7 +6,6 @@ using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Import;
 using LocalDm.Infrastructure.Import;
-using LocalDm.Infrastructure.Magpie;
 using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Storage;
 
@@ -44,8 +43,9 @@ public static class ImportWizardProbe
         var settingsStore = new SettingsStore(
             Path.Combine(dataRootSetting, "settings.json"),
             Path.Combine(dataRootSetting, "secrets"));
-        var settings = settingsStore.Load();
-        var modelId = modelOverride ?? settings.ModelId;
+        var settings = ModelSettingsMigration.Normalize(settingsStore.Load());
+        if (modelOverride is not null) settings = ModelSettingsMigration.Select(settings, modelOverride);
+        var modelId = settings.ModelId;
 
         Console.WriteLine($"剧本文件夹：{storyRoot}");
         Console.WriteLine($"记录目录：{workRoot}");
@@ -60,9 +60,7 @@ public static class ImportWizardProbe
         report.AppendLine($"- 运行数据：`.local/import-acceptance/{Path.GetFileName(workRoot)}/data`（不进仓库）");
         report.AppendLine();
 
-        var gateway = CompositeModelGateway.CreateDefault(
-            settings.MagpieBaseUri,
-            settingsStore.LoadCallerKey(settings.CallerKeyRef));
+        var gateway = CompositeModelGateway.CreateDefault();
 
         var wizard = new ImportWizardViewModel(
             dataRoot,

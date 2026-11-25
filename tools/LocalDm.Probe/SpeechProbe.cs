@@ -4,13 +4,13 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Hosting;
-using LocalDm.Infrastructure.Magpie;
+using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Voice;
 
 namespace LocalDm.Infrastructure.Probe;
 
 /// <summary>
-/// 合成口播探针：对真实本机 Magpie + 真实 Windows TTS 发起一次合成请求。
+/// 合成口播探针：对真实本机 CLI + 真实 Windows TTS 发起一次合成请求。
 /// 只发送合成公开文字，不含任何真实剧本内容。输出脱敏 JSON 供 docs/evidence/us1 引用。
 /// 用法：dotnet run --project tools/LocalDm.Probe -- --out docs/evidence/us1/
 /// </summary>
@@ -19,17 +19,22 @@ public static class SpeechProbe
     public static async Task<int> RunAsync(string[] args)
     {
         var outDir = DmAcceptanceProbe.ArgumentValue(args, "--out") ?? "docs/evidence/us1";
-        var modelId = DmAcceptanceProbe.ArgumentValue(args, "--model") ?? "group/auto-deepseek-v4-1-flash";
+        var modelId = DmAcceptanceProbe.ArgumentValue(args, "--model");
+        if (!ModelCatalog.TryResolveSelection(modelId, null, out _))
+        {
+            Console.Error.WriteLine("请通过 --model 明确选择 Claude CLI 或 Codex CLI 模型 ID。");
+            return 2;
+        }
         var voiceOverride = DmAcceptanceProbe.ArgumentValue(args, "--voice");
         Directory.CreateDirectory(outDir);
 
         var result = new ProbeResult
         {
             ObservedAt = DateTimeOffset.Now.ToString("O"),
-            ModelId = modelId,
+            ModelId = modelId!,
         };
 
-        using var gateway = new MagpieGateway { BaseUri = ToolSettings.DefaultMagpieUri };
+        var gateway = CompositeModelGateway.CreateDefault();
 
         try
         {
@@ -38,16 +43,16 @@ public static class SpeechProbe
             sw.Stop();
             result.ModelsEndpoint = new EndpointResult
             {
-                Path = "/v1/models",
+                Path = "CLI discovery",
                 Ok = true,
                 ElapsedMs = sw.ElapsedMilliseconds,
                 ModelCount = models.Count,
-                SelectedPresent = models.Contains(modelId, StringComparer.Ordinal),
+                SelectedPresent = models.Contains(modelId!, StringComparer.Ordinal),
             };
         }
         catch (DomainRuleException ex)
         {
-            result.ModelsEndpoint = new EndpointResult { Path = "/v1/models", Ok = false, ErrorCode = ex.Code.ToString(), ErrorReason = ex.PublicReason };
+            result.ModelsEndpoint = new EndpointResult { Path = "CLI discovery", Ok = false, ErrorCode = ex.Code.ToString(), ErrorReason = ex.PublicReason };
         }
 
         using var tts = new TtsService();
@@ -59,7 +64,7 @@ public static class SpeechProbe
             var director = new HostDirector(gateway, tts);
             var sw = Stopwatch.StartNew();
             var turn = await director.SpeakPublicAsync(
-                modelId,
+                modelId!,
                 "用一句话欢迎五位侦探来到灯塔，然后提示他们开始阅读第一幕。这是合成主持测试。",
                 voiceOverride,
                 CancellationToken.None);
@@ -128,7 +133,7 @@ public static class SpeechProbe
         public string[] Limits { get; set; } =
         [
             "Only synthetic public text was sent",
-            "Magpie downstream may be remote",
+            "CLI provider processing may be remote",
             "Real speaker audibility must be confirmed by a human at the target machine",
         ];
     }

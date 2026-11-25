@@ -1,7 +1,7 @@
 using LocalDm.Core.Domain;
 using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
-using LocalDm.Infrastructure.Magpie;
+using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Storage;
 
 namespace LocalDm.Infrastructure.Probe;
@@ -37,9 +37,10 @@ internal static class ReplayProbe
         var package = DmAcceptanceProbe.LoadPackage(packagePath);
 
         var settingsStore = new SettingsStore(Path.Combine(dataRoot, "settings.json"), Path.Combine(dataRoot, "secrets"));
-        var settings = settingsStore.Load();
-        var modelId = Value(args, "--model") ?? settings.ModelId ?? throw new InvalidOperationException("设置里没有模型");
-        using var gateway = new MagpieGateway { BaseUri = settings.MagpieBaseUri, CallerKey = settingsStore.LoadCallerKey(settings.CallerKeyRef) };
+        var settings = ModelSettingsMigration.Normalize(settingsStore.Load());
+        if (Value(args, "--model") is { } selected) settings = ModelSettingsMigration.Select(settings, selected);
+        var modelId = settings.ModelId ?? throw new InvalidOperationException("请在设置中明确选择 CLI 模型");
+        var gateway = CompositeModelGateway.CreateDefault();
         Console.WriteLine($"剧本：{package.Title}；模型：{modelId}");
 
         foreach (var ask in asks)
@@ -79,7 +80,7 @@ internal static class ReplayProbe
                 foreach (var said in new[] { text }.Concat(thens))
                 {
                     var messages = HostNarration.BuildAskMessages(package, session, said, chat, modelId);
-                    var reply = await gateway.CompleteAsync(new MagpieCompletionRequest { ModelId = modelId, Messages = messages }, CancellationToken.None);
+                    var reply = await gateway.CompleteAsync(new MagpieCompletionRequest { ModelId = modelId, ModelProvider = settings.ModelProvider, Messages = messages }, CancellationToken.None);
                     Console.WriteLine($"\n### 第 {run} 次 · 玩家：{said}\n{reply}");
                     chat.AppendUser(said);
                     chat.AppendAssistant(reply, null);

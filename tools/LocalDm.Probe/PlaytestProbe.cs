@@ -9,7 +9,7 @@ using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
-using LocalDm.Infrastructure.Magpie;
+using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Storage;
 using LocalDm.Tablet;
 
@@ -171,24 +171,22 @@ public static class PlaytestProbe
         var dataRoot = DmAcceptanceProbe.ArgumentValue(args, "--data") ?? defaultData;
         var settingsPath = DmAcceptanceProbe.ArgumentValue(args, "--settings") ?? Path.Combine(dataRoot, "settings.json");
         var modelOverride = DmAcceptanceProbe.ArgumentValue(args, "--model");
-        var playerModel = DmAcceptanceProbe.ArgumentValue(args, "--player-model") ?? "deepseek-v4.1-flash";
-        var playerModelsRaw = DmAcceptanceProbe.ArgumentValue(args, "--player-models");
-        var playerModels = string.IsNullOrWhiteSpace(playerModelsRaw)
-            ? [playerModel]
-            : playerModelsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var viaMagpie = args.Contains("--via-magpie", StringComparer.OrdinalIgnoreCase);
-
-        MagpieGateway? playerGateway = null;
-        if (viaMagpie)
+        if (args.Contains("--via-magpie", StringComparer.OrdinalIgnoreCase))
         {
-            var settingsStore = new SettingsStore(settingsPath, Path.Combine(dataRoot, "secrets"));
-            var seed = settingsStore.Load();
-            playerGateway = new MagpieGateway
-            {
-                BaseUri = seed.MagpieBaseUri,
-                CallerKey = settingsStore.LoadCallerKey(seed.CallerKeyRef),
-            };
+            Console.Error.WriteLine("旧模型通道已退役；请使用 --player-model 或 --player-models 指定 CLI 模型。");
+            return 2;
         }
+        var playerModel = DmAcceptanceProbe.ArgumentValue(args, "--player-model");
+        var playerModelsRaw = DmAcceptanceProbe.ArgumentValue(args, "--player-models");
+        string[] playerModels = !string.IsNullOrWhiteSpace(playerModelsRaw)
+            ? playerModelsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : playerModel is not null ? [playerModel] : [];
+        if (playerModels.Length == 0 || playerModels.Any(id => !ModelCatalog.TryResolveSelection(id, null, out _)))
+        {
+            Console.Error.WriteLine("请明确指定有效的 Claude CLI 或 Codex CLI 玩家模型 ID。");
+            return 2;
+        }
+        var playerGateway = CompositeModelGateway.CreateDefault();
 
         var roundsArg = DmAcceptanceProbe.ArgumentValue(args, "--rounds");
         var rounds = int.TryParse(roundsArg, out var rVal) ? rVal : 2;
@@ -303,7 +301,7 @@ public static class PlaytestProbe
                         releasedMaterialsText,
                         recentPublicLog);
 
-                    var (rawReply, ok) = await InvokePlayerAsync(prompt, roleModel, roleDir, playerGateway);
+                    var (rawReply, ok) = await InvokePlayerAsync(prompt, roleModel, playerGateway);
                     if (!ok)
                     {
                         playerErrors++;
@@ -412,7 +410,7 @@ public static class PlaytestProbe
                         releasedMaterialsText,
                         recentPublicLog);
 
-                    var (rawReply, ok) = await InvokePlayerAsync(prompt, roleModel, roleDir, playerGateway);
+                    var (rawReply, ok) = await InvokePlayerAsync(prompt, roleModel, playerGateway);
                     if (!ok)
                     {
                         playerErrors++;
@@ -654,14 +652,8 @@ public static class PlaytestProbe
     private static async Task<(string Reply, bool Ok)> InvokePlayerAsync(
         string prompt,
         string model,
-        string workingDir,
-        MagpieGateway? playerGateway)
+        IMagpieGateway playerGateway)
     {
-        if (playerGateway is null)
-        {
-            return await InvokePlayerProcessAsync(prompt, model, workingDir);
-        }
-
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(180));
@@ -682,96 +674,5 @@ public static class PlaytestProbe
         }
     }
 
-    private static async Task<(string Reply, bool Ok)> InvokePlayerProcessAsync(string prompt, string model, string workingDir)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                // Windows 上 codebuddy 是 npm 的 .cmd 外壳；提示含整本角色本，会超出命令行长度，走标准输入
-                FileName = OperatingSystem.IsWindows() ? "codebuddy.cmd" : "codebuddy",
-                Arguments = $"-p --model {model} --effort high -y --output-format stream-json",
-                WorkingDirectory = workingDir,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                StandardInputEncoding = new UTF8Encoding(false),
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-            };
 
-            using var process = new Process { StartInfo = psi };
-            process.Start();
-            await process.StandardInput.WriteAsync(prompt);
-            process.StandardInput.Close();
-
-            var stdoutTask = process.StandardOutput.ReadToEndAsync();
-            var stderrTask = process.StandardError.ReadToEndAsync();
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(180));
-            try
-            {
-                await process.WaitForExitAsync(cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch
-                {
-                }
-
-                await process.WaitForExitAsync();
-
-                try
-                {
-                    await Task.WhenAll(stdoutTask, stderrTask);
-                }
-                catch
-                {
-                }
-
-                return ("{\"to\":\"pass\"}", false);
-            }
-
-            var stdout = await stdoutTask;
-
-            if (process.ExitCode != 0)
-            {
-                return ("{\"to\":\"pass\"}", false);
-            }
-
-            var outputLines = stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-            for (var i = outputLines.Length - 1; i >= 0; i--)
-            {
-                var line = outputLines[i];
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                try
-                {
-                    using var doc = JsonDocument.Parse(line);
-                    if (doc.RootElement.TryGetProperty("type", out var typeProp) && typeProp.GetString() == "result")
-                    {
-                        if (doc.RootElement.TryGetProperty("result", out var resProp))
-                        {
-                            return (resProp.GetString() ?? "{\"to\":\"pass\"}", true);
-                        }
-                    }
-                }
-                catch
-                {
-                    // Ignore non-json lines
-                }
-            }
-
-            return ("{\"to\":\"pass\"}", false);
-        }
-        catch
-        {
-            return ("{\"to\":\"pass\"}", false);
-        }
-    }
 }
