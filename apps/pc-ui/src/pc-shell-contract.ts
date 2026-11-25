@@ -1,0 +1,55 @@
+import type { PcPackageKey } from './webview2-adapter'
+export const emptyCommands=[
+  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.compact',
+  'host.confirm-correction','host.dismiss-correction','session.start','session.advance','session.release','session.pause-resume',
+  'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','settings.refresh-models',
+  'settings.check-voices','settings.preview-voice','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
+  'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','tablet.toggle','tablet.copy','tablet.open',
+  'voice.toggle','voice.cancel','voice.stop-reading','window.minimize','window.maximize','window.close'
+] as const
+export type EmptyCommand=typeof emptyCommands[number]
+export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;lightTheme:boolean;zoom:number;contextTokens:number}
+export type PcActionRequest=
+  |{command:EmptyCommand;payload:Record<string,never>}
+  |{command:'library.open';payload:PcPackageKey}
+  |{command:'host.send';payload:{text:string;modelId:string;effort:'low'|'medium'|'high'|'xhigh'}}
+  |{command:'host.replay'|'session.vote';payload:{text:string}}
+  |{command:'window.zoom';payload:{zoom:number}}
+  |{command:'settings.save';payload:PcSettingsInput}
+export type PcAction={command:string;label:string;enabled:boolean}
+export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
+export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[]}
+export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean}
+export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[]}
+export type PcModel={id:string;provider:string;label:string;availability:string}
+export type PcVoice={id:string;label:string}
+export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[]}
+export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:{name:string;pageCount:number;kind:string}[];flow:{title:string;kind:string;hint:string;editable:boolean}[];actions:PcAction[]}
+export type PcTabletState={running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[]}
+export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
+export type PcCommandReceipt={accepted:true;command:string}
+type Validator=(value:unknown)=>boolean
+const str:Validator=v=>typeof v==='string'
+const bool:Validator=v=>typeof v==='boolean'
+const num:Validator=v=>typeof v==='number'&&Number.isFinite(v)
+const int:Validator=v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0
+const nullable=(test:Validator):Validator=>v=>v===null||test(v)
+const array=(test:Validator):Validator=>v=>Array.isArray(v)&&v.every(test)
+const object=(fields:Record<string,Validator>):Validator=>v=>{
+  if(!v||typeof v!=='object'||Array.isArray(v))return false
+  const r=v as Record<string,unknown>,keys=Object.keys(fields)
+  return Object.keys(r).length===keys.length&&keys.every(k=>Object.hasOwn(r,k)&&fields[k](r[k]))
+}
+const action=object({command:str,label:str,enabled:bool})
+const phase=object({number:int,title:str,isCurrent:bool,isPast:bool,status:str})
+const session=object({hasSession:bool,sessionId:nullable(str),revision:int,state:str,label:str,title:str,phaseTitle:str,guidance:str,status:str,statusIsSuccess:bool,phases:array(phase),conditions:array(str),pendingMaterials:array(str),releasedMaterials:array(str),revealedText:nullable(str),restartWarning:nullable(str),actions:array(action)})
+const message=object({id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool})
+const host=object({isBusy:bool,isGenerating:bool,isSpeaking:bool,canSend:bool,dictationAvailable:bool,isListening:bool,dictationHint:str,inputText:str,status:str,contextUsage:str,pendingCorrection:nullable(str),messages:array(message),actions:array(action)})
+const model=object({id:str,provider:str,label:str,availability:str})
+const setup=object({modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))})
+const wizard=object({step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,groups:array(object({name:str,pageCount:int,kind:str})),flow:array(object({title:str,kind:str,hint:str,editable:bool})),actions:array(action)})
+const tablet=object({running:bool,summary:str,status:str,error:nullable(str),localUrl:str,joinedRoles:array(str)})
+const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
+export function isShellSnapshot(v:unknown):v is PcShellSnapshot{return snapshot(v)}
+export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accepted:x=>x===true,command:str})(v)}
+export function isEmptyCommand(v:string):v is EmptyCommand{return (emptyCommands as readonly string[]).includes(v)}

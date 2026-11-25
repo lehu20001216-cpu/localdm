@@ -1,10 +1,12 @@
+import { isShellSnapshot, isReceipt } from './pc-shell-contract'
+import type { PcActionRequest, PcShellSnapshot, PcCommandReceipt } from './pc-shell-contract'
 // Read-only production transport foundation. Never fall back to MockAdapter.
 export type PcContext=Readonly<{epoch:string;revision:number}>
 export type PcPackageKey=Readonly<{packageId:string;packageVersion:string;identity:string}>
 export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean}>
 export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[]}>
-type Command='library.list'|'library.preview'
-export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey}>
+type Command='library.list'|'library.preview'|'state.get'|PcActionRequest['command']
+export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']}>
 export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
 type Pending={context:PcContext;command:Command;key?:PcPackageKey;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
 const own=(o:unknown,keys:readonly string[]):o is Record<string,unknown>=>typeof o==='object'&&o!==null&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k))
@@ -29,6 +31,9 @@ export class WebView2Adapter {
   private readonly pending=new Map<string,Pending>()
   private readonly unsubscribe:()=>void
   private disposed=false
+  private shellState:PcShellSnapshot|null=null
+  private stateRevision=-1
+  private readonly stateListeners=new Set<()=>void>()
   constructor(private readonly transport:PcTransport,context:PcContext){
     this.context=validateContext(context)
     this.unsubscribe=transport.subscribe(data=>this.receive(data))
@@ -38,6 +43,20 @@ export class WebView2Adapter {
     const next=validateContext(context)
     if(next.epoch===this.context.epoch&&next.revision<this.context.revision)throw new Error('stale-context')
     if(next.epoch!==this.context.epoch||next.revision!==this.context.revision){this.rejectAll('context-changed');this.context=next}
+  }
+  getShellState=()=>this.shellState
+  subscribeShell=(listener:()=>void)=>{this.stateListeners.add(listener);return()=>{this.stateListeners.delete(listener)}}
+  command(request:PcActionRequest):Promise<PcCommandReceipt>{return this.request(request.command,request.payload) as Promise<PcCommandReceipt>}
+  async readShellState(){
+    const context=this.context
+    const state=await this.request('state.get',{}) as PcShellSnapshot
+    if(context===this.context)this.applyShellState(state,context.revision)
+    return state
+  }
+  private applyShellState(state:PcShellSnapshot,revision:number){
+    if(revision<=this.stateRevision)return
+    this.stateRevision=revision;this.shellState=state
+    this.stateListeners.forEach(listener=>listener())
   }
   listLibrary():Promise<readonly PcLibraryRow[]>{return this.request('library.list',{}) as Promise<readonly PcLibraryRow[]>}
   previewLibrary(key:PcPackageKey):Promise<PcLibraryPreview>{
@@ -58,6 +77,12 @@ export class WebView2Adapter {
   private receive(data:unknown){
     if(this.disposed||typeof data!=='object'||data===null)return
     const result=data as Record<string,unknown>
+    if(result.kind==='snapshot'){
+      if(!own(result,['kind','version','epoch','revision','data'])||result.version!==1||result.epoch!==this.context.epoch||
+         !integer(result.revision)||result.revision<this.context.revision||!isShellSnapshot(result.data))return
+      this.updateContext({epoch:this.context.epoch,revision:result.revision})
+      this.applyShellState(result.data,result.revision);return
+    }
     if(!text(result.requestId))return
     const pending=this.pending.get(result.requestId)
     if(!pending||result.version!==1||result.epoch!==pending.context.epoch||result.revision!==pending.context.revision)return
@@ -67,7 +92,7 @@ export class WebView2Adapter {
     // Ignore reflected requests or unknown envelope shapes; they cannot produce success.
     if(result.ok!==true||!own(result,['version','requestId','epoch','revision','ok','data']))return
     const valid=pending.command==='library.list'?Array.isArray(result.data)&&result.data.every(isRow):
-      isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key)
+      pending.command==='library.preview'?isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):pending.command==='state.get'?isShellSnapshot(result.data):isReceipt(result.data)
     if(!valid){this.reject(result.requestId,'invalid-response');return}
     clearTimeout(pending.timer);this.pending.delete(result.requestId);pending.resolve(result.data)
   }
@@ -76,7 +101,7 @@ export class WebView2Adapter {
     clearTimeout(pending.timer);this.pending.delete(id);pending.reject(new Error(reason))
   }
   private rejectAll(reason:string){for(const id of this.pending.keys())this.reject(id,reason)}
-  dispose(){if(this.disposed)return;this.disposed=true;this.unsubscribe();this.rejectAll('disposed')}
+  dispose(){if(this.disposed)return;this.disposed=true;this.unsubscribe();this.rejectAll('disposed');this.stateListeners.clear()}
 }
 type NativeWebView={postMessage(message:PcEnvelope):void;addEventListener(type:'message',listener:(event:MessageEvent)=>void):void;removeEventListener(type:'message',listener:(event:MessageEvent)=>void):void}
 export function requireWebView2Transport():PcTransport{
