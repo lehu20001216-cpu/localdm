@@ -1,0 +1,46 @@
+using System.Text.Json;
+using LocalDm.App.PcUi;
+
+namespace LocalDm.Tests;
+
+public sealed class PcRebuildIpcContractTests
+{
+    private const string Origin = "https://paletale.local/index.html";
+    private static string Request(Guid id, Guid epoch, long revision, string command = "library.list", string payload = "{}") =>
+        $$"""{"version":1,"requestId":"{{id:D}}","epoch":"{{epoch:D}}","revision":{{revision}},"command":"{{command}}","payload":{{payload}}}""";
+
+    [Fact]
+    public void I15_TypedIpcRejectsInvalidCommandsParametersReplayAndStaleSessionResponses()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+        var id = Guid.NewGuid();
+        var valid = Request(id, epoch, 7);
+        Assert.True(guard.TryAccept(Origin, Origin, 7, valid, out var request, out _));
+        Assert.Equal(PcCommand.LibraryList, request!.Command);
+        Assert.False(guard.TryAccept(Origin, Origin, 7, valid, out _, out _));
+        Assert.False(guard.TryAccept(Origin, Origin, 8, Request(Guid.NewGuid(), epoch, 7), out _, out _));
+        Assert.False(guard.TryAccept(Origin, Origin, 7, Request(Guid.NewGuid(), Guid.NewGuid(), 7), out _, out _));
+        Assert.False(guard.TryAccept(Origin, Origin, 7, Request(Guid.NewGuid(), epoch, 7, "shell.exec"), out _, out _));
+        Assert.False(guard.TryAccept(Origin, Origin, 7, Request(Guid.NewGuid(), epoch, 7, payload: """{"path":"synthetic"}"""), out _, out _));
+        Assert.False(guard.TryAccept(Origin, Origin, 7, valid.Replace("\"version\":1", "\"version\":1,\"version\":1"), out _, out _));
+        Assert.False(guard.TryAccept(Origin, Origin, 7, new string('x', 65537), out _, out _));
+        Assert.True(guard.TryAccept(Origin, Origin, 7, Request(Guid.NewGuid(), epoch, 7, "library.preview",
+            """{"packageId":"synthetic","packageVersion":"1","identity":"synthetic-hash"}"""), out var preview, out _));
+        Assert.Equal("synthetic", preview!.Package!.PackageId);
+    }
+
+    [Theory]
+    [InlineData("https://paletale.local.evil/index.html", Origin)]
+    [InlineData(Origin, "https://paletale.local/other.html")]
+    [InlineData("https://paletale.local/index.html?x=1", Origin)]
+    [InlineData("http://paletale.local/index.html", Origin)]
+    [InlineData("file:///synthetic/index.html", Origin)]
+    public void UntrustedDocumentsCannotReachCommandParsing(string sender, string top)
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+        Assert.False(guard.TryAccept(sender, top, 0, Request(Guid.NewGuid(), epoch, 0), out _, out var error));
+        Assert.Equal("origin-denied", error);
+    }
+}
