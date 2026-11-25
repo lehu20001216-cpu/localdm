@@ -96,7 +96,10 @@ public sealed class ConversationVisualTests
             WpfRunner.ShowOffscreen(window);
             try
             {
-                Assert.Equal(Color.FromRgb(0xFA, 0xF7, 0xF2), ((SolidColorBrush)window.FindResource("Paper")).Color);
+                // 已批准的 Zinc 浅色画布：同时检查资源值与窗口实际背景。
+                var expectedPaper = Color.FromRgb(0xFC, 0xFC, 0xFD);
+                Assert.Equal(expectedPaper, Assert.IsType<SolidColorBrush>(window.FindResource("Paper")).Color);
+                Assert.Equal(expectedPaper, Assert.IsType<SolidColorBrush>(window.Background).Color);
                 await WalkToSearchWithChatAsync(shell);
                 await WaitForRenderAsync();
                 Save(window, "hostdesk-light.png");
