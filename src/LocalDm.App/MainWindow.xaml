@@ -5,7 +5,7 @@
         xmlns:views="clr-namespace:LocalDm.App.Views"
         Title="LocalDm" Icon="Assets/app.ico" Height="860" Width="1360" MinHeight="560" MinWidth="1040"
         WindowStartupLocation="CenterScreen"
-        FontFamily="{DynamicResource BodyFace}" FontSize="14"
+        FontFamily="{DynamicResource BodyFace}" FontSize="{StaticResource TypeBody}"
         Foreground="{DynamicResource Ink}"
         Background="{DynamicResource Paper}"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
@@ -84,7 +84,7 @@
                             Visibility="{Binding IsHostActive, Converter={StaticResource BoolToVisibility}}" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="LocalDm" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
+                    <TextBlock Text="LocalDm" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" VerticalAlignment="Center"
                                Foreground="{DynamicResource Ink}" Margin="2,0,22,0" />
                     <Button x:Name="NavLibrary" Content="剧本库" Command="{Binding ShowLibraryCommand}"
                             AutomationProperties.Name="剧本库" Tag="{Binding IsLibraryActive}"
@@ -166,14 +166,14 @@
                                     <StackPanel Orientation="Horizontal">
                                         <Grid Width="16" Height="16" Margin="0,0,7,0">
                                             <Ellipse Stroke="{DynamicResource Muted}" StrokeThickness="1" />
-                                            <TextBlock x:Name="PhaseNumber" Text="{Binding Number}" FontSize="10"
+                                            <TextBlock x:Name="PhaseNumber" Text="{Binding Number}" FontSize="{StaticResource TypeCaption}"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                                        Foreground="{DynamicResource Muted}" />
                                             <Path x:Name="CompletedMark" Data="M3,8 L7,12 L13,4" Visibility="Collapsed"
                                                   Stroke="{DynamicResource SuccessText}" StrokeThickness="1.5"
                                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Grid>
-                                        <TextBlock x:Name="PhaseName" Text="{Binding Title}" FontSize="12"
+                                        <TextBlock x:Name="PhaseName" Text="{Binding Title}" FontSize="{StaticResource TypeCaption}"
                                                    Foreground="{DynamicResource Muted}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
@@ -221,18 +221,11 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <ScrollViewer x:Name="PhasePanelScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto">
-                        <StackPanel Margin="14,18,14,10">
-                            <TextBlock Text="当前指引" Style="{StaticResource Eyebrow}" Margin="0,0,0,10" />
-                                                    <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                                CornerRadius="12" Padding="14,12" Margin="0,14,0,0">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Path Data="M8,2 L14,5 L14,11 L8,14 L2,11 L2,5 Z M5,8 L11,8" Style="{StaticResource LinearIcon}" Stroke="{DynamicResource Seal}" VerticalAlignment="Top" Margin="0,3,10,0" />
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock x:Name="PhaseHint" Text="{Binding Session.Hint}" FontSize="14" LineHeight="22"
+                        <StackPanel Margin="14,14,14,10">
+                            <Border x:Name="CurrentGuideCard" Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><Path Data="M8,1 A7,7 0 1 0 8,15 A7,7 0 1 0 8,1 M5,11 L7,5 L11,3 L9,9 Z" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" /><TextBlock Text="当前指引" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" /></StackPanel>
+                                    <TextBlock x:Name="PhaseHint" Text="{Binding Session.Hint}" FontSize="{StaticResource TypeBody}" LineHeight="22"
                                                LineStackingStrategy="BlockLineHeight"
                                                Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
                                     <ItemsControl ItemsSource="{Binding Session.PhaseConditions}" Margin="0,4,0,0">
@@ -243,23 +236,34 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                 </StackPanel>
-                            </Grid>
-                        </Border>
-                            <TextBlock Text="已公开材料" Style="{StaticResource Eyebrow}" Margin="0,20,0,8" />
-                            <Border Background="{DynamicResource PaperDim}" CornerRadius="8" Padding="12">
-                                <ItemsControl ItemsSource="{Binding Session.ReleasedMaterials}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding}" FontSize="12" Foreground="{DynamicResource InkSoft}"
-                                                       TextTrimming="CharacterEllipsis" Margin="0,3" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
                             </Border>
-                            <TextBlock Text="平板状态" Style="{StaticResource Eyebrow}" Margin="0,20,0,8" />
-                            <TextBlock Text="{Binding DataContext.Library.Tablet.Status,
+                            <Border x:Name="ReleasedMaterialsCard" Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><Path Data="M1,5 L8,1 L15,5 L8,9 Z M1,8 L8,12 L15,8 M1,11 L8,15 L15,11" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" /><TextBlock Text="已公开材料" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" /></StackPanel>
+                                    <DockPanel Margin="0,0,0,6"><TextBlock DockPanel.Dock="Right" Text="{Binding Session.ReleasedMaterials.Count}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" /><TextBlock Text="已公开条目" Style="{StaticResource ChatMeta}" /></DockPanel>
+                                    <ItemsControl ItemsSource="{Binding Session.ReleasedMaterials}">
+                                        <ItemsControl.ItemTemplate><DataTemplate>
+                                            <Border BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Padding="0,7">
+                                                <DockPanel><Path DockPanel.Dock="Left" Data="M2,4 L6,4 L8,6 L14,6 L14,13 L2,13 Z" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" /><TextBlock Text="{Binding}" FontSize="{StaticResource TypeCaption}" Foreground="{DynamicResource InkSoft}" TextWrapping="Wrap" /></DockPanel>
+                                            </Border>
+                                        </DataTemplate></ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="TabletStatusCard" Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1" CornerRadius="10" Padding="12">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><Path Data="M1,2 L15,2 L15,12 L1,12 Z M6,14 L10,14" Style="{StaticResource LinearIcon}" Margin="0,0,8,0" /><TextBlock Text="平板状态" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" /><Border BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,7,0,0">
+                                        <DockPanel LastChildFill="True">
+                                            <TextBlock DockPanel.Dock="Left" Text="接入情况" Style="{StaticResource ChatMeta}" Margin="0,0,10,0" />
+                                            <TextBlock Text="{Binding DataContext.Library.Tablet.JoinedSummary, RelativeSource={RelativeSource AncestorType=Window}}" FontSize="{StaticResource TypeCaption}" Foreground="{DynamicResource Ink}" TextAlignment="Right" TextWrapping="Wrap" />
+                                        </DockPanel>
+                                    </Border>
+                                </StackPanel>
+                                    <TextBlock Text="{Binding DataContext.Library.Tablet.Status,
                                 RelativeSource={RelativeSource AncestorType=Window}}"
-                                FontSize="12" Foreground="{DynamicResource InkSoft}" TextWrapping="Wrap" />
+                                FontSize="{StaticResource TypeCaption}" Foreground="{DynamicResource InkSoft}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" MaxHeight="360"
@@ -276,8 +280,19 @@
                         <Button x:Name="ReleaseButton" Content="{Binding Session.ReleaseLabel}"
                                 Command="{Binding Session.ReleaseMaterialsCommand}"
                                 Padding="{StaticResource PadButtonLarge}" Margin="0,0,0,8"
-                                IsEnabled="{Binding Session.CanReleaseMaterials}"
-                                Visibility="{Binding Session.IsReleaseVisible, Converter={StaticResource BoolToVisibility}}" />
+                                IsEnabled="{Binding Session.CanReleaseMaterials}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger><MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding Session.IsReleaseVisible}" Value="True" />
+                                            <Condition Binding="{Binding ShowConversation}" Value="False" />
+                                        </MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
 
                         <TextBlock Text="{Binding Session.PendingMaterialSummary}">
                             <TextBlock.Style>
@@ -295,9 +310,20 @@
 
                         <Button x:Name="AdvanceButton" Content="{Binding Session.AdvanceLabel}"
                                 Command="{Binding Session.AdvanceCommand}"
-                                Style="{StaticResource SealButton}" Padding="{StaticResource PadButtonLarge}" Margin="0,0,0,8"
-                                IsEnabled="{Binding Session.CanAdvance}"
-                                Visibility="{Binding Session.IsAdvanceVisible, Converter={StaticResource BoolToVisibility}}" />
+                                 Padding="{StaticResource PadButtonLarge}" Margin="0,0,0,8"
+                                IsEnabled="{Binding Session.CanAdvance}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger><MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding Session.IsAdvanceVisible}" Value="True" />
+                                            <Condition Binding="{Binding ShowConversation}" Value="False" />
+                                        </MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
 
                         <!-- 投票：只有剧本有投票时才出现；点提交即确认，不再勾选 -->
                         <StackPanel Margin="0,0,0,8"
@@ -310,7 +336,7 @@
                             <TextBlock Text="{Binding Session.VoteHint}" Style="{StaticResource ChatMeta}" Margin="2,0,0,6" />
                             <Button x:Name="VoteButton" Content="{Binding Session.SubmitVoteLabel}"
                                     Command="{Binding Session.SubmitVoteCommand}"
-                                    Style="{StaticResource SealButton}" Padding="{StaticResource PadButtonLarge}"
+                                    Style="{StaticResource QuietButton}" Padding="{StaticResource PadButtonLarge}"
                                     IsEnabled="{Binding Session.CanSubmitVote}" />
                         </StackPanel>
 
@@ -327,13 +353,13 @@
                                        Foreground="{DynamicResource SealDeep}" Margin="2,0,0,6" />
                             <Button x:Name="RevealButton" Content="{Binding Session.RevealLabel}"
                                     Command="{Binding Session.RevealCommand}"
-                                    Style="{StaticResource SealButton}" Padding="{StaticResource PadButtonLarge}"
+                                    Style="{StaticResource QuietButton}" Padding="{StaticResource PadButtonLarge}"
                                     IsEnabled="{Binding Session.CanReveal}" />
                         </StackPanel>
 
                         <Button x:Name="CompleteButton" Content="{Binding Session.CompleteLabel}"
                                 Command="{Binding Session.CompleteCommand}"
-                                Style="{StaticResource SealButton}" Padding="{StaticResource PadButtonLarge}" Margin="0,0,0,8"
+                                Style="{StaticResource QuietButton}" Padding="{StaticResource PadButtonLarge}" Margin="0,0,0,8"
                                 IsEnabled="{Binding Session.CanComplete}"
                                 Visibility="{Binding Session.IsCompleteVisible, Converter={StaticResource BoolToVisibility}}" />
 
@@ -417,7 +443,7 @@
                         CornerRadius="12" Padding="28,26,28,24">
                     <StackPanel>
                         <TextBlock Text="重新开始本局？" Style="{StaticResource DisplaySmall}" />
-                        <TextBlock Text="{Binding RestartWarning}" FontSize="14" LineHeight="23" TextWrapping="Wrap"
+                        <TextBlock Text="{Binding RestartWarning}" FontSize="{StaticResource TypeBody}" LineHeight="23" TextWrapping="Wrap"
                                    LineStackingStrategy="BlockLineHeight"
                                    Foreground="{DynamicResource InkSoft}" Margin="0,10,0,24" />
                         <Grid>

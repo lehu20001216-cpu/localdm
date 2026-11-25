@@ -29,11 +29,11 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="剧本库" Style="{StaticResource PageTitle}" VerticalAlignment="Center" />
                 <Border Background="{DynamicResource Bubble}" CornerRadius="8" Margin="10,0,0,0" Padding="8,4">
-                    <TextBlock Text="{Binding Packages.Count}" FontSize="12" Foreground="{DynamicResource InkSoft}" />
+                    <TextBlock Text="{Binding Packages.Count}" FontSize="{StaticResource TypeCaption}" Foreground="{DynamicResource InkSoft}" />
                 </Border>
             </StackPanel>
             <Button x:Name="ImportButton" Grid.Column="1" Content="导入剧本"
-                    Command="{Binding ImportCommand}" Style="{StaticResource SealButton}"
+                    Command="{Binding ImportCommand}" Style="{StaticResource PrimaryActionButton}"
                     Padding="16,7" Margin="0" VerticalAlignment="Center"
                     Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}" />
         </Grid>
@@ -49,7 +49,7 @@
                                 Command="{Binding ResumeImportCommand}" Style="{StaticResource QuietButton}"
                                 Padding="10,5" Margin="10,0,0,0" />
                         <TextBlock x:Name="ImportingLabel" Text="{Binding ImportingText}"
-                                   VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
+                                   VerticalAlignment="Center" FontSize="{StaticResource TypeBody}" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
                     </DockPanel>
                 </Border>
 
@@ -76,28 +76,15 @@
                     </ListBox.ItemContainerStyle>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel MinWidth="0">
-                                <!-- 没有真实封面时只显示通用渐变占位，不泄露或臆造剧本卡面 -->
-                                <Border x:Name="CoverThumbnail" CornerRadius="8,8,0,0" Height="132" ClipToBounds="True">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                            <GradientStop Color="#FF222935" Offset="0" />
-                                            <GradientStop Color="#FF11141C" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                    <Grid>
-                                        <Path Stroke="{DynamicResource Silver}" StrokeThickness="1" Opacity="0.18"
-                                              Data="M0,100 L70,35 L120,88 L190,12 L250,90 L340,20" Stretch="Fill" />
-                                        <Border Background="{DynamicResource PaperDeep}" BorderBrush="{DynamicResource Rule}"
-                                                BorderThickness="1" CornerRadius="6" Padding="8,4"
-                                                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10">
-                                            <TextBlock Text="{Binding PlayerCount, StringFormat={}{0} 人}"
-                                                       FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" />
-                                        </Border>
-                                    </Grid>
+                            <Grid MinWidth="0" Margin="10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="78" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <!-- 通用矢量封面占位，不读取或臆造任何剧本图像。 -->
+                                <Border x:Name="CoverThumbnail" Grid.Column="0" Width="78" Height="108" CornerRadius="6" ClipToBounds="True" Background="{DynamicResource PaperDeep}" BorderBrush="{DynamicResource Rule}" BorderThickness="1">
+                                    <Path Stroke="{DynamicResource Silver}" StrokeThickness="1.5" Opacity="0.75" Data="M2,1 L12,1 Q14,1 14,3 L14,15 L4,15 Q2,15 2,13 Z M5,5 L11,5 M5,8 L11,8" Stretch="Uniform" Width="32" Height="40" />
                                 </Border>
-                                <Grid Margin="12,12,12,12">
+                                <Grid Grid.Column="1" Margin="12,4,0,4" VerticalAlignment="Center">
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
@@ -105,16 +92,18 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding Title}" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"
                                                Foreground="{DynamicResource Ink}" />
-                                    <TextBlock Grid.Row="1" Text="{Binding Summary}" Style="{StaticResource ChatMeta}"
-                                               Margin="0,8,0,0" TextTrimming="CharacterEllipsis" />
-                                    <Button x:Name="RefineFlow" Grid.Column="1" Grid.RowSpan="2" Content="整理"
-                                            Click="OnRefineFlow" Style="{StaticResource TopBarButton}" FontSize="12"
+                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding PlayerCount, StringFormat={}{0} 人}" Style="{StaticResource ChatMeta}" FontWeight="SemiBold" Margin="0,5,0,0" />
+                                    <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource ChatMeta}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Summary}">
+                                        <Run Text="{Binding Package.Phases.Count, Mode=OneWay}" /><Run Text=" 环 · " /><Run Text="{Binding Package.Materials.Count, Mode=OneWay}" /><Run Text=" 材料" />
+                                    </TextBlock>
+                                    <Button x:Name="RefineFlow" Grid.Column="1" VerticalAlignment="Top" Content="⋯" AutomationProperties.Name="整理流程" ToolTip="整理流程"
+                                            Click="OnRefineFlow" Style="{StaticResource TopBarButton}" FontSize="{StaticResource TypeCaption}"
                                             Padding="8,4" Margin="4,0,0,0" Visibility="Collapsed" />
                                 </Grid>
-                            </StackPanel>
+                            </Grid>
                             <DataTemplate.Triggers>
                                 <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                                     <Setter TargetName="RefineFlow" Property="Visibility" Value="Visible" />
@@ -144,7 +133,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="LibraryStatusLabel" Text="{Binding Status}" FontSize="12"
+            <TextBlock x:Name="LibraryStatusLabel" Text="{Binding Status}" FontSize="{StaticResource TypeCaption}"
                        Visibility="{Binding HasPackages, Converter={StaticResource BoolToVisibility}}"
                        Foreground="{DynamicResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center" />
             <Button x:Name="OpenButton" Grid.Column="1" Content="打开选中剧本"
@@ -152,7 +141,7 @@
                     Padding="12,6" Margin="10,0,0,0" Visibility="Collapsed" />
         </Grid>
 
-        <Border x:Name="LibraryDetailsPanel" Grid.Column="1" Grid.RowSpan="3" Width="320"
+        <Border x:Name="LibraryDetailsPanel" Grid.Column="1" Grid.RowSpan="3" Width="296"
                 BorderThickness="1,0,0,0" BorderBrush="{DynamicResource Rule}"
                 Background="{DynamicResource PaperDeep}">
             <Grid Margin="16,22,16,14">
@@ -163,7 +152,7 @@
                 </Grid.RowDefinitions>
                 <StackPanel Grid.Row="0">
                     <TextBlock Text="{Binding Selected.Title}" Style="{StaticResource DisplaySmall}" TextTrimming="CharacterEllipsis" />
-                    <Grid Margin="0,16,0,16">
+                    <Grid x:Name="LibraryStatistics" Margin="0,16,0,16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
@@ -171,18 +160,18 @@
                         </Grid.ColumnDefinitions>
                         <Border Background="{DynamicResource PaperDim}" CornerRadius="8" Padding="8,10" Margin="0,0,6,0">
                             <StackPanel><TextBlock Text="玩家" Style="{StaticResource ChatMeta}" />
-                                <TextBlock Text="{Binding Selected.PlayerCount}" FontSize="18" FontWeight="SemiBold" Margin="0,4,0,0" /></StackPanel>
+                                <TextBlock Text="{Binding Selected.PlayerCount}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" Margin="0,4,0,0" /></StackPanel>
                         </Border>
                         <Border Grid.Column="1" Background="{DynamicResource PaperDim}" CornerRadius="8" Padding="8,10" Margin="0,0,6,0">
                             <StackPanel><TextBlock Text="环节" Style="{StaticResource ChatMeta}" />
-                                <TextBlock Text="{Binding Selected.Package.Phases.Count}" FontSize="18" FontWeight="SemiBold" Margin="0,4,0,0" /></StackPanel>
+                                <TextBlock Text="{Binding Selected.Package.Phases.Count}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" Margin="0,4,0,0" /></StackPanel>
                         </Border>
                         <Border Grid.Column="2" Background="{DynamicResource PaperDim}" CornerRadius="8" Padding="8,10">
-                            <StackPanel><TextBlock Text="来源页" Style="{StaticResource ChatMeta}" />
-                                <TextBlock Text="{Binding Selected.PageCount}" FontSize="18" FontWeight="SemiBold" Margin="0,4,0,0" /></StackPanel>
+                            <StackPanel><TextBlock Text="材料" Style="{StaticResource ChatMeta}" />
+                                <TextBlock Text="{Binding Selected.Package.Materials.Count}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" Margin="0,4,0,0" /></StackPanel>
                         </Border>
                     </Grid>
-                    <TextBlock Text="流程环节" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource Ink}" Margin="0,4,0,10" />
+                    <TextBlock Text="流程环节" FontWeight="SemiBold" FontSize="{StaticResource TypeBody}" Foreground="{DynamicResource Ink}" Margin="0,4,0,10" />
                 </StackPanel>
 
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -190,7 +179,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="5,11">
-                                    <TextBlock Text="{Binding Title}" FontSize="13" Foreground="{DynamicResource InkSoft}"
+                                    <TextBlock Text="{Binding Title}" FontSize="{StaticResource TypeBody}" Foreground="{DynamicResource InkSoft}"
                                                TextTrimming="CharacterEllipsis" />
                                 </Border>
                             </DataTemplate>
@@ -200,9 +189,9 @@
                 <StackPanel Grid.Row="2" Margin="0,12,0,0">
                     <TextBlock Text="{Binding Selected.Readiness}" Style="{StaticResource ChatMeta}"
                                Margin="0,0,0,10" />
-                    <Button x:Name="DetailsOpenButton" Content="打开剧本" Command="{Binding OpenCommand}"
-                            Style="{StaticResource SealButton}" Padding="16,10" Margin="0,0,0,8" />
-                    <Button x:Name="DetailsRefineButton" Content="重新整理流程" Click="OnRefineSelectedFlow"
+                    <Button x:Name="DetailsOpenButton" Content="打开剧本  ›" AutomationProperties.Name="打开剧本" Command="{Binding OpenCommand}"
+                            Style="{StaticResource PrimaryActionButton}" Padding="16,10" Margin="0,0,0,8" />
+                    <Button x:Name="DetailsRefineButton" Content="优化流程" Click="OnRefineSelectedFlow"
                             Style="{StaticResource QuietButton}" Padding="16,8" Margin="0" />
                 </StackPanel>
             </Grid>

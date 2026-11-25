@@ -29,8 +29,8 @@ public partial class LibraryView : UserControl
         LibraryDetailsPanel.Visibility = !compact && hasPackages ? Visibility.Visible : Visibility.Collapsed;
         OpenButton.Visibility = compact && hasPackages ? Visibility.Visible : Visibility.Collapsed;
 
-        var width = LibraryWorkspace.ActualWidth - (compact ? 48 : 368);
-        var columns = width >= 830 ? 3 : width >= 550 ? 2 : 1;
+        var width = LibraryWorkspace.ActualWidth - (compact ? 48 : 344);
+        var columns = width >= 660 ? 3 : width >= 440 ? 2 : 1;
         if (FindGrid(PackageList) is { } grid && grid.Columns != columns)
             grid.Columns = columns;
     }

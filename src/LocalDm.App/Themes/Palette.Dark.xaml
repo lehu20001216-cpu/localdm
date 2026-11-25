@@ -27,5 +27,11 @@
     <SolidColorBrush x:Key="CardSurface" Color="#FF18181B" />
     <SolidColorBrush x:Key="MessageSurface" Color="#FF27272A" />
     <SolidColorBrush x:Key="PrimaryAccent" Color="#FF79A6FF" />
+    <SolidColorBrush x:Key="ActionPrimary" Color="#FFFAFAFA" />
+    <SolidColorBrush x:Key="ActionPrimaryHover" Color="#FFE4E4E7" />
+    <SolidColorBrush x:Key="OnActionPrimary" Color="#FF09090B" />
+    <SolidColorBrush x:Key="SendPrimary" Color="#FF2452F0" />
+    <SolidColorBrush x:Key="SendPrimaryHover" Color="#FF173BB0" />
+    <SolidColorBrush x:Key="OnSendPrimary" Color="#FFFFFFFF" />
     <Color x:Key="ShadowColor">#FF000000</Color>
 </ResourceDictionary>

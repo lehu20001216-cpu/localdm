@@ -1,4 +1,6 @@
+using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 
 namespace LocalDm.App.Views;
@@ -17,7 +19,17 @@ public partial class SetupView : UserControl
     /// <summary>左侧分类锚点仅滚动页面，不更改设置的保存语义。</summary>
     private void OnSettingsCategoryClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string targetName } && FindName(targetName) is FrameworkElement section)
+        if (sender is Button { Tag: string targetName } selected && FindName(targetName) is FrameworkElement section)
+        {
+            foreach (var button in SettingsCategoryRail.Children.OfType<Button>())
+            {
+                if (ReferenceEquals(button, selected))
+                    button.SetResourceReference(Control.BackgroundProperty, "Bubble");
+                else
+                    button.ClearValue(Control.BackgroundProperty);
+                AutomationProperties.SetItemStatus(button, ReferenceEquals(button, selected) ? "当前分类" : string.Empty);
+            }
             section.BringIntoView();
+        }
     }
 }

@@ -16,7 +16,7 @@ public partial class ImportWizardView : UserControl
     {
         // 整窗 200% UI Scale 时视口收窄，隐藏附加栏位，保证编辑和按钮可达。
         var compact = e.NewSize.Width < 900;
-        WizardWorkspace.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 220);
+        WizardWorkspace.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 184);
         WizardWorkspace.ColumnDefinitions[2].Width = new GridLength(compact ? 0 : 296);
         WizardValidationPanel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
     }

@@ -21,11 +21,17 @@
     <SolidColorBrush x:Key="ErrorWash" Color="#FFFCE8EB" />
     <SolidColorBrush x:Key="Scrim" Color="#66000000" />
     <SolidColorBrush x:Key="ScrollThumb" Color="#667A7A85" />
-    <SolidColorBrush x:Key="SuccessText" Color="#FF117E55" />
+    <SolidColorBrush x:Key="SuccessText" Color="#FF0D704A" />
     <SolidColorBrush x:Key="CanvasSurface" Color="#FFFCFCFD" />
     <SolidColorBrush x:Key="SidebarSurface" Color="#FFFAFAFA" />
     <SolidColorBrush x:Key="CardSurface" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="MessageSurface" Color="#FFEBEBED" />
     <SolidColorBrush x:Key="PrimaryAccent" Color="#FF2452F0" />
+    <SolidColorBrush x:Key="ActionPrimary" Color="#FF18181B" />
+    <SolidColorBrush x:Key="ActionPrimaryHover" Color="#FF3F3F46" />
+    <SolidColorBrush x:Key="OnActionPrimary" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="SendPrimary" Color="#FF2452F0" />
+    <SolidColorBrush x:Key="SendPrimaryHover" Color="#FF173BB0" />
+    <SolidColorBrush x:Key="OnSendPrimary" Color="#FFFFFFFF" />
     <Color x:Key="ShadowColor">#FF27272A</Color>
 </ResourceDictionary>
