@@ -469,3 +469,11 @@ select,input:not([type=checkbox]):not([type=search]) { min-width:0; border:1px s
   [data-testid=production-app] .voice-window .voice-round { width:28px; height:28px; min-height:28px; }
   [data-testid=production-app] .composer-hint { display:none; }
 }
+
+.production-wizard-edit { min-height:0; overflow:auto; }
+.production-wizard-edit fieldset { border:0; padding:0; display:grid; gap:var(--s3); min-width:0; }
+.production-wizard-edit label { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); }
+.production-wizard-edit label:has(textarea),.production-wizard-edit label:has([data-slot=input]) { display:grid; }
+.production-wizard-edit select { min-height:30px; max-width:100%; background:var(--surface); color:var(--text); border:1px solid var(--control-border); border-radius:var(--radius-sm); padding:0 var(--s2); }
+.production-wizard-row { padding:var(--s3); border:1px solid var(--line-standard); border-radius:var(--radius-md); display:grid; gap:var(--s2); }
+.production-wizard-footer { overflow:auto; justify-content:flex-start; flex:none; }

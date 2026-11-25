@@ -11,7 +11,7 @@ import { TooltipProvider } from './components/primitives/tooltip'
 import logoUrl from './assets/paletale.ico?url'
 import { VoiceWindow } from './VoiceWindow'
 import { isEmptyCommand } from './pc-shell-contract'
-import type { PcAction, PcActionRequest, PcShellSnapshot, PcSettingsInput } from './pc-shell-contract'
+import type { PcAction, PcActionRequest, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
 import type { PcLibraryRow, PcLibraryPreview, WebView2Adapter } from './webview2-adapter'
 type Run=(request:PcActionRequest)=>Promise<boolean>
 const small=()=>typeof window.matchMedia==='function'&&window.matchMedia('(max-width: 1050px)').matches
@@ -104,7 +104,39 @@ function ProductionSettings({state,run}:{state:PcShellSnapshot;run:Run}){
 function ProductionWizard({state,run}:{state:PcShellSnapshot;run:Run}){
   const w=state.wizard
   if(!w)return <p role="alert">导入服务未连接。</p>
-  return <div className="wizard-page"><header className="wizard-header"><div className="page-heading"><h1>导入向导</h1><p>{w.label}</p></div></header><section className="wizard-main"><div className="wizard-area"><h2>{w.title||'尚未选择目录'}</h2><p>{w.status}</p><p>{w.progress}</p><p>{w.readiness}</p>{w.groups.map((g,i)=><p key={i}>{g.name} · {g.pageCount} 页 · {g.kind}</p>)}{w.flow.map((f,i)=><section key={i}><h3>{f.title}</h3><p>{f.hint}</p></section>)}<p>分类、流程与材料编辑尚未完成迁移，不在此处模拟确认。</p></div></section><footer className="wizard-footer"><ActionButtons actions={w.actions} run={run}/></footer></div>
+  function edit(operation:PcWizardEdit['operation'],value:string,row=0,column=0,cell=0){void run({command:'wizard.edit',payload:{operation,value,row,column,cell}})}
+  const disabled=w.busy
+  return <div className="wizard-page"><header className="wizard-header"><div className="page-heading"><h1>导入向导</h1><p>{w.label}</p></div></header>
+    <section className="wizard-main"><div className="wizard-area production-wizard-edit">
+      <p role="status">{w.status}</p><p>{w.progress}</p><p>{w.readiness}</p>
+      {w.step==='Folder'&&<fieldset disabled={disabled}><label>名称<Input key={w.title} defaultValue={w.title} maxLength={256} onBlur={e=>{if(e.target.value!==w.title)edit('title',e.target.value)}}/></label><label>人数<select aria-label="人数" value={String(w.playerCount)} onChange={e=>edit('players',e.target.value)}>{[4,5,6].map(n=><option key={n}>{n}</option>)}</select></label></fieldset>}
+      {w.step==='Groups'&&<fieldset disabled={disabled}>{w.groups.map((g,i)=><label key={i}>{g.name} · {g.pageCount} 页<select aria-label={'分类 '+(i+1)} value={g.kind} onChange={e=>edit('group-kind',e.target.value,i)}>{(g.options??[]).map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>)}</fieldset>}
+      {w.step==='Flow'&&<fieldset disabled={disabled}>
+        {w.hasBlankFiles&&<label><input type="checkbox" checked={w.blankFilesConfirmed??false} onChange={e=>edit('blank-confirm',String(e.target.checked))}/>确认未识别文件为空白或插图</label>}
+        {(w.layers??[]).map((p,i)=><label key={i}>{p.label}<select aria-label={'分层 '+(i+1)} value={p.value} onChange={e=>edit('layer',e.target.value,i)}>{p.options.map(o=><option key={o}>{o}</option>)}</select></label>)}
+        <details><summary>起草依据页</summary>{(w.draftPages??[]).map((p,i)=><label key={i}><input type="checkbox" checked={p.checked} onChange={e=>edit('draft-page',String(e.target.checked),i)}/>{p.label}</label>)}</details>
+        {w.flow.map((step,i)=><section className="production-wizard-row" key={i}>
+          <label>环节 {i+1} 标题<Input key={step.title} defaultValue={step.editable?step.title:''} maxLength={256} onBlur={e=>{if(e.target.value!==(step.editable?step.title:''))edit('flow-title',e.target.value,i)}}/></label>
+          <label>类别<select value={step.kind} onChange={e=>edit('flow-kind',e.target.value,i)}>{(step.options??[]).map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+          {!step.editable&&<p role="alert">{step.hint}</p>}
+          <label>提示<Textarea key={step.hint} defaultValue={step.editable?step.hint:''} maxLength={4096} onBlur={e=>{if(e.target.value!==(step.editable?step.hint:''))edit('flow-hint',e.target.value,i)}}/></label>
+          {step.conditionsRemoved&&<p role="alert">条件需要重新确认</p>}
+          <label>条件（每行一条）<Textarea key={step.conditions} defaultValue={step.conditions??''} maxLength={4096} onBlur={e=>{if(e.target.value!==(step.conditions??''))edit('flow-conditions',e.target.value,i)}}/></label>
+          {(step.materials??[]).map((m,j)=><label key={j}><input type="checkbox" checked={m.checked} onChange={e=>edit('flow-material',String(e.target.checked),i,j)}/>{m.label}</label>)}
+          <div className="production-action-strip"><Button variant="outline" disabled={i===0} onClick={()=>edit('flow-move','up',i)}>上移</Button><Button variant="outline" disabled={i===w.flow.length-1} onClick={()=>edit('flow-move','down',i)}>下移</Button><Button variant="outline" disabled={!step.canDelete} onClick={()=>edit('flow-delete','',i)}>删除环节</Button></div>
+        </section>)}
+      </fieldset>}
+      {w.step==='Done'&&<fieldset disabled={disabled}>{(w.cards??[]).map((g,i)=><section className="production-wizard-row" key={i}><h3>{g.name}</h3>
+        <label><input type="checkbox" checked={g.requiresGrant} onChange={e=>edit('card-grant',String(e.target.checked),i)}/>按角色领取</label>
+        <label><input type="checkbox" checked={g.flipped} onChange={e=>edit('card-flip',String(e.target.checked),i)}/>翻转版面</label>
+        {g.sheets.map((s,j)=><section className="production-wizard-row" key={j}><h4>{s.name}</h4>
+          <label>行数<select value={s.rows} onChange={e=>edit('card-rows',e.target.value,i,j)}>{Array.from({length:8},(_,n)=><option key={n}>{n+1}</option>)}</select></label>
+          <label>列数<select value={s.columns} onChange={e=>edit('card-columns',e.target.value,i,j)}>{Array.from({length:8},(_,n)=><option key={n}>{n+1}</option>)}</select></label>
+          {s.hasFace&&<label><input type="checkbox" checked={s.mirrored} onChange={e=>edit('card-mirror',String(e.target.checked),i,j)}/>左右镜像</label>}
+          {s.cells.map((c,k)=><div key={k} className="production-action-strip"><label><input type="checkbox" checked={c.present} onChange={e=>edit('card-present',String(e.target.checked),i,j,k)}/>{c.label}</label>{g.requiresGrant&&c.present&&<select aria-label={'领取者 '+c.label} value={c.recipient} onChange={e=>edit('card-recipient',e.target.value,i,j,k)}>{g.roles.map(role=><option key={role}>{role}</option>)}</select>}</div>)}
+        </section>)}
+      </section>)}</fieldset>}
+    </div></section><footer className="wizard-footer production-wizard-footer"><ActionButtons actions={w.actions} run={run}/></footer></div>
 }
 export function ProductionShell({adapter}:{adapter:WebView2Adapter}){
   const state=useSyncExternalStore(adapter.subscribeShell,adapter.getShellState,adapter.getShellState)

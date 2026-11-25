@@ -23,11 +23,22 @@ public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
     int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
     IReadOnlyList<PcVoice> Voices);
-public sealed record PcWizardGroup(string Name, int PageCount, string Kind);
-public sealed record PcWizardFlow(string Title, string Kind, string Hint, bool Editable);
+public sealed record PcChoice(string Value, string Label);
+public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
+public sealed record PcCheckedRow(string Label, bool Checked);
+public sealed record PcWizardFlow(string Title, string Kind, string Hint, bool Editable,
+    string Conditions = "", bool ConditionsRemoved = false, bool CanDelete = false,
+    IReadOnlyList<PcChoice>? Options = null, IReadOnlyList<PcCheckedRow>? Materials = null);
+public sealed record PcLayerRow(string Label, string Value, IReadOnlyList<string> Options);
+public sealed record PcCardCell(string Label, bool Present, string Recipient);
+public sealed record PcCardSheet(string Name, int Rows, int Columns, bool Mirrored, bool HasFace, IReadOnlyList<PcCardCell> Cells);
+public sealed record PcCardGroup(string Name, bool RequiresGrant, bool Flipped, IReadOnlyList<string> Roles, IReadOnlyList<PcCardSheet> Sheets);
 public sealed record PcWizardState(string Step, string Label, bool FolderSelected, string Title, int PlayerCount,
     string Status, string Progress, string Readiness, bool Busy,
-    IReadOnlyList<PcWizardGroup> Groups, IReadOnlyList<PcWizardFlow> Flow, IReadOnlyList<PcAction> Actions);
+    IReadOnlyList<PcWizardGroup> Groups, IReadOnlyList<PcWizardFlow> Flow, IReadOnlyList<PcAction> Actions,
+    IReadOnlyList<PcLayerRow>? Layers = null, IReadOnlyList<PcCheckedRow>? DraftPages = null,
+    IReadOnlyList<PcCardGroup>? Cards = null, bool HasBlankFiles = false, bool BlankFilesConfirmed = false,
+    bool PublicLayerReviewConfirmed = false);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
@@ -74,14 +85,26 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             Add(actions, !wizard.IsFolderStep, wizard.CanGoBack, "wizard.back", "上一步");
             Add(actions, true, wizard.IsExtractingStep || !wizard.Busy, "wizard.cancel", "取消导入");
             Add(actions, wizard.IsFlowStep, wizard.CanBuild, "wizard.build", "构建剧本包");
+            Add(actions, wizard.IsFlowStep, !wizard.Busy, "wizard.add-step", "添加环节");
+            Add(actions, wizard.IsFlowStep, wizard.RedraftSelectedPagesCommand.CanExecute(null), "wizard.redraft", "按选页重新起草");
             Add(actions, wizard.IsFlowStep, wizard.ConfirmPublicLayerReviewCommand.CanExecute(null), "wizard.confirm-public", "确认公共层审核");
             Add(actions, wizard.IsDoneStep, wizard.OpenBuiltCommand.CanExecute(null), "wizard.finish", "打开已导入剧本");
             Add(actions, wizard.IsDoneStep && wizard.HasCardGroups, wizard.SaveCardsCommand.CanExecute(null), "wizard.save-cards", "保存额外材料");
             wizardState = new(wizard.Step.ToString(), wizard.StepLabel, !string.IsNullOrWhiteSpace(wizard.FolderPath),
                 wizard.Title, wizard.PlayerCount, wizard.Status, wizard.ProgressText, wizard.ReadinessText,
-                wizard.Busy, wizard.Groups.Select(g => new PcWizardGroup(g.Name, g.PageCount, g.Kind.ToString())).ToArray(),
+                
+                wizard.Busy, wizard.Groups.Select(g => new PcWizardGroup(g.Name, g.PageCount, g.Kind.ToString(),
+                    g.KindOptions.Select(o => new PcChoice(o.Value.ToString(), o.Label)).ToArray())).ToArray(),
                 wizard.FlowSteps.Select(f => new PcWizardFlow(f.IsHidden ? "待审核环节" : f.Title,
-                    f.KindLabel, f.DisplayHint, f.IsEditable)).ToArray(), actions);
+                    f.KindLabel, f.DisplayHint, f.IsEditable, f.IsHidden ? "" : f.ConditionsText,
+                    f.ConditionsRemoved, wizard.CanDelete(f), f.KindOptions.Select(o => new PcChoice(o.Value.ToString(), o.Label)).ToArray(),
+                    f.MaterialChoices.Select(c => new PcCheckedRow(c.Name, c.IsChecked)).ToArray())).ToArray(), actions,
+                wizard.LayeringPages.Select(p => new PcLayerRow(p.PageLabel, p.Layer, p.LayerOptions)).ToArray(),
+                wizard.FlowDraftPageOptions.Select(p => new PcCheckedRow(p.DisplayLabel, p.IsSelected)).ToArray(),
+                wizard.CardGroups.Select(g => new PcCardGroup(g.Name, g.RequiresGrant, g.Flipped, g.RoleOptions,
+                    g.Sheets.Select(s => new PcCardSheet(s.Name, s.Rows, s.Columns, s.Mirrored, s.HasFace,
+                        s.Cells.Select(c => new PcCardCell(c.Label, c.HasCard, c.SelectedRole)).ToArray())).ToArray())).ToArray(),
+                wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed);
         }
         return new(shell.Current == shell.Import && wizard is not null ? "wizard" :
             shell.IsHostActive ? "host" : shell.IsSetupActive ? "settings" : "library",
@@ -151,6 +174,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.WizardFinish => wizard is not null && Run(wizard.OpenBuiltCommand, wizard.IsDoneStep),
             PcCommand.WizardConfirmPublic => wizard is not null && Run(wizard.ConfirmPublicLayerReviewCommand, wizard.IsFlowStep && !wizard.Busy),
             PcCommand.WizardSaveCards => wizard is not null && Run(wizard.SaveCardsCommand, wizard.IsDoneStep),
+            PcCommand.WizardEdit => EditWizard(request.Edit),
+            PcCommand.WizardAddStep => wizard is not null && shell.Current == wizard && Run(wizard.AddStepCommand, wizard.IsFlowStep && !wizard.Busy),
+            PcCommand.WizardRedraft => wizard is not null && shell.Current == wizard && Run(wizard.RedraftSelectedPagesCommand, wizard.IsFlowStep && !wizard.Busy),
             PcCommand.TabletToggle => tablet is not null && Run(tablet.ToggleCommand),
             PcCommand.TabletCopy => tablet is not null && Run(tablet.CopyCommand, tablet.IsRunning),
             PcCommand.TabletOpen => tablet is not null && Run(tablet.OpenCommand, tablet.IsRunning),
@@ -218,6 +244,82 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         setup.LightTheme = input.LightTheme; setup.UiScale = input.Zoom; setup.ContextWindowTokens = input.ContextTokens;
         return Run(setup.SaveCommand);
     }
+    private bool EditWizard(PcWizardEdit? edit)
+    {
+        if (edit is null || shell.Import is not { Busy: false } wizard || shell.Current != wizard) return false;
+        var (op, row, column, cell, value) = edit;
+        static bool IsIndex(int index, int count) => index >= 0 && index < count;
+        static bool Flag(string value) => value is "true" or "false";
+        static bool Number(string value, int min, int max, out int number) =>
+            int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number)
+            && number >= min && number <= max;
+        if (wizard.IsFolderStep)
+        {
+            if (op == "title" && value.Length <= 256) { wizard.Title = value; return true; }
+            if (op == "players" && Number(value, 4, 6, out var players)) { wizard.PlayerCount = players; return true; }
+            return false;
+        }
+        if (wizard.IsGroupsStep)
+        {
+            if (op != "group-kind" || !IsIndex(row, wizard.Groups.Count)) return false;
+            var group = wizard.Groups[row];
+            var option = group.KindOptions.FirstOrDefault(o => o.Value.ToString() == value);
+            if (option is null) return false;
+            group.Kind = option.Value; return true;
+        }
+        if (wizard.IsFlowStep)
+        {
+            if (op == "layer" && IsIndex(row, wizard.LayeringPages.Count))
+            {
+                var page = wizard.LayeringPages[row];
+                if (!page.LayerOptions.Contains(value, StringComparer.Ordinal)) return false;
+                page.Layer = value; return true;
+            }
+            if (op == "draft-page" && IsIndex(row, wizard.FlowDraftPageOptions.Count) && Flag(value))
+            { wizard.FlowDraftPageOptions[row].IsSelected = value == "true"; return true; }
+            if (op == "blank-confirm" && wizard.HasBlankFiles && Flag(value))
+            { wizard.BlankFilesConfirmed = value == "true"; return true; }
+            if (!IsIndex(row, wizard.FlowSteps.Count)) return false;
+            var step = wizard.FlowSteps[row];
+            switch (op)
+            {
+                case "flow-title" when value.Length <= 256: step.Title = value; break;
+                case "flow-hint" when value.Length <= 4096: step.Hint = value; break;
+                case "flow-conditions" when value.Length <= 4096: step.ConditionsText = value; break;
+                case "flow-kind":
+                    var kind = step.KindOptions.FirstOrDefault(o => o.Value.ToString() == value);
+                    if (kind is null) return false;
+                    step.Kind = kind.Value; break;
+                case "flow-material" when IsIndex(column, step.MaterialChoices.Count) && Flag(value):
+                    step.MaterialChoices[column].IsChecked = value == "true"; break;
+                case "flow-delete" when wizard.CanDelete(step):
+                    wizard.DeleteStep(step); break;
+                case "flow-move" when value is "up" or "down":
+                    var offset = value == "up" ? -1 : 1;
+                    if (!IsIndex(row + offset, wizard.FlowSteps.Count)) return false;
+                    wizard.MoveStep(step, offset); break;
+                default: return false;
+            }
+            wizard.RecheckFlowEdits();
+            return true;
+        }
+        if (!wizard.IsDoneStep || !IsIndex(row, wizard.CardGroups.Count)) return false;
+        var cards = wizard.CardGroups[row];
+        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; return true; }
+        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; return true; }
+        if (!IsIndex(column, cards.Sheets.Count)) return false;
+        var sheet = cards.Sheets[column];
+        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; return true; }
+        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; return true; }
+        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; return true; }
+        if (!IsIndex(cell, sheet.Cells.Count)) return false;
+        var target = sheet.Cells[cell];
+        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; return true; }
+        if (op == "card-recipient" && target.ShowRecipient && target.RoleOptions.Contains(value, StringComparer.Ordinal))
+        { target.SelectedRole = value; return true; }
+        return false;
+    }
+
     private bool ChooseFolder()
     {
         if (shell.Import is not { IsFolderStep: true, Busy: false } wizard || owner is null) return false;

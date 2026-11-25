@@ -1114,6 +1114,11 @@ public sealed class ImportWizardViewModel : ObservableObject
     }
 
     /// <summary>逐条过剧透检查：命中的只标隐藏，不显示原文。</summary>
+    public void RecheckFlowEdits()
+    {
+        if (IsFlowStep && !Busy) ApplySpoilerCheck();
+    }
+
     private void ApplySpoilerCheck()
     {
         var flow = BuildFlow();

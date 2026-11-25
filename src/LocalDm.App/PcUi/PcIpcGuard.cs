@@ -13,13 +13,15 @@ public enum PcCommand
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsCheckVoices, SettingsPreviewVoice,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
+    WizardEdit, WizardAddStep, WizardRedraft,
     TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens);
+public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
-    string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null);
+    string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -46,6 +48,7 @@ public sealed class PcIpcGuard
         ["wizard.cancel"] = PcCommand.WizardCancel, ["wizard.build"] = PcCommand.WizardBuild,
         ["wizard.finish"] = PcCommand.WizardFinish, ["wizard.confirm-public"] = PcCommand.WizardConfirmPublic,
         ["wizard.save-cards"] = PcCommand.WizardSaveCards,
+        ["wizard.add-step"] = PcCommand.WizardAddStep, ["wizard.redraft"] = PcCommand.WizardRedraft,
         ["tablet.toggle"] = PcCommand.TabletToggle, ["tablet.copy"] = PcCommand.TabletCopy, ["tablet.open"] = PcCommand.TabletOpen,
         ["voice.toggle"] = PcCommand.VoiceToggle, ["voice.cancel"] = PcCommand.VoiceCancel,
         ["voice.stop-reading"] = PcCommand.VoiceStopReading,
@@ -87,6 +90,7 @@ public sealed class PcIpcGuard
             string? text = null, modelId = null, effort = null;
             double? zoom = null;
             PcSettingsInput? settings = null;
+            PcWizardEdit? edit = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -122,6 +126,22 @@ public sealed class PcIpcGuard
                     if (!ExactKeys(payload, "zoom") || !ReadZoom(payload.GetProperty("zoom"), out var z)) return false;
                     zoom = z;
                     break;
+                case "wizard.edit":
+                    command = PcCommand.WizardEdit;
+                    if (!ExactKeys(payload, "operation", "row", "column", "cell", "value") ||
+                        !ReadText(payload.GetProperty("operation"), 32, out var op) ||
+                        op is not ("title" or "players" or "group-kind" or "flow-title" or "flow-kind" or "flow-hint" or
+                            "flow-conditions" or "flow-material" or "flow-delete" or "flow-move" or "layer" or "draft-page" or
+                            "blank-confirm" or "card-grant" or "card-flip" or "card-rows" or "card-columns" or "card-mirror" or
+                            "card-present" or "card-recipient") ||
+                        !payload.GetProperty("row").TryGetInt32(out var row) || row is < 0 or > 100000 ||
+                        !payload.GetProperty("column").TryGetInt32(out var column) || column is < 0 or > 100000 ||
+                        !payload.GetProperty("cell").TryGetInt32(out var cell) || cell is < 0 or > 100000 ||
+                        payload.GetProperty("value").ValueKind != JsonValueKind.String) return false;
+                    var editValue = payload.GetProperty("value").GetString() ?? "";
+                    if (editValue.Length > 8192 || editValue.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return false;
+                    edit = new(op, row, column, cell, editValue);
+                    break;
                 case "settings.save":
                     command = PcCommand.SettingsSave;
                     if (!ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens") ||
@@ -144,7 +164,7 @@ public sealed class PcIpcGuard
                 error = "replay-or-capacity";
                 if (_accepted.Count >= 4096 || !_accepted.Add(id)) return false;
             }
-            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings);
+            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit);
             error = "";
             return true;
         }
