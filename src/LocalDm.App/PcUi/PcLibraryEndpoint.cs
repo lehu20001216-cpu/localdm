@@ -1,0 +1,50 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using LocalDm.App.ViewModels;
+
+namespace LocalDm.App.PcUi;
+
+public sealed record PcLibraryRow(PcPackageKey Key, string Title, int PlayerCount, bool CanStart);
+
+/// <summary>Read-only endpoint for the loaded desktop catalog. Invoke on the host UI thread.
+/// No file access, mutation, or arbitrary dispatch; rejected messages receive no data.
+/// The WebView host must independently enforce top-level navigation and lifetime.</summary>
+public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPackageRow>> catalog)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly PcIpcGuard _guard = new(epoch);
+
+    public string? Handle(string? sender, string? topDocument, long revision, string? json)
+    {
+        if (!_guard.TryAccept(sender, topDocument, revision, json, out var parsed, out _)) return null;
+        var request = parsed!;
+        object? data;
+        try
+        {
+            var rows = catalog();
+            data = request.Command switch
+            {
+                PcCommand.LibraryList => rows.Select(row => new PcLibraryRow(
+                    new PcPackageKey(row.Package.PackageId, row.Package.Version, row.Package.Identity),
+                    row.Package.Title, row.Package.PlayerCount,
+                    row.CanStart && row.Package.Validation == LocalDm.Core.Domain.PackageValidationState.Ready)).ToArray(),
+                PcCommand.LibraryPreview when request.Package is { } key => LibraryPreviewProjection.Find(rows, key),
+                _ => null,
+            };
+        }
+        catch (Exception)
+        {
+            // Do not serialize exceptions, local paths, or raw package data.
+            return Error(request, "catalog-unavailable");
+        }
+        if (data is null) return Error(request, "not-found");
+        return JsonSerializer.Serialize(new { version = 1, requestId = request.RequestId,
+            epoch = request.Epoch, revision = request.Revision, ok = true, data }, Json);
+    }
+
+    private static string Error(PcRequest request, string error) =>
+        JsonSerializer.Serialize(new { version = 1, requestId = request.RequestId,
+            epoch = request.Epoch, revision = request.Revision, ok = false, error }, Json);
+}
