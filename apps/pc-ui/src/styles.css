@@ -285,3 +285,13 @@ select,input:not([type=checkbox]):not([type=search]) { min-width:0; border:1px s
   .composer [data-slot=textarea] { height:40px; min-height:40px; padding-top:var(--s2); }
   .composer-wrap { padding-block:var(--s1); }
 }
+
+@media (max-width:1050px) {
+  .composer-tools { display:none; }
+}
+@media (max-width:680px) {
+  .settings-nav { min-width:0; }
+  .workspace-title,.workspace-actions { flex-shrink:0; }
+  .workspace-heading { white-space:nowrap; }
+}
+[data-slot=select-content] [data-slot=select-item] { overflow-wrap:anywhere; }

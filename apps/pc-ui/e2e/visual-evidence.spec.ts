@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 test('五类页面双主题实测截图及隔离资源清单', async ({page}, info) => {
   const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
+  expect(execFileSync('git',['status','--porcelain','--untracked-files=normal','--','.'],{encoding:'utf8'}).trim(), '截图必须来自干净的原型工作区').toBe('')
   const dir=info.outputPath('visual-'+sha)
   mkdirSync(dir,{recursive:true})
   const external:string[]=[]
