@@ -62,7 +62,15 @@
   <PropertyGroup>
     <PcUiRoot>$(MSBuildProjectDirectory)\..\..\apps\pc-ui</PcUiRoot>
   </PropertyGroup>
-  <Target Name="CopyPcUiForBuild" AfterTargets="Build" Condition="Exists('$(PcUiRoot)\dist\index.html')">
+  <!-- Build matching frontend assets even when the caller invokes dotnet build/test directly.
+       An old dist can otherwise reject new host snapshots under the exact IPC schema. -->
+  <Target Name="BuildPcUiForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="npm ci" WorkingDirectory="$(PcUiRoot)" />
+    <Exec Command="npm run build" WorkingDirectory="$(PcUiRoot)" />
+    <Error Condition="!Exists('$(PcUiRoot)\dist\index.html')" Text="PC UI build did not produce index.html." />
+  </Target>
+  <Target Name="CopyPcUiForBuild" AfterTargets="Build" DependsOnTargets="BuildPcUiForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true'">
     <ItemGroup><PcUiBuildAssets Include="$(PcUiRoot)\dist\**\*" /></ItemGroup>
     <Copy SourceFiles="@(PcUiBuildAssets)" DestinationFiles="@(PcUiBuildAssets->'$(OutDir)pc-ui\%(RecursiveDir)%(Filename)%(Extension)')" />
   </Target>
