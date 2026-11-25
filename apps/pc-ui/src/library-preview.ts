@@ -19,7 +19,7 @@ export function projectPublicPreview(candidate:CandidatePreview):LibraryPreview{
     phases:candidate.phases.map((p,i)=>({id:p.id,title:p.approvedForPreview?p.title:'流程环节 '+(i+1)}))
   }
 }
-function roles(count:number):CandidateRole[]{return Array.from({length:count},(_,i)=>({id:'r'+(i+1),name:i===count-1?'角色 '+String(i+1).padStart(2,'0')+' · 长名称显示测试':'角色 '+String(i+1).padStart(2,'0'),approvedForSelection:i===0,description:i===0?'合成公开角色介绍 · 已确认可用于预览。':undefined,imageAssetId:i===0?'synthetic-portrait':undefined}))}
+function roles(count:number):CandidateRole[]{return Array.from({length:count},(_,i)=>({id:'r'+(i+1),name:i===count-1?'角色 '+String(i+1).padStart(2,'0')+' · 长名称显示测试':'角色 '+String(i+1).padStart(2,'0'),approvedForSelection:i===0,description:i===0?'合成公开角色介绍 · 已确认可用于预览。':i===1?'SYNTHETIC_UNAPPROVED_SENTINEL':undefined,imageAssetId:i<2?'synthetic-portrait':undefined}))}
 function phases(count:number):CandidatePhase[]{return Array.from({length:count},(_,i)=>({id:'p'+(i+1),title:'流程环节 '+(i+1),approvedForPreview:false}))}
 const samples:Readonly<Record<string,CandidatePreview>>=Object.freeze({
   'sample-a':{playerCount:6,materialCount:8,approvedSynopsis:'合成公开简介 · 用于验证剧本资料的只读预览，不对应任何真实剧本。',roles:roles(6),phases:phases(4)},

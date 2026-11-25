@@ -67,3 +67,9 @@ npm run check
 ```
 
 完整 Playwright 测试含十张实测截图：test-results 下 visual-evidence 测试的 visual-<HEAD> 子目录及 manifest.json。仅重跑截图时执行 npm run build 与 npm run test:visual。截图来自构建后的本地 Chromium，而非 Windows 真实 DPI 证据。新增依赖锁为公开 npm 锁条目合成；云端 DNS 无法访问 npm registry，尚无安装、测试及截图结果。需本机实测。
+
+## 剧本预览验收
+
+单击剧本仅选择预览；概览、角色及流程使用同一只读合成投影，宽屏右侧独立滚动，完整预览使用 Dialog，850px 及以下使用 Sheet。进入主持台沿用既有 openProject 命令与准备状态门禁。缺失简介、角色资料、图片或流程信息时不补写。合成候选只在浏览器用于测试；生产接入必须在 .NET 宿主先做授权投影，绝不能将完整冻结包发给 WebView2。
+
+完整 npm run check 包含新增预览测试；单独截图执行 npm run build 后 npm run test:visual。截图保留原五类页面深浅双主题十张，并追加角色列表、完整预览角色详情、流程各两张，共16张及 manifest.json。云端未执行 npm 或浏览器门禁，需本机运行。
