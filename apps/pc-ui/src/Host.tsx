@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent } from 'react'
-import { ArrowUp, BookOpen, Check, ChevronRight, CircleAlert, CircleCheck, CircleHelp, ClipboardList, Copy, Compass, Activity, Tablet, Info, ListChecks, MessageSquare, Mic, PanelLeft, PanelRight, Plus, Square, Volume2 } from 'lucide-react'
-import { Button, Sheet, Status, Hint } from './components/ui'
+import { ArrowUp, BookOpen, Check, ChevronRight, CircleAlert, CircleCheck, CircleHelp, ClipboardList, Copy, Compass, Activity, Tablet, Info, ListChecks, MessageSquare, PanelLeft, PanelRight, Plus, Square, Volume2 } from 'lucide-react'
+import { Button, Sheet, Status } from './components/ui'
+import { ModelControls, VoiceButtons, VoiceStatus } from './VoiceControls'
+import { selectionLabel } from './model-capabilities'
 import { Textarea } from './components/primitives/textarea'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from './components/primitives/dropdown-menu'
 import { ScrollArea } from './components/primitives/scroll-area'
@@ -22,11 +24,11 @@ function Monitor({state}:{state:Snapshot}){
       {state.tablet==='multi'&&<div className="devices">{['合成设备 01 · 主持测试设备','合成设备 02 · 长名称接入终端用于验证自然换行'].map((name,i)=><div key={name} className="device"><span className="device-icon"><BookOpen size={15}/></span><div><strong>{name}</strong><p>192.0.2.{i+1} · 已连接</p></div></div>)}</div>}
       <p className="monitor-caption">原型状态 · 不连接实际设备</p>
     </section>
-    <section className="monitor-section"><h3><Activity size={16}/>流程监看</h3><div className="monitor-pair"><span>会话</span><span>{state.phase}</span></div><div className="monitor-pair"><span>模型通道</span><span>{state.settings.channel}</span></div><div className="monitor-pair"><span>运行状态</span><Status tone={state.cliFailed?'error':state.busy?'warning':'neutral'}>{state.cliFailed?'不可用':state.busy?'生成中':'待命'}</Status></div></section>
+    <section className="monitor-section"><h3><Activity size={16}/>流程监看</h3><div className="monitor-pair"><span>会话</span><span>{state.phase}</span></div><div className="monitor-pair"><span>模型通道</span><span>{(state.busy?state.request:state.selection)?.provider??state.selection.provider}</span></div><div className="monitor-pair"><span>运行状态</span><Status tone={state.cliFailed?'error':state.busy?'warning':'neutral'}>{state.cliFailed?'不可用':state.busy?'生成中':'待命'}</Status></div></section>
     <section className="monitor-section"><h3><Info size={16}/>操作提示</h3><p>此面板仅展示状态。所有会话操作均在中央工作区完成。</p></section>
   </div></ScrollArea>
 }
-function Flow({state}:{state:Snapshot}){return <div className="flow-content"><p className="eyebrow">工作区</p><div className="flow-title"><BookOpen size={17}/><span>{state.projects.find(p=>p.id===state.selected)?.title??'未选择项目'}</span></div><p className="eyebrow flow-label">会话流程</p>{phases.map((p,i)=><div key={p} className={'flow-step '+(state.phase===p?'active':'')} aria-current={state.phase===p?'step':undefined}><span className="step-number">{String(i+1).padStart(2,'0')}</span><span>{p}</span>{state.phase===p&&<ChevronRight size={14}/>}</div>)}<div className="flow-bottom"><Status tone={state.cliFailed?'error':'success'}>{state.cliFailed?'模拟通道失败':'模拟通道就绪'}</Status><p>本机模型 · {state.settings.channel}</p></div></div>}
+function Flow({state}:{state:Snapshot}){return <div className="flow-content"><p className="eyebrow">工作区</p><div className="flow-title"><BookOpen size={17}/><span>{state.projects.find(p=>p.id===state.selected)?.title??'未选择项目'}</span></div><p className="eyebrow flow-label">会话流程</p>{phases.map((p,i)=><div key={p} className={'flow-step '+(state.phase===p?'active':'')} aria-current={state.phase===p?'step':undefined}><span className="step-number">{String(i+1).padStart(2,'0')}</span><span>{p}</span>{state.phase===p&&<ChevronRight size={14}/>}</div>)}<div className="flow-bottom"><Status tone={state.cliFailed?'error':'success'}>{state.cliFailed?'模拟通道失败':'模拟通道就绪'}</Status><p>本机模型 · {state.selection.provider}</p></div></div>}
 function Ready({state,adapter}:{state:Snapshot;adapter:PrototypeAdapter}){
   const blocked=state.blocked||state.cliFailed
   return <div className="ready-scroll"><div className="ready-stage">
@@ -35,7 +37,7 @@ function Ready({state,adapter}:{state:Snapshot;adapter:PrototypeAdapter}){
     <div className="readiness">
       {[
         ['项目已加载','已选中的合成项目',true],
-        ['模型通道',blocked?'模型通道尚未就绪':state.settings.channel+' · 模拟就绪',!blocked],
+        ['模型通道',blocked?'模型通道尚未就绪':state.selection.provider+' · 模拟就绪',!blocked],
         ['会话与平板','平板接入可在实时监看中查看',true]
       ].map(([title,detail,ok])=><div className="readiness-row" key={String(title)}>{ok?<CircleCheck className="success-text" size={20}/>:<CircleAlert className="error-text" size={20}/>}<div><strong>{title}</strong><p>{detail}</p></div><span className={'readiness-tag '+(ok?'ready':'blocked')}>{ok?'就绪':'阻塞'}</span></div>)}
     </div>
@@ -49,14 +51,15 @@ function Composer({state,adapter,draft,setDraft}:{state:Snapshot;adapter:Prototy
   const submit=()=>{if(canSend&&adapter.send(draft))setDraft('')}
   function handleKey(e:KeyboardEvent<HTMLTextAreaElement>){if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&!composing.current&&e.keyCode!==229){e.preventDefault();submit()}}
   return <div className="composer-wrap">
-    {state.feedback&&<p className={state.cliFailed?'feedback error-text':'feedback'} role="status">{state.feedback}</p>}
+    <VoiceStatus state={state} adapter={adapter} onTranscript={text=>setDraft(draft?draft.trimEnd()+' '+text:text)}/>
     <div data-testid="composer" className="composer">
       <Textarea className="composer-input" aria-label="主持输入" value={draft} placeholder="输入主持内容，或向助手提问…" rows={2} onChange={e=>setDraft(e.target.value)} onKeyDown={handleKey} onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}}/>
       <div data-testid="composer-toolbar" className="composer-toolbar">
         <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="更多输入工具"><Plus size={18}/></Button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start"><DropdownMenuItem onSelect={()=>setDraft("请概括当前会话状态。")}><CircleHelp size={15}/>询问状态</DropdownMenuItem><DropdownMenuItem onSelect={()=>setDraft("请列出下一步操作检查项。")}><ClipboardList size={15}/>操作检查</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
         <div className="composer-tools"><Button variant="ghost" size="sm" onClick={()=>setDraft('请概括当前会话状态。')}><CircleHelp size={15}/>询问状态</Button><Button variant="ghost" size="sm" onClick={()=>setDraft('请列出下一步操作检查项。')}><ClipboardList size={15}/>操作检查</Button></div>
-        <span className="composer-channel">{state.settings.channel}</span>
-        <Hint label={state.recording?"停止模拟录音":"模拟语音输入"}><Button variant={state.recording?"secondary":"ghost"} size="icon" aria-label={state.recording?"停止模拟录音":"模拟语音输入"} aria-pressed={state.recording} onClick={()=>adapter.toggleRecording()}><Mic size={17}/></Button></Hint>
+        <VoiceButtons state={state} adapter={adapter}/>
+        <span className="composer-spacer"/>
+        <ModelControls state={state} adapter={adapter}/>
         {state.busy?<Button size="icon" aria-label="停止" onClick={()=>adapter.stop()}><Square size={16} fill="currentColor"/></Button>:<Button size="icon" aria-label="发送" disabled={!canSend} onClick={submit}><ArrowUp size={20}/></Button>}
       </div>
     </div>
@@ -66,13 +69,13 @@ function Composer({state,adapter,draft,setDraft}:{state:Snapshot;adapter:Prototy
 function Chat({state,adapter,draft,setDraft}:{state:Snapshot;adapter:PrototypeAdapter;draft:string;setDraft:(s:string)=>void}){
   const scroll=useRef<HTMLDivElement>(null)
   const [copied,setCopied]=useState<number|null>(null)
-  const [speaking,setSpeaking]=useState<number|null>(null)
+  const activeAudio=state.audio.status==='playing'||state.audio.status==='buffering'
   useEffect(()=>{const el=scroll.current;if(el)el.scrollTop=el.scrollHeight},[state.messages])
   return <>
     <ScrollArea className="chat-scroll" viewportRef={scroll} viewportTestId="chat-scroll"><div className="conversation">
       <div className="conversation-intro"><span className="small-symbol"><MessageSquare size={20}/></span><div><strong>主持会话</strong><p>当前为合成预览，所有输入及回复均在本地内存模拟。</p></div></div>
       {state.messages.length===0&&<div className="chat-empty"><p>会话已就绪</p><span>可以在下方输入内容，体验消息、停止与滚动交互。</span></div>}
-      {state.messages.map(m=><article key={m.id} className={'message '+(m.author==='主持人'?'user-message':'assistant-message')}><div className="message-author">{m.author==='主持助手'&&<img className="avatar" src={logoUrl} alt=""/>}{m.author}</div><p>{m.content||'正在生成…'}</p>{m.author==='主持助手'&&m.content&&<div className="message-actions"><Button variant="ghost" size="sm" onClick={()=>{void navigator.clipboard?.writeText(m.content).then(()=>setCopied(m.id)).catch(()=>setCopied(null))}}>{copied===m.id?<Check size={14}/>:<Copy size={14}/>} {copied===m.id?'已复制':'复制'}</Button><Button variant="ghost" size="sm" onClick={()=>setSpeaking(speaking===m.id?null:m.id)}><Volume2 size={14}/>{speaking===m.id?'停止模拟朗读':'模拟朗读'}</Button></div>}</article>)}
+      {state.messages.map(m=><article key={m.id} className={'message '+(m.author==='主持人'?'user-message':'assistant-message')}><div className="message-author">{m.author==='主持助手'&&<img className="avatar" src={logoUrl} alt=""/>}{m.author}{m.request&&<span className="request-selection" data-testid="request-selection">{selectionLabel(m.request)}</span>}</div><p>{m.content||'正在生成…'}</p>{m.author==='主持助手'&&m.content&&<div className="message-actions"><Button variant="ghost" size="sm" onClick={()=>{void navigator.clipboard?.writeText(m.content).then(()=>setCopied(m.id)).catch(()=>setCopied(null))}}>{copied===m.id?<Check size={14}/>:<Copy size={14}/>} {copied===m.id?'已复制':'复制'}</Button><Button variant="ghost" size="sm" disabled={state.busy&&!(activeAudio&&state.audio.messageId===m.id)} onClick={()=>activeAudio&&state.audio.messageId===m.id?adapter.stopReading():adapter.replay(m.id)}><Volume2 size={14}/>{activeAudio&&state.audio.messageId===m.id?'停止模拟朗读':'模拟朗读'}</Button></div>}</article>)}
     </div></ScrollArea>
     <Composer state={state} adapter={adapter} draft={draft} setDraft={setDraft}/>
   </>
