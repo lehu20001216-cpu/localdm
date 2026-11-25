@@ -960,7 +960,7 @@ class AppState extends ChangeNotifier {
         }
         return (jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>)['openedPages'] as int?;
       }).catchError((Object _) => p - 1).then((back) {
-        if (back == null || !identical(client, this.api) || myRoleId != role || _generation != generation || openedPages < p) return;
+        if (back == null || !identical(client, api) || myRoleId != role || _generation != generation || openedPages < p) return;
         openedPages = back;
         notifyListeners();
       });
