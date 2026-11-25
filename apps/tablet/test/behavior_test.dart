@@ -213,12 +213,14 @@ void main() {
     expect(state.handbookPage, 3);
   });
 
-  testWidgets('断线后只有当时前后两页能看', (tester) async {
-    final state = await pump(tester, const Size(820, 1180), {'stage': 'inGame', 'page': '5'});
+  testWidgets('原型内置资源不冒充持久化缓存；可访问性与网络状态分离', (tester) async {
+    final state = await pump(tester, const Size(820, 1180), {'stage': 'inGame', 'page': '5', 'opened': '12'});
     state.setOnline(false);
-    expect([for (var p = 1; p <= 12; p++) if (state.pageCached(p)) p], [3, 4, 5, 6, 7]);
+    expect([for (var p = 1; p <= 12; p++) if (state.pageCached(p)) p], isEmpty);
+    expect(state.pageAvailable(12), isTrue, reason: '原型资源已随应用打包，不依赖当前页距离');
     state.setOnline(true);
-    expect(state.pageCached(12), isTrue);
+    expect(state.pageCached(12), isFalse, reason: '在线不等于已经写入缓存');
+    expect(state.pageAvailable(12), isTrue);
   });
 
   testWidgets('正式版默认不显示原型调试把手，只有原型参数下才显示', (tester) async {

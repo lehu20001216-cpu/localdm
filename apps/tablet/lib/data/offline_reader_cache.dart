@@ -37,6 +37,36 @@ class OfflineReaderCache {
   int _epoch = 0;
   bool _busy = false;
   String? lastError;
+  Future<void> _snapshotOperations = Future.value();
+
+  String _snapshotKey(String server, String device) =>
+      sha256.convert(utf8.encode(jsonEncode(['authorization', server, device]))).toString();
+
+  /// 只在完整服务端确认后写入；与撤销操作串行，防止迟到写入恢复旧授权。
+  Future<void> saveSnapshot(String server, String device, Map<String, dynamic> snapshot,
+      bool Function() stillAuthorized) {
+    final operation = _snapshotOperations.then((_) async {
+      if (!stillAuthorized()) return;
+      final bytes = Uint8List.fromList(utf8.encode(jsonEncode(snapshot)));
+      await _store.write(_snapshotKey(server, device), bytes, sha256.convert(bytes).toString());
+    });
+    _snapshotOperations = operation.then<void>((_) {}, onError: (Object _) {});
+    return operation;
+  }
+
+  Future<Map<String, dynamic>?> readSnapshot(String server, String device) async {
+    await _snapshotOperations;
+    final record = await _store.read(_snapshotKey(server, device));
+    if (record == null || sha256.convert(record.bytes).toString() != record.digest) return null;
+    final value = jsonDecode(utf8.decode(record.bytes));
+    return value is Map<String, dynamic> ? value : null;
+  }
+
+  Future<void> forgetSnapshot(String server, String device) {
+    final operation = _snapshotOperations.then((_) => _store.remove(_snapshotKey(server, device)));
+    _snapshotOperations = operation.then<void>((_) {}, onError: (Object _) {});
+    return operation;
+  }
 
   bool get busy => _busy;
   int get total => _allowed.length;
