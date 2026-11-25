@@ -1,0 +1,35 @@
+import { useState } from 'react'
+import { CheckCircle2, Monitor, Settings2, Volume2, Wifi } from 'lucide-react'
+import { Button, SettingRow, Status } from './components/ui'
+import type { Channel, PrototypeAdapter, Settings as Config } from './mock-adapter'
+const groups=['模型与 CLI','语音与主持','外观与显示','平板连接'] as const
+type Group=typeof groups[number]
+export function SettingsPage({initial,adapter}:{initial:Config;adapter:PrototypeAdapter}){
+  const [group,setGroup]=useState<Group>('模型与 CLI')
+  const [value,setValue]=useState({...initial})
+  const [saved,setSaved]=useState(false)
+  const [result,setResult]=useState<'idle'|'ok'|'error'>('idle')
+  const [fail,setFail]=useState(false)
+  function update<K extends keyof Config>(key:K,v:Config[K]){setValue(old=>({...old,[key]:v}));setSaved(false)}
+  const invalid=!Number.isFinite(value.timeout)||value.timeout<1||value.timeout>600
+  return <div className="settings-layout">
+    <aside className="settings-nav"><h2>设置</h2>{groups.map((g,i)=>{const Icon=[Settings2,Volume2,Monitor,Wifi][i];return <Button key={g} variant={g===group?'secondary':'ghost'} className="settings-tab" onClick={()=>setGroup(g)}><Icon size={16}/>{g}</Button>})}</aside>
+    <div className="settings-main"><div className="settings-body">
+      <header className="page-heading"><span className="eyebrow">偏好设置</span><h1>{group}</h1><p>调整本机工作区的模拟配置。不会读取或保存真实设置。</p></header>
+      {group==='模型与 CLI'&&<><h3 className="section-heading">模型通道</h3>
+        <SettingRow id="channel" title="模型通道" description="选择唯一的本机模型调用通道。"><select id="channel" value={value.channel} onChange={e=>{update('channel',e.target.value as Channel);update('model','默认模型');setResult('idle')}}><option>Claude CLI</option><option>Codex CLI</option></select></SettingRow>
+        <SettingRow id="model" title="模型选择" description="使用当前通道提供的模型。"><select id="model" value={value.model} onChange={e=>update('model',e.target.value)}><option>默认模型</option><option>合成快速模型</option><option>合成高质量模型</option></select></SettingRow>
+        <SettingRow id="timeout" title="请求超时（秒）" description="模拟请求等待时间，范围为 1 至 600 秒。"><input id="timeout" type="number" min={1} max={600} value={Number.isFinite(value.timeout)?value.timeout:''} onChange={e=>update('timeout',e.target.valueAsNumber)}/></SettingRow>
+        {invalid&&<p role="alert" className="error-text">请输入 1 至 600 秒的有效超时值。</p>}
+        <h3 className="section-heading">运行诊断</h3>
+        <SettingRow id="simulate-fail" title="模拟检测失败" description="用于验收错误提示；不执行本机 CLI。"><label className="check-control"><input id="simulate-fail" type="checkbox" checked={fail} onChange={e=>{setFail(e.target.checked);setResult('idle')}}/> 模拟失败</label></SettingRow>
+        <SettingRow id="detect" title="CLI 可用性" description="查看所选通道的合成诊断结果。"><Button id="detect" variant="outline" onClick={()=>setResult(fail?'error':'ok')}>模拟检测</Button></SettingRow>
+        {result!=='idle'&&<div role="status" className="diagnostic"><Status tone={result==='ok'?'success':'error'}>{result==='ok'?'模拟检测通过':'模拟检测失败：没有切换其他通道'}</Status></div>}
+      </>}
+      {group==='语音与主持'&&<><h3 className="section-heading">语音配置</h3><SettingRow id="speech" title="主持朗读" description="原型中仅演示开关，不访问音频设备。"><label className="check-control"><input id="speech" type="checkbox" checked={value.speech} onChange={e=>update('speech',e.target.checked)}/> 启用朗读</label></SettingRow></>}
+      {group==='外观与显示'&&<><h3 className="section-heading">显示偏好</h3><SettingRow id="scale" title="界面缩放" description="保存模拟偏好；真实 Windows 缩放需生产宿主验证。"><select id="scale" value={value.scale} onChange={e=>update('scale',e.target.value)}>{['100%','125%','150%','200%'].map(v=><option key={v}>{v}</option>)}</select></SettingRow><SettingRow id="motion" title="界面动画" description="是否允许非必要过渡效果。"><label className="check-control"><input id="motion" type="checkbox" checked={value.motion} onChange={e=>update('motion',e.target.checked)}/> 启用动画</label></SettingRow></>}
+      {group==='平板连接'&&<><h3 className="section-heading">连接服务</h3><SettingRow id="tablet" title="平板连接" description="仅修改合成配置，不监听端口。"><label className="check-control"><input id="tablet" type="checkbox" checked={value.tablet} onChange={e=>update('tablet',e.target.checked)}/> 启用模拟连接</label></SettingRow><div className="diagnostic"><Status tone={value.tablet?'success':'neutral'}>{value.tablet?'模拟服务开启':'模拟服务关闭'}</Status><p>没有连接真实平板。</p></div></>}
+    </div></div>
+    <footer className="settings-footer">{saved&&<span role="status" className="success-text inline-flex items-center gap-2"><CheckCircle2 size={16}/>原型设置已保存</span>}<Button disabled={invalid} onClick={()=>{adapter.saveSettings(value);setSaved(true)}}>保存设置</Button></footer>
+  </div>
+}
