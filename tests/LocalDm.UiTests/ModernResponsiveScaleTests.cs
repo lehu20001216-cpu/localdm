@@ -5,7 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Threading.Tasks;
-using LocalDm.Core.Game;
+using LocalDm.Core.Domain;
 
 namespace LocalDm.UiTests;
 

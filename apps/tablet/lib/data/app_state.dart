@@ -214,13 +214,15 @@ class AppState extends ChangeNotifier {
   String? _readerCacheRevision;
   String? _readerCardVersions;
   bool _checkingReaderCache = false;
+  bool _readerAuthorizationPending = false;
+  bool get readerAuthorizationPending => _readerAuthorizationPending;
   bool get readerCacheBusy => readerCache.busy || _checkingReaderCache;
   Set<String> _readerCachePaths = {};
   int _readerCacheEpoch = 0;
   bool _catalogConfirmedSinceConnect = false;
   bool _readerSnapshotRestored = false;
   bool get readerCacheAvailable => _readerCacheIdentity != null;
-  bool get readerCacheCanPrepare => online && api != null && readerCacheAvailable;
+  bool get readerCacheCanPrepare => online && api != null && readerCacheAvailable && !_readerAuthorizationPending;
   int cardsPrepared = 0;
   int cardsToPrepare = 0;
   bool _preparingCards = false;
@@ -304,6 +306,7 @@ class AppState extends ChangeNotifier {
     final trimmed = normalizeAddress(address);
     if (trimmed.isEmpty) return;
     final token = ++_connectToken;
+    _readerAuthorizationPending = false;
     _resetReaderAuthorization(forget: false);
     _catalogConfirmedSinceConnect = false;
     _poller?.cancel();
@@ -348,6 +351,7 @@ class AppState extends ChangeNotifier {
 
   /// 断开当前电脑，回到扫码/输地址页。
   Future<void> disconnect() async {
+    _readerAuthorizationPending = false;
     _resetReaderAuthorization();
     ++_connectToken;
     _poller?.cancel();
@@ -398,6 +402,7 @@ class AppState extends ChangeNotifier {
       _catalogConfirmedSinceConnect = true;
       final wasOffline = !online;
       if (wasOffline && _readerCacheIdentity != null) {
+        _readerAuthorizationPending = true;
         // 已重新接触服务端：旧的离线授权不再作为当前授权。先撤销可见性，
         // 再等待完整角色书与版本确认，防止中途失败时回退到旧资源。
         ++_readerCacheEpoch;
@@ -474,6 +479,7 @@ class AppState extends ChangeNotifier {
       }
       if (token != _connectToken || !identical(api, this.api)) return;
       _readerSnapshotRestored = false;
+      _readerAuthorizationPending = false;
       notifyListeners();
     } catch (error) {
       if (token != _connectToken || !identical(api, this.api)) return; // 旧连接出错与新连接无关
@@ -569,6 +575,7 @@ class AppState extends ChangeNotifier {
 
   void _leaveRole(Stage next) {
     if (stage == Stage.connect) return;
+    _readerAuthorizationPending = false;
     _resetReaderAuthorization();
     myRoleId = null;
     openedPages = 0;
@@ -622,6 +629,7 @@ class AppState extends ChangeNotifier {
   /// 不同剧本、角色、局的原稿共用同一路径，Flutter 按网址缓存解码后的图，所以网址带上这三样，换了就不会拿到旧图。
   /// 线索卡卡面：本地存过就读本地文件，否则照旧走网络。
   ImageProvider cardImage(String cardId, String side) {
+    if (_readerAuthorizationPending) return const _OfflineUnavailableImage();
     if (api != null && !online) {
       final path = '/tablet/cards/${Uri.encodeComponent(cardId)}/$side';
       return readerCache.image(path) ?? const _OfflineUnavailableImage();
@@ -632,6 +640,7 @@ class AppState extends ChangeNotifier {
 
   /// iPad 原生画布用：卡面本地文件的 file:// 网址；不是卡面或还没存就返回 null。
   String? localCardUrl(String apiPath) {
+    if (_readerAuthorizationPending) return null;
     if (api != null && !online) return readerCache.fileUrl(apiPath);
     final m = RegExp(r'^/tablet/cards/([^/]+)/(front|back)$').firstMatch(apiPath);
     if (m == null) return null;
@@ -1261,9 +1270,9 @@ class AppState extends ChangeNotifier {
   /// 已验证的持久化资源与在线可访问性是不同的状态。
   bool pageCached(int p, {String kind = 'role'}) => readerCache.has(_readerPagePath(p, kind));
   bool pageAvailable(int p, {String kind = 'role'}) =>
-      p > 0 && (api == null || online || pageCached(p, kind: kind));
+      p > 0 && !_readerAuthorizationPending && (api == null || online || pageCached(p, kind: kind));
 
-  String? localReaderUrl(String path) => online ? null : readerCache.fileUrl(path);
+  String? localReaderUrl(String path) => online || _readerAuthorizationPending ? null : readerCache.fileUrl(path);
 
   void _resetReaderAuthorization({bool forget = true}) {
     ++_readerCacheEpoch;

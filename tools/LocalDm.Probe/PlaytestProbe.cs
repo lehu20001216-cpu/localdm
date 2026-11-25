@@ -305,6 +305,7 @@ public static class PlaytestProbe
                     if (!ok)
                     {
                         playerErrors++;
+                        lastMoves.Remove(roleId);
                         // 通道失败不是玩家选择跳过；不生成伪造行动。
                         continue;
                     }
@@ -416,6 +417,7 @@ public static class PlaytestProbe
                     if (!ok)
                     {
                         playerErrors++;
+                        lastMoves.Remove(roleId);
                         // 通道失败不是玩家选择跳过；不生成伪造行动。
                         continue;
                     }

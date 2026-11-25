@@ -85,6 +85,7 @@ void main() {
     pendingBook = delayed;
     final reconnect = app.poll();
     await bookRequested.future;
+    expect(app.readerAuthorizationPending, isTrue);
     expect(app.pageCached(9), isFalse);
     expect(app.pageAvailable(9), isFalse);
     delayed.complete(http.Response('', 503));
@@ -93,6 +94,7 @@ void main() {
     mine = '';
     await app.poll();
     expect(app.stage, Stage.pickRole);
+    expect(app.readerAuthorizationPending, isFalse);
     expect(app.pageCached(9), isFalse);
   });
 }
