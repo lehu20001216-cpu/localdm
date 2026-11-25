@@ -1,10 +1,15 @@
-import { useEffect, useRef } from 'react'
+import type { ReactElement, RefObject } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { X } from 'lucide-react'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './primitives/select'
+import { Switch } from './primitives/switch'
+import { Checkbox } from './primitives/checkbox'
+import { Sheet as SheetRoot, SheetContent, SheetTitle, SheetDescription, SheetClose } from './primitives/sheet'
+import { Tooltip, TooltipContent, TooltipTrigger } from './primitives/tooltip'
 export const cn=(...values:ClassValue[])=>twMerge(clsx(values))
 // shadcn/ui Button 的 Slot + CVA 组合模式；视觉值采用本项目统一的语义 Token。
 const buttonVariants=cva('ui-button inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors', {
@@ -19,13 +24,21 @@ export function Button({className,variant,size,asChild=false,type='button',...pr
 export function Status({tone='neutral',children}:{tone?:'neutral'|'success'|'warning'|'error';children:ReactNode}){
   return <span className={cn('status',tone)}><span className="status-dot"/>{children}</span>
 }
-export function Sheet({title,onClose,children}:{title:string;onClose:()=>void;children:ReactNode}){
-  const ref=useRef<HTMLDialogElement>(null)
-  useEffect(()=>{const dialog=ref.current;if(dialog&&!dialog.open)dialog.showModal();return()=>{if(dialog?.open)dialog.close()}},[])
-  return <dialog ref={ref} aria-label={title} className="sheet" onCancel={onClose}>
-    <header className="sheet-header"><h2>{title}</h2><Button variant="ghost" size="icon" aria-label="关闭面板" onClick={onClose}><X/></Button></header>
+export function Choice({id,label,value,onChange,options}:{id?:string;label:string;value:string;onChange:(value:string)=>void;options:readonly (string|{value:string;label:string})[]}){
+  return <Select value={value} onValueChange={onChange}><SelectTrigger id={id} aria-label={label} className="choice-trigger"><SelectValue/></SelectTrigger><SelectContent position="popper" className="choice-content">{options.map(option=>{const item=typeof option==='string'?{value:option,label:option}:option;return <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>})}</SelectContent></Select>
+}
+export function Toggle({id,label,checked,onChange,kind='switch',className}:{id?:string;label:string;checked:boolean;onChange:(value:boolean)=>void;kind?:'switch'|'checkbox';className?:string}){
+  return <label className={className??'check-control'}>{kind==='switch'?<Switch id={id} aria-label={label} checked={checked} onCheckedChange={onChange}/>:<Checkbox id={id} aria-label={label} checked={checked} onCheckedChange={value=>onChange(value===true)}/>}<span>{label}</span></label>
+}
+export function Hint({label,children}:{label:string;children:ReactElement}){
+  return <Tooltip><TooltipTrigger asChild>{children}</TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>
+}
+export function Sheet({title,onClose,children,returnFocus}:{title:string;onClose:()=>void;children:ReactNode;returnFocus:RefObject<HTMLElement|null>}){
+  return <SheetRoot open onOpenChange={open=>{if(!open)onClose()}}><SheetContent className="sheet" showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();returnFocus.current?.focus()}}>
+    <header className="sheet-header"><SheetTitle>{title}</SheetTitle><SheetClose asChild><Button variant="ghost" size="icon" aria-label="关闭面板"><X/></Button></SheetClose></header>
+    <SheetDescription className="sr-only">只读工作区状态</SheetDescription>
     <div className="sheet-content">{children}</div>
-  </dialog>
+  </SheetContent></SheetRoot>
 }
 export function SettingRow({id,title,description,children}:{id:string;title:string;description:string;children:ReactNode}){
   return <div className="setting-row" data-testid="setting-row">

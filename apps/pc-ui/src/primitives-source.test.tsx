@@ -3,7 +3,7 @@ const pages=import.meta.glob(['./App.tsx','./Host.tsx','./Settings.tsx','./Libra
 describe('原型组件迁移源码契约',()=>{
   it('所有应用页面无直接原生 select、checkbox 或 dialog',()=>{
     for(const [path,source] of Object.entries(pages)){
-      expect(source,path).not.toMatch(/<select\b|<dialog\b|<input\b[^>]*type=["']checkbox["']/i)
+      expect(source,path).not.toMatch(/<select\b|<dialog\b|<input\b[^>]*type=["']checkbox["']/)
     }
   })
 })
