@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Threading.Tasks;
+using LocalDm.App.Controls;
 using LocalDm.App.Views;
 using Xunit;
 using static LocalDm.UiTests.PolishSource;
@@ -62,6 +63,67 @@ public sealed class SecondarySetupLayoutTests
             }
             finally { window.Close(); }
         });
+    }
+
+    [Fact]
+    public async Task I05_Setup_AllSettingRowsMeetRuntime400_220_36DipContractAcrossConfigurationStates()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            var view = new SetupView();
+            var window = new Window { Content = view, Width = 1500, Height = 900, ShowActivated = false };
+            WpfRunner.ShowOffscreen(window);
+            try
+            {
+                // 展开全部高级设置并模拟服务已开启，不启动真实平板服务。
+                var tablet = Assert.IsType<Border>(view.FindName("TabletConnectionSection"));
+                tablet.DataContext = new { IsRunning = true, Status = "合成状态", Addresses = new[] { "http://localhost:5188/" } };
+                foreach (var expander in VisualDescendants(view).OfType<Expander>().ToArray())
+                    expander.IsExpanded = true;
+                await Task.Delay(100);
+                window.UpdateLayout();
+                var rows = VisualDescendants(view).OfType<SettingRowGrid>()
+                    .Where(row => row.IsVisible).ToArray();
+                Assert.Equal(16, rows.Length);
+                var tolerance = 1 / VisualTreeHelper.GetDpi(view).DpiScaleX;
+                foreach (var row in rows)
+                {
+                    Assert.Equal(2, row.ColumnDefinitions.Count);
+                    Assert.InRange(row.ColumnDefinitions[0].ActualWidth, 400 - tolerance, 400 + tolerance);
+                    Assert.InRange(row.ColumnDefinitions[1].ActualWidth, 220 - tolerance, 220 + tolerance);
+                    Assert.InRange(row.ControlWidth, 220 - tolerance, 220 + tolerance);
+                }
+
+                foreach (var name in new[] { "ModelSelector", "NativeModelSelector", "ContextWindowBox",
+                    "VoiceSelector", "UiScaleSlider", "TabletAddressSelector", "MineruBox", "OcrPythonBox" })
+                {
+                    var input = Assert.IsAssignableFrom<FrameworkElement>(view.FindName(name));
+                    Assert.True(input.IsVisible, name);
+                    Assert.InRange(input.ActualWidth, 220 - tolerance, 220 + tolerance);
+                    Assert.InRange(input.ActualHeight, 36 - tolerance, 36 + tolerance);
+                }
+                window.Width = 640;
+                await Task.Delay(100);
+                window.UpdateLayout();
+                foreach (var row in rows)
+                {
+                    Assert.True(row.ControlWidth > 0 && row.ControlWidth < 220);
+                    Assert.True(row.ColumnDefinitions[0].ActualWidth + row.ColumnDefinitions[1].ActualWidth
+                        <= row.ActualWidth + tolerance);
+                }
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    private static System.Collections.Generic.IEnumerable<DependencyObject> VisualDescendants(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var descendant in VisualDescendants(child)) yield return descendant;
+        }
     }
 
     [Fact]
