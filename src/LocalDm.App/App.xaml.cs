@@ -52,8 +52,8 @@ public partial class App : Application
             var settings = composition.Settings.Load();
             Window window;
             PcWebViewWindow? pc = null;
-            // Candidate remains explicit opt-in until all production workflow/runtime gates pass.
-            if (e.Args.Contains("--pc-ui-candidate", StringComparer.Ordinal))
+            // 真实 WebView2 为默认入口；原有显式候选参数继续有效，WPF 仅作为人工恢复入口。
+            if (!e.Args.Contains("--legacy-wpf", StringComparer.Ordinal))
             {
                 var candidate = new PcWebViewWindow(Path.Combine(AppContext.BaseDirectory, "pc-ui"),
                     Path.Combine(SessionContext.ResolveDataRoot(), "pc-webview-profile"),

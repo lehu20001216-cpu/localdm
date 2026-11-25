@@ -477,3 +477,10 @@ select,input:not([type=checkbox]):not([type=search]) { min-width:0; border:1px s
 .production-wizard-edit select { min-height:30px; max-width:100%; background:var(--surface); color:var(--text); border:1px solid var(--control-border); border-radius:var(--radius-sm); padding:0 var(--s2); }
 .production-wizard-row { padding:var(--s3); border:1px solid var(--line-standard); border-radius:var(--radius-md); display:grid; gap:var(--s2); }
 .production-wizard-footer { overflow:auto; justify-content:flex-start; flex:none; }
+
+[data-testid=production-app] [data-chat-width=Standard] .conversation,[data-testid=production-app] [data-chat-width=Standard] .composer-wrap { width:min(100%,736px); }
+[data-testid=production-app] [data-chat-width=Wide] .conversation,[data-testid=production-app] [data-chat-width=Wide] .composer-wrap { width:min(100%,1040px); }
+[data-testid=production-app] [data-chat-width=Full] .conversation,[data-testid=production-app] [data-chat-width=Full] .composer-wrap { width:100%; }
+.tablet-grants { display:grid; gap:var(--s2); }
+.tablet-grants section { display:grid; gap:var(--s1); min-width:0; }
+.production-settings .setting-label p { overflow-wrap:anywhere; }

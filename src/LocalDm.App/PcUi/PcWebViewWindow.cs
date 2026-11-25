@@ -215,7 +215,7 @@ public sealed class PcWebViewWindow : Window
     {
         HasInitializationError = true;
         Browser.Visibility = Visibility.Collapsed;
-        _diagnostic.Text = "无法启动 PC 界面。请确认 Microsoft Edge WebView2 Evergreen Runtime 已安装，并重新安装或构建 PC 前端资源。不会回退到模拟界面。";
+        _diagnostic.Text = "无法启动 PC 界面。请确认 Microsoft Edge WebView2 Evergreen Runtime 已安装，并重新安装或构建 PC 前端资源。不会回退到模拟界面。需要恢复旧版界面时，关闭本窗口并用 LocalDm.exe --legacy-wpf 重新启动。";
         _diagnostic.Visibility = Visibility.Visible;
     }
 }

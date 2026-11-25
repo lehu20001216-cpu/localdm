@@ -22,7 +22,8 @@ public sealed record PcModel(string Id, string Provider, string Label, string Av
 public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
     int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
-    IReadOnlyList<PcVoice> Voices);
+    IReadOnlyList<PcVoice> Voices, string ChatWidth = "Standard", string MineruExecutable = "", string OcrPythonPath = "",
+    string HostPrompt = "", string FlowPrompt = "", bool CanExportLogs = false);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -39,8 +40,11 @@ public sealed record PcWizardState(string Step, string Label, bool FolderSelecte
     IReadOnlyList<PcLayerRow>? Layers = null, IReadOnlyList<PcCheckedRow>? DraftPages = null,
     IReadOnlyList<PcCardGroup>? Cards = null, bool HasBlankFiles = false, bool BlankFilesConfirmed = false,
     bool PublicLayerReviewConfirmed = false);
+public sealed record PcTabletCard(string Label, bool Granted);
+public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
-    string LocalUrl, IReadOnlyList<string> JoinedRoles);
+    string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
+    string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "");
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -122,10 +126,15 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
                     new PcModel(m.ModelId, m.ProviderLabel, m.DisplayName, m.Availability.ToString(), m.SupportedReasoningEfforts)).ToArray(),
-                setup.AvailableVoices.Select(v => new PcVoice(v.Name, v.DisplayName)).ToArray()),
+                setup.AvailableVoices.Select(v => new PcVoice(v.Name, v.DisplayName)).ToArray(),
+                setup.ChatWidthMode.ToString(), setup.MineruExecutable, setup.OcrPythonPath,
+                setup.HostPromptText, setup.FlowDraftPromptText, setup.ExportLogsCommand.CanExecute(null)),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
-                tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray()));
+                tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
+                tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
+                    new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
+                tablet.PrivateGrantStatus));
     }
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
@@ -165,6 +174,13 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsCheckVoices => Run(setup.CheckVoicesCommand, !setup.Busy),
             PcCommand.SettingsPreviewVoice => Run(setup.PreviewVoiceCommand, !setup.Busy && !host.IsBusy),
             PcCommand.SettingsSave => Save(request.Settings),
+            PcCommand.SettingsPickMineru => PickExecutable(false),
+            PcCommand.SettingsPickOcr => PickExecutable(true),
+            PcCommand.SettingsClearMineru => ClearExecutable(false),
+            PcCommand.SettingsClearOcr => ClearExecutable(true),
+            PcCommand.SettingsExportLogs => ExportLogs(),
+            PcCommand.SettingsPreviewSelectedVoice => PreviewVoice(request.Text),
+            PcCommand.TabletEdit => EditTablet(request.TabletEdit),
             PcCommand.WizardOpen => Run(shell.ShowImportCommand, !host.IsBusy && wizard?.Busy != true),
             PcCommand.WizardChooseFolder => ChooseFolder(),
             PcCommand.WizardNext => wizard is not null && Run(wizard.NextCommand, wizard.CanGoNext),
@@ -242,8 +258,64 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             !setup.AvailableVoices.Any(v => v.Name == input.VoiceId)) return false;
         setup.ModelId = input.ModelId; setup.VoiceId = input.VoiceId; setup.AutoRead = input.AutoRead;
         setup.LightTheme = input.LightTheme; setup.UiScale = input.Zoom; setup.ContextWindowTokens = input.ContextTokens;
+        if (input.ChatWidth is { } width && Enum.TryParse<ChatWidthMode>(width, out var mode) && Enum.IsDefined(mode)) setup.ChatWidthMode = mode;
         return Run(setup.SaveCommand);
     }
+    private bool CanEditSetup => shell.IsSetupActive && !shell.Setup.Busy && !shell.Host.IsBusy;
+
+    private bool PickExecutable(bool ocr)
+    {
+        if (!CanEditSetup || owner is null) return false;
+        var dialog = new OpenFileDialog { Title = ocr ? "选择 OCR 解释器" : "选择文档工具", Filter = "可执行文件 (*.exe)|*.exe",
+            CheckFileExists = true, Multiselect = false };
+        if (dialog.ShowDialog(owner) != true) return false;
+        if (ocr) shell.Setup.OcrPythonPath = dialog.FileName;
+        else shell.Setup.MineruExecutable = dialog.FileName;
+        return true;
+    }
+
+    private bool ClearExecutable(bool ocr)
+    {
+        if (!CanEditSetup) return false;
+        if (ocr) shell.Setup.OcrPythonPath = "";
+        else shell.Setup.MineruExecutable = "";
+        return true;
+    }
+
+    private bool ExportLogs()
+    {
+        if (!CanEditSetup || owner is null || !shell.Setup.ExportLogsCommand.CanExecute(null)) return false;
+        if (MessageBox.Show(owner, "诊断包可能包含私有会话记录。确认仅导出到本机桌面？", "导出诊断",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return false;
+        return Run(shell.Setup.ExportLogsCommand);
+    }
+
+    private bool PreviewVoice(string? voice)
+    {
+        if (!CanEditSetup || !shell.Setup.AvailableVoices.Any(v => v.Name == voice)) return false;
+        shell.Setup.VoiceId = voice!;
+        return Run(shell.Setup.PreviewVoiceCommand);
+    }
+
+    private bool EditTablet(PcTabletEdit? edit)
+    {
+        if (edit is null || shell.Library.Tablet is not { IsRunning: true } tablet ||
+            (!shell.IsSetupActive && !shell.IsHostActive)) return false;
+        var (op, row, column, desired) = edit;
+        if (op == "address")
+        {
+            if (!shell.IsSetupActive || row < 0 || row >= tablet.Addresses.Count) return false;
+            tablet.SelectedAddress = tablet.Addresses[row]; return true;
+        }
+        if (row < 0 || row >= tablet.JoinedRoles.Count) return false;
+        var role = tablet.JoinedRoles[row];
+        if (op == "release-role") return Run(role.ReleaseCommand);
+        if (op == "admin") return role.IsAdmin == desired || Run(role.ToggleAdminCommand);
+        if (op != "grant" || column < 0 || column >= role.PrivateCards.Count) return false;
+        var card = role.PrivateCards[column];
+        return card.IsGranted == desired || Run(card.ToggleGrantCommand);
+    }
+
     private bool EditWizard(PcWizardEdit? edit)
     {
         if (edit is null || shell.Import is not { Busy: false } wizard || shell.Current != wizard) return false;

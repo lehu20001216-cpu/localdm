@@ -13,15 +13,16 @@ public enum PcCommand
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsCheckVoices, SettingsPreviewVoice,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
-    WizardEdit, WizardAddStep, WizardRedraft,
+    WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
     TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
-public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens);
+public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens, string? ChatWidth = null);
+public sealed record PcTabletEdit(string Operation, int Row, int Column, bool Desired);
 public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
-    string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null);
+    string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -43,6 +44,9 @@ public sealed class PcIpcGuard
         ["session.cancel-restart"] = PcCommand.SessionCancelRestart,
         ["settings.refresh-models"] = PcCommand.SettingsRefreshModels, ["settings.check-voices"] = PcCommand.SettingsCheckVoices,
         ["settings.preview-voice"] = PcCommand.SettingsPreviewVoice,
+        ["settings.pick-mineru"] = PcCommand.SettingsPickMineru, ["settings.pick-ocr"] = PcCommand.SettingsPickOcr,
+        ["settings.clear-mineru"] = PcCommand.SettingsClearMineru, ["settings.clear-ocr"] = PcCommand.SettingsClearOcr,
+        ["settings.export-logs"] = PcCommand.SettingsExportLogs,
         ["wizard.open"] = PcCommand.WizardOpen, ["wizard.choose-folder"] = PcCommand.WizardChooseFolder,
         ["wizard.next"] = PcCommand.WizardNext, ["wizard.back"] = PcCommand.WizardBack,
         ["wizard.cancel"] = PcCommand.WizardCancel, ["wizard.build"] = PcCommand.WizardBuild,
@@ -91,6 +95,7 @@ public sealed class PcIpcGuard
             double? zoom = null;
             PcSettingsInput? settings = null;
             PcWizardEdit? edit = null;
+            PcTabletEdit? tabletEdit = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -142,9 +147,24 @@ public sealed class PcIpcGuard
                     if (editValue.Length > 8192 || editValue.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return false;
                     edit = new(op, row, column, cell, editValue);
                     break;
+                case "settings.preview-selected-voice":
+                    command = PcCommand.SettingsPreviewSelectedVoice;
+                    if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"), 256, out text)) return false;
+                    break;
+                case "tablet.edit":
+                    command = PcCommand.TabletEdit;
+                    if (!ExactKeys(payload, "operation", "row", "column", "desired") ||
+                        !ReadText(payload.GetProperty("operation"), 32, out var tabletOp) ||
+                        tabletOp is not ("address" or "release-role" or "admin" or "grant") ||
+                        !payload.GetProperty("row").TryGetInt32(out var tabletRow) || tabletRow is < 0 or > 100000 ||
+                        !payload.GetProperty("column").TryGetInt32(out var tabletColumn) || tabletColumn is < 0 or > 100000 ||
+                        !ReadBool(payload.GetProperty("desired"), out var desired)) return false;
+                    tabletEdit = new(tabletOp, tabletRow, tabletColumn, desired);
+                    break;
                 case "settings.save":
                     command = PcCommand.SettingsSave;
-                    if (!ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens") ||
+                    var hasWidth = ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens", "chatWidth");
+                    if ((!hasWidth && !ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens")) ||
                         !ReadModel(payload.GetProperty("modelId"), out modelId) ||
                         !ReadText(payload.GetProperty("voiceId"), 256, out var voice) ||
                         !ReadBool(payload.GetProperty("autoRead"), out var autoRead) ||
@@ -152,7 +172,10 @@ public sealed class PcIpcGuard
                         !ReadZoom(payload.GetProperty("zoom"), out var settingZoom) ||
                         !payload.GetProperty("contextTokens").TryGetInt32(out var tokens) ||
                         tokens is < 8192 or > 2000000) return false;
-                    settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens);
+                    string? width = null;
+                    if (hasWidth && (!ReadText(payload.GetProperty("chatWidth"), 16, out width) ||
+                        width is not ("Standard" or "Wide" or "Full"))) return false;
+                    settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens, width);
                     break;
                 default:
                     if (!EmptyCommands.TryGetValue(root.GetProperty("command").GetString() ?? "", out command) ||
@@ -164,7 +187,7 @@ public sealed class PcIpcGuard
                 error = "replay-or-capacity";
                 if (_accepted.Count >= 4096 || !_accepted.Add(id)) return false;
             }
-            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit);
+            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit, tabletEdit);
             error = "";
             return true;
         }
