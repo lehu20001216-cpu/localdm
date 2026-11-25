@@ -47,7 +47,7 @@ export function VoiceStatus({state,adapter,onTranscript}:{state:Snapshot;adapter
   const d=state.dictation,a=state.audio
   const active=a.status==='playing'||a.status==='buffering'
   const audioLabel={idle:'',buffering:'模拟朗读缓冲',playing:'模拟朗读中',completed:'模拟朗读完成',stopped:'已停止朗读'}[a.status]
-  const dictationLabel={idle:'',preparing:'准备听写',listening:'正在听写',recognizing:'正在识别',ready:'听写完成',error:'模拟麦克风不可用'}[d.status]
+  const dictationLabel={idle:'',preparing:'准备听写',listening:'正在听写',recognizing:'正在识别',ready:'听写完成',error:d.problem??'模拟麦克风不可用'}[d.status]
   if(d.status==='idle'&&a.status==='idle'&&!state.feedback&&!state.cliFailed)return null
   return <div className="composer-status" data-testid="composer-status">
     {d.status!=='idle'&&<div className="dictation-status" data-testid="dictation-status">

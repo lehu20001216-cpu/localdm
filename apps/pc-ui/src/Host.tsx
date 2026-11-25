@@ -47,7 +47,7 @@ function Ready({state,adapter}:{state:Snapshot;adapter:PrototypeAdapter}){
 }
 function Composer({state,adapter,draft,setDraft}:{state:Snapshot;adapter:PrototypeAdapter;draft:string;setDraft:(s:string)=>void}){
   const composing=useRef(false)
-  const canSend=state.phase==='进行中'&&!state.busy&&!!draft.trim()
+  const canSend=state.phase==='进行中'&&!state.busy&&!state.recording&&state.dictation.status!=='recognizing'&&!!draft.trim()
   const submit=()=>{if(canSend&&adapter.send(draft))setDraft('')}
   function handleKey(e:KeyboardEvent<HTMLTextAreaElement>){if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&!composing.current&&e.keyCode!==229){e.preventDefault();submit()}}
   return <div className="composer-wrap">
@@ -75,7 +75,7 @@ function Chat({state,adapter,draft,setDraft}:{state:Snapshot;adapter:PrototypeAd
     <ScrollArea className="chat-scroll" viewportRef={scroll} viewportTestId="chat-scroll"><div className="conversation">
       <div className="conversation-intro"><span className="small-symbol"><MessageSquare size={20}/></span><div><strong>主持会话</strong><p>当前为合成预览，所有输入及回复均在本地内存模拟。</p></div></div>
       {state.messages.length===0&&<div className="chat-empty"><p>会话已就绪</p><span>可以在下方输入内容，体验消息、停止与滚动交互。</span></div>}
-      {state.messages.map(m=><article key={m.id} className={'message '+(m.author==='主持人'?'user-message':'assistant-message')}><div className="message-author">{m.author==='主持助手'&&<img className="avatar" src={logoUrl} alt=""/>}{m.author}{m.request&&<span className="request-selection" data-testid="request-selection">{selectionLabel(m.request)}</span>}</div><p>{m.content||'正在生成…'}</p>{m.author==='主持助手'&&m.content&&<div className="message-actions"><Button variant="ghost" size="sm" onClick={()=>{void navigator.clipboard?.writeText(m.content).then(()=>setCopied(m.id)).catch(()=>setCopied(null))}}>{copied===m.id?<Check size={14}/>:<Copy size={14}/>} {copied===m.id?'已复制':'复制'}</Button><Button variant="ghost" size="sm" disabled={state.busy&&!(activeAudio&&state.audio.messageId===m.id)} onClick={()=>activeAudio&&state.audio.messageId===m.id?adapter.stopReading():adapter.replay(m.id)}><Volume2 size={14}/>{activeAudio&&state.audio.messageId===m.id?'停止模拟朗读':'模拟朗读'}</Button></div>}</article>)}
+      {state.messages.map(m=><article key={m.id} className={'message '+(m.author==='主持人'?'user-message':'assistant-message')}><div className="message-author">{m.author==='主持助手'&&<img className="avatar" src={logoUrl} alt=""/>}{m.author}{m.request&&<span className="request-selection" data-testid="request-selection">{selectionLabel(m.request)}</span>}</div><p>{m.content||'正在生成…'}</p>{m.author==='主持助手'&&m.content&&<div className="message-actions"><Button variant="ghost" size="sm" onClick={()=>{void navigator.clipboard?.writeText(m.content).then(()=>setCopied(m.id)).catch(()=>setCopied(null))}}>{copied===m.id?<Check size={14}/>:<Copy size={14}/>} {copied===m.id?'已复制':'复制'}</Button><Button variant="ghost" size="sm" disabled={(state.busy||state.recording||state.dictation.status==='recognizing')&&!(activeAudio&&state.audio.messageId===m.id)} onClick={()=>activeAudio&&state.audio.messageId===m.id?adapter.stopReading():adapter.replay(m.id)}><Volume2 size={14}/>{activeAudio&&state.audio.messageId===m.id?'停止模拟朗读':'模拟朗读'}</Button></div>}</article>)}
     </div></ScrollArea>
     <Composer state={state} adapter={adapter} draft={draft} setDraft={setDraft}/>
   </>

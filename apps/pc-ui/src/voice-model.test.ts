@@ -26,11 +26,12 @@ describe('模型快照与模拟语音生命周期',()=>{
     vi.advanceTimersByTime(900)
     expect(adapter.getSnapshot().dictation.status).toBe('listening')
     expect(adapter.getSnapshot().dictation.text.length).toBeGreaterThan(0)
+    const heard=adapter.getSnapshot().dictation.text
     adapter.toggleRecording()
     expect(adapter.getSnapshot().dictation.status).toBe('recognizing')
     vi.advanceTimersByTime(400)
     expect(adapter.getSnapshot().dictation.status).toBe('ready')
-    expect(adapter.takeDictation()).not.toBe('')
+    expect(adapter.takeDictation()).toBe(heard)
     expect(adapter.takeDictation()).toBe('')
     adapter.toggleRecording();adapter.cancelDictation()
     vi.advanceTimersByTime(5000)
@@ -63,6 +64,18 @@ describe('模型快照与模拟语音生命周期',()=>{
     adapter.reset();vi.advanceTimersByTime(5000)
     expect(adapter.getSnapshot().audio.status).toBe('idle')
     expect(adapter.getSnapshot().messages).toHaveLength(0)
+  })
+  it('文本已完成但音频未完成时可发送新一轮，旧音频不再推进',()=>{
+    adapter.send('合成输入')
+    vi.advanceTimersByTime(3500)
+    expect(adapter.getSnapshot().busy).toBe(false)
+    expect(adapter.getSnapshot().audio.status).toBe('playing')
+    const oldId=adapter.getSnapshot().audio.messageId
+    expect(adapter.send('下一轮合成输入')).toBe(true)
+    expect(adapter.getSnapshot().audio.messageId).not.toBe(oldId)
+    expect(adapter.getSnapshot().audio.played).toBe(0)
+    vi.advanceTimersByTime(500)
+    expect(adapter.getSnapshot().audio.messageId).not.toBe(oldId)
   })
   it('启用插话后才可打断整轮，旧生成和音频均不恢复',()=>{
     adapter.send('合成输入');vi.advanceTimersByTime(1500)

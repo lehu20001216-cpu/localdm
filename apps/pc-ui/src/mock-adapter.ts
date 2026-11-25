@@ -6,7 +6,7 @@ export type Channel = 'Claude CLI' | 'Codex CLI'
 export type Settings = { channel: Channel; model: string; effort?: Effort; timeout: number; speech: boolean; scale: string; tablet: boolean; motion: boolean }
 export type Project = { id: string; title: string; detail: string; status: '已准备' | '待检查'; date: string }
 export type Message = { id: number; author: '主持人' | '主持助手'; content: string; request?: ModelSelection }
-export type Dictation = {status:'idle'|'preparing'|'listening'|'recognizing'|'ready'|'error';text:string;level:number}
+export type Dictation = {status:'idle'|'preparing'|'listening'|'recognizing'|'ready'|'error';text:string;level:number;problem?:string}
 export type AudioState = {status:'idle'|'buffering'|'playing'|'completed'|'stopped';messageId:number|null;played:number;available:number}
 const idleDictation=():Dictation=>({status:'idle',text:'',level:0})
 const idleAudio=():AudioState=>({status:'idle',messageId:null,played:0,available:0})
@@ -107,7 +107,7 @@ export class MockAdapter implements PrototypeAdapter {
     return true
   }
   send(text:string){
-    if(!text.trim()||this.state.busy||this.state.phase!=='进行中')return false
+    if(!text.trim()||this.state.busy||this.state.phase!=='进行中'||this.state.recording||this.state.dictation.status==='recognizing')return false
     if(this.state.cliFailed){this.patch({feedback:'所选 CLI 不可用；没有切换其他通道。'});return false}
     const model=modelFor(this.state.selection.modelId)
     if(!model?.available||model.provider!==this.state.selection.provider||!model.efforts.includes(this.state.selection.effort)){this.patch({feedback:'模拟模型或思考强度不可用。'});return false}
@@ -146,14 +146,14 @@ export class MockAdapter implements PrototypeAdapter {
   }
   stopReading(){
     this.clearAudio()
-    if(this.state.audio.status!=='idle')this.patch({audio:{...this.state.audio,status:'stopped'}})
+    if(this.state.audio.status==='playing'||this.state.audio.status==='buffering')this.patch({audio:{...this.state.audio,status:'stopped'}})
   }
   stop(){
     this.generationEpoch++;this.clearTimer();this.stopReading()
     this.patch({busy:false,feedback:'已停止生成'})
   }
   replay(messageId:number){
-    if(this.state.busy)return
+    if(this.state.busy||this.state.recording||this.state.dictation.status==='recognizing')return
     const message=this.state.messages.find(m=>m.id===messageId&&m.author==='主持助手')
     if(!message?.content)return
     this.clearAudio()
@@ -184,13 +184,14 @@ export class MockAdapter implements PrototypeAdapter {
     },180)
   }
   private finishDictation(){
+    const finalText=this.state.dictation.text
     this.clearDictation()
     const epoch=this.dictationEpoch
-    this.patch({recording:false,dictation:{status:'recognizing',text:this.state.dictation.text,level:0}})
+    this.patch({recording:false,dictation:{status:'recognizing',text:finalText,level:0}})
     this.dictationTimer=setInterval(()=>{
       if(epoch!==this.dictationEpoch)return
       this.clearDictation()
-      this.patch({dictation:{status:'ready',text:transcript,level:0}})
+      this.patch({dictation:finalText?{status:'ready',text:finalText,level:0}:{status:'error',text:'',level:0,problem:'未检测到模拟语音'}})
     },300)
   }
   toggleRecording(){
@@ -198,7 +199,7 @@ export class MockAdapter implements PrototypeAdapter {
     else if(this.state.dictation.status!=='recognizing')this.beginDictation()
   }
   cancelDictation(){this.clearDictation();this.patch({recording:false,dictation:idleDictation()})}
-  failDictation(){this.clearDictation();this.patch({recording:false,dictation:{status:'error',text:'',level:0}})}
+  failDictation(){this.clearDictation();this.patch({recording:false,dictation:{status:'error',text:'',level:0,problem:'模拟麦克风不可用'}})}
   takeDictation(){
     if(this.state.dictation.status!=='ready')return ''
     const text=this.state.dictation.text;this.cancelDictation();return text
