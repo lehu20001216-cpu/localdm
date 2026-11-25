@@ -151,9 +151,11 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <TextBlock x:Name="GlobalSessionTitle" Text="{Binding Host.Session.PublicTitle}" Style="{StaticResource ChatMeta}"
-                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="240"
-                               Visibility="{Binding HasSession, Converter={StaticResource BoolToVisibility}}" />
+                    <Border x:Name="GlobalSessionTitleContainer" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Host.Session.PublicTitle}" Style="{StaticResource ChatMeta}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="240"
+                                   Visibility="{Binding HasSession, Converter={StaticResource BoolToVisibility}}" />
+                    </Border>
                 </StackPanel>
             </DockPanel>
         </Border>

@@ -17,7 +17,14 @@ class ReaderCacheScope {
   final int generation;
   final String revision;
 
-  String get authorityIdentity => jsonEncode([server, device, package, session, role, generation]);
+  static String normalizeServer(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || !uri.hasAuthority || (uri.scheme != 'http' && uri.scheme != 'https')) return value;
+    // API 请求均使用绝对路径；默认端口、主机大小写与末尾斜线不构成不同服务端。
+    return '${uri.origin}/';
+  }
+
+  String get authorityIdentity => jsonEncode([normalizeServer(server), device, package, session, role, generation]);
   String get identity => jsonEncode([authorityIdentity, revision]);
   ReaderCacheScope withRevision(String value) => ReaderCacheScope(server: server, device: device,
     package: package, session: session, role: role, generation: generation, revision: value);
@@ -45,7 +52,7 @@ class OfflineReaderCache {
   Future<void> _resourceOperations = Future.value();
 
   String _snapshotKey(String server, String device) =>
-      sha256.convert(utf8.encode(jsonEncode(['authorization', server, device]))).toString();
+      sha256.convert(utf8.encode(jsonEncode(['authorization', ReaderCacheScope.normalizeServer(server), device]))).toString();
 
   /// 只在完整服务端确认后写入；与撤销操作串行，防止迟到写入恢复旧授权。
   Future<void> saveSnapshot(String server, String device, Map<String, dynamic> snapshot,
@@ -99,19 +106,27 @@ class OfflineReaderCache {
     _busy = false;
     lastError = null;
     if (!reuse) return;
-    for (final path in _allowed) {
-      try {
-        final record = await _store.read(scope.key(path));
-        if (epoch != _epoch) return;
-        if (record != null && record.bytes.isNotEmpty &&
-            sha256.convert(record.bytes).toString() == record.digest &&
-            usedBytes + record.bytes.length <= maxBytes) {
-          _verified[path] = record.bytes;
+    _busy = true;
+    try {
+      // 清理、持久化与恢复须保持顺序；不得读取尚未完成删除的旧资源。
+      await _resourceOperations;
+      if (epoch != _epoch) return;
+      for (final path in _allowed) {
+        try {
+          final record = await _store.read(scope.key(path));
+          if (epoch != _epoch) return;
+          if (record != null && record.bytes.isNotEmpty &&
+              sha256.convert(record.bytes).toString() == record.digest &&
+              usedBytes + record.bytes.length <= maxBytes) {
+            _verified[path] = record.bytes;
+          }
+        } catch (_) {
+          if (epoch != _epoch) return;
+          lastError = '离线缓存读取失败，请重新准备。';
         }
-      } catch (_) {
-        if (epoch != _epoch) return;
-        lastError = '离线缓存读取失败，请重新准备。';
       }
+    } finally {
+      if (epoch == _epoch) _busy = false;
     }
   }
 

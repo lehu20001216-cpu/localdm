@@ -108,8 +108,7 @@ public partial class MainWindow
         // 只在跨过门槛时自动开合；用户自己点表盘的选择在同一档宽度内保留。
         var narrow = UiScaleRoot.ActualWidth < NarrowWidth;
         GlobalModelStatus.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-        if (narrow) GlobalSessionTitle.SetCurrentValue(VisibilityProperty, Visibility.Collapsed);
-        else GlobalSessionTitle.GetBindingExpression(VisibilityProperty)?.UpdateTarget();
+        GlobalSessionTitleContainer.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
         GlobalBrand.Margin = narrow ? new Thickness(2, 0, 6, 0) : new Thickness(2, 0, 22, 0);
         if (narrow != _wasNarrow)
         {

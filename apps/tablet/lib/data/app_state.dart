@@ -397,6 +397,20 @@ class AppState extends ChangeNotifier {
       if (cat == null) throw StateError('catalog');
       _catalogConfirmedSinceConnect = true;
       final wasOffline = !online;
+      if (wasOffline && _readerCacheIdentity != null) {
+        // 已重新接触服务端：旧的离线授权不再作为当前授权。先撤销可见性，
+        // 再等待完整角色书与版本确认，防止中途失败时回退到旧资源。
+        ++_readerCacheEpoch;
+        readerCache.invalidate();
+        _checkingReaderCache = true;
+        notifyListeners();
+        try {
+          await readerCache.forgetSnapshot(api.base.toString(), api.device);
+        } finally {
+          if (token == _connectToken && identical(api, this.api)) _checkingReaderCache = false;
+        }
+        if (token != _connectToken || !identical(api, this.api)) return;
+      }
       final previousTitle = catalog.storyTitle;
       final previousGen = _generation;
       catalog = Catalog.fromJson(cat);
@@ -486,6 +500,7 @@ class AppState extends ChangeNotifier {
     if (incomingSessionId == null) return false;
     if (incomingSessionId.isEmpty) {
       if (_sessionId != null) {
+        _resetReaderAuthorization();
         _resetCardViews();
         _sessionId = null;
         messages.clear();
