@@ -417,3 +417,7 @@ select,input:not([type=checkbox]):not([type=search]) { min-width:0; border:1px s
   .composer-toolbar { padding-block:var(--s1); }
   .composer-wrap { padding-block:var(--s1); }
 }
+
+.production-action-strip { display:flex; gap:var(--s2); align-items:center; overflow-x:auto; max-width:100%; white-space:nowrap; padding-block:var(--s1); }
+.production-settings { overflow:auto; height:100%; width:100%; }
+.production-error { margin:0; padding:4px 12px; color:var(--error); font-size:var(--type-caption); }

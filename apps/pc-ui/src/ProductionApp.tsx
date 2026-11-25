@@ -4,6 +4,7 @@ import { Button } from './components/ui'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { Tabs,TabsList,TabsTrigger,TabsContent } from './components/primitives/tabs'
 import logoUrl from './assets/paletale.ico?url'
+import { ProductionShell } from './ProductionShell'
 import { WebView2Adapter,requireWebView2Transport } from './webview2-adapter'
 import type { PcContext,PcLibraryRow,PcLibraryPreview } from './webview2-adapter'
 
@@ -12,7 +13,7 @@ function requireContext():PcContext{
   if(!context)throw new Error('host-context-unavailable')
   return context
 }
-export function ProductionApp(){
+function ReadOnlyLibrary(){
   const [connection]=useState(()=>{try{return new WebView2Adapter(requireWebView2Transport(),requireContext())}catch{return null}})
   const [rows,setRows]=useState<readonly PcLibraryRow[]>([])
   const [preview,setPreview]=useState<PcLibraryPreview|null>(null)
@@ -41,4 +42,11 @@ export function ProductionApp(){
       </div>}
       <p>当前仅开放只读查询，主持、导入及设置尚未接入，不提供模拟成功操作。</p>
     </main></div></TooltipProvider>
+}
+
+export function ProductionApp(){
+  const [mode]=useState(()=>(window as unknown as {__paletaleMode?:string}).__paletaleMode)
+  const [shellAdapter]=useState(()=>{if(mode!=='shell')return null;try{return new WebView2Adapter(requireWebView2Transport(),requireContext())}catch{return null}})
+  if(mode==='shell')return shellAdapter?<ProductionShell adapter={shellAdapter}/>:<p role="alert">未连接真实 Windows 宿主。</p>
+  return <ReadOnlyLibrary/>
 }
