@@ -12,7 +12,7 @@ public sealed class DualCliRoutingContractTests
         var claude = new FakeCliRunner();
         codex.Enqueue(new CliProcessEvent(StdoutLine: """{"type":"error","message":"usage limit"}"""), CliFixtures.Exit(1));
         claude.Enqueue(CliFixtures.ClaudeResult("合成响应"), CliFixtures.Exit());
-        var gateway = new CompositeModelGateway(new FakeMagpie(),
+        var gateway = new CompositeModelGateway(
             new ClaudeCliGateway(claude, CliFixtures.Resolver), new CodexCliGateway(codex, CliFixtures.Resolver));
         var request = CliFixtures.Request("codex/gpt-6.2-sol") with { ModelProvider = nameof(ModelProvider.CodexNative) };
         var error = await Assert.ThrowsAsync<DomainRuleException>(async () =>

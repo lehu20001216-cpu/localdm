@@ -1,6 +1,5 @@
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
-using LocalDm.Infrastructure.Magpie;
 using LocalDm.Infrastructure.NativeCli;
 
 namespace LocalDm.Tests.ModelGateways;
@@ -12,7 +11,7 @@ public sealed class CompositeFallbackTests
     {
         var runner = new FakeCliRunner();
         runner.Enqueue(new CliProcessEvent(StdoutLine: """{"type":"error","message":"You've hit your usage limit"}"""), CliFixtures.Exit(1));
-        var gateway = new CompositeModelGateway(new FakeMagpie(),
+        var gateway = new CompositeModelGateway(
             new ClaudeCliGateway(runner, CliFixtures.Resolver),
             new CodexCliGateway(runner, CliFixtures.Resolver));
         var error = await Assert.ThrowsAsync<DomainRuleException>(() => gateway.CompleteAsync(CliFixtures.Request("codex-cli/o3"), CancellationToken.None));
@@ -29,7 +28,7 @@ public sealed class CompositeFallbackTests
             new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
         runner.Enqueue(CliFixtures.CodexResult(),
             new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
-        var gateway = new CompositeModelGateway(new FakeMagpie(),
+        var gateway = new CompositeModelGateway(
             new ClaudeCliGateway(runner, CliFixtures.Resolver),
             new CodexCliGateway(runner, CliFixtures.Resolver));
         var request = CliFixtures.Request("codex/gpt-6.2-sol");
