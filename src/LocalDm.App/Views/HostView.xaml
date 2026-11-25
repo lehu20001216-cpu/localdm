@@ -281,19 +281,17 @@
         </ScrollViewer>
 
         <!-- ===== 主区 3：公开流程手册（仅经审核 Public 段） ===== -->
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto"
-                      Padding="28,24,28,24"
+        <ScrollViewer x:Name="PublicHandbookScroll" Grid.Row="2" Style="{StaticResource ReadingSurface}"
                       Visibility="{Binding ShowPublicHandbook, Converter={StaticResource BoolToVisibility}}">
-            <ItemsControl MaxWidth="880" HorizontalAlignment="Center" MinWidth="560"
+            <ItemsControl Style="{StaticResource ReadingContent}"
                           ItemsSource="{Binding PublicHandbookSections}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Margin="0,0,0,16" Padding="20,16" CornerRadius="14"
-                                Background="{DynamicResource PaperDim}"
-                                BorderBrush="{DynamicResource Rule}" BorderThickness="1">
+                        <Border Margin="0,0,0,16" Padding="0,0,0,16"
+                                Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1">
                             <StackPanel>
-                                <TextBlock Text="{Binding Title}" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource Seal}" Margin="0,0,0,8" />
+                                <TextBlock Text="{Binding Title}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource Ink}" Margin="0,0,0,8" />
                                 <TextBlock Text="{Binding Text}" FontSize="{StaticResource TypeBody}" LineHeight="24"
                                            TextWrapping="Wrap" Foreground="{DynamicResource Ink}" />
                             </StackPanel>
@@ -304,17 +302,16 @@
         </ScrollViewer>
 
         <!-- ===== 主区 2：已公开材料与复盘 ===== -->
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                      Padding="28,24,28,24"
+        <ScrollViewer x:Name="PublicMaterialsScroll" Grid.Row="2" Style="{StaticResource ReadingSurface}"
                       Visibility="{Binding ShowMaterials, Converter={StaticResource BoolToVisibility}}">
-            <StackPanel MaxWidth="880" HorizontalAlignment="Center" MinWidth="560">
+            <StackPanel Style="{StaticResource ReadingContent}">
                 <!-- 已发放的材料编号：一张卡里一行一个 -->
-                <Border CornerRadius="16" Padding="20,4">
+                <Border Padding="0,4">
                     <Border.Style>
                         <Style TargetType="Border">
-                            <Setter Property="Background" Value="{DynamicResource PaperDim}" />
+                            <Setter Property="Background" Value="Transparent" />
                             <Setter Property="BorderBrush" Value="{DynamicResource Rule}" />
-                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="BorderThickness" Value="0,0,0,1" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding Session.ReleasedMaterials.Count}" Value="0">
                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -332,7 +329,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Path Data="M2,5 L8,2 L14,5 L8,8 Z M2,9 L8,12 L14,9 M2,12 L8,15 L14,12" Style="{StaticResource LinearIcon}" Stroke="{DynamicResource Silver}" Margin="0,0,12,0" />
-                                    <TextBlock Grid.Column="1" Text="{Binding}" FontSize="{StaticResource TypeBody}" VerticalAlignment="Center"
+                                    <TextBlock Grid.Column="1" Text="{Binding}" FontSize="{StaticResource TypeBody}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"
                                                Foreground="{DynamicResource Ink}" />
                                     <TextBlock Grid.Column="2" Text="已发放" Style="{StaticResource ChatMeta}"
                                                VerticalAlignment="Center" />
@@ -343,7 +340,7 @@
                 </Border>
 
                 <TextBlock Text="还没有公开的材料。发放后，编号会显示在这里，也会留在对话记录中。"
-                           FontSize="{StaticResource TypeBody}" HorizontalAlignment="Center" Margin="0,40,0,0">
+                           FontSize="{StaticResource TypeBody}" HorizontalAlignment="Center" Margin="0,40,0,0" TextWrapping="Wrap">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource ChatMeta}">
                             <Setter Property="Visibility" Value="Collapsed" />

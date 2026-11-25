@@ -511,6 +511,59 @@
     </Style>
 
     <!-- 设置行：左名字、右控件，行高至少 56 -->
+    <!-- 共享分组头、详情键值行和操作组。颜色沿用主题语义资源。 -->
+    <Style x:Key="FlatSectionHeader" TargetType="HeaderedContentControl">
+        <Setter Property="Margin" Value="0,16,0,8" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="HeaderedContentControl">
+                    <Border BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="0,0,0,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <ContentPresenter ContentSource="Content" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                                       FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Ink}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DetailKeyValueRow" TargetType="HeaderedContentControl">
+        <Setter Property="Margin" Value="0,4,0,4" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="HeaderedContentControl">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="80" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="DetailKey" Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                                   Style="{StaticResource ChatMeta}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="DetailValue" Grid.Column="2" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}"
+                                   FontSize="{StaticResource TypeCaption}" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" TextAlignment="Right" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="SinglePrimaryActionGroup" TargetType="Panel">
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+    <Style x:Key="ReadingSurface" TargetType="ScrollViewer">
+        <Setter Property="Padding" Value="24" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style x:Key="ReadingContent" TargetType="FrameworkElement">
+        <Setter Property="MaxWidth" Value="880" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
     <Style x:Key="SettingRow" TargetType="Grid">
         <Setter Property="MinHeight" Value="48" />
     </Style>

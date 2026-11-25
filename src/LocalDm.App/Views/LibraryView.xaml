@@ -151,7 +151,7 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <StackPanel Grid.Row="0">
-                    <TextBlock Text="{Binding Selected.Title}" Style="{StaticResource DisplaySmall}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Selected.Title}" Style="{StaticResource DisplaySmall}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Selected.Title}" />
                     <Grid x:Name="LibraryStatistics" Margin="0,16,0,16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -186,8 +186,8 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </ScrollViewer>
-                <StackPanel Grid.Row="2" Margin="0,12,0,0">
-                    <TextBlock Text="{Binding Selected.Readiness}" Style="{StaticResource ChatMeta}"
+                <StackPanel Grid.Row="2" Margin="0,12,0,0" Style="{StaticResource SinglePrimaryActionGroup}">
+                    <TextBlock Text="{Binding Selected.Readiness}" TextWrapping="Wrap" Style="{StaticResource ChatMeta}"
                                Margin="0,0,0,10" />
                     <Button x:Name="DetailsOpenButton" Content="打开剧本  ›" AutomationProperties.Name="打开剧本" Command="{Binding OpenCommand}"
                             Style="{StaticResource PrimaryActionButton}" Padding="16,10" Margin="0,0,0,8" />

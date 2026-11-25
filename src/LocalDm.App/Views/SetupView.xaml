@@ -76,41 +76,45 @@
 
 
                 <!-- ===== 模型 ===== -->
-                <DockPanel Margin="0,18,0,8" LastChildFill="True">
-                    <Path DockPanel.Dock="Left" Data="M2,4 L14,4 M2,8 L14,8 M2,12 L14,12 M5,2 L5,6 M11,6 L11,10 M7,10 L7,14" Style="{StaticResource LinearIcon}" Margin="0,0,10,0" />
-                    <TextBlock x:Name="ModelSection" Text="模型与语音" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
-                </DockPanel>
+                <HeaderedContentControl x:Name="ModelSection" Header="模型与语音" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M2,4 L14,4 M2,8 L14,8 M2,12 L14,12 M5,2 L5,6 M11,6 L11,10 M7,10 L7,14" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl>
                 <Border Style="{StaticResource SettingCard}" Margin="0">
                     <StackPanel>
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="主持模型" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="从实际读取到的 model ID 里选，不按显示名猜。" />
-                                <TextBlock Text="从实际读取到的 model ID 里选，不按显示名猜。" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" />
+                                <TextBlock Text="主持模型" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="从实际读取到的 model ID 里选，不按显示名猜。"  TextWrapping="Wrap" />
+                                <TextBlock Text="从实际读取到的 model ID 里选，不按显示名猜。" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" />
                             </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center">
                                 <ComboBox x:Name="ModelSelector" ItemsSource="{Binding AvailableModels}"
                                           Text="{Binding ModelId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                           IsEditable="True"
                                           ToolTip="{Binding ModelId}"
-                                          Width="220" MinHeight="36" Height="36" VerticalContentAlignment="Center" />
+                                          Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" MinHeight="36" Height="36" VerticalContentAlignment="Center" />
                                 <Button x:Name="ListModelsButton" Content="读取列表" Command="{Binding CheckConnectionCommand}"
                                         Style="{StaticResource QuietButton}" MinHeight="36" Height="36" Padding="14,0" Margin="8,0,0,0" />
-                            </StackPanel>
-                        </Grid>
+                            </WrapPanel>
+                        </controls:SettingRowGrid>
 
-                        <TextBlock Text="Magpie 接口模型" Style="{StaticResource RowLabel}" Margin="0,10,0,5" />
-                        <ComboBox x:Name="MagpieModelSelector" ItemsSource="{Binding MagpieModels}"
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="Magpie 接口模型" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="来源：本机接口（迁移前保留）" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center"><ComboBox x:Name="MagpieModelSelector" ItemsSource="{Binding MagpieModels}"
                                   SelectedItem="{Binding SelectedMagpieModel, Mode=TwoWay}"
-                                  DisplayMemberPath="DisplayName" MinHeight="36" Height="36"
-                                  ToolTip="来源：Magpie HTTP 接口" VerticalContentAlignment="Center" />
-                        <TextBlock Text="Claude / Codex 原生订阅" Style="{StaticResource RowLabel}" Margin="0,12,0,5" />
-                        <ComboBox x:Name="NativeModelSelector" ItemsSource="{Binding NativeModels}"
+                                  DisplayMemberPath="DisplayName" MinHeight="36" Height="36" Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}"
+                                  ToolTip="来源：Magpie HTTP 接口" VerticalContentAlignment="Center" /></WrapPanel>
+                        </controls:SettingRowGrid>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="Claude / Codex 原生订阅" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="CLI 登录不代表每个模型已验证可用。" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center"><ComboBox x:Name="NativeModelSelector" ItemsSource="{Binding NativeModels}"
                                   SelectedItem="{Binding SelectedNativeModel, Mode=TwoWay}"
-                                  MinHeight="36" Height="36" VerticalContentAlignment="Center">
+                                  MinHeight="36" Height="36" Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" VerticalContentAlignment="Center">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate>
                                     <StackPanel Orientation="Horizontal">
@@ -119,9 +123,8 @@
                                     </StackPanel>
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <TextBlock Text="CLI 登录不代表每个模型已验证可用。"
-                                   Style="{StaticResource ChatMeta}" Margin="0,4,0,12" />
+                        </ComboBox></WrapPanel>
+                        </controls:SettingRowGrid>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12"
                                     Visibility="{Binding Discovering, Converter={StaticResource BoolToVisibility}}">
                             <controls:ActivityDots VerticalAlignment="Center" Margin="0,0,10,0"
@@ -132,38 +135,32 @@
 
                         <Border Style="{StaticResource RowDivider}" />
 
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="模型上下文长度（tokens）" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="按所用模型的官方上下文长度填写；不确定就保留默认值" />
-                                <TextBlock Text="按所用模型的官方上下文长度填写；不确定就保留默认值" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" />
+                                <TextBlock Text="模型上下文长度（tokens）" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="按所用模型的官方上下文长度填写；不确定就保留默认值"  TextWrapping="Wrap" />
+                                <TextBlock Text="按所用模型的官方上下文长度填写；不确定就保留默认值" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" />
                             </StackPanel>
-                            <TextBox x:Name="ContextWindowBox" Grid.Column="1"
+                            <TextBox x:Name="ContextWindowBox" Grid.Column="1" HorizontalAlignment="Left"
                                      Text="{Binding ContextWindowTokens, UpdateSourceTrigger=PropertyChanged}"
                                      ToolTip="按所用模型的官方上下文长度填写；不确定就保留默认值"
-                                     Width="220" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
+                                     Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
                                      VerticalAlignment="Center" />
-                        </Grid>
+                        </controls:SettingRowGrid>
                     </StackPanel>
                 </Border>
 
                 <!-- ===== 声音 ===== -->
-                <TextBlock Text="声音" Style="{StaticResource Eyebrow}" Margin="4,28,0,10" />
+                <HeaderedContentControl Header="声音" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M2,6 L5,6 L9,2 L9,14 L5,10 L2,10 Z M12,5 Q15,8 12,11" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl>
                 <Border Style="{StaticResource SettingCard}" Margin="0">
                     <StackPanel>
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4"><TextBlock Text="主持音色" Style="{StaticResource RowLabel}" FontWeight="SemiBold" /><TextBlock Text="自动朗读所使用的语音音色" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" /></StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4"><TextBlock Text="主持音色" Style="{StaticResource RowLabel}" FontWeight="SemiBold"  TextWrapping="Wrap" /><TextBlock Text="自动朗读所使用的语音音色" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" /></StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center">
                                 <ComboBox x:Name="VoiceSelector" ItemsSource="{Binding AvailableVoices}"
                                           SelectedValuePath="Name" SelectedValue="{Binding VoiceId, Mode=TwoWay}"
-                                          Width="220" MinHeight="36" Height="36" VerticalContentAlignment="Center"
+                                          Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" MinHeight="36" Height="36" VerticalContentAlignment="Center"
                                           ToolTip="鼠标悬停可看音色说明">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate>
@@ -178,80 +175,63 @@
                                         <TextBlock Text="试听" />
                                     </StackPanel>
                                 </Button>
-                            </StackPanel>
-                        </Grid>
+                            </WrapPanel>
+                        </controls:SettingRowGrid>
 
                         <Border Style="{StaticResource RowDivider}" />
 
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="自动朗读回复" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="关闭后只显示文字，仍可在每条回复旁单独重播" />
-                                <TextBlock Text="关闭后只显示文字，仍可在每条回复旁单独重播" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" />
+                                <TextBlock Text="自动朗读回复" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="关闭后只显示文字，仍可在每条回复旁单独重播"  TextWrapping="Wrap" />
+                                <TextBlock Text="关闭后只显示文字，仍可在每条回复旁单独重播" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" />
                             </StackPanel>
-                            <CheckBox x:Name="AutoReadBox" Grid.Column="1"
+                            <CheckBox x:Name="AutoReadBox" Grid.Column="1" HorizontalAlignment="Left"
                                       Style="{StaticResource ToggleSwitchCheckBox}"
                                       AutomationProperties.Name="自动朗读回复"
                                       ToolTip="关闭后只显示文字，仍可在每条回复旁单独重播"
                                       IsChecked="{Binding AutoRead, Mode=TwoWay}"
                                       VerticalAlignment="Center" />
-                        </Grid>
+                        </controls:SettingRowGrid>
 
                         <Border Style="{StaticResource RowDivider}" />
 
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="中文语音" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="跟随系统默认输出；中文音色缺失时只显示文字" />
-                                <TextBlock Text="跟随系统默认输出；中文音色缺失时只显示文字" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" />
+                                <TextBlock Text="中文语音" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="跟随系统默认输出；中文音色缺失时只显示文字"  TextWrapping="Wrap" />
+                                <TextBlock Text="跟随系统默认输出；中文音色缺失时只显示文字" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" />
                             </StackPanel>
-                            <Button x:Name="CheckVoicesButton" Grid.Column="1" Content="重新检测" Command="{Binding CheckVoicesCommand}"
+                            <Button x:Name="CheckVoicesButton" Grid.Column="1" HorizontalAlignment="Left" Content="重新检测" Command="{Binding CheckVoicesCommand}"
                                     ToolTip="检测本机安装的中文语音"
                                     Style="{StaticResource QuietButton}" MinHeight="36" Height="36" Padding="14,0" Margin="0" VerticalAlignment="Center" />
-                        </Grid>
+                        </controls:SettingRowGrid>
                     </StackPanel>
                 </Border>
 
                 <!-- ===== 界面 ===== -->
-                <DockPanel Margin="0,18,0,8" LastChildFill="True">
-                    <Path DockPanel.Dock="Left" Data="M1,2 L15,2 L15,11 L1,11 Z M8,11 L8,14 M5,14 L11,14" Style="{StaticResource LinearIcon}" Margin="0,0,10,0" />
-                    <TextBlock x:Name="AppearanceSection" Text="外观与缩放" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
-                </DockPanel>
+                <HeaderedContentControl x:Name="AppearanceSection" Header="外观与缩放" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M1,2 L15,2 L15,11 L1,11 Z M8,11 L8,14 M5,14 L11,14" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl>
                 <Border Style="{StaticResource SettingCard}" Margin="0">
                     <StackPanel>
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="界面缩放" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="{Binding UiScaleHint}" />
-                                <TextBlock Text="{Binding UiScaleHint}" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" />
+                                <TextBlock Text="界面缩放" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="{Binding UiScaleHint}"  TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding UiScaleHint}" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" />
                             </StackPanel>
-                            <Slider x:Name="UiScaleSlider" Grid.Column="1" Width="220" MinHeight="36" Height="36"
+                            <Slider x:Name="UiScaleSlider" Grid.Column="1" HorizontalAlignment="Left" Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" MinHeight="36" Height="36"
                                     VerticalAlignment="Center" ToolTip="{Binding UiScaleHint}"
                                     Minimum="0.8" Maximum="2.0" TickFrequency="0.1" IsSnapToTickEnabled="True"
                                     Value="{Binding UiScale, UpdateSourceTrigger=PropertyChanged}" />
-                        </Grid>
+                        </controls:SettingRowGrid>
 
                         <Border Style="{StaticResource RowDivider}" />
 
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="对话宽度" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="换档立即生效" />
-                                <TextBlock Text="换档立即生效" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" />
+                                <TextBlock Text="对话宽度" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="换档立即生效"  TextWrapping="Wrap" />
+                                <TextBlock Text="换档立即生效" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" />
                             </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center">
                                 <RadioButton x:Name="ChatWidthStandard" Content="标准" GroupName="ChatWidth" Margin="0,0,18,0"
                                              VerticalContentAlignment="Center"
                                              IsChecked="{Binding IsChatWidthStandard, Mode=TwoWay}" />
@@ -261,89 +241,84 @@
                                 <RadioButton x:Name="ChatWidthFull" Content="满宽" GroupName="ChatWidth"
                                              VerticalContentAlignment="Center"
                                              IsChecked="{Binding IsChatWidthFull, Mode=TwoWay}" />
-                            </StackPanel>
-                        </Grid>
+                            </WrapPanel>
+                        </controls:SettingRowGrid>
 
                         <Border Style="{StaticResource RowDivider}" />
 
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="浅色界面" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="默认深色；白天可换浅色，立即生效" />
-                                <TextBlock Text="默认深色；白天可换浅色，立即生效" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" />
+                                <TextBlock Text="浅色界面" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="默认深色；白天可换浅色，立即生效"  TextWrapping="Wrap" />
+                                <TextBlock Text="默认深色；白天可换浅色，立即生效" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" />
                             </StackPanel>
-                            <CheckBox x:Name="LightThemeBox" Grid.Column="1"
+                            <CheckBox x:Name="LightThemeBox" Grid.Column="1" HorizontalAlignment="Left"
                                       Style="{StaticResource ToggleSwitchCheckBox}"
                                       AutomationProperties.Name="浅色界面"
                                       IsChecked="{Binding LightTheme, Mode=TwoWay}"
                                       VerticalAlignment="Center" />
-                        </Grid>
+                        </controls:SettingRowGrid>
                     </StackPanel>
                 </Border>
 
                 <!-- ===== 平板 ===== -->
-                <DockPanel Margin="0,18,0,8" LastChildFill="True">
-                    <Path DockPanel.Dock="Left" Data="M3,1 L13,1 L13,15 L3,15 Z M7,12 L9,12" Style="{StaticResource LinearIcon}" Margin="0,0,10,0" />
-                    <TextBlock x:Name="TabletSection" Text="平板服务" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
-                </DockPanel>
+                <HeaderedContentControl x:Name="TabletSection" Header="平板服务" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M3,1 L13,1 L13,15 L3,15 Z M7,12 L9,12" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl>
                 <Border x:Name="TabletConnectionSection" DataContext="{Binding Tablet}" Style="{StaticResource SettingCard}" Margin="0">
                     <StackPanel>
-                        <Grid Style="{StaticResource SettingRow}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                 <TextBlock Text="平板服务" Style="{StaticResource RowLabel}" Margin="0"
-                                           ToolTip="平板入口与二维码在左下角「平板」图标里；这里只用来开关服务" />
+                                           ToolTip="平板入口与二维码在左下角「平板」图标里；这里只用来开关服务"  TextWrapping="Wrap" />
                                 <TextBlock x:Name="TabletConnectionStatus" Text="{Binding Status}" TextWrapping="Wrap"
                                            Style="{StaticResource ChatMeta}" Margin="0,3,0,0"
                                            Visibility="{Binding Status, Converter={StaticResource NotEmptyToVisibility}, FallbackValue=Collapsed}" />
                             </StackPanel>
-                            <Button x:Name="TabletConnectionToggle" Grid.Column="1"
+                            <Button x:Name="TabletConnectionToggle" Grid.Column="1" HorizontalAlignment="Left"
                                     Content="{Binding ToggleLabel, FallbackValue=开启平板连接}"
                                     Command="{Binding ToggleCommand}" Style="{StaticResource QuietButton}"
                                     MinHeight="36" Height="36" Padding="14,0" Margin="0" VerticalAlignment="Center" />
-                        </Grid>
+                        </controls:SettingRowGrid>
                         <StackPanel Margin="0,0,0,14"
                                     Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                             <Border Style="{StaticResource RowDivider}" Margin="0,0,0,14" />
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="TabletAddressSelector" ItemsSource="{Binding Addresses}"
-                                          SelectedItem="{Binding SelectedAddress}" MinHeight="36" Height="36" />
-                                <Button Grid.Column="1" Content="电脑打开" Command="{Binding OpenCommand}" Style="{StaticResource QuietButton}"
+                            <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="连接地址" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="选择平板使用的局域网地址" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center"><ComboBox x:Name="TabletAddressSelector" ItemsSource="{Binding Addresses}"
+                                          SelectedItem="{Binding SelectedAddress}" MinHeight="36" Height="36" Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" />
+                                <Button Content="电脑打开" Command="{Binding OpenCommand}" Style="{StaticResource QuietButton}"
                                         MinHeight="36" Height="36" Padding="14,0" Margin="8,0,0,0" />
-                                <Button Grid.Column="2" Content="复制网址" Command="{Binding CopyCommand}" Style="{StaticResource QuietButton}"
+                                <Button Content="复制网址" Command="{Binding CopyCommand}" Style="{StaticResource QuietButton}"
                                         MinHeight="36" Height="36" Padding="14,0" Margin="8,0,0,0" />
-                            </Grid>
+                            </WrapPanel>
+                        </controls:SettingRowGrid>
                         </StackPanel>
                     </StackPanel>
                 </Border>
 
                 <!-- ===== 高级：四个折叠段收进同一张卡 ===== -->
-                <DockPanel Margin="0,18,0,8" LastChildFill="True">
-                    <Path DockPanel.Dock="Left" Data="M1,8 L4,8 L6,2 L10,14 L12,8 L15,8" Style="{StaticResource LinearIcon}" Margin="0,0,10,0" />
-                    <TextBlock x:Name="AdvancedSection" Text="高级与诊断" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
-                </DockPanel>
-                <Border Style="{StaticResource SettingCard}" Padding="12,6" Margin="0">
+                <HeaderedContentControl x:Name="AdvancedSection" Header="高级与诊断" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M1,8 L4,8 L6,2 L10,14 L12,8 L15,8" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl>
+                <Border Style="{StaticResource SettingCard}" Margin="0">
                     <StackPanel>
-                        <Expander Padding="8,4,8,14">
-                            <Expander.Header>
-                                <TextBlock Text="连接与鉴权" FontSize="{StaticResource TypeBody}" Foreground="{DynamicResource Ink}" />
-                            </Expander.Header>
+                        <Expander Padding="0,4,0,12">
+                            <Expander.Header><HeaderedContentControl Header="连接与鉴权" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M2,3 L14,3 M2,8 L14,8 M2,13 L14,13" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl></Expander.Header>
                             <StackPanel>
-                                <TextBlock Text="本机服务地址" Style="{StaticResource RailLabel}" Margin="0,4,0,6" />
-                                <TextBox x:Name="ModelAddressBox" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
+                                <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="本机服务地址" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="仅允许本机 loopback 地址；更改后重新读取模型列表" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center"><TextBox Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" x:Name="ModelAddressBox" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
                                          ToolTip="首版只允许本机 loopback 地址；换地址后需要重新读取模型列表"
-                                         Text="{Binding MagpieBaseUri, UpdateSourceTrigger=PropertyChanged}" />
+                                         Text="{Binding MagpieBaseUri, UpdateSourceTrigger=PropertyChanged}" /></WrapPanel>
+                        </controls:SettingRowGrid>
                                 <Grid Margin="0,10,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -360,49 +335,69 @@
 
                         <Border Style="{StaticResource RowDivider}" Margin="8,0" />
 
-                        <Expander Padding="8,4,8,14">
-                            <Expander.Header>
-                                <TextBlock Text="剧本准备工具" FontSize="{StaticResource TypeBody}" Foreground="{DynamicResource Ink}" />
-                            </Expander.Header>
+                        <Expander Padding="0,4,0,12">
+                            <Expander.Header><HeaderedContentControl Header="剧本准备工具" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M2,3 L14,3 M2,8 L14,8 M2,13 L14,13" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl></Expander.Header>
                             <StackPanel>
-                                <TextBlock Text="文档工具可执行文件路径" Style="{StaticResource RailLabel}" Margin="0,4,0,6" />
-                                <TextBox x:Name="MineruBox" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
+                                <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="文档工具可执行文件路径" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="仅在导入准备时使用" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center"><TextBox Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" x:Name="MineruBox" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
                                          ToolTip="只在导入准备剧本时使用"
-                                         Text="{Binding MineruExecutable, UpdateSourceTrigger=PropertyChanged}" />
+                                         Text="{Binding MineruExecutable, UpdateSourceTrigger=PropertyChanged}" /></WrapPanel>
+                        </controls:SettingRowGrid>
 
-                                <TextBlock Text="备用 OCR 的 Python 解释器" Style="{StaticResource RailLabel}" Margin="0,12,0,6" />
-                                <TextBox x:Name="OcrPythonBox" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
+                                <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="备用 OCR 的 Python 解释器" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="留空时使用环境变量或系统解释器" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center"><TextBox Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" x:Name="OcrPythonBox" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
                                          ToolTip="留空时依次使用环境变量 LOCALDM_OCR_PYTHON 与 python"
-                                         Text="{Binding OcrPythonPath, UpdateSourceTrigger=PropertyChanged}" />
+                                         Text="{Binding OcrPythonPath, UpdateSourceTrigger=PropertyChanged}" /></WrapPanel>
+                        </controls:SettingRowGrid>
                             </StackPanel>
                         </Expander>
 
                         <Border Style="{StaticResource RowDivider}" Margin="8,0" />
 
-                        <Expander Padding="8,4,8,14">
-                            <Expander.Header>
-                                <TextBlock Text="主持提示词（只读）" FontSize="{StaticResource TypeBody}" Foreground="{DynamicResource Ink}" />
-                            </Expander.Header>
+                        <Expander Padding="0,4,0,12">
+                            <Expander.Header><HeaderedContentControl Header="主持提示词（只读）" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M2,3 L14,3 M2,8 L14,8 M2,13 L14,13" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl></Expander.Header>
                             <StackPanel>
-                                <TextBlock Text="主持人固定提示词" Style="{StaticResource RailLabel}" Margin="0,4,0,6" />
-                                <TextBox x:Name="HostPromptBox" Text="{Binding HostPromptText, Mode=OneWay}"
+                                <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="主持人固定提示词" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="只读；可滚动查看" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center"><TextBox Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" x:Name="HostPromptBox" Text="{Binding HostPromptText, Mode=OneWay}"
                                          IsReadOnly="True" TextWrapping="Wrap" MaxHeight="360" FontSize="{StaticResource TypeBody}"
-                                         Padding="10,8" VerticalScrollBarVisibility="Auto" />
+                                         Padding="10,8" VerticalScrollBarVisibility="Auto" /></WrapPanel>
+                        </controls:SettingRowGrid>
 
-                                <TextBlock Text="导入时起草流程的提示词" Style="{StaticResource RailLabel}" Margin="0,12,0,6" />
-                                <TextBox x:Name="FlowPromptBox" Text="{Binding FlowDraftPromptText, Mode=OneWay}"
+                                <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="导入时起草流程的提示词" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="只读；可滚动查看" Style="{StaticResource ChatMeta}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center"><TextBox Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" x:Name="FlowPromptBox" Text="{Binding FlowDraftPromptText, Mode=OneWay}"
                                          IsReadOnly="True" TextWrapping="Wrap" MaxHeight="360" FontSize="{StaticResource TypeBody}"
-                                         Padding="10,8" VerticalScrollBarVisibility="Auto" />
+                                         Padding="10,8" VerticalScrollBarVisibility="Auto" /></WrapPanel>
+                        </controls:SettingRowGrid>
                             </StackPanel>
                         </Expander>
 
                         <Border Style="{StaticResource RowDivider}" Margin="8,0" />
 
                         <!-- 导出日志：试玩后把运行日志和对话记录交给开发者查问题 -->
-                        <Expander Padding="8,4,8,14">
-                            <Expander.Header>
-                                <TextBlock Text="导出日志" FontSize="{StaticResource TypeBody}" Foreground="{DynamicResource Ink}" />
-                            </Expander.Header>
+                        <Expander Padding="0,4,0,12">
+                            <Expander.Header><HeaderedContentControl Header="导出日志" Style="{StaticResource FlatSectionHeader}">
+                    <Path Data="M2,3 L14,3 M2,8 L14,8 M2,13 L14,13" Style="{StaticResource LinearIcon}" />
+                </HeaderedContentControl></Expander.Header>
                             <Button x:Name="ExportLogsButton" Content="导出日志到桌面" Command="{Binding ExportLogsCommand}"
                                     ToolTip="把运行日志与对话记录打成 zip 放到桌面（不含密钥）"
                                     Style="{StaticResource QuietButton}" HorizontalAlignment="Left"

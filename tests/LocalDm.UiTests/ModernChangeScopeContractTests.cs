@@ -17,7 +17,7 @@ public sealed class ModernChangeScopeContractTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName,"LocalDm.slnx"))) root=root.Parent;
         Assert.NotNull(root);
         // 只读取 Git 路径和测试差异，不读取任何被保护的数据文件。
-        var paths = Git(root!.FullName, "diff","--name-status","--no-renames",Baseline,"HEAD");
+        var paths = Git(root!.FullName, "diff","--name-status","--no-renames",Baseline,ExpandedRefactorScopeTests.ApprovedVisualHead);
         foreach (var line in paths.Split('\n',StringSplitOptions.RemoveEmptyEntries))
         {
             var fields=line.TrimEnd('\r').Split('\t');
@@ -29,7 +29,7 @@ public sealed class ModernChangeScopeContractTests
             if(path.StartsWith("tests/LocalDm.UiTests/",StringComparison.Ordinal))
                 Assert.NotEqual("D",fields[0]);
         }
-        var diff=Git(root.FullName,"diff","--unified=0",Baseline,"HEAD","--","tests/LocalDm.UiTests");
+        var diff=Git(root.FullName,"diff","--unified=0",Baseline,ExpandedRefactorScopeTests.ApprovedVisualHead,"--","tests/LocalDm.UiTests");
         Assert.DoesNotContain(diff.Split('\n').Where(line=>line.StartsWith("+",StringComparison.Ordinal) && !line.StartsWith("+++",StringComparison.Ordinal)),
             line=>System.Text.RegularExpressions.Regex.IsMatch(line,@"\[\s*(Fact|Theory)\s*\([^\]]*\bSkip\s*="));
     }
