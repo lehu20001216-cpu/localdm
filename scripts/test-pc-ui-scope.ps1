@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $mainBaseline = 'd2f6312964334307979de85b5aa6ae7daf497ec5'
 $visualBaseline = 'f0ea778c7fe4d91b1985cabc9ecd88901f3d4edd'
+$continuationBaseline = '8f45166a6f17c2e3115f876cacdb241f5d6ddc45'
 
 function Invoke-GitChecked {
     param([string[]]$GitArgs)
@@ -11,15 +12,45 @@ function Invoke-GitChecked {
     return $result
 }
 
-function Test-Scope {
-    param([string]$From, [string]$To, [string]$Allowed)
-    $changed = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames',$From,$To))
-    $disallowed = @($changed | Where-Object {
-        $_ -match '(^|/)(stories/|\.appdata/|\.local/)' -or $_ -notmatch $Allowed
+function Assert-AllowedPaths {
+    param([string[]]$Paths, [string]$Allowed)
+    $disallowed = @($Paths | Where-Object {
+        $_ -match '(^|/)(stories|\.appdata|\.local)(/|$)' -or $_ -cnotmatch $Allowed
     })
     if ($disallowed.Count -gt 0) {
         throw "重构越过改动边界: $($disallowed -join ', ')"
     }
+}
+
+function Assert-TestChanges {
+    param([string[]]$Range)
+    $testPaths = @('tests','apps/tablet/test','apps/tablet/integration_test')
+    $removed = @(Invoke-GitChecked -GitArgs (@('diff','--name-status','--no-renames') + $Range + @('--') + $testPaths) | Where-Object { $_ -match '^D\s' })
+    if ($removed.Count -gt 0) { throw "不允许删除测试: $($removed -join ', ')" }
+    $diff = @(Invoke-GitChecked -GitArgs (@('diff','--no-ext-diff','--no-textconv','--unified=0') + $Range + @('--') + $testPaths))
+    $skips = @($diff | Where-Object {
+        $_ -match '^\+(?!\+\+)' -and $_ -match '\[\s*(Fact|Theory)\s*\([^\]]*\bSkip\s*=|\bskip\s*:\s*(true|[''"])'
+    })
+    if ($skips.Count -gt 0) { throw '不允许新增跳过测试的标记。' }
+}
+
+function Test-WorkingTreeScope {
+    param([string]$Allowed)
+    $staged = @(Invoke-GitChecked -GitArgs @('diff','--cached','--name-only','--no-renames'))
+    $unstaged = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames'))
+    $untracked = @(Invoke-GitChecked -GitArgs @('ls-files','--others','--exclude-standard'))
+    Assert-AllowedPaths -Paths ($staged + $unstaged + $untracked) -Allowed $Allowed
+    if (@($untracked | Where-Object { $_ -match '^(tests/|apps/tablet/(test|integration_test)/)' }).Count -gt 0) {
+        throw '新增测试须先暂存，才能进行测试保护检查。'
+    }
+    Assert-TestChanges -Range @('--cached')
+    Assert-TestChanges -Range @()
+}
+
+function Test-Scope {
+    param([string]$From, [string]$To, [string]$Allowed)
+    $changed = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames',$From,$To))
+    Assert-AllowedPaths -Paths $changed -Allowed $Allowed
     $removedTests = @(Invoke-GitChecked -GitArgs @('diff','--name-status','--no-renames',$From,$To,'--','tests','apps/tablet/test') | Where-Object { $_ -match '^D\s' })
     if ($removedTests.Count -gt 0) { throw "不允许删除测试: $($removedTests -join ', ')" }
     $diff = @(Invoke-GitChecked -GitArgs @('diff','--unified=0',$From,$To,'--','tests','apps/tablet/test'))
@@ -32,4 +63,10 @@ $ancestor = @(Invoke-GitChecked -GitArgs @('merge-base',$visualBaseline,'HEAD'))
 if ($ancestor.Count -ne 1 -or $ancestor[0] -ne $visualBaseline) { throw '未完整继承上一轮视觉基线。' }
 Test-Scope $mainBaseline $visualBaseline '^(src/LocalDm\.App/|tests/LocalDm\.UiTests/|scripts/test-pc-ui-scope\.ps1$|docs/)'
 Test-Scope $visualBaseline 'HEAD' '^(src/LocalDm\.App/|src/LocalDm\.Infrastructure/|apps/tablet/|tests/|tools/LocalDm\.Probe/|scripts/test-pc-ui-scope\.ps1$)'
-Write-Host '历史视觉范围、本轮增量及测试保护检查通过。'
+$continuationAncestor = @(Invoke-GitChecked -GitArgs @('merge-base',$continuationBaseline,'HEAD'))
+if ($continuationAncestor.Count -ne 1 -or $continuationAncestor[0] -ne $continuationBaseline) { throw '未完整继承本轮起点。' }
+$continuationAllowed = '^(src/LocalDm\.App/|src/LocalDm\.Infrastructure/|apps/tablet/|tests/|tools/LocalDm\.Probe/|scripts/test-pc-ui-scope\.ps1$)'
+Test-Scope $continuationBaseline 'HEAD' $continuationAllowed
+Assert-TestChanges -Range @($continuationBaseline,'HEAD')
+Test-WorkingTreeScope -Allowed $continuationAllowed
+Write-Host '历史视觉范围、本轮增量、工作区及测试保护检查通过。'

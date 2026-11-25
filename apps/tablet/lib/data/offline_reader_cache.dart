@@ -81,7 +81,8 @@ class OfflineReaderCache {
   int get usedBytes => _verified.values.fold(0, (sum, bytes) => sum + bytes.length);
 
   bool has(String path) => _allowed.contains(path) && _verified.containsKey(path);
-  Uint8List? bytes(String path) => has(path) ? _verified[path] : null;
+  // 不向调用方暴露内部已验证字节的可变引用。
+  Uint8List? bytes(String path) => has(path) ? Uint8List.fromList(_verified[path]!) : null;
   ImageProvider? image(String path) {
     final data = bytes(path);
     return data == null ? null : MemoryImage(data);

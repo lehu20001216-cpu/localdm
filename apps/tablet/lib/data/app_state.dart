@@ -25,6 +25,15 @@ enum NightMode { off, dim, invert }
 
 enum Section { book, cards, talk, handbook, scratchpad }
 
+/// 离线缺失资源由现有图片错误界面显示，不访问网络或原型假图。
+class _OfflineUnavailableImage extends ImageProvider<_OfflineUnavailableImage> {
+  const _OfflineUnavailableImage();
+
+  @override
+  Future<_OfflineUnavailableImage> obtainKey(ImageConfiguration configuration) =>
+      Future.error(StateError('资源未获得授权或未完成离线缓存。'));
+}
+
 /// App 的全部状态。连上电脑后（[api] 不为空）数据都来自 /tablet/* 接口；
 /// 没连电脑时用 assets/fixtures 的假数据，给原型调试抽屉和 flutter test 用。
 class AppState extends ChangeNotifier {
@@ -600,7 +609,7 @@ class AppState extends ChangeNotifier {
   ImageProvider cardImage(String cardId, String side) {
     if (api != null && !online) {
       final path = '/tablet/cards/${Uri.encodeComponent(cardId)}/$side';
-      return readerCache.image(path) ?? image(path, 'assets/fake/${cardId}_$side.jpg');
+      return readerCache.image(path) ?? const _OfflineUnavailableImage();
     }
     final key = _cardKey(cardId, side);
     return (key == null ? null : cardStore.image(key)) ?? image('/tablet/cards/${Uri.encodeComponent(cardId)}/$side', 'assets/fake/${cardId}_$side.jpg');
@@ -667,10 +676,12 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  ImageProvider image(String apiPath, String fakeAsset) =>
-      (api != null && !online ? readerCache.image(apiPath) : null) ??
-      api?.image('$apiPath?v=${Uri.encodeQueryComponent('${catalog.storyTitle}|${catalog.generation}|${catalog.sessionId ?? _sessionId}|$myRoleId')}') ??
-      AssetImage(fakeAsset);
+  ImageProvider image(String apiPath, String fakeAsset) {
+    final client = api;
+    if (client == null) return AssetImage(fakeAsset);
+    if (!online) return readerCache.image(apiPath) ?? const _OfflineUnavailableImage();
+    return client.image('$apiPath?v=${Uri.encodeQueryComponent('${catalog.storyTitle}|${catalog.generation}|${catalog.sessionId ?? _sessionId}|$myRoleId')}');
+  }
 
   void go(Stage s) {
     stage = s;
