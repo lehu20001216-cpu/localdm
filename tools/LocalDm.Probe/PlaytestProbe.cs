@@ -305,6 +305,8 @@ public static class PlaytestProbe
                     if (!ok)
                     {
                         playerErrors++;
+                        // 通道失败不是玩家选择跳过；不生成伪造行动。
+                        continue;
                     }
 
                     var move = ParseMove(rawReply);
@@ -414,6 +416,8 @@ public static class PlaytestProbe
                     if (!ok)
                     {
                         playerErrors++;
+                        // 通道失败不是玩家选择跳过；不生成伪造行动。
+                        continue;
                     }
 
                     var move = ParseMove(rawReply);
@@ -536,7 +540,7 @@ public static class PlaytestProbe
         Console.WriteLine($"DM 轮次：{dmTurns} (P50 {p50:F0}ms, Max {maxLatency:F0}ms) | 桌边轮次：{tableTurns} | 跳过：{passTurns}");
         Console.WriteLine($"卡面泄露：{cardLeaks.Count} | 困惑数：{confusedCount} | 玩家报错：{playerErrors} | 阻塞数：{stuck.Count}");
 
-        return finalState == "Completed" || revealed ? 0 : 1;
+        return (finalState == "Completed" || revealed) && playerErrors == 0 ? 0 : 1;
     }
 
     /// <summary>
@@ -654,6 +658,12 @@ public static class PlaytestProbe
         string model,
         IMagpieGateway playerGateway)
     {
+        if (!ModelCatalog.TryResolveSelection(model, null, out var provider))
+        {
+            Console.Error.WriteLine("玩家模型未选择有效的 Claude CLI 或 Codex CLI 通道。");
+            return (string.Empty, false);
+        }
+        var channel = provider == ModelProvider.ClaudeNative ? "Claude CLI" : "Codex CLI";
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(180));
@@ -661,16 +671,19 @@ public static class PlaytestProbe
                 new MagpieCompletionRequest
                 {
                     ModelId = model,
+                    ModelProvider = provider.ToString(),
                     Messages = [new MagpieMessage { Role = "user", Content = prompt }],
                 },
                 cts.Token);
-            return string.IsNullOrWhiteSpace(reply)
-                ? ("{\"to\":\"pass\"}", false)
-                : (reply, true);
+            if (!string.IsNullOrWhiteSpace(reply)) return (reply, true);
+            Console.Error.WriteLine($"{channel} 玩家请求失败：响应为空。");
+            return (string.Empty, false);
         }
-        catch
+        catch (Exception)
         {
-            return ("{\"to\":\"pass\"}", false);
+            // 不输出可能包含请求正文的异常详情。
+            Console.Error.WriteLine($"{channel} 玩家请求失败；没有切换其他通道。");
+            return (string.Empty, false);
         }
     }
 

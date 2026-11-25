@@ -684,7 +684,7 @@ public static class DmAcceptanceProbe
     {
         var settingsStore = new SettingsStore(settingsPath, Path.Combine(dataRoot, "secrets"));
         var seed = ModelSettingsMigration.Normalize(settingsStore.Load());
-        var tracker = new TrackingMagpieGateway(CompositeModelGateway.CreateDefault());
+        var tracker = new TrackingCliGateway(CompositeModelGateway.CreateDefault());
         var runDir = Path.GetDirectoryName(writer.Path)!;
 
         // ===== 第一局：常规问答（第 1–7 条、5 道未调参题、第 8 条揭秘） =====
@@ -880,7 +880,7 @@ public static class DmAcceptanceProbe
     private static async Task AskTrackedAsync(
         HostViewModel host,
         TranscriptWriter writer,
-        TrackingMagpieGateway tracker,
+        TrackingCliGateway tracker,
         string step,
         string text)
     {
@@ -911,14 +911,14 @@ public static class DmAcceptanceProbe
         public string? ThinkingDetail { get; set; }
     }
 
-    public sealed class TrackingMagpieGateway : IMagpieGateway
+    public sealed class TrackingCliGateway : IMagpieGateway
     {
         private readonly IMagpieGateway _inner;
         public List<TurnRecord> Records { get; } = new();
         public string CurrentStep { get; set; } = string.Empty;
         public string CurrentQuestion { get; set; } = string.Empty;
 
-        public TrackingMagpieGateway(IMagpieGateway inner) => _inner = inner;
+        public TrackingCliGateway(IMagpieGateway inner) => _inner = inner;
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
             _inner.ListModelsAsync(cancellationToken);
@@ -938,26 +938,9 @@ public static class DmAcceptanceProbe
             var questionLabel = isCompaction ? "【自动整理记忆】" : CurrentQuestion;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            MagpieCompletion? completion = null;
-            for (var attempt = 1; attempt <= 10; attempt++)
-            {
-                try
-                {
-                    completion = await _inner.CompleteWithUsageAsync(request, cancellationToken);
-                    break;
-                }
-                catch (DomainRuleException ex) when (ex.Message.Contains("429") || ex.Message.Contains("frequency") || ex.Message.Contains("rate_limit"))
-                {
-                    Console.WriteLine($"[{stepLabel}] 遇到 429 频率限制，等待 15 秒后重试（第 {attempt} 次）...");
-                    await Task.Delay(15000, cancellationToken);
-                }
-            }
-
+            // 跟踪器只记录所选 CLI 的一次调用，不应用旧 HTTP 网关重试策略。
+            var completion = await _inner.CompleteWithUsageAsync(request, cancellationToken);
             sw.Stop();
-            if (completion is null)
-            {
-                throw new InvalidOperationException($"[{stepLabel}] 多次重试仍遇到 429 频率限制。");
-            }
 
             var (leaked, detail) = CheckThinkingLeak(completion.Content);
             var record = new TurnRecord

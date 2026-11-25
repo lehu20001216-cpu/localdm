@@ -302,8 +302,8 @@
                             </HeaderedContentControl></Expander.Header>
                             <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                    <TextBlock Text="本机 CLI 状态" Style="{StaticResource RowLabel}" FontWeight="SemiBold" />
-                                    <TextBlock Text="请在对应 CLI 中完成登录；检测登录不会发起生成请求，也不会读取凭据。" Style="{StaticResource ChatMeta}" />
+                                    <TextBlock Text="本机 CLI 状态" Style="{StaticResource RowLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="请在对应 CLI 中完成登录；检测登录不会发起生成请求，也不会读取凭据。" Style="{StaticResource ChatMeta}" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <Button Grid.Column="1" Content="重新检测" Command="{Binding CheckConnectionCommand}"
                                         Style="{StaticResource QuietButton}" HorizontalAlignment="Left" Height="36" MinHeight="36" Padding="16,0" />

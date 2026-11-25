@@ -4,7 +4,7 @@ using System.Windows.Controls;
 
 namespace LocalDm.App.Controls;
 
-/// <summary>统一设置行：同一可用宽度下，右列与单框宽度相同，窄屏按比例收缩。</summary>
+/// <summary>统一设置行：标准 400 DIP 说明列、220 DIP 控件列，窄屏按同一比例收缩。</summary>
 public sealed class SettingRowGrid : Grid
 {
     private static readonly DependencyPropertyKey ControlWidthPropertyKey =
@@ -13,19 +13,27 @@ public sealed class SettingRowGrid : Grid
     public static readonly DependencyProperty ControlWidthProperty = ControlWidthPropertyKey.DependencyProperty;
     public double ControlWidth => (double)GetValue(ControlWidthProperty);
 
+    private const double LabelColumnWidth = 400d;
+    private const double FieldColumnWidth = 220d;
+
     public SettingRowGrid()
     {
-        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(400) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LabelColumnWidth) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FieldColumnWidth) });
     }
 
     protected override Size MeasureOverride(Size constraint)
     {
-        var width = double.IsInfinity(constraint.Width) ? 400d : Math.Min(400d, Math.Floor(constraint.Width * 0.55));
-        var column = new GridLength(Math.Max(0, width));
-        if (ColumnDefinitions[1].Width != column)
-            ColumnDefinitions[1].Width = column;
-        var fieldWidth = Math.Min(220d, column.Value);
+        const double standardWidth = LabelColumnWidth + FieldColumnWidth;
+        var width = double.IsInfinity(constraint.Width) ? standardWidth : Math.Max(0d, Math.Min(standardWidth, constraint.Width));
+        var labelWidth = Math.Floor(width * LabelColumnWidth / standardWidth);
+        var fieldWidth = Math.Min(FieldColumnWidth, Math.Max(0d, width - labelWidth));
+        var label = new GridLength(labelWidth);
+        var field = new GridLength(fieldWidth);
+        if (ColumnDefinitions[0].Width != label)
+            ColumnDefinitions[0].Width = label;
+        if (ColumnDefinitions[1].Width != field)
+            ColumnDefinitions[1].Width = field;
         if (ControlWidth != fieldWidth)
             SetValue(ControlWidthPropertyKey, fieldWidth);
         return base.MeasureOverride(constraint);
