@@ -944,23 +944,23 @@ class AppState extends ChangeNotifier {
 
   /// 按住翻开：只有下一页能翻，返回是否翻开。
   bool openPage(int p) {
-    if (api != null && !online) return false; // 离线不能扩大最后一次确认的授权。
+    final client = api;
+    if (client != null && !online) return false; // 离线不能扩大最后一次确认的授权。
     if (p != openedPages + 1) return false;
     openedPages = p;
-    final api = this.api;
     final role = myRoleId;
     final generation = _generation;
-    if (api != null) {
+    if (client != null) {
       // 电脑只认「下一页」：请求丢了或被拒，就退回电脑记的页数，否则后面每页都会被拒。
       // 回来时已换了电脑、角色或局，就不动新的进度。
-      api.post('/tablet/role/open/$p').then<int?>((r) {
+      client.post('/tablet/role/open/$p').then<int?>((r) {
         if (r.statusCode == 200) {
-          unawaited(_refreshBookAfterOpen(api, role, generation));
+          unawaited(_refreshBookAfterOpen(client, role, generation));
           return null;
         }
         return (jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>)['openedPages'] as int?;
       }).catchError((Object _) => p - 1).then((back) {
-        if (back == null || !identical(api, this.api) || myRoleId != role || _generation != generation || openedPages < p) return;
+        if (back == null || !identical(client, this.api) || myRoleId != role || _generation != generation || openedPages < p) return;
         openedPages = back;
         notifyListeners();
       });
@@ -1296,7 +1296,9 @@ class AppState extends ChangeNotifier {
     final role = roleBook['roleId'] as String?;
     if (cat.storyState != 'Ready' || session == null || session.isEmpty ||
         role == null || role.isEmpty || cat.storyTitle != roleBook['storyTitle'] ||
-        (cat.mine == null ? !cat.claimedRoles.contains(role) : cat.mine != role)) return null;
+        (cat.mine == null ? !cat.claimedRoles.contains(role) : cat.mine != role)) {
+      return null;
+    }
     return ReaderCacheScope(server: client.base.toString(), device: client.device,
         package: cat.storyTitle, session: session, role: role, generation: cat.generation);
   }
@@ -1376,7 +1378,9 @@ class AppState extends ChangeNotifier {
     try {
       final saved = await readerCache.readSnapshot(client.base.toString(), client.device);
       if (saved == null || token != _connectToken || !identical(api, client) ||
-          _catalogConfirmedSinceConnect) return;
+          _catalogConfirmedSinceConnect) {
+        return;
+      }
       final catJson = saved['catalog'] as Map<String, dynamic>;
       final roleBook = saved['book'] as Map<String, dynamic>;
       final cat = Catalog.fromJson(catJson);
