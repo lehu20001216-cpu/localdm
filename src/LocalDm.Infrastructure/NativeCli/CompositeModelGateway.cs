@@ -23,11 +23,21 @@ public sealed class CompositeModelGateway : IMagpieGateway
 
     public static CompositeModelGateway CreateDefault() => new(new ClaudeCliGateway(), new CodexCliGateway());
 
+    private static string ChannelLabel(MagpieCompletionRequest request) =>
+        (request.ModelProvider == nameof(ModelProvider.ClaudeNative) ? ModelProvider.ClaudeNative :
+         request.ModelProvider == nameof(ModelProvider.CodexNative) ? ModelProvider.CodexNative :
+         ModelCatalog.ProviderFor(request.ModelId)) switch
+        {
+            ModelProvider.ClaudeNative => "Claude CLI",
+            ModelProvider.CodexNative => "Codex CLI",
+            _ => "所选模型通道",
+        };
+
     private IMagpieGateway Route(MagpieCompletionRequest request)
     {
         if (!ModelCatalog.TryResolveSelection(request.ModelId, request.ModelProvider, out var provider))
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT,
-                "请重新选择有效的 Claude CLI 或 Codex CLI 模型；旧接口不再支持。");
+                ChannelLabel(request) + " 模型 ID 或通道配置无效，请明确重新选择；旧接口不再支持。");
         return provider == ModelProvider.ClaudeNative ? _claude : _codex;
     }
 
@@ -83,7 +93,7 @@ public sealed class CompositeModelGateway : IMagpieGateway
             ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
             timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型请求超时（120 秒）。");
+            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, ChannelLabel(request) + " 请求超时（120 秒）。");
         }
 
     }
@@ -104,7 +114,7 @@ public sealed class CompositeModelGateway : IMagpieGateway
                 ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
                 timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型请求超时（120 秒）。");
+                throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, ChannelLabel(request) + " 请求超时（120 秒）。");
             }
             if (!next) yield break;
             yield return reader.Current;

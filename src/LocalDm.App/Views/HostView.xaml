@@ -10,7 +10,7 @@
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <Grid>
+    <Grid x:Name="HostWorkspace">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -96,7 +96,7 @@
         </Border>
 
         <!-- 横幅区：暂停提示与同步异常 -->
-        <StackPanel Grid.Row="1">
+        <StackPanel x:Name="HostNotices" Grid.Row="1">
             <!-- 暂停横幅：进度已保存，说话仍然可以 -->
             <Border Margin="28,14,28,0" Padding="16,11" CornerRadius="12"
                     Background="{DynamicResource SealWash}"
@@ -132,7 +132,7 @@
         <ScrollViewer x:Name="ChatScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled" Padding="0,24,0,8"
                       Visibility="{Binding ShowConversation, Converter={StaticResource BoolToVisibility}}">
-            <StackPanel MaxWidth="{Binding ChatMaxWidth}" HorizontalAlignment="Stretch" Margin="28,0">
+            <StackPanel x:Name="ChatContentStack" MaxWidth="{Binding ChatMaxWidth}" HorizontalAlignment="Stretch" Margin="28,0">
                 <ItemsControl x:Name="MessageList" ItemsSource="{Binding Messages}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -489,7 +489,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- 模型提出的流程改动：确认条，点确认才执行 -->
-                <Border Grid.Row="0" Margin="0,0,0,10" Padding="16,10,10,10" CornerRadius="14"
+                <Border x:Name="PendingCorrectionNotice" Grid.Row="0" Margin="0,0,0,10" Padding="16,10,10,10" CornerRadius="14"
                         Background="{DynamicResource SealWash}"
                         Visibility="{Binding HasPendingCorrection, Converter={StaticResource BoolToVisibility}}">
                     <Grid>

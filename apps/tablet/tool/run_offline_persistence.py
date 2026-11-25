@@ -37,7 +37,7 @@ def web_test(run_id):
         def route_request(route):
             url = route.request.url
             # 仅允许加载测试应用本身；任何远程资源请求均不允许。
-            if url.startswith(origin + "/") and "/tablet/" not in url:
+            if url.startswith(("data:", "blob:")) or (url.startswith(origin + "/") and "/tablet/" not in url):
                 route.continue_()
             else:
                 resource_attempts.append(url)
@@ -114,8 +114,12 @@ def android_test(run_id, serial):
 
     def stop():
         adb("shell", "am", "force-stop", APP)
-        if adb("shell", "pidof", APP, check=False).stdout.strip():
-            raise RuntimeError("application process did not terminate")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if not adb("shell", "pidof", APP, check=False).stdout.strip():
+                return
+            time.sleep(0.2)
+        raise RuntimeError("application process did not terminate")
 
     def launch():
         adb("shell", "am", "start", "-W", "-n", APP + "/.MainActivity")
