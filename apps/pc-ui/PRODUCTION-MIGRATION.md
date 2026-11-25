@@ -27,3 +27,13 @@
 - 真实模型能力发现、每轮选择传递、授权资源解析、宿主会话修订及所有发布与回滚验证尚未完成。
 - 仓库指定提交的 scripts/ 下不存在 Publish.ps1；不得凭假定路径修改未授权脚本。
 - 当前无法执行 Windows/.NET/Flutter/WebView2，且 npm registry 不可达。不得宣称 RED/GREEN 或全量门禁通过。
+
+
+## 012 候选进度（未验收）
+
+- Windows 显式候选入口：构建前端、构建桌面后，向 LocalDm.exe 传入 `--pc-ui-candidate`。复用真实 AppComposition，不启动模拟数据适配器。默认入口尚未切换。
+- 已加入原生窗口、隔离资源、生产 IPC、状态事件、真实宿主页面和 WebView2 安全、窗口、DOM 实测用例。历史 WPF 用例不删除、不跳过、不降低断言。
+- 已加入 Zipformer/Silero 在线解码及 Kokoro PCM 合成、播放组件，尚未装配到默认麦克风和朗读服务。模型文件及版本校验、AEC、整轮停止朗读与生成解耦尚未验收。
+- CLI 支持显式单轮档位及实际安装版本/帮助探测；Codex app-server model/list 和按模型动态档位能力仍未完成。不可把候选列表当作订阅授权。
+- 导入分类/流程编辑、材料授权、部分设置和全部历史运行时映射尚未完成。本候选不得视为完整替换版本。
+- Microsoft.Web.WebView2 版本已固定，NuGet 锁文件必须在 Windows 实际 restore 后检查；不伪造依赖哈希。先运行 npm ci、npm run check，再还原 .NET 并运行全部门禁。未验收前不得发布到正式安装目录。

@@ -1,3 +1,6 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows.Media;
 using LocalDm.App.PcUi;
 using LocalDm.App.ViewModels;
 
@@ -24,5 +27,56 @@ public sealed class PcRebuildShellRuntimeTests
             Assert.Equal(shell.Host.Session.SessionStateText, after.Session.State);
             Assert.Equal(shell.Host.Session.Revision, after.Session.Revision);
             Assert.Null(router.Dispatch(request with { Command = PcCommand.SessionStart }));
+        });
+    [Fact]
+    public Task I17_RealWebView2HostRendersAuthoritativeStateAndPhysical200PercentChat() =>
+        UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
+        {
+            var repo = new DirectoryInfo(AppContext.BaseDirectory);
+            while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "LocalDm.slnx"))) repo = repo.Parent;
+            Assert.NotNull(repo);
+            var assets = Path.Combine(repo!.FullName, "apps", "pc-ui", "dist");
+            Assert.True(File.Exists(Path.Combine(assets, "index.html")), "先运行 PC 前端构建，运行时测试不得跳过。");
+            var profile = Path.Combine(Path.GetTempPath(), "Paletale-Dom-" + Guid.NewGuid().ToString("N"));
+            var pc = new PcWebViewWindow(assets, profile, () => shell.Library.Packages.ToArray(), () => shell.Host.Session.Revision);
+            pc.AttachShell(shell);
+            try
+            {
+                WpfRunner.ShowOffscreen(pc);
+                var dpi = VisualTreeHelper.GetDpi(pc);
+                pc.Width = 1280 / dpi.DpiScaleX;
+                pc.Height = 720 / dpi.DpiScaleY;
+                pc.ApplyZoom(2 / dpi.DpiScaleX);
+                await pc.InitializeBrowserAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                await pc.DocumentReady.WaitAsync(TimeSpan.FromSeconds(30));
+                var browser = pc.Browser.CoreWebView2!;
+                var deadline = DateTime.UtcNow.AddSeconds(15);
+                string raw;
+                do
+                {
+                    raw = await browser.ExecuteScriptAsync("""
+                        (()=>{const chat=document.querySelector('[data-testid="chat-scroll"]');if(!chat)return null;
+                        const r=chat.getBoundingClientRect();
+                        return {visible:Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top)),
+                        width:innerWidth,documentWidth:document.documentElement.scrollWidth,
+                        composer:!!document.querySelector('[data-testid="composer"]'),
+                        production:!!document.querySelector('[data-testid="production-app"]')};})()
+                        """);
+                    if (raw != "null") break;
+                    await Task.Delay(100);
+                } while (DateTime.UtcNow < deadline);
+                Assert.NotEqual("null", raw);
+                using var dom = JsonDocument.Parse(raw);
+                var root = dom.RootElement;
+                Assert.True(root.GetProperty("production").GetBoolean());
+                Assert.True(root.GetProperty("composer").GetBoolean());
+                Assert.True(root.GetProperty("visible").GetDouble() >= 140);
+                Assert.True(root.GetProperty("documentWidth").GetDouble() <= root.GetProperty("width").GetDouble() + 1);
+            }
+            finally
+            {
+                pc.Close();
+                try { Directory.Delete(profile, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         });
 }

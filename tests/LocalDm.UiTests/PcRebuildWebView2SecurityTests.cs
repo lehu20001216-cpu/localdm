@@ -40,6 +40,7 @@ public sealed class PcRebuildWebView2SecurityTests
             while (calls == 0 && DateTime.UtcNow < until) await Task.Delay(30);
             Assert.Equal(1, calls);
             var replies = await browser.ExecuteScriptAsync("window.responses.length");
+            while (replies == "0" && DateTime.UtcNow < until) { await Task.Delay(30); replies = await browser.ExecuteScriptAsync("window.responses.length"); }
             Assert.Equal("1", replies);
             await browser.ExecuteScriptAsync("location.href='https://invalid.example/'");
             await Task.Delay(250);
