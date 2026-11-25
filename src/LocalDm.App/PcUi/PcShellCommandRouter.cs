@@ -17,7 +17,7 @@ public sealed record PcHostMessage(string Id, string Author, string Text, string
 public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking, bool CanSend, bool DictationAvailable,
     bool IsListening, string DictationHint, string InputText, string Status, string ContextUsage,
     string? PendingCorrection, IReadOnlyList<PcHostMessage> Messages,
-    IReadOnlyList<PcAction> Actions);
+    IReadOnlyList<PcAction> Actions, string DictationPartial = "", double DictationLevel = 0, bool DictationProcessing = false);
 public sealed record PcModel(string Id, string Provider, string Label, string Availability);
 public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
@@ -94,7 +94,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
                 host.Messages.Select(m => new PcHostMessage(m.Id, m.AuthorName, m.Text,
-                    m.SpeechState.ToString(), m.SpeechNote, m.CanReplay && m.ReplayCommand?.CanExecute(null) == true)).ToArray(), hostActions),
+                    m.SpeechState.ToString(), m.SpeechNote, m.CanReplay && m.ReplayCommand?.CanExecute(null) == true)).ToArray(), hostActions, host.DictationPartial, host.DictationLevel, host.DictationProcessing),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -156,6 +156,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.TabletOpen => tablet is not null && Run(tablet.OpenCommand, tablet.IsRunning),
             PcCommand.VoiceToggle => Run(host.ToggleDictationCommand, host.DictationAvailable),
             PcCommand.VoiceCancel => CancelVoice(),
+            PcCommand.VoiceStopReading => host.StopReadingOnly(),
             PcCommand.WindowZoom or PcCommand.WindowMinimize or PcCommand.WindowMaximize or PcCommand.WindowClose =>
                 windowCommands?.Invoke(request) == true,
             _ => false

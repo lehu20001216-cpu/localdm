@@ -421,3 +421,20 @@ select,input:not([type=checkbox]):not([type=search]) { min-width:0; border:1px s
 .production-action-strip { display:flex; gap:var(--s2); align-items:center; overflow-x:auto; max-width:100%; white-space:nowrap; padding-block:var(--s1); }
 .production-settings { overflow:auto; height:100%; width:100%; }
 .production-error { margin:0; padding:4px 12px; color:var(--error); font-size:var(--type-caption); }
+
+/* Native voice window: theme tokens and actual host RMS only. */
+.voice-window { margin:var(--s2) 0; padding:var(--s3) var(--s4); border:1px solid var(--line-strong); border-radius:22px; background:var(--surface); color:var(--text); box-shadow:var(--shadow-float); }
+.voice-window-top,.voice-window-bottom { display:flex; align-items:center; justify-content:space-between; gap:var(--s3); }
+.voice-window-top { align-items:flex-start; min-height:48px; }
+.voice-window-caption { flex:1; min-width:0; overflow-wrap:anywhere; white-space:pre-wrap; max-height:6em; overflow:auto; }
+.voice-window-state { display:flex; align-items:center; gap:6px; white-space:nowrap; font-size:var(--type-caption); color:var(--muted-text); font-variant-numeric:tabular-nums; }
+.voice-window-state .status-dot { color:var(--success); }
+.voice-window-actions { display:flex; gap:var(--s1); flex:none; }
+.voice-window .voice-round { width:36px; height:36px; border-radius:50%; }
+.voice-window-level { flex:1; max-width:220px; min-width:0; }
+.voice-particles { display:grid; grid-template-columns:repeat(15,minmax(0,1fr)); gap:4px; color:var(--focus); }
+.voice-particles span { width:4px; height:4px; border-radius:50%; background:currentColor; box-shadow:0 0 5px currentColor; transition:opacity 100ms linear; }
+.voice-static-level { display:none; height:6px; background:var(--selected); border-radius:3px; overflow:hidden; }
+.voice-static-level span { display:block; height:100%; background:var(--focus); }
+.voice-window-menu { display:flex; justify-content:flex-end; gap:var(--s2); margin-top:var(--s2); }
+@media (prefers-reduced-motion:reduce) { .voice-particles { display:none; } .voice-static-level { display:block; } }

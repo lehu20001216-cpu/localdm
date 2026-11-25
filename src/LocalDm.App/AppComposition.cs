@@ -99,7 +99,9 @@ public sealed class AppComposition : IDisposable
 
         var setup = new SetupViewModel(Settings, ModelGateway, Tts, Director);
         var dispatcher = new LocalDm.Core.Game.CommandDispatcher(_context.Store);
-        _dictation = new DictationService(new DictationModelStore(_context.DataRoot));
+        _dictation = OnlineDictationService.IsProvisioned(_context.DataRoot)
+            ? new OnlineDictationService(_context.DataRoot)
+            : new DictationService(new DictationModelStore(_context.DataRoot));
         var host = new HostViewModel(
             Director,
             // 每次都从磁盘读当前设置：设置页刚保存的 model ID 立刻生效

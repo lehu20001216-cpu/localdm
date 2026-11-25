@@ -301,6 +301,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public bool CanSend => !IsBusy && !string.IsNullOrWhiteSpace(InputText);
 
     public bool DictationAvailable => _dictation is not null;
+    public string DictationPartial => (_dictation as LocalDm.Infrastructure.Voice.Dictation.OnlineDictationService)?.Latest.Text ?? "";
+    public double DictationLevel => (_dictation as LocalDm.Infrastructure.Voice.Dictation.OnlineDictationService)?.Latest.Level ?? 0;
+    public bool DictationProcessing => _dictationBusy && !IsListening;
+    private long _dictationGeneration;
+    public bool StopReadingOnly()
+    {
+        if (_tts is null || (!IsSpeaking && !_tts.IsSpeaking)) return false;
+        _tts.Stop();
+        IsSpeaking = false;
+        return true;
+    }
 
     public bool IsListening
     {
@@ -2172,6 +2183,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     public void CancelDictation()
     {
+        _dictationGeneration++;
+        _dictationBusy = false;
         _dictationTimer?.Stop();
         _dictationTimer = null;
         _dictation?.Cancel();
@@ -2191,7 +2204,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _tts?.Stop();
             DictationHint = "";
             _dictationBusy = true;
+            var generation = ++_dictationGeneration;
             var problem = await _dictation.StartAsync(CancellationToken.None);
+            if (generation != _dictationGeneration) return;
             _dictationBusy = false;
             if (problem is not null)
             {
@@ -2223,7 +2238,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         IsListening = false;
         _dictationBusy = true;
         DictationHint = "正在识别…";
+        var generation = _dictationGeneration;
         var result = await _dictation!.StopAsync(CancellationToken.None);
+        if (generation != _dictationGeneration) return;
         _dictationBusy = false;
         if (!string.IsNullOrEmpty(result.Text))
         {
