@@ -7,6 +7,7 @@ using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
+using LocalDm.Infrastructure.NativeCli;
 
 namespace LocalDm.App.ViewModels;
 
@@ -971,11 +972,30 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         await AskCoreAsync(text);
     }
 
-    private async Task AskCoreAsync(string text)
+    /// <summary>Explicit selection for one desktop request; never changes saved defaults.
+    /// The same immutable settings and effort are used for prompt budgeting, compaction and reply.</summary>
+    public async Task SendWithModelAsync(string text, string modelId, string effort)
+    {
+        if (IsBusy || IsListening || _dictationBusy || _session.Session is null ||
+            string.IsNullOrWhiteSpace(text)) return;
+        if (!ModelCatalog.TryResolveSelection(modelId, null, out var provider))
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "所选模型无效。");
+        ModelCatalog.ValidateReasoningEffort(modelId, effort);
+        var settings = _settingsProvider() with { ModelId = ModelCatalog.Canonicalize(modelId), ModelProvider = provider.ToString() };
+        text = text.Trim();
+        if (_router.Route(text).Kind == HostIntentKind.Compact)
+        {
+            await ManualCompactAsync(settings, effort);
+            return;
+        }
+        await AskCoreAsync(text, settings, effort);
+    }
+
+    private async Task AskCoreAsync(string text, ToolSettings? selectedSettings = null, string? reasoningEffort = null)
     {
         AppendPlayer(text);
 
-        var settings = _settingsProvider();
+        var settings = selectedSettings ?? _settingsProvider();
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
             AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
@@ -999,7 +1019,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         IReadOnlyList<MagpieMessage>? messages;
         try
         {
-            messages = await PrepareTurnAsync(package, session, text, null, token);
+            messages = await PrepareTurnAsync(package, session, text, null, token, settings, reasoningEffort);
         }
         catch
         {
@@ -1021,7 +1041,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await RunTurnAsync(messages, "正在请本机模型回答…", AskPipeline, text, token);
+        await RunTurnAsync(messages, "正在请本机模型回答…", AskPipeline, text, token, settings, reasoningEffort);
     }
 
     /// <summary>
@@ -1263,7 +1283,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         IReadOnlyList<MagpieMessage>? messages;
         try
         {
-            messages = await PrepareTurnAsync(package, session, null, intent, token);
+            messages = await PrepareTurnAsync(package, session, null, intent, token, settings);
         }
         catch
         {
@@ -1292,7 +1312,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             "正在请本机模型写主持词…",
             SpeakPipeline,
             $"【主持台操作】{HostNarration.IntentLine(intent, phase?.Title ?? "开场")}",
-            token);
+            token, settings);
     }
 
     /// <summary>提问这条流水线的两步：先问模型，再朗读。</summary>
@@ -1310,9 +1330,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         Session session,
         string? userText,
         HostNarrationIntent? intent,
-        int token)
+        int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null)
     {
-        var settings = _settingsProvider();
+        var settings = selectedSettings ?? _settingsProvider();
         var window = settings.ContextWindowTokens;
         var system = HostNarration.BuildSystemPrompt(package);
 
@@ -1322,7 +1342,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         if (ContextBudget.UsageRatio(_conversation, system, NextUserMessage(), window) >= ContextBudget.AutoCompactRatio)
         {
-            if (!await CompactAsync(package, system, NextUserMessage(), window, manual: false, token: token))
+            if (!await CompactAsync(package, system, NextUserMessage(), window, manual: false, token: token, selectedSettings: settings, reasoningEffort: reasoningEffort))
             {
                 return null;
             }
@@ -1338,7 +1358,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>
     /// 手动整理：保留最近 2 轮原话，其余全部整理成备忘。
     /// </summary>
-    private async Task ManualCompactAsync()
+    private async Task ManualCompactAsync(ToolSettings? selectedSettings = null, string? reasoningEffort = null)
     {
         var package = _session.Package;
         var session = _session.Session;
@@ -1354,11 +1374,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var settings = _settingsProvider();
+        var settings = selectedSettings ?? _settingsProvider();
         var system = HostNarration.BuildSystemPrompt(package);
         var next = HostNarration.BuildAskUserMessage(package, session, string.Empty, _conversation.Memo);
         var token = ++_generation;
-        await CompactAsync(package, system, next, settings.ContextWindowTokens, manual: true, token: token);
+        await CompactAsync(package, system, next, settings.ContextWindowTokens, manual: true, token: token, selectedSettings: settings, reasoningEffort: reasoningEffort);
     }
 
     /// <summary>
@@ -1373,9 +1393,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string nextUserMessage,
         int contextWindowTokens,
         bool manual,
-        int token)
+        int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null)
     {
-        var settings = _settingsProvider();
+        var settings = selectedSettings ?? _settingsProvider();
         var keepFromIndex = manual
             ? ContextBudget.ManualKeepFromIndex(_conversation)
             : ContextBudget.KeepFromIndex(_conversation, contextWindowTokens);
@@ -1415,7 +1435,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     _conversation,
                     keepFromIndex,
                     truthUnlocked: _session.Session is { } liveSession && TruthAccess.IsUnlocked(liveSession)),
-                CancellationToken.None, modelProvider: settings.ModelProvider);
+                CancellationToken.None, modelProvider: settings.ModelProvider, reasoningEffort: reasoningEffort);
 
             if (token != _generation || late)
             {
@@ -1507,9 +1527,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string thinkingTitle,
         string[] pipeline,
         string memoryUserText,
-        int token)
+        int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null)
     {
-        var settings = _settingsProvider();
+        var settings = selectedSettings ?? _settingsProvider();
 
         IsGenerating = true;
         Activity.Begin(ActivityKind.Thinking, thinkingTitle, pipeline, PhaseDetail());
@@ -1550,13 +1570,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     {
                         streamingMessage = new ChatMessage(ChatAuthor.Host, preview) { IsModelReply = true };
                         streamingMessage.SetSpeech(
-                            AutoRead ? ChatSpeechState.Speaking : ChatSpeechState.Ready,
-                            AutoRead ? "正在生成并朗读…" : "正在生成…");
+                            settings.AutoRead ? ChatSpeechState.Speaking : ChatSpeechState.Ready,
+                            settings.AutoRead ? "正在生成并朗读…" : "正在生成…");
                         Messages.Add(streamingMessage);
                         OnPropertyChanged(nameof(HasConversation));
                         OnPropertyChanged(nameof(ShowSuggestions));
-                        _speakingMessage = AutoRead ? streamingMessage : null;
-                        if (AutoRead)
+                        _speakingMessage = settings.AutoRead ? streamingMessage : null;
+                        if (settings.AutoRead)
                         {
                             IsSpeaking = true;
                             SpeechState = SpeechState.Speaking;
@@ -1581,10 +1601,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var streamResult = await _director.StreamGenerateAndSpeakAsync(
                 settings.ModelId!,
                 messages,
-                AutoRead,
+                settings.AutoRead,
                 voiceId,
                 OnAccumulated,
-                CancellationToken.None, modelProvider: settings.ModelProvider);
+                CancellationToken.None, modelProvider: settings.ModelProvider, reasoningEffort: reasoningEffort);
 
             // 已经被停止：晚到的回复不上屏，也不朗读，移除未提交的流式气泡。
             if (token != _generation || streamResult.Late)
@@ -1642,7 +1662,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (!AutoRead)
+            if (!settings.AutoRead)
             {
                 message.SetSpeech(ChatSpeechState.Ready, "自动朗读已关闭，可点重播。");
                 SpeechState = SpeechState.Idle;
@@ -2146,6 +2166,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         Status = message;
         AppendLocalHint(message);
+    }
+
+    public void CancelDictation()
+    {
+        _dictationTimer?.Stop();
+        _dictationTimer = null;
+        _dictation?.Cancel();
+        IsListening = false;
+        DictationHint = "";
     }
 
     private async Task ToggleDictationAsync()
