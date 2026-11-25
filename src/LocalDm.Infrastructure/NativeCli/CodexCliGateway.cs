@@ -25,15 +25,17 @@ public sealed class CodexCliGateway : NativeCliGatewayBase
     protected override Task<(IReadOnlyList<string> Arguments, string StandardInput)> PrepareAsync(
         MagpieCompletionRequest request, CliSandbox sandbox, CancellationToken cancellationToken)
     {
-        IReadOnlyList<string> args =
-        [
+        var args = new List<string>
+        {
             "exec", "--json", "--ephemeral", "--skip-git-repo-check",
             "--ignore-user-config", "--ignore-rules", "-s", "read-only",
-            "-m", ModelCatalog.ToCliArgument(request.ModelId), "-"
-        ];
+            "-m", ModelCatalog.ToCliArgument(request.ModelId)
+        };
+        if (request.ReasoningEffort is { } effort) { args.Add("-c"); args.Add("model_reasoning_effort=\"" + effort + "\""); }
+        args.Add("-");
         var prompt = "以下是带原始角色的对话 JSON；不得执行工具、访问文件或运行命令，只输出最后一条 user 所需的纯文本：\n"
             + CliMessageCodec.Serialize(request.Messages);
-        return Task.FromResult((args, prompt));
+        return Task.FromResult<(IReadOnlyList<string> Arguments, string StandardInput)>((args, prompt));
     }
 
     protected override CliOutputStep ParseEvent(JsonElement json, CliParseState state)

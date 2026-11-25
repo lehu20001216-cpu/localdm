@@ -179,6 +179,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
         if (ModelCatalog.ProviderFor(request.ModelId) != Provider)
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, Label + " CLI 模型来源无效。");
         _ = ModelCatalog.ToCliArgument(request.ModelId);
+        ModelCatalog.ValidateReasoningEffort(request.ModelId, request.ReasoningEffort);
         var executable = _resolve(Command);
         if (string.IsNullOrWhiteSpace(executable))
             throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, Label + " CLI 未安装或无法找到。");

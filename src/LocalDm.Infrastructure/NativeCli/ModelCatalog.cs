@@ -91,6 +91,19 @@ public static class ModelCatalog
         return value;
     }
 
+    /// <summary>Conservative argument allowlist, not verified subscription capabilities.
+    /// The installed CLI still decides availability; no retry or provider fallback.</summary>
+    public static void ValidateReasoningEffort(string modelId, string? effort)
+    {
+        if (effort is null) return;
+        var canonical = Canonicalize(modelId);
+        var listed = ClaudeModels.Contains(canonical, StringComparer.Ordinal) ||
+                     CodexModels.Contains(canonical, StringComparer.Ordinal);
+        if (listed && (effort is "low" or "medium" or "high" ||
+            effort == "xhigh" && canonical == "codex/gpt-6.2-sol")) return;
+        throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "所选 CLI 模型的思考档位不受支持。");
+    }
+
     public static string? PreferredAvailable(IEnumerable<ModelEntry> discovered)
     {
         var available = discovered.Where(m => m.Availability == ModelAvailability.Verified &&
