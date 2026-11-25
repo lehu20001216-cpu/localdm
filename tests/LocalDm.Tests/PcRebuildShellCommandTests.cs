@@ -1,0 +1,33 @@
+using System.Text.Json;
+using LocalDm.App.PcUi;
+
+namespace LocalDm.Tests;
+
+public sealed class PcRebuildShellCommandTests
+{
+    [Fact]
+    public void HostAndWindowCommandsHaveExactSchemasAndNoGenericDispatch()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+        bool Check(string name, object payload, out PcRequest? request) =>
+            guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 3,
+                JsonSerializer.Serialize(new { version = 1, requestId = Guid.NewGuid(), epoch, revision = 3, command = name, payload }),
+                out request, out _);
+        Assert.True(Check("host.send", new { text = "合成输入", modelId = "claude/sonnet-5.5", effort = "low" }, out var send));
+        Assert.Equal(PcCommand.HostSend, send!.Command);
+        Assert.Equal("合成输入", send.Text);
+        Assert.False(Check("host.send", new { text = "合成输入", modelId = "claude/sonnet-5.5", effort = "low", shell = "synthetic" }, out _));
+        Assert.False(Check("host.send", new { text = " ", modelId = "claude/sonnet-5.5", effort = "low" }, out _));
+        Assert.False(Check("host.send", new { text = "合成输入", modelId = "claude/sonnet-5.5", effort = "low;synthetic" }, out _));
+        Assert.True(Check("session.start", new { }, out var start));
+        Assert.Equal(PcCommand.SessionStart, start!.Command);
+        Assert.False(Check("session.start", new { revision = 99 }, out _));
+        Assert.False(Check("file.read", new { path = "synthetic" }, out _));
+        Assert.True(Check("window.zoom", new { zoom = 2.0 }, out var zoom));
+        Assert.Equal(2.0, zoom!.Zoom);
+        Assert.False(Check("window.zoom", new { zoom = 100 }, out _));
+        Assert.True(Check("wizard.choose-folder", new { }, out _));
+        Assert.False(Check("wizard.choose-folder", new { path = "synthetic" }, out _));
+    }
+}
