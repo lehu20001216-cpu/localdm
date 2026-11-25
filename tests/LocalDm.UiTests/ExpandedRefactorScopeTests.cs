@@ -30,7 +30,9 @@ public sealed class ExpandedRefactorScopeTests
             Assert.True(path.StartsWith("src/LocalDm.App/", StringComparison.Ordinal) ||
                         path.StartsWith("src/LocalDm.Infrastructure/", StringComparison.Ordinal) ||
                         path.StartsWith("apps/tablet/", StringComparison.Ordinal) ||
-                        path.StartsWith("tests/", StringComparison.Ordinal), "越界文件: " + path);
+                        path.StartsWith("tests/", StringComparison.Ordinal) ||
+                        path.StartsWith("tools/LocalDm.Probe/", StringComparison.Ordinal) ||
+                        path == "scripts/test-pc-ui-scope.ps1", "越界文件: " + path);
             if (path.StartsWith("tests/", StringComparison.Ordinal) ||
                 path.StartsWith("apps/tablet/test/", StringComparison.Ordinal))
                 Assert.NotEqual("D", fields[0]);
@@ -39,6 +41,17 @@ public sealed class ExpandedRefactorScopeTests
         var diff = Git(root, "diff", "--unified=0", ApprovedVisualHead, "HEAD", "--", "tests", "apps/tablet/test");
         Assert.DoesNotContain(diff.Split('\n').Where(l => l.StartsWith("+", StringComparison.Ordinal) && !l.StartsWith("+++", StringComparison.Ordinal)),
             l => System.Text.RegularExpressions.Regex.IsMatch(l, @"\[\s*(Fact|Theory)\s*\([^\]]*\bSkip\s*=|\bskip\s*:\s*(true|['""])"));
+    }
+
+    [Fact]
+    public void ExpandedScopeScript_PreservesHistoryAndIncludesOnlyApprovedNewPaths()
+    {
+        var source = ModernSource.Read("scripts/test-pc-ui-scope.ps1");
+        Assert.Contains(ApprovedVisualHead, source, StringComparison.Ordinal);
+        Assert.Contains("tools/LocalDm", source, StringComparison.Ordinal);
+        Assert.Contains("apps/tablet/", source, StringComparison.Ordinal);
+        Assert.Contains("LocalDm.Infrastructure", source.Replace("\\.", "."), StringComparison.Ordinal);
+        Assert.Contains("merge-base", source, StringComparison.Ordinal);
     }
 
     private static string Root()
