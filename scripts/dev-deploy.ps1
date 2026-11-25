@@ -58,8 +58,14 @@ if ($Rollback) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 
 # 保护 packages.lock.json：-r win-x64 还原会修改锁文件导致 git 工作树变脏，结束后无条件写回原始字节
-$locks = Get-ChildItem -Path $repoRoot -Recurse -Filter packages.lock.json |
-    Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules)[\\/]' }
+# 只在已知 .NET 源码和测试目录查找锁文件，不遍历用户数据目录。
+$locks = foreach ($lockRoot in @('src', 'tests', 'tools')) {
+    $path = Join-Path $repoRoot $lockRoot
+    if (Test-Path $path -PathType Container) {
+        Get-ChildItem -Path $path -Recurse -Filter packages.lock.json |
+            Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules)[\\/]' }
+    }
+}
 $lockBytes = @{}
 foreach ($l in $locks) {
     $lockBytes[$l.FullName] = [IO.File]::ReadAllBytes($l.FullName)

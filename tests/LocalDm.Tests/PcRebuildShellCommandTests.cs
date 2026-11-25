@@ -30,4 +30,27 @@ public sealed class PcRebuildShellCommandTests
         Assert.True(Check("wizard.choose-folder", new { }, out _));
         Assert.False(Check("wizard.choose-folder", new { path = "synthetic" }, out _));
     }
+
+    [Fact]
+    public void ProductionEditsAreTypedBoundedAndCannotSupplyExecutablePaths()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+        bool Check(string name, object payload, out PcRequest? request) =>
+            guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 3,
+                JsonSerializer.Serialize(new { version = 1, requestId = Guid.NewGuid(), epoch, revision = 3, command = name, payload }),
+                out request, out _);
+        Assert.True(Check("wizard.edit", new { operation = "group-kind", row = 0, column = 0, cell = 0, value = "Role" }, out var edit));
+        Assert.Equal("group-kind", edit!.Edit!.Operation);
+        Assert.False(Check("wizard.edit", new { operation = "group-kind", row = -1, column = 0, cell = 0, value = "Role" }, out _));
+        Assert.False(Check("wizard.edit", new { operation = "arbitrary-method", row = 0, column = 0, cell = 0, value = "" }, out _));
+        Assert.False(Check("wizard.edit", new { operation = "flow-hint", row = 0, column = 0, cell = 0, value = new string('a', 8193) }, out _));
+        Assert.True(Check("tablet.edit", new { operation = "grant", row = 0, column = 0, desired = true }, out var grant));
+        Assert.True(grant!.TabletEdit!.Desired);
+        Assert.False(Check("tablet.edit", new { operation = "grant", row = 0, column = 0, desired = "true" }, out _));
+        Assert.False(Check("settings.pick-ocr", new { path = "synthetic.exe" }, out _));
+        Assert.True(Check("settings.pick-ocr", new { }, out _));
+        Assert.True(Check("host.send", new { text = "合成输入", modelId = "claude/sonnet-5.5", effort = "default" }, out _));
+    }
+
 }

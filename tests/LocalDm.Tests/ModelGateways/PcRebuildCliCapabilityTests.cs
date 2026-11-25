@@ -31,4 +31,14 @@ public sealed class PcRebuildCliCapabilityTests
         Assert.Empty(result.AdvertisedEfforts);
         Assert.False(result.ModelEntitlementsVerified);
     }
+
+    [Fact]
+    public void AdvertisedFlagsAreIntersectedWithModelSpecificAllowlist()
+    {
+        var report = new CliCapabilityReport("1.0.0", true, ["low", "high", "xhigh", "max"], false);
+        Assert.Equal(new[] { "low", "high" }, ModelCatalog.IntersectAdvertisedEfforts("claude/sonnet-5.5", report));
+        Assert.Equal(new[] { "low", "high", "xhigh" }, ModelCatalog.IntersectAdvertisedEfforts("codex/gpt-6.2-sol", report));
+        Assert.Empty(ModelCatalog.IntersectAdvertisedEfforts("codex/gpt-6-luna", report with { SupportsEffortFlag = false }));
+    }
+
 }

@@ -52,7 +52,7 @@ public partial class App : Application
             var settings = composition.Settings.Load();
             Window window;
             PcWebViewWindow? pc = null;
-            // 真实 WebView2 为默认入口；原有显式候选参数继续有效，WPF 仅作为人工恢复入口。
+            // 真实 WebView2 为默认入口；原有显式候选参数 --pc-ui-candidate 继续有效，WPF 仅作为人工恢复入口。
             if (!e.Args.Contains("--legacy-wpf", StringComparer.Ordinal))
             {
                 var candidate = new PcWebViewWindow(Path.Combine(AppContext.BaseDirectory, "pc-ui"),
