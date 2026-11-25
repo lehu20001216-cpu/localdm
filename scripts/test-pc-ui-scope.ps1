@@ -1,3 +1,4 @@
+# 历史 LocalDm.App 与 UI 测试范围保持不变；新增授权仅用于增量检查。
 # 历史视觉改动和后续扩展分别检查；只读取 Git 路径及测试差异，不读取受保护数据。
 $ErrorActionPreference = 'Stop'
 $mainBaseline = 'd2f6312964334307979de85b5aa6ae7daf497ec5'
