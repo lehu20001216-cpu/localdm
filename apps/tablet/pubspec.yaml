@@ -10,6 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
   http: ^1.6.0
+  crypto: 3.0.8
+  web: 1.1.2
   mobile_scanner: ^7.1.2
   path_provider: 2.1.5
   shared_preferences: ^2.5.6
