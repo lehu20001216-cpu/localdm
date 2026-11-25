@@ -18,8 +18,8 @@ public sealed class WaveOutPcmSink : IPcmPlaybackSink
     public WaveOutPcmSink(int sampleRate)
     {
         _sampleRate = sampleRate;
-        _buffer = new BufferedWaveProvider(WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, 1))
-        { BufferLength = sampleRate * sizeof(float) * 2, DiscardOnBufferOverflow = false, ReadFully = true };
+        _buffer = new BufferedWaveProvider(WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, 1), TimeSpan.FromSeconds(2))
+        { DiscardOnBufferOverflow = false, ReadFully = true };
 #pragma warning disable CS0618
         _output = new WaveOutEvent { NumberOfBuffers = 2 };
 #pragma warning restore CS0618
