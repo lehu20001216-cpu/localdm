@@ -13,7 +13,8 @@ public sealed class PcRebuildLibraryEndpointTests
         var calls = 0;
         var endpoint = new PcLibraryEndpoint(epoch, () => { calls++; return Array.Empty<LibraryPackageRow>(); });
         var id = Guid.NewGuid();
-        var json = $$"""{"version":1,"requestId":"{{id:D}}","epoch":"{{epoch:D}}","revision":0,"command":"library.list","payload":{}}""";
+        var json = JsonSerializer.Serialize(new { version = 1, requestId = id, epoch,
+            revision = 0, command = "library.list", payload = new Dictionary<string, object>() });
         Assert.Null(endpoint.Handle("https://invalid.example/", PcIpcGuard.DocumentUri, 0, json));
         Assert.Equal(0, calls);
         var response = endpoint.Handle(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 0, json);
