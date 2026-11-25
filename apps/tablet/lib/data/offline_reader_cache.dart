@@ -117,8 +117,11 @@ class OfflineReaderCache {
   Future<void> recheck() async {
     final scope = _scope;
     if (scope == null || busy) return;
+    final epoch = _epoch;
+    final allowed = Set<String>.of(_allowed);
     await _resourceOperations;
-    await activate(scope, _allowed);
+    if (epoch != _epoch || !identical(scope, _scope)) return;
+    await activate(scope, allowed);
   }
 
   void invalidate() {

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Runtime.Versioning;
 using System.Text;
 using LocalDm.Core.Domain;

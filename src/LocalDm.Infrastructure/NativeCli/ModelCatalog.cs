@@ -94,7 +94,7 @@ public static class ModelCatalog
     public static string? PreferredAvailable(IEnumerable<ModelEntry> discovered)
     {
         var available = discovered.Where(m => m.Availability == ModelAvailability.Verified &&
-            !string.IsNullOrWhiteSpace(m.ModelId) &&
+            TryResolveSelection(m.ModelId, m.Provider.ToString(), out _) &&
             !m.ModelId.StartsWith("group/auto", StringComparison.OrdinalIgnoreCase) &&
             !m.ModelId.StartsWith("auto/", StringComparison.OrdinalIgnoreCase))
             .ToArray();

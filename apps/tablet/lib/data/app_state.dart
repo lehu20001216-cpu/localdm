@@ -1323,7 +1323,9 @@ class AppState extends ChangeNotifier {
     bool current() => identical(api, client) && epoch == _readerCacheEpoch &&
         myRoleId == scope.role && _sessionId == scope.session && _generation == scope.generation;
     // 重新联网须重新验证资源，不能只靠可能重置的服务端 generation 判断跨重启版本。
-    await readerCache.activate(scope, paths, reuse: reuse);
+    _checkingReaderCache = true;
+    try { await readerCache.activate(scope, paths, reuse: reuse); }
+    finally { if (epoch == _readerCacheEpoch) _checkingReaderCache = false; }
     if (!current()) return;
     try {
       await readerCache.saveSnapshot(scope.server, scope.device, {
@@ -1413,6 +1415,8 @@ class AppState extends ChangeNotifier {
   }
 
   void cancelReaderCache() {
+    ++_readerCacheEpoch;
+    _checkingReaderCache = false;
     readerCache.cancel();
     notifyListeners();
   }
