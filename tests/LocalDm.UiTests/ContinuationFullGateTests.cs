@@ -13,16 +13,16 @@ public sealed class ContinuationFullGateTests
 
     internal static readonly IReadOnlyDictionary<string, string> Commands = new Dictionary<string, string>
     {
-        ["build"] = "dotnet build LocalDm.slnx",
-        ["core-tests"] = "dotnet test tests/LocalDm.Tests/LocalDm.Tests.csproj",
-        ["ui-tests"] = "dotnet test tests/LocalDm.UiTests/LocalDm.UiTests.csproj",
-        ["analyze"] = "flutter analyze",
-        ["tablet-tests"] = "flutter test",
-        ["web-build"] = "flutter build web",
+        ["build"] = "dotnet build LocalDm.slnx --nologo -v q",
+        ["core-tests"] = "dotnet test tests/LocalDm.Tests --no-build",
+        ["ui-tests"] = "dotnet test tests/LocalDm.UiTests --no-build",
+        ["analyze"] = "pwsh -NoProfile -File apps/tablet/tool/flutter.ps1 analyze",
+        ["tablet-tests"] = "pwsh -NoProfile -File apps/tablet/tool/flutter.ps1 test",
+        ["web-build"] = "pwsh -NoProfile -File apps/tablet/tool/flutter.ps1 build web --base-href=/app/",
         ["scope"] = "scripts/test-pc-ui-scope.ps1",
         ["wpf-physical"] = "I10_Host_1280x720At200PercentKeeps140DipVisibleChatScrollAndEssentialActions",
         ["web-restart"] = "python tool/run_offline_persistence.py web",
-        ["native-restart"] = "python tool/run_offline_persistence.py android",
+        ["native-restart"] = "python tool/run_offline_persistence.py android --android-serial emulator-5554 --disposable-emulator",
     };
 
     internal static bool Validate(string candidate, IEnumerable<Gate> records)
@@ -34,7 +34,10 @@ public sealed class ContinuationFullGateTests
         {
             if (!groups.TryGetValue(name, out var entries) || entries.Length != 1) return false;
             var gate = entries[0];
-            if (gate.Sha != candidate || gate.Command != command || gate.ExitCode != 0) return false;
+            var commandMatches = name == "native-restart"
+                ? System.Text.RegularExpressions.Regex.IsMatch(gate.Command, @"^python tool/run_offline_persistence\.py android --android-serial emulator-[0-9]+ --disposable-emulator$")
+                : gate.Command == command;
+            if (gate.Sha != candidate || !commandMatches || gate.ExitCode != 0) return false;
             if (name is "core-tests" or "ui-tests" or "tablet-tests")
             {
                 if (gate.TestCount is not > 0 || gate.Failures != 0 || gate.Skipped != 0) return false;

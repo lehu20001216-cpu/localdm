@@ -11,12 +11,14 @@ internal sealed class FakeCliRunner : ICliProcessRunner
     public List<CliProcessRequest> Requests { get; } = [];
     public int Completed { get; private set; }
     public bool Block { get; set; }
+    public Exception? Failure { get; set; }
     public void Enqueue(params CliProcessEvent[] events) => _responses.Enqueue(events);
     public async IAsyncEnumerable<CliProcessEvent> RunAsync(CliProcessRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Requests.Add(request);
         try
         {
+            if (Failure is { } failure) throw failure;
             if (Block) await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             foreach (var line in _responses.Dequeue())
             {

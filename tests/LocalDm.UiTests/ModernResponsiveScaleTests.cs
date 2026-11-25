@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Threading.Tasks;
+using LocalDm.Core.Game;
 
 namespace LocalDm.UiTests;
 
@@ -46,6 +47,10 @@ public sealed class ModernResponsiveScaleTests
                 Assert.True(!visible.IsEmpty && visible.Width > 0 && visible.Height > 0, name + " 不可访问");
             }
             Assert.Equal(ScrollBarVisibility.Auto, chat.VerticalScrollBarVisibility);
-            await Task.CompletedTask;
+            await shell.Host.Session.ExecuteAsync(GameCommandType.Pause, null, null);
+            await UiScaleVisualTests.WaitForRenderAsync();
+            Assert.True(shell.Host.Session.IsPausedNow);
+            Assert.True(UiScaleVisualTests.EffectiveBounds(chat, root).Height >= 140,
+                "暂停提示不得挤占最低对话可视区");
         }, physical200: true);
 }

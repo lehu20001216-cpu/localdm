@@ -36,9 +36,10 @@ void main() {
             'sessionId': 'session', 'roles': [{'roleId': 'role-a', 'displayName': '合成角色'}],
             'claimedRoles': [if (mine.isNotEmpty) mine], 'mine': mine, 'cards': []});
         case '/tablet/role/book':
-          if (pendingBook != null) {
+          final delayed = pendingBook;
+          if (delayed != null) {
             if (!bookRequested.isCompleted) bookRequested.complete();
-            return pendingBook!.future;
+            return delayed.future;
           }
           return mine.isEmpty ? http.Response('', 404) : json({'storyTitle': '合成项目', 'roleId': 'role-a',
             'chapters': [], 'sourcePageCount': 12, 'openedPages': 9, 'publicHandbookPageCount': 1,
@@ -80,12 +81,13 @@ void main() {
       await expectLater(provider.obtainKey(ImageConfiguration.empty), throwsStateError);
     }
     // Catalog 已重新可达但授权书尚未确认时，旧缓存不得继续读取。
-    pendingBook = Completer<http.Response>();
+    final delayed = Completer<http.Response>();
+    pendingBook = delayed;
     final reconnect = app.poll();
     await bookRequested.future;
     expect(app.pageCached(9), isFalse);
     expect(app.pageAvailable(9), isFalse);
-    pendingBook!.complete(http.Response('', 503));
+    delayed.complete(http.Response('', 503));
     await reconnect;
     pendingBook = null;
     mine = '';

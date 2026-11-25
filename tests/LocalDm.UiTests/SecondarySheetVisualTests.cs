@@ -1,4 +1,9 @@
 using Xunit;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using LocalDm.App;
 using static LocalDm.UiTests.PolishSource;
 
 namespace LocalDm.UiTests;
@@ -36,4 +41,22 @@ public sealed class SecondarySheetVisualTests
         Assert.True(Has(rise, "DoubleAnimation", "Storyboard.TargetProperty", "RenderTransform.(TranslateTransform.Y)"));
         Assert.False(Has(rise, "DoubleAnimation", "Storyboard.TargetProperty", "Opacity"));
     }
+    [Fact]
+    public Task Sheets_ResolveSameSurfaceTokenAndKeepCloseActionReachableAtCompactWidth() =>
+        UiScaleVisualTests.WithHostWindowAsync(async (window, shell) =>
+        {
+            var restart = Assert.IsType<Border>(window.FindName("RestartSheetCard"));
+            var tablet = Assert.IsType<Border>(window.FindName("TabletJoinSheetCard"));
+            Assert.Same(window.FindResource("SheetSurface"), restart.Style);
+            Assert.Same(restart.Style, tablet.Style);
+            Assert.Equal(restart.BorderThickness, tablet.BorderThickness);
+            Assert.Equal(restart.CornerRadius, tablet.CornerRadius);
+            window.SetTabletSheetOpen(true);
+            await UiScaleVisualTests.WaitForRenderAsync();
+            var close = Assert.IsType<Button>(window.FindName("CloseTabletSheetButton"));
+            var rect = UiScaleVisualTests.EffectiveBounds(close, window.UiRoot);
+            Assert.True(!rect.IsEmpty && rect.Width > 0 && rect.Height > 0);
+            window.SetTabletSheetOpen(false);
+            Assert.False(window.IsTabletSheetOpen);
+        }, physical200: true);
 }

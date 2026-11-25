@@ -848,6 +848,12 @@ public sealed class ImportWizardTests
                 var group = Assert.Single(wizard.CardGroups, g => g.Name == "调查");
                 Assert.Equal(12, group.CardCount);
                 await WaitForRenderAsync();
+                var view = Assert.IsType<ImportWizardView>(window.Content);
+                Assert.True(Assert.IsAssignableFrom<FrameworkElement>(view.FindName("WizardArea6")).IsVisible);
+                var heading = Assert.IsType<TextBlock>(view.FindName("WizardHeading6"));
+                Assert.Same(view.FindResource("WizardAreaHeader"), heading.Style);
+                Assert.Equal(16d, heading.FontSize);
+                Assert.Same(wizard.SaveCardsCommand, Assert.IsType<Button>(view.FindName("SaveCardsButton")).Command);
                 // 默认不显示任何卡图：导入的人可能是玩家。
                 Assert.DoesNotContain(CollectVisuals<Image>(window), image => image.IsVisible);
 
