@@ -21,9 +21,9 @@ public sealed class SetupModelDiscoveryTests
             await env.Setup.LoadAsync(CancellationToken.None);
             Assert.True(env.Gateway.Calls > 0);
             Assert.False(pending.Task.IsCompleted);
-            pending.SetResult(["test/model"]);
+            pending.SetResult(["claude/sonnet-5.5"]);
             await env.Setup.RefreshModelsAsync(CancellationToken.None);
-            Assert.Contains("test/model", env.Setup.AvailableModels);
+            Assert.Contains("claude/sonnet-5.5", env.Setup.AvailableModels);
         });
     }
 
@@ -39,11 +39,11 @@ public sealed class SetupModelDiscoveryTests
             env.Gateway.List = _ => env.Gateway.Calls == 2 ? older.Task : newer.Task;
             var a = env.Setup.RefreshModelsAsync(CancellationToken.None);
             var b = env.Setup.RefreshModelsAsync(CancellationToken.None);
-            newer.SetResult(["new/model"]);
-            older.SetResult(["old/model"]);
+            newer.SetResult(["codex/gpt-6.2-sol"]);
+            older.SetResult(["codex/gpt-6.1-sol"]);
             await Task.WhenAll(a, b);
-            Assert.Contains("new/model", env.Setup.AvailableModels);
-            Assert.DoesNotContain("old/model", env.Setup.AvailableModels);
+            Assert.Contains("codex/gpt-6.2-sol", env.Setup.AvailableModels);
+            Assert.DoesNotContain("codex/gpt-6.1-sol", env.Setup.AvailableModels);
         });
     }
 
@@ -53,18 +53,18 @@ public sealed class SetupModelDiscoveryTests
         await WpfRunner.RunAsync(async () =>
         {
             using var env = new SetupHarness();
-            await env.Store.SaveAsync(ToolSettings.Default with { ModelId = "saved/model" }, CancellationToken.None);
+            await env.Store.SaveAsync(ToolSettings.Default with { ModelId = "claude/opus-5.5" }, CancellationToken.None);
             await env.Setup.LoadAsync(CancellationToken.None);
             var pending = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
             env.Gateway.List = _ => pending.Task;
             var refresh = env.Setup.RefreshModelsAsync(CancellationToken.None);
-            env.Setup.ModelId = "user/edit";
-            env.Setup.MagpieBaseUri = "http://localhost:5678/";
-            pending.SetResult(["new/model"]);
+            env.Setup.ModelId = "codex/gpt-6-luna";
+            env.Setup.ContextWindowTokens = 32768;
+            pending.SetResult(["codex/gpt-6.2-sol"]);
             await refresh;
-            Assert.Equal("user/edit", env.Setup.ModelId);
-            Assert.Equal("http://localhost:5678/", env.Setup.MagpieBaseUri);
-            Assert.Equal("saved/model", env.Store.Load().ModelId);
+            Assert.Equal("codex/gpt-6-luna", env.Setup.ModelId);
+            Assert.Equal(32768, env.Setup.ContextWindowTokens);
+            Assert.Equal("claude/opus-5.5", env.Store.Load().ModelId);
         });
     }
 }
@@ -89,7 +89,7 @@ internal sealed class ModelDiscoveryGateway : IMagpieGateway
 {
     public int Calls { get; private set; }
     public Func<CancellationToken, Task<IReadOnlyList<string>>> List { get; set; } =
-        _ => Task.FromResult<IReadOnlyList<string>>(["test/model"]);
+        _ => Task.FromResult<IReadOnlyList<string>>(["claude/sonnet-5.5"]);
     public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken ct)
     {
         Calls++;

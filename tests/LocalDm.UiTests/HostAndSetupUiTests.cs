@@ -153,7 +153,7 @@ public sealed partial class HostAndSetupUiTests
                 await WaitForRenderAsync();
                 Assert.Equal("custom-model-id-tooltip", modelSelector!.ToolTip?.ToString());
 
-                shell.Shell.Setup.MagpieBaseUri = "not-a-valid-uri";
+                shell.Shell.Setup.ModelId = "invalid-model-id";
                 shell.Shell.Setup.SaveCommand.Execute(null);
                 await WaitForRenderAsync();
 
@@ -278,7 +278,7 @@ public sealed partial class HostAndSetupUiTests
                 Save(window, Path.Combine(AuditDir, "host-1280x720-100pct.png"));
 
                 shell.Shell.ShowSetupCommand.Execute(null);
-                shell.Shell.Setup.MagpieBaseUri = "invalid-uri";
+                shell.Shell.Setup.ModelId = "invalid-model-id";
                 shell.Shell.Setup.SaveCommand.Execute(null);
                 await WaitForRenderAsync();
                 Save(window, Path.Combine(AuditDir, "setup-1280x720-error.png"));
