@@ -15,7 +15,7 @@ function Invoke-GitChecked {
 function Assert-AllowedPaths {
     param([string[]]$Paths, [string]$Allowed)
     $disallowed = @($Paths | Where-Object {
-        $_ -match '(^|/)(stories|\.appdata|\.local)(/|$)' -or $_ -cnotmatch $Allowed
+        $_ -match '(^|/)(stories/|\.appdata/|\.local/|stories$|\.appdata$|\.local$)' -or $_ -cnotmatch $Allowed
     })
     if ($disallowed.Count -gt 0) {
         throw "重构越过改动边界: $($disallowed -join ', ')"
