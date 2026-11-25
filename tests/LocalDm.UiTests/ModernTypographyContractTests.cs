@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Xml.Linq;
 using Xunit;
+using System.Threading.Tasks;
+using System.Windows.Controls;
 using static LocalDm.UiTests.PolishSource;
 
 namespace LocalDm.UiTests;
@@ -35,4 +37,20 @@ public sealed class ModernTypographyContractTests
         Assert.Equal("Display", Setter(body,"TextOptions.TextFormattingMode"));
         Assert.True(double.Parse(Setter(body,"LineHeight")!, System.Globalization.CultureInfo.InvariantCulture) >= 22);
     }
-}
+    [Fact]
+    public Task I09_SecondarySurfacesAndHostBodyTextResolveOnlyTo12_14_16DipTokens() =>
+        UiScaleVisualTests.WithHostWindowAsync(async (window, shell) =>
+        {
+            foreach (var name in new[] { "AskStatusButton", "AskRulesButton", "DockOpeningSpeechButton", "InputBox" })
+            {
+                var control = Assert.Single(UiScaleVisualTests.Visuals<Control>(window.UiRoot), e => e.Name == name);
+                Assert.Contains(control.FontSize, new[] { 12d, 14d, 16d });
+                var before = control.FontSize;
+                window.SetUiScale(2.0);
+                await UiScaleVisualTests.WaitForRenderAsync();
+                Assert.Equal(before, control.FontSize);
+                window.SetUiScale(1.0);
+                await UiScaleVisualTests.WaitForRenderAsync();
+            }
+        });
+

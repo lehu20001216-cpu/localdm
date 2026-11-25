@@ -1,5 +1,6 @@
 using System.Linq;
 using Xunit;
+using System.Threading.Tasks;
 using static LocalDm.UiTests.PolishSource;
 
 namespace LocalDm.UiTests;
@@ -35,4 +36,7 @@ public sealed class SecondaryImportWizardTests
         Assert.Equal("{StaticResource PrimaryActionButton}", Attr(Named(wizard, "OpenBuiltButton"), "Style"));
         Assert.Equal("4", Attr(Named(wizard, "WizardSummaryGrid"), "Columns"));
     }
+    [Fact]
+    public Task I08_ImportWizard_AllSixStepsAndSheetsShareRuntimeDesignResourcesAndPreserveValidation() =>
+        ImportWizardTests.VerifyContinuationWizardLayoutAsync();
 }

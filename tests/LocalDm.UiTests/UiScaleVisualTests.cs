@@ -226,6 +226,56 @@ public sealed class UiScaleVisualTests
         });
     }
 
+    // 同一真实组合根用于续跑视觉不变量，避免另造业务状态。
+    internal static Task WithHostWindowAsync(Func<MainWindow, ShellViewModel, Task> check, bool physical200 = false) =>
+        WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            using var shell = await TestShell.OpenAsync(root.Path);
+            var window = new MainWindow { DataContext = shell.Shell, Width = 1280, Height = 720, ShowActivated = false };
+            WpfRunner.ShowOffscreen(window);
+            try
+            {
+                if (physical200)
+                {
+                    var dpi = VisualTreeHelper.GetDpi(window);
+                    window.Width = 1280 / dpi.DpiScaleX;
+                    window.Height = 720 / dpi.DpiScaleY;
+                    var store = new SettingsStore(Path.Combine(root.Path, "settings.json"), Path.Combine(root.Path, "secrets"));
+                    // 物理总缩放 200%，不把系统 DPI 与应用倍率重复相乘。
+                    window.ApplyUiSettings(store, store.Load() with { UiScale = 2.0 / dpi.DpiScaleX });
+                }
+                await shell.WalkToChatAsync();
+                await WaitForRenderAsync();
+                window.UpdateLayout();
+                await check(window, shell.Shell);
+            }
+            finally { window.Close(); }
+        });
+
+    internal static System.Collections.Generic.IEnumerable<T> Visuals<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T match) yield return match;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var child in Visuals<T>(VisualTreeHelper.GetChild(root, i))) yield return child;
+    }
+
+    internal static Rect EffectiveBounds(FrameworkElement element, FrameworkElement root)
+    {
+        if (!element.IsVisible) return Rect.Empty;
+        var rect = BoundsIn(root, element);
+        for (DependencyObject? current = element; current is FrameworkElement fe; current = VisualTreeHelper.GetParent(current))
+        {
+            Rect ToRoot(Rect local) => ReferenceEquals(fe, root) ? local : fe.TransformToAncestor(root).TransformBounds(local);
+            if (fe.ClipToBounds || ReferenceEquals(fe, root))
+                rect.Intersect(ToRoot(new Rect(fe.RenderSize)));
+            if (VisualTreeHelper.GetClip(fe) is { } clip)
+                rect.Intersect(ToRoot(clip.Bounds));
+            if (rect.IsEmpty || ReferenceEquals(fe, root)) break;
+        }
+        return rect;
+    }
+
     // ===== 辅助 =====
 
     private static double ScaleOf(MainWindow window) =>
@@ -256,7 +306,7 @@ public sealed class UiScaleVisualTests
         return null;
     }
 
-    private static async Task WaitForRenderAsync()
+    internal static async Task WaitForRenderAsync()
     {
         await Task.Delay(150);
         await System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeAsync(

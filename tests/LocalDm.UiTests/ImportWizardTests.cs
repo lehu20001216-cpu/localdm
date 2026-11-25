@@ -1119,6 +1119,50 @@ public sealed class ImportWizardTests
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .First();
 
+    internal static Task VerifyContinuationWizardLayoutAsync() => WpfRunner.RunAsync(async () =>
+    {
+        using var root = new TempRoot();
+        var wizard = NewWizard(root.Path);
+        var view = WizardView(wizard);
+        var window = Show(view);
+        try
+        {
+            var stepProperty = typeof(ImportWizardViewModel).GetProperty(nameof(ImportWizardViewModel.Step))!;
+            var surfaces = new[] { "WizardArea1", "WizardArea2", "WizardArea3", "WizardArea4", "WizardArea5" };
+            for (var i = 0; i < surfaces.Length; i++)
+            {
+                // 只投影五种已有状态；原有工作流测试继续验证实际转换及校验。
+                stepProperty.SetValue(wizard, (ImportWizardStep)i);
+                await WaitForRenderAsync();
+                var surface = Assert.IsAssignableFrom<FrameworkElement>(view.FindName(surfaces[i]));
+                Assert.True(surface.IsVisible, surfaces[i]);
+                var heading = Assert.IsType<TextBlock>(view.FindName("WizardHeading" + (i + 1)));
+                Assert.Same(view.FindResource("WizardAreaHeader"), heading.Style);
+                Assert.Equal(16, heading.FontSize);
+            }
+            var sixth = Assert.IsAssignableFrom<FrameworkElement>(view.FindName("WizardArea6"));
+            var sixthHeading = Assert.IsType<TextBlock>(view.FindName("WizardHeading6"));
+            Assert.Same(view.FindResource("WizardAreaHeader"), sixthHeading.Style);
+            Assert.Equal(wizard.HasCardGroups, sixth.IsVisible);
+            var panel = Assert.IsType<Border>(view.FindName("WizardValidationPanel"));
+            var expander = Assert.IsType<Expander>(view.FindName("CompactValidationExpander"));
+            window.Width = 720;
+            await WaitForRenderAsync();
+            Assert.True(expander.IsVisible);
+            expander.IsExpanded = true;
+            await WaitForRenderAsync();
+            Assert.Same(panel, expander.Content);
+            Assert.True(panel.IsVisible);
+            Assert.Same(wizard.NextCommand, Assert.IsType<Button>(view.FindName("NextButton")).Command);
+            Assert.Same(wizard.BackCommand, Assert.IsType<Button>(view.FindName("BackButton")).Command);
+            window.Width = 1200;
+            await WaitForRenderAsync();
+            Assert.False(expander.IsVisible);
+            Assert.True(panel.IsVisible);
+        }
+        finally { window.Close(); }
+    });
+
     private static ImportWizardViewModel NewWizard(string root, IMagpieGateway? gateway = null, string? blankFileId = null)
     {
         var dataRoot = Path.Combine(root, "data");

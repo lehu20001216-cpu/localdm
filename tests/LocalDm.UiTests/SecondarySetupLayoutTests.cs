@@ -116,6 +116,37 @@ public sealed class SecondarySetupLayoutTests
         });
     }
 
+    [Fact]
+    public Task I06_Setup_SectionHeadersRowsAndTabletStatusCardNeverOverlapAcrossResponsiveStates() =>
+        WpfRunner.RunAsync(async () =>
+        {
+            var view = new SetupView();
+            var window = new Window { Content = view, Width = 1280, Height = 720, ShowActivated = false };
+            WpfRunner.ShowOffscreen(window);
+            try
+            {
+                var tablet = Assert.IsType<Border>(view.FindName("TabletConnectionSection"));
+                tablet.DataContext = new { IsRunning = true, Status = "合成状态", Addresses = new[] { "http://localhost:5188/" } };
+                foreach (var expander in VisualDescendants(view).OfType<Expander>().ToArray()) expander.IsExpanded = true;
+                foreach (var width in new[] { 1280d, 640d })
+                {
+                    window.Width = width;
+                    await Task.Delay(100);
+                    window.UpdateLayout();
+                    foreach (var row in VisualDescendants(view).OfType<SettingRowGrid>().Where(r => r.IsVisible))
+                    {
+                        var left = Assert.Single(row.Children.OfType<FrameworkElement>(), e => Grid.GetColumn(e) == 0);
+                        var right = Assert.Single(row.Children.OfType<FrameworkElement>(), e => Grid.GetColumn(e) == 1);
+                        var a = left.TransformToAncestor(row).TransformBounds(new Rect(left.RenderSize));
+                        var b = right.TransformToAncestor(row).TransformBounds(new Rect(right.RenderSize));
+                        var overlap = Rect.Intersect(a, b);
+                        Assert.True(overlap.IsEmpty || overlap.Width <= 1 / VisualTreeHelper.GetDpi(row).DpiScaleX);
+                    }
+                }
+            }
+            finally { window.Close(); }
+        });
+
     private static System.Collections.Generic.IEnumerable<DependencyObject> VisualDescendants(DependencyObject root)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
