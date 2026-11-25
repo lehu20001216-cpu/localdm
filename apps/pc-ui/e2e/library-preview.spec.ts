@@ -13,6 +13,7 @@ test('LibrarySelectionUpdatesReadOnlyPreviewWithoutOpeningSession',async({page})
   await expect(page.getByRole('heading',{name:'剧本库',exact:true})).toBeVisible()
   await page.getByRole('button',{name:'主持台',exact:true}).click()
   await expect(page.getByRole('textbox',{name:'主持输入'})).toHaveValue('合成草稿')
+  await expect(page.locator('.flow-title')).toContainText('合成项目 A')
 })
 test('OverviewRolesAndFlowTabsRenderSelectedProjectOnly',async({page})=>{
   await library(page)
