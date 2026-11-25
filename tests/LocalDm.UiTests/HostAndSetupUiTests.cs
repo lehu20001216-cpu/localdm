@@ -59,10 +59,17 @@ public sealed partial class HostAndSetupUiTests
 
                 var chatScroll = FindByName<ScrollViewer>(hostView!, "ChatScroll");
                 Assert.NotNull(chatScroll);
+                var dock = FindByName<Border>(hostView!, "ComposerDock");
+                Assert.NotNull(dock);
                 Assert.True(chatScroll!.ActualHeight >= 140,
-                    $"1280x720 + 200% 缩放下对话消息区逻辑高度应 >= 140px，实际：{chatScroll.ActualHeight:0.0}");
+                    $"1280x720 + 200% 缩放下对话消息区逻辑高度应 >= 140px，实际：{chatScroll.ActualHeight:0.0}；控制坞：{dock!.ActualHeight:0.0}；快捷区：{suggestionBar!.ActualHeight:0.0}；操作区：{footerBar!.ActualHeight:0.0}");
+                Assert.Equal(2, Grid.GetColumnSpan(suggestionBar!));
+                Assert.Equal(2, Grid.GetColumnSpan(footerBar!));
+                Assert.Equal(1, Grid.GetRow(footerBar!));
+                Assert.True(input.AcceptsReturn);
+                Assert.True(input.FontSize >= 12);
 
-                foreach (var name in new[] { "AskStatusButton", "AskRulesButton", "CompactButton", "InputBox", "SendButton" })
+                foreach (var name in new[] { "AskStatusButton", "AskRulesButton", "DockReleaseButton", "DockAdvanceButton", "DockOpeningSpeechButton", "CompactButton", "DictationButton", "StopButton", "InputBox", "SendButton" })
                 {
                     var el = FindByName<FrameworkElement>(hostView!, name);
                     Assert.NotNull(el);
@@ -75,6 +82,14 @@ public sealed partial class HostAndSetupUiTests
                     Assert.True(bounds.Right <= content.ActualWidth + 1, $"{name} 超出右边界：{bounds.Right:0} > {content.ActualWidth:0}");
                     Assert.True(bounds.Bottom <= content.ActualHeight + 1, $"{name} 超出下边界：{bounds.Bottom:0} > {content.ActualHeight:0}");
                 }
+
+                window.SetUiScale(1.0);
+                await WaitForRenderAsync();
+                Assert.Equal(1, Grid.GetColumnSpan(suggestionBar!));
+                Assert.Equal(1, Grid.GetColumnSpan(footerBar!));
+                Assert.Equal(0, Grid.GetRow(footerBar!));
+                Assert.Equal(36d, input.MinHeight);
+                Assert.Equal(120d, input.MaxHeight);
             }
             finally
             {
