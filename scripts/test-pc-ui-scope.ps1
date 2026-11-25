@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $mainBaseline = 'd2f6312964334307979de85b5aa6ae7daf497ec5'
 $visualBaseline = 'f0ea778c7fe4d91b1985cabc9ecd88901f3d4edd'
 $continuationBaseline = '8f45166a6f17c2e3115f876cacdb241f5d6ddc45'
+$acceptedBaseline = 'e04fa8525bb6953369a5266e402cc73346d1724b'
 
 function Invoke-GitChecked {
     param([string[]]$GitArgs)
@@ -24,7 +25,7 @@ function Assert-AllowedPaths {
 
 function Assert-TestChanges {
     param([string[]]$Range)
-    $testPaths = @('tests','apps/tablet/test','apps/tablet/integration_test')
+    $testPaths = @('tests','apps/tablet/test','apps/tablet/integration_test','apps/pc-ui/e2e','apps/pc-ui/src')
     $removed = @(Invoke-GitChecked -GitArgs (@('diff','--name-status','--no-renames') + $Range + @('--') + $testPaths) | Where-Object { $_ -match '^D\s' })
     if ($removed.Count -gt 0) { throw "不允许删除测试: $($removed -join ', ')" }
     $diff = @(Invoke-GitChecked -GitArgs (@('diff','--no-ext-diff','--no-textconv','--unified=0') + $Range + @('--') + $testPaths))
@@ -32,15 +33,17 @@ function Assert-TestChanges {
         $_ -match '^\+(?!\+\+)' -and $_ -match '\[\s*(Fact|Theory)\s*\([^\]]*\bSkip\s*=|\bskip\s*:\s*(true|[''"])'
     })
     if ($skips.Count -gt 0) { throw '不允许新增跳过测试的标记。' }
+    $frontendSkips = @($diff | Where-Object { $_ -match '^\+(?!\+\+)' -and $_ -match '\b(test|it|describe)\s*\.\s*(skip|only|todo|fixme)\s*\(' })
+    if ($frontendSkips.Count -gt 0) { throw '不允许跳过、独占或占位前端测试。' }
 }
 
 function Test-WorkingTreeScope {
     param([string]$Allowed)
     $staged = @(Invoke-GitChecked -GitArgs @('diff','--cached','--name-only','--no-renames'))
     $unstaged = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames'))
-    $untracked = @(Invoke-GitChecked -GitArgs @('ls-files','--others','--exclude-standard'))
+    $untracked = @(Invoke-GitChecked -GitArgs @('ls-files','--others','--exclude-standard','--directory'))
     Assert-AllowedPaths -Paths ($staged + $unstaged + $untracked) -Allowed $Allowed
-    if (@($untracked | Where-Object { $_ -match '^(tests/|apps/tablet/(test|integration_test)/)' }).Count -gt 0) {
+    if (@($untracked | Where-Object { $_ -match '^(tests/|apps/tablet/(test|integration_test)/|apps/pc-ui/e2e/)' }).Count -gt 0) {
         throw '新增测试须先暂存，才能进行测试保护检查。'
     }
     Assert-TestChanges -Range @('--cached')
@@ -62,11 +65,22 @@ function Test-Scope {
 $ancestor = @(Invoke-GitChecked -GitArgs @('merge-base',$visualBaseline,'HEAD'))
 if ($ancestor.Count -ne 1 -or $ancestor[0] -ne $visualBaseline) { throw '未完整继承上一轮视觉基线。' }
 Test-Scope $mainBaseline $visualBaseline '^(src/LocalDm\.App/|tests/LocalDm\.UiTests/|scripts/test-pc-ui-scope\.ps1$|docs/)'
-Test-Scope $visualBaseline 'HEAD' '^(src/LocalDm\.App/|src/LocalDm\.Infrastructure/|apps/tablet/|tests/|tools/LocalDm\.Probe/|scripts/test-pc-ui-scope\.ps1$)'
+Test-Scope $visualBaseline $acceptedBaseline '^(src/LocalDm\.App/|src/LocalDm\.Infrastructure/|apps/tablet/|tests/|tools/LocalDm\.Probe/|scripts/test-pc-ui-scope\.ps1$)'
 $continuationAncestor = @(Invoke-GitChecked -GitArgs @('merge-base',$continuationBaseline,'HEAD'))
 if ($continuationAncestor.Count -ne 1 -or $continuationAncestor[0] -ne $continuationBaseline) { throw '未完整继承本轮起点。' }
 $continuationAllowed = '^(src/LocalDm\.App/|src/LocalDm\.Infrastructure/|apps/tablet/|tests/|tools/LocalDm\.Probe/|scripts/test-pc-ui-scope\.ps1$)'
-Test-Scope $continuationBaseline 'HEAD' $continuationAllowed
-Assert-TestChanges -Range @($continuationBaseline,'HEAD')
-Test-WorkingTreeScope -Allowed $continuationAllowed
-Write-Host '历史视觉范围、本轮增量、工作区及测试保护检查通过。'
+Test-Scope $continuationBaseline $acceptedBaseline $continuationAllowed
+Assert-TestChanges -Range @($continuationBaseline,$acceptedBaseline)
+$acceptedAncestor = @(Invoke-GitChecked -GitArgs @('merge-base',$acceptedBaseline,'HEAD'))
+if ($acceptedAncestor.Count -ne 1 -or $acceptedAncestor[0] -ne $acceptedBaseline) { throw '未完整继承已验收的上一轮提交。' }
+# 原型尚未获批：本阶段有意禁止生产接入与任何旧测试迁移。
+$prototypeAllowed = '^(apps/pc-ui/|tests/LocalDm\.UiTests/PcRebuild[^/]+\.cs$|scripts/test-pc-ui-scope\.ps1$)'
+Test-Scope $acceptedBaseline 'HEAD' $prototypeAllowed
+Assert-TestChanges -Range @($acceptedBaseline,'HEAD')
+Test-WorkingTreeScope -Allowed $prototypeAllowed
+$prototypeChanged = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames',$acceptedBaseline,'HEAD'))
+$historicalTestChanges = @(Invoke-GitChecked -GitArgs @('diff','--name-status','--no-renames',$acceptedBaseline,'HEAD','--','tests') | Where-Object { $_ -notmatch '^A\s' })
+if ($historicalTestChanges.Count -gt 0) { throw '原型阶段不允许修改任何既有测试。' }
+$generated = @($prototypeChanged | Where-Object { $_ -match '(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)' })
+if ($generated.Count -gt 0) { throw '不允许提交前端依赖或生成产物。' }
+Write-Host '历史范围、已验收基线、原型隔离及测试保护检查通过。'
