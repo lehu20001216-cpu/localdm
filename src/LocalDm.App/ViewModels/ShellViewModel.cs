@@ -174,7 +174,7 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>页脚那行：模型到底选好了没有。只说结论，不报地址与 ID。</summary>
     public string ModelStatusLine =>
-        IsModelMissing ? "模型未选择" : "模型已就绪";
+        IsModelMissing ? "模型未选择" : "模型已选择 · 待调用验证";
 
     /// <summary>还没选模型：导航栏「设置」下面常亮一行提醒，开局前就能看见。</summary>
     public bool IsModelMissing => string.IsNullOrWhiteSpace(_setup.ModelId);

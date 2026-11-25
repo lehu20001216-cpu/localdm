@@ -1,7 +1,7 @@
 using System.Runtime.Versioning;
-using System.Security.Cryptography;
 using System.Text;
 using LocalDm.Core.Domain;
+using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Core.Ports;
 
 namespace LocalDm.Infrastructure.Storage;
@@ -60,8 +60,7 @@ public sealed class SessionContext : IDisposable
 }
 
 /// <summary>
-/// 设置存储。caller key 使用 Windows DPAPI（CurrentUser 范围）加密后落盘，
-/// 普通 JSON、日志与测试输出中不出现明文 key。
+/// 普通设置存储；旧服务地址及凭据引用不再序列化，旧密文不读取或删除。
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class SettingsStore
@@ -73,12 +72,12 @@ public sealed class SettingsStore
     private static readonly SemaphoreSlim WriteLock = new(1, 1);
 
     private readonly string _settingsPath;
-    private readonly string _secretDirectory;
 
     public SettingsStore(string settingsPath, string secretDirectory)
     {
         _settingsPath = settingsPath;
-        _secretDirectory = secretDirectory;
+        // 兼容现有调用方构造参数：旧密文目录不再被读取或写入。
+        _ = secretDirectory;
     }
 
     public string SettingsPath => _settingsPath;
@@ -127,15 +126,11 @@ public sealed class SettingsStore
             return ToolSettings.Default;
         }
 
-        var uri = Uri.TryCreate(dto.MagpieBaseUri, UriKind.Absolute, out var parsed)
-            ? parsed
-            : ToolSettings.DefaultMagpieUri;
         return new ToolSettings
         {
-            MagpieBaseUri = uri,
+            MagpieBaseUri = ToolSettings.DefaultMagpieUri,
             ModelId = dto.ModelId,
             ModelProvider = dto.ModelProvider,
-            CallerKeyRef = dto.CallerKeyRef,
             MineruExecutable = dto.MineruExecutable,
             OcrPythonPath = dto.OcrPythonPath,
             VoiceId = dto.VoiceId,
@@ -205,10 +200,8 @@ public sealed class SettingsStore
     /// <summary>设置项 → DTO。两条保存路径共用，避免新增设置项时只改一处。</summary>
     private static SettingsDto ToDto(ToolSettings settings) => new()
     {
-        MagpieBaseUri = settings.MagpieBaseUri.ToString(),
         ModelId = settings.ModelId,
         ModelProvider = settings.ModelProvider,
-        CallerKeyRef = settings.CallerKeyRef,
         MineruExecutable = settings.MineruExecutable,
         OcrPythonPath = settings.OcrPythonPath,
         VoiceId = settings.VoiceId,
@@ -262,52 +255,22 @@ public sealed class SettingsStore
         }
     }
 
-    /// <summary>
-    /// 保存 caller key：DPAPI CurrentUser 加密后写入 secrets 目录，返回可序列化的引用标识。
-    /// 明文只存在于本次调用的内存中，不从 Magpie 上游配置读取。
-    /// </summary>
-    public string SaveCallerKey(string plainKey)
+    /// <summary>启动时迁移历史模型选择；只写普通设置，不接触旧密文。</summary>
+    public async Task<ToolSettings> RetireLegacyModelSettingsAsync(CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(plainKey))
-        {
-            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "caller key 不能为空。");
-        }
-
-        Directory.CreateDirectory(_secretDirectory);
-        var keyRef = $"dpapi-{Guid.NewGuid():N}";
-        var protectedBytes = System.Security.Cryptography.ProtectedData.Protect(
-            Encoding.UTF8.GetBytes(plainKey),
-            optionalEntropy: null,
-            System.Security.Cryptography.DataProtectionScope.CurrentUser);
-        File.WriteAllBytes(Path.Combine(_secretDirectory, keyRef + ".secure"), protectedBytes);
-        return keyRef;
-    }
-
-    /// <summary>读取 caller key 明文，仅用于发起本机 HTTP 请求。</summary>
-    public string? LoadCallerKey(string? keyRef)
-    {
-        if (string.IsNullOrWhiteSpace(keyRef))
-        {
-            return null;
-        }
-
-        var path = Path.Combine(_secretDirectory, keyRef + ".secure");
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
-        var protectedBytes = File.ReadAllBytes(path);
+        await WriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var plain = System.Security.Cryptography.ProtectedData.Unprotect(protectedBytes, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
-            return Encoding.UTF8.GetString(plain);
+            if (!File.Exists(_settingsPath)) return ToolSettings.Default;
+            var current = Load();
+            var normalized = ModelSettingsMigration.Normalize(current);
+            var payload = Serialize(normalized);
+            if (!File.Exists(_settingsPath)) return normalized; // 损坏文件已备份，不覆盖。
+            var original = File.ReadAllText(_settingsPath);
+            if (!string.Equals(original, payload, StringComparison.Ordinal)) WriteAtomically(payload);
+            return normalized;
         }
-        catch (CryptographicException)
-        {
-            // 换机或换用户后 DPAPI 解不开：视为未配置，不静默使用别的凭据
-            return null;
-        }
+        finally { WriteLock.Release(); }
     }
 
     public static bool IsSecretMaterialPersistedAsPlainText(string settingsPath, string plainKey)
@@ -328,12 +291,8 @@ public sealed class SettingsStore
 
     private sealed class SettingsDto
     {
-        public string? MagpieBaseUri { get; set; }
-
         public string? ModelId { get; set; }
         public string? ModelProvider { get; set; }
-
-        public string? CallerKeyRef { get; set; }
 
         public string? MineruExecutable { get; set; }
 

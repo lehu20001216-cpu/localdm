@@ -8,7 +8,6 @@ using LocalDm.Core.Hosting;
 using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Import;
-using LocalDm.Infrastructure.Magpie;
 using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Storage;
 using LocalDm.Infrastructure.Voice;
@@ -31,7 +30,6 @@ public sealed class AppComposition : IDisposable
 
     private AppComposition(
         SessionContext context,
-        MagpieGateway magpie,
         CompositeModelGateway modelGateway,
         TtsService tts,
         HostDirector director,
@@ -40,14 +38,11 @@ public sealed class AppComposition : IDisposable
     {
         _context = context;
         _ttsWarmup = ttsWarmup;
-        Magpie = magpie;
         ModelGateway = modelGateway;
         Tts = tts;
         Director = director;
         Input = input;
     }
-
-    public MagpieGateway Magpie { get; }
 
     public CompositeModelGateway ModelGateway { get; }
 
@@ -80,12 +75,9 @@ public sealed class AppComposition : IDisposable
         SessionContext context,
         CancellationToken cancellationToken)
     {
-        var settings = await context.Settings.LoadAsync(cancellationToken);
+        await context.Settings.RetireLegacyModelSettingsAsync(cancellationToken);
 
-        var modelGateway = CompositeModelGateway.CreateDefault(
-            settings.MagpieBaseUri,
-            context.Settings.LoadCallerKey(settings.CallerKeyRef));
-        var magpie = modelGateway.Magpie!;
+        var modelGateway = CompositeModelGateway.CreateDefault();
         var tts = new TtsService();
         var director = new HostDirector(modelGateway, tts);
         var input = new HostInputController(new HostIntentRouter());
@@ -94,7 +86,7 @@ public sealed class AppComposition : IDisposable
         // 之后界面线程问「有没有神经音色」就是瞬时的，不会在启动时卡住。
         var warmup = EdgeTtsEngine.WarmUpAsync();
 
-        return new AppComposition(context, magpie, modelGateway, tts, director, input, warmup);
+        return new AppComposition(context, modelGateway, tts, director, input, warmup);
     }
 
     public async Task<ShellViewModel> CreateShellAsync(CancellationToken cancellationToken)
@@ -203,12 +195,9 @@ public sealed class AppComposition : IDisposable
             () => Settings.Load().ModelId,
             () => Settings.Load().ModelProvider);
 
-        // 保存设置后把新地址与 caller key 同步到网关，不必重启；
-        // 音色也要同步到主持台，否则主持台还在用启动时的旧音色朗读。
+        // 保存设置后音色及界面设置立即生效；模型调用使用每次读取的显式选择。
         setup.SettingsSaved += (_, saved) =>
         {
-            Magpie.BaseUri = saved.MagpieBaseUri;
-            Magpie.CallerKey = Settings.LoadCallerKey(saved.CallerKeyRef);
             host.ApplySettingsVoice(saved.VoiceId);
             ApplyUiSettings?.Invoke(saved);
         };
@@ -286,6 +275,5 @@ public sealed class AppComposition : IDisposable
         _host?.Dispose();
         _dictation?.Dispose();
         Tts.Dispose();
-        Magpie.Dispose();
         _context.Dispose();
     }}
