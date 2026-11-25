@@ -11,7 +11,8 @@ public sealed record PcLibraryRow(PcPackageKey Key, string Title, int PlayerCoun
 /// <summary>Read-only endpoint for the loaded desktop catalog. Invoke on the host UI thread.
 /// No file access, mutation, or arbitrary dispatch; rejected messages receive no data.
 /// The WebView host must independently enforce top-level navigation and lifetime.</summary>
-public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPackageRow>> catalog)
+public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPackageRow>> catalog,
+    Func<PcRequest, object?>? dispatch = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly PcIpcGuard _guard = new(epoch);
@@ -20,11 +21,11 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
     {
         if (!_guard.TryAccept(sender, topDocument, revision, json, out var parsed, out _)) return null;
         var request = parsed!;
-        if (request.Command is not (PcCommand.LibraryList or PcCommand.LibraryPreview)) return null;
+        if (request.Command is not (PcCommand.LibraryList or PcCommand.LibraryPreview) && dispatch is null) return null;
         object? data;
         try
         {
-            var rows = catalog();
+            var rows = request.Command is PcCommand.LibraryList or PcCommand.LibraryPreview ? catalog() : [];
             data = request.Command switch
             {
                 PcCommand.LibraryList => rows.Select(row => new PcLibraryRow(
@@ -32,15 +33,15 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
                     row.Package.Title, row.Package.PlayerCount,
                     row.CanStart && row.Package.Validation == LocalDm.Core.Domain.PackageValidationState.Ready)).ToArray(),
                 PcCommand.LibraryPreview when request.Package is { } key => LibraryPreviewProjection.Find(rows, key),
-                _ => null,
+                _ => dispatch?.Invoke(request),
             };
         }
         catch (Exception)
         {
             // Do not serialize exceptions, local paths, or raw package data.
-            return Error(request, "catalog-unavailable");
+            return Error(request, "operation-failed");
         }
-        if (data is null) return Error(request, "not-found");
+        if (data is null) return Error(request, "not-found-or-rejected");
         return JsonSerializer.Serialize(new { version = 1, requestId = request.RequestId,
             epoch = request.Epoch, revision = request.Revision, ok = true, data }, Json);
     }

@@ -296,6 +296,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>停止只在忙碌时出现：没在生成也没在念，就没有可停的东西。</summary>
     public bool ShowStop => IsBusy;
 
+    public bool CanSendWithModel => !IsBusy && !IsListening && !_dictationBusy && _session.Session is not null;
+
     public bool CanSend => !IsBusy && !string.IsNullOrWhiteSpace(InputText);
 
     public bool DictationAvailable => _dictation is not null;
