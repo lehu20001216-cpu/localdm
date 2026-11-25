@@ -16,5 +16,5 @@ test('原型库搜索及五状态六区域向导真实交互', async ({page}) =>
   await expect(page.getByTestId('wizard-area-5')).toBeVisible()
   await expect(page.getByTestId('wizard-area-6')).toBeVisible()
   await page.getByRole('button',{name:'完成导入'}).click()
-  await expect(page.getByText('合成导入项目',{exact:true})).toBeVisible()
+  await expect(page.getByRole('region',{name:'项目列表'}).getByRole('button',{name:/合成导入项目/})).toBeVisible()
 })

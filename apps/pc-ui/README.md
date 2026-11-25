@@ -45,7 +45,7 @@ pwsh -NoProfile -File scripts/test-pc-ui-scope.ps1
 
 本次未在云端安装 npm 包或运行测试。先行测试提交为 bd18b9c3dc902e5b3a1b0c2067aa43c03898b56d，随后实现。未取得实际 RED/GREEN 运行证据。锁文件由已公开的 npm 锁定条目构造，保留版本、registry 地址和 integrity，并裁剪无关依赖；本机 npm ci 必须成功才可称为已验证的锁定安装。来源：
 - samm-the-dev/react-vite-starter package-lock.json blob 9f9eea4363506db4f67bc470e22a134acfb767f8
-- AliRadmanesh/vitest-playwright-demo package-lock.json blob 2ef4c98d8b0b8afc15e1bd448c5785a87edcf1d9（Playwright 1.52.0，待本机批准更新并重新锁定）
+- SEMOSS/training package-lock.json blob 3a51c7ca22102ddfaddfe0cb514f7eaf3563d23f（Playwright 1.58.2）
 - Sakib62/vite-react-ts-tailwind-shadcn-router-starter-kit package-lock.json blob 9073d4e222a89eaef82200d0bff100d25f3d4b67（Radix Slot）
 
 ## 分阶段约束
