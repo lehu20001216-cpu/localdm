@@ -15,7 +15,7 @@ public enum PcCommand
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
     TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading,
-    WindowZoom, WindowMinimize, WindowMaximize, WindowClose
+    WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens, string? ChatWidth = null);
@@ -57,7 +57,7 @@ public sealed class PcIpcGuard
         ["voice.toggle"] = PcCommand.VoiceToggle, ["voice.cancel"] = PcCommand.VoiceCancel,
         ["voice.stop-reading"] = PcCommand.VoiceStopReading,
         ["window.minimize"] = PcCommand.WindowMinimize, ["window.maximize"] = PcCommand.WindowMaximize,
-        ["window.close"] = PcCommand.WindowClose,
+        ["window.close"] = PcCommand.WindowClose, ["window.drag"] = PcCommand.WindowDrag,
     };
     private readonly Guid _epoch;
     private readonly HashSet<Guid> _accepted = [];

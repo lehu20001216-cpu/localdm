@@ -484,3 +484,5 @@ select,input:not([type=checkbox]):not([type=search]) { min-width:0; border:1px s
 .tablet-grants { display:grid; gap:var(--s2); }
 .tablet-grants section { display:grid; gap:var(--s1); min-width:0; }
 .production-settings .setting-label p { overflow-wrap:anywhere; }
+.window-controls { display:flex; align-items:center; gap:2px; margin-left:var(--s2); padding-left:var(--s2); border-left:1px solid var(--edge-soft); }
+.window-close:hover:not(:disabled) { background:var(--error); color:#ffffff; }

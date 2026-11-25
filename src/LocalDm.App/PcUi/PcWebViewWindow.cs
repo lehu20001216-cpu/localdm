@@ -1,8 +1,11 @@
+using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
@@ -27,13 +30,19 @@ public sealed class PcWebViewWindow : Window
     private bool _navigationStarted;
     private bool _documentLoaded;
     private PcShellCommandRouter? _router;
-    private readonly DispatcherTimer _updates = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly DispatcherTimer _updates = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly JsonSerializerOptions _wireJson = new(JsonSerializerDefaults.Web);
     private Guid _epoch;
     private long _snapshotRevision;
     private string? _lastSnapshot;
-    private DateTime _lastPublished;
+    private bool _publishQueued;
     private Action<double>? _persistZoom;
+    private readonly DockPanel _fallbackChrome;
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     public WebView2 Browser { get; } = new();
     public bool HasInitializationError { get; private set; }
@@ -52,24 +61,24 @@ public sealed class PcWebViewWindow : Window
         Background = Brushes.White;
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
-            CaptionHeight = 32, ResizeBorderThickness = new Thickness(6),
+            CaptionHeight = 0, ResizeBorderThickness = new Thickness(6),
             GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0)
         });
         var root = new Grid();
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
-        var chrome = new DockPanel { Background = Brushes.WhiteSmoke, LastChildFill = true };
+        _fallbackChrome = new DockPanel { Background = Brushes.WhiteSmoke, LastChildFill = true, Visibility = Visibility.Collapsed, Height = 32 };
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(controls, Dock.Right);
         AddChromeButton(controls, "—", "最小化", () => WindowState = WindowState.Minimized);
         AddChromeButton(controls, "□", "最大化或还原", ToggleMaximize);
         AddChromeButton(controls, "×", "关闭", Close);
-        chrome.Children.Add(controls);
+        _fallbackChrome.Children.Add(controls);
         var menu = new Button { Content = "绘合 Paletale", Padding = new Thickness(12, 0, 12, 0), HorizontalAlignment = HorizontalAlignment.Left };
         WindowChrome.SetIsHitTestVisibleInChrome(menu, true);
         menu.Click += (_, _) => SystemCommands.ShowSystemMenu(this, menu.PointToScreen(new Point(0, menu.ActualHeight)));
-        chrome.Children.Add(menu);
-        root.Children.Add(chrome);
+        _fallbackChrome.Children.Add(menu);
+        root.Children.Add(_fallbackChrome);
         var body = new Grid();
         body.Children.Add(Browser);
         body.Children.Add(_diagnostic);
@@ -104,6 +113,41 @@ public sealed class PcWebViewWindow : Window
         if (_initialization is not null || _router is not null) throw new InvalidOperationException("必须在加载前接入宿主。");
         _persistZoom = persistZoom;
         _router = new PcShellCommandRouter(shell, this, HandleWindowCommand);
+        SubscribeShell(shell);
+    }
+    private void SubscribeShell(ShellViewModel shell)
+    {
+        PropertyChangedEventHandler onChange = (_, _) => QueuePublish();
+        shell.PropertyChanged += onChange;
+        shell.Host.PropertyChanged += onChange;
+        shell.Host.Session.PropertyChanged += onChange;
+        shell.Setup.PropertyChanged += onChange;
+        shell.Library.PropertyChanged += onChange;
+        if (shell.Library.Tablet is INotifyPropertyChanged tablet) tablet.PropertyChanged += onChange;
+        shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ShellViewModel.Import) && shell.Import is INotifyPropertyChanged imp)
+                imp.PropertyChanged += onChange;
+        };
+        Closed += (_, _) =>
+        {
+            shell.PropertyChanged -= onChange;
+            shell.Host.PropertyChanged -= onChange;
+            shell.Host.Session.PropertyChanged -= onChange;
+            shell.Setup.PropertyChanged -= onChange;
+            shell.Library.PropertyChanged -= onChange;
+            if (shell.Library.Tablet is INotifyPropertyChanged t) t.PropertyChanged -= onChange;
+        };
+    }
+    private void QueuePublish()
+    {
+        if (_closed || _publishQueued) return;
+        _publishQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+        {
+            _publishQueued = false;
+            PublishSnapshot(force: false);
+        }));
     }
     private bool HandleWindowCommand(PcRequest request)
     {
@@ -114,6 +158,14 @@ public sealed class PcWebViewWindow : Window
             case PcCommand.WindowMinimize: WindowState = WindowState.Minimized; return true;
             case PcCommand.WindowMaximize: ToggleMaximize(); return true;
             case PcCommand.WindowClose: Dispatcher.BeginInvoke(new Action(Close)); return true;
+            case PcCommand.WindowDrag:
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_closed) return;
+                    var hwnd = new WindowInteropHelper(this).Handle;
+                    if (hwnd != IntPtr.Zero) { ReleaseCapture(); SendMessage(hwnd, 0x00A1, (IntPtr)2, IntPtr.Zero); }
+                }));
+                return true;
             default: return false;
         }
     }
@@ -133,11 +185,10 @@ public sealed class PcWebViewWindow : Window
             core.Source != PcIpcGuard.DocumentUri) return;
         var before = _snapshotRevision;
         var revision = RefreshRevision();
-        if (!force && revision == before && DateTime.UtcNow - _lastPublished < TimeSpan.FromSeconds(1)) return;
+        if (!force && revision == before) return;
         using var data = JsonDocument.Parse(_lastSnapshot!);
         core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "snapshot", version = 1,
             epoch = _epoch, revision, data = data.RootElement }, _wireJson));
-        _lastPublished = DateTime.UtcNow;
     }
 
     public Task InitializeBrowserAsync() => _initialization ??= InitializeCoreAsync();
@@ -214,6 +265,7 @@ public sealed class PcWebViewWindow : Window
     private void ShowFailure()
     {
         HasInitializationError = true;
+        _fallbackChrome.Visibility = Visibility.Visible;
         Browser.Visibility = Visibility.Collapsed;
         _diagnostic.Text = "无法启动 PC 界面。请确认 Microsoft Edge WebView2 Evergreen Runtime 已安装，并重新安装或构建 PC 前端资源。不会回退到模拟界面。需要恢复旧版界面时，关闭本窗口并用 LocalDm.exe --legacy-wpf 重新启动。";
         _diagnostic.Visibility = Visibility.Visible;
