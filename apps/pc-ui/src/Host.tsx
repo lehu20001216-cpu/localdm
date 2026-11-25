@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent } from 'react'
-import { ArrowUp, BookOpen, Check, ChevronRight, CircleAlert, CircleCheck, CircleHelp, ClipboardList, Copy, Ellipsis, ListChecks, MessageSquare, Mic, PanelLeft, PanelRight, Plus, Square, Volume2 } from 'lucide-react'
+import { ArrowUp, BookOpen, Check, ChevronRight, CircleAlert, CircleCheck, CircleHelp, ClipboardList, Copy, Compass, Activity, Tablet, Info, ListChecks, MessageSquare, Mic, PanelLeft, PanelRight, Plus, Square, Volume2 } from 'lucide-react'
 import { Button, Sheet, Status } from './components/ui'
+import logoUrl from './assets/paletale.ico?url'
 import { guidance, phases, tabletLabels } from './mock-adapter'
 import type { PrototypeAdapter, Snapshot } from './mock-adapter'
 function subscribeMedia(listener:()=>void){const media=window.matchMedia('(max-width: 1050px)');media.addEventListener('change',listener);return()=>media.removeEventListener('change',listener)}
@@ -11,15 +12,15 @@ function safeSubscribe(listener:()=>void){return typeof window.matchMedia==='fun
 function Monitor({state}:{state:Snapshot}){
   const service=state.tablet==='offline'?'服务失联':state.tablet==='reconnecting'?'正在重连':state.tablet==='unknown'?'服务状态未知':'连接服务运行中'
   return <div className="monitor-content">
-    <section data-testid="guidance" className="monitor-section"><h3>当前指引</h3><p>{guidance[state.phase]}</p></section>
-    <section className="monitor-section" data-testid="tablet-status"><h3>平板状态</h3>
+    <section data-testid="guidance" className="monitor-section"><h3><Compass size={16}/>当前指引</h3><p>{guidance[state.phase]}</p></section>
+    <section className="monitor-section" data-testid="tablet-status"><h3><Tablet size={16}/>平板状态</h3>
       <Status tone={state.tablet==='offline'?'error':state.tablet==='unknown'||state.tablet==='reconnecting'?'warning':'success'}>{service}</Status>
       <p className="monitor-label">接入情况</p><p className="monitor-value">{tabletLabels[state.tablet]}</p>
       {state.tablet==='multi'&&<div className="devices">{['合成设备 01 · 主持测试设备','合成设备 02 · 长名称接入终端用于验证自然换行'].map((name,i)=><div key={name} className="device"><span className="device-icon"><BookOpen size={15}/></span><div><strong>{name}</strong><p>192.0.2.{i+1} · 已连接</p></div></div>)}</div>}
       <p className="monitor-caption">原型状态 · 不连接实际设备</p>
     </section>
-    <section className="monitor-section"><h3>流程监看</h3><div className="monitor-pair"><span>会话</span><span>{state.phase}</span></div><div className="monitor-pair"><span>模型通道</span><span>{state.settings.channel}</span></div><div className="monitor-pair"><span>运行状态</span><Status tone={state.cliFailed?'error':state.busy?'warning':'neutral'}>{state.cliFailed?'不可用':state.busy?'生成中':'待命'}</Status></div></section>
-    <section className="monitor-section"><h3>操作提示</h3><p>此面板仅展示状态。所有会话操作均在中央工作区完成。</p></section>
+    <section className="monitor-section"><h3><Activity size={16}/>流程监看</h3><div className="monitor-pair"><span>会话</span><span>{state.phase}</span></div><div className="monitor-pair"><span>模型通道</span><span>{state.settings.channel}</span></div><div className="monitor-pair"><span>运行状态</span><Status tone={state.cliFailed?'error':state.busy?'warning':'neutral'}>{state.cliFailed?'不可用':state.busy?'生成中':'待命'}</Status></div></section>
+    <section className="monitor-section"><h3><Info size={16}/>操作提示</h3><p>此面板仅展示状态。所有会话操作均在中央工作区完成。</p></section>
   </div>
 }
 function Flow({state}:{state:Snapshot}){return <div className="flow-content"><p className="eyebrow">工作区</p><div className="flow-title"><BookOpen size={17}/><span>{state.projects.find(p=>p.id===state.selected)?.title??'未选择项目'}</span></div><p className="eyebrow flow-label">会话流程</p>{phases.map((p,i)=><div key={p} className={'flow-step '+(state.phase===p?'active':'')} aria-current={state.phase===p?'step':undefined}><span className="step-number">{String(i+1).padStart(2,'0')}</span><span>{p}</span>{state.phase===p&&<ChevronRight size={14}/>}</div>)}<div className="flow-bottom"><Status tone={state.cliFailed?'error':'success'}>{state.cliFailed?'模拟通道失败':'模拟通道就绪'}</Status><p>本机模型 · {state.settings.channel}</p></div></div>}
@@ -33,7 +34,7 @@ function Ready({state,adapter}:{state:Snapshot;adapter:PrototypeAdapter}){
         ['项目已加载','已选中的合成项目',true],
         ['模型通道',blocked?'模型通道尚未就绪':state.settings.channel+' · 模拟就绪',!blocked],
         ['会话与平板','平板接入可在实时监看中查看',true]
-      ].map(([title,detail,ok])=><div className="readiness-row" key={String(title)}>{ok?<CircleCheck className="success-text" size={20}/>:<CircleAlert className="error-text" size={20}/>}<div><strong>{title}</strong><p>{detail}</p></div><span className="readiness-tag">{ok?'就绪':'阻塞'}</span></div>)}
+      ].map(([title,detail,ok])=><div className="readiness-row" key={String(title)}>{ok?<CircleCheck className="success-text" size={20}/>:<CircleAlert className="error-text" size={20}/>}<div><strong>{title}</strong><p>{detail}</p></div><span className={'readiness-tag '+(ok?'ready':'blocked')}>{ok?'就绪':'阻塞'}</span></div>)}
     </div>
     <Button size="lg" disabled={blocked} onClick={()=>adapter.start()}>开始这一局 <ChevronRight size={17}/></Button>
     <p className="monitor-caption">{blocked?'解决阻塞项后才能开始':'开始后进入实时对话与流程操作'}</p>
@@ -70,7 +71,7 @@ function Chat({state,adapter,draft,setDraft}:{state:Snapshot;adapter:PrototypeAd
     <div className="chat-scroll" ref={scroll} data-testid="chat-scroll"><div className="conversation">
       <div className="conversation-intro"><span className="small-symbol"><MessageSquare size={20}/></span><div><strong>主持会话</strong><p>当前为合成预览，所有输入及回复均在本地内存模拟。</p></div></div>
       {state.messages.length===0&&<div className="chat-empty"><p>会话已就绪</p><span>可以在下方输入内容，体验消息、停止与滚动交互。</span></div>}
-      {state.messages.map(m=><article key={m.id} className={'message '+(m.author==='主持人'?'user-message':'assistant-message')}><div className="message-author">{m.author==='主持助手'&&<span className="avatar">P</span>}{m.author}</div><p>{m.content||'正在生成…'}</p>{m.author==='主持助手'&&m.content&&<div className="message-actions"><Button variant="ghost" size="sm" onClick={()=>{void navigator.clipboard?.writeText(m.content).then(()=>setCopied(m.id)).catch(()=>setCopied(null))}}>{copied===m.id?<Check size={14}/>:<Copy size={14}/>} {copied===m.id?'已复制':'复制'}</Button><Button variant="ghost" size="sm" onClick={()=>setSpeaking(speaking===m.id?null:m.id)}><Volume2 size={14}/>{speaking===m.id?'停止模拟朗读':'模拟朗读'}</Button></div>}</article>)}
+      {state.messages.map(m=><article key={m.id} className={'message '+(m.author==='主持人'?'user-message':'assistant-message')}><div className="message-author">{m.author==='主持助手'&&<img className="avatar" src={logoUrl} alt=""/>}{m.author}</div><p>{m.content||'正在生成…'}</p>{m.author==='主持助手'&&m.content&&<div className="message-actions"><Button variant="ghost" size="sm" onClick={()=>{void navigator.clipboard?.writeText(m.content).then(()=>setCopied(m.id)).catch(()=>setCopied(null))}}>{copied===m.id?<Check size={14}/>:<Copy size={14}/>} {copied===m.id?'已复制':'复制'}</Button><Button variant="ghost" size="sm" onClick={()=>setSpeaking(speaking===m.id?null:m.id)}><Volume2 size={14}/>{speaking===m.id?'停止模拟朗读':'模拟朗读'}</Button></div>}</article>)}
     </div></div>
     <Composer state={state} adapter={adapter} draft={draft} setDraft={setDraft}/>
   </>
@@ -81,13 +82,12 @@ export function Host({state,adapter,draft,setDraft}:{state:Snapshot;adapter:Prot
   return <div className="host-layout">
     {!narrow&&<aside className="flow-sidebar"><Flow state={state}/></aside>}
     <section className="host-center">
-      <header className="workspace-header"><div className="workspace-title">{narrow&&<Button variant="ghost" size="icon" aria-label="会话流程" onClick={()=>setDrawer('flow')}><PanelLeft size={17}/></Button>}<span className="workspace-heading">主持工作台</span><span className="workspace-phase">{state.phase}</span></div><div className="workspace-actions">
+      <header className="workspace-header"><div className="workspace-title">{narrow&&<Button variant="ghost" size="icon" aria-label="会话流程" onClick={()=>setDrawer('flow')}><PanelLeft size={17}/></Button>}<span className="workspace-heading">主持工作台</span><span className="workspace-phase"><span className="phase-dot"/>{state.phase}</span></div><div className="workspace-actions">
         {state.phase==='进行中'&&<Button variant="ghost" size="sm" onClick={()=>adapter.setPhase('暂停')}>暂停</Button>}
         {state.phase==='暂停'&&<Button variant="outline" size="sm" onClick={()=>adapter.setPhase('进行中')}>恢复</Button>}
         {state.phase==='等待确认'&&<Button variant="outline" size="sm" onClick={()=>adapter.setPhase('进行中')}>确认</Button>}
         {state.phase==='结束'&&<Button variant="outline" size="sm" onClick={()=>adapter.setPhase('开局前')}>返回准备</Button>}
         {narrow&&<Button variant="ghost" size="sm" onClick={()=>setDrawer('monitor')}><PanelRight size={17}/>实时监看</Button>}
-        {!narrow&&<span className="muted"><Ellipsis size={18}/></span>}
       </div></header>
       {state.phase==='开局前'?<Ready state={state} adapter={adapter}/>:<Chat state={state} adapter={adapter} draft={draft} setDraft={setDraft}/>}
     </section>

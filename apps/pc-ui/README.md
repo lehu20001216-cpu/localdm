@@ -1,4 +1,4 @@
-# 绘合 · Paletale PC UI 原型
+# 绘合 Paletale PC UI 原型
 
 **审批阶段：仅浏览器原型。没有连接 .NET、CLI、平板服务、真实文件或存档。**
 
@@ -16,7 +16,7 @@ npm ci
 npm run dev
 ```
 
-浏览器打开 http://127.0.0.1:4173/ 。推荐 Node 22.16.0 / npm 10.9.2，端口被占用时明确报错，不自动改端口。关闭终端服务即可退出，不会停止或修改已安装 PC 应用。
+浏览器打开 http://127.0.0.1:4173/ 。推荐 Node 22.16.0；npm 需 >=10.9.2（包含 11.6.2），端口被占用时明确报错，不自动改端口。关闭终端服务即可退出，不会停止或修改已安装 PC 应用。
 
 ## 验收清单
 
@@ -52,4 +52,4 @@ pwsh -NoProfile -File scripts/test-pc-ui-scope.ps1
 
 原型覆盖 I03、I07–I11 的浏览器验证，并为 I05、I12–I14 提供原型侧测试，不宣称生产不变量完成。原型中浏览器无原生窗口权限，窗口控制、真实 DPI、真实语音、CLI、授权与存档等由后续生产阶段验证。现有 WPF 范围测试中旧的全分支路径白名单尚需用户批准迁移；不修改旧断言，不宣称历史六项门禁通过。生产接入前必须明确批准当前原型 HEAD，随后取得历史测试映射以及可能需要的中央 NuGet 配置修改授权。生产部署暂不执行。
 
-共享按钮使用 shadcn/ui 的 Slot + CVA 组件模式及 Zinc 语义 Token，其他原型控件采用统一 CSS 原语及浏览器原生可访问控件。来源 https://github.com/shadcn-ui/ui （MIT）；未复制品牌素材。图标使用 lucide-react。
+共享按钮使用 shadcn/ui 的 Slot + CVA 组件模式及 Zinc 语义 Token，其他原型控件采用统一 CSS 原语及浏览器原生可访问控件。来源 https://github.com/shadcn-ui/ui （MIT）；未复制第三方品牌素材。图标使用 lucide-react。品牌标志直接复用仓库 src/LocalDm.App/Assets/app.ico，前端副本保持同一 Git blob 9ba679f6db8a00f31c547b14345605863b549e08；不依赖外部资源。第二轮统一新增轨道、输入表面、光学高光、轻阴影及边缘 Token，在原有 Zinc 主色基础上提升层次。

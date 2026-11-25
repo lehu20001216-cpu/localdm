@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { BookOpen, MessageSquare, Moon, RotateCcw, Settings, Sun } from 'lucide-react'
 import { Button } from './components/ui'
+import logoUrl from './assets/paletale.ico?url'
 import { Host } from './Host'
 import { Library } from './Library'
 import { SettingsPage } from './Settings'
@@ -19,11 +20,11 @@ export function App(){
   const nav=[{id:'library' as const,label:'剧本库',Icon:BookOpen},{id:'host' as const,label:'主持台',Icon:MessageSquare},{id:'settings' as const,label:'设置',Icon:Settings}]
   function reset(){adapter.reset();setDraft('');setResetId(i=>i+1);setPage('host')}
   return <div className="app-shell" data-testid="app" data-theme={theme} data-motion={state.settings.motion?'on':'off'}>
-    <header className="app-bar"><div className="brand"><span className="brand-mark">P</span><span className="brand-text">绘合 <span>Paletale</span></span></div>
+    <header className="app-bar"><div className="brand"><img className="brand-mark" src={logoUrl} alt="绘合 Paletale"/><span className="brand-text" data-testid="brand-name" aria-hidden="true">绘合 <span>Paletale</span></span></div>
       <nav className="app-nav" aria-label="主导航">{nav.map(({id,label,Icon})=><Button key={id} variant={page===id||(page==='wizard'&&id==='library')?'secondary':'ghost'} className="nav-button" aria-current={page===id?'page':undefined} onClick={()=>setPage(id)}><Icon size={16}/><span>{label}</span></Button>)}</nav>
       <div className="app-actions"><span className="prototype-tag">合成数据原型</span><Button variant="ghost" size="icon" aria-label="重置预览" title="重置预览" onClick={reset}><RotateCcw size={16}/></Button><Button variant="ghost" size="icon" aria-label="切换主题" title="切换主题" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</Button></div>
     </header>
-    <div className="preview-bar" aria-label="模拟状态控制"><span className="preview-title">原型预览</span><select aria-label="模拟会话状态" value={state.phase} onChange={e=>adapter.setPhase(e.target.value as Phase)}>{phases.map(p=><option key={p}>{p}</option>)}</select><select aria-label="模拟平板状态" value={state.tablet} onChange={e=>adapter.setTablet(e.target.value as TabletState)}><option value="zero">零接入</option><option value="multi">多设备</option><option value="unknown">未知</option><option value="offline">失联</option><option value="reconnecting">重连</option></select><label className="preview-check"><input type="checkbox" checked={state.blocked} onChange={e=>adapter.setBlocked(e.target.checked)}/>模拟开局阻塞</label><label className="preview-check"><input type="checkbox" checked={state.cliFailed} onChange={e=>adapter.setCliFailed(e.target.checked)}/>模拟 CLI 失败</label></div>
+    <div className="preview-bar" aria-label="模拟状态控制"><span className="preview-title"><span className="preview-indicator"/>原型预览</span><select aria-label="模拟会话状态" value={state.phase} onChange={e=>adapter.setPhase(e.target.value as Phase)}>{phases.map(p=><option key={p}>{p}</option>)}</select><select aria-label="模拟平板状态" value={state.tablet} onChange={e=>adapter.setTablet(e.target.value as TabletState)}><option value="zero">零接入</option><option value="multi">多设备</option><option value="unknown">未知</option><option value="offline">失联</option><option value="reconnecting">重连</option></select><label className="preview-check"><input type="checkbox" checked={state.blocked} onChange={e=>adapter.setBlocked(e.target.checked)}/>模拟开局阻塞</label><label className="preview-check"><input type="checkbox" checked={state.cliFailed} onChange={e=>adapter.setCliFailed(e.target.checked)}/>模拟 CLI 失败</label></div>
     <main className="app-main" key={resetId}>{page==='host'?<Host state={state} adapter={adapter} draft={draft} setDraft={setDraft}/>:page==='settings'?<SettingsPage initial={state.settings} adapter={adapter}/>:page==='library'?<Library state={state} adapter={adapter} onImport={()=>setPage('wizard')} onOpen={()=>{setDraft('');setPage('host')}}/>:<Wizard onCancel={()=>setPage('library')} onFinish={()=>{adapter.importProject();setPage('library')}}/>}</main>
   </div>
 }
