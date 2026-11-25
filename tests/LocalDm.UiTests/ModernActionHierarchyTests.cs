@@ -47,4 +47,4 @@ public sealed class ModernActionHierarchyTests
                 Assert.InRange(Count(host.StopCommand), 0, 1);
             }
         });
-
+}

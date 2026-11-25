@@ -78,13 +78,13 @@ public sealed class TextSubmissionTests
             Directory.CreateDirectory(legacyDirectory);
             var legacyFile = Path.Combine(legacyDirectory, "legacy.bin");
             byte[] legacyBytes = [1, 2, 3, 4];
-            await File.WriteAllBytesAsync(legacyFile, legacyBytes);
-            await File.WriteAllTextAsync(settingsPath, """{"ModelProvider":"Magpie","CallerKeyRef":"legacy.bin","ModelId":"magpie/example"}""");
+            await File.WriteAllBytesAsync(legacyFile, legacyBytes, TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(settingsPath, """{"ModelProvider":"Magpie","CallerKeyRef":"legacy.bin","ModelId":"magpie/example"}""", TestContext.Current.CancellationToken);
             await store.RetireLegacyModelSettingsAsync(TestContext.Current.CancellationToken);
             var saved = await File.ReadAllTextAsync(settingsPath, TestContext.Current.CancellationToken);
             Assert.DoesNotContain(plainKey, saved, StringComparison.Ordinal);
             Assert.DoesNotContain("legacy.bin", saved, StringComparison.Ordinal);
-            Assert.Equal(legacyBytes, await File.ReadAllBytesAsync(legacyFile));
+            Assert.Equal(legacyBytes, await File.ReadAllBytesAsync(legacyFile, TestContext.Current.CancellationToken));
             Assert.Null(typeof(SettingsStore).GetMethod("SaveCallerKey"));
             Assert.Null(typeof(SettingsStore).GetMethod("LoadCallerKey"));
         }

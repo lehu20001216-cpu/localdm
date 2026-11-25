@@ -53,4 +53,4 @@ public sealed class ModernTypographyContractTests
                 await UiScaleVisualTests.WaitForRenderAsync();
             }
         });
-
+}
