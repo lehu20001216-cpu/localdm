@@ -63,6 +63,13 @@ void main() {
       await tester.dragFrom(Offset(rect.left - 8, rect.center.dy), const Offset(80, 0));
       await tester.pump();
       expect(app.scratchPanelFraction, before);
+      // 范围外拖动由真实阅读器接收，其中包含双击判定和滚动手势。
+      // 先推进测试时钟越过手势判定期，再等待滚动动画结束；不能在手势仍活动时销毁组件。
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(app.scratchPanelFraction, before);
+      expect(app.scratchpadPage, page);
+      expect(app.scratchpadPageCount, count);
       await tester.pumpWidget(const SizedBox.shrink());
       app.dispose();
     });
