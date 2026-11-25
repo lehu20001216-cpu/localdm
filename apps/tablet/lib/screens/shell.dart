@@ -251,8 +251,8 @@ class OfflineBanner extends StatelessWidget {
                     Expanded(
                       child: Text(
                           app.linkFailure == null
-                              ? '和电脑断开了，正在重连。已经打开过的页还能看。'
-                              : '和电脑断开了：${app.linkFailureText} 已经打开过的页还能看。',
+                              ? '和电脑断开了，正在重连。仅能读取已验证的本地资源，授权为上次同步状态。'
+                              : '和电脑断开了：${app.linkFailureText} 仅能读取已验证的本地资源，授权为上次同步状态。',
                           style: TextStyle(color: scheme.onSurface, fontSize: 15)),
                     ),
                     TextButton(

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as image_codec;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +13,7 @@ import 'android_ink.dart';
 import 'api.dart';
 import 'card_store.dart';
 import 'models.dart';
+import 'offline_reader_cache.dart';
 import 'pencil_kit.dart';
 import 'reader_notes.dart';
 
@@ -194,6 +197,16 @@ class AppState extends ChangeNotifier {
 
   /// 线索卡本地存档与准备进度：[cardsPrepared] / [cardsToPrepare]，两者相等就是都准备好了。
   CardStore cardStore = CardStore();
+  OfflineReaderCache readerCache = OfflineReaderCache();
+  Map<String, dynamic>? _confirmedReaderBook;
+  Map<String, dynamic>? _confirmedReaderCatalog;
+  String? _readerCacheIdentity;
+  Set<String> _readerCachePaths = {};
+  int _readerCacheEpoch = 0;
+  bool _catalogConfirmedSinceConnect = false;
+  bool _readerSnapshotRestored = false;
+  bool get readerCacheAvailable => _readerCacheIdentity != null;
+  bool get readerCacheCanPrepare => online && api != null && readerCacheAvailable;
   int cardsPrepared = 0;
   int cardsToPrepare = 0;
   bool _preparingCards = false;
@@ -246,7 +259,6 @@ class AppState extends ChangeNotifier {
     textMode = q['text'] == '1' || (q['text'] == null && textMode);
     immersive = q['immersive'] == '1';
     online = q['offline'] != '1';
-    _offlineCenter = page;
     hostSpeaking = q['speaking'] == '1';
     pendingSheet = q['sheet'];
     showDebug = (q.containsKey('stage') || q['debug'] == '1') && q['clean'] != '1';
@@ -278,6 +290,8 @@ class AppState extends ChangeNotifier {
     final trimmed = normalizeAddress(address);
     if (trimmed.isEmpty) return;
     final token = ++_connectToken;
+    _resetReaderAuthorization(forget: false);
+    _catalogConfirmedSinceConnect = false;
     _poller?.cancel();
     _poller = null;
     api?.close();
@@ -310,12 +324,17 @@ class AppState extends ChangeNotifier {
     api = TabletApi(Uri.parse('http://$trimmed/'), deviceId);
     await poll();
     if (token != _connectToken) return;
+    if (!online && !_catalogConfirmedSinceConnect && linkFailure != LinkFailure.notLocalDm) {
+      await _restoreReaderSnapshot(api!, token);
+    }
+    if (token != _connectToken) return;
     _poller?.cancel();
     _poller = Timer.periodic(pollEvery, (_) => poll());
   }
 
   /// 断开当前电脑，回到扫码/输地址页。
   Future<void> disconnect() async {
+    _resetReaderAuthorization();
     ++_connectToken;
     _poller?.cancel();
     _poller = null;
@@ -340,6 +359,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _resetReaderAuthorization(forget: false);
     ++_connectToken;
     _poller?.cancel();
     _poller = null;
@@ -361,12 +381,17 @@ class AppState extends ChangeNotifier {
       // 等回来时可能已换了电脑或断开：旧连接的结果不能写进新状态。
       if (token != _connectToken || !identical(api, this.api)) return;
       if (cat == null) throw StateError('catalog');
+      _catalogConfirmedSinceConnect = true;
+      final wasOffline = !online;
       final previousTitle = catalog.storyTitle;
       final previousGen = _generation;
       catalog = Catalog.fromJson(cat);
+      _confirmedReaderCatalog = cat;
       _generation = catalog.generation;
       final genChanged = previousGen != null && previousGen != catalog.generation;
       if (genChanged) {
+        _resetReaderAuthorization();
+        _confirmedReaderCatalog = cat;
         // 重新开始本局沿用同一个存档 ID、序号从 1 重数：只看 sessionId 认不出来，旧对话和读取位置要在这里清掉。
         messages.clear();
         _resetCardViews();
@@ -386,7 +411,7 @@ class AppState extends ChangeNotifier {
         _leaveRole(Stage.waitingStory);
       } else if (catalog.storyState == 'Preparing') {
         _leaveRole(Stage.preparing);
-      } else if (stage == Stage.waitingStory || stage == Stage.preparing || previousTitle != catalog.storyTitle || genChanged || _bookReloadPending) {
+      } else if (stage == Stage.waitingStory || stage == Stage.preparing || previousTitle != catalog.storyTitle || genChanged || _bookReloadPending || _readerSnapshotRestored || (wasOffline && _confirmedReaderBook != null)) {
         // 电脑上换了剧本、重新开始本局、或刚准备好：认领还在（App 重启）就直接回到阅读页，否则回选角色页。
         _bookReloadPending = true;
         final loaded = await _loadBook(api);
@@ -416,6 +441,11 @@ class AppState extends ChangeNotifier {
       if (!online) {
         online = true;
       }
+      if (stage == Stage.inGame) {
+        await _syncReaderCache(api, forceRefresh: wasOffline || _readerSnapshotRestored);
+      }
+      if (token != _connectToken || !identical(api, this.api)) return;
+      _readerSnapshotRestored = false;
       notifyListeners();
     } catch (error) {
       if (token != _connectToken || !identical(api, this.api)) return; // 旧连接出错与新连接无关
@@ -424,7 +454,7 @@ class AppState extends ChangeNotifier {
       reconnectAttempt++;
       if (online && reconnectAttempt >= 3) {
         online = false;
-        _offlineCenter = page;
+        readerCache.cancel();
       }
       notifyListeners();
       // 连续失败时丢弃可能失效的 keep-alive 连接；下一轮 poll 使用新客户端。
@@ -456,6 +486,7 @@ class AppState extends ChangeNotifier {
     unawaited(readerNotes.bind(null, null));
     final switchedFromKnown = _sessionId != null;
     if (switchedFromKnown) {
+      _resetReaderAuthorization();
       _resetCardViews();
     }
     final resetMessages = switchedFromKnown || _nextSequence != 0;
@@ -509,6 +540,7 @@ class AppState extends ChangeNotifier {
 
   void _leaveRole(Stage next) {
     if (stage == Stage.connect) return;
+    _resetReaderAuthorization();
     myRoleId = null;
     openedPages = 0;
     page = 1;
@@ -553,6 +585,7 @@ class AppState extends ChangeNotifier {
     } else if (rolePageCount == 0) {
       textMode = true;
     }
+    _confirmedReaderBook = j;
     return true;
   }
 
@@ -560,12 +593,17 @@ class AppState extends ChangeNotifier {
   /// 不同剧本、角色、局的原稿共用同一路径，Flutter 按网址缓存解码后的图，所以网址带上这三样，换了就不会拿到旧图。
   /// 线索卡卡面：本地存过就读本地文件，否则照旧走网络。
   ImageProvider cardImage(String cardId, String side) {
+    if (api != null && !online) {
+      final path = '/tablet/cards/${Uri.encodeComponent(cardId)}/$side';
+      return readerCache.image(path) ?? image(path, 'assets/fake/${cardId}_$side.jpg');
+    }
     final key = _cardKey(cardId, side);
     return (key == null ? null : cardStore.image(key)) ?? image('/tablet/cards/${Uri.encodeComponent(cardId)}/$side', 'assets/fake/${cardId}_$side.jpg');
   }
 
   /// iPad 原生画布用：卡面本地文件的 file:// 网址；不是卡面或还没存就返回 null。
   String? localCardUrl(String apiPath) {
+    if (api != null && !online) return readerCache.fileUrl(apiPath);
     final m = RegExp(r'^/tablet/cards/([^/]+)/(front|back)$').firstMatch(apiPath);
     if (m == null) return null;
     final key = _cardKey(Uri.decodeComponent(m.group(1)!), m.group(2)!);
@@ -625,6 +663,7 @@ class AppState extends ChangeNotifier {
   }
 
   ImageProvider image(String apiPath, String fakeAsset) =>
+      (api != null && !online ? readerCache.image(apiPath) : null) ??
       api?.image('$apiPath?v=${Uri.encodeQueryComponent('${catalog.storyTitle}|${catalog.generation}|${catalog.sessionId ?? _sessionId}|$myRoleId')}') ??
       AssetImage(fakeAsset);
 
@@ -802,6 +841,7 @@ class AppState extends ChangeNotifier {
   void stopSpeaking() => api?.post('/tablet/say/stop').ignore();
 
   void release() {
+    _resetReaderAuthorization();
     api?.post('/tablet/release').ignore();
     catalog.claimedRoles.remove(myRoleId);
     myRoleId = null;
@@ -864,6 +904,7 @@ class AppState extends ChangeNotifier {
 
   /// 按住翻开：只有下一页能翻，返回是否翻开。
   bool openPage(int p) {
+    if (api != null && !online) return false; // 离线不能扩大最后一次确认的授权。
     if (p != openedPages + 1) return false;
     openedPages = p;
     final api = this.api;
@@ -893,6 +934,9 @@ class AppState extends ChangeNotifier {
       final j = await api.json('/tablet/role/book');
       if (j == null || !identical(api, this.api) || myRoleId != role || _generation != generation) return;
       book = RoleBook.fromJson(j);
+      _confirmedReaderBook = j;
+      await _syncReaderCache(api);
+      if (!identical(api, this.api)) return;
       notifyListeners();
     } catch (_) {}
   }
@@ -930,12 +974,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  int _offlineCenter = 1;
-
   void setOnline(bool value) {
     online = value;
+    if (!value) readerCache.cancel();
     reconnectAttempt = value ? 0 : 1;
-    _offlineCenter = page;
     notifyListeners();
   }
 
@@ -1183,8 +1225,165 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// 断线时还能看的页：内存里只留断线那一刻当前页前后各 2 页。
-  bool pageCached(int p) => online || (p - _offlineCenter).abs() <= 2;
+  String _readerPagePath(int p, String kind) => '/tablet/$kind/source/$p';
+
+  /// 已验证的持久化资源与在线可访问性是不同的状态。
+  bool pageCached(int p, {String kind = 'role'}) => readerCache.has(_readerPagePath(p, kind));
+  bool pageAvailable(int p, {String kind = 'role'}) =>
+      p > 0 && (api == null || online || pageCached(p, kind: kind));
+
+  String? localReaderUrl(String path) => online ? null : readerCache.fileUrl(path);
+
+  void _resetReaderAuthorization({bool forget = true}) {
+    ++_readerCacheEpoch;
+    readerCache.invalidate();
+    _readerCacheIdentity = null;
+    _readerCachePaths = {};
+    _confirmedReaderBook = null;
+    _confirmedReaderCatalog = null;
+    _readerSnapshotRestored = false;
+    final current = api;
+    if (forget && current != null) {
+      unawaited(readerCache.forgetSnapshot(current.base.toString(), current.device).catchError((Object _) {}));
+    }
+  }
+
+  ReaderCacheScope? _readerScope(TabletApi client, Catalog cat, Map<String, dynamic> roleBook) {
+    final session = cat.sessionId;
+    final role = roleBook['roleId'] as String?;
+    if (cat.storyState != 'Ready' || session == null || session.isEmpty ||
+        role == null || role.isEmpty || cat.storyTitle != roleBook['storyTitle'] ||
+        (cat.mine == null ? !cat.claimedRoles.contains(role) : cat.mine != role)) return null;
+    return ReaderCacheScope(server: client.base.toString(), device: client.device,
+        package: cat.storyTitle, session: session, role: role, generation: cat.generation);
+  }
+
+  Set<String> _authorizedReaderPaths(Catalog cat, Map<String, dynamic> roleBook) {
+    final source = (roleBook['sourcePageCount'] as int? ?? 0).clamp(0, 100000);
+    final opened = (roleBook['openedPages'] as int? ?? 0).clamp(0, source);
+    final handbook = (roleBook['publicHandbookPageCount'] as int? ??
+        roleBook['handbookPageCount'] as int? ?? 0).clamp(0, 100000);
+    final review = roleBook['truthUnlocked'] == true
+        ? (roleBook['truthPageCount'] as int? ?? 0).clamp(0, 100000) : 0;
+    return {
+      for (var i = 1; i <= opened; i++) '/tablet/role/source/$i',
+      for (var i = 1; i <= handbook; i++) '/tablet/handbook/source/$i',
+      for (var i = 1; i <= review; i++) '/tablet/truth/source/$i',
+      for (final card in cat.cards.where((card) => card.isAvailable))
+        for (final side in ['front', if (card.hasBack) 'back'])
+          '/tablet/cards/${Uri.encodeComponent(card.cardId)}/$side',
+    };
+  }
+
+  Future<void> _syncReaderCache(TabletApi client, {bool forceRefresh = false}) async {
+    final roleBook = _confirmedReaderBook;
+    final catJson = _confirmedReaderCatalog;
+    if (roleBook == null || catJson == null || !identical(api, client) || stage != Stage.inGame) return;
+    final cat = Catalog.fromJson(catJson);
+    final scope = _readerScope(client, cat, roleBook);
+    if (scope == null || scope.role != myRoleId || scope.session != _sessionId ||
+        scope.generation != _generation) {
+      _resetReaderAuthorization();
+      return;
+    }
+    final paths = _authorizedReaderPaths(cat, roleBook);
+    final sameIdentity = _readerCacheIdentity == scope.identity;
+    if (sameIdentity && !forceRefresh && setEquals(paths, _readerCachePaths)) return;
+    final epoch = ++_readerCacheEpoch;
+    _readerCacheIdentity = scope.identity;
+    _readerCachePaths = paths;
+    bool current() => identical(api, client) && epoch == _readerCacheEpoch &&
+        myRoleId == scope.role && _sessionId == scope.session && _generation == scope.generation;
+    // 重新联网须重新验证资源，不能只靠可能重置的服务端 generation 判断跨重启版本。
+    await readerCache.activate(scope, paths, reuse: sameIdentity && !forceRefresh);
+    if (!current()) return;
+    try {
+      await readerCache.saveSnapshot(scope.server, scope.device, {
+        'identity': scope.identity, 'catalog': catJson, 'book': roleBook,
+        'page': page, 'textMode': textMode,
+      }, current);
+    } catch (_) {
+      // 缓存不可用不能让在线阅读或轮询失败。
+    }
+  }
+
+  Future<void> _restoreReaderSnapshot(TabletApi client, int token) async {
+    try {
+      final saved = await readerCache.readSnapshot(client.base.toString(), client.device);
+      if (saved == null || token != _connectToken || !identical(api, client) ||
+          _catalogConfirmedSinceConnect) return;
+      final catJson = saved['catalog'] as Map<String, dynamic>;
+      final roleBook = saved['book'] as Map<String, dynamic>;
+      final cat = Catalog.fromJson(catJson);
+      final scope = _readerScope(client, cat, roleBook);
+      if (scope == null || saved['identity'] != scope.identity) return;
+      final paths = _authorizedReaderPaths(cat, roleBook);
+      final epoch = ++_readerCacheEpoch;
+      await readerCache.activate(scope, paths);
+      if (token != _connectToken || epoch != _readerCacheEpoch || !identical(api, client)) return;
+      catalog = cat;
+      book = RoleBook.fromJson(roleBook);
+      _confirmedReaderCatalog = catJson;
+      _confirmedReaderBook = roleBook;
+      _readerCacheIdentity = scope.identity;
+      _readerCachePaths = paths;
+      _sessionId = scope.session;
+      _generation = scope.generation;
+      myRoleId = scope.role;
+      rolePageCount = roleBook['sourcePageCount'] as int;
+      openedPages = roleBook['openedPages'] as int;
+      handbookPageCount = roleBook['publicHandbookPageCount'] as int? ?? roleBook['handbookPageCount'] as int? ?? 0;
+      truthUnlocked = roleBook['truthUnlocked'] == true;
+      truthPageCount = truthUnlocked ? roleBook['truthPageCount'] as int? ?? 0 : 0;
+      page = (saved['page'] as int? ?? 1).clamp(1, rolePageCount < 1 ? 1 : rolePageCount);
+      textMode = rolePageCount == 0 || saved['textMode'] == true;
+      isAdmin = false;
+      speakerAll = false;
+      section = Section.book;
+      stage = Stage.inGame;
+      online = false;
+      _readerSnapshotRestored = true;
+      unawaited(bindReaderNotes());
+      notifyListeners();
+    } catch (_) {
+      // 无法验证快照时保持等待连接页，不显示任何旧资源。
+      if (token == _connectToken && identical(api, client)) _resetReaderAuthorization(forget: false);
+    }
+  }
+
+  Future<void> prepareReaderCache() async {
+    final client = api;
+    if (client == null || !readerCacheCanPrepare || readerCache.busy) return;
+    final epoch = _readerCacheEpoch;
+    bool current() => identical(api, client) && epoch == _readerCacheEpoch && online;
+    final work = readerCache.prepare((path) async {
+      if (!current() || !_readerCachePaths.contains(path)) return null;
+      final bytes = await client.imageBytes(path);
+      if (bytes == null || !current() || !_readerCachePaths.contains(path)) return null;
+      final data = Uint8List.fromList(bytes);
+      // HTTP 200 仍可能返回破损图片，必须先能真实解码。
+      final codec = await image_codec.instantiateImageCodec(data, targetWidth: 1, targetHeight: 1);
+      try {
+        final frame = await codec.getNextFrame();
+        frame.image.dispose();
+      } finally { codec.dispose(); }
+      return current() ? data : null;
+    }, onProgress: () { if (current()) notifyListeners(); });
+    notifyListeners();
+    await work;
+    if (current()) notifyListeners();
+  }
+
+  void cancelReaderCache() {
+    readerCache.cancel();
+    notifyListeners();
+  }
+
+  Future<void> clearReaderCache() async {
+    final epoch = _readerCacheEpoch;
+    await readerCache.clear();
+    if (epoch == _readerCacheEpoch) notifyListeners();
+  }
 }
 
 enum ThemeModePref { system, light, dark }

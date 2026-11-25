@@ -96,6 +96,20 @@ Future<void> showReadingSheet(BuildContext context) => _sheet(context, (context)
             onSelectionChanged: (v) => app.update(() => app.themePref = v.first),
           ),
         ),
+        if (app.readerCacheAvailable) ...[
+          const Divider(),
+          Text('离线阅读准备', style: Theme.of(context).textTheme.titleMedium),
+          Text('已验证并存储 ${app.readerCache.ready}/${app.readerCache.total} 项；缺少 ${app.readerCache.missing} 项。仅包括最后确认已授权的资源。'),
+          if (app.readerCache.busy && app.readerCache.total > 0)
+            LinearProgressIndicator(value: app.readerCache.ready / app.readerCache.total),
+          if (app.readerCache.lastError != null) Text(app.readerCache.lastError!),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton(onPressed: app.readerCacheCanPrepare && !app.readerCache.busy ? app.prepareReaderCache : null,
+              child: Text(app.readerCache.complete ? '检查已存资源' : '准备 / 重试离线资源')),
+            if (app.readerCache.busy) TextButton(onPressed: app.cancelReaderCache, child: const Text('取消下载')),
+            TextButton(onPressed: app.readerCache.busy ? null : app.clearReaderCache, child: const Text('清理本局缓存')),
+          ]),
+        ],
         const SizedBox(height: 8),
         Text('屏幕在 App 打开期间保持常亮。字号和读到哪页会存到电脑上，换天再开也在原处。',
             style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14, height: 1.5)),
