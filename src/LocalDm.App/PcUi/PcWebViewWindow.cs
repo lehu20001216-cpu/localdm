@@ -12,8 +12,7 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace LocalDm.App.PcUi;
 
-/// <summary>Actual local WebView2 window. Currently hosts the read-only migration slice;
-/// not yet registered as the application's default startup window.</summary>
+/// <summary>Local WebView2 candidate with native window controls and explicit host routing.</summary>
 public sealed class PcWebViewWindow : Window
 {
     private readonly string _assets;
@@ -202,7 +201,7 @@ public sealed class PcWebViewWindow : Window
                 else
                 { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
             };
-            core.ProcessFailed += (_, _) => { _documentLoaded = false; _updates.Stop(); ShowFailure(); };
+            core.ProcessFailed += (_, _) => { _documentLoaded = false; _updates.Stop(); ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。")); };
             core.Navigate(PcIpcGuard.DocumentUri);
         }
         catch
