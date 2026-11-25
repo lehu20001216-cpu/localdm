@@ -37,4 +37,16 @@ void main() {
     expect(corrupted.has(far), isFalse);
     expect(corrupted.ready, 0);
   });
+  test('verified_cache_returns_independent_bytes_and_keeps_verified_content_after_consumer_mutation', () async {
+    final cache = OfflineReaderCache.at(dir.path);
+    await cache.activate(scope, {first});
+    await cache.prepare((_) async => Uint8List.fromList([1, 2, 3, 4]));
+    final returned = cache.bytes(first)!;
+    returned[0] = 99;
+    expect(cache.bytes(first), [1, 2, 3, 4]);
+    expect(cache.complete, isTrue);
+    final reopened = OfflineReaderCache.at(dir.path);
+    await reopened.activate(scope, {first});
+    expect(reopened.bytes(first), [1, 2, 3, 4]);
+  });
 }

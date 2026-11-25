@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -62,6 +63,15 @@ void main() {
     expect(app.pageAvailable(10), isFalse);
     expect(app.openPage(10), isFalse);
     expect(app.readerCache.bytes('/tablet/role/source/9'), isA<Uint8List>());
+    expect(app.image('/tablet/role/source/9', 'unused'), isA<MemoryImage>());
+    for (final provider in [
+      app.image('/tablet/role/source/10', 'unused'),
+      app.cardImage('synthetic-unavailable', 'front'),
+    ]) {
+      expect(provider, isNot(isA<NetworkImage>()));
+      expect(provider, isNot(isA<AssetImage>()));
+      await expectLater(provider.obtainKey(ImageConfiguration.empty), throwsStateError);
+    }
     mine = '';
     await app.poll();
     expect(app.stage, Stage.pickRole);
