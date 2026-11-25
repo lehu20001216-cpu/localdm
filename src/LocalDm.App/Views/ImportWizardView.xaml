@@ -80,8 +80,8 @@
                     <ItemsControl x:Name="GroupList" ItemsSource="{Binding Groups}" Margin="0,4,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                                        CornerRadius="14" Padding="20,14" Margin="0,0,0,10">
+                                <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1"
+                                        CornerRadius="0" Padding="0,12" Margin="0,0,0,8">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -284,14 +284,14 @@
 
                 <!-- ===== ⑤ 完成 ===== -->
                 <StackPanel Visibility="{Binding IsDoneStep, Converter={StaticResource BoolToVisibility}}">
-                    <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                            CornerRadius="16" Padding="24,22">
+                    <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1"
+                            CornerRadius="0" Padding="0,16">
                         <StackPanel>
                             <TextBlock x:Name="ReadinessLabel"
                                        Text="{Binding ReadinessText, Converter={StaticResource ReadinessTextConverter}}"
                                        FontSize="{StaticResource TypeEmphasis}" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
                             <Button x:Name="OpenBuiltButton" Content="打开这一本"
-                                    Command="{Binding OpenBuiltCommand}" Style="{StaticResource SealButton}"
+                                    Command="{Binding OpenBuiltCommand}" Style="{StaticResource PrimaryActionButton}"
                                     HorizontalAlignment="Left" Padding="24,12" Margin="0,16,0,0" />
                         </StackPanel>
                     </Border>
@@ -302,15 +302,15 @@
                         <ItemsControl x:Name="CardGroupList" ItemsSource="{Binding CardGroups}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                                            CornerRadius="14" Padding="20,14" Margin="0,0,0,10">
+                                    <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1"
+                                            CornerRadius="0" Padding="0,12" Margin="0,0,0,8">
                                         <StackPanel>
                                             <DockPanel>
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                                                     <CheckBox Content="按角色领取" IsChecked="{Binding RequiresGrant, Mode=TwoWay}" Margin="0,0,16,0" />
                                                     <CheckBox Content="翻转正反面" IsChecked="{Binding Flipped, Mode=TwoWay}" />
-                                                </StackPanel>
-                                                <TextBlock FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}">
+                                                </WrapPanel>
+                                                <TextBlock FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap">
                                                     <Run Text="{Binding Name, Mode=OneWay}" />
                                                     <Run Text="{Binding Summary, Mode=OneWay}" FontSize="{StaticResource TypeCaption}" FontWeight="Normal"
                                                          Foreground="{DynamicResource InkSoft}" />
@@ -320,7 +320,7 @@
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
                                                         <StackPanel Margin="0,8,0,0">
-                                                            <StackPanel Orientation="Horizontal">
+                                                            <WrapPanel>
                                                                 <TextBlock Text="{Binding Name}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center" MinWidth="140" />
                                                                 <TextBox Text="{Binding Rows, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="32" Margin="8,0,4,0"
                                                                          VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
@@ -330,8 +330,9 @@
                                                                 <TextBlock Text="{Binding Summary}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center" Margin="0,0,12,0" />
                                                                 <CheckBox Content="卡面左右镜像" IsChecked="{Binding Mirrored, Mode=TwoWay}" VerticalAlignment="Center"
                                                                           Visibility="{Binding HasFace, Converter={StaticResource BoolToVisibility}}" />
-                                                            </StackPanel>
-                                                            <ItemsControl ItemsSource="{Binding Cells}" Margin="0,6,0,0" HorizontalAlignment="Left">
+                                                            </WrapPanel>
+                                                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                                            <ItemsControl ItemsSource="{Binding Cells}" Margin="0,8,0,0" HorizontalAlignment="Left">
                                                                 <ItemsControl.ItemsPanel>
                                                                     <ItemsPanelTemplate>
                                                                         <UniformGrid Columns="{Binding Columns}" />
@@ -351,6 +352,7 @@
                                                                     </DataTemplate>
                                                                 </ItemsControl.ItemTemplate>
                                                             </ItemsControl>
+                                                            </ScrollViewer>
                                                         </StackPanel>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>

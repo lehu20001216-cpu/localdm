@@ -551,7 +551,9 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <Style x:Key="SinglePrimaryActionGroup" TargetType="Panel">
+    <Style x:Key="SinglePrimaryActionGroup" TargetType="UniformGrid">
+        <Setter Property="Columns" Value="1" />
+        <Setter Property="Rows" Value="0" />
         <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
     </Style>

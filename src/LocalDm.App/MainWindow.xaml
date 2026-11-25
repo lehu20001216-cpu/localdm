@@ -73,10 +73,29 @@
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                     <TextBlock Text="{Binding ModelStatusLine}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center"
                                Margin="0,0,12,0" />
-                    <Button x:Name="RailStopButton" DataContext="{Binding Host}"
-                            Command="{Binding StopCommand}" Content="停止" AutomationProperties.Name="停止"
-                            Style="{StaticResource TopBarButton}" Margin="0,0,6,0"
-                            Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" />
+                    <Button x:Name="RailStopButton" Command="{Binding Host.StopCommand}" Content="停止" AutomationProperties.Name="停止" Margin="0,0,8,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource TopBarButton}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding Host.ShowStop}" Value="True" />
+                                            <Condition Binding="{Binding IsHostActive}" Value="False" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding Host.ShowStop}" Value="True" />
+                                            <Condition Binding="{Binding Host.ShowConversation}" Value="False" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <Button x:Name="NavTablet" Content="平板连接" AutomationProperties.Name="平板"
                             Click="OnTabletEntryClick" Style="{StaticResource TopBarButton}" Margin="0,0,6,0" />
                     <Button x:Name="PhaseDial" Content="环节详情" AutomationProperties.Name="环节面板"
@@ -145,8 +164,22 @@
                 Visibility="{Binding IsHostActive, Converter={StaticResource BoolToVisibility}}">
             <DockPanel LastChildFill="True">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                    <Button Command="{Binding Host.ShowPublicHandbookCommand}" Content="流程手册"
-                            Style="{StaticResource TopBarButton}" Margin="0,0,6,0" />
+                    <Button Command="{Binding Host.ShowPublicHandbookCommand}" Content="流程手册" Margin="0,0,8,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource TopBarButton}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding Host.HasPublicHandbook}" Value="True" />
+                                            <Condition Binding="{Binding Host.ShowBackToChat}" Value="False" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <Button Command="{Binding Host.ShowMaterialsCommand}" Content="已公开材料"
                             Style="{StaticResource TopBarButton}" Margin="0,0,10,0" />
                 </StackPanel>
@@ -445,19 +478,14 @@
                         <TextBlock Text="{Binding RestartWarning}" FontSize="{StaticResource TypeBody}" LineHeight="23" TextWrapping="Wrap"
                                    LineStackingStrategy="BlockLineHeight"
                                    Foreground="{DynamicResource InkSoft}" Margin="0,10,0,24" />
-                        <Grid Style="{StaticResource SinglePrimaryActionGroup}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="8" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" Content="取消" Command="{Binding CancelRestartCommand}"
-                                    Style="{StaticResource QuietButton}" Padding="{StaticResource PadButtonLarge}" Margin="0" />
-                            <Button x:Name="ConfirmRestartButton" Grid.Column="2" Content="确认重来"
+                        <UniformGrid Style="{StaticResource SinglePrimaryActionGroup}" Rows="1" Columns="2">
+                            <Button Content="取消" Command="{Binding CancelRestartCommand}"
+                                    Style="{StaticResource QuietButton}" Padding="{StaticResource PadButtonLarge}" Margin="0,0,4,0" />
+                            <Button x:Name="ConfirmRestartButton" Content="确认重来"
                                     Command="{Binding ConfirmRestartCommand}"
-                                    Style="{StaticResource PrimaryActionButton}" Padding="{StaticResource PadButtonLarge}" Margin="0"
+                                    Style="{StaticResource PrimaryActionButton}" Padding="{StaticResource PadButtonLarge}" Margin="4,0,0,0"
                                     IsEnabled="{Binding CanRestart}" />
-                        </Grid>
+                        </UniformGrid>
                     </StackPanel>
                 </Border>
             </Grid>
@@ -478,11 +506,12 @@
                         BorderBrush="{DynamicResource Rule}" BorderThickness="1"
                         CornerRadius="12" Padding="6">
                     <Grid>
-                        <views:TabletJoinPanel x:Name="InWindowTabletJoinPanel" DataContext="{Binding Library.Tablet}" />
-                        <Button x:Name="CloseTabletSheetButton" Click="OnCloseTabletSheetClick"
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <views:TabletJoinPanel x:Name="InWindowTabletJoinPanel" Grid.Row="1" DataContext="{Binding Library.Tablet}" />
+                        <Button x:Name="CloseTabletSheetButton" Grid.Row="0" Click="OnCloseTabletSheetClick"
                                 AutomationProperties.Name="关闭平板面板" ToolTip="关闭（Esc）"
                                 Style="{StaticResource IconButton}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                Margin="0,12,12,0">
+                                Margin="0,4,4,0">
                             <Path Data="M3,3 L13,13 M13,3 L3,13" Style="{StaticResource LinearIcon}"  />
                         </Button>
                     </Grid>

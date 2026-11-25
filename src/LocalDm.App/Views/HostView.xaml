@@ -41,6 +41,8 @@
                     <TextBlock Text="{Binding MaterialsTitle}" Style="{StaticResource DisplaySmall}" FontSize="{StaticResource TypeTitle}"
                                VerticalAlignment="Center"
                                Visibility="{Binding ShowMaterials, Converter={StaticResource BoolToVisibility}}" />
+                    <TextBlock Text="公开流程手册" Style="{StaticResource DisplaySmall}" FontSize="{StaticResource TypeTitle}"
+                               VerticalAlignment="Center" Visibility="{Binding ShowPublicHandbook, Converter={StaticResource BoolToVisibility}}" />
                     <!-- 主持人在朗读时出现；空闲不显示，不占注意力 -->
                     <Border x:Name="SpeakingPill" CornerRadius="13" Padding="10,4,12,4" Margin="16,0,0,0"
                             VerticalAlignment="Center" Background="{DynamicResource SealWash}"

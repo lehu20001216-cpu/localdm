@@ -12,7 +12,7 @@
 
     <!-- 平板加入：左下角「平板」点开，不长期占剧本库的位置 -->
     <ScrollViewer x:Name="TabletJoinScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="TabletJoinCard" Margin="20,24,20,22" Width="340">
+        <StackPanel x:Name="TabletJoinCard" Margin="20,16,20,24" Width="340">
             <TextBlock x:Name="TabletJoinHeadline" Text="{Binding Headline}" Style="{StaticResource DisplaySmall}"
                        FontSize="{StaticResource TypeTitle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
 
@@ -63,14 +63,14 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,6,8,0">
+                            <WrapPanel Margin="0,8,8,0">
                                 <Button Content="{Binding DisplayName, StringFormat=释放「{0}」}" Command="{Binding ReleaseCommand}"
                                         Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
                                         ToolTip="平板认不回这个角色时点这里，再在平板上重新选它；翻开的页要重新翻" />
                                 <Button Content="{Binding AdminLabel}" Command="{Binding ToggleAdminCommand}"
                                         Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}" Margin="4,0,0,0"
                                         ToolTip="授予或撤销该平板的「全体」发言权限" />
-                            </StackPanel>
+                            </WrapPanel>
                             <Expander Margin="0,6,0,0" Padding="0"
                                       AutomationProperties.AutomationId="{Binding AutomationId}"
                                       Visibility="{Binding DataContext.HasPrivateCards, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}">
@@ -81,8 +81,8 @@
                                 <ItemsControl ItemsSource="{Binding PrivateCards}" Margin="0,4,0,0">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Background="{DynamicResource Bubble}" CornerRadius="8"
-                                                    Padding="8,5" Margin="0,0,0,4">
+                                            <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" CornerRadius="0"
+                                                    Padding="0,8" Margin="0,0,0,4">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
