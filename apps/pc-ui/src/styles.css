@@ -366,3 +366,54 @@ select,input:not([type=checkbox]):not([type=search]) { min-width:0; border:1px s
   .preview-tab-list[data-slot=tabs-list] { height:32px; margin:0 var(--s3) var(--s1); }
   .preview-footer { padding:var(--s2) var(--s3); gap:var(--s1); }
 }
+
+/* Voice / model composer: reuse the approved five material surfaces and Radix portals. */
+.composer-voice-controls,.composer-model-controls { display:flex; align-items:center; flex:none; min-width:0; gap:var(--s1); }
+.composer-spacer { flex:1; min-width:0; }
+.composer-toolbar { container-type:inline-size; }
+.composer-toolbar .composer-tools { display:none; }
+@container (min-width:720px) { .composer-toolbar .composer-tools { display:flex; } }
+.composer-toolbar [data-slot=select-trigger] { height:28px; padding:0 var(--s2); font-size:var(--type-caption); line-height:var(--line-caption); border-color:var(--line-standard); background:var(--layer-field); box-shadow:none; gap:var(--s1); }
+.composer-toolbar .composer-model { max-width:156px; }
+.composer-toolbar .composer-effort { max-width:104px; }
+.composer-toolbar [data-slot=select-value] { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.composer-toolbar [data-slot=select-trigger]:hover { background:var(--selected); border-color:var(--line-strong); }
+.composer-model-menu { min-width:220px; }
+.model-menu-note { padding:var(--s2); color:var(--muted-text); font-size:var(--type-caption); line-height:var(--line-caption); border-bottom:1px solid var(--line-subtle); }
+.voice-options-trigger { width:36px; gap:0; }
+.voice-options-menu [data-slot=dropdown-menu-radio-item],.voice-options-menu [data-slot=dropdown-menu-checkbox-item] { font-size:var(--type-body); min-height:28px; }
+.request-selection { margin-left:auto; font-weight:400; color:var(--muted-text); white-space:nowrap; font-size:var(--type-caption); }
+.composer-status { display:flex; flex-wrap:nowrap; align-items:center; min-width:0; gap:var(--s2); min-height:28px; padding:0 var(--s1); margin-bottom:var(--s1); font-size:var(--type-caption); line-height:var(--line-caption); color:var(--muted-text); }
+.dictation-status,.audio-status { display:flex; align-items:center; min-width:0; gap:var(--s1); flex:none; }
+.dictation-status { flex:1; }
+.audio-status { flex:0 1 auto; }
+.voice-state-label,.audio-status>span,.speech-rate { white-space:nowrap; }
+.voice-state-label { font-weight:500; color:var(--text); }
+.voice-state-label.error-text { color:var(--error); }
+.dictation-status svg,.audio-status>svg { flex:none; color:var(--subtle-text); }
+.dictation-status [data-testid=dictation-wave] { color:var(--success); }
+.dictation-transcript { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; color:var(--text); }
+.speech-rate { font-variant-numeric:tabular-nums; color:var(--text); }
+.audio-progress { display:block; width:44px; height:4px; background:var(--selected); border-radius:var(--radius-sm); overflow:hidden; flex:none; }
+.audio-progress>span { display:block; height:100%; background:var(--muted-text); border-radius:inherit; }
+.composer-status .feedback { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.composer-status .ui-button { flex:none; }
+@container (max-width:460px) {
+  .composer-toolbar .composer-model { max-width:114px; }
+  .composer-toolbar .composer-effort { max-width:82px; }
+  .composer-toolbar .composer-effort>svg:first-child { display:none; }
+}
+@media(max-width:680px) {
+  .audio-progress { display:none; }
+  .composer-status:has(.dictation-status) .audio-status>svg { display:none; }
+}
+@media(max-height:450px) {
+  .composer-status { height:24px; min-height:24px; margin-bottom:0; }
+  .composer-status .ui-button { height:24px; min-height:24px; }
+  .composer-status .button-size-icon { width:24px; }
+  .composer-status .audio-progress { display:none; }
+  .composer-toolbar .button-size-icon { height:28px; width:28px; }
+  .composer-toolbar .voice-options-trigger { width:32px; }
+  .composer-toolbar { padding-block:var(--s1); }
+  .composer-wrap { padding-block:var(--s1); }
+}
