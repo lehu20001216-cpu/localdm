@@ -53,3 +53,17 @@ pwsh -NoProfile -File scripts/test-pc-ui-scope.ps1
 原型覆盖 I03、I07–I11 的浏览器验证，并为 I05、I12–I14 提供原型侧测试，不宣称生产不变量完成。原型中浏览器无原生窗口权限，窗口控制、真实 DPI、真实语音、CLI、授权与存档等由后续生产阶段验证。现有 WPF 范围测试中旧的全分支路径白名单尚需用户批准迁移；不修改旧断言，不宣称历史六项门禁通过。生产接入前必须明确批准当前原型 HEAD，随后取得历史测试映射以及可能需要的中央 NuGet 配置修改授权。生产部署暂不执行。
 
 共享按钮使用 shadcn/ui 的 Slot + CVA 组件模式及 Zinc 语义 Token，其他原型控件采用统一 CSS 原语及浏览器原生可访问控件。来源 https://github.com/shadcn-ui/ui （MIT）；未复制第三方品牌素材。图标使用 lucide-react。品牌标志直接复用仓库 src/LocalDm.App/Assets/app.ico，前端副本保持同一 Git blob 9ba679f6db8a00f31c547b14345605863b549e08；不依赖外部资源。第二轮统一新增轨道、输入表面、光学高光、轻阴影及边缘 Token，在原有 Zinc 主色基础上提升层次。
+
+## New York 原语迁移与视觉验收
+
+原语采用真实 shadcn/ui New York v4 源码及 Radix 按需包；具体来源、MIT 许可与依赖锁来源位于 src/components/primitives/。保持 MockAdapter 不变。根主题变量同时覆盖 Portal 浮层，结构边框使用 6%/10%/20% 透明度，必要控件继续使用独立高对比边框。原型无 CDN。
+
+从 apps/pc-ui 执行（先停止 dev 服务）：
+
+```powershell
+npm ci
+npx playwright install chromium
+npm run check
+```
+
+完整 Playwright 测试含十张实测截图：test-results 下 visual-evidence 测试的 visual-<HEAD> 子目录及 manifest.json。仅重跑截图时执行 npm run build 与 npm run test:visual。截图来自构建后的本地 Chromium，而非 Windows 真实 DPI 证据。新增依赖锁为公开 npm 锁条目合成；云端 DNS 无法访问 npm registry，尚无安装、测试及截图结果。需本机实测。

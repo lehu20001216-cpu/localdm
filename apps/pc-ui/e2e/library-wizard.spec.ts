@@ -10,7 +10,8 @@ test('原型库搜索及五状态六区域向导真实交互', async ({page}) =>
   await page.getByRole('button',{name:'选择合成目录'}).click()
   for(let i=1;i<5;i++){
     await expect(page.getByTestId('wizard-area-'+i)).toBeVisible()
-    await page.getByRole('checkbox',{name:'确认本步检查'}).check()
+    await page.getByRole('checkbox',{name:'确认本步检查'}).click()
+    await expect(page.getByRole('checkbox',{name:'确认本步检查'})).toHaveAttribute('aria-checked','true')
     await page.getByRole('button',{name:'下一步'}).click()
   }
   await expect(page.getByTestId('wizard-area-5')).toBeVisible()
