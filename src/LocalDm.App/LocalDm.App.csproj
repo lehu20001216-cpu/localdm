@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="System.Speech" />
     <PackageReference Include="QRCoder" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -57,4 +58,24 @@
           SkipUnchangedFiles="true" />
   </Target>
 
+  <!-- PC assets are isolated from the tablet LAN wwwroot. Build from locked npm dependencies before publish. -->
+  <PropertyGroup>
+    <PcUiRoot>$(MSBuildProjectDirectory)\..\..\apps\pc-ui</PcUiRoot>
+  </PropertyGroup>
+  <Target Name="CopyPcUiForBuild" AfterTargets="Build" Condition="Exists('$(PcUiRoot)\dist\index.html')">
+    <ItemGroup><PcUiBuildAssets Include="$(PcUiRoot)\dist\**\*" /></ItemGroup>
+    <Copy SourceFiles="@(PcUiBuildAssets)" DestinationFiles="@(PcUiBuildAssets->'$(OutDir)pc-ui\%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
+  <Target Name="BuildPcUiForPublish" BeforeTargets="ComputeFilesToPublish">
+    <Exec Command="npm ci" WorkingDirectory="$(PcUiRoot)" />
+    <Exec Command="npm run build" WorkingDirectory="$(PcUiRoot)" />
+    <Error Condition="!Exists('$(PcUiRoot)\dist\index.html')" Text="PC UI build did not produce index.html." />
+    <ItemGroup>
+      <PcUiPublishAssets Include="$(PcUiRoot)\dist\**\*" />
+      <ResolvedFileToPublish Include="@(PcUiPublishAssets)">
+        <RelativePath>pc-ui\%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 </Project>
