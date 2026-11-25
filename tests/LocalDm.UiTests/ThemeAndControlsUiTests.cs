@@ -42,7 +42,7 @@ public sealed class ThemeAndControlsUiTests
                 await WaitIdleAsync();
 
                 Assert.Equal(36, single.MinHeight);
-                Assert.Equal(15, single.FontSize);
+                Assert.Equal(14, single.FontSize);
                 Assert.True(single.ActualHeight >= 36);
                 Assert.Equal(VerticalAlignment.Center, single.VerticalContentAlignment);
 
@@ -89,7 +89,7 @@ public sealed class ThemeAndControlsUiTests
                 await WaitIdleAsync();
 
                 Assert.Equal(36, defBtn.MinHeight);
-                Assert.Equal(15, defBtn.FontSize);
+                Assert.Equal(14, defBtn.FontSize);
                 Assert.Equal(new CornerRadius(8), FindDescendant<Border>(defBtn, "Shell")!.CornerRadius);
                 Assert.Equal(new CornerRadius(8), FindDescendant<Border>(sealDisabled, "Shell")!.CornerRadius);
                 Assert.Equal(new CornerRadius(8), FindDescendant<Border>(quietDisabled, "Shell")!.CornerRadius);
@@ -126,7 +126,7 @@ public sealed class ThemeAndControlsUiTests
                 await WaitIdleAsync();
 
                 Assert.Equal(36, pwd.MinHeight);
-                Assert.Equal(15, pwd.FontSize);
+                Assert.Equal(14, pwd.FontSize);
                 Assert.Equal(Cursors.Arrow, pwd.Cursor);
                 var rule = Assert.IsType<SolidColorBrush>(dict["Rule"]);
                 Assert.Equal(rule.Color, Assert.IsType<SolidColorBrush>(pwd.BorderBrush).Color);
@@ -173,7 +173,7 @@ public sealed class ThemeAndControlsUiTests
                 await WaitIdleAsync();
 
                 Assert.Equal(36, combo.MinHeight);
-                Assert.Equal(15, combo.FontSize);
+                Assert.Equal(14, combo.FontSize);
 
                 var contentSite = FindDescendant<ContentPresenter>(combo, "ContentSite");
                 Assert.NotNull(contentSite);
@@ -369,7 +369,8 @@ public sealed class ThemeAndControlsUiTests
 
                     AssertBrushColor(main.Background, "#FF09090B");
                     AssertBrushColor(navRail.Background, "#FF141417");
-                    AssertBrushColor(settingCard.Background, "#FF18181B");
+                    AssertBrushColor(settingCard.Background, "#00000000");
+                    AssertBrushColor(settingCard.BorderBrush, "#FF2C2C31");
 
                     lightBox.IsChecked = true;
                     await Task.Delay(220);
@@ -378,7 +379,8 @@ public sealed class ThemeAndControlsUiTests
                     Assert.True(shell.Setup.LightTheme);
                     AssertBrushColor(main.Background, "#FFFCFCFD");
                     AssertBrushColor(navRail.Background, "#FFFAFAFA");
-                    AssertBrushColor(settingCard.Background, "#FFFFFFFF");
+                    AssertBrushColor(settingCard.Background, "#00000000");
+                    AssertBrushColor(settingCard.BorderBrush, "#FFE4E4E7");
 
                     lightBox.IsChecked = false;
                     await Task.Delay(220);
@@ -387,7 +389,8 @@ public sealed class ThemeAndControlsUiTests
                     Assert.False(shell.Setup.LightTheme);
                     AssertBrushColor(main.Background, "#FF09090B");
                     AssertBrushColor(navRail.Background, "#FF141417");
-                    AssertBrushColor(settingCard.Background, "#FF18181B");
+                    AssertBrushColor(settingCard.Background, "#00000000");
+                    AssertBrushColor(settingCard.BorderBrush, "#FF2C2C31");
                 }
                 finally
                 {

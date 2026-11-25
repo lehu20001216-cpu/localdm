@@ -16,7 +16,7 @@ using LocalDm.Tablet;
 
 namespace LocalDm.UiTests;
 
-public sealed class HostAndSetupUiTests
+public sealed partial class HostAndSetupUiTests
 {
     private const string AuditDir = @"d:\2\dev\dm\artifacts\ui-audit\host-after";
 
@@ -156,13 +156,15 @@ public sealed class HostAndSetupUiTests
 
                 var expanders = FindVisualChildren<Expander>(setupView!).ToList();
                 Assert.Equal(4, expanders.Count);
-                var paperDim = (Brush)setupView!.FindResource("PaperDim");
+                var rule = (Brush)setupView!.FindResource("Rule");
                 foreach (var exp in expanders)
                 {
                     var card = FindVisualAncestor<Border>(exp);
                     Assert.NotNull(card);
-                    Assert.Equal(12, card!.CornerRadius.TopLeft);
-                    Assert.Equal(paperDim, card.Background);
+                    Assert.Equal(new CornerRadius(0), card!.CornerRadius);
+                    Assert.Equal(new Thickness(0, 0, 0, 1), card.BorderThickness);
+                    Assert.Equal(rule, card.BorderBrush);
+                    Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(card.Background).Color);
                 }
             }
             finally

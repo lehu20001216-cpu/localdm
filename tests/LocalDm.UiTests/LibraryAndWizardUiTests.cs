@@ -22,7 +22,7 @@ namespace LocalDm.UiTests;
 /// <summary>
 /// 剧本库与导入向导的布局、缩放自适应、卡片等高、折叠与中文状态映射验收测试。
 /// </summary>
-public sealed class LibraryAndWizardUiTests
+public sealed partial class LibraryAndWizardUiTests
 {
     private const string AuditDir = @"d:\2\dev\dm\artifacts\ui-audit\library-after";
 
@@ -128,9 +128,10 @@ public sealed class LibraryAndWizardUiTests
                 Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(unselectedRing!.BorderBrush).Color);
 
                 // 「重新整理流程」升级为轻量次级按钮（有边框）
-                var refineBtn = FindVisual<Button>(selectedItem, b => Equals(b.Content, "整理"));
+                var refineBtn = FindVisual<Button>(selectedItem, b => b.Name == "RefineFlow");
                 Assert.NotNull(refineBtn);
                 Assert.NotEqual(0, refineBtn!.BorderThickness.Left);
+                Assert.Equal("整理流程", System.Windows.Automation.AutomationProperties.GetName(refineBtn));
 
                 SaveAudit(window, "library-1920x1080.png");
             }
