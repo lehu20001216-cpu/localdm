@@ -843,6 +843,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [error, setError] = useState('')
   const [optimisticPage, setOptimisticPage] = useState<PcShellSnapshot['page'] | null>(null)
   const [optimisticLight, setOptimisticLight] = useState<boolean | null>(null)
+  const prevHostPage = useRef<PcShellSnapshot['page'] | null>(null)
 
   useEffect(() => {
     void adapter.readShellState().catch(() => {})
@@ -851,9 +852,14 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   useEffect(() => {
     if (!state) return
-    setOptimisticPage(null)
-    setOptimisticLight(null)
-  }, [state])
+    if (optimisticPage && (state.page === optimisticPage || (prevHostPage.current !== null && state.page !== prevHostPage.current && state.page === 'wizard'))) {
+      setOptimisticPage(null)
+    }
+    prevHostPage.current = state.page
+    if (optimisticLight !== null && state.setup.lightTheme === optimisticLight) {
+      setOptimisticLight(null)
+    }
+  }, [state, optimisticPage, optimisticLight])
 
   const effectivePage = optimisticPage ?? state?.page ?? 'library'
   const effectiveLight = optimisticLight ?? state?.setup.lightTheme ?? false
