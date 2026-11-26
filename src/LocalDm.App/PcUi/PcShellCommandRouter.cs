@@ -148,7 +148,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         bool accepted = request.Command switch
         {
             PcCommand.NavLibrary => Run(shell.ShowLibraryCommand),
-            PcCommand.NavHost => Run(shell.ShowHostCommand, shell.HasSession),
+            PcCommand.NavHost => Run(shell.ShowHostCommand),
             PcCommand.NavSettings => Run(shell.ShowSetupCommand),
             PcCommand.LibraryOpen => OpenPackage(request.Package),
             PcCommand.HostSend => Send(request),

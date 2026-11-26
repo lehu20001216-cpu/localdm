@@ -28,7 +28,11 @@ export function LibraryPreview({project,preview:externalPreview,sourceLabel='合
   function changeTab(value:string){returnRole.current=null;setRoleId(null);onTab(value as PreviewTab)}
   const stats=[{label:'玩家',value:preview.playerCount??'—'},{label:'角色',value:preview.roles.length||'—'},{label:'流程',value:preview.phases.length||'—'},{label:'材料',value:preview.materialCount??'—'}]
   return <section className="library-preview" data-testid="library-preview" aria-label="剧本详情">
-    <div className="preview-identity"><span className="preview-cover"><BookOpen size={28}/></span><div><h2>{project.title}</h2><Status tone={project.status==='已准备'?'success':'warning'}>{project.status==='已准备'?'可以开局':'需要复核'}</Status><p>{project.detail}</p></div></div>
+    <div className="preview-identity">
+      <span className="preview-cover"><BookOpen size={28}/></span>
+      <div><h2>{project.title}</h2><Status tone={project.status==='已准备'?'success':'warning'}>{project.status==='已准备'?'可以开局':'需要复核'}</Status><p>{project.detail}</p></div>
+      <Button size="sm" className="preview-open-cta" disabled={project.status!=='已准备'} onClick={onOpen}>进入主持台<ArrowRight size={15}/></Button>
+    </div>
     <div className="preview-stats">{stats.map(stat=><div key={stat.label}><strong>{stat.value}</strong><span>{stat.label}</span></div>)}</div>
     <Tabs value={tab} onValueChange={changeTab} className="preview-tabs">
       <TabsList aria-label="剧本预览分页" className="preview-tab-list"><TabsTrigger value="overview"><BookOpen size={15}/>概览</TabsTrigger><TabsTrigger value="roles"><UsersRound size={15}/>角色</TabsTrigger><TabsTrigger value="flow"><ListOrdered size={15}/>流程</TabsTrigger></TabsList>
@@ -44,6 +48,6 @@ export function LibraryPreview({project,preview:externalPreview,sourceLabel='合
         <TabsContent value="flow" className="preview-tab-content"><p className="preview-caption">流程结构 · 只读预览</p>{preview.phases.length?<ol className="preview-flow">{preview.phases.map((p,i)=><li key={p.id} data-testid="preview-phase"><span>{String(i+1).padStart(2,'0')}</span><strong>{p.title}</strong></li>)}</ol>:<p className="preview-empty">暂无已确认的流程资料</p>}</TabsContent>
       </ScrollArea>
     </Tabs>
-    <footer className="preview-footer"><span className="preview-safety"><ShieldCheck size={15}/>{safetyLabel}</span><Button disabled={project.status!=='已准备'} onClick={onOpen}>进入主持台<ArrowRight size={16}/></Button></footer>
+    <footer className="preview-footer"><span className="preview-safety"><ShieldCheck size={15}/>{safetyLabel}</span></footer>
   </section>
 }

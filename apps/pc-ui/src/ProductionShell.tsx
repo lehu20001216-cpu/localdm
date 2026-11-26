@@ -154,9 +154,27 @@ function Flow({ state }: { state: PcShellSnapshot }) {
   )
 }
 
+function cleanModelLabel(label: string) {
+  return label.replace(/（(?:当前选择，|上次发现，)?未验证）/g, '').trim()
+}
+function readPanelPref(key: string, fallback: boolean) {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw === null ? fallback : raw === '1'
+  } catch {
+    return fallback
+  }
+}
+
+function writePanelPref(key: string, value: boolean) {
+  try { localStorage.setItem(key, value ? '1' : '0') } catch { /* ignore storage error */ }
+}
+
 function ProductionHost({ state, run }: { state: PcShellSnapshot; run: Run }) {
   const narrow = useSyncExternalStore(subscribeSize, small, () => false)
   const [drawer, setDrawer] = useState<'flow' | 'monitor' | null>(null)
+  const [flowOpen, setFlowOpen] = useState(() => readPanelPref('paletale.flowOpen', true))
+  const [monitorOpen, setMonitorOpen] = useState(() => readPanelPref('paletale.monitorOpen', false))
   const trigger = useRef<HTMLElement | null>(null)
   const [draft, setDraft] = useState('')
   const [vote, setVote] = useState('')
@@ -174,6 +192,21 @@ function ProductionHost({ state, run }: { state: PcShellSnapshot; run: Run }) {
   const selectedEffort = effort === 'default' || supported.includes(effort) ? effort : 'default'
   const canSend = host.canSend && !!draft.trim() && !!model && model !== 'none' && !submitting
   useEffect(() => { if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight }, [host.messages])
+
+  function toggleFlow() {
+    if (narrow) { setDrawer('flow'); return }
+    setFlowOpen(v => { const next = !v; writePanelPref('paletale.flowOpen', next); return next })
+  }
+  function toggleMonitor() {
+    if (narrow) { setDrawer('monitor'); return }
+    setMonitorOpen(v => { const next = !v; writePanelPref('paletale.monitorOpen', next); return next })
+  }
+  async function handleVoiceToggle() {
+    if (host.isSpeaking && !host.isListening) {
+      await run({ command: 'voice.stop-reading', payload: {} })
+    }
+    await run({ command: 'voice.toggle', payload: {} })
+  }
 
   async function send() {
     if (!canSend) return
@@ -197,27 +230,35 @@ function ProductionHost({ state, run }: { state: PcShellSnapshot; run: Run }) {
   const mainActions = session.actions.filter(a => a.command !== 'session.vote' && a.command !== 'session.pause-resume' && a.command !== 'session.start')
   const startAction = session.actions.find(a => a.command === 'session.start')
 
+  const layoutClass = 'host-layout' + (!narrow && !flowOpen ? ' no-flow' : '') + (!narrow && !monitorOpen ? ' no-monitor' : '')
   return (
-    <div className="host-layout" data-chat-width={state.setup.chatWidth ?? 'Standard'}>
-      {!narrow && <aside className="flow-sidebar"><Flow state={state} /></aside>}
+    <div className={layoutClass} data-chat-width={state.setup.chatWidth ?? 'Standard'}>
+      {!narrow && flowOpen && <aside className="flow-sidebar"><Flow state={state} /></aside>}
       <section className="host-center">
         <header className="workspace-header">
           <div className="workspace-title">
-            {narrow && (
-              <Button variant="ghost" size="icon" aria-label="会话流程" onClick={e => { trigger.current = e.currentTarget; setDrawer('flow') }}>
-                <PanelLeft size={17} />
-              </Button>
-            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={narrow ? '会话流程' : (flowOpen ? '收起会话流程' : '展开会话流程')}
+              title={narrow ? '会话流程' : (flowOpen ? '收起会话流程' : '展开会话流程')}
+              onClick={e => { trigger.current = e.currentTarget; toggleFlow() }}
+            >
+              <PanelLeft size={17} />
+            </Button>
             <span className="workspace-heading">主持工作台</span>
             <span className="workspace-phase"><span className="phase-dot" />{session.label}</span>
           </div>
           <div className="workspace-actions">
             <ActionButtons actions={session.actions.filter(a => a.command === 'session.pause-resume')} run={run} />
-            {narrow && (
-              <Button size="sm" variant="ghost" onClick={e => { trigger.current = e.currentTarget; setDrawer('monitor') }}>
-                <PanelRight size={16} />实时监看
-              </Button>
-            )}
+            <Button
+              size="sm"
+              variant={(!narrow && monitorOpen) ? 'secondary' : 'ghost'}
+              aria-label={narrow ? '实时监看' : (monitorOpen ? '收起实时监看' : '展开实时监看')}
+              onClick={e => { trigger.current = e.currentTarget; toggleMonitor() }}
+            >
+              <PanelRight size={16} />实时监看
+            </Button>
           </div>
         </header>
 
@@ -337,22 +378,24 @@ function ProductionHost({ state, run }: { state: PcShellSnapshot; run: Run }) {
                 />
                 <div data-testid="composer-toolbar" className="composer-toolbar">
                   <Button
-                    variant="ghost"
+                    variant={host.isListening ? 'secondary' : 'ghost'}
                     size="icon"
-                    aria-label={host.isListening ? '停止录音' : '语音输入'}
+                    aria-label={host.isListening ? '停止录音' : (host.isSpeaking ? '打断播报并语音输入' : '语音输入')}
+                    title={host.isListening ? '停止录音' : (host.isSpeaking ? '说话打断播报' : '语音输入')}
                     disabled={!host.dictationAvailable}
-                    onClick={() => void run({ command: 'voice.toggle', payload: {} })}
+                    onClick={() => void handleVoiceToggle()}
                   >
                     {host.isListening ? <Square size={16} /> : <Mic size={16} />}
                   </Button>
                   {host.isListening && <Button variant="ghost" size="sm" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>取消</Button>}
+                  {host.isSpeaking && <Button variant="ghost" size="sm" onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}><Volume2 size={14} />停止朗读</Button>}
                   <span className="composer-spacer" />
                   <div className="composer-model-controls">
                     <Choice
                       label="主持模型"
                       value={model || 'none'}
                       onChange={v => { setModelOverride(v); setEffort('default') }}
-                      options={[{ value: 'none', label: '未选择模型' }, ...candidates.map(m => ({ value: m.id, label: m.label }))]}
+                      options={[{ value: 'none', label: '未选择模型' }, ...candidates.map(m => ({ value: m.id, label: cleanModelLabel(m.label) }))]}
                     />
                     <Choice
                       label="思考强度"
@@ -383,7 +426,7 @@ function ProductionHost({ state, run }: { state: PcShellSnapshot; run: Run }) {
           </>
         )}
       </section>
-      {!narrow && <aside className="monitor-sidebar"><header className="monitor-header"><PanelRight size={16} />实时监看<span className="monitor-live">只读</span></header><Monitor state={state} run={run} /></aside>}
+      {!narrow && monitorOpen && <aside className="monitor-sidebar"><header className="monitor-header"><PanelRight size={16} />实时监看<span className="monitor-live">只读</span></header><Monitor state={state} run={run} /></aside>}
       {narrow && drawer && (
         <Sheet title={drawer === 'flow' ? '会话流程' : '实时监看'} onClose={() => setDrawer(null)} returnFocus={trigger}>
           {drawer === 'flow' ? <Flow state={state} /> : <Monitor state={state} run={run} />}
@@ -638,8 +681,8 @@ function ProductionSettings({ state, run }: { state: PcShellSnapshot; run: Run }
             {group === '模型与 CLI' && (
               <>
                 <h3 className="section-heading">模型通道</h3>
-                <SettingRow id="actual-model" title="模型选择" description="候选列表不等于订阅权限。">
-                  <Choice id="actual-model" label="模型选择" value={value.modelId || 'none'} onChange={v => update('modelId', v)} options={[{ value: 'none', label: '未选择' }, ...s.models.filter(m => m.availability !== 'Unavailable').map(m => ({ value: m.id, label: m.label }))]} />
+                <SettingRow id="actual-model" title="模型选择" description="选定后可通过右侧「刷新模型」探测本机 CLI 实际可用性。">
+                  <Choice id="actual-model" label="模型选择" value={value.modelId || 'none'} onChange={v => update('modelId', v)} options={[{ value: 'none', label: '未选择' }, ...s.models.filter(m => m.availability !== 'Unavailable').map(m => ({ value: m.id, label: cleanModelLabel(m.label) }))]} />
                 </SettingRow>
                 <SettingRow id="actual-connection" title="CLI 检测" description="探测本机已安装 CLI 的真实能力。">
                   <Button type="button" variant="outline" disabled={s.busy || s.discovering} onClick={() => void run({ command: 'settings.refresh-models', payload: {} })}>刷新模型</Button>
@@ -906,7 +949,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     void run({ command: 'window.maximize', payload: {} })
   }
   function navigate(id: 'library' | 'host' | 'settings') {
-    if (id === 'host' && !state?.session.hasSession) return
     setOptimisticPage(id)
     void run({ command: ('nav.' + id) as 'nav.library' | 'nav.host' | 'nav.settings', payload: {} })
   }
@@ -941,7 +983,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                 variant={effectivePage === id || (effectivePage === 'wizard' && id === 'library') ? 'secondary' : 'ghost'}
                 className="nav-button"
                 aria-current={effectivePage === id ? 'page' : undefined}
-                disabled={id === 'host' && !state.session.hasSession}
                 onClick={() => navigate(id)}
               >
                 <Icon size={16} /><span>{label}</span>
