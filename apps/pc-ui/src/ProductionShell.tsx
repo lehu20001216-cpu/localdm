@@ -426,7 +426,18 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
 
   useEffect(() => {
     let live = true
-    void adapter.listLibrary().then(r => { if (live) setRows(r) }).catch(() => { if (live) setError('目录读取失败，请刷新。') })
+    const load = (attempt = 0) => {
+      void adapter.listLibrary().then(r => { if (live) setRows(r) }).catch((err: unknown) => {
+        if (!live) return
+        const msg = err instanceof Error ? err.message : ''
+        if ((msg === 'context-changed' || msg === 'host-rejected') && attempt < 3) {
+          setTimeout(() => { if (live) load(attempt + 1) }, 40)
+          return
+        }
+        setError('目录读取失败，请刷新。')
+      })
+    }
+    load()
     return () => { live = false }
   }, [adapter, refresh])
 
@@ -437,9 +448,20 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
     if (!selected) return
     const keyStr = JSON.stringify(selected.key)
     let live = true
-    void adapter.previewLibrary(selected.key)
-      .then(p => { if (live) setPreviewCache(prev => ({ ...prev, [keyStr]: p })) })
-      .catch(() => { if (live) setError('预览读取失败，请重新选择。') })
+    const loadPreview = (attempt = 0) => {
+      void adapter.previewLibrary(selected.key)
+        .then(p => { if (live) setPreviewCache(prev => ({ ...prev, [keyStr]: p })) })
+        .catch((err: unknown) => {
+          if (!live) return
+          const msg = err instanceof Error ? err.message : ''
+          if ((msg === 'context-changed' || msg === 'host-rejected') && attempt < 3) {
+            setTimeout(() => { if (live) loadPreview(attempt + 1) }, 40)
+            return
+          }
+          setError('预览读取失败，请重新选择。')
+        })
+    }
+    loadPreview()
     return () => { live = false }
   }, [adapter, selected, refresh])
 
