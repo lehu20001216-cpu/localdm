@@ -1,4 +1,4 @@
-# 给已在运行的 LocalDm 窗口截图；可先按名字点一个按钮（UIA Invoke）。
+﻿# 给已在运行的 LocalDm 窗口截图；可先按名字点一个按钮（UIA Invoke）。
 #   pwsh -File scripts/ui-shot.ps1 -Out artifacts\ui\x.png
 #   pwsh -File scripts/ui-shot.ps1 -Click "继续这一局" -Out artifacts\ui\x.png
 # 截图用 PrintWindow（窗口自己画，不受遮挡影响），保存整幅窗口含边框。
@@ -6,7 +6,8 @@ param(
     [string]$Click,
     [Parameter(Mandatory)][string]$Out,
     [string]$Process = 'LocalDm',
-    [int]$WaitMs = 1000
+    [int]$WaitMs = 1000,
+    [long]$Hwnd = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,9 +22,22 @@ public static class ShotWin {
 }
 '@
 
-$proc = Get-Process -Name $Process -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
-if (-not $proc) { throw "没有找到正在运行且有窗口的进程：$Process" }
-$h = $proc.MainWindowHandle
+if ($Hwnd -ne 0) {
+    $h = [IntPtr]$Hwnd
+} else {
+    $proc = Get-Process -Name $Process -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+    if (-not $proc) { throw "没有找到正在运行且有窗口的进程：$Process" }
+    $h = $proc.MainWindowHandle
+    $rootAll = [System.Windows.Automation.AutomationElement]::RootElement
+    $condPid = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty), $proc.Id
+    $wins = $rootAll.FindAll([System.Windows.Automation.TreeScope]::Children, $condPid)
+    foreach ($win in $wins) {
+        if ($win.Current.Name -like '*绘合*' -or $win.Current.BoundingRectangle.Width -gt 200) {
+            $h = [IntPtr]$win.Current.NativeWindowHandle
+            break
+        }
+    }
+}
 
 if ($Click) {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)

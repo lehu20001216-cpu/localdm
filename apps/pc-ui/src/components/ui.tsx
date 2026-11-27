@@ -36,7 +36,7 @@ export function Hint({label,children}:{label:string;children:ReactElement}){
 export function Sheet({title,onClose,children,returnFocus}:{title:string;onClose:()=>void;children:ReactNode;returnFocus:RefObject<HTMLElement|null>}){
   return <SheetRoot open onOpenChange={open=>{if(!open)onClose()}}><SheetContent className="sheet" showCloseButton={false} onCloseAutoFocus={event=>{event.preventDefault();returnFocus.current?.focus()}}>
     <header className="sheet-header"><SheetTitle>{title}</SheetTitle><SheetClose asChild><Button variant="ghost" size="icon" aria-label="关闭面板"><X/></Button></SheetClose></header>
-    <SheetDescription className="sr-only">只读工作区状态</SheetDescription>
+    <SheetDescription className="sr-only">工作状态面板</SheetDescription>
     <div className="sheet-content">{children}</div>
   </SheetContent></SheetRoot>
 }

@@ -94,6 +94,39 @@ public sealed class PcWebViewWindow : Window
         };
         Closed += (_, _) => { _closed = true; _updates.Stop(); _ready.TrySetCanceled(); Browser.Dispose(); };
         _updates.Tick += (_, _) => PublishSnapshot();
+        SourceInitialized += (_, _) => System.Windows.Interop.HwndSource
+            .FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle)?.AddHook(ClampMaximizeToWorkArea);
+    }
+
+    // 无边框窗口最大化默认铺满整块屏幕并盖到任务栏下面；改成所在显示器的工作区。
+    private static IntPtr ClampMaximizeToWorkArea(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WM_GETMINMAXINFO = 0x0024;
+        if (msg != WM_GETMINMAXINFO) return IntPtr.Zero;
+        var monitor = NativeMonitor.MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
+        var info = new NativeMonitor.MonitorInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<NativeMonitor.MonitorInfo>() };
+        if (monitor == IntPtr.Zero || !NativeMonitor.GetMonitorInfo(monitor, ref info)) return IntPtr.Zero;
+        var mmi = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeMonitor.MinMaxInfo>(lParam);
+        mmi.MaxPosition = new NativeMonitor.Pt { X = info.Work.Left - info.Monitor.Left, Y = info.Work.Top - info.Monitor.Top };
+        mmi.MaxSize = new NativeMonitor.Pt { X = info.Work.Right - info.Work.Left, Y = info.Work.Bottom - info.Work.Top };
+        System.Runtime.InteropServices.Marshal.StructureToPtr(mmi, lParam, false);
+        return IntPtr.Zero;
+    }
+
+    private static class NativeMonitor
+    {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct Pt { public int X, Y; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct Rect { public int Left, Top, Right, Bottom; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct MinMaxInfo { public Pt Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct MonitorInfo { public int Size; public Rect Monitor, Work; public uint Flags; }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     }
 
     private static void AddChromeButton(Panel parent, string text, string name, Action action)
