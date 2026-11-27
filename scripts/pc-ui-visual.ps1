@@ -130,6 +130,82 @@ function Wait-ForUiButton {
     return $false
 }
 
+function Wait-ForUiTextContains {
+    param([IntPtr]$Hwnd, [string]$TextPart, [int]$TimeoutMs = 20000)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
+        try {
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+            $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($el in $all) {
+                $name = $el.Current.Name
+                if ($name -and $name.Contains($TextPart, [StringComparison]::Ordinal)) { return $true }
+            }
+        } catch {
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    return $false
+}
+
+function Invoke-UiButton {
+    param([IntPtr]$Hwnd, [string]$ButtonName)
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+    $cond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $ButtonName)
+    $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    if (-not $el) { throw "找不到按钮：$ButtonName" }
+    $pattern = $null
+    if (-not $el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        throw "按钮没有 Invoke 模式：$ButtonName"
+    }
+    ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
+}
+
+function Join-WorstRolesOverTablet {
+    param([string[]]$Roles, [int]$TimeoutMs = 15000)
+    $baseUrl = 'http://127.0.0.1:5188'
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $ready = $false
+    while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
+        try {
+            $handler = [System.Net.Http.HttpClientHandler]::new()
+            $client = [System.Net.Http.HttpClient]::new($handler)
+            $client.Timeout = [TimeSpan]::FromSeconds(2)
+            $null = $client.GetAsync("$baseUrl/").GetAwaiter().GetResult()
+            $catJson = $client.GetStringAsync("$baseUrl/tablet/catalog").GetAwaiter().GetResult()
+            $doc = [System.Text.Json.JsonDocument]::Parse($catJson)
+            $roleCount = $doc.RootElement.GetProperty('roles').GetArrayLength()
+            $doc.Dispose()
+            $client.Dispose()
+            $handler.Dispose()
+            if ($roleCount -eq $Roles.Count) {
+                $ready = $true
+                break
+            }
+        } catch {
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    if (-not $ready) { throw "等待平板服务就绪并加载 $($Roles.Count) 个角色超时" }
+
+    foreach ($role in $Roles) {
+        $handler = [System.Net.Http.HttpClientHandler]::new()
+        $handler.CookieContainer = [System.Net.CookieContainer]::new()
+        $client = [System.Net.Http.HttpClient]::new($handler)
+        try {
+            $encoded = [Uri]::EscapeDataString($role)
+            $resp = $client.PostAsync("$baseUrl/tablet/claim?roleId=$encoded", $null).GetAwaiter().GetResult()
+            if (-not $resp.IsSuccessStatusCode) {
+                throw "认领平板角色「$role」失败: HTTP $([int]$resp.StatusCode)"
+            }
+        } finally {
+            $client.Dispose()
+            $handler.Dispose()
+        }
+    }
+}
+
 $capturedPaths = New-Object System.Collections.Generic.List[string]
 $origDataRoot = $env:LOCALDM_DATA_ROOT
 $workArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -190,8 +266,19 @@ try {
                     if ($LASTEXITCODE -ne 0) { throw "[$sceneKey] 剧本库截图失败" }
                     $capturedPaths.Add($libOut)
 
+                    Invoke-UiButton -Hwnd $hwnd -ButtonName '开局'
+                    if (-not (Wait-ForUiButton -Hwnd $hwnd -ButtonName '记录' -TimeoutMs 20000)) {
+                        throw "[$sceneKey] 点击「开局」后未切换到主持台（未见到「记录」按钮）"
+                    }
+                    if (-not (Wait-ForUiTextContains -Hwnd $hwnd -TextPart '各位玩家请注意' -TimeoutMs 15000)) {
+                        throw "[$sceneKey] 主持台未渲染 259 字长主字幕文案"
+                    }
+                    $worstRoles = @('一号角色甲位', '二号角色乙位', '三号角色丙位', '四号角色丁位', '五号角色戊位', '六号角色己位')
+                    Join-WorstRolesOverTablet -Roles $worstRoles -TimeoutMs 15000
+                    Start-Sleep -Milliseconds 700
+
                     $hostOut = Join-Path $ActualDir "$sceneKey-host.png"
-                    & $ShotScript -Hwnd ([long]$hwnd) -Click '开局' -WaitMs 1600 -Out $hostOut -Process 'LocalDm'
+                    & $ShotScript -Hwnd ([long]$hwnd) -Out $hostOut -Process 'LocalDm'
                     if ($LASTEXITCODE -ne 0) { throw "[$sceneKey] 主持台截图失败" }
                     $capturedPaths.Add($hostOut)
                 } finally {
@@ -215,6 +302,16 @@ try {
 }
 
 if ($Update) {
+    Push-Location $RepoRoot
+    try {
+        node $CompareMjs --actual-dir $ActualDir --verify-only --diff-dir $DiffDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "采集校验未通过，中止覆盖基准图。"
+        }
+    } finally {
+        Pop-Location
+    }
+
     New-Item -ItemType Directory -Force $BaselineDir | Out-Null
     Get-ChildItem -Path $BaselineDir -Filter '*.png' -ErrorAction SilentlyContinue | Remove-Item -Force
     $updated = New-Object System.Collections.Generic.List[string]
@@ -223,16 +320,9 @@ if ($Update) {
         Copy-Item -Force $p $dest
         $updated.Add($dest)
     }
-    Write-Host "已更新 $($updated.Count) 张真实 WebView2 基准图到 $BaselineDir"
+    Write-Host "已通过非自比校验并更新 $($updated.Count) 张真实 WebView2 基准图到 $BaselineDir"
     foreach ($u in $updated) {
         Write-Host $u
-    }
-    Push-Location $RepoRoot
-    try {
-        node $CompareMjs --actual-dir $BaselineDir --baseline-dir $BaselineDir --diff-dir $DiffDir
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } finally {
-        Pop-Location
     }
 } else {
     Push-Location $RepoRoot

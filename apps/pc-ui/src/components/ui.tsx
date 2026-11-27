@@ -11,26 +11,34 @@ import { Checkbox } from './primitives/checkbox'
 import { Sheet as SheetRoot, SheetContent, SheetTitle, SheetDescription, SheetClose } from './primitives/sheet'
 import { Tooltip, TooltipContent, TooltipTrigger } from './primitives/tooltip'
 export const cn=(...values:ClassValue[])=>twMerge(clsx(values))
+const focusVisibleClass='focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brass)]'
+function normalizeAriaLabel(value?:string){
+  const trimmed=value?.trim()
+  return trimmed?trimmed:undefined
+}
 // shadcn/ui Button 的 Slot + CVA 组合模式；视觉值采用本项目统一的语义 Token。
-const buttonVariants=cva('ui-button inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors', {
+const buttonVariants=cva(`ui-button inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors outline-none ${focusVisibleClass}`, {
   variants:{variant:{default:'button-primary',outline:'button-outline',ghost:'button-ghost',secondary:'button-secondary'},size:{default:'button-size-default',sm:'button-size-sm',icon:'button-size-icon',lg:'button-size-lg'}},
   defaultVariants:{variant:'default',size:'default'}
 })
 type ButtonProps=ButtonHTMLAttributes<HTMLButtonElement>&VariantProps<typeof buttonVariants>&{asChild?:boolean}
-export function Button({className,variant,size,asChild=false,type='button',...props}:ButtonProps){
+export function Button({className,variant,size,asChild=false,type='button','aria-label':ariaLabel,...props}:ButtonProps){
   const Comp=asChild?Slot:'button'
-  return <Comp type={type} className={cn(buttonVariants({variant,size}),className)} {...props}/>
+  return <Comp {...(asChild?{}:{type})} aria-label={normalizeAriaLabel(ariaLabel)} className={cn(buttonVariants({variant,size}),className)} {...props}/>
 }
 export function Status({tone='neutral',children}:{tone?:'neutral'|'success'|'warning'|'error';children:ReactNode}){
-  return <span className={cn('status',tone)}><span className="status-dot"/>{children}</span>
+  return <span className={cn('status',tone)}><span className="status-dot" aria-hidden="true"/>{children}</span>
 }
-export function Choice({id,label,value,onChange,options}:{id?:string;label:string;value:string;onChange:(value:string)=>void;options:readonly (string|{value:string;label:string;disabled?:boolean})[]}){
-  return <Select value={value} onValueChange={onChange}><SelectTrigger id={id} aria-label={label} className="choice-trigger"><SelectValue/></SelectTrigger><SelectContent position="popper" className="choice-content">{options.map(option=>{const item=typeof option==='string'?{value:option,label:option}:option;return <SelectItem key={item.value} value={item.value} disabled={'disabled' in item&&item.disabled===true}>{item.label}</SelectItem>})}</SelectContent></Select>
+export function Choice({id,label,value,onChange,options,'aria-labelledby':ariaLabelledBy}:{id?:string;label:string;value:string;onChange:(value:string)=>void;options:readonly (string|{value:string;label:string;disabled?:boolean})[];'aria-labelledby'?:string}){
+  return <Select value={value} onValueChange={onChange}><SelectTrigger id={id} aria-label={normalizeAriaLabel(label)} aria-labelledby={ariaLabelledBy} className={cn('choice-trigger',focusVisibleClass)}><SelectValue/></SelectTrigger><SelectContent position="popper" className="choice-content">{options.map(option=>{const item=typeof option==='string'?{value:option,label:option}:option;return <SelectItem key={item.value} value={item.value} disabled={'disabled' in item&&item.disabled===true}>{item.label}</SelectItem>})}</SelectContent></Select>
 }
-export function Toggle({id,label,checked,onChange,kind='switch',className}:{id?:string;label:string;checked:boolean;onChange:(value:boolean)=>void;kind?:'switch'|'checkbox';className?:string}){
-  return <label className={className??'check-control'}>{kind==='switch'?<Switch id={id} aria-label={label} checked={checked} onCheckedChange={onChange}/>:<Checkbox id={id} aria-label={label} checked={checked} onCheckedChange={value=>onChange(value===true)}/>}<span>{label}</span></label>
+export function Toggle({id,label,checked,onChange,kind='switch',className,'aria-label':ariaLabel,'aria-labelledby':ariaLabelledBy}:{id?:string;label:string;checked:boolean;onChange:(value:boolean)=>void;kind?:'switch'|'checkbox';className?:string;'aria-label'?:string;'aria-labelledby'?:string}){
+  const visibleLabel=label.trim()
+  const accessibleLabel=normalizeAriaLabel(ariaLabel)??(visibleLabel?visibleLabel:undefined)
+  return <label className={className??'check-control'}>{kind==='switch'?<Switch id={id} aria-label={accessibleLabel} aria-labelledby={ariaLabelledBy} className={focusVisibleClass} checked={checked} onCheckedChange={onChange}/>:<Checkbox id={id} aria-label={accessibleLabel} aria-labelledby={ariaLabelledBy} className={focusVisibleClass} checked={checked} onCheckedChange={value=>onChange(value===true)}/>}{visibleLabel?<span>{label}</span>:null}</label>
 }
 export function Hint({label,children}:{label:string;children:ReactElement}){
+  if(!label.trim()) return children
   return <Tooltip><TooltipTrigger asChild>{children}</TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>
 }
 export function Sheet({title,onClose,children,returnFocus}:{title:string;onClose:()=>void;children:ReactNode;returnFocus:RefObject<HTMLElement|null>}){

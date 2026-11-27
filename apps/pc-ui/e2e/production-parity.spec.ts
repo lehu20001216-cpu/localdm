@@ -1,0 +1,510 @@
+import { test, expect, type Page } from '@playwright/test'
+
+type HostTestHarness = {
+  setSnapshot: (patch: {
+    page?: 'library' | 'host' | 'settings' | 'wizard'
+    session?: Record<string, unknown>
+    host?: Record<string, unknown>
+    setup?: Record<string, unknown>
+  }) => void
+  getCommands: () => Array<{ command: string; payload: Record<string, unknown> }>
+}
+
+async function setupProductionMock(page: Page) {
+  const external: string[] = []
+  const failedResponses: Array<{ url: string; status: number }> = []
+  const fontRequests: string[] = []
+
+  page.on('response', res => {
+    const url = res.url()
+    if (res.status() >= 400 && (url.startsWith('https://paletale.local') || url.startsWith('http://127.0.0.1:4173'))) {
+      failedResponses.push({ url, status: res.status() })
+    }
+  })
+
+  await page.route('**/*', async route => {
+    const rawUrl = route.request().url()
+    const u = new URL(rawUrl)
+    if (u.pathname.endsWith('.woff') || u.pathname.endsWith('.woff2')) {
+      fontRequests.push(rawUrl)
+    }
+    if (u.origin === 'https://paletale.local') {
+      const target = 'http://127.0.0.1:4173' + u.pathname + u.search
+      const res = await page.request.get(target)
+      await route.fulfill({ status: res.status(), headers: res.headers(), body: await res.body() })
+    } else if (u.origin === 'http://127.0.0.1:4173') {
+      await route.continue()
+    } else {
+      external.push(rawUrl)
+      await route.abort()
+    }
+  })
+
+  await page.addInitScript(() => {
+    const epoch = '22222222-2222-4222-8222-222222222222'
+    let revision = 1
+    const commands: Array<{ command: string; payload: Record<string, unknown> }> = []
+
+    const libraryRows = [
+      { key: { packageId: 'script-01', packageVersion: '1.0', identity: 'h1' }, title: '示例剧目一', playerCount: 6, canStart: true },
+      { key: { packageId: 'script-02', packageVersion: '1.0', identity: 'h2' }, title: '示例剧目二', playerCount: 5, canStart: false }
+    ]
+
+    const previews: Record<string, unknown> = {
+      'script-01': {
+        key: libraryRows[0].key,
+        title: '示例剧目一',
+        playerCount: 6,
+        canStart: true,
+        materialCount: 48,
+        synopsis: '合成测试剧目简介：用于校验公开资料展示。',
+        roles: [
+          { name: '一号位', description: '公开角色设定示例' },
+          { name: '二号位', description: null },
+          { name: '三号位', description: null },
+          { name: '四号位', description: null },
+          { name: '五号位', description: null },
+          { name: '六号位', description: null }
+        ],
+        phases: [
+          { title: '开场' },
+          { title: '阅读剧本' },
+          { title: '第一轮搜证' },
+          { title: '公开讨论' },
+          { title: '第二轮搜证' },
+          { title: '投票' },
+          { title: '揭秘' }
+        ]
+      }
+    }
+
+    const state = {
+      page: 'library' as 'library' | 'host' | 'settings' | 'wizard',
+      session: {
+        hasSession: true,
+        sessionId: 'sess-1',
+        revision: 1,
+        state: 'Running',
+        label: '1:12',
+        title: '示例剧目一',
+        phaseTitle: '第一轮搜证',
+        guidance: '',
+        status: '',
+        statusIsSuccess: true,
+        phases: [
+          { number: 1, title: '开场', isCurrent: false, isPast: true, status: '已完成' },
+          { number: 2, title: '第一轮搜证', isCurrent: true, isPast: false, status: '46%' },
+          { number: 3, title: '公开讨论', isCurrent: false, isPast: false, status: '未开始' }
+        ],
+        conditions: [],
+        pendingMaterials: ['地点甲 · 3 张'],
+        releasedMaterials: [],
+        revealedText: null,
+        restartWarning: null,
+        actions: [
+          { command: 'session.advance', label: '进入公开讨论', enabled: true },
+          { command: 'session.pause-resume', label: '暂停', enabled: true }
+        ]
+      },
+      host: {
+        isBusy: false,
+        isGenerating: false,
+        isSpeaking: false,
+        canSend: true,
+        dictationAvailable: true,
+        isListening: false,
+        dictationHint: '',
+        inputText: '',
+        status: '就绪',
+        contextUsage: '上下文 41%',
+        pendingCorrection: null as string | null,
+        messages: [
+          { id: 'm1', author: 'DM', text: '第一轮搜证开始，请选择地点。', speechState: 'Done', speechNote: '朗读完', canReplay: true }
+        ],
+        actions: [],
+        dictationPartial: '',
+        dictationLevel: 0,
+        dictationProcessing: false
+      },
+      setup: {
+        modelId: 'claude/sonnet-5.5',
+        voiceId: 'zh-CN-XiaoxiaoNeural',
+        autoRead: true,
+        lightTheme: false,
+        zoom: 1,
+        contextTokens: 32768,
+        busy: false,
+        discovering: false,
+        status: '已保存',
+        models: [
+          { id: 'claude/sonnet-5.5', provider: 'Claude CLI', label: 'Sonnet 5.5', availability: 'Available', supportedReasoningEfforts: ['low', 'medium', 'high'] },
+          { id: 'codex/gpt-6-luna', provider: 'Codex CLI', label: 'GPT-6 Luna（模拟不可用）', availability: 'Unavailable', supportedReasoningEfforts: [] }
+        ],
+        voices: [
+          { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 温柔' }
+        ],
+        chatWidth: 'Standard',
+        mineruExecutable: '',
+        ocrPythonPath: '',
+        hostPrompt: '示例主持提示词',
+        flowPrompt: '示例流程提示词',
+        canExportLogs: true
+      },
+      wizard: {
+        step: 'Groups',
+        label: '分清材料',
+        folderSelected: true,
+        title: '示例剧目一',
+        playerCount: 6,
+        status: '每组材料归到一类，平板据此分发。',
+        progress: '62%',
+        readiness: '还有 1 组没归类',
+        busy: false,
+        groups: [
+          { name: '角色本 · 一号位', pageCount: 24, kind: 'Role', options: [{ value: 'Role', label: '角色本' }, { value: 'Clue', label: '线索卡' }] }
+        ],
+        flow: [],
+        layers: [],
+        draftPages: [],
+        cards: [],
+        hasBlankFiles: false,
+        blankFilesConfirmed: false,
+        publicLayerReviewConfirmed: false,
+        actions: [
+          { command: 'wizard.back', label: '上一步', enabled: true },
+          { command: 'wizard.next', label: '下一步', enabled: true },
+          { command: 'wizard.cancel', label: '取消导入', enabled: true }
+        ]
+      },
+      tablet: {
+        running: true,
+        summary: '已加入 5 / 6',
+        status: '已开 · 192.168.1.20:5180',
+        error: null,
+        localUrl: 'http://192.168.1.20:5180',
+        joinedRoles: ['一号位'],
+        addresses: ['http://192.168.1.20:5180'],
+        selectedAddress: 'http://192.168.1.20:5180',
+        roles: [],
+        grantStatus: ''
+      }
+    }
+
+    const listeners = new Set<(event: MessageEvent) => void>()
+    const emitSnapshot = () => {
+      revision++
+      const msg = new MessageEvent('message', { data: { kind: 'snapshot', version: 1, epoch, revision, data: structuredClone(state) } })
+      listeners.forEach(fn => fn(msg))
+    }
+
+    Object.defineProperty(window, '__parityHarness', {
+      value: {
+        setSnapshot: (patch: { page?: 'library' | 'host' | 'settings' | 'wizard'; session?: Record<string, unknown>; host?: Record<string, unknown>; setup?: Record<string, unknown> }) => {
+          if (patch.page) state.page = patch.page
+          if (patch.session) Object.assign(state.session, patch.session)
+          if (patch.host) Object.assign(state.host, patch.host)
+          if (patch.setup) Object.assign(state.setup, patch.setup)
+          emitSnapshot()
+        },
+        getCommands: () => commands.slice()
+      },
+      writable: false
+    })
+
+    Object.defineProperty(window, '__paletaleMode', { value: 'shell', writable: false })
+    Object.defineProperty(window, '__paletaleContext', { value: Object.freeze({ epoch, revision }), writable: false })
+    Object.defineProperty(window, 'chrome', {
+      value: {
+        webview: {
+          addEventListener: (_type: string, fn: (event: MessageEvent) => void) => listeners.add(fn),
+          removeEventListener: (_type: string, fn: (event: MessageEvent) => void) => listeners.delete(fn),
+          postMessage: (req: { requestId: string; epoch: string; revision: number; command: string; payload: Record<string, unknown> }) => {
+            if (req.command !== 'state.get' && req.command !== 'library.list' && req.command !== 'library.preview') {
+              commands.push({ command: req.command, payload: req.payload })
+            }
+            const reply = (data: unknown, pushSnapshot = false) => {
+              queueMicrotask(() => {
+                const msg = new MessageEvent('message', {
+                  data: { version: 1, requestId: req.requestId, epoch: req.epoch, revision: req.revision, ok: true, data }
+                })
+                listeners.forEach(fn => fn(msg))
+                if (pushSnapshot) setTimeout(emitSnapshot, 0)
+              })
+            }
+            if (req.command === 'state.get') {
+              reply(structuredClone(state))
+              return
+            }
+            if (req.command === 'library.list') {
+              reply(libraryRows)
+              return
+            }
+            if (req.command === 'library.preview') {
+              const key = req.payload as { packageId: string }
+              reply(previews[key.packageId] ?? previews['script-01'])
+              return
+            }
+            if (req.command === 'nav.library') state.page = 'library'
+            else if (req.command === 'nav.host') state.page = 'host'
+            else if (req.command === 'nav.settings') state.page = 'settings'
+            else if (req.command === 'wizard.open') state.page = 'wizard'
+            else if (req.command === 'wizard.cancel') state.page = 'library'
+            else if (req.command === 'voice.cancel') {
+              state.host.isListening = false
+              state.host.dictationPartial = ''
+              state.host.dictationProcessing = false
+            } else if (req.command === 'host.stop') {
+              state.host.isGenerating = false
+              state.host.isBusy = false
+            } else if (req.command === 'voice.stop-reading') {
+              state.host.isSpeaking = false
+            }
+            reply({ accepted: true, command: req.command }, true)
+          }
+        }
+      },
+      writable: false
+    })
+  })
+
+  await page.goto('https://paletale.local/index.html')
+  await page.evaluate(() => document.fonts.ready)
+  await expect(page.getByTestId('production-app')).toBeVisible()
+
+  return { external, failedResponses, fontRequests }
+}
+
+test('生产界面无可见未封装原生控件泄漏且离线资源零 404 仅加载 WOFF2', async ({ page }) => {
+  const { external, failedResponses, fontRequests } = await setupProductionMock(page)
+
+  const assertCleanSurface = async () => {
+    await expect(page.locator('select:not([aria-hidden="true"]):visible, input[type=checkbox]:not([aria-hidden="true"]):visible, dialog:visible')).toHaveCount(0)
+    const hiddenNativesAreVisuallyHidden = await page.evaluate(() => {
+      const nodes = [...document.querySelectorAll('select[aria-hidden="true"], input[type="checkbox"][aria-hidden="true"]')]
+      return nodes.every(el => {
+        const s = getComputedStyle(el)
+        const rect = el.getBoundingClientRect()
+        const isSrOnly = (rect.width <= 1 && rect.height <= 1) || s.clip === 'rect(0px, 0px, 0px, 0px)'
+        const isTransparent = s.opacity === '0'
+        return (el as HTMLElement).tabIndex === -1 && (isSrOnly || isTransparent)
+      })
+    })
+    expect(hiddenNativesAreVisuallyHidden).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+
+  await assertCleanSurface()
+
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
+  await assertCleanSurface()
+  const modelTrigger = page.getByRole('combobox', { name: '模型选择' })
+  await expect(modelTrigger).toHaveAttribute('data-slot', 'select-trigger')
+  const autoReadSwitch = page.locator('#actual-autoread')
+  await expect(autoReadSwitch).toHaveAttribute('data-slot', 'switch')
+  expect(await autoReadSwitch.getAttribute('aria-label')).toBeNull()
+
+  await page.getByRole('button', { name: '主持', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '第一轮搜证' })).toBeVisible()
+  await assertCleanSurface()
+  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await expect(page.getByRole('complementary', { name: '本局记录' })).toBeVisible()
+  await assertCleanSurface()
+
+  await page.getByRole('button', { name: '剧本库', exact: true }).click()
+  await page.getByRole('button', { name: '导入剧本', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '分清材料' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: '分类 1' })).toHaveAttribute('data-slot', 'select-trigger')
+  await assertCleanSurface()
+  await page.getByRole('button', { name: '取消导入', exact: true }).click()
+
+  expect(external).toEqual([])
+  expect(failedResponses).toEqual([])
+  expect(fontRequests.filter(u => /\.woff(?:$|\?)/i.test(u))).toEqual([])
+  expect(fontRequests.some(u => /\.woff2(?:$|\?)/i.test(u))).toBe(true)
+})
+
+test('模型不可用或未选模型时的禁用态提示与交互保护', async ({ page }) => {
+  await setupProductionMock(page)
+  await page.getByRole('button', { name: '主持', exact: true }).click()
+
+  const picker = page.getByRole('button', { name: '模型与思考档位' })
+  await picker.click()
+  await expect(page.getByRole('menuitemradio', { name: /GPT-6 Luna/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitemradio', { name: '极深' })).toHaveAttribute('aria-disabled', 'true')
+  await page.getByRole('menuitemradio', { name: '未选择模型' }).click()
+  await expect(picker).toContainText('未选模型')
+
+  await page.getByRole('button', { name: '打字', exact: true }).click()
+  const input = page.getByRole('textbox', { name: '主持输入' })
+  await input.fill('无模型时禁止发送')
+  const sendBtn = page.getByRole('button', { name: '发送', exact: true })
+  await expect(sendBtn).toBeDisabled()
+  await input.press('Enter')
+  const sentWithoutModel = await page.evaluate(() =>
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness
+      .getCommands()
+      .some(c => c.command === 'host.send')
+  )
+  expect(sentWithoutModel).toBe(false)
+
+  await picker.click()
+  await page.getByRole('menuitemradio', { name: 'Sonnet 5.5' }).click()
+  await expect(sendBtn).toBeEnabled()
+
+  await page.evaluate(() => {
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({
+      page: 'host',
+      session: {
+        state: 'Prepared',
+        status: '模型通道尚未就绪',
+        statusIsSuccess: false,
+        actions: [{ command: 'session.start', label: '开始这一局', enabled: false }]
+      }
+    })
+  })
+  await expect(page.getByText('模型通道尚未就绪')).toBeVisible()
+  await expect(page.getByRole('button', { name: '开始这一局', exact: true })).toBeDisabled()
+
+  await page.evaluate(() => {
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({
+      page: 'settings',
+      setup: { modelId: 'none' }
+    })
+  })
+  await expect(page.getByRole('button', { name: '保存设置' })).toBeDisabled()
+})
+
+test('听写中 isListening 与 dictationPartial 实时反馈、取消及结果填入', async ({ page }) => {
+  await setupProductionMock(page)
+  await page.getByRole('button', { name: '主持', exact: true }).click()
+
+  await page.evaluate(() => {
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({
+      host: {
+        isListening: true,
+        dictationPartial: '第一轮先搜哪一处',
+        dictationLevel: 0.6,
+        dictationProcessing: false
+      }
+    })
+  })
+
+  const partial = page.locator('.fy-partial')
+  await expect(partial).toBeVisible()
+  await expect(partial).toHaveText('第一轮先搜哪一处')
+  await expect(partial).toHaveAttribute('aria-live', 'polite')
+  await expect(page.locator('.fy-dictation-bar')).toContainText('正在聆听…')
+  await expect(page.getByRole('button', { name: '停止录音' })).toBeVisible()
+  const ringTransform = await page.locator('.fy-call-ring').evaluate(el => (el as HTMLElement).style.transform)
+  expect(ringTransform).toContain('scale(')
+  expect(ringTransform).not.toBe('scale(1)')
+
+  await page.getByRole('button', { name: '取消听写' }).click()
+  await expect(partial).toHaveCount(0)
+  await expect(page.locator('.fy-dictation-bar')).toHaveCount(0)
+  const cancelled = await page.evaluate(() =>
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness
+      .getCommands()
+      .some(c => c.command === 'voice.cancel')
+  )
+  expect(cancelled).toBe(true)
+
+  await page.getByRole('button', { name: '打字', exact: true }).click()
+  const input = page.getByRole('textbox', { name: '主持输入' })
+  await input.fill('草稿：')
+  await page.evaluate(() => {
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({
+      host: { inputText: '我先去钟楼看看' }
+    })
+  })
+  await page.getByRole('button', { name: '填入听写结果' }).click()
+  await expect(input).toHaveValue('草稿： 我先去钟楼看看')
+})
+
+test('流式生成与朗读状态反馈及独立停止入口', async ({ page }) => {
+  await setupProductionMock(page)
+  await page.getByRole('button', { name: '主持', exact: true }).click()
+
+  await page.evaluate(() => {
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({
+      host: { isGenerating: true, isBusy: true, isSpeaking: false }
+    })
+  })
+  await expect(page.locator('.fy-caret')).toBeVisible()
+  await page.getByRole('button', { name: '打字', exact: true }).click()
+  const stopGenerating = page.getByRole('button', { name: '停止', exact: true })
+  await expect(stopGenerating).toBeVisible()
+  await stopGenerating.click()
+  await expect(page.locator('.fy-caret')).toHaveCount(0)
+
+  await page.evaluate(() => {
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({
+      host: { isGenerating: false, isBusy: false, isSpeaking: true }
+    })
+  })
+  await expect(page.locator('.fy-caret.speaking')).toBeVisible()
+  const stopSpeaking = page.locator('.fy-call-stop')
+  await expect(stopSpeaking).toBeVisible()
+  await expect(stopSpeaking).toContainText('正在朗读')
+  await expect(page.getByRole('button', { name: '打断播报并语音输入' })).toBeVisible()
+  await stopSpeaking.click()
+  await expect(stopSpeaking).toHaveCount(0)
+
+  const commands = await page.evaluate(() =>
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.getCommands().map(c => c.command)
+  )
+  expect(commands).toContain('host.stop')
+  expect(commands).toContain('voice.stop-reading')
+})
+
+test('剧本库看原件 Dialog 居中无常驻 transform 且角色详情与公开信息可见', async ({ page }) => {
+  await setupProductionMock(page)
+  const trigger = page.getByRole('button', { name: '看原件', exact: true })
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+
+  const dialog = page.getByRole('dialog', { name: '剧本原件' })
+  await expect(dialog).toBeVisible()
+
+  const positionerStyles = await page.locator('[data-slot="dialog-positioner"]').evaluate(el => {
+    const s = getComputedStyle(el)
+    return { position: s.position, display: s.display, alignItems: s.alignItems, justifyContent: s.justifyContent }
+  })
+  expect(positionerStyles).toEqual({
+    position: 'fixed',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center'
+  })
+
+  const transform = await dialog.evaluate(el => getComputedStyle(el).transform)
+  expect(transform).toBe('none')
+
+  const box = (await dialog.boundingBox())!
+  const vp = page.viewportSize()!
+  expect(Math.abs(box.x + box.width / 2 - vp.width / 2)).toBeLessThanOrEqual(2)
+  expect(Math.abs(box.y + box.height / 2 - vp.height / 2)).toBeLessThanOrEqual(2)
+
+  await expect(dialog).toContainText('示例剧目一')
+  await expect(dialog).toContainText('本机剧本库')
+  await expect(dialog).toContainText('公开资料预览')
+  await expect(dialog).toContainText('合成测试剧目简介：用于校验公开资料展示。')
+
+  await dialog.getByRole('tab', { name: '角色' }).click()
+  await expect(dialog.getByTestId('preview-role')).toHaveCount(6)
+  const firstRole = dialog.getByTestId('preview-role').first()
+  await firstRole.click()
+  await expect(dialog.getByTestId('role-detail')).toBeVisible()
+  await expect(dialog.getByTestId('role-detail')).toContainText('一号位')
+  await expect(dialog.getByTestId('role-detail')).toContainText('公开角色设定示例')
+  await dialog.getByRole('button', { name: '返回角色列表' }).click()
+  await expect(firstRole).toBeFocused()
+
+  await dialog.getByRole('tab', { name: '流程' }).click()
+  await expect(dialog.getByTestId('preview-phase')).toHaveCount(7)
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})

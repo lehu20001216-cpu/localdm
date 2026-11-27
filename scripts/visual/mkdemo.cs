@@ -8,6 +8,7 @@ using System.IO;
 using System.Text.Json;
 using LocalDm.App.Demo;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
 
 if (args.Length < 1 || string.IsNullOrWhiteSpace(args[0]))
@@ -93,6 +94,7 @@ var worstPkg = baseDemo with
         Label = m,
         SourceSpanIds = ["demo-s2"],
     }).ToArray(),
+    Tablet = TabletManifest.Empty,
     Segments =
     [
         ..baseDemo.Segments,
@@ -122,13 +124,14 @@ foreach (var extra in extraDemos)
         JsonSerializer.Serialize(extra, jsonOpts));
 }
 
-// 4. 预置一条进行中的合成演示存档，确保点击「开局」后直接进入主持台舞台态
+// 4. 预置进行中的合成演示存档与公开对话记录，确保打开主持台后主字幕直接显示 259 字长文案
 using var store = new SessionStore(SessionStore.DefaultDatabasePath(dataRoot));
 await store.InitializeAsync(default);
 await store.RegisterPackageAsync(worstPkg, default);
+var worstSessionId = $"session-{worstPkg.PackageId}";
 await store.SaveSessionAsync(new Session
 {
-    SessionId = $"session-{worstPkg.PackageId}",
+    SessionId = worstSessionId,
     PackageId = worstPkg.PackageId,
     PackageVersion = worstPkg.Version,
     ManifestHash = worstPkg.ManifestHash,
@@ -136,6 +139,35 @@ await store.SaveSessionAsync(new Session
     CurrentPhaseId = "d-w-4",
     Revision = 1,
     ReleasedMaterialIds = [],
+}, default);
+
+var t0 = DateTimeOffset.UtcNow.AddMinutes(-3);
+await store.AppendPublicMessageAsync(new PublicMessage
+{
+    SessionId = worstSessionId,
+    MessageId = "demo-worst-1",
+    Author = PublicMessageAuthor.Host,
+    Kind = PublicMessageKind.HostReply,
+    Text = "全员已完成自我介绍与第一轮线索分配准备。",
+    CreatedAt = t0,
+}, default);
+await store.AppendPublicMessageAsync(new PublicMessage
+{
+    SessionId = worstSessionId,
+    MessageId = "demo-worst-2",
+    Author = PublicMessageAuthor.Player,
+    Kind = PublicMessageKind.PlayerSpeech,
+    Text = "请问本轮每名玩家最多可以申请查看几处现场线索？",
+    CreatedAt = t0.AddSeconds(10),
+}, default);
+await store.AppendPublicMessageAsync(new PublicMessage
+{
+    SessionId = worstSessionId,
+    MessageId = "demo-worst-3",
+    Author = PublicMessageAuthor.Host,
+    Kind = PublicMessageKind.HostReply,
+    Text = worstSpeech,
+    CreatedAt = t0.AddSeconds(20),
 }, default);
 
 Console.WriteLine(worstPkg.PackageId);

@@ -33,65 +33,126 @@ const diffDir = resolve(args['diff-dir'] ?? 'artifacts/visual-diff')
 const threshold = Number(args.threshold ?? 0.1)
 const maxDiffPct = Number(args['max-diff-pct'] ?? 0.5)
 const ratiosOnly = args['ratios-only'] === 'true'
+const verifyOnly = args['verify-only'] === 'true'
+
+const matrixThemes = ['dark', 'light']
+const matrixSizes = ['1200x800', '1440x900', 'max']
+const matrixZooms = ['100', '125']
+const matrixPages = ['library', 'host']
+const expectedFiles = []
+for (const theme of matrixThemes) {
+  for (const size of matrixSizes) {
+    for (const zoom of matrixZooms) {
+      for (const page of matrixPages) {
+        expectedFiles.push(`${theme}-${size}-z${zoom}-${page}.png`)
+      }
+    }
+  }
+}
+expectedFiles.sort()
 
 let failed = 0
 
-// 1. 真 WebView2 像素比对
+// 1. 真 WebView2 24 场景矩阵完整性与像素比对
 if (!ratiosOnly) {
   if (!existsSync(actualDir)) {
     console.error(`Actual directory not found: ${actualDir}`)
     process.exit(1)
   }
-  if (!existsSync(baselineDir)) {
+  if (!verifyOnly && !existsSync(baselineDir)) {
     console.error(`Baseline directory not found: ${baselineDir}`)
     process.exit(1)
   }
 
   mkdirSync(diffDir, { recursive: true })
 
-  const files = readdirSync(actualDir).filter(f => f.toLowerCase().endsWith('.png')).sort()
-  if (files.length === 0) {
-    console.error(`No PNG files found in: ${actualDir}`)
-    process.exit(1)
+  const actualFiles = readdirSync(actualDir).filter(f => f.toLowerCase().endsWith('.png')).sort()
+  const actualSet = new Set(actualFiles)
+  for (const expected of expectedFiles) {
+    if (!actualSet.has(expected)) {
+      console.error(`[FAIL] missing actual screenshot: ${expected}`)
+      failed++
+    }
+  }
+  const expectedSet = new Set(expectedFiles)
+  for (const extra of actualFiles) {
+    if (!expectedSet.has(extra)) {
+      console.error(`[FAIL] unexpected actual screenshot: ${extra}`)
+      failed++
+    }
   }
 
-  for (const file of files) {
-    const actualPath = join(actualDir, file)
-    const baselinePath = join(baselineDir, file)
-    if (!existsSync(baselinePath)) {
-      console.error(`[FAIL] ${file}: missing baseline at ${baselinePath}`)
-      failed++
-      continue
+  if (verifyOnly) {
+    const sizeDims = new Map()
+    for (const file of expectedFiles) {
+      const actualPath = join(actualDir, file)
+      if (!existsSync(actualPath)) continue
+      const png = PNG.sync.read(readFileSync(actualPath))
+      if (png.width <= 0 || png.height <= 0) {
+        console.error(`[FAIL] ${file}: invalid dimensions ${png.width}x${png.height}`)
+        failed++
+        continue
+      }
+      const pairKey = file.replace(/^(dark|light)-/, '')
+      const prev = sizeDims.get(pairKey)
+      if (prev && (prev.width !== png.width || prev.height !== png.height)) {
+        console.error(`[FAIL] ${file}: dark/light dimension mismatch ${png.width}x${png.height} vs ${prev.width}x${prev.height}`)
+        failed++
+      } else if (!prev) {
+        sizeDims.set(pairKey, { width: png.width, height: png.height })
+      }
+      console.log(`[PASS] ${file}: verified ${png.width}x${png.height}`)
+    }
+  } else {
+    const baselineFiles = readdirSync(baselineDir).filter(f => f.toLowerCase().endsWith('.png')).sort()
+    const baselineSet = new Set(baselineFiles)
+    for (const expected of expectedFiles) {
+      if (!baselineSet.has(expected)) {
+        console.error(`[FAIL] missing baseline screenshot: ${expected}`)
+        failed++
+      }
+    }
+    for (const extra of baselineFiles) {
+      if (!expectedSet.has(extra)) {
+        console.error(`[FAIL] unexpected baseline screenshot: ${extra}`)
+        failed++
+      }
     }
 
-    const actualPng = PNG.sync.read(readFileSync(actualPath))
-    const baselinePng = PNG.sync.read(readFileSync(baselinePath))
+    for (const file of expectedFiles) {
+      const actualPath = join(actualDir, file)
+      const baselinePath = join(baselineDir, file)
+      if (!existsSync(actualPath) || !existsSync(baselinePath)) continue
 
-    if (actualPng.width !== baselinePng.width || actualPng.height !== baselinePng.height) {
-      console.error(
-        `[FAIL] ${file}: size mismatch actual=${actualPng.width}x${actualPng.height} baseline=${baselinePng.width}x${baselinePng.height}`
-      )
-      failed++
-      continue
-    }
+      const actualPng = PNG.sync.read(readFileSync(actualPath))
+      const baselinePng = PNG.sync.read(readFileSync(baselinePath))
 
-    const { width, height } = actualPng
-    const diffPng = new PNG({ width, height })
-    const diffPixels = pixelmatch(actualPng.data, baselinePng.data, diffPng.data, width, height, {
-      threshold
-    })
-    const totalPixels = width * height
-    const diffPct = (diffPixels / totalPixels) * 100
+      if (actualPng.width !== baselinePng.width || actualPng.height !== baselinePng.height) {
+        console.error(
+          `[FAIL] ${file}: size mismatch actual=${actualPng.width}x${actualPng.height} baseline=${baselinePng.width}x${baselinePng.height}`
+        )
+        failed++
+        continue
+      }
 
-    if (diffPixels > 0) {
-      writeFileSync(join(diffDir, `${basename(file, '.png')}.diff.png`), PNG.sync.write(diffPng))
-    }
+      const { width, height } = actualPng
+      const diffPng = new PNG({ width, height })
+      const diffPixels = pixelmatch(actualPng.data, baselinePng.data, diffPng.data, width, height, {
+        threshold
+      })
+      const totalPixels = width * height
+      const diffPct = (diffPixels / totalPixels) * 100
 
-    if (diffPct > maxDiffPct) {
-      console.error(`[FAIL] ${file}: diff=${diffPixels}/${totalPixels} (${diffPct.toFixed(3)}% > ${maxDiffPct}%)`)
-      failed++
-    } else {
-      console.log(`[PASS] ${file}: diff=${diffPixels}/${totalPixels} (${diffPct.toFixed(3)}%)`)
+      if (diffPixels > 0) {
+        writeFileSync(join(diffDir, `${basename(file, '.png')}.diff.png`), PNG.sync.write(diffPng))
+      }
+
+      if (diffPct > maxDiffPct) {
+        console.error(`[FAIL] ${file}: diff=${diffPixels}/${totalPixels} (${diffPct.toFixed(3)}% > ${maxDiffPct}%)`)
+        failed++
+      } else {
+        console.log(`[PASS] ${file}: diff=${diffPixels}/${totalPixels} (${diffPct.toFixed(3)}%)`)
+      }
     }
   }
 }
@@ -262,6 +323,7 @@ try {
     }
 
     const defaultPhases = structuredClone(state.session.phases)
+    const defaultActions = structuredClone(state.session.actions)
     const worstPhases = [
       { number: 1, title: '序幕开场背景宣读', isCurrent: false, isPast: true, status: '已完成' },
       { number: 2, title: '全员领本安静阅读', isCurrent: false, isPast: true, status: '已完成' },
@@ -285,6 +347,20 @@ try {
       value: on => {
         state.session.phases = on ? structuredClone(worstPhases) : structuredClone(defaultPhases)
         state.session.phaseTitle = on ? '第一轮现场搜证期' : '第一轮搜证'
+        emitSnapshot()
+      }
+    })
+    Object.defineProperty(window, '__setNoAdvance', {
+      value: on => {
+        state.session.actions = on
+          ? defaultActions.filter(a => a.command !== 'session.advance')
+          : structuredClone(defaultActions)
+        emitSnapshot()
+      }
+    })
+    Object.defineProperty(window, '__setLongLibraryTitle', {
+      value: title => {
+        libraryRows[0].title = title
         emitSnapshot()
       }
     })
@@ -353,39 +429,138 @@ try {
     }
   }
 
-  // 检查最大化 1920x1032 剧本库大海报占比 >= 72%
+  // 检查最大化 1920x1032 剧本库大海报占比 >= 72% 与 18 字长标题不截断
   await page.setViewportSize({ width: 1920, height: 1032 })
+  await page.evaluate(() => window.__setLongLibraryTitle('合成演示剧目：雾夜钟楼长标题排版验证'))
   await page.getByRole('button', { name: '剧本库', exact: true }).click()
   await page.locator('.fy-poster.big').waitFor({ state: 'visible' })
   await page.waitForTimeout(120)
   const libCheck = await page.evaluate(() => {
     const wall = document.querySelector('.fy-posters')
     const big = document.querySelector('.fy-poster.big')
+    const title = big.querySelector('.fy-poster-t')
     const wallH = wall.getBoundingClientRect().height
     const bigH = big.getBoundingClientRect().height
-    return { wallH, bigH, ratio: bigH / wallH }
+    const titleClipped = title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1
+    return { wallH, bigH, ratio: bigH / wallH, titleClipped, titleText: title.textContent?.trim() ?? '' }
   })
-  const libOk = libCheck.ratio >= 0.72
+  const libOk = libCheck.ratio >= 0.72 && !libCheck.titleClipped
   if (!libOk) failed++
-  console.log(`[${libOk ? 'PASS' : 'FAIL'}] 1920x1032 剧本库大海报/可用高: ${libCheck.bigH.toFixed(1)}/${libCheck.wallH.toFixed(1)} = ${(libCheck.ratio * 100).toFixed(1)}% (要求 >= 72%)`)
+  console.log(`[${libOk ? 'PASS' : 'FAIL'}] 1920x1032 剧本库大海报/可用高: ${libCheck.bigH.toFixed(1)}/${libCheck.wallH.toFixed(1)} = ${(libCheck.ratio * 100).toFixed(1)}% (要求 >= 72%), 长标题截断=${libCheck.titleClipped}`)
 
-  // 检查 <1100 视口下 9 环章节条：已过缩窄 52px + 当前与下一环无截断
+  // 检查 960x640 (1200@1.25x) 下 9 环章节条、祖先裁切、呼叫区防重叠、场控入口、无 advance 保护
   await page.getByRole('button', { name: '主持', exact: true }).click()
   await page.setViewportSize({ width: 960, height: 640 })
-  await page.evaluate(() => window.__setWorstPhases(true))
+  await page.evaluate(() => {
+    window.__setWorstPhases(true)
+    window.__setNoAdvance(false)
+  })
   await page.locator('.fy-fr.done.is-compact').first().waitFor({ state: 'visible' })
-  await page.waitForTimeout(120)
+  await page.waitForTimeout(140)
   const reelCheck = await page.evaluate(() => {
+    const checkClippedByAncestors = el => {
+      if (!el) return { missing: true, clipped: true }
+      const rect = el.getBoundingClientRect()
+      if (rect.left < -1 || rect.top < -1 || rect.right > window.innerWidth + 1 || rect.bottom > window.innerHeight + 1) {
+        return { missing: false, clipped: true, reason: 'viewport' }
+      }
+      let parent = el.parentElement
+      while (parent && parent !== document.documentElement) {
+        const cs = getComputedStyle(parent)
+        if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+          const pr = parent.getBoundingClientRect()
+          if (rect.left < pr.left - 1 || rect.right > pr.right + 1 || rect.top < pr.top - 1 || rect.bottom > pr.bottom + 1) {
+            return { missing: false, clipped: true, reason: parent.className || parent.tagName }
+          }
+        }
+        parent = parent.parentElement
+      }
+      return { missing: false, clipped: false }
+    }
+
     const compact = [...document.querySelectorAll('.fy-fr.done.is-compact')].map(el => el.getBoundingClientRect().width)
     const curTitle = document.querySelector('.fy-fr.cur .fy-fr-title')
     const nextTitle = document.querySelector('.fy-fr.next .fy-fr-title')
-    const curClipped = curTitle.scrollWidth > curTitle.clientWidth + 1 || curTitle.scrollHeight > curTitle.clientHeight + 1
-    const nextClipped = nextTitle.scrollWidth > nextTitle.clientWidth + 1 || nextTitle.scrollHeight > nextTitle.clientHeight + 1
-    return { compactCount: compact.length, maxCompactWidth: Math.max(...compact), curClipped, nextClipped }
+    const curSelfClipped = curTitle.scrollWidth > curTitle.clientWidth + 1 || curTitle.scrollHeight > curTitle.clientHeight + 1
+    const nextSelfClipped = nextTitle.scrollWidth > nextTitle.clientWidth + 1 || nextTitle.scrollHeight > nextTitle.clientHeight + 1
+    const curAncestor = checkClippedByAncestors(curTitle)
+    const nextAncestor = checkClippedByAncestors(nextTitle)
+    const nowAncestor = checkClippedByAncestors(document.querySelector('.fy-now'))
+    const callBtnAncestor = checkClippedByAncestors(document.querySelector('.fy-call-btn'))
+
+    const callDockRect = document.querySelector('.fy-call-dock').getBoundingClientRect()
+    const reelRect = document.querySelector('.fy-reel').getBoundingClientRect()
+    const stageScrollRect = document.querySelector('.fy-stage-scroll').getBoundingClientRect()
+    const chapterRect = document.querySelector('.fy-chapter').getBoundingClientRect()
+    const navRect = document.querySelector('.app-nav').getBoundingClientRect()
+    const actionsBtns = [...document.querySelectorAll('.app-actions button')].filter(b => b.offsetParent !== null)
+    const firstActionLeft = actionsBtns.length > 0 ? Math.min(...actionsBtns.map(b => b.getBoundingClientRect().left)) : window.innerWidth
+    const topbarOverlaps = navRect.right > firstActionLeft + 1
+    const callOverlapsReel = callDockRect.bottom > reelRect.top + 1
+    const stageOverlapsCall = stageScrollRect.bottom > callDockRect.top + 1
+    const chapterOverlapsStage = chapterRect.bottom > stageScrollRect.top + 1
+
+    return {
+      compactCount: compact.length,
+      maxCompactWidth: Math.max(...compact),
+      curSelfClipped,
+      nextSelfClipped,
+      curAncestorClipped: curAncestor.clipped,
+      nextAncestorClipped: nextAncestor.clipped,
+      nowAncestorClipped: nowAncestor.clipped,
+      callBtnAncestorClipped: callBtnAncestor.clipped,
+      topbarOverlaps,
+      callOverlapsReel,
+      stageOverlapsCall,
+      chapterOverlapsStage
+    }
   })
-  const reelOk = reelCheck.compactCount === 3 && reelCheck.maxCompactWidth <= 53 && !reelCheck.curClipped && !reelCheck.nextClipped
+  const reelOk = reelCheck.compactCount === 3 &&
+    reelCheck.maxCompactWidth <= 53 &&
+    !reelCheck.curSelfClipped &&
+    !reelCheck.nextSelfClipped &&
+    !reelCheck.curAncestorClipped &&
+    !reelCheck.nextAncestorClipped &&
+    !reelCheck.nowAncestorClipped &&
+    !reelCheck.callBtnAncestorClipped &&
+    !reelCheck.topbarOverlaps &&
+    !reelCheck.callOverlapsReel &&
+    !reelCheck.stageOverlapsCall &&
+    !reelCheck.chapterOverlapsStage
   if (!reelOk) failed++
-  console.log(`[${reelOk ? 'PASS' : 'FAIL'}] 960x640(1200@1.25x) 9环章节条: 已过窄格=${reelCheck.compactCount}个(最大宽${reelCheck.maxCompactWidth.toFixed(1)}px), 当前环截断=${reelCheck.curClipped}, 下一环截断=${reelCheck.nextClipped}`)
+  console.log(`[${reelOk ? 'PASS' : 'FAIL'}] 960x640(1200@1.25x) 9环章节条与防重叠: 窄格=${reelCheck.compactCount}个(最大宽${reelCheck.maxCompactWidth.toFixed(1)}px), 自截断(cur/next)=${reelCheck.curSelfClipped}/${reelCheck.nextSelfClipped}, 祖先裁切(cur/next/now/call)=${reelCheck.curAncestorClipped}/${reelCheck.nextAncestorClipped}/${reelCheck.nowAncestorClipped}/${reelCheck.callBtnAncestorClipped}, 重叠(topbar/call-reel/stage-call/ch-stage)=${reelCheck.topbarOverlaps}/${reelCheck.callOverlapsReel}/${reelCheck.stageOverlapsCall}/${reelCheck.chapterOverlapsStage}`)
+
+  // 窄屏下「场控」入口可见可点并能展开 Sheet
+  const stageBtn = page.getByRole('button', { name: /场控/ })
+  const stageBtnVisible = await stageBtn.isVisible()
+  const stageBtnEnabled = await stageBtn.isEnabled()
+  let sheetWorks = false
+  if (stageBtnVisible && stageBtnEnabled) {
+    await stageBtn.click()
+    const sheet = page.getByRole('dialog', { name: '场控' })
+    await sheet.waitFor({ state: 'visible', timeout: 5000 })
+    const releaseVisible = await sheet.getByRole('button', { name: '发地点甲的卡' }).isVisible()
+    sheetWorks = releaseVisible
+    await page.getByRole('button', { name: '关闭场控' }).click()
+    await sheet.waitFor({ state: 'hidden', timeout: 5000 })
+  }
+  const narrowControlOk = stageBtnVisible && stageBtnEnabled && sheetWorks
+  if (!narrowControlOk) failed++
+  console.log(`[${narrowControlOk ? 'PASS' : 'FAIL'}] 960x640 窄屏「场控」入口: visible=${stageBtnVisible}, enabled=${stageBtnEnabled}, sheetWorks=${sheetWorks}`)
+
+  // 无 advance 时下一环仍保留 .next 且不截断
+  await page.evaluate(() => window.__setNoAdvance(true))
+  await page.waitForTimeout(120)
+  const noAdvCheck = await page.evaluate(() => {
+    const enterCount = document.querySelectorAll('.fy-enter-pill').length
+    const nextTitle = document.querySelector('.fy-fr.next .fy-fr-title')
+    if (!nextTitle) return { enterCount, hasNext: false, clipped: true }
+    const clipped = nextTitle.scrollWidth > nextTitle.clientWidth + 1 || nextTitle.scrollHeight > nextTitle.clientHeight + 1
+    return { enterCount, hasNext: true, clipped }
+  })
+  const noAdvOk = noAdvCheck.enterCount === 0 && noAdvCheck.hasNext && !noAdvCheck.clipped
+  if (!noAdvOk) failed++
+  console.log(`[${noAdvOk ? 'PASS' : 'FAIL'}] 无 advance 时下一环标题保护: enterCount=${noAdvCheck.enterCount}, hasNext=${noAdvCheck.hasNext}, clipped=${noAdvCheck.clipped}`)
 } finally {
   await browser.close()
   server.close()
