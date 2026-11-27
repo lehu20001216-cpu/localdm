@@ -12,32 +12,32 @@
 
     <!-- 平板加入：左下角「平板」点开，不长期占剧本库的位置 -->
     <ScrollViewer x:Name="TabletJoinScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="TabletJoinCard" Margin="28,28,28,24" Width="340">
+        <StackPanel x:Name="TabletJoinCard" Margin="20,16,20,24" Width="340">
             <TextBlock x:Name="TabletJoinHeadline" Text="{Binding Headline}" Style="{StaticResource DisplaySmall}"
-                       FontSize="21" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                       FontSize="{StaticResource TypeTitle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
 
             <!-- 未开启服务时的简洁引导卡片：隐藏空白二维码与空下拉框 -->
             <Border x:Name="TabletStoppedCard" Background="{DynamicResource Bubble}"
                     BorderThickness="0"
-                    CornerRadius="14" Padding="18,16" Margin="0,20,0,12"
+                    CornerRadius="8" Padding="18,16" Margin="0,20,0,12"
                     Visibility="{Binding IsRunning, Converter={StaticResource InverseBoolToVisibility}}">
                 <StackPanel>
-                    <TextBlock Text="平板服务尚未开启" FontSize="15" FontWeight="SemiBold"
+                    <TextBlock Text="平板服务尚未开启" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold"
                                Foreground="{DynamicResource Ink}" />
                     <TextBlock Text="在「设置 → 平板」里开启平板服务。开启后这里会出现二维码与局域网网址。"
-                               Style="{StaticResource ChatMeta}" FontSize="13" LineHeight="21"
+                               Style="{StaticResource ChatMeta}" FontSize="{StaticResource TypeBody}" LineHeight="21"
                                Foreground="{DynamicResource InkSoft}"
                                Margin="0,6,0,0" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
 
             <!-- 二维码底必须是纯白：那圈白是扫码要的静区，换成主题色 iPad 就扫不出来。 -->
-            <Border Background="White" Padding="16" CornerRadius="16" Margin="0,20,0,14" HorizontalAlignment="Center"
+            <Border Background="White" Padding="16" CornerRadius="8" Margin="0,18,0,14" HorizontalAlignment="Center"
                     Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}">
                 <Image x:Name="TabletJoinQr" Source="{Binding QrCode}" Width="272" Height="272"
                        RenderOptions.BitmapScalingMode="NearestNeighbor" />
             </Border>
-            <TextBlock Text="{Binding Status}" Style="{StaticResource ChatMeta}" FontSize="13"
+            <TextBlock Text="{Binding Status}" Style="{StaticResource ChatMeta}" FontSize="{StaticResource TypeBody}"
                        HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
             <Grid Margin="0,12,0,0"
                   Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}">
@@ -50,10 +50,10 @@
                 <Button Grid.Column="1" Content="复制网址" Command="{Binding CopyCommand}"
                         Style="{StaticResource QuietButton}" MinHeight="36" Height="36" Padding="14,0" Margin="8,0,0,0" />
             </Grid>
-            <TextBlock Text="{Binding JoinedSummary}" Style="{StaticResource ChatMeta}" FontSize="13" Margin="0,14,0,0"
+            <TextBlock Text="{Binding JoinedSummary}" Style="{StaticResource ChatMeta}" FontSize="{StaticResource TypeBody}" Margin="0,14,0,0"
                        Visibility="{Binding JoinedSummary, Converter={StaticResource NotEmptyToVisibility}}" />
             <TextBlock Text="{Binding PrivateGrantStatus}" Style="{StaticResource ChatMeta}"
-                       FontSize="12" Margin="0,4,0,0"
+                       FontSize="{StaticResource TypeCaption}" Margin="0,4,0,0"
                        Visibility="{Binding PrivateGrantStatus, Converter={StaticResource NotEmptyToVisibility}}" />
             <!-- 平板关了浏览器或换 App 扫码会认不回角色：在这里释放后重新认领 -->
             <ItemsControl x:Name="TabletJoinedRoles" ItemsSource="{Binding JoinedRoles}" Margin="0,6,0,0">
@@ -63,41 +63,41 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,6,8,0">
+                            <WrapPanel Margin="0,8,8,0">
                                 <Button Content="{Binding DisplayName, StringFormat=释放「{0}」}" Command="{Binding ReleaseCommand}"
-                                        Style="{StaticResource ChipButton}" FontSize="12"
+                                        Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
                                         ToolTip="平板认不回这个角色时点这里，再在平板上重新选它；翻开的页要重新翻" />
                                 <Button Content="{Binding AdminLabel}" Command="{Binding ToggleAdminCommand}"
-                                        Style="{StaticResource ChipButton}" FontSize="12" Margin="4,0,0,0"
+                                        Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}" Margin="4,0,0,0"
                                         ToolTip="授予或撤销该平板的「全体」发言权限" />
-                            </StackPanel>
+                            </WrapPanel>
                             <Expander Margin="0,6,0,0" Padding="0"
                                       AutomationProperties.AutomationId="{Binding AutomationId}"
                                       Visibility="{Binding DataContext.HasPrivateCards, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}">
                                 <Expander.Header>
                                     <TextBlock Text="{Binding DisplayName, StringFormat=授权「{0}」的专属材料}"
-                                               FontSize="12" Foreground="{DynamicResource InkSoft}" />
+                                               FontSize="{StaticResource TypeCaption}" Foreground="{DynamicResource InkSoft}" />
                                 </Expander.Header>
                                 <ItemsControl ItemsSource="{Binding PrivateCards}" Margin="0,4,0,0">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Background="{DynamicResource Bubble}" CornerRadius="8"
-                                                    Padding="8,5" Margin="0,0,0,4">
+                                            <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" CornerRadius="0"
+                                                    Padding="0,8" Margin="0,0,0,4">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{Binding Label}" FontSize="12"
+                                                    <TextBlock Text="{Binding Label}" FontSize="{StaticResource TypeCaption}"
                                                                VerticalAlignment="Center" TextWrapping="Wrap" />
                                                     <TextBlock Grid.Column="1" Text="{Binding GrantStatus}"
-                                                               Style="{StaticResource ChatMeta}" FontSize="11"
+                                                               Style="{StaticResource ChatMeta}" FontSize="{StaticResource TypeCaption}"
                                                                VerticalAlignment="Center" Margin="6,0" />
                                                     <Button Grid.Column="2" Content="{Binding GrantActionLabel}"
                                                             AutomationProperties.AutomationId="{Binding AutomationId}"
                                                             Command="{Binding ToggleGrantCommand}"
-                                                            Style="{StaticResource ChipButton}" FontSize="11"
+                                                            Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
                                                             Padding="8,3" />
                                                 </Grid>
                                             </Border>
@@ -109,16 +109,16 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <Border Margin="0,10,0,0" Padding="14,10" CornerRadius="12" Background="{DynamicResource ErrorWash}"
+            <Border Margin="0,10,0,0" Padding="14,10" CornerRadius="8" Background="{DynamicResource ErrorWash}"
                     Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}">
-                <TextBlock x:Name="TabletJoinError" Text="{Binding ErrorText}" TextWrapping="Wrap" FontSize="13"
+                <TextBlock x:Name="TabletJoinError" Text="{Binding ErrorText}" TextWrapping="Wrap" FontSize="{StaticResource TypeBody}"
                            Foreground="{DynamicResource SealDeep}" />
             </Border>
             <Expander Margin="-6,12,-6,0" Padding="6,0,6,0" Foreground="{DynamicResource InkSoft}">
                 <Expander.Header>
-                    <TextBlock Text="连不上怎么办" FontSize="13" Foreground="{DynamicResource InkSoft}" />
+                    <TextBlock Text="连不上怎么办" FontSize="{StaticResource TypeBody}" Foreground="{DynamicResource InkSoft}" />
                 </Expander.Header>
-                <TextBlock TextWrapping="Wrap" FontSize="13" LineHeight="22" Margin="0,6,0,0"
+                <TextBlock TextWrapping="Wrap" FontSize="{StaticResource TypeBody}" LineHeight="22" Margin="0,6,0,0"
                            LineStackingStrategy="BlockLineHeight"
                            Foreground="{DynamicResource InkSoft}"
                            Text="1. 平板和电脑连同一个 Wi-Fi。&#10;2. Windows 第一次弹出网络提示时，选「专用网络」并允许。&#10;3. 网络类型若是「公用」，在 Windows 网络设置里改成「专用」。&#10;4. 仍不行：先在电脑浏览器里打开上面的网址，能打开就是平板那边的网络问题。" />

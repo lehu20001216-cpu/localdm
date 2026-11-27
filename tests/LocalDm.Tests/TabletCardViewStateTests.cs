@@ -2,7 +2,6 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Windows.Threading;
 using LocalDm.App;
@@ -71,15 +70,14 @@ public sealed class TabletCardViewStateTests : IDisposable
         var root = TempDir();
         try
         {
-            var port = FreePort();
             var content = new PrivateCardContent();
             var feed = new SwitchableFeed("session-private");
             var app = TabletWebHost.Create(
                 content,
                 feed,
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var baseAddress = new Uri($"http://127.0.0.1:{port}");
@@ -182,15 +180,14 @@ public sealed class TabletCardViewStateTests : IDisposable
         var root = TempDir();
         try
         {
-            var port = FreePort();
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
             var app = TabletWebHost.Create(
                 content,
                 feed,
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var baseAddress = new Uri($"http://127.0.0.1:{port}");
@@ -307,16 +304,15 @@ public sealed class TabletCardViewStateTests : IDisposable
         var root = TempDir();
         try
         {
-            var port = FreePort();
             var switchable = new SwitchableTabletContent();
             switchable.Set(new TestCardContent());
             var feed = new SwitchableFeed("session-1");
             var app = TabletWebHost.Create(
                 switchable,
                 feed,
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var baseAddress = new Uri($"http://127.0.0.1:{port}");
@@ -374,15 +370,14 @@ public sealed class TabletCardViewStateTests : IDisposable
         var root = TempDir();
         try
         {
-            var port = FreePort();
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
             var app = TabletWebHost.Create(
                 content,
                 feed,
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var baseAddress = new Uri($"http://127.0.0.1:{port}");
@@ -447,15 +442,14 @@ public sealed class TabletCardViewStateTests : IDisposable
         var root = TempDir();
         try
         {
-            var port = FreePort();
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
             var app = TabletWebHost.Create(
                 content,
                 feed,
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var baseAddress = new Uri($"http://127.0.0.1:{port}");
@@ -516,15 +510,14 @@ public sealed class TabletCardViewStateTests : IDisposable
         var root = TempDir();
         try
         {
-            var port = FreePort();
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
             var app = TabletWebHost.Create(
                 content,
                 feed,
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var baseAddress = new Uri($"http://127.0.0.1:{port}");
@@ -602,15 +595,14 @@ public sealed class TabletCardViewStateTests : IDisposable
         var root = TempDir();
         try
         {
-            var port = FreePort();
             var content = new TestCardContent();
             var feed = new SwitchableFeed("session-1");
             var app = TabletWebHost.Create(
                 content,
                 feed,
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var baseAddress = new Uri($"http://127.0.0.1:{port}");
@@ -714,14 +706,13 @@ public sealed class TabletCardViewStateTests : IDisposable
             var blockingFeed = new BlockingSessionMessageFeed("session-A", enteredSessionARead, releaseSessionARead);
             var feedSource = new CurrentSessionPublicFeedSource(blockingFeed, () => sessionView, dispatcher);
 
-            var port = FreePort();
             var content = new TestCardContent();
             var app = TabletWebHost.Create(
                 content,
                 feedSource,
-                ["--urls", $"http://127.0.0.1:{port}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 root);
-            await app.StartAsync(ct);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 var baseAddress = new Uri($"http://127.0.0.1:{port}");
@@ -816,14 +807,6 @@ public sealed class TabletCardViewStateTests : IDisposable
         return dir;
     }
 
-    private static int FreePort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 
     private sealed class SwitchableFeed(string sessionId) : IPublicFeedSource
     {

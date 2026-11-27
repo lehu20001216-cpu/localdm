@@ -1,0 +1,309 @@
+import { test, expect } from '@playwright/test'
+import type { Page } from '@playwright/test'
+
+async function bootProductionHost(page: Page) {
+  await page.route('**/*', async route => {
+    const u = new URL(route.request().url())
+    if (u.origin === 'https://paletale.local') {
+      try {
+        const res = await page.request.get('http://127.0.0.1:4173' + u.pathname + u.search)
+        await route.fulfill({ status: res.status(), headers: res.headers(), body: await res.body() })
+      } catch {
+        await route.abort().catch(() => {})
+      }
+    } else if (u.origin === 'http://127.0.0.1:4173') {
+      await route.continue()
+    } else {
+      await route.abort()
+    }
+  })
+
+  await page.addInitScript(() => {
+    const epoch = '22222222-2222-4222-8222-222222222222'
+    let revision = 1
+    const commands: string[] = []
+    let autoSetListeningDelayMs = 0
+
+    const state = {
+      page: 'host',
+      session: {
+        hasSession: true,
+        sessionId: 'sess-ctrl',
+        revision: 1,
+        state: 'Playing',
+        label: '1:05',
+        title: '合成测试剧目',
+        phaseTitle: '第一轮搜证',
+        guidance: '先发完本环全部材料再推进。',
+        status: '',
+        statusIsSuccess: true,
+        phases: [
+          { number: 1, title: '开场', isCurrent: false, isPast: true, status: '已完成' },
+          { number: 2, title: '第一轮搜证', isCurrent: true, isPast: false, status: '进行中' },
+          { number: 3, title: '公开情报集中讨论', isCurrent: false, isPast: false, status: '未开始' },
+          { number: 4, title: '真相揭秘与复盘', isCurrent: false, isPast: false, status: '未开始' }
+        ],
+        conditions: ['本环材料需全部发放'],
+        pendingMaterials: ['现场线索甲组'],
+        releasedMaterials: [] as string[],
+        revealedText: null,
+        restartWarning: null,
+        actions: [
+          { command: 'session.advance', label: '进入公开情报集中讨论', enabled: false },
+          { command: 'session.release', label: '发放材料 现场线索甲组', enabled: true },
+          { command: 'session.pause-resume', label: '暂停本局', enabled: true }
+        ]
+      },
+      host: {
+        isBusy: false,
+        isGenerating: false,
+        isSpeaking: false,
+        canSend: true,
+        dictationAvailable: true,
+        isListening: false,
+        dictationHint: '',
+        inputText: '',
+        status: '就绪',
+        contextUsage: '上下文 12%',
+        pendingCorrection: null,
+        messages: [
+          { id: 'h1', author: 'DM', text: '请先发放本环现场线索。', speechState: 'Done', speechNote: '', canReplay: true }
+        ],
+        actions: [],
+        dictationPartial: '',
+        dictationLevel: 0,
+        dictationProcessing: false
+      },
+      setup: {
+        modelId: 'claude/sonnet-5.5',
+        voiceId: 'zh-CN-XiaoxiaoNeural',
+        autoRead: false,
+        lightTheme: false,
+        zoom: 1,
+        contextTokens: 32768,
+        busy: false,
+        discovering: false,
+        status: '已保存',
+        models: [
+          { id: 'claude/sonnet-5.5', provider: 'Claude CLI', label: 'Sonnet 5.5', availability: 'Available', supportedReasoningEfforts: ['medium'] }
+        ],
+        voices: [{ id: 'zh-CN-XiaoxiaoNeural', label: '晓晓' }],
+        chatWidth: 'Wide',
+        mineruExecutable: '',
+        ocrPythonPath: '',
+        hostPrompt: '',
+        flowPrompt: '',
+        canExportLogs: true
+      },
+      wizard: null,
+      tablet: {
+        running: true,
+        summary: '已加入 2 / 6：一号位、二号位',
+        status: '已开',
+        error: null,
+        localUrl: 'http://127.0.0.1:5188',
+        joinedRoles: ['一号位', '二号位'],
+        addresses: ['http://127.0.0.1:5188'],
+        selectedAddress: 'http://127.0.0.1:5188',
+        roles: [],
+        grantStatus: ''
+      }
+    }
+
+    const listeners = new Set<(event: MessageEvent) => void>()
+    const emitSnapshot = () => {
+      revision++
+      const msg = new MessageEvent('message', {
+        data: { kind: 'snapshot', version: 1, epoch, revision, data: structuredClone(state) }
+      })
+      listeners.forEach(fn => fn(msg))
+    }
+
+    Object.defineProperty(window, '__testBridge', {
+      value: {
+        commands: () => [...commands],
+        clearCommands: () => { commands.length = 0 },
+        setListeningDelayMs: (ms: number) => { autoSetListeningDelayMs = ms },
+        setHostStatus: (text: string) => { state.host.status = text; emitSnapshot() },
+        setSessionStatus: (text: string, isSuccess: boolean) => {
+          state.session.status = text
+          state.session.statusIsSuccess = isSuccess
+          emitSnapshot()
+        },
+        setIsListening: (v: boolean) => { state.host.isListening = v; emitSnapshot() },
+        getPhaseTitle: () => state.session.phaseTitle
+      }
+    })
+
+    Object.defineProperty(window, '__paletaleMode', { value: 'shell', writable: false })
+    Object.defineProperty(window, '__paletaleContext', { value: Object.freeze({ epoch, revision }), writable: false })
+    Object.defineProperty(window, 'chrome', {
+      value: {
+        webview: {
+          addEventListener: (_type: string, fn: (event: MessageEvent) => void) => listeners.add(fn),
+          removeEventListener: (_type: string, fn: (event: MessageEvent) => void) => listeners.delete(fn),
+          postMessage: (req: { requestId: string; epoch: string; revision: number; command: string }) => {
+            commands.push(req.command)
+            if (req.command === 'session.release' && state.session.pendingMaterials.length > 0) {
+              const item = state.session.pendingMaterials.shift()!
+              state.session.releasedMaterials.push(item)
+              state.session.actions = [
+                { command: 'session.advance', label: '进入公开情报集中讨论', enabled: true },
+                { command: 'session.pause-resume', label: '暂停本局', enabled: true }
+              ]
+            } else if (req.command === 'session.advance') {
+              state.session.phaseTitle = '公开情报集中讨论'
+              state.session.phases[1] = { ...state.session.phases[1], isCurrent: false, isPast: true, status: '已完成' }
+              state.session.phases[2] = { ...state.session.phases[2], isCurrent: true, isPast: false, status: '进行中' }
+            } else if (req.command === 'nav.library') {
+              state.page = 'library'
+            } else if (req.command === 'nav.host') {
+              state.page = 'host'
+            } else if (req.command === 'voice.toggle') {
+              if (!state.host.isListening && autoSetListeningDelayMs > 0) {
+                const delay = autoSetListeningDelayMs
+                setTimeout(() => {
+                  state.host.isListening = true
+                  emitSnapshot()
+                }, delay)
+              } else {
+                state.host.isListening = !state.host.isListening
+              }
+            }
+
+            const replyData = req.command === 'state.get'
+              ? structuredClone(state)
+              : req.command === 'library.list'
+                ? []
+                : { accepted: true, command: req.command }
+
+            queueMicrotask(() => {
+              const msg = new MessageEvent('message', {
+                data: { version: 1, requestId: req.requestId, epoch: req.epoch, revision: req.revision, ok: true, data: replyData }
+              })
+              listeners.forEach(fn => fn(msg))
+              if (req.command !== 'state.get' && req.command !== 'library.list') {
+                setTimeout(emitSnapshot, 0)
+              }
+            })
+          }
+        }
+      },
+      writable: false
+    })
+  })
+
+  await page.goto('https://paletale.local/index.html')
+  await page.evaluate(() => document.fonts.ready)
+  await expect(page.getByTestId('production-app')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '第一轮搜证' })).toBeVisible()
+}
+
+test('P0-1: 960x640 高缩放窄屏下顶栏提供场控入口且能完成发材料与进入下一环', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 640 })
+  await bootProductionHost(page)
+
+  // 原右上常驻浮层隐藏，顶栏出现含待发数提示的「场控」按钮
+  await expect(page.getByRole('complementary', { name: '场控面板' })).not.toBeVisible()
+  const controlBtn = page.getByRole('button', { name: /场控/ })
+  await expect(controlBtn).toBeVisible()
+  await expect(controlBtn).toHaveAttribute('aria-label', /1 项待发/)
+
+  await controlBtn.click()
+  const sheet = page.getByRole('dialog', { name: '场控' })
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByText('现场线索甲组', { exact: true })).toBeVisible()
+
+  await sheet.getByRole('button', { name: '发放材料 现场线索甲组' }).click()
+  await expect(sheet.getByText('已发')).toBeVisible()
+
+  await page.getByRole('button', { name: '关闭场控' }).click()
+  await expect(sheet).not.toBeVisible()
+
+  await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
+  await expect(page.getByRole('heading', { name: '公开情报集中讨论' })).toBeVisible()
+})
+
+test('P0-1: 打开本局记录时顶栏提供场控入口且能完成发材料与进入下一环', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await bootProductionHost(page)
+
+  // 宽屏未开记录时常驻玻璃浮层可见
+  await expect(page.getByRole('complementary', { name: '场控面板' })).toBeVisible()
+
+  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await expect(page.getByRole('complementary', { name: '本局记录' })).toBeVisible()
+  await expect(page.getByRole('complementary', { name: '场控面板' })).toHaveCount(0)
+
+  const controlBtn = page.getByRole('button', { name: /场控/ })
+  await expect(controlBtn).toBeVisible()
+  await controlBtn.click()
+
+  const sheet = page.getByRole('dialog', { name: '场控' })
+  await expect(sheet).toBeVisible()
+  await sheet.getByRole('button', { name: '发放材料 现场线索甲组' }).click()
+  await expect(sheet.getByText('已发')).toBeVisible()
+
+  await page.getByRole('button', { name: '关闭场控' }).click()
+  await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
+  await expect(page.getByRole('heading', { name: '公开情报集中讨论' })).toBeVisible()
+})
+
+test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，及 host.status 告警展示', async ({ page }) => {
+  await bootProductionHost(page)
+
+  // 1. 提前松键：按下空格开始录音，在 isListening 尚未变 true 前松开，等 isListening=true 后自动补发停止
+  await page.evaluate(() => {
+    const b = (window as unknown as { __testBridge: { clearCommands: () => void; setListeningDelayMs: (ms: number) => void } }).__testBridge
+    b.clearCommands()
+    b.setListeningDelayMs(120)
+  })
+  await page.keyboard.down('Space')
+  await page.waitForTimeout(20)
+  await page.keyboard.up('Space')
+
+  await expect.poll(async () => page.evaluate(() => {
+    const b = (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge
+    return b.commands().filter(c => c === 'voice.toggle').length
+  })).toBe(2)
+
+  // 2. 失焦收尾：isListening === true 时触发 window blur，应立即发 voice.toggle 停止
+  await page.evaluate(() => {
+    const b = (window as unknown as { __testBridge: { clearCommands: () => void; setListeningDelayMs: (ms: number) => void; setIsListening: (v: boolean) => void } }).__testBridge
+    b.setListeningDelayMs(0)
+    b.clearCommands()
+    b.setIsListening(true)
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await expect.poll(async () => page.evaluate(() => {
+    const b = (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge
+    return b.commands().filter(c => c === 'voice.toggle').length
+  })).toBe(1)
+
+  // 3. 离开主持页时若仍在录音，应自动发停止录音命令
+  await page.evaluate(() => {
+    const b = (window as unknown as { __testBridge: { clearCommands: () => void; setIsListening: (v: boolean) => void } }).__testBridge
+    b.clearCommands()
+    b.setIsListening(true)
+  })
+  await page.getByRole('button', { name: '剧本库', exact: true }).click()
+  await expect.poll(async () => page.evaluate(() => {
+    const b = (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge
+    return b.commands().filter(c => c === 'voice.toggle').length
+  })).toBe(1)
+
+  // 4. host.status 独立渲染且失败状态使用 --warn（不与 session.status 混淆）
+  await page.getByRole('button', { name: '主持', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '第一轮搜证' })).toBeVisible()
+
+  await page.evaluate(() => {
+    const b = (window as unknown as { __testBridge: { setHostStatus: (t: string) => void; setSessionStatus: (t: string, ok: boolean) => void } }).__testBridge
+    b.setSessionStatus('流程提示正常', false)
+    b.setHostStatus('模型生成失败，请检查本机模型服务。')
+  })
+  const hostStatus = page.getByTestId('host-status')
+  await expect(hostStatus).toBeVisible()
+  await expect(hostStatus).toHaveText('模型生成失败，请检查本机模型服务。')
+  await expect(hostStatus).toHaveClass(/is-warn/)
+  await expect(hostStatus).toHaveAttribute('role', 'alert')
+})

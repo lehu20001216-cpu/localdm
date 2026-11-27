@@ -61,6 +61,9 @@ public sealed record MagpieCompletionRequest
     /// <summary>显式选定的来源；旧请求未指定时保留 ID 路由兼容。</summary>
     public string? ModelProvider { get; init; }
 
+    /// <summary>显式原生 CLI 思考档位；null 保留旧请求行为。</summary>
+    public string? ReasoningEffort { get; init; }
+
     /// <summary>普通输入只包含当前公开内容，绝不含私有剧本或真相。</summary>
     public required IReadOnlyList<MagpieMessage> Messages { get; init; }
 

@@ -3,6 +3,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using LocalDm.App;
+using LocalDm.App.PcUi;
 using LocalDm.Infrastructure.Diagnostics;
 using LocalDm.Infrastructure.Storage;
 
@@ -47,17 +48,30 @@ public partial class App : Application
         {
             _composition = await AppComposition.CreateAsync(CancellationToken.None);
             var shell = await _composition.CreateShellAsync(CancellationToken.None);
-            MainWindow window = new() { DataContext = shell };
-
-            // 缩放与对话宽度由窗口落实：启动时读一次，设置页保存后再同步。
-            var settings = _composition.Settings.Load();
-            window.ApplyUiSettings(_composition.Settings, settings);
-            UiWidth.ApplyChatWidth(shell, settings.ChatWidthMode);
-            _composition.ApplyUiSettings = saved =>
+            var composition = _composition;
+            var settings = composition.Settings.Load();
+            Window window;
+            PcWebViewWindow? pc = null;
+            // 真实 WebView2 为默认入口；原有显式候选参数 --pc-ui-candidate 继续有效，WPF 仅作为人工恢复入口。
+            if (!e.Args.Contains("--legacy-wpf", StringComparer.Ordinal))
             {
-                window.ApplyUiSettings(_composition.Settings, saved);
-                UiWidth.ApplyChatWidth(shell, saved.ChatWidthMode);
-            };
+                var candidate = new PcWebViewWindow(Path.Combine(AppContext.BaseDirectory, "pc-ui"),
+                    Path.Combine(SessionContext.ResolveDataRoot(), "pc-webview-profile"),
+                    () => shell.Library.Packages.ToArray(), () => shell.Host.Session.Revision);
+                candidate.AttachShell(shell, zoom => composition.Settings.Save(composition.Settings.Load() with { UiScale = zoom }));
+                candidate.ApplyZoom(settings.UiScale);
+                composition.ApplyUiSettings = saved => { candidate.ApplyZoom(saved.UiScale); UiWidth.ApplyChatWidth(shell, saved.ChatWidthMode); };
+                pc = candidate;
+                window = candidate;
+            }
+            else
+            {
+                var legacy = new MainWindow { DataContext = shell };
+                legacy.ApplyUiSettings(composition.Settings, settings);
+                composition.ApplyUiSettings = saved => { legacy.ApplyUiSettings(composition.Settings, saved); UiWidth.ApplyChatWidth(shell, saved.ChatWidthMode); };
+                window = legacy;
+            }
+            UiWidth.ApplyChatWidth(shell, settings.ChatWidthMode);
 
             MainWindow = window;
             var closing = false;
@@ -84,7 +98,12 @@ public partial class App : Application
             window.Topmost = true;
             window.Topmost = false;
             window.Focus();
-            await _composition.StartTabletAsync();
+            if (pc is not null)
+            {
+                try { await pc.InitializeBrowserAsync(); await pc.DocumentReady; }
+                catch (Exception ex) { LogCrash("PcBrowserInitialization", ex.GetType().Name); return; }
+            }
+            if (!stopping) await composition.StartTabletAsync();
         }
         catch (Exception ex)
         {

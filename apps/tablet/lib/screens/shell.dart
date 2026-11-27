@@ -51,7 +51,7 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    preloadCardFronts(context, app);
+    if (!app.readerAuthorizationPending) preloadCardFronts(context, app);
     final sections = [
       Section.book,
       Section.cards,
@@ -70,10 +70,13 @@ class _ShellState extends State<Shell> {
       const OfflineBanner(),
       const CardPrepBanner(),
       Expanded(
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 220),
-          child: KeyedSubtree(key: ValueKey(app.section), child: body),
-        ),
+        child: app.readerAuthorizationPending &&
+                (app.section == Section.book || app.section == Section.cards || app.section == Section.handbook)
+            ? const Center(child: Text('正在重新确认阅读授权，暂不可读取。'))
+            : AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: KeyedSubtree(key: ValueKey(app.section), child: body),
+              ),
       ),
     ]);
 
@@ -251,8 +254,8 @@ class OfflineBanner extends StatelessWidget {
                     Expanded(
                       child: Text(
                           app.linkFailure == null
-                              ? '和电脑断开了，正在重连。已经打开过的页还能看。'
-                              : '和电脑断开了：${app.linkFailureText} 已经打开过的页还能看。',
+                              ? '和电脑断开了，正在重连。仅能读取已验证的本地资源，授权为上次同步状态。'
+                              : '和电脑断开了：${app.linkFailureText} 仅能读取已验证的本地资源，授权为上次同步状态。',
                           style: TextStyle(color: scheme.onSurface, fontSize: 15)),
                     ),
                     TextButton(

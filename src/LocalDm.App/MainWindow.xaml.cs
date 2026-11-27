@@ -26,8 +26,8 @@ public partial class MainWindow
 {
     private SettingsStore? _settingsStore;
 
-    /// <summary>环节面板宽度与自动收起的门槛（都按缩放前的布局宽度算）。</summary>
-    private const double PhasePanelWidth = 288, NarrowWidth = 1000;
+    /// <summary>环节面板宽度与自动收起的门槛（采用新的右侧详情栏，按缩放前的布局宽度算）。</summary>
+    private const double PhasePanelWidth = 296, NarrowWidth = 1000;
 
     private bool? _wasNarrow;
 
@@ -107,6 +107,9 @@ public partial class MainWindow
     {
         // 只在跨过门槛时自动开合；用户自己点表盘的选择在同一档宽度内保留。
         var narrow = UiScaleRoot.ActualWidth < NarrowWidth;
+        GlobalModelStatus.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        GlobalSessionTitleContainer.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        GlobalBrand.Margin = narrow ? new Thickness(2, 0, 6, 0) : new Thickness(2, 0, 22, 0);
         if (narrow != _wasNarrow)
         {
             _wasNarrow = narrow;

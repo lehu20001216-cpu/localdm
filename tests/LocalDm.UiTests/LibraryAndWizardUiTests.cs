@@ -1,3 +1,4 @@
+using System.Windows.Controls.Primitives;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -21,7 +22,7 @@ namespace LocalDm.UiTests;
 /// <summary>
 /// 剧本库与导入向导的布局、缩放自适应、卡片等高、折叠与中文状态映射验收测试。
 /// </summary>
-public sealed class LibraryAndWizardUiTests
+public sealed partial class LibraryAndWizardUiTests
 {
     private const string AuditDir = @"d:\2\dev\dm\artifacts\ui-audit\library-after";
 
@@ -91,11 +92,10 @@ public sealed class LibraryAndWizardUiTests
                 var list = Assert.IsType<ListBox>(view!.FindName("PackageList"));
                 Assert.Equal(Visibility.Visible, list.Visibility);
 
-                // 内容区 MaxWidth=960
-                var scroll = FindVisual<ScrollViewer>(view);
-                Assert.NotNull(scroll);
-                var innerContent = Assert.IsAssignableFrom<FrameworkElement>(scroll!.Content);
-                Assert.Equal(960, innerContent.MaxWidth);
+                // 现采用左侧自适应三列网格，标准桌面应保留实际网格空间。
+                var libraryGrid = Assert.IsType<Grid>(view.Content);
+                Assert.True(libraryGrid.ActualWidth > 0);
+                Assert.NotNull(FindVisual<UniformGrid>(list));
 
                 var containers = new List<ListBoxItem>();
                 for (var i = 0; i < list.Items.Count; i++)
@@ -128,9 +128,10 @@ public sealed class LibraryAndWizardUiTests
                 Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(unselectedRing!.BorderBrush).Color);
 
                 // 「重新整理流程」升级为轻量次级按钮（有边框）
-                var refineBtn = FindVisual<Button>(selectedItem, b => Equals(b.Content, "重新整理流程"));
+                var refineBtn = FindVisual<Button>(selectedItem, b => b.Name == "RefineFlow");
                 Assert.NotNull(refineBtn);
                 Assert.NotEqual(0, refineBtn!.BorderThickness.Left);
+                Assert.Equal("整理流程", System.Windows.Automation.AutomationProperties.GetName(refineBtn));
 
                 SaveAudit(window, "library-1920x1080.png");
             }
@@ -165,7 +166,7 @@ public sealed class LibraryAndWizardUiTests
 
                 var emptyCard = Assert.IsType<Border>(view.FindName("EmptyGuideCard"));
                 Assert.Equal(Visibility.Visible, emptyCard.Visibility);
-                var emptyImportBtn = FindVisual<Button>(emptyCard, b => Equals(b.Content, "导入新剧本"));
+                var emptyImportBtn = FindVisual<Button>(emptyCard, b => Equals(b.Content, "导入剧本"));
                 Assert.NotNull(emptyImportBtn);
                 Assert.True(emptyImportBtn!.IsVisible);
 
@@ -252,9 +253,22 @@ public sealed class LibraryAndWizardUiTests
                     Assert.Equal(Visibility.Collapsed, extractionIssue.Visibility);
                 }
 
-                var flowList = Assert.IsType<ItemsControl>(view.FindName("FlowStepList"));
+                var flowList = Assert.IsType<ListBox>(view.FindName("FlowStepList"));
+                Assert.Same(wizard.FlowSteps, flowList.ItemsSource);
+                Assert.Equal(SelectionMode.Single, flowList.SelectionMode);
                 Assert.NotNull(FindVisual<TextBlock>(flowList, t => t.Text == "环节名称"));
                 Assert.NotNull(FindVisual<TextBlock>(flowList, t => t.Text == "进入条件（每行一条）"));
+                // 新的可选择环节卡必须保留真实条目绑定，并显示所选卡片的主题描边。
+                Assert.NotEmpty(flowList.Items);
+                flowList.SelectedIndex = 0;
+                await WaitForRenderAsync();
+                var selectedFlowItem = Assert.IsType<ListBoxItem>(flowList.ItemContainerGenerator.ContainerFromIndex(0));
+                Assert.True(selectedFlowItem.IsSelected);
+                var selectedFlowBorder = FindVisual<Border>(selectedFlowItem, b => b.Padding == new Thickness(12, 10, 12, 10));
+                Assert.NotNull(selectedFlowBorder);
+                Assert.Equal(
+                    Assert.IsType<SolidColorBrush>(view.FindResource("Seal")).Color,
+                    Assert.IsType<SolidColorBrush>(selectedFlowBorder!.BorderBrush).Color);
                 SaveAudit(shellRoot, "wizard-step4-1280x720.png");
 
                 // ⑤ 完成：技术码映射中文 & 隐藏上一步/下一步

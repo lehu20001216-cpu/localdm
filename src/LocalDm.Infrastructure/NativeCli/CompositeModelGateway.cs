@@ -6,65 +6,39 @@ using System.Threading;
 using System.Threading.Tasks;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
-using LocalDm.Infrastructure.Magpie;
 
 namespace LocalDm.Infrastructure.NativeCli;
 
-/// <summary>兼容 IMagpieGateway 的模型路由；配额失败最多回退一次 Claude 原生 CLI。</summary>
+/// <summary>兼容历史接口的模型路由；选定通道失败时不静默切换。</summary>
 public sealed class CompositeModelGateway : IMagpieGateway
 {
-    private readonly IMagpieGateway _magpie;
     private readonly ClaudeCliGateway _claude;
     private readonly CodexCliGateway _codex;
 
-    public CompositeModelGateway(IMagpieGateway magpie, ClaudeCliGateway claude, CodexCliGateway codex)
+    public CompositeModelGateway(ClaudeCliGateway claude, CodexCliGateway codex)
     {
-        _magpie = magpie;
         _claude = claude;
         _codex = codex;
     }
 
-    /// <summary>主程序与探针共用的默认模型网关装配入口，避免新增提供方时漂移。</summary>
-    public static CompositeModelGateway CreateDefault(Uri magpieBaseUri, string? callerKey)
-    {
-        var magpie = new MagpieGateway
-        {
-            BaseUri = magpieBaseUri,
-            CallerKey = callerKey,
-        };
-        return new CompositeModelGateway(magpie, new ClaudeCliGateway(), new CodexCliGateway());
-    }
+    public static CompositeModelGateway CreateDefault() => new(new ClaudeCliGateway(), new CodexCliGateway());
 
-    /// <summary>供设置页更新 loopback URI 和 caller key，保留原始 MagpieGateway。</summary>
-    public MagpieGateway? Magpie => _magpie as MagpieGateway;
+    private static string ChannelLabel(MagpieCompletionRequest request) =>
+        (request.ModelProvider == nameof(ModelProvider.ClaudeNative) ? ModelProvider.ClaudeNative :
+         request.ModelProvider == nameof(ModelProvider.CodexNative) ? ModelProvider.CodexNative :
+         ModelCatalog.ProviderFor(request.ModelId)) switch
+        {
+            ModelProvider.ClaudeNative => "Claude CLI",
+            ModelProvider.CodexNative => "Codex CLI",
+            _ => "所选模型通道",
+        };
 
     private IMagpieGateway Route(MagpieCompletionRequest request)
     {
-        var modelId = request.ModelId;
-        if (string.IsNullOrWhiteSpace(modelId))
-            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "必须选择模型 ID。");
-
-        // 显式来源优先于前缀：Magpie 本身可能返回 claude/... 或 codex/...。
-        if (request.ModelProvider == nameof(ModelProvider.Magpie)) return _magpie;
-        var source = ModelCatalog.ProviderFor(modelId);
-        if (request.ModelProvider is nameof(ModelProvider.ClaudeNative) &&
-            source != ModelProvider.ClaudeNative ||
-            request.ModelProvider is nameof(ModelProvider.CodexNative) &&
-            source != ModelProvider.CodexNative)
-            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "模型 ID 与来源不匹配。");
-        if (source == ModelProvider.ClaudeNative)
-        {
-            _ = ModelCatalog.ToCliArgument(modelId);
-            return _claude;
-        }
-        if (source == ModelProvider.CodexNative)
-        {
-            _ = ModelCatalog.ToCliArgument(modelId);
-            return _codex;
-        }
-        if (request.ModelProvider is nameof(ModelProvider.ClaudeNative) or nameof(ModelProvider.CodexNative))
-            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "原生模型来源无效。");
-        return _magpie;
+        if (!ModelCatalog.TryResolveSelection(request.ModelId, request.ModelProvider, out var provider))
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT,
+                ChannelLabel(request) + " 模型 ID 或通道配置无效，请明确重新选择；旧接口不再支持。");
+        return provider == ModelProvider.ClaudeNative ? _claude : _codex;
     }
 
     public async Task<IReadOnlyList<ModelEntry>> DiscoverModelsAsync(CancellationToken cancellationToken)
@@ -82,15 +56,34 @@ public sealed class CompositeModelGateway : IMagpieGateway
                     "未连接或未登录", "本次检测失败")];
             }
         }
-        var magpie = Fetch(ModelProvider.Magpie, async ct =>
-            (await _magpie.ListModelsAsync(ct)).Select(id =>
-                new ModelEntry(id, ModelProvider.Magpie, ModelAvailability.Verified, id, "Magpie API"))
-                .ToArray());
         var claude = Fetch(ModelProvider.ClaudeNative, ct => _claude.DiscoverModelsAsync(ct));
         var codex = Fetch(ModelProvider.CodexNative, ct => _codex.DiscoverModelsAsync(ct));
-        await Task.WhenAll(magpie, claude, codex);
-        return (await magpie).Concat(await claude).Concat(await codex)
+        await Task.WhenAll(claude, codex);
+        return (await claude).Concat(await codex)
             .DistinctBy(e => (e.Provider, e.ModelId)).ToArray();
+    }
+
+    /// <summary>Read installed CLI help without generation or entitlement claims. Model allowlist
+    /// intersects actual advertised flags; an unknown flag set leaves only the CLI default.</summary>
+    public async Task<IReadOnlyList<ModelEntry>> DiscoverModelsWithCapabilitiesAsync(CancellationToken cancellationToken)
+    {
+        var entries = await DiscoverModelsAsync(cancellationToken);
+        async Task<CliCapabilityReport> Probe(ModelProvider provider, NativeCliGatewayBase gateway)
+        {
+            if (!entries.Any(e => e.Provider == provider && e.Availability != ModelAvailability.Unavailable))
+                return new(null, false, [], false);
+            return await gateway.DiscoverCapabilitiesAsync(cancellationToken);
+        }
+        var claude = Probe(ModelProvider.ClaudeNative, _claude);
+        var codex = Probe(ModelProvider.CodexNative, _codex);
+        await Task.WhenAll(claude, codex);
+        var c = await claude;
+        var d = await codex;
+        return entries.Select(e => e with
+        {
+            SupportedReasoningEfforts = ModelCatalog.IntersectAdvertisedEfforts(e.ModelId,
+                e.Provider == ModelProvider.ClaudeNative ? c : d)
+        }).ToArray();
     }
 
     public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken)
@@ -102,7 +95,7 @@ public sealed class CompositeModelGateway : IMagpieGateway
             .OrderBy(s => s, StringComparer.Ordinal).ToArray();
         if (result.Length == 0)
             throw new DomainRuleException(DomainErrorCode.MODEL_FAILED,
-                "没有可用模型：Magpie 未连接，Claude 与 Codex 原生 CLI 未登录或未安装。");
+                "没有可用候选模型：请检查 Claude CLI 与 Codex CLI 的安装及登录状态。");
         return result;
     }
 
@@ -123,22 +116,9 @@ public sealed class CompositeModelGateway : IMagpieGateway
             ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
             timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型请求超时（120 秒）。");
+            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, ChannelLabel(request) + " 请求超时（120 秒）。");
         }
-        catch (DomainRuleException ex) when (CanFallback(request.ModelId, ex) && !timeout.IsCancellationRequested)
-        {
-            if (!await _claude.IsLoggedInAsync(timeout.Token)) throw;
-            try
-            {
-                return await _claude.CompleteWithUsageAsync(
-                    request with { ModelId = "claude/sonnet-5.5", ModelProvider = nameof(ModelProvider.ClaudeNative) }, timeout.Token);
-            }
-            catch (DomainRuleException claudeError) when (IsClaudeQuota(claudeError))
-            {
-                throw new DomainRuleException(DomainErrorCode.MODEL_FAILED,
-                    "Codex 与 Claude 原生订阅额度均已用完，请等待额度恢复或改选 Magpie 模型。");
-            }
-        }
+
     }
 
     public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
@@ -147,62 +127,20 @@ public sealed class CompositeModelGateway : IMagpieGateway
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        var model = request.ModelId;
         var route = Route(request);
-        var fallbackUsed = false;
+        await using var reader = route.StreamAsync(request, timeout.Token).GetAsyncEnumerator(timeout.Token);
         while (true)
         {
-            bool emitted = false;
-            bool fallBackNow = false;
-            await using (var reader = route.StreamAsync(request with { ModelId = model }, timeout.Token)
-                .GetAsyncEnumerator(timeout.Token))
+            bool next;
+            try { next = await reader.MoveNextAsync(); }
+            catch (DomainRuleException ex) when (
+                ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
+                timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                while (true)
-                {
-                    bool next;
-                    try { next = await reader.MoveNextAsync(); }
-                    catch (DomainRuleException ex) when (
-                        ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
-                        timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                    {
-                        throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型请求超时（120 秒）。");
-                    }
-                    catch (DomainRuleException ex) when (!emitted && !fallbackUsed &&
-                        CanFallback(model, ex) && !timeout.IsCancellationRequested)
-                    {
-                        if (!await _claude.IsLoggedInAsync(timeout.Token)) throw;
-                        fallBackNow = true;
-                        break;
-                    }
-                    catch (DomainRuleException ex) when (fallbackUsed && IsClaudeQuota(ex))
-                    {
-                        throw new DomainRuleException(DomainErrorCode.MODEL_FAILED,
-                            "Codex 与 Claude 原生订阅额度均已用完，请等待额度恢复或改选 Magpie 模型。");
-                    }
-                    if (!next) break;
-                    var chunk = reader.Current;
-                    if (!string.IsNullOrEmpty(chunk.Delta)) emitted = true;
-                    yield return chunk;
-                }
+                throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, ChannelLabel(request) + " 请求超时（120 秒）。");
             }
-            if (!fallBackNow) yield break;
-            fallbackUsed = true;
-            route = _claude;
-            model = "claude/sonnet-5.5";
+            if (!next) yield break;
+            yield return reader.Current;
         }
     }
-
-    private static bool CanFallback(string modelId, DomainRuleException exception)
-    {
-        if (exception.Code != DomainErrorCode.MODEL_FAILED) return false;
-        if (ModelCatalog.ProviderFor(modelId) != ModelProvider.CodexNative) return false;
-        var reason = exception.PublicReason;
-        return reason.Contains("额度已用完", StringComparison.Ordinal) ||
-               reason.Contains("HTTP 429", StringComparison.OrdinalIgnoreCase) ||
-               reason.Contains("usage limit", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsClaudeQuota(DomainRuleException ex) =>
-        ex.Code == DomainErrorCode.MODEL_FAILED &&
-        ex.PublicReason.Contains("Claude 原生订阅额度已用完", StringComparison.Ordinal);
 }

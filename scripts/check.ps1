@@ -16,12 +16,15 @@ try {
     $runFlutterAll = -not $StagedOnly
     $flutterTestFiles = @()
     $runFlutterAnalyze = -not $StagedOnly
-    # 网页版内嵌进 PC 包：改了平板 lib 就编一次，dart:io 之类的平台库误用在提交时就暴露（全套检查不编，Publish.ps1 出包时编）。
-    $runFlutterWeb = $false
+    # 全量检查始终构建 Flutter Web；暂存检查仍按改动范围执行。
+    $runFlutterWeb = -not $StagedOnly
+    $runPcUi = -not $StagedOnly
     $runAndroidKotlin = $false
 
     if ($StagedOnly) {
         $staged = @(git diff --cached --name-only)
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $runPcUi = [bool]($staged | Where-Object { $_ -match '^apps/pc-ui/' })
         $changedCoreOrInfra = [bool]($staged | Where-Object { $_ -match '^src/(LocalDm\.Core|LocalDm\.Infrastructure|LocalDm\.Tablet)/' })
         $changedApp = [bool]($staged | Where-Object { $_ -match '^src/LocalDm\.App/' })
         $changedProbe = [bool]($staged | Where-Object { $_ -match '^tools/LocalDm\.Probe/' })
@@ -96,9 +99,39 @@ try {
 
         $runAndroidKotlin = [bool]($staged | Where-Object { $_ -match '^apps/tablet/android/' })
 
-        if (-not $runDotnetFull -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runFlutterAnalyze -and -not $runAndroidKotlin) {
+        if (-not $runDotnetFull -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runFlutterAnalyze -and -not $runAndroidKotlin -and -not $runPcUi) {
             Write-Host "仅改动文档或脚本，跳过构建与测试。"
             exit 0
+        }
+    }
+
+    if (-not $StagedOnly) {
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot "test-pc-ui-scope.ps1")
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
+    # UI 运行时门禁依赖真实前端产物，包括仅改动 C# 的暂存检查。
+    if ($runDotnetUi) { $runPcUi = $true }
+    if ($runPcUi) {
+        Push-Location (Join-Path $repoRoot "apps/pc-ui")
+        try {
+            npm ci
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($StagedOnly) {
+                # 截图验收需要已提交的干净工作区；暂存检查不冒充全量门禁。
+                foreach ($gate in @('typecheck', 'lint', 'test', 'build')) {
+                    npm run $gate
+                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                }
+            }
+            else {
+                npm run check
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+        }
+        finally { Pop-Location }
+        if (-not (Test-Path (Join-Path $repoRoot 'apps/pc-ui/dist/index.html') -PathType Leaf)) {
+            throw 'PC 前端构建未生成 dist/index.html。'
         }
     }
 
@@ -179,7 +212,7 @@ try {
             }
         }
         else {
-            Write-Host "[flutter] 跳过：未找到 .tools\flutter\bin\flutter.bat"
+            throw "缺少 Flutter SDK：未找到项目要求的 Flutter 可执行文件"
         }
     }
 

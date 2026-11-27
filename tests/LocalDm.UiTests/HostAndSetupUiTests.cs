@@ -16,7 +16,7 @@ using LocalDm.Tablet;
 
 namespace LocalDm.UiTests;
 
-public sealed class HostAndSetupUiTests
+public sealed partial class HostAndSetupUiTests
 {
     private const string AuditDir = @"d:\2\dev\dm\artifacts\ui-audit\host-after";
 
@@ -59,10 +59,17 @@ public sealed class HostAndSetupUiTests
 
                 var chatScroll = FindByName<ScrollViewer>(hostView!, "ChatScroll");
                 Assert.NotNull(chatScroll);
+                var dock = FindByName<Border>(hostView!, "ComposerDock");
+                Assert.NotNull(dock);
                 Assert.True(chatScroll!.ActualHeight >= 140,
-                    $"1280x720 + 200% 缩放下对话消息区逻辑高度应 >= 140px，实际：{chatScroll.ActualHeight:0.0}");
+                    $"1280x720 + 200% 缩放下对话消息区逻辑高度应 >= 140px，实际：{chatScroll.ActualHeight:0.0}；控制坞：{dock!.ActualHeight:0.0}；快捷区：{suggestionBar!.ActualHeight:0.0}；操作区：{footerBar!.ActualHeight:0.0}");
+                Assert.Equal(2, Grid.GetColumnSpan(suggestionBar!));
+                Assert.Equal(2, Grid.GetColumnSpan(footerBar!));
+                Assert.Equal(1, Grid.GetRow(footerBar!));
+                Assert.True(input.AcceptsReturn);
+                Assert.True(input.FontSize >= 12);
 
-                foreach (var name in new[] { "AskStatusButton", "AskRulesButton", "CompactButton", "InputBox", "SendButton" })
+                foreach (var name in new[] { "AskStatusButton", "AskRulesButton", "DockReleaseButton", "DockAdvanceButton", "DockOpeningSpeechButton", "CompactButton", "DictationButton", "StopButton", "InputBox", "SendButton" })
                 {
                     var el = FindByName<FrameworkElement>(hostView!, name);
                     Assert.NotNull(el);
@@ -75,6 +82,14 @@ public sealed class HostAndSetupUiTests
                     Assert.True(bounds.Right <= content.ActualWidth + 1, $"{name} 超出右边界：{bounds.Right:0} > {content.ActualWidth:0}");
                     Assert.True(bounds.Bottom <= content.ActualHeight + 1, $"{name} 超出下边界：{bounds.Bottom:0} > {content.ActualHeight:0}");
                 }
+
+                window.SetUiScale(1.0);
+                await WaitForRenderAsync();
+                Assert.Equal(1, Grid.GetColumnSpan(suggestionBar!));
+                Assert.Equal(1, Grid.GetColumnSpan(footerBar!));
+                Assert.Equal(0, Grid.GetRow(footerBar!));
+                Assert.Equal(36d, input.MinHeight);
+                Assert.Equal(120d, input.MaxHeight);
             }
             finally
             {
@@ -138,7 +153,7 @@ public sealed class HostAndSetupUiTests
                 await WaitForRenderAsync();
                 Assert.Equal("custom-model-id-tooltip", modelSelector!.ToolTip?.ToString());
 
-                shell.Shell.Setup.MagpieBaseUri = "not-a-valid-uri";
+                shell.Shell.Setup.ModelId = "invalid-model-id";
                 shell.Shell.Setup.SaveCommand.Execute(null);
                 await WaitForRenderAsync();
 
@@ -156,13 +171,15 @@ public sealed class HostAndSetupUiTests
 
                 var expanders = FindVisualChildren<Expander>(setupView!).ToList();
                 Assert.Equal(4, expanders.Count);
-                var paperDim = (Brush)setupView!.FindResource("PaperDim");
+                var rule = (Brush)setupView!.FindResource("Rule");
                 foreach (var exp in expanders)
                 {
                     var card = FindVisualAncestor<Border>(exp);
                     Assert.NotNull(card);
-                    Assert.Equal(16, card!.CornerRadius.TopLeft);
-                    Assert.Equal(paperDim, card.Background);
+                    Assert.Equal(new CornerRadius(0), card!.CornerRadius);
+                    Assert.Equal(new Thickness(0, 0, 0, 1), card.BorderThickness);
+                    Assert.Equal(rule, card.BorderBrush);
+                    Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(card.Background).Color);
                 }
             }
             finally
@@ -261,7 +278,7 @@ public sealed class HostAndSetupUiTests
                 Save(window, Path.Combine(AuditDir, "host-1280x720-100pct.png"));
 
                 shell.Shell.ShowSetupCommand.Execute(null);
-                shell.Shell.Setup.MagpieBaseUri = "invalid-uri";
+                shell.Shell.Setup.ModelId = "invalid-model-id";
                 shell.Shell.Setup.SaveCommand.Execute(null);
                 await WaitForRenderAsync();
                 Save(window, Path.Combine(AuditDir, "setup-1280x720-error.png"));

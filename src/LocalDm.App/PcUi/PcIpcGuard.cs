@@ -1,0 +1,238 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+
+namespace LocalDm.App.PcUi;
+
+public enum PcCommand
+{
+    LibraryList, LibraryPreview, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
+    HostSend, HostStop, HostAskStatus, HostAskRules, HostOpening, HostCompact, HostReplay,
+    SessionStart, SessionAdvance, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
+    SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
+    SettingsRefreshModels, SettingsSave, SettingsCheckVoices, SettingsPreviewVoice,
+    WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
+    WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
+    TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading,
+    WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag
+}
+public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
+public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens, string? ChatWidth = null);
+public sealed record PcTabletEdit(string Operation, int Row, int Column, bool Desired);
+public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
+public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
+    string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null);
+
+/// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
+/// This parser does not grant navigation or frame access.</summary>
+public sealed class PcIpcGuard
+{
+    public const string DocumentUri = "https://paletale.local/index.html";
+    private static readonly IReadOnlyDictionary<string, PcCommand> EmptyCommands = new Dictionary<string, PcCommand>(StringComparer.Ordinal)
+    {
+        ["state.get"] = PcCommand.StateGet,
+        ["nav.library"] = PcCommand.NavLibrary, ["nav.host"] = PcCommand.NavHost, ["nav.settings"] = PcCommand.NavSettings,
+        ["host.stop"] = PcCommand.HostStop, ["host.ask-status"] = PcCommand.HostAskStatus,
+        ["host.ask-rules"] = PcCommand.HostAskRules, ["host.opening"] = PcCommand.HostOpening,
+        ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
+        ["host.dismiss-correction"] = PcCommand.HostDismissCorrection,
+        ["session.start"] = PcCommand.SessionStart, ["session.advance"] = PcCommand.SessionAdvance,
+        ["session.release"] = PcCommand.SessionRelease, ["session.pause-resume"] = PcCommand.SessionPauseResume,
+        ["session.reveal"] = PcCommand.SessionReveal, ["session.complete"] = PcCommand.SessionComplete,
+        ["session.restart"] = PcCommand.SessionRestart, ["session.confirm-restart"] = PcCommand.SessionConfirmRestart,
+        ["session.cancel-restart"] = PcCommand.SessionCancelRestart,
+        ["settings.refresh-models"] = PcCommand.SettingsRefreshModels, ["settings.check-voices"] = PcCommand.SettingsCheckVoices,
+        ["settings.preview-voice"] = PcCommand.SettingsPreviewVoice,
+        ["settings.pick-mineru"] = PcCommand.SettingsPickMineru, ["settings.pick-ocr"] = PcCommand.SettingsPickOcr,
+        ["settings.clear-mineru"] = PcCommand.SettingsClearMineru, ["settings.clear-ocr"] = PcCommand.SettingsClearOcr,
+        ["settings.export-logs"] = PcCommand.SettingsExportLogs,
+        ["wizard.open"] = PcCommand.WizardOpen, ["wizard.choose-folder"] = PcCommand.WizardChooseFolder,
+        ["wizard.next"] = PcCommand.WizardNext, ["wizard.back"] = PcCommand.WizardBack,
+        ["wizard.cancel"] = PcCommand.WizardCancel, ["wizard.build"] = PcCommand.WizardBuild,
+        ["wizard.finish"] = PcCommand.WizardFinish, ["wizard.confirm-public"] = PcCommand.WizardConfirmPublic,
+        ["wizard.save-cards"] = PcCommand.WizardSaveCards,
+        ["wizard.add-step"] = PcCommand.WizardAddStep, ["wizard.redraft"] = PcCommand.WizardRedraft,
+        ["tablet.toggle"] = PcCommand.TabletToggle, ["tablet.copy"] = PcCommand.TabletCopy, ["tablet.open"] = PcCommand.TabletOpen,
+        ["voice.toggle"] = PcCommand.VoiceToggle, ["voice.cancel"] = PcCommand.VoiceCancel,
+        ["voice.stop-reading"] = PcCommand.VoiceStopReading,
+        ["window.minimize"] = PcCommand.WindowMinimize, ["window.maximize"] = PcCommand.WindowMaximize,
+        ["window.close"] = PcCommand.WindowClose, ["window.drag"] = PcCommand.WindowDrag,
+    };
+    private readonly Guid _epoch;
+    private readonly HashSet<Guid> _accepted = [];
+    private readonly object _gate = new();
+    public PcIpcGuard(Guid epoch)
+    {
+        if (epoch == Guid.Empty) throw new ArgumentException("Empty document epoch.", nameof(epoch));
+        _epoch = epoch;
+    }
+    public bool TryAccept(string? sender, string? topDocument, long revision, string? json,
+        out PcRequest? request, out string error)
+    {
+        request = null;
+        error = "origin-denied";
+        if (!string.Equals(sender, DocumentUri, StringComparison.Ordinal) ||
+            !string.Equals(topDocument, DocumentUri, StringComparison.Ordinal)) return false;
+        error = "invalid-envelope";
+        if (json is null || json.Length > 65536 || revision < 0) return false;
+        try
+        {
+            using var parsed = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
+            var root = parsed.RootElement;
+            if (!ExactKeys(root, "version", "requestId", "epoch", "revision", "command", "payload") ||
+                !root.GetProperty("version").TryGetInt32(out var version) || version != 1 ||
+                !ReadGuid(root.GetProperty("requestId"), out var id) ||
+                !ReadGuid(root.GetProperty("epoch"), out var epoch) ||
+                !root.GetProperty("revision").TryGetInt64(out var requestRevision) ||
+                root.GetProperty("command").ValueKind != JsonValueKind.String) return false;
+            error = "stale-context";
+            if (epoch != _epoch || requestRevision != revision) return false;
+            var payload = root.GetProperty("payload");
+            PcCommand command;
+            PcPackageKey? key = null;
+            string? text = null, modelId = null, effort = null;
+            double? zoom = null;
+            PcSettingsInput? settings = null;
+            PcWizardEdit? edit = null;
+            PcTabletEdit? tabletEdit = null;
+            error = "invalid-command";
+            switch (root.GetProperty("command").GetString())
+            {
+                case "library.list":
+                    command = PcCommand.LibraryList;
+                    if (!ExactKeys(payload)) return false;
+                    break;
+                case "library.preview":
+                case "library.open":
+                    command = root.GetProperty("command").GetString() == "library.preview" ? PcCommand.LibraryPreview : PcCommand.LibraryOpen;
+                    if (!ExactKeys(payload, "packageId", "packageVersion", "identity") ||
+                        !ReadKey(payload.GetProperty("packageId"), out var packageId) ||
+                        !ReadKey(payload.GetProperty("packageVersion"), out var packageVersion) ||
+                        !ReadKey(payload.GetProperty("identity"), out var identity)) return false;
+                    key = new PcPackageKey(packageId, packageVersion, identity);
+                    break;
+                case "host.send":
+                    command = PcCommand.HostSend;
+                    if (!ExactKeys(payload, "text", "modelId", "effort") ||
+                        !ReadText(payload.GetProperty("text"), 16000, out text) ||
+                        !ReadModel(payload.GetProperty("modelId"), out modelId) ||
+                        !ReadText(payload.GetProperty("effort"), 8, out effort) ||
+                        effort is not ("default" or "low" or "medium" or "high" or "xhigh")) return false;
+                    break;
+                case "host.replay":
+                case "session.vote":
+                    command = root.GetProperty("command").GetString() == "host.replay" ? PcCommand.HostReplay : PcCommand.SessionVote;
+                    if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"),
+                        command == PcCommand.HostReplay ? 128 : 4096, out text)) return false;
+                    break;
+                case "window.zoom":
+                    command = PcCommand.WindowZoom;
+                    if (!ExactKeys(payload, "zoom") || !ReadZoom(payload.GetProperty("zoom"), out var z)) return false;
+                    zoom = z;
+                    break;
+                case "wizard.edit":
+                    command = PcCommand.WizardEdit;
+                    if (!ExactKeys(payload, "operation", "row", "column", "cell", "value") ||
+                        !ReadText(payload.GetProperty("operation"), 32, out var op) ||
+                        op is not ("title" or "players" or "group-kind" or "flow-title" or "flow-kind" or "flow-hint" or
+                            "flow-conditions" or "flow-material" or "flow-delete" or "flow-move" or "layer" or "draft-page" or
+                            "blank-confirm" or "card-grant" or "card-flip" or "card-rows" or "card-columns" or "card-mirror" or
+                            "card-present" or "card-recipient") ||
+                        !payload.GetProperty("row").TryGetInt32(out var row) || row is < 0 or > 100000 ||
+                        !payload.GetProperty("column").TryGetInt32(out var column) || column is < 0 or > 100000 ||
+                        !payload.GetProperty("cell").TryGetInt32(out var cell) || cell is < 0 or > 100000 ||
+                        payload.GetProperty("value").ValueKind != JsonValueKind.String) return false;
+                    var editValue = payload.GetProperty("value").GetString() ?? "";
+                    if (editValue.Length > 8192 || editValue.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return false;
+                    edit = new(op, row, column, cell, editValue);
+                    break;
+                case "settings.preview-selected-voice":
+                    command = PcCommand.SettingsPreviewSelectedVoice;
+                    if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"), 256, out text)) return false;
+                    break;
+                case "tablet.edit":
+                    command = PcCommand.TabletEdit;
+                    if (!ExactKeys(payload, "operation", "row", "column", "desired") ||
+                        !ReadText(payload.GetProperty("operation"), 32, out var tabletOp) ||
+                        tabletOp is not ("address" or "release-role" or "admin" or "grant") ||
+                        !payload.GetProperty("row").TryGetInt32(out var tabletRow) || tabletRow is < 0 or > 100000 ||
+                        !payload.GetProperty("column").TryGetInt32(out var tabletColumn) || tabletColumn is < 0 or > 100000 ||
+                        !ReadBool(payload.GetProperty("desired"), out var desired)) return false;
+                    tabletEdit = new(tabletOp, tabletRow, tabletColumn, desired);
+                    break;
+                case "settings.save":
+                    command = PcCommand.SettingsSave;
+                    var hasWidth = ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens", "chatWidth");
+                    if ((!hasWidth && !ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens")) ||
+                        !ReadModel(payload.GetProperty("modelId"), out modelId) ||
+                        !ReadText(payload.GetProperty("voiceId"), 256, out var voice) ||
+                        !ReadBool(payload.GetProperty("autoRead"), out var autoRead) ||
+                        !ReadBool(payload.GetProperty("lightTheme"), out var lightTheme) ||
+                        !ReadZoom(payload.GetProperty("zoom"), out var settingZoom) ||
+                        !payload.GetProperty("contextTokens").TryGetInt32(out var tokens) ||
+                        tokens is < 8192 or > 2000000) return false;
+                    string? width = null;
+                    if (hasWidth && (!ReadText(payload.GetProperty("chatWidth"), 16, out width) ||
+                        width is not ("Standard" or "Wide" or "Full"))) return false;
+                    settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens, width);
+                    break;
+                default:
+                    if (!EmptyCommands.TryGetValue(root.GetProperty("command").GetString() ?? "", out command) ||
+                        !ExactKeys(payload)) return false;
+                    break;
+            }
+            lock (_gate)
+            {
+                error = "replay-or-capacity";
+                if (_accepted.Count >= 4096 || !_accepted.Add(id)) return false;
+            }
+            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit, tabletEdit);
+            error = "";
+            return true;
+        }
+        catch (JsonException) { error = "invalid-envelope"; return false; }
+        catch (InvalidOperationException) { error = "invalid-envelope"; return false; }
+    }
+
+    private static bool ExactKeys(JsonElement value, params string[] expected)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return false;
+        var names = value.EnumerateObject().Select(p => p.Name).ToArray();
+        return names.Length == expected.Length &&
+            names.Distinct(StringComparer.Ordinal).Count() == expected.Length &&
+            names.All(n => expected.Contains(n, StringComparer.Ordinal));
+    }
+    private static bool ReadGuid(JsonElement value, out Guid id)
+    {
+        id = Guid.Empty;
+        return value.ValueKind == JsonValueKind.String &&
+            Guid.TryParseExact(value.GetString(), "D", out id) && id != Guid.Empty;
+    }
+    private static bool ReadText(JsonElement value, int maximum, out string text)
+    {
+        text = value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+        return text.Length <= maximum && !string.IsNullOrWhiteSpace(text) &&
+            !text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'));
+    }
+    private static bool ReadModel(JsonElement value, out string model) =>
+        ReadText(value, 128, out model) &&
+        System.Text.RegularExpressions.Regex.IsMatch(model, @"^(claude|codex|claude-cli|codex-cli)/[a-z0-9.-]+$");
+    private static bool ReadZoom(JsonElement value, out double zoom)
+    {
+        zoom = 0;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out zoom) &&
+            double.IsFinite(zoom) && zoom is >= 0.8 and <= 2.0;
+    }
+    private static bool ReadBool(JsonElement value, out bool result)
+    {
+        result = value.ValueKind == JsonValueKind.True;
+        return value.ValueKind is JsonValueKind.True or JsonValueKind.False;
+    }
+    private static bool ReadKey(JsonElement value, out string key)
+    {
+        key = value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+        return key.Length is > 0 and <= 256 && !string.IsNullOrWhiteSpace(key) &&
+            !key.Any(c => char.IsControl(c) || c is '/' or '\\' or ':');
+    }
+}

@@ -1,0 +1,414 @@
+using System.Windows;
+using LocalDm.App.ViewModels;
+using LocalDm.Core.Domain;
+using LocalDm.Infrastructure.NativeCli;
+using Microsoft.Win32;
+
+namespace LocalDm.App.PcUi;
+
+public sealed record PcAction(string Command, string Label, bool Enabled);
+public sealed record PcPhaseRow(int Number, string Title, bool IsCurrent, bool IsPast, string Status);
+public sealed record PcSessionState(bool HasSession, string? SessionId, int Revision, string State, string Label,
+    string Title, string PhaseTitle, string Guidance, string Status, bool StatusIsSuccess,
+    IReadOnlyList<PcPhaseRow> Phases, IReadOnlyList<string> Conditions,
+    IReadOnlyList<string> PendingMaterials, IReadOnlyList<string> ReleasedMaterials,
+    string? RevealedText, string? RestartWarning, IReadOnlyList<PcAction> Actions);
+public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay);
+public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking, bool CanSend, bool DictationAvailable,
+    bool IsListening, string DictationHint, string InputText, string Status, string ContextUsage,
+    string? PendingCorrection, IReadOnlyList<PcHostMessage> Messages,
+    IReadOnlyList<PcAction> Actions, string DictationPartial = "", double DictationLevel = 0, bool DictationProcessing = false);
+public sealed record PcModel(string Id, string Provider, string Label, string Availability, IReadOnlyList<string>? SupportedReasoningEfforts = null);
+public sealed record PcVoice(string Id, string Label);
+public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
+    int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
+    IReadOnlyList<PcVoice> Voices, string ChatWidth = "Standard", string MineruExecutable = "", string OcrPythonPath = "",
+    string HostPrompt = "", string FlowPrompt = "", bool CanExportLogs = false);
+public sealed record PcChoice(string Value, string Label);
+public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
+public sealed record PcCheckedRow(string Label, bool Checked);
+public sealed record PcWizardFlow(string Title, string Kind, string Hint, bool Editable,
+    string Conditions = "", bool ConditionsRemoved = false, bool CanDelete = false,
+    IReadOnlyList<PcChoice>? Options = null, IReadOnlyList<PcCheckedRow>? Materials = null);
+public sealed record PcLayerRow(string Label, string Value, IReadOnlyList<string> Options);
+public sealed record PcCardCell(string Label, bool Present, string Recipient);
+public sealed record PcCardSheet(string Name, int Rows, int Columns, bool Mirrored, bool HasFace, IReadOnlyList<PcCardCell> Cells);
+public sealed record PcCardGroup(string Name, bool RequiresGrant, bool Flipped, IReadOnlyList<string> Roles, IReadOnlyList<PcCardSheet> Sheets);
+public sealed record PcWizardState(string Step, string Label, bool FolderSelected, string Title, int PlayerCount,
+    string Status, string Progress, string Readiness, bool Busy,
+    IReadOnlyList<PcWizardGroup> Groups, IReadOnlyList<PcWizardFlow> Flow, IReadOnlyList<PcAction> Actions,
+    IReadOnlyList<PcLayerRow>? Layers = null, IReadOnlyList<PcCheckedRow>? DraftPages = null,
+    IReadOnlyList<PcCardGroup>? Cards = null, bool HasBlankFiles = false, bool BlankFilesConfirmed = false,
+    bool PublicLayerReviewConfirmed = false);
+public sealed record PcTabletCard(string Label, bool Granted);
+public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
+public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
+    string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
+    string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "");
+public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
+    PcWizardState? Wizard, PcTabletState? Tablet);
+public sealed record PcCommandReceipt(bool Accepted, string Command);
+
+/// <summary>Explicit native command binding. The receipt acknowledges dispatch only, never game success.
+/// Actual revision, public projection and ViewModel status determine completion.
+/// Must be called on the WPF dispatcher; never serialize a ViewModel or a raw package.</summary>
+public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = null,
+    Func<PcRequest, bool>? windowCommands = null)
+{
+    public PcShellSnapshot Snapshot()
+    {
+        var host = shell.Host;
+        var session = host.Session;
+        var setup = shell.Setup;
+        var wizard = shell.Import;
+        var tablet = shell.Library.Tablet;
+        List<PcAction> flow = [];
+        Add(flow, session.IsStartVisible, session.CanStart, "session.start", session.StartLabel);
+        Add(flow, session.IsAdvanceVisible, session.CanAdvance, "session.advance", session.AdvanceLabel);
+        Add(flow, session.IsReleaseVisible, session.CanReleaseMaterials, "session.release", session.ReleaseLabel);
+        Add(flow, session.IsVoteVisible, !session.Busy, "session.vote", session.SubmitVoteLabel);
+        Add(flow, session.IsRevealVisible, session.CanReveal, "session.reveal", session.RevealLabel);
+        Add(flow, session.IsCompleteVisible, session.CanComplete, "session.complete", session.CompleteLabel);
+        Add(flow, session.IsPauseResumeVisible, session.CanPauseResume, "session.pause-resume", session.PauseResumeLabel);
+        Add(flow, session.IsRestartVisible, session.CanRestart, "session.restart", "重新开始");
+        Add(flow, session.IsRestartConfirming, session.CanRestart, "session.confirm-restart", "确认重新开始");
+        Add(flow, session.IsRestartConfirming, true, "session.cancel-restart", "取消重新开始");
+        List<PcAction> hostActions = [];
+        Add(hostActions, host.ShowOpeningSpeech, host.OpeningSpeechCommand.CanExecute(null), "host.opening", "请主持人开场");
+        Add(hostActions, host.ShowSuggestions, host.AskStatusCommand.CanExecute(null), "host.ask-status", "询问状态");
+        Add(hostActions, host.ShowSuggestions, host.AskRulesCommand.CanExecute(null), "host.ask-rules", "询问规则");
+        Add(hostActions, true, host.CanCompact, "host.compact", "整理上下文");
+        Add(hostActions, host.HasPendingCorrection, host.ConfirmCorrectionCommand.CanExecute(null), "host.confirm-correction", "确认更正");
+        Add(hostActions, host.HasPendingCorrection, host.DismissCorrectionCommand.CanExecute(null), "host.dismiss-correction", "取消更正");
+        PcWizardState? wizardState = null;
+        if (wizard is not null)
+        {
+            List<PcAction> actions = [];
+            Add(actions, wizard.IsFolderStep, !wizard.Busy, "wizard.choose-folder", "选择目录");
+            Add(actions, !wizard.IsDoneStep, wizard.CanGoNext, "wizard.next", "下一步");
+            Add(actions, !wizard.IsFolderStep, wizard.CanGoBack, "wizard.back", "上一步");
+            Add(actions, true, wizard.IsExtractingStep || !wizard.Busy, "wizard.cancel", "取消导入");
+            Add(actions, wizard.IsFlowStep, wizard.CanBuild, "wizard.build", "构建剧本包");
+            Add(actions, wizard.IsFlowStep, !wizard.Busy, "wizard.add-step", "添加环节");
+            Add(actions, wizard.IsFlowStep, wizard.RedraftSelectedPagesCommand.CanExecute(null), "wizard.redraft", "按选页重新起草");
+            Add(actions, wizard.IsFlowStep, wizard.ConfirmPublicLayerReviewCommand.CanExecute(null), "wizard.confirm-public", "确认公共层审核");
+            Add(actions, wizard.IsDoneStep, wizard.OpenBuiltCommand.CanExecute(null), "wizard.finish", "打开已导入剧本");
+            Add(actions, wizard.IsDoneStep && wizard.HasCardGroups, wizard.SaveCardsCommand.CanExecute(null), "wizard.save-cards", "保存额外材料");
+            wizardState = new(wizard.Step.ToString(), wizard.StepLabel, !string.IsNullOrWhiteSpace(wizard.FolderPath),
+                wizard.Title, wizard.PlayerCount, wizard.Status, wizard.ProgressText, wizard.ReadinessText,
+                
+                wizard.Busy, wizard.Groups.Select(g => new PcWizardGroup(g.Name, g.PageCount, g.Kind.ToString(),
+                    g.KindOptions.Select(o => new PcChoice(o.Value.ToString(), o.Label)).ToArray())).ToArray(),
+                wizard.FlowSteps.Select(f => new PcWizardFlow(f.IsHidden ? "待审核环节" : f.Title,
+                    f.KindLabel, f.DisplayHint, f.IsEditable, f.IsHidden ? "" : f.ConditionsText,
+                    f.ConditionsRemoved, wizard.CanDelete(f), f.KindOptions.Select(o => new PcChoice(o.Value.ToString(), o.Label)).ToArray(),
+                    f.MaterialChoices.Select(c => new PcCheckedRow(c.Name, c.IsChecked)).ToArray())).ToArray(), actions,
+                wizard.LayeringPages.Select(p => new PcLayerRow(p.PageLabel, p.Layer, p.LayerOptions)).ToArray(),
+                wizard.FlowDraftPageOptions.Select(p => new PcCheckedRow(p.DisplayLabel, p.IsSelected)).ToArray(),
+                wizard.CardGroups.Select(g => new PcCardGroup(g.Name, g.RequiresGrant, g.Flipped, g.RoleOptions,
+                    g.Sheets.Select(s => new PcCardSheet(s.Name, s.Rows, s.Columns, s.Mirrored, s.HasFace,
+                        s.Cells.Select(c => new PcCardCell(c.Label, c.HasCard, c.SelectedRole)).ToArray())).ToArray())).ToArray(),
+                wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed);
+        }
+        return new(shell.Current == shell.Import && wizard is not null ? "wizard" :
+            shell.IsHostActive ? "host" : shell.IsSetupActive ? "settings" : "library",
+            new(session.Projection is not null, session.Projection?.SessionId, session.Revision, session.SessionStateText,
+                session.SessionStateLabel, session.PublicTitle, session.PhaseTitle, session.Hint, session.Status, session.StatusIsSuccess,
+                session.PhaseRail.Select(p => new PcPhaseRow(p.Number, p.Title, p.IsCurrent, p.IsPast, p.Status)).ToArray(),
+                session.PhaseConditions.ToArray(), session.PendingMaterials.ToArray(), session.ReleasedMaterials.ToArray(),
+                session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null, flow),
+            new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
+                host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
+                host.HasPendingCorrection ? host.PendingCorrectionText : null,
+                host.Messages.Select(m => new PcHostMessage(m.Id, m.AuthorName, m.Text,
+                    m.SpeechState.ToString(), m.SpeechNote, m.CanReplay && m.ReplayCommand?.CanExecute(null) == true)).ToArray(), hostActions, host.DictationPartial, host.DictationLevel, host.DictationProcessing),
+            new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
+                setup.Busy, setup.Discovering, setup.Status,
+                setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
+                    new PcModel(m.ModelId, m.ProviderLabel, m.DisplayName, m.Availability.ToString(), m.SupportedReasoningEfforts)).ToArray(),
+                setup.AvailableVoices.Select(v => new PcVoice(v.Name, v.DisplayName)).ToArray(),
+                setup.ChatWidthMode.ToString(), setup.MineruExecutable, setup.OcrPythonPath,
+                setup.HostPromptText, setup.FlowDraftPromptText, setup.ExportLogsCommand.CanExecute(null)),
+            wizardState,
+            tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
+                tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
+                tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
+                    new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
+                tablet.PrivateGrantStatus));
+    }
+
+    private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
+    { if (visible) list.Add(new(command, label, enabled)); }
+
+    public object? Dispatch(PcRequest request)
+    {
+        var host = shell.Host; var session = host.Session; var setup = shell.Setup;
+        var wizard = shell.Import; var tablet = shell.Library.Tablet;
+        if (request.Command == PcCommand.StateGet) return Snapshot();
+        bool accepted = request.Command switch
+        {
+            PcCommand.NavLibrary => Run(shell.ShowLibraryCommand),
+            PcCommand.NavHost => Run(shell.ShowHostCommand),
+            PcCommand.NavSettings => Run(shell.ShowSetupCommand),
+            PcCommand.LibraryOpen => OpenPackage(request.Package),
+            PcCommand.HostSend => Send(request),
+            PcCommand.HostStop => Run(host.StopCommand, host.IsBusy),
+            PcCommand.HostAskStatus => Run(host.AskStatusCommand, host.ShowSuggestions),
+            PcCommand.HostAskRules => Run(host.AskRulesCommand, host.ShowSuggestions),
+            PcCommand.HostOpening => Run(host.OpeningSpeechCommand, host.ShowOpeningSpeech),
+            PcCommand.HostCompact => Run(host.CompactCommand, host.CanCompact),
+            PcCommand.HostReplay => Replay(request.Text),
+            PcCommand.HostConfirmCorrection => Run(host.ConfirmCorrectionCommand, host.HasPendingCorrection),
+            PcCommand.HostDismissCorrection => Run(host.DismissCorrectionCommand, host.HasPendingCorrection),
+            PcCommand.SessionStart => Run(session.StartCommand, session.CanStart),
+            PcCommand.SessionAdvance => Run(session.AdvanceCommand, session.CanAdvance),
+            PcCommand.SessionRelease => Run(session.ReleaseMaterialsCommand, session.CanReleaseMaterials),
+            PcCommand.SessionPauseResume => Run(session.PauseResumeCommand, session.CanPauseResume),
+            PcCommand.SessionReveal => Run(session.RevealCommand, session.CanReveal),
+            PcCommand.SessionComplete => Run(session.CompleteCommand, session.CanComplete),
+            PcCommand.SessionVote => Vote(request.Text),
+            PcCommand.SessionRestart => Run(session.RestartCommand, session.IsRestartVisible && session.CanRestart),
+            PcCommand.SessionConfirmRestart => Run(session.ConfirmRestartCommand, session.IsRestartConfirming && session.CanRestart),
+            PcCommand.SessionCancelRestart => Run(session.CancelRestartCommand, session.IsRestartConfirming),
+            PcCommand.SettingsRefreshModels => Run(setup.CheckConnectionCommand, !setup.Busy),
+            PcCommand.SettingsCheckVoices => Run(setup.CheckVoicesCommand, !setup.Busy),
+            PcCommand.SettingsPreviewVoice => Run(setup.PreviewVoiceCommand, !setup.Busy && !host.IsBusy),
+            PcCommand.SettingsSave => Save(request.Settings),
+            PcCommand.SettingsPickMineru => PickExecutable(false),
+            PcCommand.SettingsPickOcr => PickExecutable(true),
+            PcCommand.SettingsClearMineru => ClearExecutable(false),
+            PcCommand.SettingsClearOcr => ClearExecutable(true),
+            PcCommand.SettingsExportLogs => ExportLogs(),
+            PcCommand.SettingsPreviewSelectedVoice => PreviewVoice(request.Text),
+            PcCommand.TabletEdit => EditTablet(request.TabletEdit),
+            PcCommand.WizardOpen => Run(shell.ShowImportCommand, !host.IsBusy && wizard?.Busy != true),
+            PcCommand.WizardChooseFolder => ChooseFolder(),
+            PcCommand.WizardNext => wizard is not null && Run(wizard.NextCommand, wizard.CanGoNext),
+            PcCommand.WizardBack => wizard is not null && Run(wizard.BackCommand, wizard.CanGoBack),
+            PcCommand.WizardCancel => CancelWizard(),
+            PcCommand.WizardBuild => wizard is not null && Run(wizard.BuildCommand, wizard.CanBuild),
+            PcCommand.WizardFinish => wizard is not null && Run(wizard.OpenBuiltCommand, wizard.IsDoneStep),
+            PcCommand.WizardConfirmPublic => wizard is not null && Run(wizard.ConfirmPublicLayerReviewCommand, wizard.IsFlowStep && !wizard.Busy),
+            PcCommand.WizardSaveCards => wizard is not null && Run(wizard.SaveCardsCommand, wizard.IsDoneStep),
+            PcCommand.WizardEdit => EditWizard(request.Edit),
+            PcCommand.WizardAddStep => wizard is not null && shell.Current == wizard && Run(wizard.AddStepCommand, wizard.IsFlowStep && !wizard.Busy),
+            PcCommand.WizardRedraft => wizard is not null && shell.Current == wizard && Run(wizard.RedraftSelectedPagesCommand, wizard.IsFlowStep && !wizard.Busy),
+            PcCommand.TabletToggle => tablet is not null && Run(tablet.ToggleCommand),
+            PcCommand.TabletCopy => tablet is not null && Run(tablet.CopyCommand, tablet.IsRunning),
+            PcCommand.TabletOpen => tablet is not null && Run(tablet.OpenCommand, tablet.IsRunning),
+            PcCommand.VoiceToggle => Run(host.ToggleDictationCommand, host.DictationAvailable),
+            PcCommand.VoiceCancel => CancelVoice(),
+            PcCommand.VoiceStopReading => host.StopReadingOnly(),
+            PcCommand.WindowZoom or PcCommand.WindowMinimize or PcCommand.WindowMaximize or PcCommand.WindowClose =>
+                windowCommands?.Invoke(request) == true,
+            _ => false
+        };
+        return accepted ? new PcCommandReceipt(true, request.Command.ToString()) : null;
+    }
+
+    private static bool Run(RelayCommand command, bool allowed = true)
+    {
+        if (!allowed || !command.CanExecute(null)) return false;
+        command.Execute(null); return true;
+    }
+    private bool OpenPackage(PcPackageKey? key)
+    {
+        if (key is null || shell.Host.IsBusy || shell.Import?.Busy == true) return false;
+        var matches = shell.Library.Packages.Where(r => r.Package.PackageId == key.PackageId &&
+            r.Package.Version == key.PackageVersion && r.Package.Identity == key.Identity && r.CanStart).Take(2).ToArray();
+        if (matches.Length != 1) return false;
+        shell.Library.Selected = matches[0];
+        return Run(shell.Library.OpenCommand, shell.Library.CanOpen);
+    }
+    private bool Send(PcRequest request)
+    {
+        if (!shell.Host.CanSendWithModel || request.Text is null || request.ModelId is null || request.Effort is null ||
+            !ModelCatalog.TryResolveSelection(request.ModelId, null, out _)) return false;
+        var effort = request.Effort == "default" ? null : request.Effort;
+        if (effort is not null && !shell.Setup.NativeModels.Any(m => m.ModelId == request.ModelId &&
+            m.Availability != ModelAvailability.Unavailable && m.SupportedReasoningEfforts.Contains(effort, StringComparer.Ordinal))) return false;
+        try { ModelCatalog.ValidateReasoningEffort(request.ModelId, effort); }
+        catch (DomainRuleException) { return false; }
+        _ = ObserveSendAsync(request.Text, request.ModelId, effort);
+        return true;
+    }
+    private async Task ObserveSendAsync(string text, string model, string? effort)
+    {
+        try { await shell.Host.SendWithModelAsync(text, model, effort); }
+        catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
+        catch (Exception) { shell.Host.ReportProblem("主持请求未完成，请重试。"); }
+    }
+    private bool Replay(string? id)
+    {
+        var match = shell.Host.Messages.SingleOrDefault(m => m.Id == id);
+        return match?.ReplayCommand is { } command && Run(command, match.CanReplay && !shell.Host.IsBusy);
+    }
+    private bool Vote(string? text)
+    {
+        var session = shell.Host.Session;
+        if (text is null || !session.IsVoteVisible || session.Busy) return false;
+        session.VoteInput = text;
+        return Run(session.SubmitVoteCommand, session.CanSubmitVote);
+    }
+    private bool Save(PcSettingsInput? input)
+    {
+        var setup = shell.Setup;
+        if (input is null || setup.Busy || shell.Host.IsBusy || !ModelCatalog.TryResolveSelection(input.ModelId, null, out _) ||
+            input.ContextTokens is < ToolSettings.MinContextWindowTokens or > ToolSettings.MaxContextWindowTokens ||
+            !setup.AvailableVoices.Any(v => v.Name == input.VoiceId)) return false;
+        setup.ModelId = input.ModelId; setup.VoiceId = input.VoiceId; setup.AutoRead = input.AutoRead;
+        setup.LightTheme = input.LightTheme; setup.UiScale = input.Zoom; setup.ContextWindowTokens = input.ContextTokens;
+        if (input.ChatWidth is { } width && Enum.TryParse<ChatWidthMode>(width, out var mode) && Enum.IsDefined(mode)) setup.ChatWidthMode = mode;
+        return Run(setup.SaveCommand);
+    }
+    private bool CanEditSetup => shell.IsSetupActive && !shell.Setup.Busy && !shell.Host.IsBusy;
+
+    private bool PickExecutable(bool ocr)
+    {
+        if (!CanEditSetup || owner is null) return false;
+        var dialog = new OpenFileDialog { Title = ocr ? "选择 OCR 解释器" : "选择文档工具", Filter = "可执行文件 (*.exe)|*.exe",
+            CheckFileExists = true, Multiselect = false };
+        if (dialog.ShowDialog(owner) != true) return false;
+        if (ocr) shell.Setup.OcrPythonPath = dialog.FileName;
+        else shell.Setup.MineruExecutable = dialog.FileName;
+        return true;
+    }
+
+    private bool ClearExecutable(bool ocr)
+    {
+        if (!CanEditSetup) return false;
+        if (ocr) shell.Setup.OcrPythonPath = "";
+        else shell.Setup.MineruExecutable = "";
+        return true;
+    }
+
+    private bool ExportLogs()
+    {
+        if (!CanEditSetup || owner is null || !shell.Setup.ExportLogsCommand.CanExecute(null)) return false;
+        if (MessageBox.Show(owner, "诊断包可能包含私有会话记录。确认仅导出到本机桌面？", "导出诊断",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return false;
+        return Run(shell.Setup.ExportLogsCommand);
+    }
+
+    private bool PreviewVoice(string? voice)
+    {
+        if (!CanEditSetup || !shell.Setup.AvailableVoices.Any(v => v.Name == voice)) return false;
+        shell.Setup.VoiceId = voice!;
+        return Run(shell.Setup.PreviewVoiceCommand);
+    }
+
+    private bool EditTablet(PcTabletEdit? edit)
+    {
+        if (edit is null || shell.Library.Tablet is not { IsRunning: true } tablet ||
+            (!shell.IsSetupActive && !shell.IsHostActive)) return false;
+        var (op, row, column, desired) = edit;
+        if (op == "address")
+        {
+            if (!shell.IsSetupActive || row < 0 || row >= tablet.Addresses.Count) return false;
+            tablet.SelectedAddress = tablet.Addresses[row]; return true;
+        }
+        if (row < 0 || row >= tablet.JoinedRoles.Count) return false;
+        var role = tablet.JoinedRoles[row];
+        if (op == "release-role") return Run(role.ReleaseCommand);
+        if (op == "admin") return role.IsAdmin == desired || Run(role.ToggleAdminCommand);
+        if (op != "grant" || column < 0 || column >= role.PrivateCards.Count) return false;
+        var card = role.PrivateCards[column];
+        return card.IsGranted == desired || Run(card.ToggleGrantCommand);
+    }
+
+    private bool EditWizard(PcWizardEdit? edit)
+    {
+        if (edit is null || shell.Import is not { Busy: false } wizard || shell.Current != wizard) return false;
+        var (op, row, column, cell, value) = edit;
+        static bool IsIndex(int index, int count) => index >= 0 && index < count;
+        static bool Flag(string value) => value is "true" or "false";
+        static bool Number(string value, int min, int max, out int number) =>
+            int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number)
+            && number >= min && number <= max;
+        if (wizard.IsFolderStep)
+        {
+            if (op == "title" && value.Length <= 256) { wizard.Title = value; return true; }
+            if (op == "players" && Number(value, 4, 6, out var players)) { wizard.PlayerCount = players; return true; }
+            return false;
+        }
+        if (wizard.IsGroupsStep)
+        {
+            if (op != "group-kind" || !IsIndex(row, wizard.Groups.Count)) return false;
+            var group = wizard.Groups[row];
+            var option = group.KindOptions.FirstOrDefault(o => o.Value.ToString() == value);
+            if (option is null) return false;
+            group.Kind = option.Value; return true;
+        }
+        if (wizard.IsFlowStep)
+        {
+            if (op == "layer" && IsIndex(row, wizard.LayeringPages.Count))
+            {
+                var page = wizard.LayeringPages[row];
+                if (!page.LayerOptions.Contains(value, StringComparer.Ordinal)) return false;
+                page.Layer = value; return true;
+            }
+            if (op == "draft-page" && IsIndex(row, wizard.FlowDraftPageOptions.Count) && Flag(value))
+            { wizard.FlowDraftPageOptions[row].IsSelected = value == "true"; return true; }
+            if (op == "blank-confirm" && wizard.HasBlankFiles && Flag(value))
+            { wizard.BlankFilesConfirmed = value == "true"; return true; }
+            if (!IsIndex(row, wizard.FlowSteps.Count)) return false;
+            var step = wizard.FlowSteps[row];
+            switch (op)
+            {
+                case "flow-title" when value.Length <= 256: step.Title = value; break;
+                case "flow-hint" when value.Length <= 4096: step.Hint = value; break;
+                case "flow-conditions" when value.Length <= 4096: step.ConditionsText = value; break;
+                case "flow-kind":
+                    var kind = step.KindOptions.FirstOrDefault(o => o.Value.ToString() == value);
+                    if (kind is null) return false;
+                    step.Kind = kind.Value; break;
+                case "flow-material" when IsIndex(column, step.MaterialChoices.Count) && Flag(value):
+                    step.MaterialChoices[column].IsChecked = value == "true"; break;
+                case "flow-delete" when wizard.CanDelete(step):
+                    wizard.DeleteStep(step); break;
+                case "flow-move" when value is "up" or "down":
+                    var offset = value == "up" ? -1 : 1;
+                    if (!IsIndex(row + offset, wizard.FlowSteps.Count)) return false;
+                    wizard.MoveStep(step, offset); break;
+                default: return false;
+            }
+            wizard.RecheckFlowEdits();
+            return true;
+        }
+        if (!wizard.IsDoneStep || !IsIndex(row, wizard.CardGroups.Count)) return false;
+        var cards = wizard.CardGroups[row];
+        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; return true; }
+        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; return true; }
+        if (!IsIndex(column, cards.Sheets.Count)) return false;
+        var sheet = cards.Sheets[column];
+        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; return true; }
+        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; return true; }
+        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; return true; }
+        if (!IsIndex(cell, sheet.Cells.Count)) return false;
+        var target = sheet.Cells[cell];
+        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; return true; }
+        if (op == "card-recipient" && target.ShowRecipient && target.RoleOptions.Contains(value, StringComparer.Ordinal))
+        { target.SelectedRole = value; return true; }
+        return false;
+    }
+
+    private bool ChooseFolder()
+    {
+        if (shell.Import is not { IsFolderStep: true, Busy: false } wizard || owner is null) return false;
+        var dialog = new OpenFolderDialog { Title = "选择导入目录", Multiselect = false };
+        if (dialog.ShowDialog(owner) != true) return false;
+        wizard.SetFolder(dialog.FolderName); return true;
+    }
+    private bool CancelWizard()
+    {
+        if (shell.Import is not { } wizard) return false;
+        if (wizard.IsExtractingStep) return Run(wizard.CancelCommand);
+        if (wizard.Busy) return false;
+        wizard.Close(); return true;
+    }
+    private bool CancelVoice()
+    {
+        if (!shell.Host.DictationAvailable) return false;
+        shell.Host.CancelDictation(); return true;
+    }
+}

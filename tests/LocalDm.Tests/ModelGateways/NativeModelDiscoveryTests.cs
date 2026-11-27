@@ -24,7 +24,7 @@ public sealed class NativeModelDiscoveryTests
         var codexRunner = new FakeCliRunner();
         claudeRunner.Enqueue(CliFixtures.ClaudeAuth(), CliFixtures.Exit());
         codexRunner.Enqueue(new LocalDm.Infrastructure.NativeCli.CliProcessEvent(StdoutLine: "not logged in"), CliFixtures.Exit(1));
-        var gateway = new CompositeModelGateway(new FakeMagpie { Offline = true },
+        var gateway = new CompositeModelGateway(
             new ClaudeCliGateway(claudeRunner, CliFixtures.Resolver),
             new CodexCliGateway(codexRunner, CliFixtures.Resolver));
         var entries = await gateway.DiscoverModelsAsync(CancellationToken.None);

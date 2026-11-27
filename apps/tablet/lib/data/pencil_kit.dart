@@ -210,7 +210,8 @@ class _NativePencilPageState extends State<NativePencilPage> {
 
   Map<String, dynamic> _buildParams(AppState app) {
     final api = app.api;
-    final local = widget.apiPath == null ? null : app.localCardUrl(widget.apiPath!);
+    final local = widget.apiPath == null ? null :
+        app.localReaderUrl(widget.apiPath!) ?? app.localCardUrl(widget.apiPath!);
     final url = local ?? ((api != null && widget.apiPath != null)
         ? api.base
             .resolve(

@@ -2,12 +2,16 @@ using LocalDm.Core.Domain;
 
 namespace LocalDm.Infrastructure.NativeCli;
 
-/// <summary>模型来自哪里。不可凭模型 ID 猜测 Magpie 的来源。</summary>
-public enum ModelProvider { Magpie, ClaudeNative, CodexNative }
+/// <summary>两种独立且由用户显式选择的 CLI 模型来源。</summary>
+public enum ModelProvider { ClaudeNative, CodexNative }
 public enum ModelAvailability { Verified, Unverified, Cached, Unavailable }
 public sealed record ModelEntry(
     string ModelId, ModelProvider Provider, ModelAvailability Availability,
-    string DisplayName, string DiscoveryMethod);
+    string DisplayName, string DiscoveryMethod)
+{
+    public IReadOnlyList<string> SupportedReasoningEfforts { get; init; } = [];
+    public string ProviderLabel => Provider == ModelProvider.ClaudeNative ? "Claude CLI" : "Codex CLI";
+}
 public sealed record ModelGroup(ModelProvider Provider, string Title);
 
 /// <summary>
@@ -72,6 +76,15 @@ public static class ModelCatalog
         return null;
     }
 
+    public static bool TryResolveSelection(string? modelId, string? savedProvider, out ModelProvider provider)
+    {
+        provider = default;
+        if (modelId is null || !CliArguments.ContainsKey(modelId) || ProviderFor(modelId) is not { } source) return false;
+        if (!string.IsNullOrWhiteSpace(savedProvider) && !string.Equals(savedProvider, source.ToString(), StringComparison.Ordinal)) return false;
+        provider = source;
+        return true;
+    }
+
     public static string ToCliArgument(string? modelId)
     {
         if (modelId is null || !CliArguments.TryGetValue(modelId, out var value))
@@ -79,15 +92,36 @@ public static class ModelCatalog
         return value;
     }
 
+    /// <summary>Conservative argument allowlist, not verified subscription capabilities.
+    /// The installed CLI still decides availability; no retry or provider fallback.</summary>
+    public static IReadOnlyList<string> AllowedReasoningEfforts(string modelId)
+    {
+        var canonical = Canonicalize(modelId);
+        if (canonical == "codex/gpt-6.2-sol") return ["low", "medium", "high", "xhigh"];
+        return ClaudeModels.Contains(canonical, StringComparer.Ordinal) || CodexModels.Contains(canonical, StringComparer.Ordinal)
+            ? ["low", "medium", "high"] : [];
+    }
+
+    public static IReadOnlyList<string> IntersectAdvertisedEfforts(string modelId, CliCapabilityReport report) =>
+        report.SupportsEffortFlag ? AllowedReasoningEfforts(modelId)
+            .Where(level => report.AdvertisedEfforts.Contains(level, StringComparer.Ordinal)).ToArray() : [];
+
+    public static void ValidateReasoningEffort(string modelId, string? effort)
+    {
+        if (effort is null) return;
+        if (AllowedReasoningEfforts(modelId).Contains(effort, StringComparer.Ordinal)) return;
+        throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "所选 CLI 模型的思考档位不受支持。");
+    }
+
     public static string? PreferredAvailable(IEnumerable<ModelEntry> discovered)
     {
         var available = discovered.Where(m => m.Availability == ModelAvailability.Verified &&
-            !string.IsNullOrWhiteSpace(m.ModelId) &&
+            TryResolveSelection(m.ModelId, m.Provider.ToString(), out _) &&
             !m.ModelId.StartsWith("group/auto", StringComparison.OrdinalIgnoreCase) &&
             !m.ModelId.StartsWith("auto/", StringComparison.OrdinalIgnoreCase))
             .ToArray();
         foreach (var preferred in new[] { "codex/gpt-6.2-sol", "codex/gpt-6.1-sol",
-                                            "codex/gpt-6-luna", "workbuddy-ai/deepseek-v4.1-flash" })
+                                            "codex/gpt-6-luna" })
         {
             if (available.FirstOrDefault(m => m.ModelId == preferred) is { } hit) return hit.ModelId;
         }

@@ -97,23 +97,16 @@ public sealed class UiScaleVisualTests
                 Assert.True(inputBounds.Right <= content.ActualWidth + 1,
                     $"输入区超出了右边界：{inputBounds.Right:0} > {content.ActualWidth:0}");
 
-                // 左侧栏放不下时可以滚动：整栏的 ScrollViewer 确实可滚，
-                // 底部的「偏好设置」滚到底之后完整落在窗口里。
-                var rail = FindByName<ScrollViewer>(content, "RailScroll");
-                Assert.NotNull(rail);
-                Assert.Equal(ScrollBarVisibility.Auto, rail!.VerticalScrollBarVisibility);
-                Assert.True(rail.ScrollableHeight > 0,
-                    "200% 下左栏内容应当高于视口，从而改为滚动而不是被裁掉。");
-
+                // 44 DIP 集成导航在高缩放下保持可达，不再检查已废除的双层竖栏。
+                var nav = FindByName<Border>(content, "GlobalTopBar");
+                Assert.NotNull(nav);
                 var setup = FindByName<Button>(content, "NavSetup");
                 Assert.NotNull(setup);
-                rail.ScrollToEnd();
-                await WaitForRenderAsync();
                 var setupBounds = BoundsIn(content, setup!);
                 Assert.True(setupBounds.Bottom <= content.ActualHeight + 1,
-                    $"左栏底部的按钮滚到底之后仍被裁掉：{setupBounds.Bottom:0} > {content.ActualHeight:0}");
-                Assert.True(setupBounds.Top >= -1,
-                    $"左栏底部的按钮滚不到可见区域：顶部 {setupBounds.Top:0}");
+                    $"顶部设置入口被裁掉：{setupBounds.Bottom:0} > {content.ActualHeight:0}");
+                Assert.True(setupBounds.Right <= content.ActualWidth + 1,
+                    $"顶部设置入口超出窗口：{setupBounds.Right:0} > {content.ActualWidth:0}");
             }
             finally
             {
@@ -146,10 +139,10 @@ public sealed class UiScaleVisualTests
                 // 标准档：封顶 980
                 UiWidth.ApplyChatWidth(shell.Shell, ChatWidthMode.Standard);
                 await WaitForRenderAsync();
-                Assert.Equal(980, shell.Shell.Host.ChatMaxWidth);
+                Assert.Equal(736, shell.Shell.Host.ChatMaxWidth);
                 Assert.Equal(620, shell.Shell.Host.BubbleMaxWidth);
-                Assert.True(column.ActualWidth <= 981,
-                    $"标准档不该超过 980，实际 {column.ActualWidth:0}");
+                Assert.True(column.ActualWidth <= 737,
+                    $"标准档不该超过 736，实际 {column.ActualWidth:0}");
 
                 // 宽档：封顶 1320
                 UiWidth.ApplyChatWidth(shell.Shell, ChatWidthMode.Wide);
@@ -233,6 +226,56 @@ public sealed class UiScaleVisualTests
         });
     }
 
+    // 同一真实组合根用于续跑视觉不变量，避免另造业务状态。
+    internal static Task WithHostWindowAsync(Func<MainWindow, ShellViewModel, Task> check, bool physical200 = false) =>
+        WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            using var shell = await TestShell.OpenAsync(root.Path);
+            var window = new MainWindow { DataContext = shell.Shell, Width = 1280, Height = 720, ShowActivated = false };
+            WpfRunner.ShowOffscreen(window);
+            try
+            {
+                if (physical200)
+                {
+                    var dpi = VisualTreeHelper.GetDpi(window);
+                    window.Width = 1280 / dpi.DpiScaleX;
+                    window.Height = 720 / dpi.DpiScaleY;
+                    var store = new SettingsStore(Path.Combine(root.Path, "settings.json"), Path.Combine(root.Path, "secrets"));
+                    // 物理总缩放 200%，不把系统 DPI 与应用倍率重复相乘。
+                    window.ApplyUiSettings(store, store.Load() with { UiScale = 2.0 / dpi.DpiScaleX });
+                }
+                await shell.WalkToChatAsync();
+                await WaitForRenderAsync();
+                window.UpdateLayout();
+                await check(window, shell.Shell);
+            }
+            finally { window.Close(); }
+        });
+
+    internal static System.Collections.Generic.IEnumerable<T> Visuals<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T match) yield return match;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var child in Visuals<T>(VisualTreeHelper.GetChild(root, i))) yield return child;
+    }
+
+    internal static Rect EffectiveBounds(FrameworkElement element, FrameworkElement root)
+    {
+        if (!element.IsVisible) return Rect.Empty;
+        var rect = BoundsIn(root, element);
+        for (DependencyObject? current = element; current is FrameworkElement fe; current = VisualTreeHelper.GetParent(current))
+        {
+            Rect ToRoot(Rect local) => ReferenceEquals(fe, root) ? local : fe.TransformToAncestor(root).TransformBounds(local);
+            if (fe.ClipToBounds || ReferenceEquals(fe, root))
+                rect.Intersect(ToRoot(new Rect(fe.RenderSize)));
+            if (VisualTreeHelper.GetClip(fe) is { } clip)
+                rect.Intersect(ToRoot(clip.Bounds));
+            if (rect.IsEmpty || ReferenceEquals(fe, root)) break;
+        }
+        return rect;
+    }
+
     // ===== 辅助 =====
 
     private static double ScaleOf(MainWindow window) =>
@@ -263,7 +306,7 @@ public sealed class UiScaleVisualTests
         return null;
     }
 
-    private static async Task WaitForRenderAsync()
+    internal static async Task WaitForRenderAsync()
     {
         await Task.Delay(150);
         await System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeAsync(

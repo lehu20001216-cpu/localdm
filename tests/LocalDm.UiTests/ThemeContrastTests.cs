@@ -44,6 +44,13 @@ public sealed class ThemeContrastTests
         ("SealDeep", "PaperDeep", "面板里的警告"),
         ("SealDeep", "ErrorWash", "同步异常横幅"),
         ("Ink", "ErrorWash", "同步异常横幅正文"),
+        ("OnActionPrimary", "ActionPrimary", "内容区主按钮"),
+        ("OnActionPrimary", "ActionPrimaryHover", "内容区主按钮悬停与按下"),
+        ("OnSendPrimary", "SendPrimary", "发送按钮"),
+        ("OnSendPrimary", "SendPrimaryHover", "发送按钮悬停"),
+        ("Muted", "AvatarWash", "交互控件按下后的辅助文字"),
+        ("SuccessText", "PaperDim", "校验成功标记"),
+        ("SuccessText", "PaperDeep", "步骤完成标记"),
     ];
 
     [Theory]
@@ -99,6 +106,16 @@ public sealed class ThemeContrastTests
             Assert.True(failures.Count == 0, $"{palette} 交互边框对比度不足（<2.2:1）：\n" + string.Join("\n", failures));
             return Task.CompletedTask;
         });
+    }
+
+    [Theory]
+    [InlineData("Palette.Dark.xaml")]
+    [InlineData("Palette.Light.xaml")]
+    public async Task ModernThemes_AllEffectiveTextColorsMeet4Point5Contrast_AndInteractiveBordersMeet2Point2(string palette)
+    {
+        // 复用原有全量文字配对与交互边框契约，并覆盖本轮增加的主按钮和校验标记。
+        await Every_text_pair_meets_AA(palette);
+        await BorderInteractive_meets_non_text_contrast(palette);
     }
 
     private static Color Color(ResourceDictionary dict, string key) =>

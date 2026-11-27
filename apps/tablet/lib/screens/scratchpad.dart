@@ -59,6 +59,7 @@ class _ScratchPanelSplitState extends State<ScratchPanelSplit> {
       final panelWidth = width * app.scratchPanelFraction;
       final landscape = c.maxWidth > c.maxHeight;
       final handle = _ScratchDivider(
+        hitWidth: landscape ? _ScratchDivider.landscapeWidth : _ScratchDivider.portraitWidth,
         onDrag: (dx) => app.setScratchPanelFraction(app.scratchPanelFraction - dx / width),
         onDragEnd: app.saveScratchPanelFraction,
       );
@@ -76,7 +77,7 @@ class _ScratchPanelSplitState extends State<ScratchPanelSplit> {
           top: 0,
           bottom: 0,
           right: 0,
-          width: panelWidth + _ScratchDivider.width,
+          width: panelWidth + _ScratchDivider.portraitWidth,
           child: Material(
             elevation: 12,
             child: Row(children: [handle, const Expanded(child: pane)]),
@@ -88,9 +89,11 @@ class _ScratchPanelSplitState extends State<ScratchPanelSplit> {
 }
 
 class _ScratchDivider extends StatelessWidget {
-  const _ScratchDivider({required this.onDrag, required this.onDragEnd});
+  const _ScratchDivider({required this.hitWidth, required this.onDrag, required this.onDragEnd});
 
-  static const width = 16.0;
+  static const landscapeWidth = 16.0;
+  static const portraitWidth = 32.0;
+  final double hitWidth;
   final ValueChanged<double> onDrag;
   final VoidCallback onDragEnd;
 
@@ -104,8 +107,9 @@ class _ScratchDivider extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onHorizontalDragUpdate: (d) => onDrag(d.delta.dx),
         onHorizontalDragEnd: (_) => onDragEnd(),
+        onHorizontalDragCancel: onDragEnd,
         child: Container(
-          width: width,
+          width: hitWidth,
           color: scheme.surfaceContainerHigh,
           alignment: Alignment.center,
           child: Container(

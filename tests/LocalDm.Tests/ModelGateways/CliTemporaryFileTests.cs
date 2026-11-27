@@ -1,6 +1,5 @@
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
-using LocalDm.Infrastructure.Magpie;
 using LocalDm.Infrastructure.NativeCli;
 
 namespace LocalDm.Tests.ModelGateways;

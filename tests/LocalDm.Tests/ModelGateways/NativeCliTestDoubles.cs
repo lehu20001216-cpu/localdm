@@ -11,12 +11,14 @@ internal sealed class FakeCliRunner : ICliProcessRunner
     public List<CliProcessRequest> Requests { get; } = [];
     public int Completed { get; private set; }
     public bool Block { get; set; }
+    public Exception? Failure { get; set; }
     public void Enqueue(params CliProcessEvent[] events) => _responses.Enqueue(events);
     public async IAsyncEnumerable<CliProcessEvent> RunAsync(CliProcessRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Requests.Add(request);
         try
         {
+            if (Failure is { } failure) throw failure;
             if (Block) await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             foreach (var line in _responses.Dequeue())
             {
@@ -25,31 +27,6 @@ internal sealed class FakeCliRunner : ICliProcessRunner
             }
         }
         finally { Completed++; }
-    }
-}
-
-internal sealed class FakeMagpie : IMagpieGateway
-{
-    public bool Offline { get; set; }
-    public bool Quota { get; set; }
-    public bool Partial { get; set; }
-    public string LastModel { get; private set; } = "";
-    public IReadOnlyList<string> Models { get; set; } = ["codex/test", "magpie/test"];
-    public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
-        Offline ? Task.FromException<IReadOnlyList<string>>(new DomainRuleException(DomainErrorCode.MODEL_FAILED, "离线")) : Task.FromResult(Models);
-    public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken token) => Task.FromResult("正常");
-    public Task<MagpieCompletion> CompleteWithUsageAsync(MagpieCompletionRequest request, CancellationToken token)
-    {
-        LastModel = request.ModelId;
-        return Quota ? Task.FromException<MagpieCompletion>(new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型请求失败（HTTP 429）。")) : Task.FromResult(new MagpieCompletion("正常", null));
-    }
-    public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(MagpieCompletionRequest request, [EnumeratorCancellation] CancellationToken token)
-    {
-        LastModel = request.ModelId;
-        if (Partial) yield return new MagpieStreamChunk("半句");
-        if (Quota) throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "模型请求失败（HTTP 429）。");
-        yield return new MagpieStreamChunk("正常");
-        await Task.CompletedTask;
     }
 }
 

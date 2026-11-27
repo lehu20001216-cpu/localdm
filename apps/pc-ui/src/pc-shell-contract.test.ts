@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest'
+import { isShellSnapshot } from './pc-shell-contract'
+import { WebView2Adapter } from './webview2-adapter'
+import type { PcTransport } from './webview2-adapter'
+
+const epoch='11111111-1111-4111-8111-111111111111'
+const snapshot={
+  page:'host',
+  session:{hasSession:true,sessionId:'synthetic',revision:1,state:'Running',label:'进行中',title:'合成项目',phaseTitle:'测试环节',guidance:'',status:'',statusIsSuccess:true,phases:[],conditions:[],pendingMaterials:[],releasedMaterials:[],revealedText:null,restartWarning:null,actions:[]},
+  host:{isBusy:false,isGenerating:false,isSpeaking:false,canSend:true,dictationAvailable:false,isListening:false,dictationHint:'',inputText:'',status:'',contextUsage:'',pendingCorrection:null,messages:[],actions:[],dictationPartial:'',dictationLevel:0,dictationProcessing:false},
+  setup:{modelId:'',voiceId:'',autoRead:false,lightTheme:true,zoom:1,contextTokens:32768,busy:false,discovering:false,status:'',models:[{id:'claude/sonnet-5.5',provider:'Claude CLI',label:'候选模型',availability:'Unverified',supportedReasoningEfforts:[]}],voices:[],chatWidth:'Standard',mineruExecutable:'',ocrPythonPath:'',hostPrompt:'固定模板',flowPrompt:'固定模板',canExportLogs:false},
+  wizard:null,tablet:null
+}
+describe('生产宿主快照契约',()=>{
+  it('接受当前完整宿主快照，并拒绝未知字段和错误类型',()=>{
+    expect(isShellSnapshot(snapshot)).toBe(true)
+    expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,unexpected:true}})).toBe(false)
+    expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,chatWidth:'unknown'}})).toBe(false)
+    expect(isShellSnapshot({...snapshot,host:{...snapshot.host,dictationLevel:2}})).toBe(false)
+  })
+  it('接收当前宿主快照后发布真实主持状态',()=>{
+    let receive:(data:unknown)=>void=()=>{}
+    const transport:PcTransport={send:()=>{},subscribe:listener=>{receive=listener;return()=>{}}}
+    const adapter=new WebView2Adapter(transport,{epoch,revision:1})
+    try{
+      receive({kind:'snapshot',version:1,epoch,revision:1,data:snapshot})
+      expect(adapter.getShellState()).toEqual(snapshot)
+      receive({kind:'snapshot',version:1,epoch,revision:2,data:{...snapshot,setup:{...snapshot.setup,unexpected:true}}})
+      expect(adapter.getShellState()).toEqual(snapshot)
+    }finally{adapter.dispose()}
+  })
+})

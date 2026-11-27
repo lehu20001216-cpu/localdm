@@ -218,9 +218,8 @@ public sealed class TabletSecurityAndConcurrencyTests
             // v4 清单：未揭秘前，公共手册可读第 1 页，第 2 页（真相）404；/tablet/truth/source/1 返回 403
             var v4Manifest = manifest with { ManifestVersion = TabletManifest.CurrentManifestVersion };
             var content = new PackageTabletContent(pkg with { Tablet = v4Manifest }, Path.Combine(root, "assets", v4Manifest.AssetRootFingerprint));
-            var port = FreePort();
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root);
-            await app.StartAsync(ct);
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
@@ -324,9 +323,8 @@ public sealed class TabletSecurityAndConcurrencyTests
             Assert.Single(content.RoleBooks["角色A"].SourcePageAssetIds);
             Assert.Single(manifest.TruthPageAssetIds);
 
-            var port = FreePort();
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root);
-            await app.StartAsync(ct);
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
@@ -499,9 +497,8 @@ public sealed class TabletSecurityAndConcurrencyTests
             Assert.Single(content.RoleBooks["角色A"].SourcePageAssetIds);
             Assert.Single(manifest.PublicHandbookPageAssetIds);
 
-            var port = FreePort();
-            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root);
-            await app.StartAsync(ct);
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
             try
             {
                 using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
@@ -759,14 +756,6 @@ public sealed class TabletSecurityAndConcurrencyTests
         return dir;
     }
 
-    private static int FreePort()
-    {
-        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 
     private static string Sha256Hex(ReadOnlySpan<byte> bytes) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));

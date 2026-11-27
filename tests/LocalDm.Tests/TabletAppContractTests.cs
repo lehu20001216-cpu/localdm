@@ -1,7 +1,6 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using LocalDm.Core.Tablet;
@@ -23,9 +22,8 @@ public sealed class TabletAppContractTests
         var models = File.ReadAllText(Path.Combine(RepoRoot(), "apps", "tablet", "lib", "data", "models.dart"));
         var root = Path.Combine(Path.GetTempPath(), "localdm-contract-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var port = FreePort();
-        var app = TabletWebHost.Create(new ContractContent(), new EmptyPublicFeedSource(), ["--urls", $"http://127.0.0.1:{port}"], root);
-        await app.StartAsync(ct);
+        var app = TabletWebHost.Create(new ContractContent(), new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
         try
         {
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
@@ -43,6 +41,49 @@ public sealed class TabletAppContractTests
         {
             await app.StopAsync(ct);
             await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Concurrent_tablet_hosts_bind_distinct_live_ports_without_reservation_race()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-port-isolation-" + Guid.NewGuid().ToString("N"));
+        var firstRoot = Path.Combine(root, "first");
+        var secondRoot = Path.Combine(root, "second");
+        Directory.CreateDirectory(firstRoot);
+        Directory.CreateDirectory(secondRoot);
+        try
+        {
+            await using var first = TabletWebHost.Create(new ContractContent(), new EmptyPublicFeedSource(),
+                ["--urls", TabletTestEndpoint.ListenUrl], firstRoot);
+            await using var second = TabletWebHost.Create(new ContractContent(), new EmptyPublicFeedSource(),
+                ["--urls", TabletTestEndpoint.ListenUrl], secondRoot);
+            var ports = await Task.WhenAll(TabletTestEndpoint.StartAsync(first, ct),
+                TabletTestEndpoint.StartAsync(second, ct));
+            Assert.NotEqual(ports[0], ports[1]);
+            Assert.All(ports, port => Assert.InRange(port, 1, 65535));
+            using var firstClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ports[0]}") };
+            using var secondClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ports[1]}") };
+            // 端口隔离不能绕过设备身份契约：匿名请求仍须被拒绝。
+            using var anonymousFirst = await firstClient.GetAsync("/tablet/catalog", ct);
+            using var anonymousSecond = await secondClient.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymousFirst.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymousSecond.StatusCode);
+            firstClient.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "portisolationfirst001");
+            secondClient.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "portisolationsecond002");
+            using var firstResponse = await firstClient.GetAsync("/tablet/catalog", ct);
+            using var secondResponse = await secondClient.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
+            await first.StopAsync(ct);
+            using var stillRunning = await secondClient.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(HttpStatusCode.OK, stillRunning.StatusCode);
+            await second.StopAsync(ct);
+        }
+        finally
+        {
             Directory.Delete(root, recursive: true);
         }
     }
@@ -84,12 +125,6 @@ public sealed class TabletAppContractTests
         return dir?.FullName ?? throw new InvalidOperationException("找不到仓库根目录");
     }
 
-    private static int FreePort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
-    }
 
     private sealed class ContractContent : ITabletContent
     {

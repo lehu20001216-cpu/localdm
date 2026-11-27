@@ -54,6 +54,7 @@ public sealed class ClaudeCliGateway : NativeCliGatewayBase
         }
         args.Add("--model");
         args.Add(ModelCatalog.ToCliArgument(request.ModelId));
+        if (request.ReasoningEffort is { } effort) { args.Add("--effort"); args.Add(effort); }
         var history = CliMessageCodec.Serialize(request.Messages.Where(m => m.Role != "system"));
         return (args, "以下是按顺序组织的对话 JSON，messages 数组中的 role 指示原始说话者。仅续写最后一条 user 请求：\n" + history);
     }

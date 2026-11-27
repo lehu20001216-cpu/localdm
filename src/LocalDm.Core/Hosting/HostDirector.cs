@@ -54,14 +54,14 @@ public sealed class HostDirector
         string modelId,
         IReadOnlyList<MagpieMessage> messages,
         CancellationToken cancellationToken = default,
-        string? modelProvider = null)
+        string? modelProvider = null, string? reasoningEffort = null)
     {
         var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
 
         try
         {
             var completion = await _gateway.CompleteWithUsageAsync(
-                new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, Messages = messages },
+                new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, ReasoningEffort = reasoningEffort, Messages = messages },
                 linked.Token);
 
             lock (_stateLock)
@@ -116,7 +116,7 @@ public sealed class HostDirector
         string? voiceId,
         Action<string>? onAccumulatedText,
         CancellationToken cancellationToken = default,
-        string? modelProvider = null)
+        string? modelProvider = null, string? reasoningEffort = null)
     {
         var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
         ITtsStreamSession? ttsStream = autoRead ? _tts.BeginStream(voiceId) : null;
@@ -127,7 +127,7 @@ public sealed class HostDirector
         try
         {
             await foreach (var chunk in _gateway.StreamAsync(
-                new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, Messages = messages, Stream = true },
+                new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, ReasoningEffort = reasoningEffort, Messages = messages, Stream = true },
                 linked.Token))
             {
                 if (!IsLive(context.RequestId, linked))

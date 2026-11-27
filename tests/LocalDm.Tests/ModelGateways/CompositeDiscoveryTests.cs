@@ -1,6 +1,5 @@
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
-using LocalDm.Infrastructure.Magpie;
 using LocalDm.Infrastructure.NativeCli;
 
 namespace LocalDm.Tests.ModelGateways;
@@ -14,7 +13,7 @@ public sealed class CompositeDiscoveryTests
         var codexRunner = new FakeCliRunner();
         claudeRunner.Enqueue(CliFixtures.ClaudeAuth(), CliFixtures.Exit());
         codexRunner.Enqueue(new CliProcessEvent(StdoutLine: "not logged in"), CliFixtures.Exit(1));
-        var gateway = new CompositeModelGateway(new FakeMagpie { Offline = true },
+        var gateway = new CompositeModelGateway(
             new ClaudeCliGateway(claudeRunner, CliFixtures.Resolver),
             new CodexCliGateway(codexRunner, CliFixtures.Resolver));
         var models = await gateway.ListModelsAsync(CancellationToken.None);
@@ -30,7 +29,7 @@ public sealed class CompositeDiscoveryTests
         var codex = new FakeCliRunner();
         claude.Enqueue(CliFixtures.ClaudeAuth(), CliFixtures.Exit());
         codex.Enqueue(new CliProcessEvent(StdoutLine: "not logged in"), CliFixtures.Exit(1));
-        var gateway = new CompositeModelGateway(new FakeMagpie { Offline = true },
+        var gateway = new CompositeModelGateway(
             new ClaudeCliGateway(claude, CliFixtures.Resolver),
             new CodexCliGateway(codex, CliFixtures.Resolver));
         var discovered = await gateway.DiscoverModelsAsync(CancellationToken.None);
@@ -38,7 +37,6 @@ public sealed class CompositeDiscoveryTests
                                         e.Availability == ModelAvailability.Unverified);
         Assert.Contains(discovered, e => e.Provider == ModelProvider.CodexNative &&
                                         e.Availability == ModelAvailability.Unavailable);
-        Assert.Contains(discovered, e => e.Provider == ModelProvider.Magpie &&
-                                        e.Availability == ModelAvailability.Unavailable);
+        Assert.Equal(2, discovered.Select(e => e.Provider).Distinct().Count());
     }
 }

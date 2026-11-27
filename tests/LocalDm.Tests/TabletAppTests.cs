@@ -2,7 +2,6 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Text;
 using LocalDm.Tablet;
 
@@ -229,13 +228,12 @@ public sealed class TabletAppTests : IDisposable
 
         try
         {
-            var repoPort = FreePort();
             var repoApp = TabletWebHost.Create(
                 new SwitchableTabletContent(),
                 new EmptyPublicFeedSource(),
-                ["--urls", $"http://127.0.0.1:{repoPort}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 emptyRoot);
-            await repoApp.StartAsync(ct);
+            var repoPort = await TabletTestEndpoint.StartAsync(repoApp, ct);
             try
             {
                 using var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false };
@@ -261,13 +259,12 @@ public sealed class TabletAppTests : IDisposable
                 await repoApp.DisposeAsync();
             }
 
-            var pubPort = FreePort();
             var pubApp = TabletWebHost.Create(
                 new SwitchableTabletContent(),
                 new EmptyPublicFeedSource(),
-                ["--urls", $"http://127.0.0.1:{pubPort}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 publishedRoot);
-            await pubApp.StartAsync(ct);
+            var pubPort = await TabletTestEndpoint.StartAsync(pubApp, ct);
             try
             {
                 using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{pubPort}") };
@@ -297,7 +294,7 @@ public sealed class TabletAppTests : IDisposable
     [Fact]
     public async Task Stopping_the_host_stops_answering()
     {
-        var host = TabletBlazorHost.Start(RepoRoot("LocalDm.Tablet.csproj"));
+        using var host = TabletBlazorHost.Start(RepoRoot("LocalDm.Tablet.csproj"));
         var baseAddress = new Uri($"http://127.0.0.1:{PortOf(host)}");
         var client = NewClient(baseAddress);
         await client.GetAsync("/", TestContext.Current.CancellationToken);
@@ -574,14 +571,6 @@ public sealed class TabletAppTests : IDisposable
 
     private static int PortOf(TabletBlazorHost host) => host.Port;
 
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 
     private static string RepoRoot(string projectFileName)
     {

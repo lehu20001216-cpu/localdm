@@ -16,29 +16,41 @@
         ② 页只有分组名、相对路径、页数、文件类型与猜测依据；
         ④ 页只有流程与页号，带剧情的提示显示「已隐藏」。
     -->
-    <Grid>
+    <Grid x:Name="WizardWorkspace" SizeChanged="OnWizardWorkspaceSizeChanged" UseLayoutRounding="True">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="184" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="296" />
+        </Grid.ColumnDefinitions>
 
         <!-- ===== 固定顶栏 ===== -->
-        <Border Grid.Row="0" Padding="40,32,40,8">
-            <StackPanel MaxWidth="880" HorizontalAlignment="Stretch">
+        <Border Grid.Row="0" Grid.ColumnSpan="3" Padding="24,18,24,12" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="True">
+                <Button x:Name="CloseWizardButton" DockPanel.Dock="Right" Content="退出"
+                        Click="OnClose" Style="{StaticResource TopBarButton}"
+                        Padding="{StaticResource PadButton}" Margin="0,0,14,0" />
+                <StackPanel HorizontalAlignment="Stretch">
                 <TextBlock x:Name="StepLabel" Text="{Binding StepLabel}" Style="{StaticResource Eyebrow}"
                            Foreground="{DynamicResource Seal}" />
                 <TextBlock Text="导入新剧本" Style="{StaticResource PageTitle}" Margin="0,6,0,0" />
-            </StackPanel>
+                </StackPanel>
+            </DockPanel>
         </Border>
 
         <!-- ===== 中间滚动内容区 ===== -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="40,20,40,24" MaxWidth="880" HorizontalAlignment="Stretch">
+        <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="WizardContentStack" Margin="24,18,24,24" HorizontalAlignment="Stretch">
+                <Expander x:Name="CompactValidationExpander" Header="导入校验" Visibility="Collapsed" Margin="0,0,0,12" />
                 <!-- ===== ① 选文件夹 ===== -->
-                <Border Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
+                <Border x:Name="WizardArea1" Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
                         Visibility="{Binding IsFolderStep, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
+                        <TextBlock x:Name="WizardHeading1" Text="1 · 选文件夹" Style="{StaticResource WizardAreaHeader}" />
                         <TextBlock Text="剧本文件夹" Style="{StaticResource RailLabel}" Margin="0,0,0,6" />
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -66,22 +78,23 @@
                 </Border>
 
                 <!-- ===== ② 分类确认 ===== -->
-                <StackPanel Visibility="{Binding IsGroupsStep, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel x:Name="WizardArea2" Visibility="{Binding IsGroupsStep, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="WizardHeading2" Text="2 · 确认分类" Style="{StaticResource WizardAreaHeader}" />
                     <ItemsControl x:Name="GroupList" ItemsSource="{Binding Groups}" Margin="0,4,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                                        CornerRadius="14" Padding="20,14" Margin="0,0,0,10">
+                                <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1"
+                                        CornerRadius="0" Padding="0,12" Margin="0,0,0,8">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="160" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                            <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
+                                            <TextBlock Text="{Binding Name}" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold"
                                                        Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
                                             <TextBlock Text="{Binding Summary}" Style="{StaticResource ChatMeta}"
-                                                       FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                                       FontSize="{StaticResource TypeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
                                                        ToolTip="{Binding RelativePath}" />
                                             <TextBlock Text="{Binding GuessReason}" Style="{StaticResource ChatMeta}"
                                                        Margin="0,4,0,0" TextWrapping="Wrap" />
@@ -98,10 +111,11 @@
                 </StackPanel>
 
                 <!-- ===== ③ 识别 ===== -->
-                <Border Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
+                <Border x:Name="WizardArea3" Style="{StaticResource SettingCard}" Padding="24,22" Margin="0"
                         Visibility="{Binding IsExtractingStep, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
-                        <TextBlock x:Name="ProgressLabel" Text="{Binding ProgressText}" FontSize="17" FontWeight="SemiBold"
+                        <TextBlock x:Name="WizardHeading3" Text="3 · 识别进度" Style="{StaticResource WizardAreaHeader}" />
+                        <TextBlock x:Name="ProgressLabel" Text="{Binding ProgressText}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold"
                                    Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding EstimatedRemainingText}" Style="{StaticResource ChatMeta}"
                                    Margin="0,8,0,0"
@@ -117,10 +131,11 @@
                 </Border>
 
                 <!-- ===== ④ 流程确认 ===== -->
-                <StackPanel Visibility="{Binding IsFlowStep, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel x:Name="WizardArea4" Visibility="{Binding IsFlowStep, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="WizardHeading4" Text="4 · 确认流程" Style="{StaticResource WizardAreaHeader}" />
                     <Border Background="{DynamicResource SealWash}"
                             CornerRadius="12" Padding="16,12">
-                        <TextBlock x:Name="FlowNoticeLabel" Text="{Binding FlowNotice}" FontSize="13"
+                        <TextBlock x:Name="FlowNoticeLabel" Text="{Binding FlowNotice}" FontSize="{StaticResource TypeBody}"
                                    Foreground="{DynamicResource OnSealWash}" TextWrapping="Wrap" />
                     </Border>
 
@@ -142,11 +157,13 @@
                               IsChecked="{Binding BlankFilesConfirmed}" Margin="0,8,0,0"
                               Visibility="{Binding HasBlankFiles, Converter={StaticResource BoolToVisibility}}" />
 
-                    <ItemsControl x:Name="FlowStepList" ItemsSource="{Binding FlowSteps}" Margin="0,14,0,0">
-                        <ItemsControl.ItemTemplate>
+                    <ListBox x:Name="FlowStepList" ItemsSource="{Binding FlowSteps}" Margin="0,14,0,0" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled" SelectionMode="Single">
+                        <ListBox.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter /></ControlTemplate></ListBox.Template>
+                        <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Padding" Value="0" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" /></ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                                        CornerRadius="16" Padding="20,16" Margin="0,0,0,12">
+                                <Border Background="{DynamicResource PaperDim}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,8">
+                                    <Border.Style><Style TargetType="Border"><Setter Property="BorderBrush" Value="{DynamicResource Rule}" /><Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Seal}" /></Trigger><DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Seal}" /></DataTrigger></Style.Triggers></Style></Border.Style>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -155,14 +172,14 @@
                                         <StackPanel Grid.Column="0">
                                             <TextBlock Text="环节名称" Style="{StaticResource RailLabel}" Margin="0,0,0,4" />
                                             <TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}"
-                                                     FontSize="15" MinHeight="34" Padding="8,5"
+                                                     FontSize="{StaticResource TypeBody}" MinHeight="36" Padding="8,5"
                                                      VerticalContentAlignment="Center" />
 
                                             <StackPanel Margin="0,10,0,0"
                                                         Visibility="{Binding DisplayHint, Converter={StaticResource NotEmptyToVisibility}}">
                                                 <TextBlock Text="环节提示" Style="{StaticResource RailLabel}" Margin="0,0,0,4" />
                                                 <TextBlock Text="{Binding DisplayHint}" Style="{StaticResource ChatMeta}"
-                                                           FontSize="12" TextWrapping="Wrap" />
+                                                           FontSize="{StaticResource TypeCaption}" TextWrapping="Wrap" />
                                             </StackPanel>
 
                                             <TextBlock Text="进入条件（每行一条）" Style="{StaticResource RailLabel}" Margin="0,10,0,4" />
@@ -171,7 +188,7 @@
                                                      Padding="8,5" VerticalScrollBarVisibility="Auto" />
 
                                             <TextBlock Text="有条件可能含剧情，已删去，请补写或改动一下条件再建包"
-                                                       Style="{StaticResource ChatMeta}" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
+                                                       Style="{StaticResource ChatMeta}" FontSize="{StaticResource TypeCaption}" Margin="0,6,0,0" TextWrapping="Wrap"
                                                        Visibility="{Binding ConditionsRemoved, Converter={StaticResource BoolToVisibility}}" />
 
                                             <TextBlock Text="这一环发放的线索" Style="{StaticResource RailLabel}" Margin="0,10,0,4"
@@ -189,7 +206,7 @@
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
                                             <TextBlock Text="搜证环节还没挂线索，玩家搜不到东西"
-                                                       Foreground="{DynamicResource Seal}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource Seal}" FontSize="{StaticResource TypeCaption}" Margin="0,2,0,0" TextWrapping="Wrap"
                                                        Visibility="{Binding HasNoMaterials, Converter={StaticResource BoolToVisibility}}" />
 
                                             <!-- 来源页号在左，调整顺序与删除在右，同一行 -->
@@ -216,8 +233,8 @@
                                     </Grid>
                                 </Border>
                             </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
 
                     <Button x:Name="AddStepButton" Content="加一个环节" Command="{Binding AddStepCommand}"
                             Style="{StaticResource QuietButton}" HorizontalAlignment="Left"
@@ -271,36 +288,37 @@
                 </StackPanel>
 
                 <!-- ===== ⑤ 完成 ===== -->
-                <StackPanel Visibility="{Binding IsDoneStep, Converter={StaticResource BoolToVisibility}}">
-                    <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                            CornerRadius="16" Padding="24,22">
+                <StackPanel x:Name="WizardArea5" Visibility="{Binding IsDoneStep, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="WizardHeading5" Text="5 · 完成与就绪检查" Style="{StaticResource WizardAreaHeader}" />
+                    <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1"
+                            CornerRadius="0" Padding="0,16">
                         <StackPanel>
                             <TextBlock x:Name="ReadinessLabel"
                                        Text="{Binding ReadinessText, Converter={StaticResource ReadinessTextConverter}}"
-                                       FontSize="16" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
+                                       FontSize="{StaticResource TypeEmphasis}" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" />
                             <Button x:Name="OpenBuiltButton" Content="打开这一本"
-                                    Command="{Binding OpenBuiltCommand}" Style="{StaticResource SealButton}"
+                                    Command="{Binding OpenBuiltCommand}" Style="{StaticResource PrimaryActionButton}"
                                     HorizontalAlignment="Left" Padding="24,12" Margin="0,16,0,0" />
                         </StackPanel>
                     </Border>
 
                     <!-- 平板线索卡：自动检测的整版，人确认或微调；默认不显示卡图 -->
-                    <StackPanel Margin="0,18,0,0" Visibility="{Binding HasCardGroups, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="平板线索卡" Style="{StaticResource RailLabel}" Margin="0,0,0,8" />
+                    <StackPanel x:Name="WizardArea6" Margin="0,18,0,0" Visibility="{Binding HasCardGroups, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="WizardHeading6" Text="6 · 平板材料确认（如适用）" Style="{StaticResource WizardAreaHeader}" />
                         <ItemsControl x:Name="CardGroupList" ItemsSource="{Binding CardGroups}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="{DynamicResource PaperDim}" BorderBrush="{DynamicResource Rule}" BorderThickness="1"
-                                            CornerRadius="14" Padding="20,14" Margin="0,0,0,10">
+                                    <Border Background="Transparent" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1"
+                                            CornerRadius="0" Padding="0,12" Margin="0,0,0,8">
                                         <StackPanel>
                                             <DockPanel>
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                                                     <CheckBox Content="按角色领取" IsChecked="{Binding RequiresGrant, Mode=TwoWay}" Margin="0,0,16,0" />
                                                     <CheckBox Content="翻转正反面" IsChecked="{Binding Flipped, Mode=TwoWay}" />
-                                                </StackPanel>
-                                                <TextBlock FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Ink}">
+                                                </WrapPanel>
+                                                <TextBlock FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap">
                                                     <Run Text="{Binding Name, Mode=OneWay}" />
-                                                    <Run Text="{Binding Summary, Mode=OneWay}" FontSize="12" FontWeight="Normal"
+                                                    <Run Text="{Binding Summary, Mode=OneWay}" FontSize="{StaticResource TypeCaption}" FontWeight="Normal"
                                                          Foreground="{DynamicResource InkSoft}" />
                                                 </TextBlock>
                                             </DockPanel>
@@ -308,18 +326,19 @@
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
                                                         <StackPanel Margin="0,8,0,0">
-                                                            <StackPanel Orientation="Horizontal">
+                                                            <WrapPanel>
                                                                 <TextBlock Text="{Binding Name}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center" MinWidth="140" />
-                                                                <TextBox Text="{Binding Rows, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="32" Margin="8,0,4,0"
+                                                                <TextBox Text="{Binding Rows, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="36" Margin="8,0,4,0"
                                                                          VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
                                                                 <TextBlock Text="×" VerticalAlignment="Center" />
-                                                                <TextBox Text="{Binding Columns, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="32" Margin="4,0,12,0"
+                                                                <TextBox Text="{Binding Columns, UpdateSourceTrigger=LostFocus}" Width="52" MinHeight="36" Margin="4,0,12,0"
                                                                          VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
                                                                 <TextBlock Text="{Binding Summary}" Style="{StaticResource ChatMeta}" VerticalAlignment="Center" Margin="0,0,12,0" />
                                                                 <CheckBox Content="卡面左右镜像" IsChecked="{Binding Mirrored, Mode=TwoWay}" VerticalAlignment="Center"
                                                                           Visibility="{Binding HasFace, Converter={StaticResource BoolToVisibility}}" />
-                                                            </StackPanel>
-                                                            <ItemsControl ItemsSource="{Binding Cells}" Margin="0,6,0,0" HorizontalAlignment="Left">
+                                                            </WrapPanel>
+                                                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                                            <ItemsControl ItemsSource="{Binding Cells}" Margin="0,8,0,0" HorizontalAlignment="Left">
                                                                 <ItemsControl.ItemsPanel>
                                                                     <ItemsPanelTemplate>
                                                                         <UniformGrid Columns="{Binding Columns}" />
@@ -339,6 +358,7 @@
                                                                     </DataTemplate>
                                                                 </ItemsControl.ItemTemplate>
                                                             </ItemsControl>
+                                                            </ScrollViewer>
                                                         </StackPanel>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
@@ -356,16 +376,15 @@
         </ScrollViewer>
 
         <!-- ===== 固定吸底操作/状态栏 ===== -->
-        <Border Grid.Row="2" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Rule}"
-                BorderThickness="0,1,0,0" Padding="40,14,40,16">
-            <Grid MaxWidth="880" HorizontalAlignment="Stretch">
+        <Border Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Panel.ZIndex="1" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Rule}"
+                BorderThickness="0,1,0,0" Padding="24,10,24,12">
+            <Grid HorizontalAlignment="Stretch">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="BackButton" Grid.Column="0" Content="上一步"
+                <Button x:Name="BackButton" Grid.Column="1" Content="上一步"
                         Command="{Binding BackCommand}" Padding="{StaticResource PadButton}" Margin="0,0,10,0">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
@@ -381,10 +400,10 @@
                         </Style>
                     </Button.Style>
                 </Button>
-                <Button x:Name="NextButton" Grid.Column="1" Content="下一步"
+                <Button x:Name="NextButton" Grid.Column="2" Content="下一步"
                         Command="{Binding NextCommand}" Padding="20,9" Margin="0,0,10,0">
                     <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource SealButton}">
+                        <Style TargetType="Button" BasedOn="{StaticResource PrimaryActionButton}">
                             <Setter Property="Visibility" Value="Visible" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsExtractingStep}" Value="True">
@@ -397,12 +416,168 @@
                         </Style>
                     </Button.Style>
                 </Button>
-                <Button x:Name="CloseWizardButton" Grid.Column="2" Content="回到剧本库"
-                        Click="OnClose" Style="{StaticResource QuietButton}"
-                        Padding="{StaticResource PadButton}" Margin="0,0,14,0" />
-                <TextBlock x:Name="StatusLabel" Grid.Column="3" Text="{Binding Status}"
+                
+                <TextBlock x:Name="StatusLabel" Grid.Column="0" Text="{Binding Status}"
                            VerticalAlignment="Center" Style="{StaticResource ChatMeta}" TextWrapping="Wrap" />
             </Grid>
+        </Border>
+        <!-- 页面级步骤轨：五个既有阶段，状态由原有向导 ViewModel 决定。 -->
+        <Border Grid.Row="1" Grid.RowSpan="2" Grid.Column="0" Background="{DynamicResource PaperDeep}"
+                BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,1,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="WizardStepRail" Margin="12,16,12,16">
+                    
+                    <Border Margin="0,0,0,4" Padding="12,11" CornerRadius="8">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsFolderStep}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource Bubble}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="20" Height="20" CornerRadius="10" Background="{DynamicResource PaperDim}"
+                                    BorderBrush="{DynamicResource Rule}" BorderThickness="1" Margin="0,0,10,0">
+                                <TextBlock FontSize="{StaticResource TypeCaption}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="1" /><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /><Setter Property="AutomationProperties.Name" Value="待完成步骤" /><Style.Triggers><DataTrigger Binding="{Binding IsFolderStep}" Value="True"><Setter Property="Text" Value="●" /><Setter Property="Foreground" Value="{DynamicResource Seal}" /><Setter Property="AutomationProperties.Name" Value="当前步骤" /></DataTrigger><DataTrigger Binding="{Binding IsGroupsStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger><DataTrigger Binding="{Binding IsExtractingStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger><DataTrigger Binding="{Binding IsFlowStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger><DataTrigger Binding="{Binding IsDoneStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Text="选择目录" FontSize="{StaticResource TypeBody}" VerticalAlignment="Center" Foreground="{DynamicResource InkSoft}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Margin="0,0,0,4" Padding="12,11" CornerRadius="8">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsGroupsStep}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource Bubble}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="20" Height="20" CornerRadius="10" Background="{DynamicResource PaperDim}"
+                                    BorderBrush="{DynamicResource Rule}" BorderThickness="1" Margin="0,0,10,0">
+                                <TextBlock FontSize="{StaticResource TypeCaption}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="2" /><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /><Setter Property="AutomationProperties.Name" Value="待完成步骤" /><Style.Triggers><DataTrigger Binding="{Binding IsGroupsStep}" Value="True"><Setter Property="Text" Value="●" /><Setter Property="Foreground" Value="{DynamicResource Seal}" /><Setter Property="AutomationProperties.Name" Value="当前步骤" /></DataTrigger><DataTrigger Binding="{Binding IsExtractingStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger><DataTrigger Binding="{Binding IsFlowStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger><DataTrigger Binding="{Binding IsDoneStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Text="分类" FontSize="{StaticResource TypeBody}" VerticalAlignment="Center" Foreground="{DynamicResource InkSoft}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Margin="0,0,0,4" Padding="12,11" CornerRadius="8">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsExtractingStep}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource Bubble}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="20" Height="20" CornerRadius="10" Background="{DynamicResource PaperDim}"
+                                    BorderBrush="{DynamicResource Rule}" BorderThickness="1" Margin="0,0,10,0">
+                                <TextBlock FontSize="{StaticResource TypeCaption}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="3" /><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /><Setter Property="AutomationProperties.Name" Value="待完成步骤" /><Style.Triggers><DataTrigger Binding="{Binding IsExtractingStep}" Value="True"><Setter Property="Text" Value="●" /><Setter Property="Foreground" Value="{DynamicResource Seal}" /><Setter Property="AutomationProperties.Name" Value="当前步骤" /></DataTrigger><DataTrigger Binding="{Binding IsFlowStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger><DataTrigger Binding="{Binding IsDoneStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Text="识别" FontSize="{StaticResource TypeBody}" VerticalAlignment="Center" Foreground="{DynamicResource InkSoft}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Margin="0,0,0,4" Padding="12,11" CornerRadius="8">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsFlowStep}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource Bubble}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="20" Height="20" CornerRadius="10" Background="{DynamicResource PaperDim}"
+                                    BorderBrush="{DynamicResource Rule}" BorderThickness="1" Margin="0,0,10,0">
+                                <TextBlock FontSize="{StaticResource TypeCaption}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="4" /><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /><Setter Property="AutomationProperties.Name" Value="待完成步骤" /><Style.Triggers><DataTrigger Binding="{Binding IsFlowStep}" Value="True"><Setter Property="Text" Value="●" /><Setter Property="Foreground" Value="{DynamicResource Seal}" /><Setter Property="AutomationProperties.Name" Value="当前步骤" /></DataTrigger><DataTrigger Binding="{Binding IsDoneStep}" Value="True"><Setter Property="Text" Value="✓" /><Setter Property="Foreground" Value="{DynamicResource SuccessText}" /><Setter Property="AutomationProperties.Name" Value="已完成步骤" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Text="流程与公开层" FontSize="{StaticResource TypeBody}" VerticalAlignment="Center" Foreground="{DynamicResource InkSoft}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Margin="0,0,0,4" Padding="12,11" CornerRadius="8">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsDoneStep}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource Bubble}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="20" Height="20" CornerRadius="10" Background="{DynamicResource PaperDim}"
+                                    BorderBrush="{DynamicResource Rule}" BorderThickness="1" Margin="0,0,10,0">
+                                <TextBlock FontSize="{StaticResource TypeCaption}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="5" /><Setter Property="Foreground" Value="{DynamicResource InkSoft}" /><Setter Property="AutomationProperties.Name" Value="待完成步骤" /><Style.Triggers><DataTrigger Binding="{Binding IsDoneStep}" Value="True"><Setter Property="Text" Value="●" /><Setter Property="Foreground" Value="{DynamicResource Seal}" /><Setter Property="AutomationProperties.Name" Value="当前步骤" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Text="线索卡与装订" FontSize="{StaticResource TypeBody}" VerticalAlignment="Center" Foreground="{DynamicResource InkSoft}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+        <!-- 只展示已经存在的验证事实与进度，不制造额外后台检查。 -->
+        <Border x:Name="WizardValidationPanel" Grid.Row="1" Grid.RowSpan="1" Grid.Column="2"
+                Background="{DynamicResource PaperDeep}" BorderBrush="{DynamicResource Rule}" BorderThickness="1,0,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="16,20,16,22">
+                    <TextBlock Text="导入校验" Style="{StaticResource DisplaySmall}" Margin="0,0,0,7" />
+                    <Border Background="{DynamicResource PaperDim}" CornerRadius="8" Padding="12" Margin="0,8,0,20">
+                        <TextBlock x:Name="WizardGateStatus" TextWrapping="Wrap" FontSize="{StaticResource TypeBody}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="当前步骤存在待完成项" />
+                                    <Setter Property="Foreground" Value="{DynamicResource InkSoft}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CanGoNext}" Value="True">
+                                            <Setter Property="Text" Value="当前步骤可以继续" />
+                                            <Setter Property="Foreground" Value="{DynamicResource SuccessText}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <TextBlock Text="导入概要" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <Border Background="{DynamicResource PaperDim}" CornerRadius="8" Padding="12,8" Margin="0,0,0,18">
+                        <UniformGrid x:Name="WizardSummaryGrid" Columns="4">
+                            <StackPanel><TextBlock Text="{Binding Groups.Count}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" TextAlignment="Center" /><TextBlock Text="文件组" Style="{StaticResource ChatMeta}" TextAlignment="Center" /></StackPanel>
+                            <StackPanel><TextBlock Text="{Binding FlowSteps.Count}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" TextAlignment="Center" /><TextBlock Text="环节" Style="{StaticResource ChatMeta}" TextAlignment="Center" /></StackPanel>
+                            <StackPanel><TextBlock Text="{Binding LayeringPages.Count}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" TextAlignment="Center" /><TextBlock Text="分层页" Style="{StaticResource ChatMeta}" TextAlignment="Center" /></StackPanel>
+                            <StackPanel><TextBlock Text="{Binding CardGroups.Count}" FontSize="{StaticResource TypeEmphasis}" FontWeight="SemiBold" TextAlignment="Center" /><TextBlock Text="线索组" Style="{StaticResource ChatMeta}" TextAlignment="Center" /></StackPanel>
+                        </UniformGrid>
+                    </Border>
+                    <TextBlock Text="校验详情" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <TextBlock Text="{Binding Status}" Style="{StaticResource ChatMeta}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                    <TextBlock Text="{Binding FailedPagesText}" Foreground="{DynamicResource SealDeep}" FontSize="{StaticResource TypeCaption}" TextWrapping="Wrap"
+                               Visibility="{Binding FailedPagesText, Converter={StaticResource NotEmptyToVisibility}}" Margin="0,0,0,10" />
+                    <TextBlock Text="{Binding LayeringNotice}" Foreground="{DynamicResource SealDeep}" FontSize="{StaticResource TypeCaption}" TextWrapping="Wrap"
+                               Visibility="{Binding LayeringNotice, Converter={StaticResource NotEmptyToVisibility}}" Margin="0,0,0,10" />
+                    <TextBlock Text="{Binding ExtractionIssueText}" Foreground="{DynamicResource SealDeep}" FontSize="{StaticResource TypeCaption}"
+                               TextWrapping="Wrap" Visibility="{Binding ExtractionIssueText, Converter={StaticResource NotEmptyToVisibility}}" Margin="0,0,0,10" />
+                    <TextBlock Text="{Binding LayeringSummary}" Style="{StaticResource ChatMeta}" TextWrapping="Wrap"
+                               Visibility="{Binding LayeringSummary, Converter={StaticResource NotEmptyToVisibility}}" />
+                </StackPanel>
+            </ScrollViewer>
         </Border>
     </Grid>
 </UserControl>

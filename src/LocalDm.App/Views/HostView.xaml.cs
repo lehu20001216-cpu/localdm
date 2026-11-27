@@ -12,10 +12,12 @@ public partial class HostView : UserControl
 {
     private HostViewModel? _host;
     private Window? _window;
+    private bool _compactComposer;
 
     public HostView()
     {
         InitializeComponent();
+        SizeChanged += (_, e) => ApplyComposerDensity(e.NewSize.Width < 760);
         DataContextChanged += OnDataContextChanged;
         Loaded += (_, _) => AttachWindowKeys();
         Unloaded += (_, _) =>
@@ -23,6 +25,96 @@ public partial class HostView : UserControl
             Detach();
             DetachWindowKeys();
         };
+    }
+
+    /// <summary>
+    /// 按缩放后的可用逻辑宽度切换控制坞密度。窄视口让两个工具组各用整行，
+    /// 避免固定比例列使每组分别换成多行；不缩小字号、不隐藏任何命令。
+    /// </summary>
+    private void ApplyComposerDensity(bool compact)
+    {
+        if (_compactComposer == compact)
+            return;
+
+        _compactComposer = compact;
+        UpdateNoticePlacement();
+        ComposerArea.Padding = compact ? new Thickness(0, 2, 0, 4) : new Thickness(0, 4, 0, 14);
+        ComposerLayout.Margin = compact ? new Thickness(12, 0, 12, 0) : new Thickness(28, 0, 28, 0);
+        ComposerDock.Padding = compact ? new Thickness(6, 3, 6, 3) : new Thickness(10, 8, 10, 8);
+        ComposerBorder.Padding = compact ? new Thickness(6, 1, 6, 1) : new Thickness(10, 4, 8, 6);
+        InputBox.MinHeight = compact ? 24 : 36;
+        InputBox.MaxHeight = compact ? 60 : 120;
+        InputBox.Padding = compact ? new Thickness(0, 2, 0, 2) : new Thickness(0, 6, 0, 6);
+
+        ComposerTools.Margin = compact ? new Thickness(0, 2, 0, 0) : new Thickness(6, 2, 6, 0);
+        Grid.SetColumnSpan(SuggestionBar, compact ? 2 : 1);
+        Grid.SetColumn(ComposerFooter, compact ? 0 : 1);
+        Grid.SetRow(ComposerFooter, compact ? 1 : 0);
+        Grid.SetColumnSpan(ComposerFooter, compact ? 2 : 1);
+        ComposerFooter.Margin = compact ? new Thickness(0, 2, 0, 0) : new Thickness(12, 0, 4, 0);
+
+        foreach (var button in new[] { DockReleaseButton, DockAdvanceButton })
+        {
+            button.MinHeight = compact ? 24 : 36;
+            button.Padding = compact ? new Thickness(6, 2, 6, 2) : new Thickness(12, 5, 12, 5);
+            button.Margin = compact ? new Thickness(0, 0, 4, 0) : new Thickness(0, 0, 8, 0);
+            button.MaxWidth = compact ? 112 : double.PositiveInfinity;
+        }
+
+        foreach (var button in new[] { AskStatusButton, AskRulesButton, DockOpeningSpeechButton })
+        {
+            if (compact)
+            {
+                button.MinHeight = 24;
+                button.Padding = new Thickness(6, 2, 6, 2);
+                button.Margin = new Thickness(0, 0, 4, 0);
+            }
+            else
+            {
+                button.ClearValue(MinHeightProperty);
+                button.ClearValue(Control.PaddingProperty);
+                button.ClearValue(MarginProperty);
+            }
+        }
+
+        ComposerToolDivider.Margin = compact ? new Thickness(0, 0, 4, 0) : new Thickness(0, 0, 8, 0);
+        CompactButton.Margin = compact ? new Thickness(0, 0, 4, 0) : new Thickness(0, 0, 6, 0);
+        foreach (var button in new[] { DictationButton, StopButton, SendButton })
+        {
+            button.Width = button.Height = compact ? 26 : 36;
+            if (compact)
+                button.MinHeight = 26;
+            else
+                button.ClearValue(MinHeightProperty);
+        }
+        DictationButton.Margin = compact ? new Thickness(4, 0, 4, 0) : new Thickness(8, 0, 6, 0);
+    }
+
+    private void UpdateNoticePlacement()
+    {
+        // 低视口时，告知与待确认事项参加对话滚动，不挤压固定输入及可见消息区。
+        // 复用同一控件及命令，保持数据绑定和原状态门禁；阅读页仍使用外层告知区。
+        var inline = _compactComposer && (_host?.ShowConversation ?? true);
+        if (inline && ReferenceEquals(HostNotices.Parent, HostWorkspace))
+        {
+            HostWorkspace.Children.Remove(HostNotices);
+            ChatContentStack.Children.Add(HostNotices);
+        }
+        else if (!inline && ReferenceEquals(HostNotices.Parent, ChatContentStack))
+        {
+            ChatContentStack.Children.Remove(HostNotices);
+            HostWorkspace.Children.Add(HostNotices);
+        }
+        if (inline && ReferenceEquals(PendingCorrectionNotice.Parent, ComposerLayout))
+        {
+            ComposerLayout.Children.Remove(PendingCorrectionNotice);
+            ChatContentStack.Children.Add(PendingCorrectionNotice);
+        }
+        else if (!inline && ReferenceEquals(PendingCorrectionNotice.Parent, ChatContentStack))
+        {
+            ChatContentStack.Children.Remove(PendingCorrectionNotice);
+            ComposerLayout.Children.Insert(0, PendingCorrectionNotice);
+        }
     }
 
     private void AttachWindowKeys()
@@ -81,6 +173,7 @@ public partial class HostView : UserControl
             host.MessageAppended += OnMessageAppended;
             host.PropertyChanged += OnHostPropertyChanged;
 
+            UpdateNoticePlacement();
             // 切回对话时可能已经积了几条消息：直接停在最新一条。
             ScrollToEnd();
         }
@@ -106,7 +199,11 @@ public partial class HostView : UserControl
     /// </summary>
     private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(HostViewModel.IsBusy) or nameof(HostViewModel.ShowMaterials))
+        if (e.PropertyName == nameof(HostViewModel.ShowConversation))
+            UpdateNoticePlacement();
+        if (e.PropertyName is nameof(HostViewModel.IsBusy) or nameof(HostViewModel.ShowMaterials)
+            or nameof(HostViewModel.ShowConversation) or nameof(HostViewModel.HasPendingCorrection)
+            or nameof(HostViewModel.HasPublicSyncError))
         {
             ScrollToEnd();
         }

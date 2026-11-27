@@ -1,0 +1,115 @@
+import { isShellSnapshot, isReceipt } from './pc-shell-contract'
+import type { PcActionRequest, PcShellSnapshot, PcCommandReceipt } from './pc-shell-contract'
+// Read-only production transport foundation. Never fall back to MockAdapter.
+export type PcContext=Readonly<{epoch:string;revision:number}>
+export type PcPackageKey=Readonly<{packageId:string;packageVersion:string;identity:string}>
+export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean}>
+export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[]}>
+type Command='library.list'|'library.preview'|'state.get'|PcActionRequest['command']
+export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']}>
+export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
+type Pending={context:PcContext;command:Command;key?:PcPackageKey;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
+const own=(o:unknown,keys:readonly string[]):o is Record<string,unknown>=>typeof o==='object'&&o!==null&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k))
+const integer=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0
+const text=(n:unknown):n is string=>typeof n==='string'
+const nullableText=(n:unknown):n is string|null=>n===null||text(n)
+function isKey(k:unknown):k is PcPackageKey{return own(k,['packageId','packageVersion','identity'])&&text(k.packageId)&&text(k.packageVersion)&&text(k.identity)}
+function sameKey(a:PcPackageKey,b:PcPackageKey){return a.packageId===b.packageId&&a.packageVersion===b.packageVersion&&a.identity===b.identity}
+function isRow(o:unknown):o is PcLibraryRow{return own(o,['key','title','playerCount','canStart'])&&isKey(o.key)&&text(o.title)&&integer(o.playerCount)&&typeof o.canStart==='boolean'}
+function isPreview(o:unknown):o is PcLibraryPreview{
+  return own(o,['key','title','playerCount','canStart','materialCount','synopsis','roles','phases'])&&
+    isKey(o.key)&&text(o.title)&&integer(o.playerCount)&&typeof o.canStart==='boolean'&&integer(o.materialCount)&&nullableText(o.synopsis)&&
+    Array.isArray(o.roles)&&o.roles.every(r=>own(r,['name','description'])&&text(r.name)&&nullableText(r.description))&&
+    Array.isArray(o.phases)&&o.phases.every(p=>own(p,['title'])&&text(p.title))
+}
+function validateContext(context:PcContext){
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(context.epoch)||!integer(context.revision))throw new Error('invalid-context')
+  return Object.freeze({...context})
+}
+export class WebView2Adapter {
+  private context:PcContext
+  private readonly pending=new Map<string,Pending>()
+  private readonly unsubscribe:()=>void
+  private disposed=false
+  private shellState:PcShellSnapshot|null=null
+  private stateRevision=-1
+  private readonly stateListeners=new Set<()=>void>()
+  constructor(private readonly transport:PcTransport,context:PcContext){
+    this.context=validateContext(context)
+    this.unsubscribe=transport.subscribe(data=>this.receive(data))
+  }
+  updateContext(context:PcContext){
+    if(this.disposed)throw new Error('disposed')
+    const next=validateContext(context)
+    if(next.epoch===this.context.epoch&&next.revision<this.context.revision)throw new Error('stale-context')
+    if(next.epoch!==this.context.epoch||next.revision!==this.context.revision){this.rejectAll('context-changed');this.context=next}
+  }
+  getShellState=()=>this.shellState
+  subscribeShell=(listener:()=>void)=>{this.stateListeners.add(listener);return()=>{this.stateListeners.delete(listener)}}
+  command(request:PcActionRequest):Promise<PcCommandReceipt>{return this.request(request.command,request.payload) as Promise<PcCommandReceipt>}
+  async readShellState(){
+    const context=this.context
+    const state=await this.request('state.get',{}) as PcShellSnapshot
+    if(context===this.context)this.applyShellState(state,context.revision)
+    return state
+  }
+  private applyShellState(state:PcShellSnapshot,revision:number){
+    if(revision<=this.stateRevision)return
+    this.stateRevision=revision;this.shellState=state
+    this.stateListeners.forEach(listener=>listener())
+  }
+  listLibrary():Promise<readonly PcLibraryRow[]>{return this.request('library.list',{}) as Promise<readonly PcLibraryRow[]>}
+  previewLibrary(key:PcPackageKey):Promise<PcLibraryPreview>{
+    if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
+    return this.request('library.preview',Object.freeze({...key})) as Promise<PcLibraryPreview>
+  }
+  private request(command:Command,payload:PcEnvelope['payload']):Promise<unknown>{
+    if(this.disposed)return Promise.reject(new Error('disposed'))
+    if(this.pending.size>=32)return Promise.reject(new Error('capacity'))
+    const requestId=crypto.randomUUID(),context=this.context
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>this.reject(requestId,'timeout'),10000)
+      this.pending.set(requestId,{context,command,key:command==='library.preview'?payload as PcPackageKey:undefined,resolve,reject,timer})
+      try{this.transport.send(Object.freeze({version:1,requestId,...context,command,payload}))}
+      catch{this.reject(requestId,'transport-failed')}
+    })
+  }
+  private receive(data:unknown){
+    if(this.disposed||typeof data!=='object'||data===null)return
+    const result=data as Record<string,unknown>
+    if(result.kind==='snapshot'){
+      if(!own(result,['kind','version','epoch','revision','data'])||result.version!==1||result.epoch!==this.context.epoch||
+         !integer(result.revision)||result.revision<this.context.revision||!isShellSnapshot(result.data))return
+      this.updateContext({epoch:this.context.epoch,revision:result.revision})
+      this.applyShellState(result.data,result.revision);return
+    }
+    if(!text(result.requestId))return
+    const pending=this.pending.get(result.requestId)
+    if(!pending||result.version!==1||result.epoch!==pending.context.epoch||result.revision!==pending.context.revision)return
+    if(result.ok===false&&own(result,['version','requestId','epoch','revision','ok','error'])&&text(result.error)){
+      this.reject(result.requestId,'host-rejected');return
+    }
+    // Ignore reflected requests or unknown envelope shapes; they cannot produce success.
+    if(result.ok!==true||!own(result,['version','requestId','epoch','revision','ok','data']))return
+    const valid=pending.command==='library.list'?Array.isArray(result.data)&&result.data.every(isRow):
+      pending.command==='library.preview'?isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):pending.command==='state.get'?isShellSnapshot(result.data):isReceipt(result.data)
+    if(!valid){this.reject(result.requestId,'invalid-response');return}
+    clearTimeout(pending.timer);this.pending.delete(result.requestId);pending.resolve(result.data)
+  }
+  private reject(id:string,reason:string){
+    const pending=this.pending.get(id);if(!pending)return
+    clearTimeout(pending.timer);this.pending.delete(id);pending.reject(new Error(reason))
+  }
+  private rejectAll(reason:string){for(const id of this.pending.keys())this.reject(id,reason)}
+  dispose(){if(this.disposed)return;this.disposed=true;this.unsubscribe();this.rejectAll('disposed');this.stateListeners.clear()}
+}
+type NativeWebView={postMessage(message:PcEnvelope):void;addEventListener(type:'message',listener:(event:MessageEvent)=>void):void;removeEventListener(type:'message',listener:(event:MessageEvent)=>void):void}
+export function requireWebView2Transport():PcTransport{
+  const native=(window as unknown as {chrome?:{webview?:NativeWebView}}).chrome?.webview
+  if(!native)throw new Error('webview2-host-unavailable')
+  return {send:message=>native.postMessage(message),subscribe:listener=>{
+    const handle=(event:MessageEvent)=>listener(event.data)
+    native.addEventListener('message',handle)
+    return ()=>native.removeEventListener('message',handle)
+  }}
+}

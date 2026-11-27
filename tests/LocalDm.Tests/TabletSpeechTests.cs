@@ -2,7 +2,6 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
 
@@ -347,7 +346,6 @@ public sealed class TabletSpeechTests
     [Fact]
     public async Task Say_endpoint_status_codes_and_public_host_state()
     {
-        var freePort = FreePort();
         var content = new MinimalTabletContent();
         var fakeSpeech = new FakeSpeech();
         var manualTime = new ManualTime(DateTimeOffset.UtcNow);
@@ -356,16 +354,16 @@ public sealed class TabletSpeechTests
 
         try
         {
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 content,
                 new EmptyPublicFeedSource(),
-                ["--urls", $"http://127.0.0.1:{freePort}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 tempDir,
                 fakeSpeech,
                 manualTime);
 
             var ct = TestContext.Current.CancellationToken;
-            await app.StartAsync(ct);
+            var freePort = await TabletTestEndpoint.StartAsync(app, ct);
 
             var cookies = new CookieContainer();
             using var handler = new HttpClientHandler { CookieContainer = cookies };
@@ -449,21 +447,20 @@ public sealed class TabletSpeechTests
     [Fact]
     public async Task App_device_header_can_say_after_claiming_and_gets_the_contract_fields()
     {
-        var freePort = FreePort();
         var tempDir = Path.Combine(Path.GetTempPath(), "localdm-say-app-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
 
         try
         {
-            var app = TabletWebHost.Create(
+            await using var app = TabletWebHost.Create(
                 new MinimalTabletContent(),
                 new EmptyPublicFeedSource(),
-                ["--urls", $"http://127.0.0.1:{freePort}"],
+                ["--urls", TabletTestEndpoint.ListenUrl],
                 tempDir,
                 new FakeSpeech(),
                 new ManualTime(DateTimeOffset.UtcNow));
             var ct = TestContext.Current.CancellationToken;
-            await app.StartAsync(ct);
+            var freePort = await TabletTestEndpoint.StartAsync(app, ct);
 
             using var handler = new HttpClientHandler { UseCookies = false };
             using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{freePort}") };
@@ -514,12 +511,4 @@ public sealed class TabletSpeechTests
         Assert.Equal(TabletSpeechOutcome.Accepted, third.Outcome);
     }
 
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 }

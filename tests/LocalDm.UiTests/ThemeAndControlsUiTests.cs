@@ -42,7 +42,7 @@ public sealed class ThemeAndControlsUiTests
                 await WaitIdleAsync();
 
                 Assert.Equal(36, single.MinHeight);
-                Assert.Equal(15, single.FontSize);
+                Assert.Equal(14, single.FontSize);
                 Assert.True(single.ActualHeight >= 36);
                 Assert.Equal(VerticalAlignment.Center, single.VerticalContentAlignment);
 
@@ -63,7 +63,7 @@ public sealed class ThemeAndControlsUiTests
     }
 
     [Fact]
-    public async Task Buttons_use_radius_12_minheight_36_and_disabled_seal_keeps_tint()
+    public async Task Buttons_use_radius_8_minheight_36_and_disabled_seal_keeps_tint()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -89,10 +89,10 @@ public sealed class ThemeAndControlsUiTests
                 await WaitIdleAsync();
 
                 Assert.Equal(36, defBtn.MinHeight);
-                Assert.Equal(15, defBtn.FontSize);
-                Assert.Equal(new CornerRadius(12), FindDescendant<Border>(defBtn, "Shell")!.CornerRadius);
-                Assert.Equal(new CornerRadius(12), FindDescendant<Border>(sealDisabled, "Shell")!.CornerRadius);
-                Assert.Equal(new CornerRadius(12), FindDescendant<Border>(quietDisabled, "Shell")!.CornerRadius);
+                Assert.Equal(14, defBtn.FontSize);
+                Assert.Equal(new CornerRadius(8), FindDescendant<Border>(defBtn, "Shell")!.CornerRadius);
+                Assert.Equal(new CornerRadius(8), FindDescendant<Border>(sealDisabled, "Shell")!.CornerRadius);
+                Assert.Equal(new CornerRadius(8), FindDescendant<Border>(quietDisabled, "Shell")!.CornerRadius);
 
                 var sealShell = FindDescendant<Border>(sealDisabled, "Shell")!;
                 var quietShell = FindDescendant<Border>(quietDisabled, "Shell")!;
@@ -126,7 +126,7 @@ public sealed class ThemeAndControlsUiTests
                 await WaitIdleAsync();
 
                 Assert.Equal(36, pwd.MinHeight);
-                Assert.Equal(15, pwd.FontSize);
+                Assert.Equal(14, pwd.FontSize);
                 Assert.Equal(Cursors.Arrow, pwd.Cursor);
                 var rule = Assert.IsType<SolidColorBrush>(dict["Rule"]);
                 Assert.Equal(rule.Color, Assert.IsType<SolidColorBrush>(pwd.BorderBrush).Color);
@@ -173,7 +173,7 @@ public sealed class ThemeAndControlsUiTests
                 await WaitIdleAsync();
 
                 Assert.Equal(36, combo.MinHeight);
-                Assert.Equal(15, combo.FontSize);
+                Assert.Equal(14, combo.FontSize);
 
                 var contentSite = FindDescendant<ContentPresenter>(combo, "ContentSite");
                 Assert.NotNull(contentSite);
@@ -213,9 +213,9 @@ public sealed class ThemeAndControlsUiTests
             {
                 await WaitIdleAsync();
 
-                Assert.Equal(11, vBar.Width);
+                Assert.Equal(6, vBar.Width);
                 Assert.True(double.IsNaN(vBar.Height) || vBar.Height == 120);
-                Assert.Equal(11, hBar.Height);
+                Assert.Equal(6, hBar.Height);
                 Assert.True(double.IsNaN(hBar.Width) || hBar.Width == 120);
             }
             finally
@@ -249,11 +249,11 @@ public sealed class ThemeAndControlsUiTests
 
                 Assert.Null(plainItem.FocusVisualStyle);
                 var plainShell = FindDescendant<Border>(plainItem, "Shell")!;
-                Assert.NotEqual(new CornerRadius(16), plainShell.CornerRadius);
+                Assert.NotEqual(new CornerRadius(12), plainShell.CornerRadius);
                 Assert.NotEqual(new Thickness(18, 16, 18, 16), plainShell.Padding);
 
                 var cardShell = FindDescendant<Border>(cardItem, "Shell")!;
-                Assert.Equal(new CornerRadius(16), cardShell.CornerRadius);
+                Assert.Equal(new CornerRadius(12), cardShell.CornerRadius);
                 Assert.Equal(new Thickness(18, 16, 18, 16), cardShell.Padding);
             }
             finally
@@ -320,7 +320,7 @@ public sealed class ThemeAndControlsUiTests
 
                     var scroll = Assert.IsType<ScrollViewer>(window.FindName("PhasePanelScroll"));
                     Assert.True(shell.Host.Session.PhaseRail.Count >= 5, "测试包应包含至少 5 个环节");
-                    Assert.Equal(0, scroll.ScrollableHeight);
+                    Assert.True(scroll.ViewportHeight > 0, "详情面板具有独立的可滚动视口");
 
                     var dialog = window.CreateTabletJoinDialog(shell.Library.Tablet!);
                     Assert.Equal(SystemParameters.WorkArea.Height * 0.85, dialog.MaxHeight, 1);
@@ -361,33 +361,36 @@ public sealed class ThemeAndControlsUiTests
                     InvokeButton(navSetup);
                     await WaitIdleAsync();
 
-                    var navRail = FindDescendant<Border>(main, "NavRailBorder")!;
+                    var navRail = FindDescendant<Border>(main, "GlobalTopBar")!;
                     var setupView = FindDescendant<LocalDm.App.Views.SetupView>(main)!;
                     var lightBox = FindDescendant<CheckBox>(setupView, "LightThemeBox")!;
                     var cardStyle = (Style)setupView.FindResource("SettingCard");
                     var settingCard = FindFirstDescendantMatching<Border>(setupView, b => ReferenceEquals(b.Style, cardStyle))!;
 
-                    AssertBrushColor(main.Background, "#FF121110");
-                    AssertBrushColor(navRail.Background, "#FF181715");
-                    AssertBrushColor(settingCard.Background, "#FF1E1C1A");
+                    AssertBrushColor(main.Background, "#FF09090B");
+                    AssertBrushColor(navRail.Background, "#FF141417");
+                    Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(settingCard.Background).Color);
+                    AssertBrushColor(settingCard.BorderBrush, "#FF2C2C31");
 
                     lightBox.IsChecked = true;
                     await Task.Delay(220);
                     await WaitIdleAsync();
 
                     Assert.True(shell.Setup.LightTheme);
-                    AssertBrushColor(main.Background, "#FFFAF7F2");
-                    AssertBrushColor(navRail.Background, "#FFF2EEE7");
-                    AssertBrushColor(settingCard.Background, "#FFFFFFFF");
+                    AssertBrushColor(main.Background, "#FFFCFCFD");
+                    AssertBrushColor(navRail.Background, "#FFFAFAFA");
+                    Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(settingCard.Background).Color);
+                    AssertBrushColor(settingCard.BorderBrush, "#FFE4E4E7");
 
                     lightBox.IsChecked = false;
                     await Task.Delay(220);
                     await WaitIdleAsync();
 
                     Assert.False(shell.Setup.LightTheme);
-                    AssertBrushColor(main.Background, "#FF121110");
-                    AssertBrushColor(navRail.Background, "#FF181715");
-                    AssertBrushColor(settingCard.Background, "#FF1E1C1A");
+                    AssertBrushColor(main.Background, "#FF09090B");
+                    AssertBrushColor(navRail.Background, "#FF141417");
+                    Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(settingCard.Background).Color);
+                    AssertBrushColor(settingCard.BorderBrush, "#FF2C2C31");
                 }
                 finally
                 {
@@ -426,7 +429,7 @@ public sealed class ThemeAndControlsUiTests
                     main.Activate();
                     await WaitIdleAsync();
 
-                    var composerBorder = FindDescendant<Border>(main, "ComposerBorder")!;
+                    var composerBorder = FindDescendant<Border>(main, "ComposerDock")!;
                     var inputBox = FindDescendant<TextBox>(main, "InputBox")!;
                     var unfocusedRule = Assert.IsType<System.Windows.Media.SolidColorBrush>(composerBorder.FindResource("Rule"));
                     AssertBrushColor(composerBorder.BorderBrush, unfocusedRule.Color.ToString());
@@ -436,7 +439,7 @@ public sealed class ThemeAndControlsUiTests
                     await WaitIdleAsync();
 
                     Assert.True(composerBorder.IsKeyboardFocusWithin);
-                    AssertBrushColor(composerBorder.BorderBrush, "#FFE8B66E");
+                    AssertBrushColor(composerBorder.BorderBrush, "#FF79A6FF");
 
                     var navTablet = FindDescendant<Button>(main, "NavTablet")!;
                     var tabletSheet = FindDescendant<Grid>(main, "TabletJoinSheet")!;
@@ -628,7 +631,7 @@ public sealed class ThemeAndControlsUiTests
                 try
                 {
                     await shell.Host.LoadDemoAsync();
-                    var navRail = FindDescendant<Border>(main, "NavRailBorder")!;
+                    var navRail = FindDescendant<Border>(main, "GlobalTopBar")!;
                     var navTablet = FindDescendant<Button>(main, "NavTablet")!;
 
                     foreach (var useLight in new[] { false, true })

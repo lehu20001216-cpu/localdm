@@ -11,17 +11,17 @@ public sealed class SetupModelSelectionTests
         await WpfRunner.RunAsync(async () =>
         {
             using var env = new SetupHarness();
-            await env.Store.SaveAsync(ToolSettings.Default with { ModelId = "saved/model" }, CancellationToken.None);
+            await env.Store.SaveAsync(ToolSettings.Default with { ModelId = "claude/opus-5.5" }, CancellationToken.None);
             await env.Setup.LoadAsync(CancellationToken.None);
-            env.Gateway.List = _ => Task.FromResult<IReadOnlyList<string>>(["new/model"]);
+            env.Gateway.List = _ => Task.FromResult<IReadOnlyList<string>>(["codex/gpt-6.2-sol"]);
             await env.Setup.RefreshModelsAsync(CancellationToken.None);
-            Assert.Equal("saved/model", env.Setup.ModelId);
-            Assert.Equal("saved/model", env.Store.Load().ModelId);
+            Assert.Equal("claude/opus-5.5", env.Setup.ModelId);
+            Assert.Equal("claude/opus-5.5", env.Store.Load().ModelId);
         });
     }
 
     [Fact]
-    public async Task I004_FirstRunSelectsPreferredModelWithoutOverwritingOtherSettings()
+    public async Task I004_FirstRunRequiresExplicitModelWithoutOverwritingOtherSettings()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -29,8 +29,9 @@ public sealed class SetupModelSelectionTests
             await env.Store.SaveAsync(ToolSettings.Default with { VoiceId = "custom", AutoRead = false }, CancellationToken.None);
             await env.Setup.LoadAsync(CancellationToken.None);
             await env.Setup.RefreshModelsAsync(CancellationToken.None);
-            Assert.Equal("test/model", env.Setup.ModelId);
-            Assert.Equal("test/model", env.Store.Load().ModelId);
+            Assert.True(string.IsNullOrWhiteSpace(env.Setup.ModelId));
+            Assert.True(string.IsNullOrWhiteSpace(env.Store.Load().ModelId));
+            Assert.Contains("claude/sonnet-5.5", env.Setup.AvailableModels);
             Assert.Equal("custom", env.Store.Load().VoiceId);
             Assert.False(env.Store.Load().AutoRead);
         });
@@ -41,7 +42,7 @@ public sealed class SetupModelSelectionTests
     {
         var entries = new[]
         {
-            new ModelEntry("auto/choose", ModelProvider.Magpie, ModelAvailability.Verified, "Magpie", "API"),
+            new ModelEntry("auto/choose", ModelProvider.ClaudeNative, ModelAvailability.Verified, "Invalid", "CLI"),
             new ModelEntry("claude/sonnet-5.5", ModelProvider.ClaudeNative, ModelAvailability.Unverified, "Claude", "CLI")
         };
         Assert.Null(ModelCatalog.PreferredAvailable(entries));

@@ -1,0 +1,1877 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { FormEvent, KeyboardEvent, MouseEvent, MutableRefObject } from 'react'
+import {
+  ArrowLeft, ArrowRight, Check, ChevronDown, Copy, Info, Maximize2,
+  Mic, Minus, Moon, MoreHorizontal, Plus, RotateCw, SlidersHorizontal, Square, Sun, X
+} from 'lucide-react'
+import { Button, Choice, Hint, Status, Toggle } from './components/ui'
+import { Input } from './components/primitives/input'
+import { Textarea } from './components/primitives/textarea'
+import { ScrollArea } from './components/primitives/scroll-area'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
+import { Sheet as PrimitiveSheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from './components/primitives/sheet'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger
+} from './components/primitives/dropdown-menu'
+import { TooltipProvider } from './components/primitives/tooltip'
+import logoUrl from './assets/paletale.ico?url'
+import { LibraryPreview } from './LibraryPreview'
+import type { PreviewTab } from './LibraryPreview'
+import { isEmptyCommand } from './pc-shell-contract'
+import type { PcAction, PcActionRequest, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
+import type { PcLibraryPreview, PcLibraryRow, WebView2Adapter } from './webview2-adapter'
+
+type Run = (request: PcActionRequest) => Promise<boolean>
+
+function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback((listener: () => void) => {
+    if (typeof window.matchMedia !== 'function') return () => {}
+    const m = window.matchMedia(query)
+    m.addEventListener('change', listener)
+    return () => m.removeEventListener('change', listener)
+  }, [query])
+  const getSnapshot = useCallback(
+    () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches,
+    [query]
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, () => false)
+}
+
+function isHostStatusWarning(status: string): boolean {
+  return /(失败|异常|未完成|不可用|无法|不能|没有|未选择|错误|出错|拒绝|超时|阻塞|中断|警告)/.test(status)
+}
+
+function hasStageControlContent(state: PcShellSnapshot): boolean {
+  const session = state.session
+  if (!session.hasSession || session.state === 'Prepared') return false
+  const actions = session.actions
+  const hasAnyAction = actions.some(a =>
+    a.command === 'session.release' ||
+    a.command === 'session.reveal' ||
+    a.command === 'session.complete' ||
+    a.command === 'session.vote' ||
+    a.command === 'session.restart'
+  )
+  return (
+    !!state.tablet ||
+    session.pendingMaterials.length > 0 ||
+    session.releasedMaterials.length > 0 ||
+    !!session.guidance ||
+    session.conditions.length > 0 ||
+    hasAnyAction ||
+    (!session.statusIsSuccess && !!session.status)
+  )
+}
+
+const cnNumerals = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
+function toCnNum(n: number): string {
+  return cnNumerals[n - 1] ?? String(n)
+}
+
+function cleanModelLabel(label: string) {
+  return label.replace(/（(?:当前选择，|上次发现，)?未验证）/g, '').trim()
+}
+
+const effortShortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
+  default: '',
+  low: '快',
+  medium: '均',
+  high: '深',
+  xhigh: '极'
+}
+
+const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
+  default: '默认',
+  low: '快速',
+  medium: '均衡',
+  high: '深度',
+  xhigh: '极深'
+}
+
+function isPlayerAuthor(author: string) {
+  return author === '玩家' || author === '主持人'
+}
+
+function isEventAuthor(author: string) {
+  return author === ''
+}
+
+function isHostAuthor(author: string) {
+  return !isPlayerAuthor(author) && !isEventAuthor(author)
+}
+
+function parseTotalSeats(summary: string, joinedCount: number): number {
+  const m = summary.match(/\d+\s*\/\s*(\d+)/)
+  if (m) {
+    const n = Number(m[1])
+    if (Number.isFinite(n) && n >= joinedCount) return n
+  }
+  return joinedCount
+}
+
+const posterPalettes = [
+  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 30%, rgba(18,6,10,.92)), radial-gradient(circle at 70% 25% in oklch, #7a5a3a, #2b1d18 55%, #140b0b)',
+  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(10,16,14,.92)), radial-gradient(circle at 40% 30% in oklch, #4c6b5e, #182420 60%)',
+  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(20,8,10,.92)), radial-gradient(circle at 60% 30% in oklch, #7d3b3b, #2a1214 60%)',
+  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(10,10,20,.92)), radial-gradient(circle at 50% 30% in oklch, #4a4f7a, #171a2c 60%)',
+  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(18,10,20,.92)), radial-gradient(circle at 55% 28% in oklch, #67496f, #221527 60%)',
+  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(16,14,12,.92)), radial-gradient(circle at 45% 28% in oklch, #6d6157, #241f1c 60%)'
+]
+
+function posterGradient(title: string): string {
+  let hash = 0
+  for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) >>> 0
+  return posterPalettes[hash % posterPalettes.length]
+}
+
+function TabletGrants({ state, run }: { state: PcShellSnapshot; run: Run }) {
+  const t = state.tablet
+  if (!t?.running || !t.roles?.length) return null
+  const edit = (operation: 'address' | 'release-role' | 'admin' | 'grant', row: number, column = 0, desired = true) =>
+    void run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
+  return (
+    <div className="tablet-grants">
+      {t.roles.map((role, i) => (
+        <section key={i} className="production-wizard-row">
+          <div className="production-action-strip">
+            <strong>{role.label}</strong>
+            <Toggle label="管理员" checked={role.admin} onChange={v => edit('admin', i, 0, v)} />
+            <Button size="sm" variant="outline" onClick={() => edit('release-role', i)}>释放角色</Button>
+          </div>
+          {role.cards.map((c, j) => (
+            <Toggle key={j} label={c.label + ' 授权'} checked={c.granted} onChange={v => edit('grant', i, j, v)} />
+          ))}
+        </section>
+      ))}
+      {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
+    </div>
+  )
+}
+
+function ActionButton({ action, run, variant = 'outline', size = 'default', className }: {
+  action: PcAction
+  run: Run
+  variant?: 'default' | 'outline' | 'ghost' | 'secondary'
+  size?: 'default' | 'sm' | 'lg'
+  className?: string
+}) {
+  if (!isEmptyCommand(action.command)) return null
+  const cmd = action.command
+  return (
+    <Button
+      variant={variant}
+      size={size}
+      className={className}
+      disabled={!action.enabled}
+      onClick={() => void run({ command: cmd, payload: {} })}
+    >
+      {action.label}
+    </Button>
+  )
+}
+
+function PhaseReel({ phases, advanceAction, run }: {
+  phases: PcShellSnapshot['session']['phases']
+  advanceAction?: PcAction
+  run: Run
+}) {
+  const narrowReel = useMediaQuery('(max-width: 1099.98px)')
+  if (phases.length === 0) return null
+  const compactPast = narrowReel && phases.length >= 8
+  const currentIdx = phases.findIndex(p => p.isCurrent)
+  const cols = phases.map((p, idx) => {
+    const isNext = currentIdx >= 0 && idx === currentIdx + 1
+    if (compactPast && p.isPast) return '52px'
+    if (p.isCurrent || isNext) return '1.5fr'
+    return '1fr'
+  }).join(' ')
+  return (
+    <nav className="fy-reel" aria-label="流程章节" style={{ gridTemplateColumns: cols }}>
+      {phases.map((p, idx) => {
+        const isNext = currentIdx >= 0 && idx === currentIdx + 1
+        const isCompact = compactPast && p.isPast
+        const cls = 'fy-fr' + (p.isPast ? ' done' : '') + (isCompact ? ' is-compact' : '') + (p.isCurrent ? ' cur' : '') + (isNext ? ' next' : '')
+        const pct = p.status?.match(/(\d+)\s*%/)?.[1]
+        const barWidth = pct ? `${Math.min(100, Math.max(8, Number(pct)))}%` : '46%'
+        const cell = (
+          <div
+            key={p.number}
+            className={cls}
+            aria-current={p.isCurrent ? 'step' : undefined}
+            aria-label={isCompact ? `第${toCnNum(p.number)}环：${p.title}` : undefined}
+          >
+            {isCompact ? (
+              <small>{toCnNum(p.number)}</small>
+            ) : isNext ? (
+              <>
+                <div className="fy-fr-next-top">
+                  <small>{toCnNum(p.number)}</small>
+                  {advanceAction && isEmptyCommand(advanceAction.command) && (
+                    <button
+                      type="button"
+                      className="fy-enter-pill"
+                      aria-label={advanceAction.label || '进入下一环'}
+                      disabled={!advanceAction.enabled}
+                      onClick={() => {
+                        if (isEmptyCommand(advanceAction.command)) void run({ command: advanceAction.command, payload: {} })
+                      }}
+                    >
+                      进入
+                    </button>
+                  )}
+                </div>
+                <span className="fy-fr-title">{p.title}</span>
+              </>
+            ) : (
+              <>
+                <small>{p.isCurrent ? `${toCnNum(p.number)} · 进行中` : toCnNum(p.number)}</small>
+                <span className="fy-fr-title">{p.title}</span>
+                {p.isCurrent && <span className="fy-fr-bar" style={{ width: barWidth }} />}
+              </>
+            )}
+          </div>
+        )
+        return !p.isCurrent && !isNext ? (
+          <Hint key={p.number} label={p.title}>{cell}</Hint>
+        ) : cell
+      })}
+    </nav>
+  )
+}
+
+function StageControlBody({
+  state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, restartAction,
+  joinedRoles, totalSeats, unjoinedCount
+}: {
+  state: PcShellSnapshot
+  run: Run
+  vote: string
+  setVote: (v: string) => void
+  releaseAction?: PcAction
+  revealAction?: PcAction
+  completeAction?: PcAction
+  voteAction?: PcAction
+  restartAction?: PcAction
+  joinedRoles: readonly string[]
+  totalSeats: number
+  unjoinedCount: number
+}) {
+  const session = state.session
+  const tablet = state.tablet
+  return (
+    <>
+      {!session.statusIsSuccess && session.status && (
+        <p role="alert" className="error-text" style={{ fontSize: 13 }}>{session.status}</p>
+      )}
+      {tablet && (
+        <>
+          <h3>
+            <span>平板</span>
+            <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
+          </h3>
+          {tablet.error && <p role="alert" className="error-text" style={{ fontSize: 13 }}>{tablet.error}</p>}
+          {joinedRoles.length > 0 || unjoinedCount > 0 ? (
+            <div className="fy-seats">
+              {joinedRoles.map((r, i) => <span key={i} className="fy-seat">{r}</span>)}
+              {Array.from({ length: unjoinedCount }, (_, i) => <span key={`off-${i}`} className="fy-seat off">空位</span>)}
+            </div>
+          ) : (
+            <p className="muted">{tablet.summary || (tablet.running ? '等待玩家平板接入' : '连接服务未开启')}</p>
+          )}
+        </>
+      )}
+
+      {(session.pendingMaterials.length > 0 || session.releasedMaterials.length > 0) && (
+        <div>
+          <h3><span>本环材料</span></h3>
+          {session.pendingMaterials.map((m, i) => (
+            <div key={`p-${i}`} className="fy-clue go">
+              <span>{m}</span>
+              <em>待发</em>
+            </div>
+          ))}
+          {session.releasedMaterials.map((m, i) => (
+            <div key={`r-${i}`} className="fy-clue">
+              <span>{m}</span>
+              <em>已发</em>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {releaseAction && <ActionButton action={releaseAction} run={run} variant="default" />}
+      {revealAction && <ActionButton action={revealAction} run={run} variant="default" />}
+      {completeAction && <ActionButton action={completeAction} run={run} variant="default" />}
+
+      {voteAction && (
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
+          <Button
+            size="sm"
+            disabled={!voteAction.enabled || !vote.trim()}
+            onClick={() => void run({ command: 'session.vote', payload: { text: vote } })}
+          >
+            {voteAction.label}
+          </Button>
+        </div>
+      )}
+
+      {session.guidance && (
+        <div data-testid="guidance" style={{ fontSize: 15, lineHeight: 1.6, color: 'var(--ink2)' }}>
+          {session.guidance}
+        </div>
+      )}
+
+      {session.conditions.length > 0 && (
+        <div style={{ display: 'grid', gap: 4 }}>
+          {session.conditions.map((c, i) => (
+            <div key={i} style={{ fontSize: 14, color: 'var(--ink2)' }}>· {c}</div>
+          ))}
+        </div>
+      )}
+
+      {tablet?.running && (tablet.roles?.length ?? 0) > 0 && (
+        <details className="fy-fold">
+          <summary><span>专属卡授权</span><ChevronDown size={15} /></summary>
+          <div className="fy-fold-body">
+            <TabletGrants state={state} run={run} />
+          </div>
+        </details>
+      )}
+
+      {restartAction && (
+        <div className="fy-drawer-foot">
+          <button
+            type="button"
+            className="fy-text-link"
+            disabled={!restartAction.enabled}
+            onClick={() => {
+              if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
+            }}
+          >
+            {restartAction.label}
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
+function ProductionHost({
+  state, run, logOpen, narrowDrawer, stageControlOpen, setStageControlOpen,
+  model, effort, spaceHeldRef, pendingStopRef
+}: {
+  state: PcShellSnapshot
+  run: Run
+  logOpen: boolean
+  narrowDrawer: boolean
+  stageControlOpen: boolean
+  setStageControlOpen: (open: boolean) => void
+  model: string
+  effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh'
+  spaceHeldRef: MutableRefObject<boolean>
+  pendingStopRef: MutableRefObject<boolean>
+}) {
+  const [typingOpen, setTypingOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [vote, setVote] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [dictationUsed, setDictationUsed] = useState('')
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const composing = useRef(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const logEndRef = useRef<HTMLDivElement>(null)
+
+  const session = state.session
+  const host = state.host
+  const tablet = state.tablet
+  const prepared = !session.hasSession || session.state === 'Prepared'
+  const canSend = host.canSend && !!draft.trim() && !!model && model !== 'none' && !submitting
+
+  const isListeningRef = useRef(host.isListening)
+  isListeningRef.current = host.isListening
+  const dictationAvailableRef = useRef(host.dictationAvailable)
+  dictationAvailableRef.current = host.dictationAvailable
+  const isSpeakingRef = useRef(host.isSpeaking)
+  isSpeakingRef.current = host.isSpeaking
+  const runRef = useRef(run)
+  runRef.current = run
+
+  const hostMessages = useMemo(() => host.messages.filter(m => isHostAuthor(m.author)), [host.messages])
+  const latestHostMsg = hostMessages.at(-1) ?? null
+  const prevHostMsg = hostMessages.length > 1 ? hostMessages[hostMessages.length - 2] : null
+  const latestPlayerMsg = useMemo(() => {
+    for (let i = host.messages.length - 1; i >= 0; i--) {
+      if (isPlayerAuthor(host.messages[i].author)) return host.messages[i]
+    }
+    return null
+  }, [host.messages])
+
+  const subtitleText = session.revealedText?.trim()
+    ? session.revealedText
+    : (latestHostMsg?.text ?? '')
+  const subtitleKey = session.revealedText?.trim()
+    ? `reveal:${session.revealedText.slice(0, 24)}`
+    : (latestHostMsg?.id ?? 'empty')
+
+  const [renderedSub, setRenderedSub] = useState<{ key: string; text: string }>({ key: subtitleKey, text: subtitleText })
+  const [exitingSub, setExitingSub] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (subtitleKey !== renderedSub.key) {
+      if (renderedSub.text) setExitingSub(renderedSub.text)
+      setRenderedSub({ key: subtitleKey, text: subtitleText })
+      const t = window.setTimeout(() => setExitingSub(null), 240)
+      return () => window.clearTimeout(t)
+    }
+    if (subtitleText !== renderedSub.text) {
+      setRenderedSub({ key: subtitleKey, text: subtitleText })
+    }
+  }, [subtitleKey, subtitleText, renderedSub.key, renderedSub.text])
+
+  useEffect(() => {
+    if (logOpen && logEndRef.current) logEndRef.current.scrollIntoView({ block: 'end' })
+  }, [logOpen, host.messages.length])
+
+  useEffect(() => {
+    if (typingOpen) textareaRef.current?.focus()
+  }, [typingOpen])
+
+  const handleVoiceToggle = useCallback(async (manual = false) => {
+    if (manual) {
+      spaceHeldRef.current = false
+      pendingStopRef.current = false
+    }
+    if (isSpeakingRef.current && !isListeningRef.current) {
+      await runRef.current({ command: 'voice.stop-reading', payload: {} })
+    }
+    await runRef.current({ command: 'voice.toggle', payload: {} })
+  }, [spaceHeldRef, pendingStopRef])
+
+  useEffect(() => {
+    if (prepared) return
+    const stopOrQueueStop = () => {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false
+        if (isListeningRef.current) {
+          pendingStopRef.current = false
+          void runRef.current({ command: 'voice.toggle', payload: {} })
+        } else {
+          pendingStopRef.current = true
+        }
+        return true
+      }
+      return false
+    }
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable
+      if (inField) return
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault()
+        setTypingOpen(true)
+        return
+      }
+      if (e.code === 'Space' && !e.repeat && dictationAvailableRef.current) {
+        if ((e.target as HTMLElement | null)?.closest('button, [role="button"]')) return
+        e.preventDefault()
+        if (!isListeningRef.current && !spaceHeldRef.current) {
+          spaceHeldRef.current = true
+          pendingStopRef.current = false
+          void handleVoiceToggle(false)
+        }
+      }
+    }
+    const onKeyUp = (e: globalThis.KeyboardEvent) => {
+      if (e.code === 'Space') {
+        stopOrQueueStop()
+      }
+    }
+    const onBlur = () => {
+      if (stopOrQueueStop()) return
+      if (isListeningRef.current) {
+        pendingStopRef.current = false
+        void runRef.current({ command: 'voice.toggle', payload: {} })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [prepared, handleVoiceToggle, spaceHeldRef, pendingStopRef])
+
+  async function send() {
+    if (!canSend) return
+    const sent = draft
+    setSubmitting(true)
+    try {
+      if (await run({ command: 'host.send', payload: { text: sent, modelId: model, effort } })) {
+        setDraft(old => (old === sent ? '' : old))
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function onTextareaKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !composing.current && e.keyCode !== 229) {
+      e.preventDefault()
+      void send()
+    }
+  }
+
+  const startAction = session.actions.find(a => a.command === 'session.start')
+  const advanceAction = session.actions.find(a => a.command === 'session.advance')
+  const releaseAction = session.actions.find(a => a.command === 'session.release')
+  const revealAction = session.actions.find(a => a.command === 'session.reveal')
+  const completeAction = session.actions.find(a => a.command === 'session.complete')
+  const voteAction = session.actions.find(a => a.command === 'session.vote')
+  const restartAction = session.actions.find(a => a.command === 'session.restart')
+  const confirmRestart = session.actions.find(a => a.command === 'session.confirm-restart')
+  const cancelRestart = session.actions.find(a => a.command === 'session.cancel-restart')
+
+  const confirmCorrection = host.actions.find(a => a.command === 'host.confirm-correction')
+  const dismissCorrection = host.actions.find(a => a.command === 'host.dismiss-correction')
+  const quickHostActions = host.actions.filter(
+    a => !a.command.includes('correction') && isEmptyCommand(a.command)
+  )
+  const openingAction = host.actions.find(a => a.command === 'host.opening')
+
+  const currentPhase = session.phases.find(p => p.isCurrent) ?? session.phases[0]
+  const joinedRoles = tablet?.joinedRoles ?? []
+  const totalSeats = tablet ? parseTotalSeats(tablet.summary, joinedRoles.length) : 0
+  const unjoinedCount = Math.max(0, totalSeats - joinedRoles.length)
+  const hasControls = hasStageControlContent(state)
+  const showInlineDrawer = !logOpen && !narrowDrawer && hasControls
+  const showSheetControls = stageControlOpen && (logOpen || narrowDrawer) && hasControls
+  const hostStatusText = host.status.trim()
+  const showHostStatus = hostStatusText.length > 0 && hostStatusText !== '就绪'
+  const hostStatusWarn = showHostStatus && isHostStatusWarning(hostStatusText)
+
+  const subSizeClass = subtitleText.length <= 60 ? 'sz-36' : subtitleText.length <= 140 ? 'sz-30' : 'sz-22'
+  const showTypingBar = typingOpen || logOpen
+  const ringScale = host.isListening ? 1 + (host.dictationLevel ?? 0) * 0.42 : 1
+
+  const stageControlBody = (
+    <StageControlBody
+      state={state}
+      run={run}
+      vote={vote}
+      setVote={setVote}
+      releaseAction={releaseAction}
+      revealAction={revealAction}
+      completeAction={completeAction}
+      voteAction={voteAction}
+      restartAction={restartAction}
+      joinedRoles={joinedRoles}
+      totalSeats={totalSeats}
+      unjoinedCount={unjoinedCount}
+    />
+  )
+
+  return (
+    <div className={'fy-host' + (logOpen ? ' has-log' : '') + (showInlineDrawer ? ' has-drawer' : '')}>
+      <div className="fy-host-main">
+        {logOpen && !prepared && (
+          <aside className="fy-log fy-glass" aria-label="本局记录">
+            <h3>
+              <span>本局记录</span>
+              <span>{session.label}</span>
+            </h3>
+            <ScrollArea className="fy-log-scroll">
+              <div>
+                {host.messages.map(m => {
+                  if (isEventAuthor(m.author)) {
+                    return <div key={m.id} className="fy-log-ev">{m.text}</div>
+                  }
+                  const player = isPlayerAuthor(m.author)
+                  return (
+                    <div key={m.id} className={'fy-log-m' + (player ? '' : ' dm')}>
+                      <b>{player ? '玩家' : '主持'}</b>
+                      <div>{m.text}</div>
+                      {!player && (m.speechNote || m.canReplay || m.text) && (
+                        <div className="fy-log-tools">
+                          {m.speechNote && <span>{m.speechNote}</span>}
+                          {m.canReplay && (
+                            <button type="button" onClick={() => void run({ command: 'host.replay', payload: { text: m.id } })}>
+                              重播
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void navigator.clipboard?.writeText(m.text).then(() => setCopiedId(m.id)).catch(() => setCopiedId(null))}
+                          >
+                            {copiedId === m.id ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedId === m.id ? '已复制' : '复制'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                <div ref={logEndRef} />
+              </div>
+            </ScrollArea>
+          </aside>
+        )}
+
+        {showInlineDrawer && (
+          <aside className="fy-drawer fy-glass" aria-label="场控面板">
+            {stageControlBody}
+          </aside>
+        )}
+
+        <div className="fy-stage-wrap">
+          {prepared ? (
+            <div className="fy-stage-scroll" data-testid="chat-scroll">
+              <div className="fy-chapter">
+                <div className="fy-chapter-k">{session.hasSession ? '准备开局' : '尚未开局'}</div>
+                <h1>{session.hasSession ? (session.title || '准备开始这一局') : '请先在剧本库选本'}</h1>
+              </div>
+              <div className="fy-ready-card fy-glass">
+                <div className="fy-ready-row">
+                  <span>状态</span>
+                  <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status || '等待开局'}</Status>
+                </div>
+                {session.conditions.map((c, i) => (
+                  <div className="fy-ready-row" key={i}>
+                    <span>条件</span>
+                    <span style={{ color: 'var(--ink2)' }}>{c}</span>
+                  </div>
+                ))}
+                <div className="fy-ready-acts">
+                  {session.hasSession && startAction ? (
+                    <ActionButton action={startAction} run={run} variant="default" size="lg" />
+                  ) : (
+                    <Button size="lg" onClick={() => void run({ command: 'nav.library', payload: {} })}>前往剧本库</Button>
+                  )}
+                </div>
+              </div>
+              {showHostStatus && (
+                <p
+                  data-testid="host-status"
+                  role={hostStatusWarn ? 'alert' : 'status'}
+                  className={'fy-host-status' + (hostStatusWarn ? ' is-warn' : '')}
+                >
+                  {hostStatusText}
+                </p>
+              )}
+            </div>
+          ) : (
+            <>
+              <header className="fy-chapter">
+                {currentPhase && <div className="fy-chapter-k">第{toCnNum(currentPhase.number)}环</div>}
+                <h1>{session.phaseTitle || currentPhase?.title || session.title}</h1>
+              </header>
+
+              {host.pendingCorrection && (
+                <div className="fy-propose fy-glass" role="region" aria-label="流程调整确认">
+                  <p>
+                    <small>主持人想调整流程</small>
+                    {host.pendingCorrection}
+                  </p>
+                  {dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!dismissCorrection.enabled}
+                      onClick={() => void run({ command: 'host.dismiss-correction', payload: {} })}
+                    >
+                      不用
+                    </Button>
+                  )}
+                  {confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
+                    <Button
+                      size="sm"
+                      disabled={!confirmCorrection.enabled}
+                      onClick={() => void run({ command: 'host.confirm-correction', payload: {} })}
+                    >
+                      同意
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <div className="fy-stage-scroll" data-testid="chat-scroll">
+                {(prevHostMsg || latestPlayerMsg) && (
+                  <div className="fy-history">
+                    {prevHostMsg && <div>{prevHostMsg.text}</div>}
+                    {latestPlayerMsg && (
+                      <div className="fy-history-player">
+                        <b>玩家</b>
+                        {latestPlayerMsg.text}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="fy-now-stack">
+                  {exitingSub && (
+                    <div className={'fy-now fy-now-exit ' + subSizeClass} aria-hidden="true">
+                      {exitingSub}
+                    </div>
+                  )}
+                  <div key={renderedSub.key} className={'fy-now fy-now-enter ' + subSizeClass}>
+                    {renderedSub.text || (openingAction ? '等待主持人开场' : '按住空格或点下方呼叫主持人')}
+                    {host.isGenerating && <span className="fy-caret" aria-hidden="true" />}
+                    {!host.isGenerating && host.isSpeaking && <span className="fy-caret speaking" aria-hidden="true" />}
+                  </div>
+                </div>
+
+                {!subtitleText && openingAction && isEmptyCommand(openingAction.command) && (
+                  <div style={{ marginTop: 20 }}>
+                    <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
+                      {openingAction.label}
+                    </Button>
+                  </div>
+                )}
+
+                {host.isListening && host.dictationPartial && (
+                  <p className="fy-partial" aria-live="polite">{host.dictationPartial}</p>
+                )}
+
+                {(host.isListening || host.dictationProcessing) && (
+                  <div className="fy-dictation-bar">
+                    <span>{host.dictationProcessing ? '正在识别…' : '正在聆听…'}</span>
+                    <Button variant="ghost" size="sm" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>
+                      取消听写
+                    </Button>
+                  </div>
+                )}
+
+                {host.dictationHint && !host.isListening && !host.dictationProcessing && (
+                  <p role="status" className="muted" style={{ marginTop: 10 }}>{host.dictationHint}</p>
+                )}
+
+                {host.inputText && host.inputText !== dictationUsed && (
+                  <div style={{ marginTop: 10 }}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setDraft(old => (old ? old.trimEnd() + ' ' + host.inputText : host.inputText))
+                        setDictationUsed(host.inputText)
+                        setTypingOpen(true)
+                      }}
+                    >
+                      填入听写结果
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {showHostStatus && (
+                <p
+                  data-testid="host-status"
+                  role={hostStatusWarn ? 'alert' : 'status'}
+                  className={'fy-host-status' + (hostStatusWarn ? ' is-warn' : '')}
+                >
+                  {hostStatusText}
+                </p>
+              )}
+
+              <div className="fy-call-dock">
+                <div className={'fy-type-wrap' + (showTypingBar ? '' : ' is-hidden')}>
+                  <div data-testid="composer" className="fy-type fy-glass">
+                    <Textarea
+                      ref={textareaRef}
+                      className="composer-input"
+                      aria-label="主持输入"
+                      placeholder="问主持人，或替玩家打字"
+                      value={draft}
+                      rows={1}
+                      onChange={e => setDraft(e.target.value)}
+                      onKeyDown={onTextareaKey}
+                      onCompositionStart={() => { composing.current = true }}
+                      onCompositionEnd={() => { composing.current = false }}
+                    />
+                    {host.contextUsage && <span className="fy-type-ctx">{host.contextUsage}</span>}
+                    {quickHostActions.length > 0 && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" aria-label="快捷主持指令">
+                            <MoreHorizontal size={16} />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="top" align="end">
+                          {quickHostActions.map(a => (
+                            <DropdownMenuItem
+                              key={a.command}
+                              disabled={!a.enabled}
+                              onSelect={() => {
+                                if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
+                              }}
+                            >
+                              {a.label}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                    {logOpen && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={host.isListening ? '停止录音' : '语音输入'}
+                        disabled={!host.dictationAvailable}
+                        onClick={() => void handleVoiceToggle(true)}
+                      >
+                        {host.isListening ? <Square size={15} /> : <Mic size={16} />}
+                      </Button>
+                    )}
+                    {host.isBusy ? (
+                      <Button
+                        className="fy-send-circle"
+                        aria-label="停止"
+                        onClick={() => void run({ command: 'host.stop', payload: {} })}
+                      >
+                        <Square size={15} fill="currentColor" />
+                      </Button>
+                    ) : (
+                      <Hint label="Enter 发送 · Shift + Enter 换行">
+                        <Button
+                          className="fy-send-circle"
+                          aria-label="发送"
+                          disabled={!canSend || model === 'none'}
+                          onClick={() => void send()}
+                        >
+                          <ArrowRight size={18} />
+                        </Button>
+                      </Hint>
+                    )}
+                  </div>
+                </div>
+
+                {!logOpen && (
+                  <div className="fy-call">
+                    <div className="fy-call-side l">
+                      {host.isSpeaking && (
+                        <button
+                          type="button"
+                          className="fy-call-stop"
+                          onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}
+                        >
+                          <b>正在朗读</b>
+                          点一下停止
+                        </button>
+                      )}
+                    </div>
+                    <div className="fy-call-btn-wrap">
+                      <span className="fy-call-ring" style={{ transform: `scale(${ringScale})` }} aria-hidden="true" />
+                      <button
+                        type="button"
+                        className="fy-call-btn"
+                        aria-label={host.isListening ? '停止录音' : (host.isSpeaking ? '打断播报并语音输入' : '语音输入')}
+                        disabled={!host.dictationAvailable}
+                        onClick={() => void handleVoiceToggle(true)}
+                      >
+                        {host.isListening ? <Square size={26} fill="currentColor" /> : <Mic size={30} />}
+                      </button>
+                    </div>
+                    <div className="fy-call-side" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <div>
+                        <b>按住空格</b>
+                        叫主持人
+                      </div>
+                      <button
+                        type="button"
+                        className={'fy-pill' + (typingOpen ? ' is-active' : '')}
+                        style={{ height: 32, padding: '0 12px', fontSize: 13 }}
+                        onClick={() => setTypingOpen(v => !v)}
+                      >
+                        打字
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        {session.restartWarning && (
+          <div className="fy-restart-bar fy-glass" role="alert">
+            <p>{session.restartWarning}</p>
+            {cancelRestart && <ActionButton action={cancelRestart} run={run} variant="outline" size="sm" />}
+            {confirmRestart && <ActionButton action={confirmRestart} run={run} variant="default" size="sm" />}
+          </div>
+        )}
+      </div>
+
+      <PhaseReel phases={session.phases} advanceAction={advanceAction} run={run} />
+
+      {showSheetControls && (
+        <PrimitiveSheet open onOpenChange={setStageControlOpen}>
+          <SheetContent className="sheet fy-control-sheet" showCloseButton={false}>
+            <header className="sheet-header">
+              <SheetTitle>场控</SheetTitle>
+              <SheetClose asChild>
+                <Button variant="ghost" size="icon" aria-label="关闭场控"><X size={18} /></Button>
+              </SheetClose>
+            </header>
+            <SheetDescription className="sr-only">本局平板、本环材料与流程操作</SheetDescription>
+            <div className="fy-control-sheet-body">
+              {stageControlBody}
+            </div>
+          </SheetContent>
+        </PrimitiveSheet>
+      )}
+    </div>
+  )
+}
+
+function toPreviewArgs(preview: PcLibraryPreview) {
+  return {
+    project: {
+      id: preview.key.packageId,
+      title: preview.title,
+      detail: `${preview.playerCount} 人 · ${preview.materialCount} 项材料`,
+      status: (preview.canStart ? '已准备' : '待检查') as '已准备' | '待检查',
+      date: preview.key.packageVersion
+    },
+    preview: {
+      playerCount: preview.playerCount,
+      materialCount: preview.materialCount,
+      synopsis: preview.synopsis ?? undefined,
+      roles: preview.roles.map((r, i) => ({ id: `${i}-${r.name}`, name: r.name, description: r.description ?? undefined, imageUrl: undefined })),
+      phases: preview.phases.map((p, i) => ({ id: `${i}-${p.title}`, title: p.title }))
+    }
+  }
+}
+
+function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Run }) {
+  const [rows, setRows] = useState<readonly PcLibraryRow[]>([])
+  const [selected, setSelected] = useState<PcLibraryRow | null>(null)
+  const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
+  const [error, setError] = useState('')
+  const [modal, setModal] = useState(false)
+  const [tab, setTab] = useState<PreviewTab>('overview')
+  const narrow = useMediaQuery('(max-width: 850px)')
+  const trigger = useRef<HTMLElement | null>(null)
+  const posterRefs = useRef<Record<string, HTMLDivElement | null>>({})
+
+  useEffect(() => {
+    let live = true
+    const load = (attempt = 0) => {
+      void adapter.listLibrary().then(r => {
+        if (!live) return
+        setRows(r)
+        if (r.length > 0) setSelected(prev => prev && r.some(x => JSON.stringify(x.key) === JSON.stringify(prev.key)) ? prev : r[0])
+      }).catch((err: unknown) => {
+        if (!live) return
+        const msg = err instanceof Error ? err.message : ''
+        if ((msg === 'context-changed' || msg === 'host-rejected') && attempt < 3) {
+          setTimeout(() => { if (live) load(attempt + 1) }, 40)
+          return
+        }
+        setError('目录读取失败，请刷新。')
+      })
+    }
+    load()
+    return () => { live = false }
+  }, [adapter])
+
+  const selectedKey = selected ? JSON.stringify(selected.key) : ''
+  const preview = selectedKey ? previewCache[selectedKey] ?? null : null
+
+  useEffect(() => {
+    if (!selected) return
+    const keyStr = JSON.stringify(selected.key)
+    let live = true
+    const loadPreview = (attempt = 0) => {
+      void adapter.previewLibrary(selected.key)
+        .then(p => { if (live) setPreviewCache(prev => ({ ...prev, [keyStr]: p })) })
+        .catch((err: unknown) => {
+          if (!live) return
+          const msg = err instanceof Error ? err.message : ''
+          if ((msg === 'context-changed' || msg === 'host-rejected') && attempt < 3) {
+            setTimeout(() => { if (live) loadPreview(attempt + 1) }, 40)
+            return
+          }
+          setError('预览读取失败，请重新选择。')
+        })
+    }
+    loadPreview()
+    return () => { live = false }
+  }, [adapter, selected])
+
+  const selectedIdx = rows.findIndex(r => JSON.stringify(r.key) === selectedKey)
+
+  useEffect(() => {
+    if (rows.length <= 1 || modal) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        const next = rows[(Math.max(0, selectedIdx) + 1) % rows.length]
+        setSelected({ ...next })
+        setTab('overview')
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        const prev = rows[(Math.max(0, selectedIdx) - 1 + rows.length) % rows.length]
+        setSelected({ ...prev })
+        setTab('overview')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [rows, selectedIdx, modal])
+
+  useEffect(() => {
+    if (selectedKey && rows.length > 4) {
+      posterRefs.current[selectedKey]?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    }
+  }, [selectedKey, rows.length])
+
+  const previewArgs = preview ? toPreviewArgs(preview) : null
+  const orderedRows = useMemo(() => {
+    if (rows.length <= 4 && selectedIdx > 0) {
+      const copy = [...rows]
+      const [picked] = copy.splice(selectedIdx, 1)
+      return [picked, ...copy]
+    }
+    return rows
+  }, [rows, selectedIdx])
+
+  const isScrollWall = rows.length > 4
+
+  return (
+    <div className="fy-library">
+      {error && <p role="alert" className="error-text" style={{ marginBottom: 8 }}>{error}</p>}
+
+      {rows.length === 0 ? (
+        <div className="fy-poster-empty">
+          <Button size="lg" onClick={() => void run({ command: 'wizard.open', payload: {} })}>
+            <Plus size={18} />
+            导入剧本
+          </Button>
+        </div>
+      ) : (
+        <div
+          className={'fy-posters' + (isScrollWall ? ' is-scroll' : '')}
+          style={!isScrollWall ? {
+            gridTemplateColumns: orderedRows.map(r => (JSON.stringify(r.key) === selectedKey ? '1.55fr' : '1fr')).join(' ')
+          } : undefined}
+        >
+          {orderedRows.map(r => {
+            const key = JSON.stringify(r.key)
+            const isBig = key === selectedKey
+            const cached = previewCache[key]
+            const metaParts = [
+              `${r.playerCount} 人`,
+              cached ? `${cached.phases.length} 环` : null,
+              cached ? `${cached.materialCount} 项材料` : null
+            ].filter(Boolean)
+            return (
+              <div
+                key={key}
+                ref={el => { posterRefs.current[key] = el }}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isBig}
+                className={'fy-poster' + (isBig ? ' big' : '') + (r.title.length > 10 ? ' is-long-title' : '')}
+                style={{ background: posterGradient(r.title) }}
+                onClick={() => {
+                  if (!isBig) {
+                    setError('')
+                    setTab('overview')
+                    setSelected({ ...r })
+                  }
+                }}
+                onKeyDown={e => {
+                  if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                    e.preventDefault()
+                    setError('')
+                    setTab('overview')
+                    setSelected({ ...r })
+                  }
+                }}
+              >
+                <span className={'fy-poster-st' + (r.canStart ? '' : ' warn')}>
+                  {r.canStart ? '可以开局' : '准备未完成'}
+                </span>
+                <div className="fy-poster-t">{r.title}</div>
+                <div className="fy-poster-m">{isBig ? metaParts.join(' · ') : `${r.playerCount} 人`}</div>
+                {isBig && (
+                  <>
+                    <p className="fy-poster-desc">{cached?.synopsis ?? '点击下方「看原件」核对公开角色与流程。'}</p>
+                    <div className="fy-poster-acts">
+                      <Button
+                        size="lg"
+                        disabled={!r.canStart}
+                        onClick={e => { e.stopPropagation(); void run({ command: 'library.open', payload: r.key }) }}
+                      >
+                        开局
+                      </Button>
+                      <Button
+                        size="lg"
+                        variant="outline"
+                        onClick={e => { e.stopPropagation(); trigger.current = e.currentTarget; setModal(true) }}
+                      >
+                        看原件
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="fy-lib-foot">
+        <span>{rows.length} 本</span>
+        {rows.length > 1 && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="fy-text-link"
+              aria-label="上一本"
+              onClick={() => {
+                const prev = rows[(Math.max(0, selectedIdx) - 1 + rows.length) % rows.length]
+                setSelected({ ...prev })
+              }}
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              className="fy-text-link"
+              aria-label="下一本"
+              onClick={() => {
+                const next = rows[(Math.max(0, selectedIdx) + 1) % rows.length]
+                setSelected({ ...next })
+              }}
+            >
+              →
+            </button>
+            <span>切换</span>
+          </span>
+        )}
+      </div>
+
+      {selected && modal && (
+        narrow ? (
+          <PrimitiveSheet open onOpenChange={setModal}>
+            <SheetContent className="sheet library-preview-sheet" showCloseButton={false} onCloseAutoFocus={e => { e.preventDefault(); trigger.current?.focus() }}>
+              <header className="sheet-header">
+                <SheetTitle>剧本原件</SheetTitle>
+                <SheetClose asChild><Button variant="ghost" size="icon" aria-label="关闭预览"><X size={18} /></Button></SheetClose>
+              </header>
+              <SheetDescription className="sr-only">剧本公开资料预览</SheetDescription>
+              {previewArgs ? (
+                <LibraryPreview
+                  key={selectedKey}
+                  project={previewArgs.project}
+                  preview={previewArgs.preview}
+                  sourceLabel="本机剧本库"
+                  safetyLabel="公开资料预览"
+                  flowCaption="公开流程预览"
+                  tab={tab}
+                  onTab={setTab}
+                  onOpen={() => void run({ command: 'library.open', payload: selected.key })}
+                />
+              ) : <p className="muted" style={{ padding: 24 }}>正在读取预览…</p>}
+            </SheetContent>
+          </PrimitiveSheet>
+        ) : (
+          <Dialog open onOpenChange={setModal}>
+            <DialogContent className="library-preview-dialog" showCloseButton={false} onCloseAutoFocus={e => { e.preventDefault(); trigger.current?.focus() }}>
+              <header className="sheet-header">
+                <DialogTitle>剧本原件</DialogTitle>
+                <DialogClose asChild><Button variant="ghost" size="icon" aria-label="关闭预览"><X size={18} /></Button></DialogClose>
+              </header>
+              <DialogDescription className="sr-only">剧本公开资料预览</DialogDescription>
+              {previewArgs ? (
+                <LibraryPreview
+                  key={selectedKey}
+                  project={previewArgs.project}
+                  preview={previewArgs.preview}
+                  sourceLabel="本机剧本库"
+                  safetyLabel="公开资料预览"
+                  flowCaption="公开流程预览"
+                  tab={tab}
+                  onTab={setTab}
+                  onOpen={() => void run({ command: 'library.open', payload: selected.key })}
+                />
+              ) : <p className="muted" style={{ padding: 24 }}>正在读取预览…</p>}
+            </DialogContent>
+          </Dialog>
+        )
+      )}
+    </div>
+  )
+}
+
+function SettingTip({ label, tip }: { label: string; tip: string }) {
+  return (
+    <span className="fy-row-label">
+      <span>{label}</span>
+      <Hint label={tip}>
+        <button type="button" className="fy-text-link" aria-label={label + '说明'} style={{ display: 'inline-flex', alignItems: 'center' }}>
+          <Info size={14} />
+        </button>
+      </Hint>
+    </span>
+  )
+}
+
+function ProductionSettings({ state, run }: { state: PcShellSnapshot; run: Run }) {
+  const s = state.setup
+  const [value, setValue] = useState<PcSettingsInput>({
+    modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: s.lightTheme,
+    zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard'
+  })
+  const update = <K extends keyof PcSettingsInput,>(k: K, v: PcSettingsInput[K]) => setValue(old => ({ ...old, [k]: v }))
+  function save(e: FormEvent) { e.preventDefault(); void run({ command: 'settings.save', payload: value }) }
+
+  return (
+    <form className="fy-settings" onSubmit={save}>
+      <div className="fy-settings-col">
+        <h1>设置</h1>
+
+        <section className="fy-grp fy-glass">
+          <h2>主持人</h2>
+          <div className="fy-row">
+            <SettingTip label="模型" tip="选定后可通过刷新探测本机 CLI 实际可用性。" />
+            <div className="fy-row-ctrl">
+              <Button type="button" variant="outline" size="sm" disabled={s.busy || s.discovering} onClick={() => void run({ command: 'settings.refresh-models', payload: {} })}>
+                <RotateCw size={14} />刷新模型
+              </Button>
+              <Choice
+                id="actual-model"
+                label="模型选择"
+                value={value.modelId || 'none'}
+                onChange={v => update('modelId', v)}
+                options={[{ value: 'none', label: '未选择' }, ...s.models.filter(m => m.availability !== 'Unavailable').map(m => ({ value: m.id, label: cleanModelLabel(m.label) }))]}
+              />
+            </div>
+          </div>
+          <div className="fy-row">
+            <SettingTip label="朗读音色" tip="选择主持朗读使用的本地或在线音色。" />
+            <div className="fy-row-ctrl">
+              <Button type="button" variant="outline" size="sm" disabled={s.busy || !value.voiceId || value.voiceId === 'none'} onClick={() => void run({ command: 'settings.preview-selected-voice', payload: { text: value.voiceId } })}>
+                试听
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.check-voices', payload: {} })}>
+                检测
+              </Button>
+              <Choice
+                id="actual-voice"
+                label="朗读音色"
+                value={value.voiceId || 'none'}
+                onChange={v => update('voiceId', v)}
+                options={[{ value: 'none', label: '未选择' }, ...s.voices.map(v => ({ value: v.id, label: v.label }))]}
+              />
+            </div>
+          </div>
+          <div className="fy-row">
+            <SettingTip label="自动朗读" tip="助手回复生成时自动流式朗读。" />
+            <div className="fy-row-ctrl">
+              <Toggle id="actual-autoread" label="" checked={value.autoRead} onChange={v => update('autoRead', v)} />
+            </div>
+          </div>
+          <div className="fy-row">
+            <SettingTip label="上下文长度" tip="单局对话与参考资料上下文令牌上限。" />
+            <div className="fy-row-ctrl">
+              <Input id="actual-context" aria-label="上下文长度" type="number" min={8192} max={2000000} value={value.contextTokens} onChange={e => update('contextTokens', Number(e.target.value))} />
+            </div>
+          </div>
+        </section>
+
+        <section className="fy-grp fy-glass">
+          <h2>外观</h2>
+          <div className="fy-row">
+            <SettingTip label="主题" tip="在夜场深色与日场浅色之间切换。" />
+            <div className="fy-row-ctrl">
+              <div className="fy-seg" role="group" aria-label="主题">
+                <button type="button" aria-pressed={!value.lightTheme} onClick={() => update('lightTheme', false)}>夜场</button>
+                <button type="button" aria-pressed={value.lightTheme} onClick={() => update('lightTheme', true)}>日场</button>
+              </div>
+            </div>
+          </div>
+          <div className="fy-row">
+            <SettingTip label="对话宽度" tip="控制字幕与记录阅读宽度。" />
+            <div className="fy-row-ctrl">
+              <div className="fy-seg" role="group" aria-label="对话宽度">
+                {([['Standard', '标准'], ['Wide', '宽'], ['Full', '全宽']] as const).map(([v, label]) => (
+                  <button key={v} type="button" aria-pressed={(value.chatWidth ?? 'Standard') === v} onClick={() => update('chatWidth', v)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="fy-row">
+            <SettingTip label="界面缩放" tip="调整界面整体显示缩放倍率。" />
+            <div className="fy-row-ctrl">
+              <Choice
+                id="actual-zoom"
+                label="界面缩放"
+                value={String(value.zoom)}
+                onChange={v => update('zoom', Number(v))}
+                options={[0.8, 1, 1.25, 1.5, 2].map(v => ({ value: String(v), label: Math.round(v * 100) + '%' }))}
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="fy-grp fy-glass">
+          <h2>平板</h2>
+          <div className="fy-row">
+            <SettingTip label="局域网连接" tip="控制局域网平板同步服务的启停。" />
+            <div className="fy-row-ctrl">
+              <span style={{ color: state.tablet?.running ? 'var(--ok)' : 'var(--ink3)', fontSize: 14 }}>
+                {state.tablet?.running ? `已开 · ${state.tablet.localUrl.replace(/^https?:\/\//, '')}` : '已关闭'}
+              </span>
+              <Button type="button" variant="outline" size="sm" disabled={!state.tablet} onClick={() => void run({ command: 'tablet.toggle', payload: {} })}>
+                {state.tablet?.running ? '关闭服务' : '开启服务'}
+              </Button>
+            </div>
+          </div>
+          {state.tablet?.running && (
+            <>
+              <div className="fy-row">
+                <SettingTip label="局域网地址" tip="切换提供给平板连接的本机网卡地址。" />
+                <div className="fy-row-ctrl">
+                  <Choice
+                    label="局域网地址"
+                    value={state.tablet.selectedAddress ?? state.tablet.localUrl}
+                    options={state.tablet.addresses ?? [state.tablet.localUrl]}
+                    onChange={v => {
+                      const row = state.tablet?.addresses?.indexOf(v) ?? -1
+                      if (row >= 0) void run({ command: 'tablet.edit', payload: { operation: 'address', row, column: 0, desired: true } })
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="fy-row">
+                <SettingTip label="连接快捷操作" tip={state.tablet.localUrl} />
+                <div className="fy-row-ctrl">
+                  <Button type="button" variant="outline" size="sm" onClick={() => void run({ command: 'tablet.copy', payload: {} })}>复制连接</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void run({ command: 'tablet.open', payload: {} })}>打开连接</Button>
+                </div>
+              </div>
+              <TabletGrants state={state} run={run} />
+            </>
+          )}
+
+          <details className="fy-fold">
+            <summary><span>解析工具与诊断</span><ChevronDown size={16} /></summary>
+            <div className="fy-fold-body">
+              <div className="fy-row">
+                <SettingTip label="文档工具路径" tip={s.mineruExecutable || '未指定'} />
+                <div className="fy-row-ctrl">
+                  <Button type="button" variant="outline" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.pick-mineru', payload: {} })}>选择文件</Button>
+                  <Button type="button" variant="ghost" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.clear-mineru', payload: {} })}>清空</Button>
+                </div>
+              </div>
+              <div className="fy-row">
+                <SettingTip label="备用 OCR 解释器" tip={s.ocrPythonPath || '使用系统默认'} />
+                <div className="fy-row-ctrl">
+                  <Button type="button" variant="outline" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.pick-ocr', payload: {} })}>选择文件</Button>
+                  <Button type="button" variant="ghost" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.clear-ocr', payload: {} })}>清空</Button>
+                </div>
+              </div>
+              <div className="fy-row">
+                <SettingTip label="诊断日志" tip="仅导出到本机，需原生确认。" />
+                <div className="fy-row-ctrl">
+                  <Button type="button" variant="outline" size="sm" disabled={!s.canExportLogs || s.busy} onClick={() => void run({ command: 'settings.export-logs', payload: {} })}>导出日志</Button>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <details className="fy-fold">
+            <summary><span>固定提示词</span><ChevronDown size={16} /></summary>
+            <div className="fy-fold-body">
+              <Textarea aria-label="主持固定提示词" readOnly rows={4} value={s.hostPrompt ?? ''} />
+              <Textarea aria-label="流程起草提示词" readOnly rows={4} value={s.flowPrompt ?? ''} />
+            </div>
+          </details>
+        </section>
+
+        <footer className="fy-settings-foot">
+          <span role="status" className="muted">{s.status}</span>
+          <Button type="submit" disabled={s.busy || !value.modelId || value.modelId === 'none' || !value.voiceId || value.voiceId === 'none'}>
+            保存设置
+          </Button>
+        </footer>
+      </div>
+    </form>
+  )
+}
+
+const wizardSteps = ['选文件夹', '分清材料', '提取文本', '核对流程', '完成导入']
+const wizardStepKeys = ['Folder', 'Groups', 'Extracting', 'Flow', 'Done']
+
+function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) {
+  const w = state.wizard
+  if (!w) return <p role="alert" className="production-error">导入服务未连接。</p>
+  function edit(operation: PcWizardEdit['operation'], value: string, row = 0, column = 0, cell = 0) {
+    void run({ command: 'wizard.edit', payload: { operation, value, row, column, cell } })
+  }
+  const disabled = w.busy
+  const activeIdx = Math.max(0, wizardStepKeys.indexOf(w.step))
+  const progressPct = Math.round(((activeIdx + 1) / wizardSteps.length) * 100)
+  const backAction = w.actions.find(a => a.command === 'wizard.back')
+  const nextAction = w.actions.find(a => a.command === 'wizard.next')
+  const finishAction = w.actions.find(a => a.command === 'wizard.finish')
+  const inlineActions = w.actions.filter(a => a.command !== 'wizard.back' && a.command !== 'wizard.next' && a.command !== 'wizard.finish' && a.command !== 'wizard.cancel')
+  const nextStepTitle = wizardSteps[activeIdx + 1]
+
+  return (
+    <div className="fy-wizard">
+      <div className="fy-steps" aria-label="导入步骤">
+        {wizardSteps.map((s, i) => {
+          const isCur = i === activeIdx
+          const isDone = i < activeIdx
+          return (
+            <div
+              key={s}
+              className={'fy-fr' + (isDone ? ' done' : '') + (isCur ? ' cur' : '')}
+              aria-current={isCur ? 'step' : undefined}
+            >
+              <small>{isCur ? `${toCnNum(i + 1)} · 进行中` : toCnNum(i + 1)}</small>
+              <span className="fy-fr-title">{s}</span>
+              {isCur && <span className="fy-fr-bar" style={{ width: `${progressPct}%` }} />}
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="fy-wiz-grid">
+        <section className="fy-wiz-main fy-glass production-wizard-edit">
+          <h2>{wizardSteps[activeIdx] ?? w.label}</h2>
+          <p className="fy-wiz-hint" role="status">{w.status || w.progress || w.label}</p>
+
+          {inlineActions.length > 0 && (
+            <div className="production-action-strip">
+              {inlineActions.map(a => <ActionButton key={a.command} action={a} run={run} variant="outline" size="sm" />)}
+            </div>
+          )}
+
+          {w.step === 'Folder' && (
+            <fieldset disabled={disabled}>
+              <label>名称<Input key={w.title} defaultValue={w.title} maxLength={256} onBlur={e => { if (e.target.value !== w.title) edit('title', e.target.value) }} /></label>
+              <label>人数<select aria-label="人数" value={String(w.playerCount)} onChange={e => edit('players', e.target.value)}>{[4, 5, 6].map(n => <option key={n}>{n}</option>)}</select></label>
+            </fieldset>
+          )}
+
+          {w.step === 'Groups' && (
+            <fieldset disabled={disabled}>
+              <table className="fy-table">
+                <thead>
+                  <tr><th>材料</th><th>页数</th><th>归类</th></tr>
+                </thead>
+                <tbody>
+                  {w.groups.map((g, i) => (
+                    <tr key={i}>
+                      <td>{g.name}</td>
+                      <td>{g.pageCount}</td>
+                      <td>
+                        <Choice
+                          label={'分类 ' + (i + 1)}
+                          value={g.kind}
+                          onChange={v => edit('group-kind', v, i)}
+                          options={(g.options ?? []).map(o => ({ value: o.value, label: o.label }))}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </fieldset>
+          )}
+
+          {w.step === 'Flow' && (
+            <fieldset disabled={disabled}>
+              {w.hasBlankFiles && <label><input type="checkbox" checked={w.blankFilesConfirmed ?? false} onChange={e => edit('blank-confirm', String(e.target.checked))} />确认未识别文件为空白或插图</label>}
+              {(w.layers ?? []).map((p, i) => (
+                <label key={i}>{p.label}<select aria-label={'分层 ' + (i + 1)} value={p.value} onChange={e => edit('layer', e.target.value, i)}>{p.options.map(o => <option key={o}>{o}</option>)}</select></label>
+              ))}
+              <details><summary>起草依据页</summary>{(w.draftPages ?? []).map((p, i) => <label key={i}><input type="checkbox" checked={p.checked} onChange={e => edit('draft-page', String(e.target.checked), i)} />{p.label}</label>)}</details>
+              {w.flow.map((step, i) => (
+                <section className="production-wizard-row" key={i}>
+                  <label>环节 {i + 1} 标题<Input key={step.title} defaultValue={step.editable ? step.title : ''} maxLength={256} onBlur={e => { if (e.target.value !== (step.editable ? step.title : '')) edit('flow-title', e.target.value, i) }} /></label>
+                  <label>类别<select value={step.kind} onChange={e => edit('flow-kind', e.target.value, i)}>{(step.options ?? []).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+                  {!step.editable && <p role="alert">{step.hint}</p>}
+                  <label>提示<Textarea key={step.hint} defaultValue={step.editable ? step.hint : ''} maxLength={4096} onBlur={e => { if (e.target.value !== (step.editable ? step.hint : '')) edit('flow-hint', e.target.value, i) }} /></label>
+                  {step.conditionsRemoved && <p role="alert">条件需要重新确认</p>}
+                  <label>条件（每行一条）<Textarea key={step.conditions} defaultValue={step.conditions ?? ''} maxLength={4096} onBlur={e => { if (e.target.value !== (step.conditions ?? '')) edit('flow-conditions', e.target.value, i) }} /></label>
+                  {(step.materials ?? []).map((m, j) => <label key={j}><input type="checkbox" checked={m.checked} onChange={e => edit('flow-material', String(e.target.checked), i, j)} />{m.label}</label>)}
+                  <div className="production-action-strip">
+                    <Button type="button" variant="outline" size="sm" disabled={i === 0} onClick={() => edit('flow-move', 'up', i)}>上移</Button>
+                    <Button type="button" variant="outline" size="sm" disabled={i === w.flow.length - 1} onClick={() => edit('flow-move', 'down', i)}>下移</Button>
+                    <Button type="button" variant="outline" size="sm" disabled={!step.canDelete} onClick={() => edit('flow-delete', '', i)}>删除环节</Button>
+                  </div>
+                </section>
+              ))}
+            </fieldset>
+          )}
+
+          {w.step === 'Done' && (
+            <fieldset disabled={disabled}>
+              {(w.cards ?? []).map((g, i) => (
+                <section className="production-wizard-row" key={i}>
+                  <h3>{g.name}</h3>
+                  <label><input type="checkbox" checked={g.requiresGrant} onChange={e => edit('card-grant', String(e.target.checked), i)} />按角色领取</label>
+                  <label><input type="checkbox" checked={g.flipped} onChange={e => edit('card-flip', String(e.target.checked), i)} />翻转版面</label>
+                  {g.sheets.map((s, j) => (
+                    <section className="production-wizard-row" key={j}>
+                      <h4>{s.name}</h4>
+                      <label>行数<select value={s.rows} onChange={e => edit('card-rows', e.target.value, i, j)}>{Array.from({ length: 8 }, (_, n) => <option key={n}>{n + 1}</option>)}</select></label>
+                      <label>列数<select value={s.columns} onChange={e => edit('card-columns', e.target.value, i, j)}>{Array.from({ length: 8 }, (_, n) => <option key={n}>{n + 1}</option>)}</select></label>
+                      {s.hasFace && <label><input type="checkbox" checked={s.mirrored} onChange={e => edit('card-mirror', String(e.target.checked), i, j)} />左右镜像</label>}
+                      {s.cells.map((c, k) => (
+                        <div key={k} className="production-action-strip">
+                          <label><input type="checkbox" checked={c.present} onChange={e => edit('card-present', String(e.target.checked), i, j, k)} />{c.label}</label>
+                          {g.requiresGrant && c.present && (
+                            <select aria-label={'领取者 ' + c.label} value={c.recipient} onChange={e => edit('card-recipient', e.target.value, i, j, k)}>
+                              {g.roles.map(role => <option key={role}>{role}</option>)}
+                            </select>
+                          )}
+                        </div>
+                      ))}
+                    </section>
+                  ))}
+                </section>
+              ))}
+            </fieldset>
+          )}
+        </section>
+
+        <aside className="fy-wiz-side fy-glass" aria-label="导入摘要">
+          <h3>
+            <span>{w.title || '新剧本'}</span>
+            <span>{w.playerCount} 人</span>
+          </h3>
+          <div className="fy-prog"><b style={{ width: `${progressPct}%` }} /></div>
+          <div className="fy-thumbs">
+            {Array.from({ length: 6 }, (_, i) => {
+              const g = w.groups[i]
+              return <i key={i}>{g ? `${g.pageCount}p` : ''}</i>
+            })}
+          </div>
+          {w.readiness && <div className="fy-wiz-todo">{w.readiness}</div>}
+        </aside>
+      </div>
+
+      <footer className="fy-wiz-foot">
+        <div>
+          {backAction && isEmptyCommand(backAction.command) && (
+            <Button variant="outline" disabled={!backAction.enabled} onClick={() => void run({ command: 'wizard.back', payload: {} })}>
+              <ArrowLeft size={15} />
+              上一步
+            </Button>
+          )}
+        </div>
+        <div>
+          {nextAction && isEmptyCommand(nextAction.command) && (
+            <Button disabled={!nextAction.enabled} onClick={() => void run({ command: 'wizard.next', payload: {} })}>
+              {nextStepTitle ? `下一步 · ${nextStepTitle}` : '下一步'}
+              <ArrowRight size={15} />
+            </Button>
+          )}
+          {!nextAction && finishAction && isEmptyCommand(finishAction.command) && (
+            <Button disabled={!finishAction.enabled} onClick={() => void run({ command: 'wizard.finish', payload: {} })}>
+              {finishAction.label}
+              <Check size={15} />
+            </Button>
+          )}
+        </div>
+      </footer>
+    </div>
+  )
+}
+
+export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
+  const state = useSyncExternalStore(adapter.subscribeShell, adapter.getShellState, adapter.getShellState)
+  const [error, setError] = useState('')
+  const [optimisticPage, setOptimisticPage] = useState<PcShellSnapshot['page'] | null>(null)
+  const [optimisticLight, setOptimisticLight] = useState<boolean | null>(null)
+  const [logOpen, setLogOpen] = useState(false)
+  const [stageControlOpen, setStageControlOpen] = useState(false)
+  const [modelOverride, setModelOverride] = useState('')
+  const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high' | 'xhigh'>('default')
+  const narrowDrawer = useMediaQuery('(max-width: 960px)')
+  const prevHostPage = useRef<PcShellSnapshot['page'] | null>(null)
+  const spaceHeldRef = useRef(false)
+  const pendingStopRef = useRef(false)
+  const isListeningRef = useRef(false)
+  isListeningRef.current = !!state?.host.isListening
+  const prevInActiveHostRef = useRef(false)
+
+  useEffect(() => {
+    void adapter.readShellState().catch(() => {})
+    return () => adapter.dispose()
+  }, [adapter])
+
+  useEffect(() => {
+    if (!state) return
+    if (optimisticPage && (state.page === optimisticPage || (prevHostPage.current !== null && state.page !== prevHostPage.current && state.page === 'wizard'))) {
+      setOptimisticPage(null)
+    }
+    prevHostPage.current = state.page
+    if (optimisticLight !== null && state.setup.lightTheme === optimisticLight) {
+      setOptimisticLight(null)
+    }
+  }, [state, optimisticPage, optimisticLight])
+
+  const effectivePage = optimisticPage ?? state?.page ?? 'library'
+  const effectiveLight = optimisticLight ?? state?.setup.lightTheme ?? false
+  const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
+  const hasControls = !!state && hasStageControlContent(state)
+  const showStageControlTrigger = inActiveHost && hasControls && (logOpen || narrowDrawer)
+
+  useEffect(() => {
+    if (state) document.documentElement.dataset.theme = effectiveLight ? 'light' : 'dark'
+  }, [state, effectiveLight])
+
+  const run: Run = useCallback(async request => {
+    setError('')
+    try { await adapter.command(request); return true }
+    catch { setError('命令未确认，请核对当前宿主状态后重试。'); return false }
+  }, [adapter])
+
+  useEffect(() => {
+    if (state?.host.isListening && pendingStopRef.current) {
+      pendingStopRef.current = false
+      void run({ command: 'voice.toggle', payload: {} })
+    }
+  }, [state?.host.isListening, run])
+
+  useEffect(() => {
+    const wasInActiveHost = prevInActiveHostRef.current
+    prevInActiveHostRef.current = inActiveHost
+    if (wasInActiveHost && !inActiveHost) {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false
+        if (isListeningRef.current) {
+          pendingStopRef.current = false
+          void run({ command: 'voice.toggle', payload: {} })
+        } else {
+          pendingStopRef.current = true
+        }
+      } else if (isListeningRef.current) {
+        pendingStopRef.current = false
+        void run({ command: 'voice.toggle', payload: {} })
+      }
+    }
+  }, [inActiveHost, run])
+
+  useEffect(() => {
+    if (!showStageControlTrigger && stageControlOpen) {
+      setStageControlOpen(false)
+    }
+  }, [showStageControlTrigger, stageControlOpen])
+
+  function handleHeaderMouseDown(e: MouseEvent<HTMLElement>) {
+    if (e.button !== 0) return
+    if ((e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"]')) return
+    void run({ command: 'window.drag', payload: {} })
+  }
+  function handleHeaderDoubleClick(e: MouseEvent<HTMLElement>) {
+    if ((e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"]')) return
+    void run({ command: 'window.maximize', payload: {} })
+  }
+  function navigate(id: 'library' | 'host' | 'settings') {
+    setOptimisticPage(id)
+    void run({ command: ('nav.' + id) as 'nav.library' | 'nav.host' | 'nav.settings', payload: {} })
+  }
+  function toggleTheme() {
+    if (!state) return
+    const next = !effectiveLight
+    setOptimisticLight(next)
+    const s = state.setup
+    void run({
+      command: 'settings.save',
+      payload: {
+        modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: next,
+        zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard'
+      }
+    })
+  }
+
+  if (!state) return <div className="app-shell fy-shell"><p role="status" style={{ padding: 24 }}>正在连接宿主服务…</p></div>
+
+  const candidates = state.setup.models.filter(m => m.availability !== 'Unavailable')
+  const model = modelOverride || state.setup.modelId
+  const currentModelObj = candidates.find(m => m.id === model)
+  const supported = currentModelObj?.supportedReasoningEfforts ?? []
+  const selectedEffort = effort === 'default' || supported.includes(effort) ? effort : 'default'
+  const modelLabel = currentModelObj ? cleanModelLabel(currentModelObj.label) : (model && model !== 'none' ? model : '未选模型')
+  const effortSuffix = effortShortLabels[selectedEffort]
+  const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
+
+  return (
+    <TooltipProvider>
+      <div className="app-shell fy-shell" data-testid="production-app" data-theme={effectiveLight ? 'light' : 'dark'}>
+        <header className="app-bar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
+          <div className="fy-mark" aria-hidden="true">
+            <img src={logoUrl} alt="" />
+          </div>
+          <nav className="app-nav" aria-label="主导航">
+            {([
+              { id: 'library', label: '剧本库' },
+              { id: 'host', label: '主持' },
+              { id: 'settings', label: '设置' }
+            ] as const).map(({ id, label }) => {
+              const active = effectivePage === id || (effectivePage === 'wizard' && id === 'library')
+              return (
+                <Button
+                  key={id}
+                  variant={active ? 'secondary' : 'ghost'}
+                  className="nav-button"
+                  aria-current={effectivePage === id ? 'page' : undefined}
+                  onClick={() => navigate(id)}
+                >
+                  {label}
+                </Button>
+              )
+            })}
+          </nav>
+          <div className="app-actions">
+            {effectivePage === 'host' && (
+              <>
+                {state.session.hasSession && state.session.title && (
+                  <span className="fy-session-meta">{state.session.title} · {state.session.label}</span>
+                )}
+                {state.session.hasSession && state.session.state !== 'Prepared' && (
+                  <>
+                    <button
+                      type="button"
+                      className={'fy-pill' + (logOpen ? ' is-active' : '')}
+                      aria-pressed={logOpen}
+                      onClick={() => setLogOpen(v => !v)}
+                    >
+                      记录
+                    </button>
+                    {showStageControlTrigger && (
+                      <button
+                        type="button"
+                        className={'fy-pill' + (stageControlOpen ? ' is-active' : '')}
+                        aria-label={state.session.pendingMaterials.length > 0 ? `场控（${state.session.pendingMaterials.length} 项待发）` : '场控'}
+                        aria-expanded={stageControlOpen}
+                        onClick={() => setStageControlOpen(v => !v)}
+                      >
+                        <SlidersHorizontal size={13} />
+                        <span>场控</span>
+                        {state.session.pendingMaterials.length > 0 && (
+                          <span className="fy-pill-badge">{state.session.pendingMaterials.length}</span>
+                        )}
+                      </button>
+                    )}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" className="fy-pill fy-model-trigger" aria-label="模型与思考档位">
+                          <span>{effortSuffix ? `${modelLabel} · ${effortSuffix}` : modelLabel}</span>
+                          <ChevronDown size={13} />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="composer-model-menu">
+                        <DropdownMenuLabel>主持模型</DropdownMenuLabel>
+                        <DropdownMenuRadioGroup value={model || 'none'} onValueChange={v => { setModelOverride(v); setEffort('default') }}>
+                          <DropdownMenuRadioItem value="none">未选择模型</DropdownMenuRadioItem>
+                          {candidates.map(m => (
+                            <DropdownMenuRadioItem key={m.id} value={m.id}>
+                              {cleanModelLabel(m.label)}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuLabel>思考档位</DropdownMenuLabel>
+                        <DropdownMenuRadioGroup value={selectedEffort} onValueChange={v => setEffort(v as typeof effort)}>
+                          <DropdownMenuRadioItem value="default">默认</DropdownMenuRadioItem>
+                          {(['low', 'medium', 'high', 'xhigh'] as const).map(e => (
+                            <DropdownMenuRadioItem key={e} value={e} disabled={!supported.includes(e)}>
+                              {effortLabels[e]}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                )}
+                {pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
+                  <button
+                    type="button"
+                    className="fy-pill"
+                    disabled={!pauseResumeAction.enabled}
+                    onClick={() => void run({ command: 'session.pause-resume', payload: {} })}
+                  >
+                    {pauseResumeAction.label}
+                  </button>
+                )}
+              </>
+            )}
+
+            {effectivePage === 'library' && (
+              <button
+                type="button"
+                className="fy-pill fy-import-top"
+                onClick={() => void run({ command: 'wizard.open', payload: {} })}
+              >
+                导入剧本
+              </button>
+            )}
+
+            {effectivePage === 'wizard' && (
+              <button
+                type="button"
+                className="fy-pill"
+                onClick={() => void run({ command: 'wizard.cancel', payload: {} })}
+              >
+                取消导入
+              </button>
+            )}
+
+            <Hint label="切换主题">
+              <Button variant="ghost" size="icon" aria-label="切换主题" onClick={toggleTheme}>
+                {effectiveLight ? <Moon size={16} /> : <Sun size={16} />}
+              </Button>
+            </Hint>
+
+            <div className="window-controls">
+              <Button variant="ghost" size="icon" aria-label="最小化" onClick={() => void run({ command: 'window.minimize', payload: {} })}><Minus size={14} /></Button>
+              <Button variant="ghost" size="icon" aria-label="最大化或还原" onClick={() => void run({ command: 'window.maximize', payload: {} })}><Maximize2 size={13} /></Button>
+              <Button variant="ghost" size="icon" className="window-close" aria-label="关闭" onClick={() => void run({ command: 'window.close', payload: {} })}><X size={14} /></Button>
+            </div>
+          </div>
+        </header>
+
+        {error && <p className="production-error" role="alert">{error}</p>}
+
+        <main className="app-main">
+          {effectivePage === 'host' ? (
+            <ProductionHost
+              key={state.session.sessionId ?? 'empty'}
+              state={state}
+              run={run}
+              logOpen={logOpen}
+              narrowDrawer={narrowDrawer}
+              stageControlOpen={stageControlOpen}
+              setStageControlOpen={setStageControlOpen}
+              model={model}
+              effort={selectedEffort}
+              spaceHeldRef={spaceHeldRef}
+              pendingStopRef={pendingStopRef}
+            />
+          ) : effectivePage === 'settings' ? (
+            <ProductionSettings state={state} run={run} />
+          ) : effectivePage === 'wizard' ? (
+            <ProductionWizard state={state} run={run} />
+          ) : (
+            <ProductionLibrary adapter={adapter} run={run} />
+          )}
+        </main>
+      </div>
+    </TooltipProvider>
+  )
+}

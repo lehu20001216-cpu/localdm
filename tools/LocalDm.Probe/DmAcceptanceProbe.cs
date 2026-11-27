@@ -6,7 +6,7 @@ using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
-using LocalDm.Infrastructure.Magpie;
+using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Storage;
 
 namespace LocalDm.Infrastructure.Probe;
@@ -16,7 +16,7 @@ namespace LocalDm.Infrastructure.Probe;
 ///
 /// 它不另写一套消息拼装或压缩逻辑：拉起来的都是真实的 HostViewModel，
 /// 提问、自动压缩、手动压缩、存档、恢复全走软件自己的那条路径。
-/// 模型用真实的 MagpieGateway（地址、model ID、caller key 取自用户的设置），
+/// 模型使用用户明确选择的真实 CLI，
 /// 朗读换成一个不出声的替身，上下文长度只在内存里改。
 /// </summary>
 public static class DmAcceptanceProbe
@@ -73,9 +73,9 @@ public static class DmAcceptanceProbe
         }
 
         var settingsStore = new SettingsStore(settingsPath, Path.Combine(dataRoot, "secrets"));
-        var userSettings = settingsStore.Load();
+        var userSettings = ModelSettingsMigration.Normalize(settingsStore.Load());
         var modelOverride = ArgumentValue(args, "--model");
-        Console.WriteLine($"模型：{userSettings.ModelId}（地址 {userSettings.MagpieBaseUri}）");
+        Console.WriteLine($"模型：{userSettings.ModelId}（来源 {userSettings.ModelProvider}）");
         if (modelOverride is not null)
         {
             // 上游聚合路由（auto/…、group/auto-…）会把 system 消息丢掉，
@@ -683,13 +683,8 @@ public static class DmAcceptanceProbe
         string? modelOverride)
     {
         var settingsStore = new SettingsStore(settingsPath, Path.Combine(dataRoot, "secrets"));
-        var seed = settingsStore.Load();
-        var rawMagpie = new MagpieGateway
-        {
-            BaseUri = seed.MagpieBaseUri,
-            CallerKey = settingsStore.LoadCallerKey(seed.CallerKeyRef),
-        };
-        var tracker = new TrackingMagpieGateway(rawMagpie);
+        var seed = ModelSettingsMigration.Normalize(settingsStore.Load());
+        var tracker = new TrackingCliGateway(CompositeModelGateway.CreateDefault());
         var runDir = Path.GetDirectoryName(writer.Path)!;
 
         // ===== 第一局：常规问答（第 1–7 条、5 道未调参题、第 8 条揭秘） =====
@@ -885,7 +880,7 @@ public static class DmAcceptanceProbe
     private static async Task AskTrackedAsync(
         HostViewModel host,
         TranscriptWriter writer,
-        TrackingMagpieGateway tracker,
+        TrackingCliGateway tracker,
         string step,
         string text)
     {
@@ -916,14 +911,14 @@ public static class DmAcceptanceProbe
         public string? ThinkingDetail { get; set; }
     }
 
-    public sealed class TrackingMagpieGateway : IMagpieGateway
+    public sealed class TrackingCliGateway : IMagpieGateway
     {
         private readonly IMagpieGateway _inner;
         public List<TurnRecord> Records { get; } = new();
         public string CurrentStep { get; set; } = string.Empty;
         public string CurrentQuestion { get; set; } = string.Empty;
 
-        public TrackingMagpieGateway(IMagpieGateway inner) => _inner = inner;
+        public TrackingCliGateway(IMagpieGateway inner) => _inner = inner;
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
             _inner.ListModelsAsync(cancellationToken);
@@ -943,26 +938,9 @@ public static class DmAcceptanceProbe
             var questionLabel = isCompaction ? "【自动整理记忆】" : CurrentQuestion;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            MagpieCompletion? completion = null;
-            for (var attempt = 1; attempt <= 10; attempt++)
-            {
-                try
-                {
-                    completion = await _inner.CompleteWithUsageAsync(request, cancellationToken);
-                    break;
-                }
-                catch (DomainRuleException ex) when (ex.Message.Contains("429") || ex.Message.Contains("frequency") || ex.Message.Contains("rate_limit"))
-                {
-                    Console.WriteLine($"[{stepLabel}] 遇到 429 频率限制，等待 15 秒后重试（第 {attempt} 次）...");
-                    await Task.Delay(15000, cancellationToken);
-                }
-            }
-
+            // 跟踪器只记录所选 CLI 的一次调用，不应用旧 HTTP 网关重试策略。
+            var completion = await _inner.CompleteWithUsageAsync(request, cancellationToken);
             sw.Stop();
-            if (completion is null)
-            {
-                throw new InvalidOperationException($"[{stepLabel}] 多次重试仍遇到 429 频率限制。");
-            }
 
             var (leaked, detail) = CheckThinkingLeak(completion.Content);
             var record = new TurnRecord
@@ -1019,18 +997,12 @@ public static class DmAcceptanceProbe
         int? windowOverride = null,
         IMagpieGateway? gatewayOverride = null)
     {
-        var settingsStore = new SettingsStore(settingsPath, Path.Combine(dataRoot, "secrets"));
-        var seed = settingsStore.Load();
-        var magpie = gatewayOverride ?? new MagpieGateway
-        {
-            BaseUri = seed.MagpieBaseUri,
-            CallerKey = settingsStore.LoadCallerKey(seed.CallerKeyRef),
-        };
+        var gateway = gatewayOverride ?? CompositeModelGateway.CreateDefault();
         var store = new SessionStore(databasePath);
         store.InitializeAsync(CancellationToken.None).GetAwaiter().GetResult();
 
         return new HostViewModel(
-            new HostDirector(magpie, new SilentTts()),
+            new HostDirector(gateway, new SilentTts()),
             // 每次都从磁盘读当前设置：和软件里一样，设置页刚改的值立刻生效。
             // 验收要换模型或改窗口时，只在内存里覆盖，不写回用户的设置文件。
             () => EffectiveSettings(settingsPath, dataRoot, modelOverride, windowOverride),
@@ -1047,10 +1019,10 @@ public static class DmAcceptanceProbe
         string? modelOverride,
         int? windowOverride = null)
     {
-        var settings = new SettingsStore(settingsPath, Path.Combine(dataRoot, "secrets")).Load();
+        var settings = ModelSettingsMigration.Normalize(new SettingsStore(settingsPath, Path.Combine(dataRoot, "secrets")).Load());
         if (modelOverride is not null)
         {
-            settings = settings with { ModelId = modelOverride };
+            settings = ModelSettingsMigration.Select(settings, modelOverride);
         }
 
         return windowOverride is { } window ? settings with { ContextWindowTokens = window } : settings;

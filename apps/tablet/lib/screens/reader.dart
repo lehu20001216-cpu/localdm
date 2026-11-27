@@ -222,7 +222,7 @@ class _PageReaderState extends State<PageReader> {
   void _precache(int page) {
     final app = AppScope.of(context);
     for (var p = page - 2; p <= page + 2; p++) {
-      if (p >= 1 && p <= widget.pageCount && app.pageCached(p) && !_covered(p)) precacheImage(pageImage(widget.asset(p)), context);
+      if (p >= 1 && p <= widget.pageCount && app.pageAvailable(p, kind: widget.pageKeyPrefix) && !_covered(p)) precacheImage(pageImage(widget.asset(p)), context);
     }
   }
 
@@ -271,7 +271,7 @@ class _PageReaderState extends State<PageReader> {
         nextToOpen: widget.openedPages! + 1,
         onOpen: () => widget.onOpen!(p),
       );
-    } else if (isIOSPencilKitSupported) {
+    } else if (isIOSPencilKitSupported && app.pageAvailable(p, kind: widget.pageKeyPrefix)) {
       child = NativePencilPage(
         key: ValueKey('ios-page-${widget.pageKeyPrefix}-$p-${app.pencilSessionKey}-${app.pencilRoleKey}'),
         pageKey: '${widget.pageKeyPrefix}_$p',
@@ -291,7 +291,7 @@ class _PageReaderState extends State<PageReader> {
         key: ValueKey('page-$p'),
         asset: widget.asset(p),
         page: p,
-        available: app.pageCached(p),
+        available: app.pageAvailable(p, kind: widget.pageKeyPrefix),
         night: app.night,
         allowInk: widget.allowText,
         inkPageKey: '${widget.pageKeyPrefix}_$p',
@@ -563,7 +563,7 @@ class _PageViewerState extends State<PageViewer> {
                 widget.onPage(_page);
               },
               itemBuilder: (context, i) {
-                if (isIOSPencilKitSupported) {
+                if (isIOSPencilKitSupported && app.pageAvailable(i + 1, kind: widget.pageKeyPrefix)) {
                   final pageNum = i + 1;
                   return Padding(
                     padding: const EdgeInsets.all(16),
@@ -595,7 +595,7 @@ class _PageViewerState extends State<PageViewer> {
                         child: _Page(
                           asset: widget.asset(i + 1),
                           page: i + 1,
-                          available: app.pageCached(i + 1),
+                          available: app.pageAvailable(i + 1, kind: widget.pageKeyPrefix),
                           night: app.night,
                           allowInk: widget.allowInk,
                           inkPageKey: '${widget.pageKeyPrefix}_${i + 1}',

@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Net;
-using System.Net.Sockets;
 
 namespace LocalDm.Tests;
 
@@ -18,6 +16,7 @@ internal sealed class TabletBlazorHost : IDisposable
     private readonly Process _process;
     private readonly string _directory;
     private readonly int _port;
+    private int _disposed;
 
     private TabletBlazorHost(Process process, string directory, int port)
     {
@@ -35,7 +34,6 @@ internal sealed class TabletBlazorHost : IDisposable
         var directory = Path.Combine(Path.GetTempPath(), "localdm-tablet-host-" + Guid.NewGuid().ToString("N"));
         Publish(projectPath, directory);
 
-        var port = FreePort();
         var startInfo = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = directory,
@@ -45,7 +43,11 @@ internal sealed class TabletBlazorHost : IDisposable
         };
         startInfo.ArgumentList.Add(Path.Combine(directory, "LocalDm.Tablet.dll"));
         startInfo.ArgumentList.Add("--urls");
-        startInfo.ArgumentList.Add($"http://127.0.0.1:{port}");
+        startInfo.ArgumentList.Add(TabletTestEndpoint.ListenUrl);
+        startInfo.ArgumentList.Add("--Logging:LogLevel:Microsoft.Hosting.Lifetime");
+        startInfo.ArgumentList.Add("Information");
+        startInfo.ArgumentList.Add("--Logging:Console:FormatterName");
+        startInfo.ArgumentList.Add("simple");
 
         // 服务可以按环境变量切到真实剧本包模式。
         foreach (var (key, value) in environment ?? new Dictionary<string, string>())
@@ -54,34 +56,53 @@ internal sealed class TabletBlazorHost : IDisposable
         }
 
         var process = new Process { StartInfo = startInfo };
-        process.Start();
-        // 立即异步排空输出管道：管道满会让子进程挂住，测试永远等不到端口就绪。
-        _ = process.StandardOutput.ReadToEndAsync();
-        _ = process.StandardError.ReadToEndAsync();
-
-        var deadline = DateTime.UtcNow.AddSeconds(180);
-        while (DateTime.UtcNow < deadline)
+        var listening = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        process.OutputDataReceived += (_, e) =>
         {
-            if (process.HasExited)
+            // 只相信该子进程自己报告的实际绑定地址，不能把其他监听器误判为已就绪。
+            const string prefix = "Now listening on:";
+            var line = e.Data?.Trim();
+            if (line is not null && line.StartsWith(prefix, StringComparison.Ordinal)
+                && Uri.TryCreate(line[prefix.Length..].Trim(), UriKind.Absolute, out var address)
+                && address.Scheme == Uri.UriSchemeHttp && address.Host == "127.0.0.1" && address.Port > 0)
             {
-                throw new InvalidOperationException("探针应用提前退出（启动失败）。");
+                listening.TrySetResult(address.Port);
             }
+        };
+        // 两条输出管道都异步排空，避免子进程因日志缓冲区塞满而挂起。
+        process.ErrorDataReceived += (_, _) => { };
+        var started = false;
+        try
+        {
+            started = process.Start();
+            if (!started) throw new InvalidOperationException("探针应用未能启动。");
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
 
-            try
+            var deadline = DateTime.UtcNow.AddSeconds(180);
+            while (DateTime.UtcNow < deadline)
             {
-                using var probe = new TcpClient();
-                probe.Connect(IPAddress.Loopback, port);
-                return new TabletBlazorHost(process, directory, port);
+                if (process.HasExited)
+                    throw new InvalidOperationException($"探针应用提前退出（启动失败，退出码 {process.ExitCode}）。");
+                if (listening.Task.IsCompletedSuccessfully)
+                    return new TabletBlazorHost(process, directory, listening.Task.GetAwaiter().GetResult());
+                Thread.Sleep(50);
             }
-            catch (SocketException)
-            {
-                Thread.Sleep(250);
-            }
+            throw new TimeoutException("探针应用在 180 秒内没有报告实际监听端口。");
         }
-
-        process.Kill(entireProcessTree: true);
-        process.Dispose();
-        throw new TimeoutException("探针应用在 180 秒内没有监听端口。");
+        catch
+        {
+            if (started)
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                process.WaitForExit();
+            }
+            process.Dispose();
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
     private static void Publish(string projectPath, string directory)
@@ -127,23 +148,17 @@ internal sealed class TabletBlazorHost : IDisposable
         }
     }
 
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
-
     public void Dispose()
     {
+        // 停止服务专项测试显式释放后，using 再次释放也必须安全。
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try
         {
             if (!_process.HasExited)
             {
                 _process.Kill(entireProcessTree: true);
             }
+            _process.WaitForExit();
         }
         catch (InvalidOperationException)
         {
