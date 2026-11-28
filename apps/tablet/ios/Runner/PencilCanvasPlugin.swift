@@ -213,7 +213,7 @@ final class PencilImageCache {
     cache.setObject(image, forKey: key as NSString, cost: max(0, cost))
   }
 
-  func preload(urls: [String], deviceHeader: String?) {
+  func preload(urls: [String], deviceHeader: String?, secretHeader: String? = nil) {
     let limited = Array(urls.prefix(48))
     preloadQueue.async { [weak self] in
       guard let self = self else { return }
@@ -223,6 +223,9 @@ final class PencilImageCache {
         var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 10)
         if let device = deviceHeader, !device.isEmpty {
           request.setValue(device, forHTTPHeaderField: "X-LocalDm-Device")
+        }
+        if let secret = secretHeader, !secret.isEmpty {
+          request.setValue(secret, forHTTPHeaderField: "X-LocalDm-Secret")
         }
         let sem = DispatchSemaphore(value: 0)
         URLSession.shared.dataTask(with: request) { data, response, _ in
@@ -409,6 +412,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
   private(set) var pageKey: String
   private var imageUrl: String?
   private var deviceHeader: String?
+  private var secretHeader: String?
   private var backgroundStyle: String?
   private var nightMode: String
   private var zoomEnabled: Bool
@@ -440,6 +444,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     self.pageKey = (params["pageKey"] as? String) ?? "page_1"
     self.imageUrl = params["imageUrl"] as? String
     self.deviceHeader = params["deviceHeader"] as? String
+    self.secretHeader = params["secretHeader"] as? String
     self.backgroundStyle = params["backgroundStyle"] as? String
     self.nightMode = (params["nightMode"] as? String) ?? "off"
     self.zoomEnabled = (params["zoomEnabled"] as? Bool) ?? true
@@ -464,7 +469,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     } else if let bg = backgroundStyle, !bg.isEmpty {
       applyDraftPaper(bg)
     } else if let url = imageUrl, !url.isEmpty {
-      loadRemoteImage(urlString: url, deviceHeader: deviceHeader)
+      loadRemoteImage(urlString: url, deviceHeader: deviceHeader, secretHeader: secretHeader)
     }
 
     loadSavedDrawing()
@@ -741,7 +746,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     layoutContent()
   }
 
-  private func loadRemoteImage(urlString: String, deviceHeader: String?, retryAllowed: Bool = true) {
+  private func loadRemoteImage(urlString: String, deviceHeader: String?, secretHeader: String? = nil, retryAllowed: Bool = true) {
     currentTask?.cancel()
     currentTask = nil
     if let cached = PencilImageCache.shared.image(for: urlString) {
@@ -752,6 +757,9 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
     var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 10)
     if let device = deviceHeader, !device.isEmpty {
       request.setValue(device, forHTTPHeaderField: "X-LocalDm-Device")
+    }
+    if let secret = secretHeader, !secret.isEmpty {
+      request.setValue(secret, forHTTPHeaderField: "X-LocalDm-Secret")
     }
     let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
       guard let self = self else { return }
@@ -773,7 +781,7 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
         guard retryAllowed, self.imageUrl == urlString, self.rawImage == nil else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
           guard let self = self, self.imageUrl == urlString, self.rawImage == nil, self.currentTask == nil else { return }
-          self.loadRemoteImage(urlString: urlString, deviceHeader: deviceHeader, retryAllowed: false)
+          self.loadRemoteImage(urlString: urlString, deviceHeader: deviceHeader, secretHeader: secretHeader, retryAllowed: false)
         }
       }
     }
@@ -961,19 +969,22 @@ final class PencilCanvasPlatformView: NSObject, FlutterPlatformView, UIScrollVie
         applyRawImage(img)
       } else if let url = params["imageUrl"] as? String, !url.isEmpty {
         let header = params["deviceHeader"] as? String
+        let secret = params["secretHeader"] as? String
         if url != imageUrl {
           backgroundStyle = nil
           imageUrl = url
           reportedReadyKey = nil
           deviceHeader = header
+          secretHeader = secret
           if PencilImageCache.shared.image(for: url) == nil {
             rawImage = nil
             imageView.image = nil
           }
-          loadRemoteImage(urlString: url, deviceHeader: deviceHeader)
+          loadRemoteImage(urlString: url, deviceHeader: deviceHeader, secretHeader: secretHeader)
         } else if rawImage == nil && currentTask == nil {
           deviceHeader = header
-          loadRemoteImage(urlString: url, deviceHeader: deviceHeader)
+          secretHeader = secret
+          loadRemoteImage(urlString: url, deviceHeader: deviceHeader, secretHeader: secretHeader)
         }
       }
       if identityChanged {
@@ -1063,7 +1074,8 @@ final class PencilCanvasPlugin: NSObject {
       case "preloadImages":
         let urls = (args["urls"] as? [String]) ?? []
         let deviceHeader = args["deviceHeader"] as? String
-        PencilImageCache.shared.preload(urls: urls, deviceHeader: deviceHeader)
+        let secretHeader = args["secretHeader"] as? String
+        PencilImageCache.shared.preload(urls: urls, deviceHeader: deviceHeader, secretHeader: secretHeader)
         result(nil)
       default:
         result(FlutterMethodNotImplemented)

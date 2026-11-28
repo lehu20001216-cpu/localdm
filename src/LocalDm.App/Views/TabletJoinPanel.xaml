@@ -55,6 +55,10 @@
             <TextBlock Text="{Binding PrivateGrantStatus}" Style="{StaticResource ChatMeta}"
                        FontSize="{StaticResource TypeCaption}" Margin="0,4,0,0"
                        Visibility="{Binding PrivateGrantStatus, Converter={StaticResource NotEmptyToVisibility}}" />
+            <Button Content="撤销全部管理员" Command="{Binding ClearAdminsCommand}"
+                    Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}" HorizontalAlignment="Left" Margin="0,8,0,0"
+                    Visibility="{Binding HasSavedAdmins, Converter={StaticResource BoolToVisibility}}"
+                    ToolTip="清除本机已保存的全部平板管理员授权，即使平板尚未认领角色也会立即失效" />
             <!-- 平板关了浏览器或换 App 扫码会认不回角色：在这里释放后重新认领 -->
             <ItemsControl x:Name="TabletJoinedRoles" ItemsSource="{Binding JoinedRoles}" Margin="0,6,0,0">
                 <ItemsControl.ItemsPanel>

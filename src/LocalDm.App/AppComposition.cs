@@ -163,6 +163,14 @@ public sealed class AppComposition : IDisposable
             });
         }
 
+        tablet.Administration = new TabletAdministrationBridge(library, host.Session, System.Windows.Application.Current.Dispatcher,
+            LoadCurrentPackageAsync,
+            async package =>
+            {
+                var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
+                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package));
+            });
+
         host.Session.RestartRequested += async (_, package) =>
         {
             try

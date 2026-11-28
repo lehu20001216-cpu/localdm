@@ -127,12 +127,14 @@ function posterGradient(title: string): string {
 
 function TabletGrants({ state, run }: { state: PcShellSnapshot; run: Run }) {
   const t = state.tablet
-  if (!t?.running || !t.roles?.length) return null
-  const edit = (operation: 'address' | 'release-role' | 'admin' | 'grant', row: number, column = 0, desired = true) =>
+  const hasRoles = (t?.roles?.length ?? 0) > 0
+  const adminCount = t?.adminCount ?? 0
+  if (!t?.running || (!hasRoles && adminCount === 0)) return null
+  const edit = (operation: 'address' | 'release-role' | 'admin' | 'grant' | 'clear-admins', row: number, column = 0, desired = true) =>
     void run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
   return (
     <div className="tablet-grants">
-      {t.roles.map((role, i) => (
+      {(t.roles ?? []).map((role, i) => (
         <section key={i} className="production-wizard-row">
           <div className="production-action-strip">
             <strong>{role.label}</strong>
@@ -144,6 +146,11 @@ function TabletGrants({ state, run }: { state: PcShellSnapshot; run: Run }) {
           ))}
         </section>
       ))}
+      {adminCount > 0 && (
+        <div className="production-action-strip">
+          <Button size="sm" variant="outline" onClick={() => edit('clear-admins', 0, 0, false)}>撤销全部管理员（{adminCount}）</Button>
+        </div>
+      )}
       {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
     </div>
   )
@@ -331,7 +338,7 @@ function StageControlBody({
         </div>
       )}
 
-      {tablet?.running && (tablet.roles?.length ?? 0) > 0 && (
+      {tablet?.running && ((tablet.roles?.length ?? 0) > 0 || (tablet.adminCount ?? 0) > 0) && (
         <details className="fy-fold">
           <summary><span>专属卡授权</span><ChevronDown size={15} /></summary>
           <div className="fy-fold-body">

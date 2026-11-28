@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:localdm_tablet/data/api.dart';
 import 'package:localdm_tablet/data/app_state.dart';
 import 'package:localdm_tablet/data/models.dart';
@@ -36,6 +37,7 @@ void main() {
     final app = AppState();
     await tester.runAsync(() => app.load());
     app.stage = Stage.inGame;
+    app.isAdmin = true;
     app.ui = TableUi.fromJson({
       'phaseTitle': '投票',
       'phaseIndex': 4,
@@ -48,6 +50,7 @@ void main() {
       'controls': [
         {'kind': 'RevertPhase', 'label': '退回上一环', 'visible': true, 'enabled': true},
         {'kind': 'Reveal', 'label': '公开真相', 'visible': true, 'enabled': true},
+        {'kind': 'Complete', 'label': '结束本局', 'visible': true, 'enabled': true},
       ],
       'controlsNote': '可在平板或电脑上操作',
       'pendingMaterialCount': 0,
@@ -83,10 +86,32 @@ void main() {
     expect(find.text('退回上一环'), findsOneWidget);
     expect(find.text('公开真相'), findsOneWidget);
 
+    app.isAdmin = false;
+    app.notifyListeners();
+    await tester.pump();
+    expect(find.text('退回上一环'), findsNothing);
+    expect(find.text('公开真相'), findsNothing);
+    expect(find.text('匿名投票（已投 2 / 5）'), findsOneWidget);
+    app.isAdmin = true;
+    app.notifyListeners();
+    await tester.pump();
+
     await tester.tap(find.text('退回上一环'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.textContaining('确认退回到上一环节'), findsOneWidget);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('公开真相'));
+    await tester.tap(find.text('公开真相'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('确认公开全部真相'), findsOneWidget);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('结束本局'));
+    await tester.tap(find.text('结束本局'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('确认结束推进并进入复盘'), findsOneWidget);
   });
 
   testWidgets('handbook splits public flow and truth review toggle after unlock', (tester) async {
@@ -228,5 +253,28 @@ void main() {
     await tester.runAsync(() => state.poll());
     expect(state.ui.voteRoundId, 's1:vote:2');
     expect(state.hasVotedThisPhase, isFalse);
+  });
+
+  test('TabletApi persists device secret locally and sends both headers', () async {
+    SharedPreferences.setMockInitialValues({});
+    final first = await TabletApi.deviceSecret();
+    final second = await TabletApi.deviceSecret();
+    expect(first.length, 64);
+    expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(first), isTrue);
+    expect(second, first);
+
+    Map<String, String>? capturedHeaders;
+    final api = TabletApi(
+      Uri.parse('http://127.0.0.1:5188'),
+      'device-0123456789abcdef',
+      MockClient((req) async {
+        capturedHeaders = req.headers;
+        return http.Response('{}', 200);
+      }),
+      first,
+    );
+    await api.get('/tablet/catalog');
+    expect(capturedHeaders?['X-LocalDm-Device'], 'device-0123456789abcdef');
+    expect(capturedHeaders?['X-LocalDm-Secret'], first);
   });
 }

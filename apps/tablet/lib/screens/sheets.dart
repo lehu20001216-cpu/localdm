@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../data/app_state.dart';
@@ -120,7 +122,7 @@ Future<void> showPhaseSheet(BuildContext context) => _sheet(context, (context) {
       final app = AppScope.of(context);
       final ui = app.ui;
       final scheme = Theme.of(context).colorScheme;
-      final actionControls = ui.controls.where((c) => c.visible && c.kind != 'SubmitVote').toList();
+      final actionControls = ui.controls.where((c) => app.isAdmin && c.visible && c.kind != 'SubmitVote').toList();
       return _PhaseSheetBody(app: app, ui: ui, scheme: scheme, actionControls: actionControls);
     });
 
@@ -138,6 +140,60 @@ class _PhaseSheetBody extends StatefulWidget {
 class _PhaseSheetBodyState extends State<_PhaseSheetBody> {
   String? _selectedVoteTarget;
   bool _submitting = false;
+
+  Future<void> _administration(String action) async {
+    final api = widget.app.api;
+    if (api == null || _submitting) return;
+    final ui = widget.ui;
+    String? packageId;
+    if (action == 'open') {
+      try {
+        final response = await api.json('/tablet/packages');
+        if (!mounted) return;
+        final packages = (response?['packages'] as List?) ?? [];
+        packageId = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
+          title: const Text('选择剧本'),
+          children: [
+            for (final package in packages)
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, package['id'] as String),
+                  child: Text('${package['title']}（${package['playerCount']} 人）')),
+            if (packages.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('没有可开局的剧本。')),
+          ],
+        ));
+      } catch (_) {
+        if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('无法读取剧本列表。')));
+        return;
+      }
+      if (packageId == null || !mounted) return;
+    }
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(action == 'restart' ? '重新开始' : '切换剧本'),
+      content: const Text('操作后所有平板需要重新认领角色，管理员权限会保留在当前平板。确认继续？'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认')),
+      ],
+    ));
+    if (confirmed != true || !mounted) return;
+    setState(() => _submitting = true);
+    try {
+      final response = await api.post('/tablet/administration', {
+        'action': action, 'packageId': ?packageId,
+        'sessionId': ui.sessionId, 'contentGeneration': ui.contentGeneration,
+        'phaseId': ui.phaseId, 'expectedRevision': ui.revision,
+        'operationId': 'admin-${DateTime.now().microsecondsSinceEpoch}',
+      });
+      final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(data['message'] as String? ?? '操作失败')));
+        if (data['ok'] == true) Navigator.pop(context);
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('未收到结果，请刷新后检查当前状态。')));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
 
   Future<void> _confirmAndRunFlow(UiControl ctl) async {
     // 弹窗前锁定当前权威上下文，防止等待确认期间轮询刷新悄悄替换意图
@@ -266,6 +322,13 @@ class _PhaseSheetBodyState extends State<_PhaseSheetBody> {
                     onPressed: (!ctl.enabled || _submitting) ? null : () => _confirmAndRunFlow(ctl),
                     child: Text(ctl.label),
                   ),
+        ]),
+      ],
+      if (widget.app.isAdmin) ...[
+        const SizedBox(height: 16),
+        Wrap(spacing: 8, children: [
+          OutlinedButton(onPressed: _submitting ? null : () => _administration('open'), child: const Text('选择剧本')),
+          OutlinedButton(onPressed: _submitting ? null : () => _administration('restart'), child: const Text('重新开始')),
         ]),
       ],
       const SizedBox(height: 16),

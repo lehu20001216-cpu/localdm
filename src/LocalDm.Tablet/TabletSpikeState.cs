@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Tablet;
 
@@ -32,12 +34,18 @@ public sealed class TabletSpikeState
     private string? _startedSessionId;
 
     private readonly string? _grantStorePath;
+    private readonly string? _adminStorePath;
+    private readonly Dictionary<string, string> _adminCredentials = new(StringComparer.Ordinal);
 
     /// <param name="grantStorePath">专属卡授权的保存位置；为空时只存在内存里，软件重启后要重新授权。</param>
     public TabletSpikeState(ITabletContent content, string? grantStorePath = null)
     {
         Content = content;
         _grantStorePath = grantStorePath;
+        _adminStorePath = grantStorePath is null
+            ? null
+            : Path.Combine(Path.GetDirectoryName(grantStorePath) ?? string.Empty, "tablet-admins.json");
+        LoadAdmins();
         if (content is SwitchableTabletContent switchable)
         {
             // 换剧本：所有设备的认领与阅读状态一并清掉，页面自动回到选角色页或等待页。
@@ -68,7 +76,6 @@ public sealed class TabletSpikeState
             foreach (var session in _sessions.Values)
             {
                 session.RoleId = null;
-                session.IsAdmin = false;
                 session.SelectedCardId = null;
                 session.ReadingOffset = 0;
                 session.OpenedPages = 0;
@@ -372,7 +379,6 @@ public sealed class TabletSpikeState
             var session = Session(key);
             session.RoleId = roleId;
             // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
-            session.IsAdmin = false;
             session.SelectedCardId = null;
             session.ReadingOffset = 0;
             session.OpenedPages = 0;
@@ -397,7 +403,6 @@ public sealed class TabletSpikeState
             }
 
             session.RoleId = null;
-            session.IsAdmin = false;
             session.SelectedCardId = null;
             session.ReadingOffset = 0;
             session.OpenedPages = 0;
@@ -415,11 +420,22 @@ public sealed class TabletSpikeState
         {
             lock (_claimGate)
             {
-                return _sessions.Values
-                    .Where(s => s.IsAdmin && s.RoleId is not null)
-                    .Select(s => s.RoleId!)
+                return _sessions
+                    .Where(s => IsAdmin(s.Key) && s.Value.RoleId is not null)
+                    .Select(s => s.Value.RoleId!)
                     .Distinct(StringComparer.Ordinal)
                     .ToArray();
+            }
+        }
+    }
+
+    public int AdminCount
+    {
+        get
+        {
+            lock (_claimGate)
+            {
+                return _adminCredentials.Count;
             }
         }
     }
@@ -433,7 +449,15 @@ public sealed class TabletSpikeState
 
         lock (_claimGate)
         {
-            return _sessions.TryGetValue(key, out var entry) && entry.IsAdmin && entry.RoleId is not null;
+            var identity = HashCredential(key);
+            if (!_adminCredentials.TryGetValue(identity, out var saved))
+            {
+                return false;
+            }
+
+            return _sessions.TryGetValue(key, out var session)
+                && session.CredentialHash is not null
+                && FixedTimeHexEquals(saved, session.CredentialHash);
         }
     }
 
@@ -447,22 +471,148 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             var matched = false;
-            foreach (var session in _sessions.Values)
+            foreach (var (key, session) in _sessions)
             {
                 if (string.Equals(session.RoleId, roleId, StringComparison.Ordinal))
                 {
-                    session.IsAdmin = isAdmin;
+                    var identity = HashCredential(key);
+                    if (isAdmin && session.CredentialHash is null) return false;
+                    if (isAdmin) _adminCredentials[identity] = session.CredentialHash!;
+                    else _adminCredentials.Remove(identity);
                     matched = true;
                 }
             }
 
             if (matched)
             {
+                SaveAdminsLocked();
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{roleId}" : $"撤销平板管理员：{roleId}");
                 TabletSessions.RaiseChanged();
             }
 
             return matched;
+        }
+    }
+
+    public bool ClearAdmins()
+    {
+        lock (_claimGate)
+        {
+            if (_adminCredentials.Count == 0)
+            {
+                return false;
+            }
+
+            _adminCredentials.Clear();
+            SaveAdminsLocked();
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "撤销全部平板管理员");
+            TabletSessions.RaiseChanged();
+            return true;
+        }
+    }
+
+    private static string HashCredential(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    private static bool IsSha256Hex(string value) =>
+        value.Length == 64 && value.All(static c => (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'));
+
+    private static bool FixedTimeHexEquals(string left, string right) =>
+        left.Length == right.Length &&
+        CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(left), Encoding.ASCII.GetBytes(right));
+
+    private void LoadAdmins()
+    {
+        if (_adminStorePath is null || !File.Exists(_adminStorePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var saved = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(_adminStorePath));
+            if (saved is null) return;
+            foreach (var (key, value) in saved)
+            {
+                if (IsSha256Hex(key) && IsSha256Hex(value))
+                {
+                    _adminCredentials[key] = value.ToUpperInvariant();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            RunLog.Write("Tablet", "读取平板管理员授权失败：" + ex.GetType().Name);
+        }
+    }
+
+    private void SaveAdminsLocked()
+    {
+        if (_adminStorePath is null) return;
+        try
+        {
+            var directory = Path.GetDirectoryName(_adminStorePath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var temporary = Path.Combine(
+                string.IsNullOrEmpty(directory) ? "." : directory,
+                $".{Path.GetFileName(_adminStorePath)}.{Path.GetRandomFileName()}.tmp");
+            File.WriteAllText(temporary, JsonSerializer.Serialize(_adminCredentials));
+            File.Move(temporary, _adminStorePath, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RunLog.Write("Tablet", "保存平板管理员授权失败：" + ex.GetType().Name);
+        }
+    }
+
+    public bool AuthenticateDevice(string key, string? secret)
+    {
+        string? credential;
+        if (key.StartsWith("app-", StringComparison.Ordinal))
+        {
+            if (string.IsNullOrEmpty(secret))
+            {
+                credential = null;
+            }
+            else if (secret is { Length: >= 32 and <= 128 } && secret.All(char.IsAsciiLetterOrDigit))
+            {
+                credential = HashCredential(secret);
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else
+        {
+            credential = HashCredential(key);
+        }
+
+        lock (_claimGate)
+        {
+            var identity = HashCredential(key);
+            if (_adminCredentials.TryGetValue(identity, out var saved) &&
+                (credential is null || !FixedTimeHexEquals(saved, credential)))
+            {
+                return false;
+            }
+
+            var session = Session(key);
+            if (session.CredentialHash is not null &&
+                (credential is null || !FixedTimeHexEquals(session.CredentialHash, credential)))
+            {
+                return false;
+            }
+
+            if (credential is not null)
+            {
+                session.CredentialHash = credential;
+            }
+
+            return true;
         }
     }
 
@@ -711,7 +861,7 @@ public sealed class TabletSpikeState
     {
         public string? RoleId { get; set; }
 
-        public bool IsAdmin { get; set; }
+        public string? CredentialHash { get; set; }
 
         public string? SelectedCardId { get; set; }
 

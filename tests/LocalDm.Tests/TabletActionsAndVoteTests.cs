@@ -86,6 +86,57 @@ public sealed class TabletActionsAndVoteTests
             Task.FromResult<TabletUiProjection?>(projection with { HostBusy = hostBusy, HostSpeaking = hostSpeaking });
     }
 
+    private sealed class RecordingAdministration : ITabletAdministration
+    {
+        public int Calls { get; private set; }
+        public Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<TabletPackageOption>>([new("pkg", "测试剧本", 3)]);
+        public Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,
+            Func<bool> authorized, CancellationToken cancellationToken)
+        {
+            if (!authorized()) return Task.FromResult(new TabletFlowActionResult(false, "STALE_CONTEXT", "状态已变", 409));
+            Calls++;
+            return Task.FromResult(new TabletFlowActionResult(true, "COMMITTED", "完成", 200));
+        }
+    }
+
+    [Fact]
+    public async Task Administration_requires_admin_and_dispatches_confirmed_actions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-admin-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var admin = new RecordingAdministration();
+        var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl], root, administration: admin);
+        try
+        {
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "admintestdevice12345");
+            client.DefaultRequestHeaders.Add("X-LocalDm-Secret", "admintestsecret0123456789abcdef0123456789abcdef");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/packages", ct)).StatusCode);
+            Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin("r1", true));
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/packages", ct)).StatusCode);
+            foreach (var action in new[] { "open", "restart" })
+            {
+                var response = await client.PostAsJsonAsync("/tablet/administration", new {
+                    action, packageId = "pkg", sessionId = "s", contentGeneration = 0,
+                    phaseId = "p", expectedRevision = 1, operationId = "op-" + action,
+                }, ct);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+            Assert.Equal(2, admin.Calls);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Admin_toggle_allows_all_speaker_and_forged_non_admin_is_rejected_403()
     {
@@ -103,9 +154,11 @@ public sealed class TabletActionsAndVoteTests
             {
                 var state = app.Services.GetRequiredService<TabletSpikeState>();
                 using var adminClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-                adminClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "admin-device-1234567890");
+                adminClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "admindevice1234567890");
+                adminClient.DefaultRequestHeaders.Add("X-LocalDm-Secret", "adminsecret0123456789abcdef0123456789abcdef");
                 using var normalClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-                normalClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "normal-device-1234567890");
+                normalClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "normaldevice1234567890");
+                normalClient.DefaultRequestHeaders.Add("X-LocalDm-Secret", "normalsecret0123456789abcdef0123456789abcdef");
 
                 Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[0].RoleId)}", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await normalClient.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[1].RoleId)}", null, ct)).StatusCode);
@@ -137,7 +190,7 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
-    public async Task Admin_switching_to_another_role_loses_admin()
+    public async Task Admin_switching_to_another_role_keeps_device_admin_until_revoked()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-act-" + Guid.NewGuid().ToString("N"));
@@ -152,20 +205,197 @@ public sealed class TabletActionsAndVoteTests
             {
                 var state = app.Services.GetRequiredService<TabletSpikeState>();
                 using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "admin-device-1234567890");
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "admindevice1234567890");
+                client.DefaultRequestHeaders.Add("X-LocalDm-Secret", "adminsecret0123456789abcdef0123456789abcdef");
 
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[0].RoleId)}", null, ct)).StatusCode);
                 Assert.True(state.SetRoleAdmin(roles[0].RoleId, true));
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[1].RoleId)}", null, ct)).StatusCode);
 
+                // 管理员绑定到设备而非角色，切换角色仍保留管理员；撤销后立即失效
+                Assert.Equal([roles[1].RoleId], state.AdminRoles);
+                var okAll = await client.PostAsJsonAsync("/tablet/say", new { text = "换角色仍可全体发言", speakerMode = "all" }, ct);
+                Assert.Equal(HttpStatusCode.Accepted, okAll.StatusCode);
+
+                Assert.True(state.SetRoleAdmin(roles[1].RoleId, false));
                 Assert.Empty(state.AdminRoles);
-                var forged = await client.PostAsJsonAsync("/tablet/say", new { text = "冒充全体", speakerMode = "all" }, ct);
-                Assert.Equal(HttpStatusCode.Forbidden, forged.StatusCode);
+                var revoked = await client.PostAsJsonAsync("/tablet/say", new { text = "撤销后应被拒", speakerMode = "all" }, ct);
+                Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
             }
             finally
             {
                 await app.StopAsync(ct);
                 await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Admin_credential_persists_across_restart_and_host_reboot_and_rejects_forged_or_missing_secret()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-admin-cred-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var grantStorePath = Path.Combine(root, "tablet-card-grants.json");
+        var adminDevice = "adminDeviceCred0123456789";
+        var adminSecret = "adminSecretCred0123456789abcdef0123456789abcdef";
+        var normalDevice = "normalDeviceCred0123456789";
+        var normalSecret = "normalSecretCred0123456789abcdef0123456789abcdef";
+
+        try
+        {
+            var switchable = new SwitchableTabletContent();
+            switchable.Set(new FakeTabletContent());
+            var flowProjection = new TabletUiProjection
+            {
+                SessionId = "s-cred",
+                Title = "凭据测试",
+                ContentGeneration = 0,
+                State = "Playing",
+                PhaseId = "p1",
+                PhaseTitle = "阶段1",
+                PhaseIndex = 1,
+                PhaseCount = 1,
+                Revision = 1,
+                Phases = [],
+                Controls = [new TabletUiControl { Kind = TabletUiControlKind.Advance, Label = "下一环", Visible = true, Enabled = true }],
+                ControlsNote = "可在平板或电脑上操作",
+                PendingMaterialCount = 0,
+                ReleasedMaterialCount = 0,
+                Messages = [],
+                NextSequence = 0,
+                HostBusy = false,
+                HostSpeaking = false,
+            };
+
+            async Task<Microsoft.AspNetCore.Builder.WebApplication> StartHostAsync(SwitchableTabletContent contentSource, RecordingAdministration adminService)
+            {
+                var app = TabletWebHost.Create(contentSource, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl],
+                    root, ui: new FakeUiSource(flowProjection), flow: new RecordingFlow(), grantStorePath: grantStorePath, administration: adminService);
+                await app.StartAsync(ct);
+                return app;
+            }
+
+            var adminService = new RecordingAdministration();
+            var app1 = await StartHostAsync(switchable, adminService);
+            var port1 = new Uri(app1.Urls.First()).Port;
+            try
+            {
+                var state1 = app1.Services.GetRequiredService<TabletSpikeState>();
+                using var adminClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port1}") };
+                adminClient.DefaultRequestHeaders.Add("X-LocalDm-Device", adminDevice);
+                adminClient.DefaultRequestHeaders.Add("X-LocalDm-Secret", adminSecret);
+
+                using var normalClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port1}") };
+                normalClient.DefaultRequestHeaders.Add("X-LocalDm-Device", normalDevice);
+                normalClient.DefaultRequestHeaders.Add("X-LocalDm-Secret", normalSecret);
+
+                using var noSecretClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port1}") };
+                noSecretClient.DefaultRequestHeaders.Add("X-LocalDm-Device", "nosecretDevice0123456789");
+
+                using var anonymousClient = new HttpClient(new HttpClientHandler { UseCookies = false })
+                {
+                    BaseAddress = new Uri($"http://127.0.0.1:{port1}"),
+                };
+
+                // 无设备头无 Cookie：被拒 401
+                Assert.Equal(HttpStatusCode.Unauthorized, (await anonymousClient.GetAsync("/tablet/catalog", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Unauthorized, (await anonymousClient.GetAsync("/tablet/packages", ct)).StatusCode);
+
+                // 无凭据的设备不能被提权为管理员
+                Assert.Equal(HttpStatusCode.OK, (await noSecretClient.PostAsync("/tablet/claim?roleId=r3", null, ct)).StatusCode);
+                Assert.False(state1.SetRoleAdmin("r3", true));
+                Assert.Equal(HttpStatusCode.Forbidden, (await noSecretClient.GetAsync("/tablet/packages", ct)).StatusCode);
+
+                // 正常设备与管理员设备认领角色并授管理员
+                Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await normalClient.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+                Assert.True(state1.SetRoleAdmin("r1", true));
+
+                // 持久化文件仅保存摘要，不含明文设备编号或凭据
+                var adminFile = Path.Combine(root, "tablet-admins.json");
+                Assert.True(File.Exists(adminFile));
+                var persistedText = await File.ReadAllTextAsync(adminFile, ct);
+                Assert.DoesNotContain(adminDevice, persistedText, StringComparison.Ordinal);
+                Assert.DoesNotContain(adminSecret, persistedText, StringComparison.Ordinal);
+
+                // 模拟重新开始/换剧本：角色认领清空，但管理员保留
+                switchable.Set(new FakeTabletContent());
+                using (var catAfterReset = JsonDocument.Parse(await adminClient.GetStringAsync("/tablet/catalog", ct)))
+                {
+                    Assert.True(catAfterReset.RootElement.GetProperty("isAdmin").GetBoolean());
+                    Assert.Equal(string.Empty, catAfterReset.RootElement.GetProperty("mine").GetString());
+                }
+
+                // 重新认领后管理员仍可执行，非管理员仍 403
+                Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await normalClient.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync("/tablet/packages", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await normalClient.GetAsync("/tablet/packages", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await normalClient.PostAsJsonAsync("/tablet/flow", new
+                {
+                    kind = TabletUiControlKind.Advance, operationId = "op-n1", sessionId = "s-cred",
+                    contentGeneration = switchable.Snapshot.Inner is null ? 0 : 1, phaseId = "p1", expectedRevision = 1,
+                }, ct)).StatusCode);
+            }
+            finally
+            {
+                await app1.StopAsync(ct);
+                await app1.DisposeAsync();
+            }
+
+            // 模拟 PC 重启：新建服务实例从磁盘读回摘要
+            var switchable2 = new SwitchableTabletContent();
+            switchable2.Set(new FakeTabletContent());
+            var app2 = await StartHostAsync(switchable2, new RecordingAdministration());
+            var port2 = new Uri(app2.Urls.First()).Port;
+            try
+            {
+                var state2 = app2.Services.GetRequiredService<TabletSpikeState>();
+                Assert.Equal(1, state2.AdminCount);
+
+                // 伪造凭据或无凭据冒充管理员设备编号：必须被拒 403 INVALID_DEVICE
+                using var missingSecret = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port2}") };
+                missingSecret.DefaultRequestHeaders.Add("X-LocalDm-Device", adminDevice);
+                var missingResp = await missingSecret.GetAsync("/tablet/catalog", ct);
+                Assert.Equal(HttpStatusCode.Forbidden, missingResp.StatusCode);
+
+                using var forgedSecret = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port2}") };
+                forgedSecret.DefaultRequestHeaders.Add("X-LocalDm-Device", adminDevice);
+                forgedSecret.DefaultRequestHeaders.Add("X-LocalDm-Secret", "forgedSecretCred0123456789abcdef0123456789abcdef");
+                var forgedResp = await forgedSecret.GetAsync("/tablet/packages", ct);
+                Assert.Equal(HttpStatusCode.Forbidden, forgedResp.StatusCode);
+                using (var errDoc = JsonDocument.Parse(await forgedResp.Content.ReadAsStringAsync(ct)))
+                    Assert.Equal("INVALID_DEVICE", errDoc.RootElement.GetProperty("code").GetString());
+
+                using var shortSecret = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port2}") };
+                shortSecret.DefaultRequestHeaders.Add("X-LocalDm-Device", adminDevice);
+                shortSecret.DefaultRequestHeaders.Add("X-LocalDm-Secret", "too-short");
+                Assert.Equal(HttpStatusCode.Forbidden, (await shortSecret.GetAsync("/tablet/catalog", ct)).StatusCode);
+
+                // 持真实凭据的管理员平板重连后仍是管理员
+                using var realAdmin = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port2}") };
+                realAdmin.DefaultRequestHeaders.Add("X-LocalDm-Device", adminDevice);
+                realAdmin.DefaultRequestHeaders.Add("X-LocalDm-Secret", adminSecret);
+                using (var cat2 = JsonDocument.Parse(await realAdmin.GetStringAsync("/tablet/catalog", ct)))
+                    Assert.True(cat2.RootElement.GetProperty("isAdmin").GetBoolean());
+                Assert.Equal(HttpStatusCode.OK, (await realAdmin.GetAsync("/tablet/packages", ct)).StatusCode);
+
+                // 未认领角色时在 PC 端通过 ClearAdmins() 撤销后立即失效
+                Assert.True(state2.ClearAdmins());
+                Assert.Equal(0, state2.AdminCount);
+                using (var catRevoked = JsonDocument.Parse(await realAdmin.GetStringAsync("/tablet/catalog", ct)))
+                    Assert.False(catRevoked.RootElement.GetProperty("isAdmin").GetBoolean());
+                Assert.Equal(HttpStatusCode.Forbidden, (await realAdmin.GetAsync("/tablet/packages", ct)).StatusCode);
+            }
+            finally
+            {
+                await app2.StopAsync(ct);
+                await app2.DisposeAsync();
             }
         }
         finally
@@ -198,8 +428,7 @@ public sealed class TabletActionsAndVoteTests
                 Phases = [],
                 Controls =
                 [
-                    new TabletUiControl { Kind = TabletUiControlKind.SubmitVote, Label = "投票", Visible = true, Enabled = true },
-                    new TabletUiControl { Kind = TabletUiControlKind.RevertPhase, Label = "退回上一环", Visible = true, Enabled = true },
+                    .. Enum.GetValues<TabletUiControlKind>().Select(kind => new TabletUiControl { Kind = kind, Label = kind.ToString(), Visible = true, Enabled = true }),
                 ],
                 ControlsNote = "可在平板或电脑上操作",
                 PendingMaterialCount = 0,
@@ -225,12 +454,29 @@ public sealed class TabletActionsAndVoteTests
                 for (var i = 0; i < roles.Count; i++)
                 {
                     var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-                    client.DefaultRequestHeaders.Add("X-LocalDm-Device", $"vote-device-{i:D10}");
+                    client.DefaultRequestHeaders.Add("X-LocalDm-Device", $"votedevice{i:D10}");
+                    client.DefaultRequestHeaders.Add("X-LocalDm-Secret", $"votesecret{i:D24}0123456789");
                     Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roles[i].RoleId)}", null, ct)).StatusCode);
                     clients.Add(client);
                 }
 
-                // 任意已认领角色可执行流程操作（需携带权威上下文）；过期上下文被 409 拒绝
+                Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin(roles[0].RoleId, true));
+                var forbidden = await clients[1].PostAsJsonAsync("/tablet/flow", new
+                {
+                    kind = TabletUiControlKind.Advance, operationId = "op-forbidden", sessionId = "s-vote",
+                    contentGeneration = 0, phaseId = "vote", expectedRevision = 4,
+                }, ct);
+                Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+                using (var error = JsonDocument.Parse(await forbidden.Content.ReadAsStringAsync(ct)))
+                    Assert.Equal("NOT_ADMIN", error.RootElement.GetProperty("code").GetString());
+                using (var normalUi = JsonDocument.Parse(await clients[1].GetStringAsync("/tablet/ui", ct)))
+                {
+                    var controls = normalUi.RootElement.GetProperty("controls").EnumerateArray().ToArray();
+                    Assert.Single(controls);
+                    Assert.Equal("SubmitVote", controls[0].GetProperty("kind").GetString());
+                }
+
+                // 管理员操作仍须携带权威上下文；过期上下文被 409 拒绝
                 var staleResp = await clients[0].PostAsJsonAsync("/tablet/flow", new
                 {
                     kind = TabletUiControlKind.RevertPhase,
@@ -254,6 +500,20 @@ public sealed class TabletActionsAndVoteTests
                 Assert.Equal(HttpStatusCode.OK, revertResp.StatusCode);
                 Assert.Single(flow.FlowCalls);
                 Assert.Equal(TabletUiControlKind.RevertPhase, flow.FlowCalls[0].Kind);
+
+                foreach (var kind in Enum.GetValues<TabletUiControlKind>())
+                {
+                    var result = await clients[0].PostAsJsonAsync("/tablet/flow", new {
+                        kind, operationId = "op-admin-" + kind, sessionId = "s-vote", contentGeneration = 0,
+                        phaseId = "vote", expectedRevision = 4,
+                    }, ct);
+                    Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+                }
+                var normalSubmit = await clients[1].PostAsJsonAsync("/tablet/flow", new {
+                    kind = TabletUiControlKind.SubmitVote, operationId = "op-normal-submit", sessionId = "s-vote",
+                    contentGeneration = 0, phaseId = "vote", expectedRevision = 4,
+                }, ct);
+                Assert.Equal(HttpStatusCode.OK, normalSubmit.StatusCode);
 
                 // 投第 1 票与幂等重试：不应提前汇总提交，也不得泄露阶段性得票分布；新 operationId 重复改票必须 409 拒绝
                 var target = roles[0].RoleId;

@@ -11,6 +11,9 @@ public static class TabletSessions
     /// <summary>平板 App 自带的设备编号（ADR 0012 细节 1）：杀掉 App、隔天再开还是同一台设备。</summary>
     public const string DeviceHeader = "X-LocalDm-Device";
 
+    /// <summary>平板 App 本机随机凭据：与设备编号成对发送，PC 端仅存摘要以防仅靠编号冒用。</summary>
+    public const string SecretHeader = "X-LocalDm-Secret";
+
     public static event Action? Changed;
 
     public static void RaiseChanged() => Changed?.Invoke();

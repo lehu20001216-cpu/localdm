@@ -72,6 +72,11 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "缺少权威对局上下文或操作编号。" }, statusCode: 400);
             }
 
+            if (request.Kind != TabletUiControlKind.SubmitVote && !state.IsAdmin(TabletSessions.KeyFor(context)))
+            {
+                return Results.Json(new { ok = false, code = "NOT_ADMIN", message = "只有管理员可以操作本局流程。" }, statusCode: 403);
+            }
+
             var projection = await ui.ReadAsync(0, speechService.HostBusy, speechService.HostSpeaking, cancellationToken);
             if (projection is null)
             {
@@ -172,7 +177,7 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "UNKNOWN_TARGET", message = "投票对象不存在。" }, statusCode: 400);
             }
 
-            var roundKey = TabletVoteCoordinator.RoundKeyOf(projection);
+            var roundKey = TabletVoteCoordinator.RoundKeyOf(projection with { ContentGeneration = state.ContentGeneration });
             var ballot = coordinator.SubmitBallot(
                 roundKey,
                 role.RoleId,

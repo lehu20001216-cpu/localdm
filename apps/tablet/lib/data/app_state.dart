@@ -335,10 +335,12 @@ class AppState extends ChangeNotifier {
 
     final deviceId = await TabletApi.deviceId();
     if (token != _connectToken) return;
+    final deviceSecret = await TabletApi.deviceSecret();
+    if (token != _connectToken) return;
     await TabletApi.saveAddress(trimmed);
     if (token != _connectToken) return;
 
-    api = TabletApi(Uri.parse('http://$trimmed/'), deviceId);
+    api = TabletApi(Uri.parse('http://$trimmed/'), deviceId, null, deviceSecret);
     await poll();
     if (token != _connectToken) return;
     if (!online && !_catalogConfirmedSinceConnect && linkFailure != LinkFailure.notLocalDm) {
@@ -430,6 +432,8 @@ class AppState extends ChangeNotifier {
         _resetCardViews();
         _nextSequence = 0;
         unreadTalk = 0;
+        hasVotedThisPhase = false;
+        _lastVotePhaseKey = null;
         if (catalog.sessionId != null) {
           _sessionId = catalog.sessionId!.isEmpty ? null : catalog.sessionId;
         }
@@ -493,7 +497,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       // 连续失败时丢弃可能失效的 keep-alive 连接；下一轮 poll 使用新客户端。
       if (reconnectAttempt >= 2 && reconnectAttempt % 3 == 2 && serverAddress.isNotEmpty && identical(api, this.api)) {
-        this.api = TabletApi(api.base, api.device);
+        this.api = TabletApi(api.base, api.device, null, api.secret);
         api.close();
         ++_connectToken; // 旧网络请求结果不得覆盖重建后的状态。
       }
@@ -564,7 +568,7 @@ class AppState extends ChangeNotifier {
     final table = results[1];
     if (!identical(api, this.api)) return;
     ui = table != null ? TableUi.fromJson(table) : TableUi.waiting();
-    final voteKey = '${ui.sessionId}::${ui.voteRoundId ?? '${ui.phaseId}:${ui.revision}'}';
+    final voteKey = '${ui.contentGeneration}::${ui.sessionId}::${ui.voteRoundId ?? '${ui.phaseId}:${ui.revision}'}';
     if (_lastVotePhaseKey != voteKey) {
       hasVotedThisPhase = false;
     }
@@ -830,7 +834,7 @@ class AppState extends ChangeNotifier {
     final api = this.api;
     if (api == null) return (ok: false, message: '未连上电脑');
     try {
-      final roundKey = '${ui.sessionId}::${ui.voteRoundId ?? '${ui.phaseId}:${ui.revision}'}';
+      final roundKey = '${ui.contentGeneration}::${ui.sessionId}::${ui.voteRoundId ?? '${ui.phaseId}:${ui.revision}'}';
       final opId = 'vote-${myRoleId ?? 'me'}-$roundKey-${DateTime.now().microsecondsSinceEpoch}';
       final response = await api.post('/tablet/vote', {
         'targetRoleId': targetRoleId,

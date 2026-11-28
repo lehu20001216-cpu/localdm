@@ -86,12 +86,13 @@ class PencilKitBridge {
   static Future<void> clearSession({String? keepSessionKey}) =>
       _invoke('clearSession', {'keepSessionKey': ?keepSessionKey});
 
-  static Future<void> preloadImages(List<String> urls, {String? deviceHeader}) =>
+  static Future<void> preloadImages(List<String> urls, {String? deviceHeader, String? secretHeader}) =>
       urls.isEmpty
           ? Future<void>.value()
           : _invoke('preloadImages', {
               'urls': urls,
               if (deviceHeader != null && deviceHeader.isNotEmpty) 'deviceHeader': deviceHeader,
+              if (secretHeader != null && secretHeader.isNotEmpty) 'secretHeader': secretHeader,
             });
 }
 
@@ -225,6 +226,7 @@ class _NativePencilPageState extends State<NativePencilPage> {
       'pageKey': widget.pageKey,
       'imageUrl': ?url,
       if (api != null) 'deviceHeader': api.device,
+      if (api != null && api.secret != null && api.secret!.isNotEmpty) 'secretHeader': api.secret,
       if (url == null && _fakeBytes != null && widget.backgroundStyle == null)
         'assetBytes': _fakeBytes,
       if (widget.backgroundStyle != null) 'backgroundStyle': widget.backgroundStyle!.wire,
