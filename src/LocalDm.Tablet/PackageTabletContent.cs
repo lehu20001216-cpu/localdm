@@ -25,6 +25,7 @@ public sealed class PackageTabletContent : ITabletContent
         ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
 
         _storyTitle = package.Title;
+        PublicSynopsis = package.PublicSynopsis is { IsConfirmed: true } syn ? syn.Text?.Trim() : null;
         _assetRoot = Path.GetFullPath(assetRoot);
         _manifest = package.Tablet
             ?? throw new InvalidOperationException("这个剧本包没有平板清单，要重新准备后才能上平板。");
@@ -40,11 +41,14 @@ public sealed class PackageTabletContent : ITabletContent
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
     }
 
+    public string? PublicSynopsis { get; }
+
     private TabletRole PublicRole(string roleId)
     {
         if (_manifest.PublicRoleIntroductions is null
             || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info)
-            || !info.ApprovedForSelection)
+            || !info.ApprovedForSelection
+            || info.Status == PublicIntroStatus.PendingReview)
             return new TabletRole(roleId, roleId);
         var image = info.ImageAssetId is { Length: > 0 } assetId
             && _manifest.Assets.TryGetValue(assetId, out var entry)

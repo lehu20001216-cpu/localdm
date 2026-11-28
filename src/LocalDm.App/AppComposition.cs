@@ -195,7 +195,8 @@ public sealed class AppComposition : IDisposable
             },
             new FlowDrafter(ModelGateway),
             () => Settings.Load().ModelId,
-            () => Settings.Load().ModelProvider);
+            () => Settings.Load().ModelProvider,
+            new PublicIntroExtractor(ModelGateway));
 
         // 保存设置后音色及界面设置立即生效；模型调用使用每次读取的显式选择。
         setup.SettingsSaved += (_, saved) =>

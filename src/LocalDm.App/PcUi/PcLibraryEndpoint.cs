@@ -21,11 +21,11 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
     {
         if (!_guard.TryAccept(sender, topDocument, revision, json, out var parsed, out _)) return null;
         var request = parsed!;
-        if (request.Command is not (PcCommand.LibraryList or PcCommand.LibraryPreview) && dispatch is null) return null;
+        if (request.Command is not (PcCommand.LibraryList or PcCommand.LibraryPreview or PcCommand.LibraryIntroReview or PcCommand.LibraryPreviewSource) && dispatch is null) return null;
         object? data;
         try
         {
-            IReadOnlyList<LibraryPackageRow> rows = request.Command is PcCommand.LibraryList or PcCommand.LibraryPreview ? catalog() : [];
+            IReadOnlyList<LibraryPackageRow> rows = request.Command is PcCommand.LibraryList or PcCommand.LibraryPreview or PcCommand.LibraryIntroReview or PcCommand.LibraryPreviewSource ? catalog() : [];
             data = request.Command switch
             {
                 PcCommand.LibraryList => rows.Select(row => new PcLibraryRow(
@@ -33,6 +33,8 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
                     row.Package.Title, row.Package.PlayerCount,
                     row.CanStart && row.Package.Validation == LocalDm.Core.Domain.PackageValidationState.Ready)).ToArray(),
                 PcCommand.LibraryPreview when request.Package is { } key => LibraryPreviewProjection.Find(rows, key),
+                PcCommand.LibraryIntroReview when request.Package is { } key => LibraryPreviewProjection.FindIntroReview(rows, key),
+                PcCommand.LibraryPreviewSource when request.SourcePreview is { } src => LibraryPreviewProjection.RenderSourceThumbnail(rows, src.Package, src.FileId, src.PageNumber),
                 _ => dispatch?.Invoke(request),
             };
         }

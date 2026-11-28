@@ -145,6 +145,7 @@
           "LocalDm.Core": "[1.0.0, )",
           "LocalDm.Infrastructure": "[1.0.0, )",
           "LocalDm.Tablet": "[1.0.0, )",
+          "Microsoft.Web.WebView2": "[1.0.3537.50, )",
           "QRCoder": "[1.7.0, )",
           "System.Speech": "[10.0.13, )"
         }
@@ -178,6 +179,12 @@
           "SQLitePCLRaw.bundle_e_sqlite3": "2.1.13",
           "SQLitePCLRaw.core": "2.1.13"
         }
+      },
+      "Microsoft.Web.WebView2": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.3537.50, )",
+        "resolved": "1.0.3537.50",
+        "contentHash": "6RQRMIcc/xnhDCdBmyc+YoPxPlYHjmg/mfVpQb4iYWr+K/cs28dTxCyOYFZjUFtiwupXN9nCqxOSMumn2ZKAIg=="
       },
       "NAudio": {
         "type": "CentralTransitive",

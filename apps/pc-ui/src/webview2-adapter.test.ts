@@ -49,4 +49,20 @@ describe('生产只读适配器',()=>{
       receive({version:1,requestId:sent[0].requestId,epoch,revision:1,ok:true,data:[row]})
     }finally{adapter.dispose();vi.useRealTimers()}
   })
+  it('支持读取公开介绍审核视图、原件缩略图与确认提交',async()=>{
+    const {adapter,sent,receive}=setup()
+    const key={packageId:'pkg-1',packageVersion:'1',identity:'hash-1'}
+    const reviewPayload={key,synopsisText:'待确认简介',synopsisStatus:'pending',synopsisSources:[{fileId:'org-1',fileName:'手册.pdf',pageNumber:1}],roles:[{roleId:'r1',displayName:'一号位',description:'待确认角色介绍',status:'pending',imageUrl:null,sources:[{fileId:'r1-1',fileName:'r1.pdf',pageNumber:1}]}]}
+    const p1=adapter.getIntroReview(key)
+    receive({version:1,requestId:sent[0].requestId,epoch,revision:1,ok:true,data:reviewPayload})
+    await expect(p1).resolves.toEqual(reviewPayload)
+    const p2=adapter.previewSourceThumbnail(key,'org-1',1)
+    receive({version:1,requestId:sent[1].requestId,epoch,revision:1,ok:true,data:{dataUrl:'data:image/jpeg;base64,AAAA'}})
+    await expect(p2).resolves.toEqual({dataUrl:'data:image/jpeg;base64,AAAA'})
+    const p3=adapter.confirmIntro({package:key,kind:'synopsis',roleId:'',text:'已确认简介',clearImage:false})
+    const confirmed={...reviewPayload,synopsisText:'已确认简介',synopsisStatus:'confirmed'}
+    receive({version:1,requestId:sent[2].requestId,epoch,revision:1,ok:true,data:confirmed})
+    await expect(p3).resolves.toEqual(confirmed)
+    adapter.dispose()
+  })
 })

@@ -1352,7 +1352,19 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
 .preview-role:hover { background: var(--high); border-color: var(--ink3); }
 .preview-role > span:nth-child(2) { display: flex; flex-direction: column; min-width: 0; width: 100%; gap: var(--s1); }
 .preview-role strong { font-weight: 500; overflow-wrap: anywhere; }
-.preview-role small { color: var(--ink3); font-size: 12px; line-height: 18px; }
+.preview-role small { color: var(--ink3); font-size: 12px; line-height: 18px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.preview-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s2); }
+.preview-section-head h3 { margin-bottom: 0; }
+.preview-sources { display: flex; flex-wrap: wrap; gap: var(--s1); margin-top: var(--s2); }
+.preview-source-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 12px; color: var(--ink2); background: var(--high); border: 1px solid var(--line); border-radius: 9999px; cursor: pointer; }
+.preview-source-chip:hover { border-color: var(--ink3); color: var(--ink); }
+.preview-intro-editor { display: grid; gap: var(--s2); }
+.preview-intro-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s2); }
+.preview-clear-image { display: flex; align-items: center; gap: var(--s2); font-size: 13px; color: var(--ink2); }
+.preview-action-error { margin: 0 var(--s4) var(--s2); color: var(--warn); font-size: 13px; }
+.preview-thumb-viewer { margin: 0 var(--s4) var(--s3); padding: var(--s2); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--layer-field); display: grid; gap: var(--s2); max-height: 280px; overflow: auto; }
+.preview-thumb-bar { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink2); }
+.preview-thumb-viewer img { max-width: 100%; height: auto; border-radius: var(--radius-sm); }
 .preview-role > svg { position: absolute; right: var(--s2); top: var(--s3); color: var(--ink3); }
 .preview-portrait { display: grid; place-items: center; width: 40px; height: 40px; flex: none; overflow: hidden; border-radius: var(--radius-md); background: var(--high); color: var(--ink3); }
 .preview-portrait.large { width: 72px; height: 72px; border-radius: var(--radius-lg); }

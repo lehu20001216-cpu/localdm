@@ -13,6 +13,9 @@ public interface ITabletContent
     /// <summary>剧本名，显示在阅读器顶部。</summary>
     string StoryTitle { get; }
 
+    /// <summary>仅当组织者确认可公开时才返回的剧本简介；未确认时始终为 null。</summary>
+    string? PublicSynopsis => null;
+
     TabletStoryState StoryState => TabletStoryState.Ready;
 
     /// <summary>本局可以认领的角色。</summary>

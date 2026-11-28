@@ -54,10 +54,14 @@ public static class TabletMaterials
         }
     }
 
-    /// <summary>向导改了版式或领取者：删掉这本的旁路清单，按新版式重新准备。</summary>
+    /// <summary>向导改了版式或领取者：删掉这本的旁路清单，按新版式重新准备（保留已抽取的人物公开介绍）。</summary>
     public static ScriptPackage Reprepare(ScriptPackage package, string packagePath)
     {
         ArgumentNullException.ThrowIfNull(package);
+        var preservedIntros = package.Tablet?.PublicRoleIntroductions;
+        var preservedIntroAssets = package.Tablet?.Assets.Values
+            .Where(a => a.Kind == TabletAssetKind.PublicRoleIntroduction)
+            .ToArray();
         var assetsDir = AssetsDirectory(packagePath);
         lock (GateFor(package.PackageId))
         {
@@ -65,7 +69,55 @@ public static class TabletMaterials
             File.Delete(Path.Combine(assetsDir, package.PackageId + ".tablet.private.json"));
         }
 
-        return Ensure(package with { Tablet = null }, packagePath);
+        var ensured = Ensure(package with { Tablet = null }, packagePath);
+        if (preservedIntros is null || ensured.Tablet is null)
+        {
+            return ensured;
+        }
+
+        var mergedAssets = new Dictionary<string, TabletAsset>(ensured.Tablet.Assets, StringComparer.Ordinal);
+        if (preservedIntroAssets is not null)
+        {
+            var newAssetRoot = Path.Combine(assetsDir, ensured.Tablet.AssetRootFingerprint);
+            foreach (var asset in preservedIntroAssets)
+            {
+                // 如果新指纹目录还没有旧目录里的立绘文件，尝试从旧指纹目录复制过来。
+                if (!mergedAssets.ContainsKey(asset.AssetId) && package.Tablet?.AssetRootFingerprint is { Length: > 0 } oldFp)
+                {
+                    var oldFile = Path.Combine(assetsDir, oldFp, asset.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+                    var newFile = Path.Combine(newAssetRoot, asset.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(oldFile))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(newFile)!);
+                        File.Copy(oldFile, newFile, overwrite: true);
+                        mergedAssets[asset.AssetId] = asset;
+                    }
+                }
+            }
+        }
+
+        var updatedManifest = ensured.Tablet with
+        {
+            PublicRoleIntroductions = preservedIntros,
+            Assets = mergedAssets,
+        };
+        SyncSidecarIfPresent(package.PackageId, assetsDir, updatedManifest);
+        return ensured with { Tablet = updatedManifest };
+    }
+
+    internal static void SyncSidecarIfPresent(string packageId, string assetsDir, TabletManifest manifest)
+    {
+        lock (GateFor(packageId))
+        {
+            var sidecar = Path.Combine(assetsDir, packageId + ".tablet.json");
+            var privateSidecar = Path.Combine(assetsDir, packageId + ".tablet.private.json");
+            var hasPrivate = manifest.Cards.Values.Any(card => card.RequiresGrant);
+            if (File.Exists(sidecar) || File.Exists(privateSidecar))
+            {
+                File.WriteAllText(hasPrivate ? privateSidecar : sidecar, JsonSerializer.Serialize(manifest, Options));
+                File.Delete(hasPrivate ? sidecar : privateSidecar);
+            }
+        }
     }
 
     private static object GateFor(string packageId) => Gates.GetOrAdd(packageId, _ => new object());

@@ -20,7 +20,7 @@ import { LibraryPreview } from './LibraryPreview'
 import type { PreviewTab } from './LibraryPreview'
 import { isEmptyCommand } from './pc-shell-contract'
 import type { PcAction, PcActionRequest, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
-import type { PcLibraryPreview, PcLibraryRow, WebView2Adapter } from './webview2-adapter'
+import type { PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow, WebView2Adapter } from './webview2-adapter'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
 
@@ -806,6 +806,7 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
   const [rows, setRows] = useState<readonly PcLibraryRow[]>([])
   const [selected, setSelected] = useState<PcLibraryRow | null>(null)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
+  const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
   const [error, setError] = useState('')
   const [modal, setModal] = useState(false)
   const [tab, setTab] = useState<PreviewTab>('overview')
@@ -836,6 +837,32 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
 
   const selectedKey = selected ? JSON.stringify(selected.key) : ''
   const preview = selectedKey ? previewCache[selectedKey] ?? null : null
+  const introReview = selectedKey ? introReviewCache[selectedKey] ?? null : null
+
+  useEffect(() => {
+    if (!selected || !modal) return
+    const keyStr = JSON.stringify(selected.key)
+    let live = true
+    void adapter.getIntroReview(selected.key)
+      .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [keyStr]: review })) })
+      .catch(() => { /* 旧模拟宿主未实现 intro-review 时静默降级 */ })
+    return () => { live = false }
+  }, [adapter, selected, modal])
+
+  async function confirmIntro(kind: 'synopsis' | 'role', roleId: string, text: string, clearImage = false) {
+    if (!selected) return
+    const keyStr = JSON.stringify(selected.key)
+    const updatedReview = await adapter.confirmIntro({ package: selected.key, kind, roleId, text, clearImage })
+    setIntroReviewCache(prev => ({ ...prev, [keyStr]: updatedReview }))
+    const updatedPreview = await adapter.previewLibrary(selected.key)
+    setPreviewCache(prev => ({ ...prev, [keyStr]: updatedPreview }))
+  }
+
+  async function previewSource(src: PcIntroSource): Promise<string | null> {
+    if (!selected) return null
+    const res = await adapter.previewSourceThumbnail(selected.key, src.fileId, src.pageNumber)
+    return res.dataUrl
+  }
 
   useEffect(() => {
     if (!selected) return
@@ -1028,6 +1055,9 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
                   key={selectedKey}
                   project={previewArgs.project}
                   preview={previewArgs.preview}
+                  introReview={introReview}
+                  onConfirmIntro={confirmIntro}
+                  onPreviewSource={previewSource}
                   sourceLabel="本机剧本库"
                   safetyLabel="公开资料预览"
                   flowCaption="公开流程预览"
@@ -1051,6 +1081,9 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
                   key={selectedKey}
                   project={previewArgs.project}
                   preview={previewArgs.preview}
+                  introReview={introReview}
+                  onConfirmIntro={confirmIntro}
+                  onPreviewSource={previewSource}
                   sourceLabel="本机剧本库"
                   safetyLabel="公开资料预览"
                   flowCaption="公开流程预览"

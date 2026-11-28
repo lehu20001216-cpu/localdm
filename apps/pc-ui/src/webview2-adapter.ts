@@ -5,8 +5,14 @@ export type PcContext=Readonly<{epoch:string;revision:number}>
 export type PcPackageKey=Readonly<{packageId:string;packageVersion:string;identity:string}>
 export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean}>
 export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[]}>
-type Command='library.list'|'library.preview'|'state.get'|PcActionRequest['command']
-export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']}>
+export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number}>
+export type PcIntroStatus='confirmed'|'pending'|'missing'
+export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;description:string|null;status:PcIntroStatus;imageUrl:string|null;sources:readonly PcIntroSource[]}>
+export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[]}>
+export type PcSourceThumbnail=Readonly<{dataUrl:string}>
+export type PcConfirmIntroInput=Readonly<{package:PcPackageKey;kind:'synopsis'|'role';roleId:string;text:string;clearImage:boolean}>
+type Command='library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'state.get'|PcActionRequest['command']
+export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']|{package:PcPackageKey;fileId:string;pageNumber:number}|PcConfirmIntroInput}>
 export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
 type Pending={context:PcContext;command:Command;key?:PcPackageKey;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
 const own=(o:unknown,keys:readonly string[]):o is Record<string,unknown>=>typeof o==='object'&&o!==null&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k))
@@ -22,6 +28,17 @@ function isPreview(o:unknown):o is PcLibraryPreview{
     Array.isArray(o.roles)&&o.roles.every(r=>own(r,['name','description'])&&text(r.name)&&nullableText(r.description))&&
     Array.isArray(o.phases)&&o.phases.every(p=>own(p,['title'])&&text(p.title))
 }
+function isIntroStatus(s:unknown):s is PcIntroStatus{return s==='confirmed'||s==='pending'||s==='missing'}
+function isIntroSource(s:unknown):s is PcIntroSource{return own(s,['fileId','fileName','pageNumber'])&&text(s.fileId)&&text(s.fileName)&&integer(s.pageNumber)&&s.pageNumber>=1}
+function isIntroReview(o:unknown):o is PcLibraryIntroReview{
+  return own(o,['key','synopsisText','synopsisStatus','synopsisSources','roles'])&&
+    isKey(o.key)&&nullableText(o.synopsisText)&&isIntroStatus(o.synopsisStatus)&&
+    Array.isArray(o.synopsisSources)&&o.synopsisSources.every(isIntroSource)&&
+    Array.isArray(o.roles)&&o.roles.every(r=>own(r,['roleId','displayName','description','status','imageUrl','sources'])&&
+      text(r.roleId)&&text(r.displayName)&&nullableText(r.description)&&isIntroStatus(r.status)&&nullableText(r.imageUrl)&&
+      Array.isArray(r.sources)&&r.sources.every(isIntroSource))
+}
+function isSourceThumbnail(o:unknown):o is PcSourceThumbnail{return own(o,['dataUrl'])&&text(o.dataUrl)&&o.dataUrl.startsWith('data:image/')}
 function validateContext(context:PcContext){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(context.epoch)||!integer(context.revision))throw new Error('invalid-context')
   return Object.freeze({...context})
@@ -63,6 +80,18 @@ export class WebView2Adapter {
     if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
     return this.request('library.preview',Object.freeze({...key})) as Promise<PcLibraryPreview>
   }
+  getIntroReview(key:PcPackageKey):Promise<PcLibraryIntroReview>{
+    if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
+    return this.request('library.intro-review',Object.freeze({...key})) as Promise<PcLibraryIntroReview>
+  }
+  previewSourceThumbnail(key:PcPackageKey,fileId:string,pageNumber:number):Promise<PcSourceThumbnail>{
+    if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
+    return this.request('library.preview-source',Object.freeze({package:Object.freeze({...key}),fileId,pageNumber})) as Promise<PcSourceThumbnail>
+  }
+  confirmIntro(input:PcConfirmIntroInput):Promise<PcLibraryIntroReview>{
+    if(!isKey(input.package))return Promise.reject(new Error('invalid-package-key'))
+    return this.request('library.confirm-intro',Object.freeze({...input,package:Object.freeze({...input.package})})) as Promise<PcLibraryIntroReview>
+  }
   private request(command:Command,payload:PcEnvelope['payload']):Promise<unknown>{
     if(this.disposed)return Promise.reject(new Error('disposed'))
     if(this.pending.size>=32)return Promise.reject(new Error('capacity'))
@@ -92,7 +121,10 @@ export class WebView2Adapter {
     // Ignore reflected requests or unknown envelope shapes; they cannot produce success.
     if(result.ok!==true||!own(result,['version','requestId','epoch','revision','ok','data']))return
     const valid=pending.command==='library.list'?Array.isArray(result.data)&&result.data.every(isRow):
-      pending.command==='library.preview'?isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):pending.command==='state.get'?isShellSnapshot(result.data):isReceipt(result.data)
+      pending.command==='library.preview'?isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
+      pending.command==='library.intro-review'||pending.command==='library.confirm-intro'?isIntroReview(result.data):
+      pending.command==='library.preview-source'?isSourceThumbnail(result.data):
+      pending.command==='state.get'?isShellSnapshot(result.data):isReceipt(result.data)
     if(!valid){this.reject(result.requestId,'invalid-response');return}
     clearTimeout(pending.timer);this.pending.delete(result.requestId);pending.resolve(result.data)
   }

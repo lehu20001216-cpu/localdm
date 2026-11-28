@@ -7,7 +7,7 @@ namespace LocalDm.App.PcUi;
 
 public enum PcCommand
 {
-    LibraryList, LibraryPreview, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
+    LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
     HostSend, HostStop, HostAskStatus, HostAskRules, HostOpening, HostCompact, HostReplay,
     SessionStart, SessionAdvance, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
@@ -18,11 +18,14 @@ public enum PcCommand
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
+public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
+public sealed record PcConfirmIntroInput(PcPackageKey Package, string Kind, string RoleId, string Text, bool ClearImage);
 public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens, string? ChatWidth = null);
 public sealed record PcTabletEdit(string Operation, int Row, int Column, bool Desired);
 public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
-    string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null);
+    string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
+    PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -96,6 +99,8 @@ public sealed class PcIpcGuard
             PcSettingsInput? settings = null;
             PcWizardEdit? edit = null;
             PcTabletEdit? tabletEdit = null;
+            PcSourcePreviewInput? sourcePreview = null;
+            PcConfirmIntroInput? confirmIntro = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -104,13 +109,39 @@ public sealed class PcIpcGuard
                     if (!ExactKeys(payload)) return false;
                     break;
                 case "library.preview":
+                case "library.intro-review":
                 case "library.open":
-                    command = root.GetProperty("command").GetString() == "library.preview" ? PcCommand.LibraryPreview : PcCommand.LibraryOpen;
-                    if (!ExactKeys(payload, "packageId", "packageVersion", "identity") ||
-                        !ReadKey(payload.GetProperty("packageId"), out var packageId) ||
-                        !ReadKey(payload.GetProperty("packageVersion"), out var packageVersion) ||
-                        !ReadKey(payload.GetProperty("identity"), out var identity)) return false;
-                    key = new PcPackageKey(packageId, packageVersion, identity);
+                    command = root.GetProperty("command").GetString() switch
+                    {
+                        "library.preview" => PcCommand.LibraryPreview,
+                        "library.intro-review" => PcCommand.LibraryIntroReview,
+                        _ => PcCommand.LibraryOpen,
+                    };
+                    if (!ReadPackageKey(payload, out key)) return false;
+                    break;
+                case "library.preview-source":
+                    command = PcCommand.LibraryPreviewSource;
+                    if (!ExactKeys(payload, "package", "fileId", "pageNumber") ||
+                        !ReadPackageKey(payload.GetProperty("package"), out var srcPkg) ||
+                        !ReadText(payload.GetProperty("fileId"), 256, out var fileId) ||
+                        !payload.GetProperty("pageNumber").TryGetInt32(out var pageNumber) || pageNumber is < 1 or > 10000)
+                        return false;
+                    sourcePreview = new PcSourcePreviewInput(srcPkg!, fileId, pageNumber);
+                    break;
+                case "library.confirm-intro":
+                    command = PcCommand.LibraryConfirmIntro;
+                    if (!ExactKeys(payload, "package", "kind", "roleId", "text", "clearImage") ||
+                        !ReadPackageKey(payload.GetProperty("package"), out var confirmPkg) ||
+                        !ReadText(payload.GetProperty("kind"), 16, out var introKind) ||
+                        introKind is not ("synopsis" or "role") ||
+                        payload.GetProperty("roleId").ValueKind != JsonValueKind.String ||
+                        !ReadText(payload.GetProperty("text"), 4000, out var introText) ||
+                        !ReadBool(payload.GetProperty("clearImage"), out var clearImage))
+                        return false;
+                    var roleId = payload.GetProperty("roleId").GetString() ?? "";
+                    if (roleId.Length > 256 || roleId.Any(char.IsControl) || (introKind == "role" && string.IsNullOrWhiteSpace(roleId)))
+                        return false;
+                    confirmIntro = new PcConfirmIntroInput(confirmPkg!, introKind, roleId, introText, clearImage);
                     break;
                 case "host.send":
                     command = PcCommand.HostSend;
@@ -187,12 +218,27 @@ public sealed class PcIpcGuard
                 error = "replay-or-capacity";
                 if (_accepted.Count >= 4096 || !_accepted.Add(id)) return false;
             }
-            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit, tabletEdit);
+            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit, tabletEdit, sourcePreview, confirmIntro);
             error = "";
             return true;
         }
         catch (JsonException) { error = "invalid-envelope"; return false; }
         catch (InvalidOperationException) { error = "invalid-envelope"; return false; }
+    }
+
+    private static bool ReadPackageKey(JsonElement element, out PcPackageKey? key)
+    {
+        key = null;
+        if (!ExactKeys(element, "packageId", "packageVersion", "identity") ||
+            !ReadKey(element.GetProperty("packageId"), out var packageId) ||
+            !ReadKey(element.GetProperty("packageVersion"), out var packageVersion) ||
+            !ReadKey(element.GetProperty("identity"), out var identity))
+        {
+            return false;
+        }
+
+        key = new PcPackageKey(packageId, packageVersion, identity);
+        return true;
     }
 
     private static bool ExactKeys(JsonElement value, params string[] expected)

@@ -53,6 +53,13 @@ public sealed record ScriptPackage
     public required PackageValidationState Validation { get; init; }
 
     /// <summary>
+    /// 选角前可公开给所有玩家的剧本简介（带出处与待确认/已确认状态）。
+    /// 未确认的内容不得进入平板接口或对外公开展示。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublicSynopsis? PublicSynopsis { get; init; }
+
+    /// <summary>
     /// 可选的平板清单：按名称列出的线索卡目录、冻结资产索引与各组准备状态。
     ///
     /// 旧包没有这一段，读出来为 null，纸质模式照常；
@@ -63,6 +70,19 @@ public sealed record ScriptPackage
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TabletManifest? Tablet { get; init; }
+}
+
+/// <summary>选角前可公开给所有玩家的剧本简介。</summary>
+public sealed record PublicSynopsis
+{
+    public string? Text { get; init; }
+
+    public PublicIntroStatus Status { get; init; } = PublicIntroStatus.PendingReview;
+
+    public IReadOnlyList<PublicSourceRef> Sources { get; init; } = [];
+
+    [JsonIgnore]
+    public bool IsConfirmed => Status == PublicIntroStatus.Confirmed && !string.IsNullOrWhiteSpace(Text);
 }
 
 public sealed record RoleIndex
