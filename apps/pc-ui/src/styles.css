@@ -89,12 +89,28 @@
   --shadow-surface: var(--elev-1);
   --shadow-control: var(--elev-1);
   --shadow-float: var(--elev-3);
-  --shelf-plank: linear-gradient(180deg, #5a3420, #2a160c);
+  --shelf-plank: linear-gradient(180deg, var(--shelf-plank-top), var(--shelf-plank-bottom));
   --shelf-plank-shadow: 0 8px 14px rgb(0 0 0 / 60%);
   --shelf-plank-edge: inset 0 1px 0 rgb(255 214 166 / 14%);
   --shelf-book-shadow: -10px 8px 18px rgb(0 0 0 / 55%);
   --shelf-book-hover-shadow: -6px 14px 26px rgb(0 0 0 / 62%);
   --shelf-detail-bg: color-mix(in srgb, var(--panel) 84%, rgb(0 0 0 / 28%));
+  --book-title-color: var(--ink);
+  --book-meta-color: var(--ink2);
+  --book-border: color-mix(in srgb, var(--ink) 11%, transparent);
+  --book-sheen: linear-gradient(115deg, transparent 30%, color-mix(in srgb, var(--ink) 18%, transparent) 45%, transparent 60%);
+  --book-badge-bg: rgb(0 0 0 / 52%);
+  --book-badge-border: transparent;
+  --book-badge-color: var(--warn);
+  --book-cover-scrim: linear-gradient(180deg, rgb(0 0 0 / 10%) 20%, color-mix(in srgb, var(--deep) 88%, transparent) 86%);
+  --book-accent-top-scrim: rgb(0 0 0 / 12%);
+  --book-accent-bottom-scrim: color-mix(in srgb, var(--deep) 90%, transparent);
+  --book-tone-0: linear-gradient(180deg in oklch, transparent 30%, color-mix(in srgb, var(--deep) 92%, transparent)), radial-gradient(circle at 70% 25% in oklch, var(--book-tone-0-hi), var(--book-tone-0-mid) 55%, var(--book-tone-0-lo));
+  --book-tone-1: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-1-lo) 92%, transparent)), radial-gradient(circle at 40% 30% in oklch, var(--book-tone-1-hi), var(--book-tone-1-mid) 60%);
+  --book-tone-2: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-2-lo) 92%, transparent)), radial-gradient(circle at 60% 30% in oklch, var(--book-tone-2-hi), var(--book-tone-2-mid) 60%);
+  --book-tone-3: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-3-lo) 92%, transparent)), radial-gradient(circle at 50% 30% in oklch, var(--book-tone-3-hi), var(--book-tone-3-mid) 60%);
+  --book-tone-4: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-4-lo) 92%, transparent)), radial-gradient(circle at 55% 28% in oklch, var(--book-tone-4-hi), var(--book-tone-4-mid) 60%);
+  --book-tone-5: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-5-lo) 92%, transparent)), radial-gradient(circle at 45% 28% in oklch, var(--book-tone-5-hi), var(--book-tone-5-mid) 60%);
   color-scheme: dark;
 }
 
@@ -151,12 +167,45 @@
   --shadow-surface: var(--elev-1);
   --shadow-control: var(--elev-1);
   --shadow-float: var(--elev-3);
-  --shelf-plank: linear-gradient(180deg, #cbb08f, #9c7956);
-  --shelf-plank-shadow: 0 8px 14px rgb(90 50 30 / 24%);
-  --shelf-plank-edge: inset 0 1px 0 rgb(255 251 245 / 55%);
-  --shelf-book-shadow: -8px 8px 16px rgb(60 32 18 / 26%);
-  --shelf-book-hover-shadow: -4px 14px 24px rgb(60 32 18 / 34%);
+  --shelf-plank: linear-gradient(180deg, var(--shelf-plank-top), var(--shelf-plank-bottom));
+  --shelf-plank-shadow: 0 8px 14px rgb(90 50 30 / 22%);
+  --shelf-plank-edge: inset 0 1px 0 color-mix(in srgb, var(--panel) 65%, transparent);
+  --shelf-book-shadow: -8px 8px 16px rgb(60 32 18 / 22%);
+  --shelf-book-hover-shadow: -4px 14px 24px rgb(60 32 18 / 30%);
   --shelf-detail-bg: color-mix(in srgb, var(--panel) 94%, var(--bg));
+  --book-title-color: var(--ink);
+  --book-meta-color: var(--ink2);
+  --book-border: color-mix(in srgb, var(--ink) 14%, var(--line));
+  --book-sheen: linear-gradient(115deg, transparent 26%, color-mix(in oklch, var(--panel) 46%, transparent) 42%, color-mix(in oklch, var(--brass) 8%, var(--panel) 32%) 50%, transparent 64%);
+  --book-badge-bg: color-mix(in srgb, var(--panel) 92%, var(--warn) 8%);
+  --book-badge-border: color-mix(in srgb, var(--warn) 30%, transparent);
+  --book-badge-color: var(--warn);
+  --book-cover-scrim: linear-gradient(180deg, color-mix(in srgb, var(--panel) 6%, transparent) 18%, color-mix(in srgb, var(--panel) 78%, transparent) 56%, color-mix(in srgb, var(--panel) 94%, transparent) 82%);
+  --book-spine-crease: linear-gradient(90deg, color-mix(in oklch, var(--ink) 6%, transparent) 0 4px, color-mix(in oklch, var(--panel) 55%, transparent) 5px 7px, color-mix(in oklch, var(--ink) 7%, transparent) 8px 9px, transparent 13px);
+  --book-tone-0:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-0-lo) 55%, transparent) 61%, var(--book-tone-0-lo) 65% 100%),
+    radial-gradient(circle at 70% 25% in oklch, var(--book-tone-0-hi), var(--book-tone-0-mid) 68%);
+  --book-tone-1:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-1-lo) 55%, transparent) 61%, var(--book-tone-1-lo) 65% 100%),
+    radial-gradient(circle at 40% 30% in oklch, var(--book-tone-1-hi), var(--book-tone-1-mid) 68%);
+  --book-tone-2:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-2-lo) 55%, transparent) 61%, var(--book-tone-2-lo) 65% 100%),
+    radial-gradient(circle at 60% 30% in oklch, var(--book-tone-2-hi), var(--book-tone-2-mid) 68%);
+  --book-tone-3:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-3-lo) 55%, transparent) 61%, var(--book-tone-3-lo) 65% 100%),
+    radial-gradient(circle at 50% 30% in oklch, var(--book-tone-3-hi), var(--book-tone-3-mid) 68%);
+  --book-tone-4:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-4-lo) 55%, transparent) 61%, var(--book-tone-4-lo) 65% 100%),
+    radial-gradient(circle at 55% 28% in oklch, var(--book-tone-4-hi), var(--book-tone-4-mid) 68%);
+  --book-tone-5:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-5-lo) 55%, transparent) 61%, var(--book-tone-5-lo) 65% 100%),
+    radial-gradient(circle at 45% 28% in oklch, var(--book-tone-5-hi), var(--book-tone-5-mid) 68%);
   color-scheme: light;
 }
 
@@ -911,22 +960,50 @@ p { overflow-wrap: anywhere; }
   flex-direction: column;
   justify-content: flex-end;
   text-align: left;
-  color: #F6EBDD;
+  color: var(--book-title-color);
+  background-image: var(--book-tone-0);
   container-type: inline-size;
-  border: 1px solid rgb(255 255 255 / 10%);
+  border: 1px solid var(--book-border);
   transform-origin: 50% 100%;
   transform: translateZ(36px) rotateY(-28deg) rotateX(4deg);
   box-shadow: var(--shelf-book-shadow);
   transition: transform 420ms cubic-bezier(.2, .8, .2, 1), box-shadow 420ms, filter 300ms;
 }
+.fy-book[data-book-tone="0"] { background-image: var(--book-tone-0); }
+.fy-book[data-book-tone="1"] { background-image: var(--book-tone-1); }
+.fy-book[data-book-tone="2"] { background-image: var(--book-tone-2); }
+.fy-book[data-book-tone="3"] { background-image: var(--book-tone-3); }
+.fy-book[data-book-tone="4"] { background-image: var(--book-tone-4); }
+.fy-book[data-book-tone="5"] { background-image: var(--book-tone-5); }
+.fy-book[data-book-mode="accent"] {
+  background-image:
+    linear-gradient(180deg, var(--book-accent-top-scrim) 28%, var(--book-accent-bottom-scrim)),
+    radial-gradient(circle at 60% 24%, var(--book-accent, var(--brass)), var(--bg) 72%);
+}
+[data-theme=light] .fy-book[data-book-mode="accent"] {
+  background-image:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-accent, var(--brass)) 18%, var(--panel) 82%) 62%, color-mix(in oklch, var(--book-accent, var(--brass)) 20%, var(--panel) 80%) 100%),
+    radial-gradient(circle at 65% 24% in oklch, color-mix(in oklch, var(--book-accent, var(--brass)) 10%, var(--panel) 90%), color-mix(in oklch, var(--book-accent, var(--brass)) 16%, var(--bg) 84%) 68%);
+}
+.fy-book[data-book-mode="image"] {
+  background-image: var(--book-cover-scrim), var(--book-cover-image);
+  background-size: cover;
+  background-position: center;
+}
 .fy-book::after {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 0;
   pointer-events: none;
-  background: linear-gradient(115deg, transparent 30%, rgb(255 255 255 / 18%) 45%, transparent 60%);
+  background: var(--book-sheen);
   opacity: 0;
   transition: opacity 380ms;
+}
+.fy-book > * {
+  position: relative;
+  z-index: 1;
 }
 .fy-book:not(.is-selected):hover {
   transform: translateZ(50px) rotateY(-12deg);
@@ -949,15 +1026,16 @@ p { overflow-wrap: anywhere; }
   line-height: 16px;
   padding: 2px 8px;
   border-radius: 9999px;
-  background: rgb(0 0 0 / 52%);
-  color: #F0A08C;
+  background: var(--book-badge-bg);
+  border: 1px solid var(--book-badge-border);
+  color: var(--book-badge-color);
 }
 .fy-book-t {
   font-family: var(--token-font-display);
   font-size: clamp(16px, 14cqi, 22px);
   line-height: 1.25;
   letter-spacing: .04em;
-  color: #F6EBDD;
+  color: var(--book-title-color);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -968,7 +1046,7 @@ p { overflow-wrap: anywhere; }
   font-size: clamp(14px, 11.5cqi, 18px);
 }
 .fy-book-m {
-  color: #CDB9A8;
+  color: var(--book-meta-color);
   font-size: 12px;
   line-height: 18px;
   margin-top: 6px;

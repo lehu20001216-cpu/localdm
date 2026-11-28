@@ -1,10 +1,16 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { ProductionShell } from './ProductionShell'
+import { ProductionShell, bookToneIndex } from './ProductionShell'
 import { WebView2Adapter } from './webview2-adapter'
 import { resolveShelfGridMove, sortShelfRows } from './shelf-layout'
 import type { PcEnvelope, PcLibraryRow, PcTransport } from './webview2-adapter'
 import type { PcShellSnapshot } from './pc-shell-contract'
+import productionShellSource from './ProductionShell.tsx?raw'
+
+const tokensCssSource = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './generated/tokens.css'), 'utf8')
 
 function makeRows(count: number, overrides?: (index: number) => Partial<PcLibraryRow>): PcLibraryRow[] {
   return Array.from({ length: count }, (_, i) => {
@@ -237,5 +243,75 @@ describe('PC 端剧本库 3D 书架', () => {
     await waitFor(() => expect(screen.getAllByTestId('shelf-slot')).toHaveLength(1))
     expect(screen.getByRole('button', { name: '开局' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '看原件' })).toBeTruthy()
+  })
+
+  it('书封配色由主题令牌与属性驱动，TS 不再硬编码渐变或色值', () => {
+    expect(productionShellSource).not.toMatch(/posterPalettes|#1b0a0e|rgb\(18\s+6\s+10/i)
+
+    // 确认 hash 覆盖全部 6 种兜底色调
+    const tonesSeen = new Set<number>()
+    for (let i = 1; i <= 24; i++) {
+      tonesSeen.add(bookToneIndex(`测试剧本 ${String(i).padStart(2, '0')}`))
+    }
+    expect([...tonesSeen].sort()).toEqual([0, 1, 2, 3, 4, 5])
+  })
+
+  it('自定义 coverUrl / accentColor / 兜底色调正确映射属性与 CSS 变量，且双主题令牌对比度 >= 4.5:1', async () => {
+    const customRows: PcLibraryRow[] = [
+      { key: { packageId: 'p-tone', packageVersion: '1.0', identity: 'i1' }, title: '测试剧本 01', playerCount: 4, canStart: true },
+      { key: { packageId: 'p-accent', packageVersion: '1.0', identity: 'i2' }, title: '测试剧本 02', playerCount: 5, canStart: true, accentColor: '#8E2B33' },
+      { key: { packageId: 'p-cover', packageVersion: '1.0', identity: 'i3' }, title: '测试剧本 03', playerCount: 6, canStart: false, coverUrl: 'data:image/svg+xml,<svg/>' }
+    ]
+    mountShell(customRows)
+    await waitFor(() => expect(screen.getAllByTestId('shelf-slot')).toHaveLength(3))
+
+    const bookTone = screen.getByRole('button', { name: /测试剧本 01/ })
+    expect(bookTone.getAttribute('data-book-mode')).toBe('tone')
+    expect(bookTone.getAttribute('data-book-tone')).toBe(String(bookToneIndex('测试剧本 01')))
+
+    const bookAccent = screen.getByRole('button', { name: /测试剧本 02/ })
+    expect(bookAccent.getAttribute('data-book-mode')).toBe('accent')
+    expect(bookAccent.getAttribute('data-book-tone')).toBeNull()
+    expect(bookAccent.style.getPropertyValue('--book-accent')).toBe('#8E2B33')
+
+    const bookCover = screen.getByRole('button', { name: /测试剧本 03/ })
+    expect(bookCover.getAttribute('data-book-mode')).toBe('image')
+    expect(bookCover.getAttribute('data-book-tone')).toBeNull()
+    expect(bookCover.style.getPropertyValue('--book-cover-image')).toContain('data:image/svg+xml')
+
+    // 校验 tokens.css 中深浅两套 6 种色调令牌与文字色对比度
+    const parseBlock = (selectorRe: RegExp) => {
+      const m = tokensCssSource.match(selectorRe)
+      expect(m).toBeTruthy()
+      const vars: Record<string, string> = {}
+      for (const line of m![1].split(/\r?\n/)) {
+        const kv = line.match(/^\s*(--[\w-]+):\s*(#[0-9A-Fa-f]{6})\s*;/)
+        if (kv) vars[kv[1]] = kv[2]
+      }
+      return vars
+    }
+    const hexToLum = (hex: string) => {
+      const n = parseInt(hex.slice(1), 16)
+      const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+      })
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    }
+    const ratio = (a: string, b: string) => {
+      const l1 = hexToLum(a), l2 = hexToLum(b)
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    }
+
+    const darkVars = parseBlock(/:root\[data-theme=dark\]\s*\{([\s\S]*?)\}/)
+    const lightVars = parseBlock(/:root\[data-theme=light\]\s*\{([\s\S]*?)\}/)
+    for (const vars of [darkVars, lightVars]) {
+      for (let i = 0; i < 6; i++) {
+        const bg = vars[`--book-tone-${i}-lo`]
+        expect(bg).toBeTruthy()
+        expect(ratio(vars['--ink'], bg), `tone-${i} ink`).toBeGreaterThanOrEqual(4.5)
+        expect(ratio(vars['--ink2'], bg), `tone-${i} ink2`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
   })
 })

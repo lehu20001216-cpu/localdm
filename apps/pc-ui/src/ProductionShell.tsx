@@ -120,35 +120,29 @@ function parseTotalSeats(summary: string, joinedCount: number): number {
   return joinedCount
 }
 
-const posterPalettes = [
-  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 30%, rgba(18,6,10,.92)), radial-gradient(circle at 70% 25% in oklch, #7a5a3a, #2b1d18 55%, #140b0b)',
-  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(10,16,14,.92)), radial-gradient(circle at 40% 30% in oklch, #4c6b5e, #182420 60%)',
-  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(20,8,10,.92)), radial-gradient(circle at 60% 30% in oklch, #7d3b3b, #2a1214 60%)',
-  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(10,10,20,.92)), radial-gradient(circle at 50% 30% in oklch, #4a4f7a, #171a2c 60%)',
-  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(18,10,20,.92)), radial-gradient(circle at 55% 28% in oklch, #67496f, #221527 60%)',
-  'linear-gradient(180deg in oklch, rgba(0,0,0,0) 35%, rgba(16,14,12,.92)), radial-gradient(circle at 45% 28% in oklch, #6d6157, #241f1c 60%)'
-]
+const BOOK_TONE_COUNT = 6
 
-function posterGradient(title: string): string {
+export function bookToneIndex(title: string): number {
   let hash = 0
   for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) >>> 0
-  return posterPalettes[hash % posterPalettes.length]
+  return hash % BOOK_TONE_COUNT
 }
 
-function bookCoverStyle(row: PcLibraryRow): CSSProperties {
+function bookCoverMode(row: PcLibraryRow): 'image' | 'accent' | 'tone' {
+  if (row.coverUrl) return 'image'
+  if (row.accentColor) return 'accent'
+  return 'tone'
+}
+
+function bookCoverVars(row: PcLibraryRow): CSSProperties | undefined {
   if (row.coverUrl) {
-    return {
-      backgroundImage: `linear-gradient(180deg, rgb(0 0 0 / 10%) 20%, rgb(18 6 10 / 88%) 86%), url(${row.coverUrl})`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center'
-    }
+    const escaped = row.coverUrl.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+    return { '--book-cover-image': `url("${escaped}")` } as CSSProperties
   }
   if (row.accentColor) {
-    return {
-      background: `linear-gradient(180deg, rgb(0 0 0 / 12%) 28%, rgb(18 6 10 / 90%)), radial-gradient(circle at 60% 24%, ${row.accentColor}, #1b0a0e 72%)`
-    }
+    return { '--book-accent': row.accentColor } as CSSProperties
   }
-  return { background: posterGradient(row.title) }
+  return undefined
 }
 
 function TabletGrants({ state, run }: { state: PcShellSnapshot; run: Run }) {
@@ -1289,6 +1283,8 @@ function ProductionLibrary({
                 const key = libraryRowKey(r.key)
                 const isSelected = key === selectedKey
                 const isTabStop = idx === activeIdx
+                const mode = bookCoverMode(r)
+                const tone = mode === 'tone' ? bookToneIndex(r.title) : undefined
                 return (
                   <div
                     key={key}
@@ -1304,7 +1300,9 @@ function ProductionLibrary({
                       aria-pressed={isSelected}
                       aria-label={`${r.title}，${r.playerCount} 人${r.canStart ? '' : '，准备未完成'}`}
                       className={'fy-book' + (isSelected ? ' is-selected' : '') + (r.title.length > 10 ? ' is-long-title' : '')}
-                      style={bookCoverStyle(r)}
+                      data-book-mode={mode}
+                      data-book-tone={tone !== undefined ? String(tone) : undefined}
+                      style={bookCoverVars(r)}
                       onClick={() => {
                         if (!isSelected) {
                           selectBook(r)

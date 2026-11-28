@@ -15,6 +15,26 @@
   --warn: #F0A08C;
   --ok: #A9CFA0;
   --atmo-glow-color: #3A121B;
+  --shelf-plank-top: #5A3420;
+  --shelf-plank-bottom: #2A160C;
+  --book-tone-0-hi: #7A5A3A;
+  --book-tone-0-mid: #2B1D18;
+  --book-tone-0-lo: #140B0B;
+  --book-tone-1-hi: #4C6B5E;
+  --book-tone-1-mid: #182420;
+  --book-tone-1-lo: #0A100E;
+  --book-tone-2-hi: #7D3B3B;
+  --book-tone-2-mid: #2A1214;
+  --book-tone-2-lo: #14080A;
+  --book-tone-3-hi: #4A4F7A;
+  --book-tone-3-mid: #171A2C;
+  --book-tone-3-lo: #0A0A14;
+  --book-tone-4-hi: #67496F;
+  --book-tone-4-mid: #221527;
+  --book-tone-4-lo: #120A14;
+  --book-tone-5-hi: #6D6157;
+  --book-tone-5-mid: #241F1C;
+  --book-tone-5-lo: #100E0C;
 }
 :root[data-theme=light] {
   --bg: #F3ECE2;
@@ -32,6 +52,26 @@
   --ok: #3E7A3A;
   --atmo-glow-color: #FFF6E6;
   --atmo-edge: #E4D7C6;
+  --shelf-plank-top: #D6BF9E;
+  --shelf-plank-bottom: #AD8B66;
+  --book-tone-0-hi: #F3DFCD;
+  --book-tone-0-mid: #EBD5C0;
+  --book-tone-0-lo: #DEC4AC;
+  --book-tone-1-hi: #D3E9DC;
+  --book-tone-1-mid: #C6E1D1;
+  --book-tone-1-lo: #B2D2C0;
+  --book-tone-2-hi: #F9DBD9;
+  --book-tone-2-mid: #F3CFCD;
+  --book-tone-2-lo: #E7BDBB;
+  --book-tone-3-hi: #D6E4F9;
+  --book-tone-3-mid: #CADAF3;
+  --book-tone-3-lo: #B7CAE7;
+  --book-tone-4-hi: #EADEF2;
+  --book-tone-4-mid: #E1D3EB;
+  --book-tone-4-lo: #D2C2DD;
+  --book-tone-5-hi: #ECE0D9;
+  --book-tone-5-mid: #E4D6CE;
+  --book-tone-5-lo: #D5C6BC;
 }
 :root {
   --radius-sm: 8px;

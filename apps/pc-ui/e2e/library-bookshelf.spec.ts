@@ -8,9 +8,11 @@ type ShelfRowInput = {
   playerCount: number
   canStart: boolean
   lastPlayedAt?: number | null
+  coverUrl?: string | null
+  accentColor?: string | null
 }
 
-async function bootShelfMock(page: Page, initialRows: ShelfRowInput[]) {
+async function bootShelfMock(page: Page, initialRows: ShelfRowInput[], options?: { lightTheme?: boolean }) {
   await page.route('**/*', async route => {
     const u = new URL(route.request().url())
     if (u.origin === 'https://paletale.local') {
@@ -24,7 +26,7 @@ async function bootShelfMock(page: Page, initialRows: ShelfRowInput[]) {
     }
   })
 
-  await page.addInitScript((rows: ShelfRowInput[]) => {
+  await page.addInitScript(({ rows, lightTheme }: { rows: ShelfRowInput[]; lightTheme: boolean }) => {
     const epoch = '33333333-3333-4333-8333-333333333333'
     let revision = 1
     let currentRows = rows.map(r => ({
@@ -32,7 +34,9 @@ async function bootShelfMock(page: Page, initialRows: ShelfRowInput[]) {
       title: r.title,
       playerCount: r.playerCount,
       canStart: r.canStart,
-      lastPlayedAt: r.lastPlayedAt ?? null
+      lastPlayedAt: r.lastPlayedAt ?? null,
+      coverUrl: r.coverUrl ?? null,
+      accentColor: r.accentColor ?? null
     }))
     const state = {
       page: 'library' as 'library' | 'host' | 'settings' | 'wizard',
@@ -49,7 +53,7 @@ async function bootShelfMock(page: Page, initialRows: ShelfRowInput[]) {
       },
       setup: {
         modelId: 'claude/sonnet-5.5', voiceId: 'zh-CN-XiaoxiaoNeural', autoRead: false,
-        lightTheme: false, zoom: 1, contextTokens: 32768, busy: false, discovering: false,
+        lightTheme, zoom: 1, contextTokens: 32768, busy: false, discovering: false,
         status: '', models: [], voices: [], lastSelectedPackageId: null as string | null
       },
       wizard: null,
@@ -69,7 +73,9 @@ async function bootShelfMock(page: Page, initialRows: ShelfRowInput[]) {
             title: r.title,
             playerCount: r.playerCount,
             canStart: r.canStart,
-            lastPlayedAt: r.lastPlayedAt ?? null
+            lastPlayedAt: r.lastPlayedAt ?? null,
+            coverUrl: r.coverUrl ?? null,
+            accentColor: r.accentColor ?? null
           }))
         },
         setPage: (p: 'library' | 'host' | 'settings' | 'wizard') => {
@@ -120,7 +126,7 @@ async function bootShelfMock(page: Page, initialRows: ShelfRowInput[]) {
       },
       writable: false
     })
-  }, initialRows)
+  }, { rows: initialRows, lightTheme: options?.lightTheme ?? false })
 
   await page.goto('https://paletale.local/index.html')
   await page.evaluate(() => document.fonts.ready)
@@ -255,4 +261,146 @@ test('prefers-reduced-motion 时禁用 3D 转动并保留金色高亮描边', as
   })
   expect(styles.transform).toBe('none')
   expect(styles.transitionDuration).toBe('0s')
+})
+
+function parseCssRgb(color: string): [number, number, number] {
+  const m = color.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i)
+  if (!m) throw new Error(`Unsupported computed color: ${color}`)
+  return [Number(m[1]), Number(m[2]), Number(m[3])]
+}
+
+function relativeLuminance([r, g, b]: [number, number, number]): number {
+  const ch = [r, g, b].map(v => {
+    const s = v / 255
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+  })
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+}
+
+function wcagContrast(fg: [number, number, number], bg: [number, number, number]): number {
+  const l1 = relativeLuminance(fg)
+  const l2 = relativeLuminance(bg)
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+}
+
+test('深色与浅色主题下全 6 种兜底色调及 accent/cover 卡面文字与标签对比度 >= 4.5:1', async ({ page }) => {
+  const blackCover = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320"><rect width="240" height="320" fill="#000000"/></svg>')
+  const whiteCover = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320"><rect width="240" height="320" fill="#FFFFFF"/></svg>')
+  // 挑选出精确覆盖 data-book-tone 0..5 的测试标题 + accentColor + coverUrl
+  const rows: ShelfRowInput[] = [
+    { packageId: 'tone-0', title: '测试剧本 03', playerCount: 4, canStart: false }, // tone 0 + 准备未完成
+    { packageId: 'tone-1', title: '测试剧本 04', playerCount: 5, canStart: true },  // tone 1
+    { packageId: 'tone-2', title: '测试剧本 05', playerCount: 6, canStart: true },  // tone 2
+    { packageId: 'tone-3', title: '测试剧本 06', playerCount: 7, canStart: true },  // tone 3
+    { packageId: 'tone-4', title: '测试剧本 01', playerCount: 4, canStart: true },  // tone 4
+    { packageId: 'tone-5', title: '测试剧本 02', playerCount: 5, canStart: true },  // tone 5
+    { packageId: 'acc-dark', title: '测试剧本 07', playerCount: 5, canStart: true, accentColor: '#111111' },
+    { packageId: 'acc-red', title: '测试剧本 08', playerCount: 6, canStart: true, accentColor: '#8E2B33' },
+    { packageId: 'cov-blk', title: '测试剧本 09', playerCount: 5, canStart: false, coverUrl: blackCover },
+    { packageId: 'cov-wht', title: '测试剧本 10', playerCount: 4, canStart: true, coverUrl: whiteCover }
+  ]
+
+  await page.setViewportSize({ width: 1280, height: 860 })
+  await bootShelfMock(page, rows)
+  await expect(page.getByTestId('shelf-slot')).toHaveCount(rows.length)
+
+  // 确认 6 种兜底色调都已渲染
+  const tones = await page.locator('.fy-book[data-book-tone]').evaluateAll(els =>
+    els.map(el => el.getAttribute('data-book-tone')).sort()
+  )
+  expect(tones).toEqual(['0', '1', '2', '3', '4', '5'])
+
+  const minRatios: Record<string, number> = {}
+  for (const theme of ['dark', 'light'] as const) {
+    if (theme === 'light') {
+      await page.getByRole('button', { name: '切换主题' }).click()
+    }
+    await expect(page.getByTestId('production-app')).toHaveAttribute('data-theme', theme)
+    await page.waitForTimeout(460)
+
+    // 先读取所有文字的计算样式颜色与元素包围盒
+    const targets = await page.evaluate(() => {
+      const books = Array.from(document.querySelectorAll('.fy-book'))
+      return books.map((book, idx) => {
+        const items: Array<{ role: string; color: string; rect: { left: number; top: number; width: number; height: number } }> = []
+        for (const [sel, role] of [['.fy-book-t', 'title'], ['.fy-book-m', 'meta'], ['.fy-book-st', 'badge']] as const) {
+          const el = book.querySelector(sel)
+          if (!el) continue
+          const r = el.getBoundingClientRect()
+          items.push({
+            role,
+            color: getComputedStyle(el).color,
+            rect: { left: r.left, top: r.top, width: r.width, height: r.height }
+          })
+        }
+        return {
+          pkg: book.closest('[data-package-id]')?.getAttribute('data-package-id') ?? String(idx),
+          mode: book.getAttribute('data-book-mode'),
+          tone: book.getAttribute('data-book-tone'),
+          bgImage: getComputedStyle(book).backgroundImage,
+          items
+        }
+      })
+    })
+
+    // 暂时隐藏文字本身前景色以读取浏览器真实栅格化出的底层背景像素
+    await page.addStyleTag({ content: '.fy-book-t, .fy-book-m, .fy-book-st { color: transparent !important; }' })
+    const pngBuffer = await page.screenshot({ animations: 'disabled' })
+    await page.evaluate(() => {
+      const tags = document.querySelectorAll('style')
+      const last = tags[tags.length - 1]
+      if (last?.textContent?.includes('color: transparent !important')) last.remove()
+    })
+
+    const b64 = pngBuffer.toString('base64')
+    const sampled = await page.evaluate(async ({ imageB64, bookList }) => {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + imageB64
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = img.width
+      canvas.height = img.height
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(img, 0, 0)
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+
+      return bookList.map(book => ({
+        pkg: book.pkg,
+        mode: book.mode,
+        tone: book.tone,
+        bgImage: book.bgImage,
+        items: book.items.map(item => {
+          const x0 = Math.max(0, Math.round(item.rect.left + item.rect.width * 0.2))
+          const x1 = Math.min(canvas.width - 1, Math.round(item.rect.left + item.rect.width * 0.8))
+          const y0 = Math.max(0, Math.round(item.rect.top + item.rect.height * 0.25))
+          const y1 = Math.min(canvas.height - 1, Math.round(item.rect.top + item.rect.height * 0.75))
+          const samples: Array<[number, number, number]> = []
+          for (let py = y0; py <= y1; py += Math.max(1, Math.floor((y1 - y0) / 3))) {
+            for (let px = x0; px <= x1; px += Math.max(1, Math.floor((x1 - x0) / 4))) {
+              const idx = (py * canvas.width + px) * 4
+              samples.push([data[idx], data[idx + 1], data[idx + 2]])
+            }
+          }
+          return { role: item.role, color: item.color, samples }
+        })
+      }))
+    }, { imageB64: b64, bookList: targets })
+
+    let themeMin = Infinity
+    for (const book of sampled) {
+      expect(book.bgImage, `${theme} ${book.pkg} (${book.mode}:${book.tone ?? ''})`).not.toBe('none')
+      for (const item of book.items) {
+        const fg = parseCssRgb(item.color)
+        let worstRatio = Infinity
+        for (const bg of item.samples) {
+          const r = wcagContrast(fg, bg)
+          if (r < worstRatio) worstRatio = r
+        }
+        if (worstRatio < themeMin) themeMin = worstRatio
+        expect(worstRatio, `${theme} ${book.pkg} (${book.mode}:${book.tone ?? ''}) ${item.role}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    minRatios[theme] = Number(themeMin.toFixed(2))
+  }
+  console.log('CONTRAST_MIN_RATIOS:', JSON.stringify(minRatios))
 })
