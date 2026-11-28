@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { FormEvent, KeyboardEvent, MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { FormEvent, KeyboardEvent, MouseEvent, MutableRefObject } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, Copy, Info, Maximize2,
-  Mic, Minus, Moon, MoreHorizontal, Plus, RotateCw, Square, Sun, X
+  Mic, Minus, Moon, MoreHorizontal, Plus, RotateCw, SlidersHorizontal, Square, Sun, X
 } from 'lucide-react'
 import { Button, Choice, Hint, Status, Toggle } from './components/ui'
 import { Input } from './components/primitives/input'
@@ -24,20 +24,44 @@ import type { PcLibraryPreview, PcLibraryRow, WebView2Adapter } from './webview2
 
 type Run = (request: PcActionRequest) => Promise<boolean>
 
-const narrowLib = () => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 850px)').matches
-function subscribeLib(listener: () => void) {
-  if (typeof window.matchMedia !== 'function') return () => {}
-  const m = window.matchMedia('(max-width: 850px)')
-  m.addEventListener('change', listener)
-  return () => m.removeEventListener('change', listener)
+function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback((listener: () => void) => {
+    if (typeof window.matchMedia !== 'function') return () => {}
+    const m = window.matchMedia(query)
+    m.addEventListener('change', listener)
+    return () => m.removeEventListener('change', listener)
+  }, [query])
+  const getSnapshot = useCallback(
+    () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches,
+    [query]
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, () => false)
 }
 
-const narrowReelQuery = () => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1099.98px)').matches
-function subscribeReel(listener: () => void) {
-  if (typeof window.matchMedia !== 'function') return () => {}
-  const m = window.matchMedia('(max-width: 1099.98px)')
-  m.addEventListener('change', listener)
-  return () => m.removeEventListener('change', listener)
+function isHostStatusWarning(status: string): boolean {
+  return /(失败|异常|未完成|不可用|无法|不能|没有|未选择|错误|出错|拒绝|超时|阻塞|中断|警告)/.test(status)
+}
+
+function hasStageControlContent(state: PcShellSnapshot): boolean {
+  const session = state.session
+  if (!session.hasSession || session.state === 'Prepared') return false
+  const actions = session.actions
+  const hasAnyAction = actions.some(a =>
+    a.command === 'session.release' ||
+    a.command === 'session.reveal' ||
+    a.command === 'session.complete' ||
+    a.command === 'session.vote' ||
+    a.command === 'session.restart'
+  )
+  return (
+    !!state.tablet ||
+    session.pendingMaterials.length > 0 ||
+    session.releasedMaterials.length > 0 ||
+    !!session.guidance ||
+    session.conditions.length > 0 ||
+    hasAnyAction ||
+    (!session.statusIsSuccess && !!session.status)
+  )
 }
 
 const cnNumerals = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
@@ -152,12 +176,12 @@ function PhaseReel({ phases, advanceAction, run }: {
   advanceAction?: PcAction
   run: Run
 }) {
-  const narrowReel = useSyncExternalStore(subscribeReel, narrowReelQuery, () => false)
+  const narrowReel = useMediaQuery('(max-width: 1099.98px)')
   if (phases.length === 0) return null
   const compactPast = narrowReel && phases.length >= 8
   const currentIdx = phases.findIndex(p => p.isCurrent)
   const cols = phases.map((p, idx) => {
-    const isNext = currentIdx >= 0 && idx === currentIdx + 1 && !!advanceAction
+    const isNext = currentIdx >= 0 && idx === currentIdx + 1
     if (compactPast && p.isPast) return '52px'
     if (p.isCurrent || isNext) return '1.5fr'
     return '1fr'
@@ -165,7 +189,7 @@ function PhaseReel({ phases, advanceAction, run }: {
   return (
     <nav className="fy-reel" aria-label="流程章节" style={{ gridTemplateColumns: cols }}>
       {phases.map((p, idx) => {
-        const isNext = currentIdx >= 0 && idx === currentIdx + 1 && !!advanceAction
+        const isNext = currentIdx >= 0 && idx === currentIdx + 1
         const isCompact = compactPast && p.isPast
         const cls = 'fy-fr' + (p.isPast ? ' done' : '') + (isCompact ? ' is-compact' : '') + (p.isCurrent ? ' cur' : '') + (isNext ? ' next' : '')
         const pct = p.status?.match(/(\d+)\s*%/)?.[1]
@@ -183,7 +207,7 @@ function PhaseReel({ phases, advanceAction, run }: {
               <>
                 <div className="fy-fr-next-top">
                   <small>{toCnNum(p.number)}</small>
-                  {isEmptyCommand(advanceAction.command) && (
+                  {advanceAction && isEmptyCommand(advanceAction.command) && (
                     <button
                       type="button"
                       className="fy-enter-pill"
@@ -216,14 +240,138 @@ function PhaseReel({ phases, advanceAction, run }: {
   )
 }
 
+function StageControlBody({
+  state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, restartAction,
+  joinedRoles, totalSeats, unjoinedCount
+}: {
+  state: PcShellSnapshot
+  run: Run
+  vote: string
+  setVote: (v: string) => void
+  releaseAction?: PcAction
+  revealAction?: PcAction
+  completeAction?: PcAction
+  voteAction?: PcAction
+  restartAction?: PcAction
+  joinedRoles: readonly string[]
+  totalSeats: number
+  unjoinedCount: number
+}) {
+  const session = state.session
+  const tablet = state.tablet
+  return (
+    <>
+      {!session.statusIsSuccess && session.status && (
+        <p role="alert" className="error-text" style={{ fontSize: 13 }}>{session.status}</p>
+      )}
+      {tablet && (
+        <>
+          <h3>
+            <span>平板</span>
+            <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
+          </h3>
+          {tablet.error && <p role="alert" className="error-text" style={{ fontSize: 13 }}>{tablet.error}</p>}
+          {joinedRoles.length > 0 || unjoinedCount > 0 ? (
+            <div className="fy-seats">
+              {joinedRoles.map((r, i) => <span key={i} className="fy-seat">{r}</span>)}
+              {Array.from({ length: unjoinedCount }, (_, i) => <span key={`off-${i}`} className="fy-seat off">空位</span>)}
+            </div>
+          ) : (
+            <p className="muted">{tablet.summary || (tablet.running ? '等待玩家平板接入' : '连接服务未开启')}</p>
+          )}
+        </>
+      )}
+
+      {(session.pendingMaterials.length > 0 || session.releasedMaterials.length > 0) && (
+        <div>
+          <h3><span>本环材料</span></h3>
+          {session.pendingMaterials.map((m, i) => (
+            <div key={`p-${i}`} className="fy-clue go">
+              <span>{m}</span>
+              <em>待发</em>
+            </div>
+          ))}
+          {session.releasedMaterials.map((m, i) => (
+            <div key={`r-${i}`} className="fy-clue">
+              <span>{m}</span>
+              <em>已发</em>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {releaseAction && <ActionButton action={releaseAction} run={run} variant="default" />}
+      {revealAction && <ActionButton action={revealAction} run={run} variant="default" />}
+      {completeAction && <ActionButton action={completeAction} run={run} variant="default" />}
+
+      {voteAction && (
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
+          <Button
+            size="sm"
+            disabled={!voteAction.enabled || !vote.trim()}
+            onClick={() => void run({ command: 'session.vote', payload: { text: vote } })}
+          >
+            {voteAction.label}
+          </Button>
+        </div>
+      )}
+
+      {session.guidance && (
+        <div data-testid="guidance" style={{ fontSize: 15, lineHeight: 1.6, color: 'var(--ink2)' }}>
+          {session.guidance}
+        </div>
+      )}
+
+      {session.conditions.length > 0 && (
+        <div style={{ display: 'grid', gap: 4 }}>
+          {session.conditions.map((c, i) => (
+            <div key={i} style={{ fontSize: 14, color: 'var(--ink2)' }}>· {c}</div>
+          ))}
+        </div>
+      )}
+
+      {tablet?.running && (tablet.roles?.length ?? 0) > 0 && (
+        <details className="fy-fold">
+          <summary><span>专属卡授权</span><ChevronDown size={15} /></summary>
+          <div className="fy-fold-body">
+            <TabletGrants state={state} run={run} />
+          </div>
+        </details>
+      )}
+
+      {restartAction && (
+        <div className="fy-drawer-foot">
+          <button
+            type="button"
+            className="fy-text-link"
+            disabled={!restartAction.enabled}
+            onClick={() => {
+              if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
+            }}
+          >
+            {restartAction.label}
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
 function ProductionHost({
-  state, run, logOpen, model, effort
+  state, run, logOpen, narrowDrawer, stageControlOpen, setStageControlOpen,
+  model, effort, spaceHeldRef, pendingStopRef
 }: {
   state: PcShellSnapshot
   run: Run
   logOpen: boolean
+  narrowDrawer: boolean
+  stageControlOpen: boolean
+  setStageControlOpen: (open: boolean) => void
   model: string
   effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh'
+  spaceHeldRef: MutableRefObject<boolean>
+  pendingStopRef: MutableRefObject<boolean>
 }) {
   const [typingOpen, setTypingOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -234,13 +382,21 @@ function ProductionHost({
   const composing = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const logEndRef = useRef<HTMLDivElement>(null)
-  const spaceHoldRef = useRef(false)
 
   const session = state.session
   const host = state.host
   const tablet = state.tablet
   const prepared = !session.hasSession || session.state === 'Prepared'
   const canSend = host.canSend && !!draft.trim() && !!model && model !== 'none' && !submitting
+
+  const isListeningRef = useRef(host.isListening)
+  isListeningRef.current = host.isListening
+  const dictationAvailableRef = useRef(host.dictationAvailable)
+  dictationAvailableRef.current = host.dictationAvailable
+  const isSpeakingRef = useRef(host.isSpeaking)
+  isSpeakingRef.current = host.isSpeaking
+  const runRef = useRef(run)
+  runRef.current = run
 
   const hostMessages = useMemo(() => host.messages.filter(m => isHostAuthor(m.author)), [host.messages])
   const latestHostMsg = hostMessages.at(-1) ?? null
@@ -282,15 +438,32 @@ function ProductionHost({
     if (typingOpen) textareaRef.current?.focus()
   }, [typingOpen])
 
-  async function handleVoiceToggle() {
-    if (host.isSpeaking && !host.isListening) {
-      await run({ command: 'voice.stop-reading', payload: {} })
+  const handleVoiceToggle = useCallback(async (manual = false) => {
+    if (manual) {
+      spaceHeldRef.current = false
+      pendingStopRef.current = false
     }
-    await run({ command: 'voice.toggle', payload: {} })
-  }
+    if (isSpeakingRef.current && !isListeningRef.current) {
+      await runRef.current({ command: 'voice.stop-reading', payload: {} })
+    }
+    await runRef.current({ command: 'voice.toggle', payload: {} })
+  }, [spaceHeldRef, pendingStopRef])
 
   useEffect(() => {
     if (prepared) return
+    const stopOrQueueStop = () => {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false
+        if (isListeningRef.current) {
+          pendingStopRef.current = false
+          void runRef.current({ command: 'voice.toggle', payload: {} })
+        } else {
+          pendingStopRef.current = true
+        }
+        return true
+      }
+      return false
+    }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName
       const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable
@@ -300,28 +473,37 @@ function ProductionHost({
         setTypingOpen(true)
         return
       }
-      if (e.code === 'Space' && !e.repeat && host.dictationAvailable) {
+      if (e.code === 'Space' && !e.repeat && dictationAvailableRef.current) {
         if ((e.target as HTMLElement | null)?.closest('button, [role="button"]')) return
         e.preventDefault()
-        if (!host.isListening) {
-          spaceHoldRef.current = true
-          void handleVoiceToggle()
+        if (!isListeningRef.current && !spaceHeldRef.current) {
+          spaceHeldRef.current = true
+          pendingStopRef.current = false
+          void handleVoiceToggle(false)
         }
       }
     }
     const onKeyUp = (e: globalThis.KeyboardEvent) => {
-      if (e.code === 'Space' && spaceHoldRef.current) {
-        spaceHoldRef.current = false
-        if (host.isListening) void run({ command: 'voice.toggle', payload: {} })
+      if (e.code === 'Space') {
+        stopOrQueueStop()
+      }
+    }
+    const onBlur = () => {
+      if (stopOrQueueStop()) return
+      if (isListeningRef.current) {
+        pendingStopRef.current = false
+        void runRef.current({ command: 'voice.toggle', payload: {} })
       }
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
     }
-  })
+  }, [prepared, handleVoiceToggle, spaceHeldRef, pendingStopRef])
 
   async function send() {
     if (!canSend) return
@@ -364,421 +546,381 @@ function ProductionHost({
   const joinedRoles = tablet?.joinedRoles ?? []
   const totalSeats = tablet ? parseTotalSeats(tablet.summary, joinedRoles.length) : 0
   const unjoinedCount = Math.max(0, totalSeats - joinedRoles.length)
-  const showDrawer = !logOpen && !prepared && (
-    !!tablet ||
-    session.pendingMaterials.length > 0 ||
-    session.releasedMaterials.length > 0 ||
-    !!session.guidance ||
-    session.conditions.length > 0 ||
-    !!releaseAction || !!revealAction || !!completeAction || !!voteAction || !!restartAction ||
-    (!session.statusIsSuccess && !!session.status)
-  )
+  const hasControls = hasStageControlContent(state)
+  const showInlineDrawer = !logOpen && !narrowDrawer && hasControls
+  const showSheetControls = stageControlOpen && (logOpen || narrowDrawer) && hasControls
+  const hostStatusText = host.status.trim()
+  const showHostStatus = hostStatusText.length > 0 && hostStatusText !== '就绪'
+  const hostStatusWarn = showHostStatus && isHostStatusWarning(hostStatusText)
 
   const subSizeClass = subtitleText.length <= 60 ? 'sz-36' : subtitleText.length <= 140 ? 'sz-30' : 'sz-22'
   const showTypingBar = typingOpen || logOpen
   const ringScale = host.isListening ? 1 + (host.dictationLevel ?? 0) * 0.42 : 1
 
+  const stageControlBody = (
+    <StageControlBody
+      state={state}
+      run={run}
+      vote={vote}
+      setVote={setVote}
+      releaseAction={releaseAction}
+      revealAction={revealAction}
+      completeAction={completeAction}
+      voteAction={voteAction}
+      restartAction={restartAction}
+      joinedRoles={joinedRoles}
+      totalSeats={totalSeats}
+      unjoinedCount={unjoinedCount}
+    />
+  )
+
   return (
-    <div className={'fy-host' + (logOpen ? ' has-log' : '') + (showDrawer ? ' has-drawer' : '')}>
-      {logOpen && !prepared && (
-        <aside className="fy-log fy-glass" aria-label="本局记录">
-          <h3>
-            <span>本局记录</span>
-            <span>{session.label}</span>
-          </h3>
-          <ScrollArea className="fy-log-scroll">
-            <div>
-              {host.messages.map(m => {
-                if (isEventAuthor(m.author)) {
-                  return <div key={m.id} className="fy-log-ev">{m.text}</div>
-                }
-                const player = isPlayerAuthor(m.author)
-                return (
-                  <div key={m.id} className={'fy-log-m' + (player ? '' : ' dm')}>
-                    <b>{player ? '玩家' : '主持'}</b>
-                    <div>{m.text}</div>
-                    {!player && (m.speechNote || m.canReplay || m.text) && (
-                      <div className="fy-log-tools">
-                        {m.speechNote && <span>{m.speechNote}</span>}
-                        {m.canReplay && (
-                          <button type="button" onClick={() => void run({ command: 'host.replay', payload: { text: m.id } })}>
-                            重播
+    <div className={'fy-host' + (logOpen ? ' has-log' : '') + (showInlineDrawer ? ' has-drawer' : '')}>
+      <div className="fy-host-main">
+        {logOpen && !prepared && (
+          <aside className="fy-log fy-glass" aria-label="本局记录">
+            <h3>
+              <span>本局记录</span>
+              <span>{session.label}</span>
+            </h3>
+            <ScrollArea className="fy-log-scroll">
+              <div>
+                {host.messages.map(m => {
+                  if (isEventAuthor(m.author)) {
+                    return <div key={m.id} className="fy-log-ev">{m.text}</div>
+                  }
+                  const player = isPlayerAuthor(m.author)
+                  return (
+                    <div key={m.id} className={'fy-log-m' + (player ? '' : ' dm')}>
+                      <b>{player ? '玩家' : '主持'}</b>
+                      <div>{m.text}</div>
+                      {!player && (m.speechNote || m.canReplay || m.text) && (
+                        <div className="fy-log-tools">
+                          {m.speechNote && <span>{m.speechNote}</span>}
+                          {m.canReplay && (
+                            <button type="button" onClick={() => void run({ command: 'host.replay', payload: { text: m.id } })}>
+                              重播
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void navigator.clipboard?.writeText(m.text).then(() => setCopiedId(m.id)).catch(() => setCopiedId(null))}
+                          >
+                            {copiedId === m.id ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedId === m.id ? '已复制' : '复制'}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void navigator.clipboard?.writeText(m.text).then(() => setCopiedId(m.id)).catch(() => setCopiedId(null))}
-                        >
-                          {copiedId === m.id ? <Check size={12} /> : <Copy size={12} />}
-                          {copiedId === m.id ? '已复制' : '复制'}
-                        </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                <div ref={logEndRef} />
+              </div>
+            </ScrollArea>
+          </aside>
+        )}
+
+        {showInlineDrawer && (
+          <aside className="fy-drawer fy-glass" aria-label="场控面板">
+            {stageControlBody}
+          </aside>
+        )}
+
+        <div className="fy-stage-wrap">
+          {prepared ? (
+            <div className="fy-stage-scroll" data-testid="chat-scroll">
+              <div className="fy-chapter">
+                <div className="fy-chapter-k">{session.hasSession ? '准备开局' : '尚未开局'}</div>
+                <h1>{session.hasSession ? (session.title || '准备开始这一局') : '请先在剧本库选本'}</h1>
+              </div>
+              <div className="fy-ready-card fy-glass">
+                <div className="fy-ready-row">
+                  <span>状态</span>
+                  <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status || '等待开局'}</Status>
+                </div>
+                {session.conditions.map((c, i) => (
+                  <div className="fy-ready-row" key={i}>
+                    <span>条件</span>
+                    <span style={{ color: 'var(--ink2)' }}>{c}</span>
+                  </div>
+                ))}
+                <div className="fy-ready-acts">
+                  {session.hasSession && startAction ? (
+                    <ActionButton action={startAction} run={run} variant="default" size="lg" />
+                  ) : (
+                    <Button size="lg" onClick={() => void run({ command: 'nav.library', payload: {} })}>前往剧本库</Button>
+                  )}
+                </div>
+              </div>
+              {showHostStatus && (
+                <p
+                  data-testid="host-status"
+                  role={hostStatusWarn ? 'alert' : 'status'}
+                  className={'fy-host-status' + (hostStatusWarn ? ' is-warn' : '')}
+                >
+                  {hostStatusText}
+                </p>
+              )}
+            </div>
+          ) : (
+            <>
+              <header className="fy-chapter">
+                {currentPhase && <div className="fy-chapter-k">第{toCnNum(currentPhase.number)}环</div>}
+                <h1>{session.phaseTitle || currentPhase?.title || session.title}</h1>
+              </header>
+
+              {host.pendingCorrection && (
+                <div className="fy-propose fy-glass" role="region" aria-label="流程调整确认">
+                  <p>
+                    <small>主持人想调整流程</small>
+                    {host.pendingCorrection}
+                  </p>
+                  {dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!dismissCorrection.enabled}
+                      onClick={() => void run({ command: 'host.dismiss-correction', payload: {} })}
+                    >
+                      不用
+                    </Button>
+                  )}
+                  {confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
+                    <Button
+                      size="sm"
+                      disabled={!confirmCorrection.enabled}
+                      onClick={() => void run({ command: 'host.confirm-correction', payload: {} })}
+                    >
+                      同意
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <div className="fy-stage-scroll" data-testid="chat-scroll">
+                {(prevHostMsg || latestPlayerMsg) && (
+                  <div className="fy-history">
+                    {prevHostMsg && <div>{prevHostMsg.text}</div>}
+                    {latestPlayerMsg && (
+                      <div className="fy-history-player">
+                        <b>玩家</b>
+                        {latestPlayerMsg.text}
                       </div>
                     )}
                   </div>
-                )
-              })}
-              <div ref={logEndRef} />
-            </div>
-          </ScrollArea>
-        </aside>
-      )}
-
-      {showDrawer && (
-        <aside className="fy-drawer fy-glass" aria-label="场控面板">
-          {!session.statusIsSuccess && session.status && (
-            <p role="alert" className="error-text" style={{ fontSize: 13 }}>{session.status}</p>
-          )}
-          {tablet && (
-            <>
-              <h3>
-                <span>平板</span>
-                <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
-              </h3>
-              {tablet.error && <p role="alert" className="error-text" style={{ fontSize: 13 }}>{tablet.error}</p>}
-              {joinedRoles.length > 0 || unjoinedCount > 0 ? (
-                <div className="fy-seats">
-                  {joinedRoles.map((r, i) => <span key={i} className="fy-seat">{r}</span>)}
-                  {Array.from({ length: unjoinedCount }, (_, i) => <span key={`off-${i}`} className="fy-seat off">空位</span>)}
-                </div>
-              ) : (
-                <p className="muted">{tablet.summary || (tablet.running ? '等待玩家平板接入' : '连接服务未开启')}</p>
-              )}
-            </>
-          )}
-
-          {(session.pendingMaterials.length > 0 || session.releasedMaterials.length > 0) && (
-            <div>
-              <h3><span>本环材料</span></h3>
-              {session.pendingMaterials.map((m, i) => (
-                <div key={`p-${i}`} className="fy-clue go">
-                  <span>{m}</span>
-                  <em>待发</em>
-                </div>
-              ))}
-              {session.releasedMaterials.map((m, i) => (
-                <div key={`r-${i}`} className="fy-clue">
-                  <span>{m}</span>
-                  <em>已发</em>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {releaseAction && <ActionButton action={releaseAction} run={run} variant="default" />}
-          {revealAction && <ActionButton action={revealAction} run={run} variant="default" />}
-          {completeAction && <ActionButton action={completeAction} run={run} variant="default" />}
-
-          {voteAction && (
-            <div style={{ display: 'flex', gap: 8 }}>
-              <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
-              <Button
-                size="sm"
-                disabled={!voteAction.enabled || !vote.trim()}
-                onClick={() => void run({ command: 'session.vote', payload: { text: vote } })}
-              >
-                {voteAction.label}
-              </Button>
-            </div>
-          )}
-
-          {session.guidance && (
-            <div data-testid="guidance" style={{ fontSize: 15, lineHeight: 1.6, color: 'var(--ink2)' }}>
-              {session.guidance}
-            </div>
-          )}
-
-          {session.conditions.length > 0 && (
-            <div style={{ display: 'grid', gap: 4 }}>
-              {session.conditions.map((c, i) => (
-                <div key={i} style={{ fontSize: 14, color: 'var(--ink2)' }}>· {c}</div>
-              ))}
-            </div>
-          )}
-
-          {tablet?.running && (tablet.roles?.length ?? 0) > 0 && (
-            <details className="fy-fold">
-              <summary><span>专属卡授权</span><ChevronDown size={15} /></summary>
-              <div className="fy-fold-body">
-                <TabletGrants state={state} run={run} />
-              </div>
-            </details>
-          )}
-
-          {restartAction && (
-            <div className="fy-drawer-foot">
-              <button
-                type="button"
-                className="fy-text-link"
-                disabled={!restartAction.enabled}
-                onClick={() => {
-                  if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
-                }}
-              >
-                {restartAction.label}
-              </button>
-            </div>
-          )}
-        </aside>
-      )}
-
-      <div className="fy-stage-wrap">
-        {prepared ? (
-          <div className="fy-stage-scroll" data-testid="chat-scroll">
-            <div className="fy-chapter">
-              <div className="fy-chapter-k">{session.hasSession ? '准备开局' : '尚未开局'}</div>
-              <h1>{session.hasSession ? (session.title || '准备开始这一局') : '请先在剧本库选本'}</h1>
-            </div>
-            <div className="fy-ready-card fy-glass">
-              <div className="fy-ready-row">
-                <span>状态</span>
-                <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status || '等待开局'}</Status>
-              </div>
-              {session.conditions.map((c, i) => (
-                <div className="fy-ready-row" key={i}>
-                  <span>条件</span>
-                  <span style={{ color: 'var(--ink2)' }}>{c}</span>
-                </div>
-              ))}
-              <div className="fy-ready-acts">
-                {session.hasSession && startAction ? (
-                  <ActionButton action={startAction} run={run} variant="default" size="lg" />
-                ) : (
-                  <Button size="lg" onClick={() => void run({ command: 'nav.library', payload: {} })}>前往剧本库</Button>
                 )}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <>
-            <header className="fy-chapter">
-              {currentPhase && <div className="fy-chapter-k">第{toCnNum(currentPhase.number)}环</div>}
-              <h1>{session.phaseTitle || currentPhase?.title || session.title}</h1>
-            </header>
 
-            {host.pendingCorrection && (
-              <div className="fy-propose fy-glass" role="region" aria-label="流程调整确认">
-                <p>
-                  <small>主持人想调整流程</small>
-                  {host.pendingCorrection}
-                </p>
-                {dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!dismissCorrection.enabled}
-                    onClick={() => void run({ command: 'host.dismiss-correction', payload: {} })}
-                  >
-                    不用
-                  </Button>
-                )}
-                {confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
-                  <Button
-                    size="sm"
-                    disabled={!confirmCorrection.enabled}
-                    onClick={() => void run({ command: 'host.confirm-correction', payload: {} })}
-                  >
-                    同意
-                  </Button>
-                )}
-              </div>
-            )}
-
-            <div className="fy-stage-scroll" data-testid="chat-scroll">
-              {(prevHostMsg || latestPlayerMsg) && (
-                <div className="fy-history">
-                  {prevHostMsg && <div>{prevHostMsg.text}</div>}
-                  {latestPlayerMsg && (
-                    <div className="fy-history-player">
-                      <b>玩家</b>
-                      {latestPlayerMsg.text}
+                <div className="fy-now-stack">
+                  {exitingSub && (
+                    <div className={'fy-now fy-now-exit ' + subSizeClass} aria-hidden="true">
+                      {exitingSub}
                     </div>
                   )}
+                  <div key={renderedSub.key} className={'fy-now fy-now-enter ' + subSizeClass}>
+                    {renderedSub.text || (openingAction ? '等待主持人开场' : '按住空格或点下方呼叫主持人')}
+                    {host.isGenerating && <span className="fy-caret" aria-hidden="true" />}
+                    {!host.isGenerating && host.isSpeaking && <span className="fy-caret speaking" aria-hidden="true" />}
+                  </div>
                 </div>
-              )}
 
-              <div className="fy-now-stack">
-                {exitingSub && (
-                  <div className={'fy-now fy-now-exit ' + subSizeClass} aria-hidden="true">
-                    {exitingSub}
+                {!subtitleText && openingAction && isEmptyCommand(openingAction.command) && (
+                  <div style={{ marginTop: 20 }}>
+                    <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
+                      {openingAction.label}
+                    </Button>
                   </div>
                 )}
-                <div key={renderedSub.key} className={'fy-now fy-now-enter ' + subSizeClass}>
-                  {renderedSub.text || (openingAction ? '等待主持人开场' : '按住空格或点下方呼叫主持人')}
-                  {host.isGenerating && <span className="fy-caret" aria-hidden="true" />}
-                  {!host.isGenerating && host.isSpeaking && <span className="fy-caret speaking" aria-hidden="true" />}
-                </div>
+
+                {host.isListening && host.dictationPartial && (
+                  <p className="fy-partial" aria-live="polite">{host.dictationPartial}</p>
+                )}
+
+                {(host.isListening || host.dictationProcessing) && (
+                  <div className="fy-dictation-bar">
+                    <span>{host.dictationProcessing ? '正在识别…' : '正在聆听…'}</span>
+                    <Button variant="ghost" size="sm" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>
+                      取消听写
+                    </Button>
+                  </div>
+                )}
+
+                {host.dictationHint && !host.isListening && !host.dictationProcessing && (
+                  <p role="status" className="muted" style={{ marginTop: 10 }}>{host.dictationHint}</p>
+                )}
+
+                {host.inputText && host.inputText !== dictationUsed && (
+                  <div style={{ marginTop: 10 }}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setDraft(old => (old ? old.trimEnd() + ' ' + host.inputText : host.inputText))
+                        setDictationUsed(host.inputText)
+                        setTypingOpen(true)
+                      }}
+                    >
+                      填入听写结果
+                    </Button>
+                  </div>
+                )}
               </div>
 
-              {!subtitleText && openingAction && isEmptyCommand(openingAction.command) && (
-                <div style={{ marginTop: 20 }}>
-                  <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
-                    {openingAction.label}
-                  </Button>
-                </div>
+              {showHostStatus && (
+                <p
+                  data-testid="host-status"
+                  role={hostStatusWarn ? 'alert' : 'status'}
+                  className={'fy-host-status' + (hostStatusWarn ? ' is-warn' : '')}
+                >
+                  {hostStatusText}
+                </p>
               )}
 
-              {host.isListening && host.dictationPartial && (
-                <p className="fy-partial" aria-live="polite">{host.dictationPartial}</p>
-              )}
-
-              {(host.isListening || host.dictationProcessing) && (
-                <div className="fy-dictation-bar">
-                  <span>{host.dictationProcessing ? '正在识别…' : '正在聆听…'}</span>
-                  <Button variant="ghost" size="sm" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>
-                    取消听写
-                  </Button>
-                </div>
-              )}
-
-              {host.dictationHint && !host.isListening && !host.dictationProcessing && (
-                <p role="status" className="muted" style={{ marginTop: 10 }}>{host.dictationHint}</p>
-              )}
-
-              {host.inputText && host.inputText !== dictationUsed && (
-                <div style={{ marginTop: 10 }}>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setDraft(old => (old ? old.trimEnd() + ' ' + host.inputText : host.inputText))
-                      setDictationUsed(host.inputText)
-                      setTypingOpen(true)
-                    }}
-                  >
-                    填入听写结果
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            <div className="fy-call-dock">
-              <div className={'fy-type-wrap' + (showTypingBar ? '' : ' is-hidden')}>
-                <div data-testid="composer" className="fy-type fy-glass">
-                  <Textarea
-                    ref={textareaRef}
-                    className="composer-input"
-                    aria-label="主持输入"
-                    placeholder="问主持人，或替玩家打字"
-                    value={draft}
-                    rows={1}
-                    onChange={e => setDraft(e.target.value)}
-                    onKeyDown={onTextareaKey}
-                    onCompositionStart={() => { composing.current = true }}
-                    onCompositionEnd={() => { composing.current = false }}
-                  />
-                  {host.contextUsage && <span className="fy-type-ctx">{host.contextUsage}</span>}
-                  {quickHostActions.length > 0 && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" aria-label="快捷主持指令">
-                          <MoreHorizontal size={16} />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent side="top" align="end">
-                        {quickHostActions.map(a => (
-                          <DropdownMenuItem
-                            key={a.command}
-                            disabled={!a.enabled}
-                            onSelect={() => {
-                              if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
-                            }}
-                          >
-                            {a.label}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
-                  {logOpen && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={host.isListening ? '停止录音' : '语音输入'}
-                      disabled={!host.dictationAvailable}
-                      onClick={() => void handleVoiceToggle()}
-                    >
-                      {host.isListening ? <Square size={15} /> : <Mic size={16} />}
-                    </Button>
-                  )}
-                  {host.isBusy ? (
-                    <Button
-                      className="fy-send-circle"
-                      aria-label="停止"
-                      onClick={() => void run({ command: 'host.stop', payload: {} })}
-                    >
-                      <Square size={15} fill="currentColor" />
-                    </Button>
-                  ) : (
-                    <Hint label="Enter 发送 · Shift + Enter 换行">
+              <div className="fy-call-dock">
+                <div className={'fy-type-wrap' + (showTypingBar ? '' : ' is-hidden')}>
+                  <div data-testid="composer" className="fy-type fy-glass">
+                    <Textarea
+                      ref={textareaRef}
+                      className="composer-input"
+                      aria-label="主持输入"
+                      placeholder="问主持人，或替玩家打字"
+                      value={draft}
+                      rows={1}
+                      onChange={e => setDraft(e.target.value)}
+                      onKeyDown={onTextareaKey}
+                      onCompositionStart={() => { composing.current = true }}
+                      onCompositionEnd={() => { composing.current = false }}
+                    />
+                    {host.contextUsage && <span className="fy-type-ctx">{host.contextUsage}</span>}
+                    {quickHostActions.length > 0 && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" aria-label="快捷主持指令">
+                            <MoreHorizontal size={16} />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="top" align="end">
+                          {quickHostActions.map(a => (
+                            <DropdownMenuItem
+                              key={a.command}
+                              disabled={!a.enabled}
+                              onSelect={() => {
+                                if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
+                              }}
+                            >
+                              {a.label}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                    {logOpen && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={host.isListening ? '停止录音' : '语音输入'}
+                        disabled={!host.dictationAvailable}
+                        onClick={() => void handleVoiceToggle(true)}
+                      >
+                        {host.isListening ? <Square size={15} /> : <Mic size={16} />}
+                      </Button>
+                    )}
+                    {host.isBusy ? (
                       <Button
                         className="fy-send-circle"
-                        aria-label="发送"
-                        disabled={!canSend || model === 'none'}
-                        onClick={() => void send()}
+                        aria-label="停止"
+                        onClick={() => void run({ command: 'host.stop', payload: {} })}
                       >
-                        <ArrowRight size={18} />
+                        <Square size={15} fill="currentColor" />
                       </Button>
-                    </Hint>
-                  )}
-                </div>
-              </div>
-
-              {!logOpen && (
-                <div className="fy-call">
-                  <div className="fy-call-side l">
-                    {host.isSpeaking && (
-                      <button
-                        type="button"
-                        className="fy-call-stop"
-                        onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}
-                      >
-                        <b>正在朗读</b>
-                        点一下停止
-                      </button>
+                    ) : (
+                      <Hint label="Enter 发送 · Shift + Enter 换行">
+                        <Button
+                          className="fy-send-circle"
+                          aria-label="发送"
+                          disabled={!canSend || model === 'none'}
+                          onClick={() => void send()}
+                        >
+                          <ArrowRight size={18} />
+                        </Button>
+                      </Hint>
                     )}
                   </div>
-                  <div className="fy-call-btn-wrap">
-                    <span className="fy-call-ring" style={{ transform: `scale(${ringScale})` }} aria-hidden="true" />
-                    <button
-                      type="button"
-                      className="fy-call-btn"
-                      aria-label={host.isListening ? '停止录音' : (host.isSpeaking ? '打断播报并语音输入' : '语音输入')}
-                      disabled={!host.dictationAvailable}
-                      onClick={() => void handleVoiceToggle()}
-                    >
-                      {host.isListening ? <Square size={26} fill="currentColor" /> : <Mic size={30} />}
-                    </button>
-                  </div>
-                  <div className="fy-call-side" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div>
-                      <b>按住空格</b>
-                      叫主持人
-                    </div>
-                    <button
-                      type="button"
-                      className={'fy-pill' + (typingOpen ? ' is-active' : '')}
-                      style={{ height: 32, padding: '0 12px', fontSize: 13 }}
-                      onClick={() => setTypingOpen(v => !v)}
-                    >
-                      打字
-                    </button>
-                  </div>
                 </div>
-              )}
-            </div>
-          </>
+
+                {!logOpen && (
+                  <div className="fy-call">
+                    <div className="fy-call-side l">
+                      {host.isSpeaking && (
+                        <button
+                          type="button"
+                          className="fy-call-stop"
+                          onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}
+                        >
+                          <b>正在朗读</b>
+                          点一下停止
+                        </button>
+                      )}
+                    </div>
+                    <div className="fy-call-btn-wrap">
+                      <span className="fy-call-ring" style={{ transform: `scale(${ringScale})` }} aria-hidden="true" />
+                      <button
+                        type="button"
+                        className="fy-call-btn"
+                        aria-label={host.isListening ? '停止录音' : (host.isSpeaking ? '打断播报并语音输入' : '语音输入')}
+                        disabled={!host.dictationAvailable}
+                        onClick={() => void handleVoiceToggle(true)}
+                      >
+                        {host.isListening ? <Square size={26} fill="currentColor" /> : <Mic size={30} />}
+                      </button>
+                    </div>
+                    <div className="fy-call-side" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <div>
+                        <b>按住空格</b>
+                        叫主持人
+                      </div>
+                      <button
+                        type="button"
+                        className={'fy-pill' + (typingOpen ? ' is-active' : '')}
+                        style={{ height: 32, padding: '0 12px', fontSize: 13 }}
+                        onClick={() => setTypingOpen(v => !v)}
+                      >
+                        打字
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        {session.restartWarning && (
+          <div className="fy-restart-bar fy-glass" role="alert">
+            <p>{session.restartWarning}</p>
+            {cancelRestart && <ActionButton action={cancelRestart} run={run} variant="outline" size="sm" />}
+            {confirmRestart && <ActionButton action={confirmRestart} run={run} variant="default" size="sm" />}
+          </div>
         )}
       </div>
 
-      {session.restartWarning && (
-        <div className="fy-restart-bar fy-glass" role="alert">
-          <p>{session.restartWarning}</p>
-          {cancelRestart && <ActionButton action={cancelRestart} run={run} variant="outline" size="sm" />}
-          {confirmRestart && <ActionButton action={confirmRestart} run={run} variant="default" size="sm" />}
-        </div>
-      )}
-
       <PhaseReel phases={session.phases} advanceAction={advanceAction} run={run} />
+
+      {showSheetControls && (
+        <PrimitiveSheet open onOpenChange={setStageControlOpen}>
+          <SheetContent className="sheet fy-control-sheet" showCloseButton={false}>
+            <header className="sheet-header">
+              <SheetTitle>场控</SheetTitle>
+              <SheetClose asChild>
+                <Button variant="ghost" size="icon" aria-label="关闭场控"><X size={18} /></Button>
+              </SheetClose>
+            </header>
+            <SheetDescription className="sr-only">本局平板、本环材料与流程操作</SheetDescription>
+            <div className="fy-control-sheet-body">
+              {stageControlBody}
+            </div>
+          </SheetContent>
+        </PrimitiveSheet>
+      )}
     </div>
   )
 }
@@ -809,7 +951,7 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
   const [error, setError] = useState('')
   const [modal, setModal] = useState(false)
   const [tab, setTab] = useState<PreviewTab>('overview')
-  const narrow = useSyncExternalStore(subscribeLib, narrowLib, () => false)
+  const narrow = useMediaQuery('(max-width: 850px)')
   const trigger = useRef<HTMLElement | null>(null)
   const posterRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
@@ -933,7 +1075,7 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
                 role="button"
                 tabIndex={0}
                 aria-pressed={isBig}
-                className={'fy-poster' + (isBig ? ' big' : '')}
+                className={'fy-poster' + (isBig ? ' big' : '') + (r.title.length > 10 ? ' is-long-title' : '')}
                 style={{ background: posterGradient(r.title) }}
                 onClick={() => {
                   if (!isBig) {
@@ -1455,9 +1597,16 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [optimisticPage, setOptimisticPage] = useState<PcShellSnapshot['page'] | null>(null)
   const [optimisticLight, setOptimisticLight] = useState<boolean | null>(null)
   const [logOpen, setLogOpen] = useState(false)
+  const [stageControlOpen, setStageControlOpen] = useState(false)
   const [modelOverride, setModelOverride] = useState('')
   const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high' | 'xhigh'>('default')
+  const narrowDrawer = useMediaQuery('(max-width: 960px)')
   const prevHostPage = useRef<PcShellSnapshot['page'] | null>(null)
+  const spaceHeldRef = useRef(false)
+  const pendingStopRef = useRef(false)
+  const isListeningRef = useRef(false)
+  isListeningRef.current = !!state?.host.isListening
+  const prevInActiveHostRef = useRef(false)
 
   useEffect(() => {
     void adapter.readShellState().catch(() => {})
@@ -1477,16 +1626,51 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   const effectivePage = optimisticPage ?? state?.page ?? 'library'
   const effectiveLight = optimisticLight ?? state?.setup.lightTheme ?? false
+  const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
+  const hasControls = !!state && hasStageControlContent(state)
+  const showStageControlTrigger = inActiveHost && hasControls && (logOpen || narrowDrawer)
 
   useEffect(() => {
     if (state) document.documentElement.dataset.theme = effectiveLight ? 'light' : 'dark'
   }, [state, effectiveLight])
 
-  const run: Run = async request => {
+  const run: Run = useCallback(async request => {
     setError('')
     try { await adapter.command(request); return true }
     catch { setError('命令未确认，请核对当前宿主状态后重试。'); return false }
-  }
+  }, [adapter])
+
+  useEffect(() => {
+    if (state?.host.isListening && pendingStopRef.current) {
+      pendingStopRef.current = false
+      void run({ command: 'voice.toggle', payload: {} })
+    }
+  }, [state?.host.isListening, run])
+
+  useEffect(() => {
+    const wasInActiveHost = prevInActiveHostRef.current
+    prevInActiveHostRef.current = inActiveHost
+    if (wasInActiveHost && !inActiveHost) {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false
+        if (isListeningRef.current) {
+          pendingStopRef.current = false
+          void run({ command: 'voice.toggle', payload: {} })
+        } else {
+          pendingStopRef.current = true
+        }
+      } else if (isListeningRef.current) {
+        pendingStopRef.current = false
+        void run({ command: 'voice.toggle', payload: {} })
+      }
+    }
+  }, [inActiveHost, run])
+
+  useEffect(() => {
+    if (!showStageControlTrigger && stageControlOpen) {
+      setStageControlOpen(false)
+    }
+  }, [showStageControlTrigger, stageControlOpen])
 
   function handleHeaderMouseDown(e: MouseEvent<HTMLElement>) {
     if (e.button !== 0) return
@@ -1569,9 +1753,24 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     >
                       记录
                     </button>
+                    {showStageControlTrigger && (
+                      <button
+                        type="button"
+                        className={'fy-pill' + (stageControlOpen ? ' is-active' : '')}
+                        aria-label={state.session.pendingMaterials.length > 0 ? `场控（${state.session.pendingMaterials.length} 项待发）` : '场控'}
+                        aria-expanded={stageControlOpen}
+                        onClick={() => setStageControlOpen(v => !v)}
+                      >
+                        <SlidersHorizontal size={13} />
+                        <span>场控</span>
+                        {state.session.pendingMaterials.length > 0 && (
+                          <span className="fy-pill-badge">{state.session.pendingMaterials.length}</span>
+                        )}
+                      </button>
+                    )}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button type="button" className="fy-pill" aria-label="模型与思考档位">
+                        <button type="button" className="fy-pill fy-model-trigger" aria-label="模型与思考档位">
                           <span>{effortSuffix ? `${modelLabel} · ${effortSuffix}` : modelLabel}</span>
                           <ChevronDown size={13} />
                         </button>
@@ -1656,8 +1855,13 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               state={state}
               run={run}
               logOpen={logOpen}
+              narrowDrawer={narrowDrawer}
+              stageControlOpen={stageControlOpen}
+              setStageControlOpen={setStageControlOpen}
               model={model}
               effort={selectedEffort}
+              spaceHeldRef={spaceHeldRef}
+              pendingStopRef={pendingStopRef}
             />
           ) : effectivePage === 'settings' ? (
             <ProductionSettings state={state} run={run} />

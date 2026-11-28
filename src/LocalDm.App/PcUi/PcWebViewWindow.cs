@@ -38,6 +38,8 @@ public sealed class PcWebViewWindow : Window
     private bool _publishQueued;
     private Action<double>? _persistZoom;
     private readonly DockPanel _fallbackChrome;
+    private HwndSource? _hwndSource;
+    private HwndSourceHook? _maximizeHook;
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
@@ -92,24 +94,70 @@ public sealed class PcWebViewWindow : Window
                 e.Handled = true;
             }
         };
-        Closed += (_, _) => { _closed = true; _updates.Stop(); _ready.TrySetCanceled(); Browser.Dispose(); };
+        Closed += (_, _) =>
+        {
+            if (_hwndSource is not null && _maximizeHook is not null)
+            {
+                _hwndSource.RemoveHook(_maximizeHook);
+            }
+            _maximizeHook = null;
+            _hwndSource = null;
+            _closed = true;
+            _updates.Stop();
+            _ready.TrySetCanceled();
+            Browser.Dispose();
+        };
         _updates.Tick += (_, _) => PublishSnapshot();
-        SourceInitialized += (_, _) => System.Windows.Interop.HwndSource
-            .FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle)?.AddHook(ClampMaximizeToWorkArea);
+        SourceInitialized += (_, _) =>
+        {
+            if (_closed) return;
+            var handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero) return;
+            _hwndSource = HwndSource.FromHwnd(handle);
+            if (_hwndSource is not null)
+            {
+                _maximizeHook ??= ClampMaximizeToWorkArea;
+                _hwndSource.AddHook(_maximizeHook);
+            }
+        };
     }
 
     // 无边框窗口最大化默认铺满整块屏幕并盖到任务栏下面；改成所在显示器的工作区。
     private static IntPtr ClampMaximizeToWorkArea(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WM_GETMINMAXINFO = 0x0024;
-        if (msg != WM_GETMINMAXINFO) return IntPtr.Zero;
-        var monitor = NativeMonitor.MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
-        var info = new NativeMonitor.MonitorInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<NativeMonitor.MonitorInfo>() };
-        if (monitor == IntPtr.Zero || !NativeMonitor.GetMonitorInfo(monitor, ref info)) return IntPtr.Zero;
-        var mmi = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeMonitor.MinMaxInfo>(lParam);
-        mmi.MaxPosition = new NativeMonitor.Pt { X = info.Work.Left - info.Monitor.Left, Y = info.Work.Top - info.Monitor.Top };
-        mmi.MaxSize = new NativeMonitor.Pt { X = info.Work.Right - info.Work.Left, Y = info.Work.Bottom - info.Work.Top };
-        System.Runtime.InteropServices.Marshal.StructureToPtr(mmi, lParam, false);
+        if (msg != WM_GETMINMAXINFO || hwnd == IntPtr.Zero || lParam == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        try
+        {
+            var monitor = NativeMonitor.MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
+            var info = new NativeMonitor.MonitorInfo { Size = Marshal.SizeOf<NativeMonitor.MonitorInfo>() };
+            if (monitor == IntPtr.Zero || !NativeMonitor.GetMonitorInfo(monitor, ref info))
+            {
+                return IntPtr.Zero;
+            }
+
+            var workWidth = info.Work.Right - info.Work.Left;
+            var workHeight = info.Work.Bottom - info.Work.Top;
+            if (workWidth <= 0 || workHeight <= 0)
+            {
+                return IntPtr.Zero;
+            }
+
+            var mmi = Marshal.PtrToStructure<NativeMonitor.MinMaxInfo>(lParam);
+            mmi.MaxPosition = new NativeMonitor.Pt { X = info.Work.Left - info.Monitor.Left, Y = info.Work.Top - info.Monitor.Top };
+            mmi.MaxSize = new NativeMonitor.Pt { X = workWidth, Y = workHeight };
+            Marshal.StructureToPtr(mmi, lParam, false);
+            handled = true;
+        }
+        catch (Exception)
+        {
+            return IntPtr.Zero;
+        }
+
         return IntPtr.Zero;
     }
 

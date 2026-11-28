@@ -729,6 +729,19 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 await concrete.RegisterPackageAsync(package, CancellationToken.None);
             }
 
+            IReadOnlyList<PublicMessage> savedPublic = [];
+            if (session.State != SessionState.Prepared && _store is IPublicMessageFeed feed)
+            {
+                try
+                {
+                    savedPublic = await feed.ReadPublicMessagesAsync(session.SessionId, 0, 500, CancellationToken.None);
+                }
+                catch (Exception)
+                {
+                    savedPublic = [];
+                }
+            }
+
             _activePendingPackage = package;
             _session.Attach(package, session);
             OnPropertyChanged(nameof(SessionSummary));
@@ -738,7 +751,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 session,
                 package.Title,
                 $"已装载「{package.Title}」：{package.PlayerCount} 人、{package.Spans.Count} 页来源。",
-                $"已装载「{package.Title}」。全员就位后，点左侧「开始这一局」。");
+                $"已装载「{package.Title}」。全员就位后，点左侧「开始这一局」。",
+                suppressFallbackHostNotice: savedPublic.Any(m => m.Kind == PublicMessageKind.HostReply));
+
+            if (savedPublic.Count > 0)
+            {
+                RestorePublicMessages(savedPublic);
+            }
 
             await LoadConversationAsync(session.SessionId);
         }
@@ -816,7 +835,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         Session session,
         string displayName,
         string loadedStatus,
-        string loadedPublic)
+        string loadedPublic,
+        bool suppressFallbackHostNotice = false)
     {
         SetPendingCorrection(null);
         BindConversationSession(session.SessionId);
@@ -832,7 +852,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var phaseTitle = currentPhase?.Title ?? "当前环节";
             Status = $"已恢复「{displayName}」进度至「{phaseTitle}」。";
             AppendEvent($"已恢复「{displayName}」到「{phaseTitle}」。");
-            AppendHost($"上一局停在「{phaseTitle}」，进度已经接上。安静开始，不会自动朗读。", fromModel: false);
+            if (!suppressFallbackHostNotice)
+            {
+                AppendHost($"上一局停在「{phaseTitle}」，进度已经接上。安静开始，不会自动朗读。", fromModel: false);
+            }
         }
 
         // 装载或恢复一局时先停在对话页；材料/真相区随时可从顶栏打开。
@@ -2006,6 +2029,35 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         // 先落成公开消息，再通知外面：网页要看到的是已经存下来的那条。
         PublishPublicMessage(message);
         MessageAppended?.Invoke(this, message);
+    }
+
+    private void RestorePublicMessages(IReadOnlyList<PublicMessage> saved)
+    {
+        foreach (var item in saved)
+        {
+            ChatMessage message = item.Kind switch
+            {
+                PublicMessageKind.PlayerSpeech => new ChatMessage(ChatAuthor.Player, item.Text),
+                PublicMessageKind.FlowEvent => new ChatMessage(ChatAuthor.Event, item.Text),
+                _ => CreateRestoredHostMessage(item.Text),
+            };
+            Messages.Add(message);
+            MessageAppended?.Invoke(this, message);
+        }
+
+        OnPropertyChanged(nameof(HasConversation));
+        OnPropertyChanged(nameof(ShowSuggestions));
+    }
+
+    private ChatMessage CreateRestoredHostMessage(string text)
+    {
+        var message = new ChatMessage(ChatAuthor.Host, text) { IsModelReply = true };
+        message.SetSpeech(ChatSpeechState.Ready, "尚未朗读");
+        message.ReplayCommand = new RelayCommand(
+            () => ReplayMessageAsync(message),
+            () => !IsBusy && message.CanReplay,
+            allowReentry: true);
+        return message;
     }
 
     /// <summary>
