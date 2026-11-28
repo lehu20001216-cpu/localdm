@@ -8,6 +8,7 @@ using Xunit;
 
 namespace LocalDm.Tests;
 
+[Collection("RunLog folder")]
 public sealed class DictationTests : IDisposable
 {
     private readonly string _tempDir;

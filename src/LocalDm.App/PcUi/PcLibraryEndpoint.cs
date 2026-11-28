@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using LocalDm.App.ViewModels;
+using LocalDm.Core.Diagnostics;
 
 namespace LocalDm.App.PcUi;
 
@@ -15,11 +16,30 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
     Func<PcRequest, object?>? dispatch = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    // 只取命令名和版本号，不记载荷：载荷里可能有玩家发言
+    private static string Describe(string? json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json ?? "");
+            var root = doc.RootElement;
+            var command = root.TryGetProperty("command", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+            var revision = root.TryGetProperty("revision", out var r) && r.TryGetInt64(out var n) ? n.ToString() : "?";
+            return $"命令={(command is { Length: <= 40 } ? command : "?")} 前端版本={revision}";
+        }
+        catch (JsonException) { return "命令=? 前端版本=?"; }
+    }
     private readonly PcIpcGuard _guard = new(epoch);
 
     public string? Handle(string? sender, string? topDocument, long revision, string? json)
     {
-        if (!_guard.TryAccept(sender, topDocument, revision, json, out var parsed, out _)) return null;
+        if (!_guard.TryAccept(sender, topDocument, revision, json, out var parsed, out var rejection))
+        {
+            // 被拒的命令不回复，前端只能显示兜底提示；留下原因才能查"点了没反应"
+            RunLog.Write("PcIpc", $"拒绝 {rejection} {Describe(json)} 宿主版本={revision}");
+            return null;
+        }
         var request = parsed!;
         if (request.Command is not (PcCommand.LibraryList or PcCommand.LibraryPreview or PcCommand.LibraryIntroReview or PcCommand.LibraryPreviewSource) && dispatch is null) return null;
         object? data;

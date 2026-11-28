@@ -9,6 +9,7 @@ Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机 Win
 - 平板 App 的 Flutter 命令走 `pwsh apps/tablet/tool/flutter.ps1 <参数>`，它会设好 `.tools\` 下的环境变量；本机 `adb` 位于 `.tools\android-sdk\platform-tools\adb.exe`。
 - 平板断线、卡顿、线索卡加载慢：先用 `scripts/tablet-load/run.sh`（用法在文件头）压测修改前后，拿数字下结论。
 - 发布 PC 版后做无剧透平板页数/状态码核验，直接跑 `pwsh -File scripts/verify-tablet-counts.ps1 -Title <剧本名>`。
+- 把本机开始菜单里的 LocalDm 更新到新版：跑 `pwsh -File scripts/dev-deploy.ps1 -BuildWeb -StopRunning`（覆盖安装目录，可 `-Rollback`），不让用户重装；`Publish.ps1` 只出安装包，不更新本机。
 - 同时开两个会话时各用各的 worktree，不在同一个工作区里并行改。
 
 ## 必须遵守
