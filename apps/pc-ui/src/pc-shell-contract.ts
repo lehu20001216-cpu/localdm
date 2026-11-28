@@ -3,12 +3,12 @@ export const emptyCommands=[
   'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.compact',
   'host.confirm-correction','host.dismiss-correction','session.start','session.advance','session.release','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','settings.refresh-models',
-  'settings.check-voices','settings.preview-voice','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
+  'settings.check-voices','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
   'voice.toggle','voice.cancel','voice.stop-reading','window.minimize','window.maximize','window.close','window.drag'
 ] as const
 export type EmptyCommand=typeof emptyCommands[number]
-export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;lightTheme:boolean;zoom:number;contextTokens:number;chatWidth?:'Standard'|'Wide'|'Full'}
+export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;lightTheme:boolean;zoom:number;contextTokens:number;chatWidth?:'Standard'|'Wide'|'Full';dictationMode?:'Vad'|'PushToTalk';dictationVadSilenceMs?:number;dictationDevice?:string}
 export type PcWizardEdit={operation:'title'|'players'|'group-kind'|'flow-title'|'flow-kind'|'flow-hint'|'flow-conditions'|'flow-material'|'flow-delete'|'flow-move'|'layer'|'draft-page'|'blank-confirm'|'card-grant'|'card-flip'|'card-rows'|'card-columns'|'card-mirror'|'card-present'|'card-recipient';row:number;column:number;cell:number;value:string}
 export type PcActionRequest=
   |{command:EmptyCommand;payload:Record<string,never>}
@@ -19,6 +19,7 @@ export type PcActionRequest=
   |{command:'settings.save';payload:PcSettingsInput}
   |{command:'wizard.edit';payload:PcWizardEdit}
   |{command:'settings.preview-selected-voice';payload:{text:string}}
+  |{command:'settings.toggle-mic-test';payload:{device:string}}
   |{command:'tablet.edit';payload:{operation:'address'|'release-role'|'admin'|'grant'|'clear-admins';row:number;column:number;desired:boolean}}
 export type PcAction={command:string;label:string;enabled:boolean}
 export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
@@ -27,7 +28,7 @@ export type PcHostMessage={id:string;author:string;text:string;speechState:strin
 export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[]}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]}
 export type PcVoice={id:string;label:string}
-export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean}
+export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number}
 type PcChoice={value:string;label:string}
 type PcCheckedRow={label:string;checked:boolean}
 type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]}
@@ -57,8 +58,9 @@ const hostFields={isBusy:bool,isGenerating:bool,isSpeaking:bool,canSend:bool,dic
 const host:Validator=v=>object(hostFields)(v)||object({...hostFields,dictationPartial:str,dictationLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1,dictationProcessing:bool})(v)
 const modelFields={id:str,provider:str,label:str,availability:str}
 const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supportedReasoningEfforts:array(x=>x==='low'||x==='medium'||x==='high'||x==='xhigh')})(v)
-const setupFields={modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))}
-const setup:Validator=v=>object(setupFields)(v)||object({...setupFields,chatWidth:x=>x==='Standard'||x==='Wide'||x==='Full',mineruExecutable:str,ocrPythonPath:str,hostPrompt:str,flowPrompt:str,canExportLogs:bool})(v)
+const setupFields:Record<string,Validator>={modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))}
+const setupExtendedFields:Record<string,Validator>={...setupFields,chatWidth:x=>x==='Standard'||x==='Wide'||x==='Full',mineruExecutable:str,ocrPythonPath:str,hostPrompt:str,flowPrompt:str,canExportLogs:bool}
+const setup:Validator=v=>object(setupFields)(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,dictationAvailable:bool,dictationMode:x=>x==='Vad'||x==='PushToTalk',dictationVadSilenceMs:x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=300&&x<=3000,dictationDevice:str,microphones:array(str),micTesting:bool,micLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100})(v)
 const wizardFields={step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,actions:array(action)}
 const choice=object({value:str,label:str}),checked=object({label:str,checked:bool})
 const card=object({name:str,requiresGrant:bool,flipped:bool,roles:array(str),sheets:array(object({name:str,rows:int,columns:int,mirrored:bool,hasFace:bool,cells:array(object({label:str,present:bool,recipient:str}))}))})

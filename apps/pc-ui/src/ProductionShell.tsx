@@ -1264,14 +1264,26 @@ function SettingTip({ label, tip }: { label: string; tip: string }) {
   )
 }
 
-function ProductionSettings({ state, run }: { state: PcShellSnapshot; run: Run }) {
+export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run: Run }) {
   const s = state.setup
   const [value, setValue] = useState<PcSettingsInput>({
     modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: s.lightTheme,
-    zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard'
+    zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard',
+    dictationMode: s.dictationMode ?? 'Vad',
+    dictationVadSilenceMs: s.dictationVadSilenceMs ?? 700,
+    dictationDevice: s.dictationDevice ?? '系统默认',
   })
   const update = <K extends keyof PcSettingsInput,>(k: K, v: PcSettingsInput[K]) => setValue(old => ({ ...old, [k]: v }))
-  function save(e: FormEvent) { e.preventDefault(); void run({ command: 'settings.save', payload: value }) }
+  const micOptions = s.microphones && s.microphones.length > 0 ? s.microphones : ['系统默认']
+  const activeMic = micOptions.includes(value.dictationDevice ?? '') ? (value.dictationDevice ?? '系统默认') : micOptions[0]
+  const vadSilenceMs = value.dictationVadSilenceMs ?? 700
+  const vadValid = Number.isSafeInteger(vadSilenceMs) && vadSilenceMs >= 300 && vadSilenceMs <= 3000
+  const micLevel = Number.isFinite(s.micLevel) ? Math.min(100, Math.max(0, s.micLevel ?? 0)) : 0
+  function save(e: FormEvent) {
+    e.preventDefault()
+    if (!vadValid) return
+    void run({ command: 'settings.save', payload: { ...value, dictationDevice: activeMic } })
+  }
 
   return (
     <form className="fy-settings" onSubmit={save}>
@@ -1323,6 +1335,81 @@ function ProductionSettings({ state, run }: { state: PcShellSnapshot; run: Run }
             <SettingTip label="上下文长度" tip="单局对话与参考资料上下文令牌上限。" />
             <div className="fy-row-ctrl">
               <Input id="actual-context" aria-label="上下文长度" type="number" min={8192} max={2000000} value={value.contextTokens} onChange={e => update('contextTokens', Number(e.target.value))} />
+            </div>
+          </div>
+        </section>
+
+        <section className="fy-grp fy-glass">
+          <h2>语音听写</h2>
+          <div className="fy-row">
+            <SettingTip label="听写方式" tip="自动分段：说完停顿后自动识别上屏；手动模式：再点一次停止才整段识别" />
+            <div className="fy-row-ctrl">
+              <div className="fy-seg" role="group" aria-label="听写方式">
+                {([['Vad', '免按住自动分段'], ['PushToTalk', '手动按住/开关']] as const).map(([v, label]) => (
+                  <button key={v} type="button" aria-pressed={(value.dictationMode ?? 'Vad') === v} onClick={() => update('dictationMode', v)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="fy-row">
+            <SettingTip label="停顿分段阈值（毫秒）" tip="检测到说话后，静音超过此时间自动切段识别（默认 700 毫秒，范围 300–3000）" />
+            <div className="fy-row-ctrl">
+              <Input
+                id="actual-vad-silence"
+                aria-label="停顿分段阈值（毫秒）"
+                type="number"
+                min={300}
+                max={3000}
+                value={vadSilenceMs}
+                onChange={e => update('dictationVadSilenceMs', Number(e.target.value))}
+              />
+            </div>
+          </div>
+          <div className="fy-row">
+            <SettingTip label="麦克风设备" tip="选择桌上收音用的麦克风；改选后记得点保存设置" />
+            <div className="fy-row-ctrl">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={s.busy}
+                onClick={() => void run({ command: 'settings.refresh-microphones', payload: {} })}
+              >
+                刷新
+              </Button>
+              <Choice
+                id="actual-mic"
+                label="麦克风设备"
+                value={activeMic}
+                onChange={v => update('dictationDevice', v)}
+                options={micOptions}
+              />
+            </div>
+          </div>
+          <div className="fy-row">
+            <SettingTip label="麦克风电平" tip="点「测试麦克风」对着麦说话，绿条会跟着音量跳动；试完再点一次停止" />
+            <div className="fy-row-ctrl">
+              <div
+                className="fy-meter"
+                role="progressbar"
+                aria-label="麦克风电平"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(micLevel)}
+              >
+                <div className="fy-meter-fill" style={{ width: `${micLevel}%` }} />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={s.busy || s.dictationAvailable === false}
+                onClick={() => void run({ command: 'settings.toggle-mic-test', payload: { device: activeMic } })}
+              >
+                {s.micTesting ? '停止测试' : '测试麦克风'}
+              </Button>
             </div>
           </div>
         </section>
@@ -1441,7 +1528,7 @@ function ProductionSettings({ state, run }: { state: PcShellSnapshot; run: Run }
 
         <footer className="fy-settings-foot">
           <span role="status" className="muted">{s.status}</span>
-          <Button type="submit" disabled={s.busy || !value.modelId || value.modelId === 'none' || !value.voiceId || value.voiceId === 'none'}>
+          <Button type="submit" disabled={s.busy || !value.modelId || value.modelId === 'none' || !value.voiceId || value.voiceId === 'none' || !vadValid}>
             保存设置
           </Button>
         </footer>

@@ -15,6 +15,11 @@ describe('生产宿主快照契约',()=>{
   it('接受当前完整宿主快照，并拒绝未知字段和错误类型',()=>{
     expect(isShellSnapshot(snapshot)).toBe(true)
     expect(isShellSnapshot({...snapshot,tablet:{running:true,summary:'1 / 2',status:'ok',error:null,localUrl:'http://127.0.0.1:5188/',joinedRoles:['甲'],addresses:[],selectedAddress:null,roles:[],grantStatus:'',floorQueue:['甲']}})).toBe(true)
+    const withDictation={...snapshot,setup:{...snapshot.setup,dictationAvailable:true,dictationMode:'PushToTalk',dictationVadSilenceMs:1200,dictationDevice:'USB Mic',microphones:['系统默认','USB Mic'],micTesting:true,micLevel:42.5}}
+    expect(isShellSnapshot(withDictation)).toBe(true)
+    expect(isShellSnapshot({...withDictation,setup:{...withDictation.setup,dictationMode:'Invalid'}})).toBe(false)
+    expect(isShellSnapshot({...withDictation,setup:{...withDictation.setup,dictationVadSilenceMs:200}})).toBe(false)
+    expect(isShellSnapshot({...withDictation,setup:{...withDictation.setup,micLevel:101}})).toBe(false)
     expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,unexpected:true}})).toBe(false)
     expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,chatWidth:'unknown'}})).toBe(false)
     expect(isShellSnapshot({...snapshot,host:{...snapshot.host,dictationLevel:2}})).toBe(false)

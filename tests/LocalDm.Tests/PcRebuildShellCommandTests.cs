@@ -52,6 +52,50 @@ public sealed class PcRebuildShellCommandTests
         Assert.False(Check("tablet.edit", new { operation = "grant", row = 0, column = 0, desired = "true" }, out _));
         Assert.False(Check("settings.pick-ocr", new { path = "synthetic.exe" }, out _));
         Assert.True(Check("settings.pick-ocr", new { }, out _));
+        Assert.True(Check("settings.refresh-microphones", new { }, out var refreshMic));
+        Assert.Equal(PcCommand.SettingsRefreshMicrophones, refreshMic!.Command);
+        Assert.False(Check("settings.refresh-microphones", new { extra = true }, out _));
+        Assert.True(Check("settings.toggle-mic-test", new { device = "USB Mic" }, out var micTest));
+        Assert.Equal(PcCommand.SettingsToggleMicTest, micTest!.Command);
+        Assert.Equal("USB Mic", micTest.Text);
+        Assert.False(Check("settings.toggle-mic-test", new { device = " " }, out _));
+        Assert.False(Check("settings.toggle-mic-test", new { }, out _));
+        Assert.True(Check("settings.save", new
+        {
+            modelId = "claude/sonnet-5.5",
+            voiceId = "zh-CN-XiaoxiaoNeural",
+            autoRead = true,
+            lightTheme = false,
+            zoom = 1.0,
+            contextTokens = 32768,
+            chatWidth = "Wide",
+            dictationMode = "PushToTalk",
+            dictationVadSilenceMs = 1200,
+            dictationDevice = "USB Mic"
+        }, out var saveDictation));
+        Assert.Equal("PushToTalk", saveDictation!.Settings!.DictationMode);
+        Assert.Equal(1200, saveDictation.Settings.DictationVadSilenceMs);
+        Assert.Equal("USB Mic", saveDictation.Settings.DictationDevice);
+        Assert.False(Check("settings.save", new
+        {
+            modelId = "claude/sonnet-5.5",
+            voiceId = "zh-CN-XiaoxiaoNeural",
+            autoRead = true,
+            lightTheme = false,
+            zoom = 1.0,
+            contextTokens = 32768,
+            dictationMode = "Unknown"
+        }, out _));
+        Assert.False(Check("settings.save", new
+        {
+            modelId = "claude/sonnet-5.5",
+            voiceId = "zh-CN-XiaoxiaoNeural",
+            autoRead = true,
+            lightTheme = false,
+            zoom = 1.0,
+            contextTokens = 32768,
+            dictationVadSilenceMs = 200
+        }, out _));
         Assert.True(Check("host.send", new { text = "合成输入", modelId = "claude/sonnet-5.5", effort = "default" }, out _));
     }
 

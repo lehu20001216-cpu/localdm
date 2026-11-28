@@ -11,7 +11,7 @@ public enum PcCommand
     HostSend, HostStop, HostAskStatus, HostAskRules, HostOpening, HostCompact, HostReplay,
     SessionStart, SessionAdvance, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
-    SettingsRefreshModels, SettingsSave, SettingsCheckVoices, SettingsPreviewVoice,
+    SettingsRefreshModels, SettingsSave, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
     TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading,
@@ -20,7 +20,8 @@ public enum PcCommand
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
 public sealed record PcConfirmIntroInput(PcPackageKey Package, string Kind, string RoleId, string Text, bool ClearImage);
-public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens, string? ChatWidth = null);
+public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens,
+    string? ChatWidth = null, string? DictationMode = null, int? DictationVadSilenceMs = null, string? DictationDevice = null);
 public sealed record PcTabletEdit(string Operation, int Row, int Column, bool Desired);
 public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
@@ -47,6 +48,7 @@ public sealed class PcIpcGuard
         ["session.cancel-restart"] = PcCommand.SessionCancelRestart,
         ["settings.refresh-models"] = PcCommand.SettingsRefreshModels, ["settings.check-voices"] = PcCommand.SettingsCheckVoices,
         ["settings.preview-voice"] = PcCommand.SettingsPreviewVoice,
+        ["settings.refresh-microphones"] = PcCommand.SettingsRefreshMicrophones,
         ["settings.pick-mineru"] = PcCommand.SettingsPickMineru, ["settings.pick-ocr"] = PcCommand.SettingsPickOcr,
         ["settings.clear-mineru"] = PcCommand.SettingsClearMineru, ["settings.clear-ocr"] = PcCommand.SettingsClearOcr,
         ["settings.export-logs"] = PcCommand.SettingsExportLogs,
@@ -182,6 +184,10 @@ public sealed class PcIpcGuard
                     command = PcCommand.SettingsPreviewSelectedVoice;
                     if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"), 256, out text)) return false;
                     break;
+                case "settings.toggle-mic-test":
+                    command = PcCommand.SettingsToggleMicTest;
+                    if (!ExactKeys(payload, "device") || !ReadText(payload.GetProperty("device"), 256, out text)) return false;
+                    break;
                 case "tablet.edit":
                     command = PcCommand.TabletEdit;
                     if (!ExactKeys(payload, "operation", "row", "column", "desired") ||
@@ -194,8 +200,9 @@ public sealed class PcIpcGuard
                     break;
                 case "settings.save":
                     command = PcCommand.SettingsSave;
-                    var hasWidth = ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens", "chatWidth");
-                    if ((!hasWidth && !ExactKeys(payload, "modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens")) ||
+                    if (!HasRequiredAndOptionalKeys(payload,
+                            ["modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens"],
+                            ["chatWidth", "dictationMode", "dictationVadSilenceMs", "dictationDevice"]) ||
                         !ReadModel(payload.GetProperty("modelId"), out modelId) ||
                         !ReadText(payload.GetProperty("voiceId"), 256, out var voice) ||
                         !ReadBool(payload.GetProperty("autoRead"), out var autoRead) ||
@@ -204,9 +211,22 @@ public sealed class PcIpcGuard
                         !payload.GetProperty("contextTokens").TryGetInt32(out var tokens) ||
                         tokens is < 8192 or > 2000000) return false;
                     string? width = null;
-                    if (hasWidth && (!ReadText(payload.GetProperty("chatWidth"), 16, out width) ||
-                        width is not ("Standard" or "Wide" or "Full"))) return false;
-                    settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens, width);
+                    if (payload.TryGetProperty("chatWidth", out var widthProp) &&
+                        (!ReadText(widthProp, 16, out width) || width is not ("Standard" or "Wide" or "Full"))) return false;
+                    string? dictationMode = null;
+                    if (payload.TryGetProperty("dictationMode", out var modeProp) &&
+                        (!ReadText(modeProp, 32, out dictationMode) || dictationMode is not ("Vad" or "PushToTalk"))) return false;
+                    int? dictationVadSilenceMs = null;
+                    if (payload.TryGetProperty("dictationVadSilenceMs", out var vadProp))
+                    {
+                        if (!vadProp.TryGetInt32(out var vadMs) || vadMs is < 300 or > 3000) return false;
+                        dictationVadSilenceMs = vadMs;
+                    }
+                    string? dictationDevice = null;
+                    if (payload.TryGetProperty("dictationDevice", out var deviceProp) &&
+                        !ReadText(deviceProp, 256, out dictationDevice)) return false;
+                    settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens, width,
+                        dictationMode, dictationVadSilenceMs, dictationDevice);
                     break;
                 default:
                     if (!EmptyCommands.TryGetValue(root.GetProperty("command").GetString() ?? "", out command) ||
@@ -248,6 +268,14 @@ public sealed class PcIpcGuard
         return names.Length == expected.Length &&
             names.Distinct(StringComparer.Ordinal).Count() == expected.Length &&
             names.All(n => expected.Contains(n, StringComparer.Ordinal));
+    }
+    private static bool HasRequiredAndOptionalKeys(JsonElement value, string[] required, string[] optional)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return false;
+        var names = value.EnumerateObject().Select(p => p.Name).ToArray();
+        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length) return false;
+        return required.All(r => names.Contains(r, StringComparer.Ordinal)) &&
+            names.All(n => required.Contains(n, StringComparer.Ordinal) || optional.Contains(n, StringComparer.Ordinal));
     }
     private static bool ReadGuid(JsonElement value, out Guid id)
     {

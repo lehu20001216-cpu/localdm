@@ -28,6 +28,42 @@ public sealed class PcRebuildShellRuntimeTests
             Assert.Equal(shell.Host.Session.Revision, after.Session.Revision);
             Assert.Null(router.Dispatch(request with { Command = PcCommand.SessionStart }));
         });
+
+    [Fact]
+    public Task SettingsDictationProjectionAndSaveUpdateSetupViewModel() =>
+        UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
+        {
+            var router = new PcShellCommandRouter(shell);
+            if (shell.Setup.AvailableVoices.Count == 0)
+            {
+                shell.Setup.AvailableVoices.Add(new VoiceOption(new LocalDm.Core.Ports.TtsVoice { Name = "zh-CN-XiaoxiaoNeural", Culture = "zh-CN" }));
+            }
+            var initial = router.Snapshot();
+            Assert.Equal(shell.Setup.HasDictation, initial.Setup.DictationAvailable);
+            Assert.Equal(shell.Setup.DictationMode.ToString(), initial.Setup.DictationMode);
+            Assert.Equal(shell.Setup.DictationVadSilenceMs, initial.Setup.DictationVadSilenceMs);
+            Assert.Equal(shell.Setup.SelectedMicrophone, initial.Setup.DictationDevice);
+            Assert.Contains(SetupViewModel.DefaultMicrophoneOption, initial.Setup.Microphones!);
+
+            var refreshReq = new PcRequest(Guid.NewGuid(), Guid.NewGuid(), 0, PcCommand.SettingsRefreshMicrophones, null);
+            Assert.IsType<PcCommandReceipt>(router.Dispatch(refreshReq));
+
+            var modelId = LocalDm.Infrastructure.NativeCli.ModelCatalog.TryResolveSelection(shell.Setup.ModelId, null, out var _)
+                ? shell.Setup.ModelId : "claude/sonnet-5.5";
+            var voiceId = shell.Setup.AvailableVoices[0].Name;
+            var saveReq = new PcRequest(Guid.NewGuid(), Guid.NewGuid(), 0, PcCommand.SettingsSave, null,
+                Settings: new PcSettingsInput(modelId, voiceId, shell.Setup.AutoRead, shell.Setup.LightTheme,
+                    shell.Setup.UiScale, shell.Setup.ContextWindowTokens, shell.Setup.ChatWidthMode.ToString(),
+                    "PushToTalk", 1450, SetupViewModel.DefaultMicrophoneOption));
+            Assert.IsType<PcCommandReceipt>(router.Dispatch(saveReq));
+
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (shell.Setup.Busy && DateTime.UtcNow < deadline) await Task.Delay(30);
+            var after = router.Snapshot();
+            Assert.Equal("PushToTalk", after.Setup.DictationMode);
+            Assert.Equal(1450, after.Setup.DictationVadSilenceMs);
+            Assert.Equal(SetupViewModel.DefaultMicrophoneOption, after.Setup.DictationDevice);
+        });
     [Fact]
     public Task I17_RealWebView2HostRendersAuthoritativeStateAndPhysical200PercentChat() =>
         UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>

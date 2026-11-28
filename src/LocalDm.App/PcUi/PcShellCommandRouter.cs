@@ -24,7 +24,10 @@ public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
     int ContextTokens, bool Busy, bool Discovering, string Status, IReadOnlyList<PcModel> Models,
     IReadOnlyList<PcVoice> Voices, string ChatWidth = "Standard", string MineruExecutable = "", string OcrPythonPath = "",
-    string HostPrompt = "", string FlowPrompt = "", bool CanExportLogs = false);
+    string HostPrompt = "", string FlowPrompt = "", bool CanExportLogs = false,
+    bool DictationAvailable = false, string DictationMode = "Vad", int DictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs,
+    string DictationDevice = SetupViewModel.DefaultMicrophoneOption, IReadOnlyList<string>? Microphones = null,
+    bool MicTesting = false, double MicLevel = 0);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -130,7 +133,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     new PcModel(m.ModelId, m.ProviderLabel, m.DisplayName, m.Availability.ToString(), m.SupportedReasoningEfforts)).ToArray(),
                 setup.AvailableVoices.Select(v => new PcVoice(v.Name, v.DisplayName)).ToArray(),
                 setup.ChatWidthMode.ToString(), setup.MineruExecutable, setup.OcrPythonPath,
-                setup.HostPromptText, setup.FlowDraftPromptText, setup.ExportLogsCommand.CanExecute(null)),
+                setup.HostPromptText, setup.FlowDraftPromptText, setup.ExportLogsCommand.CanExecute(null),
+                setup.HasDictation, setup.DictationMode.ToString(), setup.DictationVadSilenceMs,
+                setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
+                setup.IsTestingMic, setup.MicTestLevel),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -150,8 +156,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (request.Command == PcCommand.LibraryConfirmIntro) return ConfirmIntro(request.ConfirmIntro);
         bool accepted = request.Command switch
         {
-            PcCommand.NavLibrary => Run(shell.ShowLibraryCommand),
-            PcCommand.NavHost => Run(shell.ShowHostCommand),
+            PcCommand.NavLibrary => NavigateAwayFromSetup(shell.ShowLibraryCommand),
+            PcCommand.NavHost => NavigateAwayFromSetup(shell.ShowHostCommand),
             PcCommand.NavSettings => Run(shell.ShowSetupCommand),
             PcCommand.LibraryOpen => OpenPackage(request.Package),
             PcCommand.HostSend => Send(request),
@@ -176,6 +182,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsRefreshModels => Run(setup.CheckConnectionCommand, !setup.Busy),
             PcCommand.SettingsCheckVoices => Run(setup.CheckVoicesCommand, !setup.Busy),
             PcCommand.SettingsPreviewVoice => Run(setup.PreviewVoiceCommand, !setup.Busy && !host.IsBusy),
+            PcCommand.SettingsRefreshMicrophones => Run(setup.RefreshMicrophonesCommand, !setup.Busy),
+            PcCommand.SettingsToggleMicTest => ToggleMicTest(request.Text),
             PcCommand.SettingsSave => Save(request.Settings),
             PcCommand.SettingsPickMineru => PickExecutable(false),
             PcCommand.SettingsPickOcr => PickExecutable(true),
@@ -273,10 +281,47 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (input is null || setup.Busy || shell.Host.IsBusy || !ModelCatalog.TryResolveSelection(input.ModelId, null, out _) ||
             input.ContextTokens is < ToolSettings.MinContextWindowTokens or > ToolSettings.MaxContextWindowTokens ||
             !setup.AvailableVoices.Any(v => v.Name == input.VoiceId)) return false;
+        DictationMode? parsedDictationMode = null;
+        if (input.DictationMode is { } dMode)
+        {
+            if (!Enum.TryParse<DictationMode>(dMode, out var candidateMode) || !Enum.IsDefined(candidateMode)) return false;
+            parsedDictationMode = candidateMode;
+        }
+        if (input.DictationVadSilenceMs is { } vadMs &&
+            vadMs is < ToolSettings.MinDictationVadSilenceMs or > ToolSettings.MaxDictationVadSilenceMs) return false;
         setup.ModelId = input.ModelId; setup.VoiceId = input.VoiceId; setup.AutoRead = input.AutoRead;
         setup.LightTheme = input.LightTheme; setup.UiScale = input.Zoom; setup.ContextWindowTokens = input.ContextTokens;
         if (input.ChatWidth is { } width && Enum.TryParse<ChatWidthMode>(width, out var mode) && Enum.IsDefined(mode)) setup.ChatWidthMode = mode;
+        if (parsedDictationMode is { } resolvedDictationMode) setup.DictationMode = resolvedDictationMode;
+        if (input.DictationVadSilenceMs is { } validVadMs) setup.DictationVadSilenceMs = validVadMs;
+        if (input.DictationDevice is { } device)
+        {
+            setup.SelectedMicrophone = device == SetupViewModel.DefaultMicrophoneOption ||
+                setup.AvailableMicrophones.Contains(device, StringComparer.Ordinal)
+                ? device : SetupViewModel.DefaultMicrophoneOption;
+        }
         return Run(setup.SaveCommand);
+    }
+
+    private bool NavigateAwayFromSetup(RelayCommand command)
+    {
+        if (!command.CanExecute(null)) return false;
+        shell.Setup.StopMicTest();
+        command.Execute(null);
+        return true;
+    }
+
+    private bool ToggleMicTest(string? device)
+    {
+        var setup = shell.Setup;
+        if (setup.Busy || !setup.HasDictation || device is null) return false;
+        if (!setup.IsTestingMic)
+        {
+            setup.SelectedMicrophone = device == SetupViewModel.DefaultMicrophoneOption ||
+                setup.AvailableMicrophones.Contains(device, StringComparer.Ordinal)
+                ? device : SetupViewModel.DefaultMicrophoneOption;
+        }
+        return Run(setup.ToggleMicTestCommand);
     }
     private bool CanEditSetup => shell.IsSetupActive && !shell.Setup.Busy && !shell.Host.IsBusy;
 
