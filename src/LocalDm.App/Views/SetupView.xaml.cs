@@ -11,5 +11,6 @@ public partial class SetupView : UserControl
     public SetupView()
     {
         InitializeComponent();
+        Unloaded += (_, _) => (DataContext as ViewModels.SetupViewModel)?.StopMicTest();
     }
 }

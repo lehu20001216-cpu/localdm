@@ -135,6 +135,30 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Null(ToolSettings.ChatBubbleMaxWidth(ChatWidthMode.Full));
     }
 
+    [Fact]
+    public async Task Dictation_settings_round_trip_and_validate()
+    {
+        var store = NewStore();
+        var settings = ToolSettings.Default with
+        {
+            DictationMode = DictationMode.PushToTalk,
+            DictationVadSilenceMs = 950,
+            DictationDeviceName = "测试桌面麦克风",
+        };
+
+        await store.SaveAsync(settings, TestContext.Current.CancellationToken);
+        var loaded = await store.LoadAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(DictationMode.PushToTalk, loaded.DictationMode);
+        Assert.Equal(950, loaded.DictationVadSilenceMs);
+        Assert.Equal("测试桌面麦克风", loaded.DictationDeviceName);
+
+        var badSilence = ToolSettings.Default with { DictationVadSilenceMs = 50 };
+        Assert.Equal(
+            DomainErrorCode.INVALID_INPUT,
+            Assert.Throws<DomainRuleException>(() => badSilence.Validate()).Code);
+    }
+
     private SettingsStore NewStore() =>
         new(Path.Combine(_root, "settings.json"), Path.Combine(_root, "secrets"));
 }

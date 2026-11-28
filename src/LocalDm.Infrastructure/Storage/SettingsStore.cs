@@ -148,6 +148,9 @@ public sealed class SettingsStore
             UiScale = dto.UiScale ?? ToolSettings.DefaultUiScale,
             ChatWidthMode = dto.ChatWidthMode ?? ChatWidthMode.Standard,
             LightTheme = dto.LightTheme ?? false,
+            DictationMode = dto.DictationMode ?? DictationMode.Vad,
+            DictationVadSilenceMs = dto.DictationVadSilenceMs ?? ToolSettings.DefaultDictationVadSilenceMs,
+            DictationDeviceName = dto.DictationDeviceName,
         };
     }
 
@@ -218,6 +221,9 @@ public sealed class SettingsStore
         UiScale = settings.UiScale,
         ChatWidthMode = settings.ChatWidthMode,
         LightTheme = settings.LightTheme,
+        DictationMode = settings.DictationMode,
+        DictationVadSilenceMs = settings.DictationVadSilenceMs,
+        DictationDeviceName = settings.DictationDeviceName,
     };
 
     private static string Serialize(ToolSettings settings)
@@ -358,6 +364,15 @@ public sealed class SettingsStore
 
         /// <summary>可空：旧设置文件没有这一项时按深色处理。</summary>
         public bool? LightTheme { get; set; }
+
+        /// <summary>可空：旧设置文件没有这一项时默认 VAD 自动分段。</summary>
+        public DictationMode? DictationMode { get; set; }
+
+        /// <summary>可空：旧设置文件没有这一项时默认 700ms。</summary>
+        public int? DictationVadSilenceMs { get; set; }
+
+        /// <summary>可空：指定麦克风名称。</summary>
+        public string? DictationDeviceName { get; set; }
     }
 }
 

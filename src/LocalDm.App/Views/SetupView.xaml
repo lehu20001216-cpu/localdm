@@ -153,6 +153,77 @@
                                     ToolTip="检测本机安装的中文语音"
                                     Style="{StaticResource QuietButton}" MinHeight="36" Height="36" Padding="14,0" Margin="0" VerticalAlignment="Center" />
                         </Grid>
+
+                        <Border Style="{StaticResource RowDivider}" />
+
+                        <Grid Style="{StaticResource SettingRow}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="听写方式" Style="{StaticResource RowLabel}"
+                                       ToolTip="自动分段：说完停顿后自动识别上屏；手动模式：再点一次停止才整段识别" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <RadioButton x:Name="DictationModeVad" Content="免按住自动分段" GroupName="DictationMode" Margin="0,0,16,0"
+                                             VerticalContentAlignment="Center"
+                                             IsChecked="{Binding IsDictationVadMode, Mode=TwoWay}" />
+                                <RadioButton x:Name="DictationModePush" Content="手动按住/开关" GroupName="DictationMode"
+                                             VerticalContentAlignment="Center"
+                                             IsChecked="{Binding IsDictationPushToTalkMode, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Style="{StaticResource RowDivider}" />
+
+                        <Grid Style="{StaticResource SettingRow}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="停顿分段阈值（毫秒）" Style="{StaticResource RowLabel}"
+                                       ToolTip="检测到说话后，静音超过此时间自动切段识别（默认 700 毫秒，范围 300–3000）" />
+                            <TextBox x:Name="VadSilenceBox" Grid.Column="1"
+                                     Text="{Binding DictationVadSilenceMs, UpdateSourceTrigger=PropertyChanged}"
+                                     Width="120" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
+                                     VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Style="{StaticResource RowDivider}" />
+
+                        <Grid Style="{StaticResource SettingRow}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="麦克风设备" Style="{StaticResource RowLabel}"
+                                       ToolTip="选择桌上收音用的麦克风；改选后记得点保存设置" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox x:Name="MicDeviceSelector" ItemsSource="{Binding AvailableMicrophones}"
+                                          SelectedItem="{Binding SelectedMicrophone, Mode=TwoWay}"
+                                          Width="220" MinHeight="36" Height="36" VerticalContentAlignment="Center" />
+                                <Button x:Name="RefreshMicButton" Content="刷新" Command="{Binding RefreshMicrophonesCommand}"
+                                        Style="{StaticResource QuietButton}" MinHeight="36" Height="36" Padding="14,0" Margin="8,0,0,0" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Style="{StaticResource RowDivider}" />
+
+                        <Grid Style="{StaticResource SettingRow}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="麦克风电平" Style="{StaticResource RowLabel}"
+                                       ToolTip="点击右侧测试麦克风并正常说话，绿条应有明显跳动" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ProgressBar x:Name="MicLevelBar" Width="220" Height="10" Minimum="0" Maximum="100"
+                                             Value="{Binding MicTestLevel, Mode=OneWay}"
+                                             Foreground="{DynamicResource Seal}" Background="{DynamicResource Rule}"
+                                             BorderThickness="0" VerticalAlignment="Center" />
+                                <Button x:Name="MicTestButton" Content="{Binding MicTestLabel}" Command="{Binding ToggleMicTestCommand}"
+                                        Style="{StaticResource QuietButton}" MinHeight="36" Height="36" Padding="14,0" Margin="8,0,0,0" />
+                            </StackPanel>
+                        </Grid>
                     </StackPanel>
                 </Border>
 

@@ -105,9 +105,10 @@ public sealed class AppComposition : IDisposable
         // 别把主窗口的出现推迟到探测结束 —— 那正是我们要解决的「点了没反应」。
         await Task.WhenAny(_ttsWarmup, Task.Delay(TimeSpan.FromSeconds(1)));
 
-        var setup = new SetupViewModel(Settings, ModelGateway, Tts, Director);
-        var dispatcher = new LocalDm.Core.Game.CommandDispatcher(_context.Store);
         _dictation = new DictationService(new DictationModelStore(_context.DataRoot));
+        _dictation.Configure(ToDictationOptions(settings));
+        var setup = new SetupViewModel(Settings, ModelGateway, Tts, Director, _dictation);
+        var dispatcher = new LocalDm.Core.Game.CommandDispatcher(_context.Store);
         var host = new HostViewModel(
             Director,
             // 每次都从磁盘读当前设置：设置页刚保存的 model ID 立刻生效
@@ -210,6 +211,7 @@ public sealed class AppComposition : IDisposable
             Magpie.BaseUri = saved.MagpieBaseUri;
             Magpie.CallerKey = Settings.LoadCallerKey(saved.CallerKeyRef);
             host.ApplySettingsVoice(saved.VoiceId);
+            _dictation?.Configure(ToDictationOptions(saved));
             ApplyUiSettings?.Invoke(saved);
         };
 
@@ -276,6 +278,13 @@ public sealed class AppComposition : IDisposable
     }
 
     public Task StopTabletAsync() => _tablet?.DisposeAsync().AsTask() ?? Task.CompletedTask;
+
+    private static DictationOptions ToDictationOptions(ToolSettings settings) => new()
+    {
+        Mode = settings.DictationMode,
+        VadSilenceMs = settings.DictationVadSilenceMs,
+        DeviceName = settings.DictationDeviceName,
+    };
 
     public void Dispose()
     {
