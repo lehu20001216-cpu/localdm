@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'data/api.dart';
 import 'data/app_state.dart';
@@ -77,6 +78,13 @@ class RootScreen extends StatefulWidget {
 class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   Stage? _lastStage;
   AppState? _app;
+  Future<void> _wakelockChange = Future.value();
+
+  void _setWakelock(bool enabled) {
+    _wakelockChange = _wakelockChange.then((_) => WakelockPlus.toggle(enable: enabled)).catchError((Object error) {
+      debugPrint('屏幕常亮设置失败：$error');
+    });
+  }
 
   @override
   void initState() {
@@ -89,6 +97,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     super.didChangeDependencies();
     final app = AppScope.of(context);
     _app = app;
+    if (_lastStage != app.stage) _setWakelock(app.stage == Stage.inGame);
     if (_lastStage != null && _lastStage != app.stage && app.stage != Stage.inGame) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -102,11 +111,13 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _app?.refreshNow();
+      _setWakelock(_app?.stage == Stage.inGame);
     }
   }
 
   @override
   void dispose() {
+    _setWakelock(false);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

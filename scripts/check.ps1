@@ -24,7 +24,7 @@ try {
     if ($StagedOnly) {
         $staged = @(git diff --cached --name-only)
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $runPcUi = [bool]($staged | Where-Object { $_ -match '^apps/pc-ui/' })
+        $runPcUi = [bool]($staged | Where-Object { $_ -match '^apps/pc-ui/|^design/tokens/|^apps/tablet/lib/generated/' })
         $changedCoreOrInfra = [bool]($staged | Where-Object { $_ -match '^src/(LocalDm\.Core|LocalDm\.Infrastructure|LocalDm\.Tablet)/' })
         $changedApp = [bool]($staged | Where-Object { $_ -match '^src/LocalDm\.App/' })
         $changedProbe = [bool]($staged | Where-Object { $_ -match '^tools/LocalDm\.Probe/' })
@@ -119,6 +119,8 @@ try {
         Push-Location (Join-Path $repoRoot "apps/pc-ui")
         try {
             npm ci
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npm run tokens:check
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if ($StagedOnly) {
                 # 截图验收需要已提交的干净工作区；暂存检查不冒充全量门禁。

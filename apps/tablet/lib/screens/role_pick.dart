@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../data/models.dart';
 import '../main.dart';
+import '../theme.dart';
 
 /// 选角色：大块的角色牌，点一下从底部确认。别人已认领的锁住。
 class RolePickScreen extends StatelessWidget {
@@ -89,12 +90,18 @@ class _RoleTile extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(
                 child: Center(
-                  child: CircleAvatar(
-                    radius: role.publicDescription != null || role.publicImageUrl != null ? 30 : 40,
-                    backgroundColor: taken ? scheme.surfaceContainerHighest : scheme.primaryContainer,
-                    child: taken
-                        ? Icon(Icons.lock_outline_rounded, size: 36, color: scheme.onSurfaceVariant)
-                        : Text(mark, style: TextStyle(fontSize: role.publicDescription != null || role.publicImageUrl != null ? 30 : 40, fontWeight: FontWeight.w600, color: scheme.onPrimaryContainer)),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: taken ? Border.all(color: Palette.claimedBadgeBorder(scheme), width: 1.5) : null,
+                    ),
+                    child: CircleAvatar(
+                      radius: role.publicDescription != null || role.publicImageUrl != null ? 30 : 40,
+                      backgroundColor: taken ? scheme.surfaceContainerHighest : scheme.primaryContainer,
+                      child: taken
+                          ? Icon(Icons.lock_outline_rounded, size: 36, color: scheme.onSurface)
+                          : Text(mark, style: TextStyle(fontSize: role.publicDescription != null || role.publicImageUrl != null ? 30 : 40, fontWeight: FontWeight.w600, color: scheme.onPrimaryContainer)),
+                    ),
                   ),
                 ),
               ),
