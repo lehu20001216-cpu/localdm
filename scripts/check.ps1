@@ -1,11 +1,21 @@
 ﻿param(
-    [switch]$StagedOnly
+    [switch]$StagedOnly,
+    [switch]$ForceCheck
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 try {
+    # 同一份代码全套通过过就不重跑：按树哈希认，记号放在各 worktree 共用的 .git 下；有未提交改动不复用
+    $passFile = $null
+    if (-not $StagedOnly -and -not (git status --porcelain)) {
+        $passFile = Join-Path (git rev-parse --path-format=absolute --git-common-dir) "check-pass/$(git rev-parse 'HEAD^{tree}')"
+        if (-not $ForceCheck -and (Test-Path $passFile)) {
+            Write-Host "沿用全套检查通过记录：$((Get-Content $passFile -Raw).Trim())（加 -ForceCheck 强制重跑）"
+            exit 0
+        }
+    }
     $runDotnetFull = -not $StagedOnly
     $runDotnetUnit = -not $StagedOnly
     $runDotnetUi = -not $StagedOnly
@@ -253,6 +263,11 @@ try {
                 Pop-Location
             }
         }
+    }
+
+    if ($passFile) {
+        New-Item -ItemType Directory -Force (Split-Path $passFile) | Out-Null
+        "$(Get-Date -Format 'yyyy-MM-dd HH:mm') 于 $repoRoot 通过" | Set-Content $passFile
     }
 }
 finally {
