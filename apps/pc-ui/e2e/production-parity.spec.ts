@@ -1,5 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 
+// 代理字体等大文件的路由回调可能在测试结束后才返回，结束时放掉在途路由
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
+
 type HostTestHarness = {
   setSnapshot: (patch: {
     page?: 'library' | 'host' | 'settings' | 'wizard'

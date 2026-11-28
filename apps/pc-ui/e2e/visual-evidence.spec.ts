@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
+
+// 代理字体等大文件的路由回调可能在测试结束后才返回，结束时放掉在途路由
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
 import { join } from 'node:path'
 
 test('五类页面双主题放映厅实测截图及离线资源清单', async ({ page }, info) => {

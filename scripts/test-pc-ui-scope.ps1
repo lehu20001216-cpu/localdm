@@ -84,10 +84,11 @@ Test-Scope $acceptedBaseline $approvedPrototype $prototypeAllowed
 Assert-TestChanges -Range @($acceptedBaseline,$approvedPrototype)
 $historicalTestChanges = @(Invoke-GitChecked -GitArgs @('diff','--name-status','--no-renames',$acceptedBaseline,$approvedPrototype,'--','tests') | Where-Object { $_ -notmatch '^A\s' })
 if ($historicalTestChanges.Count -gt 0) { throw '原型阶段不允许修改任何既有测试。' }
-$productionAllowed = '^(apps/pc-ui/|src/LocalDm\.App/|src/LocalDm\.Infrastructure/(Voice/|NativeCli/|LocalDm\.Infrastructure\.csproj$|packages\.lock\.json$)|src/LocalDm\.Core/(Ports/(ExternalPorts|IDictationService)\.cs$|Hosting/(HostDirector|StreamingSentenceSplitter)\.cs$|LocalDm\.Core\.csproj$|packages\.lock\.json$)|tests/|Directory\.Packages\.props$|scripts/(check|dev-deploy|Publish|test-pc-ui-scope)\.ps1$)'
-Test-Scope $approvedPrototype 'HEAD' $productionAllowed
+$productionAllowed = '^(apps/pc-ui/|src/LocalDm\.App/|src/LocalDm\.Infrastructure/(Voice/|NativeCli/|LocalDm\.Infrastructure\.csproj$|packages\.lock\.json$)|src/LocalDm\.Core/(Ports/(ExternalPorts|IDictationService)\.cs$|Hosting/(HostDirector|StreamingSentenceSplitter)\.cs$|LocalDm\.Core\.csproj$|packages\.lock\.json$)|tests/|Directory\.Packages\.props$|scripts/(check|dev-deploy|Publish|test-pc-ui-scope|pc-ui-visual|ui-shot)\.ps1$|scripts/visual/|packaging/windows/THIRD-PARTY-NOTICES\.txt$)'
+Test-Scope $approvedPrototype '1751f3a' $productionAllowed
 Assert-TestChanges -Range @($approvedPrototype,'HEAD')
-Test-WorkingTreeScope -Allowed $productionAllowed
+# 放映厅已验收合入（用户 11-28 同意），之后不再限制改动路径；受保护目录与测试保护仍然生效。
+Test-WorkingTreeScope -Allowed '^'
 $generated = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames',$acceptedBaseline,'HEAD') | Where-Object { $_ -match '(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)' })
 if ($generated.Count -gt 0) { throw '不允许提交前端依赖或生成产物。' }
 Write-Host '历史范围、准确原型审批、生产增量范围及测试保护检查通过。'

@@ -113,6 +113,9 @@ try {
     # UI 运行时门禁依赖真实前端产物，包括仅改动 C# 的暂存检查。
     if ($runDotnetUi) { $runPcUi = $true }
     if ($runPcUi) {
+        # e2e 预览服务固定占 4173：多个 worktree 并行检查时在这里排队，避免抢端口
+        $pcUiLock = [System.Threading.Mutex]::new($false, 'Global\LocalDm-check-pc-ui')
+        try { [void]$pcUiLock.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
         Push-Location (Join-Path $repoRoot "apps/pc-ui")
         try {
             npm ci
@@ -129,14 +132,16 @@ try {
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
         }
-        finally { Pop-Location }
+        finally { Pop-Location; $pcUiLock.ReleaseMutex(); $pcUiLock.Dispose() }
         if (-not (Test-Path (Join-Path $repoRoot 'apps/pc-ui/dist/index.html') -PathType Leaf)) {
             throw 'PC 前端构建未生成 dist/index.html。'
         }
     }
 
     if ($runDotnetFull -or $runDotnetUnit -or $runDotnetUi) {
-        $stale = Get-Process LocalDm.Tests, LocalDm.UiTests -ErrorAction SilentlyContinue
+        # 只清本仓库目录下的残留：多个 worktree 并行跑测试时，按进程名全杀会误杀别人的测试
+        $stale = Get-Process LocalDm.Tests, LocalDm.UiTests -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and $_.Path.StartsWith($repoRoot, [System.StringComparison]::OrdinalIgnoreCase) }
         if ($stale) {
             Write-Host "清理残留测试进程：$($stale.Id -join ', ')"
             $stale | Stop-Process -Force -ErrorAction SilentlyContinue

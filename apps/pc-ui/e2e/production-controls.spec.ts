@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
+// 代理字体等大文件的路由回调可能在测试结束后才返回，结束时放掉在途路由
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
+
 async function bootProductionHost(page: Page) {
   await page.route('**/*', async route => {
     const u = new URL(route.request().url())
