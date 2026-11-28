@@ -217,15 +217,16 @@ public static partial class TabletWebHost
                 },
                 context.RequestAborted);
 
-            var (storyState, storyTitle, roles) = content is SwitchableTabletContent switchable
+            var (storyState, storyTitle, publicSynopsis, roles) = content is SwitchableTabletContent switchable
                 ? switchable.Snapshot is var snap
-                    ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.Roles ?? [])
+                    ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.PublicSynopsis, snap.Inner?.Roles ?? [])
                     : default
-                : (content.StoryState, content.StoryTitle, content.Roles);
+                : (content.StoryState, content.StoryTitle, content.PublicSynopsis, content.Roles);
 
             return Results.Json(new
             {
                 storyTitle,
+                publicSynopsis,
                 storyState = storyState.ToString(),
                 generation = state.ContentGeneration,
                 sessionId = liveSessionId,

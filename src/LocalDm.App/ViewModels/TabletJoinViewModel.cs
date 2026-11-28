@@ -81,6 +81,30 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public bool IsRunning => _server is not null;
     public string LocalUrl { get; private set; } = string.Empty;
     public string StoryTitle => _package?.Title ?? "尚未打开剧本";
+
+    /// <summary>当 PC 端确认公开简介或角色介绍后，如果当前平板正装载着同一包，立即刷新内存中的内容。</summary>
+    public void RefreshIfActivePackage(ScriptPackage updatedPackage, string packagePath)
+    {
+        if (_disposed || _package is null || !string.Equals(_package.PackageId, updatedPackage.PackageId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _package = updatedPackage;
+        try
+        {
+            var assetsRoot = TabletMaterials.AssetsDirectory(packagePath);
+            var ensured = TabletMaterials.Ensure(updatedPackage, packagePath);
+            if (ensured.Tablet is not null)
+            {
+                _content.Set(new PackageTabletContent(ensured, assetsRoot));
+            }
+        }
+        catch (Exception)
+        {
+            // 平板刷新失败不打断 PC 确认保存，下次开局仍会读取磁盘最新包。
+        }
+    }
     public string Headline { get => _headline; private set => SetProperty(ref _headline, value); }
     public string Status { get => _status; private set => SetProperty(ref _status, value); }
     public string? ErrorText

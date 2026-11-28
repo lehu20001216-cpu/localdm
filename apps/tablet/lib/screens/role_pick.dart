@@ -48,8 +48,8 @@ class RolePickScreen extends StatelessWidget {
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 16,
                   childAspectRatio: app.catalog.roles.any((r) => r.publicDescription != null || r.publicImageUrl != null)
-                      ? 0.92
-                      : 1.2, // 有公开介绍时给按钮留出空间，旧包保持原尺寸
+                      ? 0.84
+                      : 1.2, // 有公开介绍与摘要时给卡片留出空间，旧包保持原尺寸
                   children: [for (final r in app.catalog.roles) _RoleTile(role: r, taken: !app.ownsOrFree(r.roleId))],
                 ),
               ),
@@ -101,6 +101,15 @@ class _RoleTile extends StatelessWidget {
               Text(role.displayName, style: text.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               Text(taken ? '已被认领' : '可以选', style: text.bodyMedium?.copyWith(color: taken ? scheme.onSurfaceVariant : scheme.primary)),
+              if (role.publicDescription != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _introSummary(role.publicDescription!),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ],
               if (role.publicDescription != null || role.publicImageUrl != null)
                 TextButton.icon(
                   onPressed: () => _showPublicIntroduction(context, role),
@@ -112,6 +121,15 @@ class _RoleTile extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _introSummary(String description) {
+    final trimmed = description.trim();
+    final breakIdx = trimmed.indexOf(RegExp(r'[。！？\n]'));
+    final first = breakIdx >= 0 ? trimmed.substring(0, breakIdx + 1).trim() : trimmed;
+    final runes = first.runes.toList();
+    if (runes.length <= 24) return first;
+    return '${String.fromCharCodes(runes.take(22))}…';
   }
 
   void _showPublicIntroduction(BuildContext context, Role role) {

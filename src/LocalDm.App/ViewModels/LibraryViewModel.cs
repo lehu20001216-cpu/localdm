@@ -72,6 +72,32 @@ public sealed class LibraryViewModel : ObservableObject
         }
     }
 
+    /// <summary>在 PC 预览页确认公开简介/角色介绍后，就地替换内存列表并同步刷新已装载的平板内容。</summary>
+    public void ReplacePackageRow(LibraryPackageRow updatedRow)
+    {
+        ArgumentNullException.ThrowIfNull(updatedRow);
+        for (var i = 0; i < Packages.Count; i++)
+        {
+            if (string.Equals(Packages[i].FilePath, updatedRow.FilePath, StringComparison.OrdinalIgnoreCase))
+            {
+                Packages[i] = updatedRow;
+                break;
+            }
+        }
+
+        AllPackages = AllPackages
+            .Select(r => string.Equals(r.FilePath, updatedRow.FilePath, StringComparison.OrdinalIgnoreCase) ? updatedRow : r)
+            .ToArray();
+
+        if (_selected is not null && string.Equals(_selected.FilePath, updatedRow.FilePath, StringComparison.OrdinalIgnoreCase))
+        {
+            _selected = updatedRow;
+        }
+
+        Tablet?.RefreshIfActivePackage(updatedRow.Package, updatedRow.FilePath);
+        OnPropertyChanged(nameof(Packages));
+    }
+
     /// <summary>用户选定一个剧本包后触发；参数是包本身。</summary>
     public event EventHandler<ScriptPackage>? PackageOpened;
 

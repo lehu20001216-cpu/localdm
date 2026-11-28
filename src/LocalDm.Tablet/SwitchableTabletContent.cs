@@ -33,6 +33,8 @@ public sealed class SwitchableTabletContent : ITabletContent
         }
     }
 
+    public string? PublicSynopsis => _snapshot.Inner?.PublicSynopsis;
+
     public IReadOnlyList<TabletRole> Roles => _snapshot.Inner?.Roles ?? [];
 
     public IReadOnlyList<TabletCatalogItem> Cards => _snapshot.Inner?.Cards ?? [];

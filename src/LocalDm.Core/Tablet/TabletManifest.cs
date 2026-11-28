@@ -213,12 +213,36 @@ public sealed record TabletAsset
     public int? PixelHeight { get; init; }
 }
 
+/// <summary>公开简介 / 公开角色介绍的审核状态。</summary>
+public enum PublicIntroStatus
+{
+    PendingReview = 0,
+    Confirmed = 1,
+}
+
+/// <summary>公开简介或角色介绍的原件出处：来源文件与页码。</summary>
+public sealed record PublicSourceRef
+{
+    public required string FileId { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileName { get; init; }
+
+    public required int PageNumber { get; init; }
+}
+
 /// <summary>通用候选资料须经人工批准后才能进入选角接口，不从角色本自动提取。</summary>
 public sealed record TabletPublicRoleIntroduction
 {
     public bool ApprovedForSelection { get; init; }
     public string? Description { get; init; }
     public string? ImageAssetId { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PublicIntroStatus? Status { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PublicSourceRef>? Sources { get; init; }
 }
 
 public enum TabletAssetKind

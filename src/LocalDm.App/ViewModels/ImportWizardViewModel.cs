@@ -406,6 +406,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     private readonly string _packagesDir;
     private readonly Func<ScriptImportService> _serviceFactory;
     private readonly FlowDrafter _drafter;
+    private readonly PublicIntroExtractor? _introExtractor;
     private readonly Func<string?> _modelId;
     private readonly Func<string?>? _modelProvider;
 
@@ -435,11 +436,13 @@ public sealed class ImportWizardViewModel : ObservableObject
         Func<ScriptImportService> serviceFactory,
         FlowDrafter drafter,
         Func<string?> modelId,
-        Func<string?>? modelProvider = null)
+        Func<string?>? modelProvider = null,
+        PublicIntroExtractor? introExtractor = null)
     {
         _packagesDir = packagesDir;
         _serviceFactory = serviceFactory;
         _drafter = drafter;
+        _introExtractor = introExtractor;
         _modelId = modelId;
         _modelProvider = modelProvider;
 
@@ -1583,12 +1586,46 @@ public sealed class ImportWizardViewModel : ObservableObject
         {
             var result = await _serviceFactory().BuildAsync(
                 _extraction with { BlankFilesConfirmed = BlankFilesConfirmed }, Title, PlayerCount, flow, CancellationToken.None);
-            _built = result.Build.Package;
+            var builtPackage = result.Build.Package;
+            if (_introExtractor is not null && _modelId() is { Length: > 0 } modelId)
+            {
+                try
+                {
+                    var introInput = PublicIntroSourceSelector.BuildInput(builtPackage);
+                    if (introInput.Pages.Count > 0)
+                    {
+                        var introResult = await _introExtractor.ExtractAsync(
+                            introInput,
+                            modelId,
+                            CancellationToken.None,
+                            _modelProvider?.Invoke());
+                        if (introResult.Succeeded)
+                        {
+                            builtPackage = PublicIntroService.ApplyExtraction(
+                                builtPackage,
+                                introResult,
+                                result.PackagePath,
+                                Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(result.PackagePath)!)!, "assets"));
+                            PublicIntroService.SavePackageAndSyncSidecar(builtPackage, result.PackagePath);
+                        }
+                        else
+                        {
+                            LocalDm.Core.Diagnostics.RunLog.Write("Import", "导入时抽取公开简介未完成：" + introResult.FailureReason);
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Import", "导入时抽取公开简介异常：" + ex.GetType().Name);
+                }
+            }
+
+            _built = builtPackage;
             _builtPath = result.PackagePath;
             _builtReadiness = result.Build.Readiness;
             _emptySearchSteps = [.. flow.Steps.Where(s => s.Kind == ScriptStepKind.Search && s.MaterialIds.Count == 0).Select(s => s.Title)];
             _canStartAfterBuild = result.Build.Readiness.CanStart;
-            UpdateReadiness(result.Tablet);
+            UpdateReadiness(builtPackage.Tablet ?? result.Tablet);
             Step = ImportWizardStep.Done;
             await LoadCardGroupsAsync();
             Status = "导入完成。";

@@ -1,6 +1,7 @@
 using System.Windows;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
+using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.NativeCli;
 using Microsoft.Win32;
 
@@ -145,6 +146,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var host = shell.Host; var session = host.Session; var setup = shell.Setup;
         var wizard = shell.Import; var tablet = shell.Library.Tablet;
         if (request.Command == PcCommand.StateGet) return Snapshot();
+        if (request.Command == PcCommand.LibraryConfirmIntro) return ConfirmIntro(request.ConfirmIntro);
         bool accepted = request.Command switch
         {
             PcCommand.NavLibrary => Run(shell.ShowLibraryCommand),
@@ -219,6 +221,20 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (matches.Length != 1) return false;
         shell.Library.Selected = matches[0];
         return Run(shell.Library.OpenCommand, shell.Library.CanOpen);
+    }
+
+    private PcLibraryIntroReview? ConfirmIntro(PcConfirmIntroInput? input)
+    {
+        if (input is null || shell.Host.IsBusy || shell.Import?.Busy == true) return null;
+        var match = LibraryPreviewProjection.MatchSingle(shell.Library.Packages, input.Package);
+        if (match is null || string.IsNullOrWhiteSpace(match.FilePath)) return null;
+        var updated = input.Kind == "synopsis"
+            ? PublicIntroService.ConfirmSynopsis(match.Package, input.Text)
+            : PublicIntroService.ConfirmRoleIntroduction(match.Package, input.RoleId, input.Text, input.ClearImage);
+        PublicIntroService.SavePackageAndSyncSidecar(updated, match.FilePath);
+        var updatedRow = match with { Package = updated };
+        shell.Library.ReplacePackageRow(updatedRow);
+        return LibraryPreviewProjection.CreateIntroReview(updatedRow);
     }
     private bool Send(PcRequest request)
     {
