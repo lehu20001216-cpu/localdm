@@ -15,14 +15,14 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
-        TabletSessions.Changed += OnSessionChanged;
+        state.Changed += OnSessionChanged;
         floor.Changed += OnFloorChanged;
         return base.StartAsync(cancellationToken);
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        TabletSessions.Changed -= OnSessionChanged;
+        state.Changed -= OnSessionChanged;
         floor.Changed -= OnFloorChanged;
         await base.StopAsync(cancellationToken);
     }

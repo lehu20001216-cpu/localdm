@@ -181,6 +181,6 @@ public sealed class TabletVoteCoordinator
 
     public static string RoundKeyOf(TabletUiProjection projection) =>
         !string.IsNullOrWhiteSpace(projection.VoteRoundId)
-            ? projection.VoteRoundId!
-            : $"{projection.SessionId}::{projection.PhaseId}::{projection.Revision}";
+            ? $"{projection.ContentGeneration}::{projection.VoteRoundId}"
+            : $"{projection.ContentGeneration}::{projection.SessionId}::{projection.PhaseId}::{projection.Revision}";
 }

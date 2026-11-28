@@ -168,6 +168,14 @@ public sealed class AppComposition : IDisposable
             });
         }
 
+        tablet.Administration = new TabletAdministrationBridge(library, host.Session, System.Windows.Application.Current.Dispatcher,
+            LoadCurrentPackageAsync,
+            async package =>
+            {
+                var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
+                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package));
+            });
+
         host.Session.RestartRequested += async (_, package) =>
         {
             try
@@ -293,7 +301,21 @@ public sealed class AppComposition : IDisposable
     {
         if (_tablet is not null)
         {
-            Task.Run(async () => await _tablet.DisposeAsync()).GetAwaiter().GetResult();
+            var disposeTask = Task.Run(async () => await _tablet.DisposeAsync());
+            if (!disposeTask.IsCompleted
+                && System.Windows.Application.Current?.Dispatcher is { } dispatcher
+                && dispatcher.CheckAccess())
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                _ = disposeTask.ContinueWith(
+                    _ => dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, () => frame.Continue = false),
+                    TaskScheduler.Default);
+                if (!disposeTask.IsCompleted)
+                {
+                    System.Windows.Threading.Dispatcher.PushFrame(frame);
+                }
+            }
+            disposeTask.GetAwaiter().GetResult();
         }
         _host?.Dispose();
         _dictation?.Dispose();

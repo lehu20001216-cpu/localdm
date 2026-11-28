@@ -51,10 +51,12 @@ void main() {
     await tester.runAsync(state.load);
     state.applyLink({'stage': 'inGame', 'section': 'talk'});
     var postedAudio = false;
+    String? audioSecret;
     String? sentSayBody;
     state.api = TabletApi(Uri.parse('http://localhost/'), 'device1234567890', MockClient((request) async {
       if (request.url.path == '/tablet/say/audio') {
         postedAudio = true;
+        audioSecret = request.headers['X-LocalDm-Secret'];
         expect(request.bodyBytes, [1, 2]);
         return http.Response.bytes(utf8.encode('{"text":"大家好"}'), 200);
       }
@@ -63,7 +65,7 @@ void main() {
         return http.Response.bytes(utf8.encode('{"ok":true,"code":"ACCEPTED","message":"已发送"}'), 202);
       }
       return http.Response('', 404);
-    }));
+    }), 'secret0123456789abcdef0123456789ab');
     addTearDown(() => state.api?.close());
 
     await tester.pumpWidget(MaterialApp(home: AppScope(state: state, child: const Scaffold(body: SayBar()))));
@@ -89,6 +91,7 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
     expect(recorder.stopped, isTrue);
     expect(postedAudio, isTrue);
+    expect(audioSecret, 'secret0123456789abcdef0123456789ab');
     expect(find.text('大家好'), findsOneWidget);
     expect(sentSayBody, isNull);
 

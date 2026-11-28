@@ -57,8 +57,11 @@ void main() {
     final firstSseOpened = Completer<void>();
     final secondSseOpened = Completer<void>();
 
+    String? catalogCountSecret;
+    String? sseSecret;
     server.listen((request) async {
       if (request.uri.path == '/tablet/events') {
+        sseSecret = request.headers.value('x-localdm-secret');
         if (rejectSse) {
           request.response.statusCode = 503;
           await request.response.close();
@@ -75,6 +78,7 @@ void main() {
       }
       request.response.headers.contentType = ContentType.json;
       if (request.uri.path == '/tablet/catalog') {
+        catalogCountSecret = request.headers.value('x-localdm-secret');
         catalogCount++;
         request.response.write(jsonEncode({
           'storyTitle': '测试',
@@ -103,6 +107,8 @@ void main() {
     await app.load();
     await app.connect('127.0.0.1:${server.port}');
     await firstSseOpened.future.timeout(const Duration(seconds: 5));
+    expect(sseSecret, isNotNull);
+    expect(sseSecret, catalogCountSecret);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     final countWhileSseUp = catalogCount;
     await Future<void>.delayed(const Duration(milliseconds: 2400));

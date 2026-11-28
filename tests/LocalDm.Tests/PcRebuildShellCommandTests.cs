@@ -47,6 +47,8 @@ public sealed class PcRebuildShellCommandTests
         Assert.False(Check("wizard.edit", new { operation = "flow-hint", row = 0, column = 0, cell = 0, value = new string('a', 8193) }, out _));
         Assert.True(Check("tablet.edit", new { operation = "grant", row = 0, column = 0, desired = true }, out var grant));
         Assert.True(grant!.TabletEdit!.Desired);
+        Assert.True(Check("tablet.edit", new { operation = "clear-admins", row = 0, column = 0, desired = false }, out var clearAdmins));
+        Assert.Equal("clear-admins", clearAdmins!.TabletEdit!.Operation);
         Assert.False(Check("tablet.edit", new { operation = "grant", row = 0, column = 0, desired = "true" }, out _));
         Assert.False(Check("settings.pick-ocr", new { path = "synthetic.exe" }, out _));
         Assert.True(Check("settings.pick-ocr", new { }, out _));

@@ -26,6 +26,6 @@ public sealed class CurrentSessionTabletUiSource(IPublicFeedSource feed, Func<Se
             }
 
             return TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
-        }).Task;
+        }, DispatcherPriority.Normal, cancellationToken).Task;
     }
 }

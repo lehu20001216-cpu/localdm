@@ -281,6 +281,55 @@ public sealed class TabletFloorQueueTests
         await app.StopAsync(ct);
     }
 
+    [Fact]
+    public async Task Device_secret_middleware_protects_events_floor_and_audio_endpoints()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "tablet-sec-floor-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        await using var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root,
+            transcribe: _ => "已验凭据");
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        const string device = "secfloordevice1234567890";
+        const string goodSecret = "goodsecret0123456789abcdef01234567";
+        const string badSecret = "wrongsecret123456789abcdef01234567";
+
+        using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        owner.DefaultRequestHeaders.Add("X-LocalDm-Device", device);
+        owner.DefaultRequestHeaders.Add("X-LocalDm-Secret", goodSecret);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+        using var forged = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        forged.DefaultRequestHeaders.Add("X-LocalDm-Device", device);
+        forged.DefaultRequestHeaders.Add("X-LocalDm-Secret", badSecret);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await forged.GetAsync("/tablet/events", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await forged.GetAsync("/tablet/floor", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await forged.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
+        using (var forgedWav = BuildWav(16000, 1, [100, 200]))
+        using (var forgedAudio = new ByteArrayContent(forgedWav.ToArray()))
+        {
+            forgedAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+            Assert.Equal(HttpStatusCode.Forbidden, (await forged.PostAsync("/tablet/say/audio", forgedAudio, ct)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/tablet/floor", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/floor/raise", null, ct)).StatusCode);
+        using (var okWav = BuildWav(16000, 1, [100, 200]))
+        using (var okAudio = new ByteArrayContent(okWav.ToArray()))
+        {
+            okAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+            var audioResp = await owner.PostAsync("/tablet/say/audio", okAudio, ct);
+            Assert.Equal(HttpStatusCode.OK, audioResp.StatusCode);
+            Assert.Contains("已验凭据", await audioResp.Content.ReadAsStringAsync(ct));
+        }
+        using var eventsReq = new HttpRequestMessage(HttpMethod.Get, "/tablet/events");
+        using var eventsResp = await owner.SendAsync(eventsReq, HttpCompletionOption.ResponseHeadersRead, ct);
+        Assert.Equal(HttpStatusCode.OK, eventsResp.StatusCode);
+        eventsResp.Dispose();
+        await app.StopAsync(ct);
+    }
+
     private static MemoryStream BuildWav(int sampleRate, short channels, short[] pcm)
     {
         var ms = new MemoryStream();

@@ -40,6 +40,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private string _joinedSummary = string.Empty;
     private string _privateGrantStatus = string.Empty;
     private bool _hasPrivateCards;
+    private int _adminCount;
     private IReadOnlyList<JoinedRole> _joinedRoles = [];
     private string? _selectedAddress;
     private BitmapImage? _qrCode;
@@ -74,10 +75,20 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             Clipboard.SetText(SelectedAddress ?? LocalUrl);
             return Task.CompletedTask;
         }, () => IsRunning);
+        ClearAdminsCommand = new RelayCommand(() =>
+        {
+            if (_server is { } server)
+            {
+                server.Services.GetRequiredService<TabletSpikeState>().ClearAdmins();
+            }
+            return Task.CompletedTask;
+        }, () => IsRunning && AdminCount > 0);
         TabletSessions.Changed += RefreshJoined;
     }
 
     public RelayCommand ToggleCommand { get; }
+    public RelayCommand ClearAdminsCommand { get; }
+    public ITabletAdministration? Administration { get; set; }
     public string ToggleLabel => IsRunning ? "关闭平板连接" : "开启平板连接";
     public RelayCommand OpenCommand { get; }
     public RelayCommand CopyCommand { get; }
@@ -130,6 +141,22 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>是否有已准备好、需要按角色授权的专属卡。</summary>
     public bool HasPrivateCards { get => _hasPrivateCards; private set => SetProperty(ref _hasPrivateCards, value); }
+
+    /// <summary>已在本机保存凭据摘要的管理员平板数量（不依赖当前是否认领角色）。</summary>
+    public int AdminCount
+    {
+        get => _adminCount;
+        private set
+        {
+            if (SetProperty(ref _adminCount, value))
+            {
+                OnPropertyChanged(nameof(HasSavedAdmins));
+                ClearAdminsCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool HasSavedAdmins => AdminCount > 0;
 
     /// <summary>只显示权限操作状态，不显示卡片内容。</summary>
     public string PrivateGrantStatus { get => _privateGrantStatus; private set => SetProperty(ref _privateGrantStatus, value); }
@@ -213,7 +240,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 try
                 {
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://0.0.0.0:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
-                        transcribe: TranscribeAudio);
+                        transcribe: TranscribeAudio, administration: Administration);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;
@@ -284,11 +311,13 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             JoinedSummary = string.Empty;
             JoinedRoles = [];
             HasPrivateCards = false;
+            AdminCount = 0;
             PrivateGrantStatus = string.Empty;
             return;
         }
 
         var state = server.Services.GetRequiredService<TabletSpikeState>();
+        AdminCount = state.AdminCount;
         var privateCards = _content.Cards
             .Where(card => card.IsAvailable && _content.RequiresCardGrant(card.CardId))
             .Select(card => (card.CardId, Label: card.Label, RecipientRoleId: _content.GetCardRecipientRoleId(card.CardId)))
@@ -311,7 +340,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     new RelayCommand(() =>
                     {
                         state.ReleaseRole(r.RoleId);
-                        TabletSessions.RaiseChanged();
+                        state.RaiseChanged();
                         return Task.CompletedTask;
                     }),
                     new RelayCommand(() =>
@@ -398,6 +427,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         JoinedSummary = string.Empty;
         JoinedRoles = [];
         OnPropertyChanged(nameof(FloorQueue));
+        AdminCount = 0;
         NotifyRunning();
     }
 

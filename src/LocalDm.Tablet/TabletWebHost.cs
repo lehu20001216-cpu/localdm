@@ -28,7 +28,8 @@ public static partial class TabletWebHost
         ITabletUiSource? ui = null,
         ITabletFlow? flow = null,
         string? grantStorePath = null,
-        Func<float[], string>? transcribe = null)
+        Func<float[], string>? transcribe = null,
+        ITabletAdministration? administration = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -52,6 +53,7 @@ public static partial class TabletWebHost
         builder.Services.AddSingleton(time ?? TimeProvider.System);
         builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
         builder.Services.AddSingleton<ITabletFlow>(flow ?? new NoTabletFlow());
+        if (administration is not null) builder.Services.AddSingleton(administration);
         builder.Services.AddSingleton<TabletVoteCoordinator>();
         builder.Services.AddSingleton<TabletSpeechService>();
         builder.Services.AddSingleton<TabletFloorQueue>();
@@ -87,6 +89,14 @@ public static partial class TabletWebHost
         {
             if (context.Request.Path.StartsWithSegments("/tablet"))
             {
+                var deviceKey = TabletSessions.KeyFor(context);
+                if (deviceKey is not null && !context.RequestServices.GetRequiredService<TabletSpikeState>()
+                    .AuthenticateDevice(deviceKey, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    await context.Response.WriteAsJsonAsync(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据不匹配。" });
+                    return;
+                }
                 context.Response.Headers.CacheControl = "no-store";
                 // 图片鉴权由端点完成后才允许私有缓存，动态接口始终 no-store。
                 context.Response.OnStarting(() =>
@@ -173,7 +183,7 @@ public static partial class TabletWebHost
             if (key is not null)
             {
                 state.Release(key);
-                TabletSessions.RaiseChanged();
+                state.RaiseChanged();
             }
 
             return Results.Json(new { released = true });
@@ -186,6 +196,8 @@ public static partial class TabletWebHost
             // 没有会话 Cookie 的请求先发一个：认领必须落到某个具体会话上，
             // 否则「谁认领的」无从谈起。
             var key = TabletSessions.KeyFor(context) ?? TabletSessions.Issue(context);
+            if (!state.AuthenticateDevice(key, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+                return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据不匹配。" }, statusCode: 403);
             var result = state.TryClaimDetailed(key, roleId);
             if (result == TabletSpikeState.ClaimResult.NotFound)
             {
@@ -194,7 +206,7 @@ public static partial class TabletWebHost
 
             if (result == TabletSpikeState.ClaimResult.Claimed)
             {
-                TabletSessions.RaiseChanged();
+                state.RaiseChanged();
                 return Results.Json(new { claimed = true, roleId });
             }
 
@@ -279,7 +291,7 @@ public static partial class TabletWebHost
                 },
                 context.RequestAborted);
 
-            if (status == TabletSpikeState.CardViewUpdateStatus.Updated) TabletSessions.RaiseChanged();
+            if (status == TabletSpikeState.CardViewUpdateStatus.Updated) state.RaiseChanged();
             return status switch
             {
                 TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
@@ -492,6 +504,7 @@ public static partial class TabletWebHost
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);
         app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));
+        if (administration is not null) MapAdministrationEndpoints(app);
 
         // 停止主持朗读。
         app.MapPost("/tablet/say/stop", (TabletSpeechService service, HttpContext context) =>
@@ -603,10 +616,11 @@ public static partial class TabletWebHost
                 ? inner
                 : activeRootContent;
             var allRoles = innerContent.Roles.Select(r => r.RoleId).ToArray();
-            var enriched = projection with
+            var enrichedBase = projection with { ContentGeneration = state.ContentGeneration };
+            var enriched = enrichedBase with
             {
-                ContentGeneration = state.ContentGeneration,
-                VoteProgress = coordinator.GetProgress(projection, allRoles),
+                Controls = state.IsAdmin(key) ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
+                VoteProgress = coordinator.GetProgress(enrichedBase, allRoles),
                 PublicGuideCount = innerContent.PublicHandbookPageCount,
                 ReviewUnlocked = true,
                 ReviewPageCount = innerContent.TruthPageCount,

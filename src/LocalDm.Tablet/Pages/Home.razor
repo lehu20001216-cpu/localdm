@@ -350,26 +350,26 @@
     private void Claim(string roleId)
     {
         _claimFailed = !State.TryClaim(_sessionKey, roleId);
-        TabletSessions.RaiseChanged();
+        State.RaiseChanged();
     }
 
     private void Release()
     {
         State.Release(_sessionKey);
         _tab = TabBook;
-        TabletSessions.RaiseChanged();
+        State.RaiseChanged();
     }
 
     private void SwitchTab(string tab)
     {
         _tab = tab;
-        TabletSessions.RaiseChanged();
+        State.RaiseChanged();
     }
 
     private void Select(string cardId)
     {
         State.Session(_sessionKey).SelectedCardId = cardId;
-        TabletSessions.RaiseChanged();
+        State.RaiseChanged();
     }
 
     private Task OpenCardAsync(string cardId) => Js.InvokeVoidAsync("tabletViewer.open", new[] { $"/tablet/cards/{Uri.EscapeDataString(cardId)}/front" }, 0, true, null).AsTask();

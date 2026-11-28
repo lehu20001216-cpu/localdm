@@ -45,7 +45,8 @@ public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
-    string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "", IReadOnlyList<string>? FloorQueue = null);
+    string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
+    IReadOnlyList<string>? FloorQueue = null, int AdminCount = 0);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -135,7 +136,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
                 tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
                     new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
-                tablet.PrivateGrantStatus, tablet.FloorQueue));
+                tablet.PrivateGrantStatus, tablet.FloorQueue, tablet.AdminCount));
     }
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
@@ -323,6 +324,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             if (!shell.IsSetupActive || row < 0 || row >= tablet.Addresses.Count) return false;
             tablet.SelectedAddress = tablet.Addresses[row]; return true;
         }
+        if (op == "clear-admins") return Run(tablet.ClearAdminsCommand, tablet.AdminCount > 0);
         if (row < 0 || row >= tablet.JoinedRoles.Count) return false;
         var role = tablet.JoinedRoles[row];
         if (op == "release-role") return Run(role.ReleaseCommand);

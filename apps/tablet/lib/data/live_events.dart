@@ -4,9 +4,10 @@ import 'package:http/http.dart' as http;
 
 /// 独立连接，断开时通知调用方启用轮询；重新连接沿用事件编号。
 class LiveEvents {
-  LiveEvents(this.base, this.device, this.onConnected, this.onDisconnected, this.onEvent);
+  LiveEvents(this.base, this.device, this.onConnected, this.onDisconnected, this.onEvent, [this.secret]);
   final Uri base;
   final String device;
+  final String? secret;
   final void Function() onConnected;
   final void Function() onDisconnected;
   final void Function() onEvent;
@@ -24,6 +25,7 @@ class LiveEvents {
       try {
         final request = http.Request('GET', base.resolve('/tablet/events'));
         request.headers['X-LocalDm-Device'] = device;
+        if (secret != null && secret!.isNotEmpty) request.headers['X-LocalDm-Secret'] = secret!;
         if (_lastId != null) request.headers['Last-Event-ID'] = _lastId!;
         final response = await client.send(request).timeout(const Duration(seconds: 6));
         if (response.statusCode != 200) throw StateError('events ${response.statusCode}');

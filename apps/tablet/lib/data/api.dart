@@ -8,18 +8,23 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 电脑端平板服务的 HTTP 客户端。设备身份走 X-LocalDm-Device 请求头（ADR 0012 细节 1），
-/// 不靠 Cookie：杀掉 App、隔天再开还是同一台设备，认领和阅读进度都在。
+/// 电脑端平板服务的 HTTP 客户端。设备身份走 X-LocalDm-Device 与 X-LocalDm-Secret 请求头，
+/// 不靠 Cookie：杀掉 App、隔天再开还是同一台设备，认领、阅读进度与管理员凭据都在。
 class TabletApi {
-  TabletApi(this.base, this.device, [http.Client? client]) : _client = client ?? http.Client();
+  TabletApi(this.base, this.device, [http.Client? client, this.secret]) : _client = client ?? http.Client();
 
   final Uri base;
   final String device;
+  final String? secret;
   final http.Client _client;
 
-  Map<String, String> get _headers => {'X-LocalDm-Device': device};
+  Map<String, String> get _headers => {
+        'X-LocalDm-Device': device,
+        if (secret != null && secret!.isNotEmpty) 'X-LocalDm-Secret': secret!,
+      };
 
   static String? _memoryDevice;
+  static String? _memorySecret;
   static String? _memoryAddress;
 
   /// 首次启动生成 32 位随机编号存在本机（网页版存在浏览器里；无痕模式禁用存储时退回内存）。
@@ -28,17 +33,31 @@ class TabletApi {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getString('device');
       if (saved != null) return saved;
-      final fresh = _memoryDevice ??= _newDeviceId();
+      final fresh = _memoryDevice ??= _newRandomHex(32);
       await prefs.setString('device', fresh);
       return fresh;
     } catch (_) {
-      return _memoryDevice ??= _newDeviceId();
+      return _memoryDevice ??= _newRandomHex(32);
     }
   }
 
-  static String _newDeviceId() {
+  /// 首次启动生成 64 位独立随机凭据存在本机，用于防同网段仅靠设备编号冒用。
+  static Future<String> deviceSecret() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString('device_secret');
+      if (saved != null && saved.length >= 32) return saved;
+      final fresh = _memorySecret ??= _newRandomHex(64);
+      await prefs.setString('device_secret', fresh);
+      return fresh;
+    } catch (_) {
+      return _memorySecret ??= _newRandomHex(64);
+    }
+  }
+
+  static String _newRandomHex(int length) {
     final random = Random.secure();
-    return List.generate(32, (_) => random.nextInt(16).toRadixString(16)).join();
+    return List.generate(length, (_) => random.nextInt(16).toRadixString(16)).join();
   }
 
   static Future<String?> savedAddress() async {
