@@ -296,6 +296,8 @@ test('深色与浅色主题下全 6 种兜底色调及 accent/cover 卡面文字
     { packageId: 'tone-5', title: '测试剧本 02', playerCount: 5, canStart: true },  // tone 5
     { packageId: 'acc-dark', title: '测试剧本 07', playerCount: 5, canStart: true, accentColor: '#111111' },
     { packageId: 'acc-red', title: '测试剧本 08', playerCount: 6, canStart: true, accentColor: '#8E2B33' },
+    { packageId: 'acc-blue', title: '测试剧本 11', playerCount: 4, canStart: true, accentColor: '#2563EB' },
+    { packageId: 'acc-teal', title: '测试剧本 12', playerCount: 7, canStart: false, accentColor: '#1E7A5F' },
     { packageId: 'cov-blk', title: '测试剧本 09', playerCount: 5, canStart: false, coverUrl: blackCover },
     { packageId: 'cov-wht', title: '测试剧本 10', playerCount: 4, canStart: true, coverUrl: whiteCover }
   ]
