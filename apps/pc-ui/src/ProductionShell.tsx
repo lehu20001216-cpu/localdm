@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { FormEvent, KeyboardEvent, MouseEvent, MutableRefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { CSSProperties, FormEvent, KeyboardEvent, MouseEvent, MutableRefObject } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, Copy, Info, Maximize2,
   Mic, Minus, Moon, MoreHorizontal, Plus, RotateCw, SlidersHorizontal, Square, Sun, X
@@ -21,6 +21,16 @@ import type { PreviewTab } from './LibraryPreview'
 import { isEmptyCommand } from './pc-shell-contract'
 import type { PcAction, PcActionRequest, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
 import type { PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow, WebView2Adapter } from './webview2-adapter'
+import {
+  libraryRowKey,
+  pickPersistedSelection,
+  readLocalLastPlayed,
+  readPersistedSelection,
+  recordLocalLastPlayed,
+  resolveShelfGridMove,
+  sortShelfRows,
+  writePersistedSelection
+} from './shelf-layout'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
 
@@ -123,6 +133,22 @@ function posterGradient(title: string): string {
   let hash = 0
   for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) >>> 0
   return posterPalettes[hash % posterPalettes.length]
+}
+
+function bookCoverStyle(row: PcLibraryRow): CSSProperties {
+  if (row.coverUrl) {
+    return {
+      backgroundImage: `linear-gradient(180deg, rgb(0 0 0 / 10%) 20%, rgb(18 6 10 / 88%) 86%), url(${row.coverUrl})`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center'
+    }
+  }
+  if (row.accentColor) {
+    return {
+      background: `linear-gradient(180deg, rgb(0 0 0 / 12%) 28%, rgb(18 6 10 / 90%)), radial-gradient(circle at 60% 24%, ${row.accentColor}, #1b0a0e 72%)`
+    }
+  }
+  return { background: posterGradient(row.title) }
 }
 
 function TabletGrants({ state, run }: { state: PcShellSnapshot; run: Run }) {
@@ -953,17 +979,54 @@ function toPreviewArgs(preview: PcLibraryPreview) {
   }
 }
 
-function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Run }) {
+function ProductionLibrary({
+  adapter,
+  run,
+  lastSelectedPackageId
+}: {
+  adapter: WebView2Adapter
+  run: Run
+  lastSelectedPackageId?: string | null
+}) {
   const [rows, setRows] = useState<readonly PcLibraryRow[]>([])
   const [selected, setSelected] = useState<PcLibraryRow | null>(null)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
   const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
+  const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
+  const [isOverflowing, setIsOverflowing] = useState(false)
+  const [layoutTick, setLayoutTick] = useState(0)
   const [error, setError] = useState('')
   const [modal, setModal] = useState(false)
   const [tab, setTab] = useState<PreviewTab>('overview')
   const narrow = useMediaQuery('(max-width: 850px)')
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const trigger = useRef<HTMLElement | null>(null)
-  const posterRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const shelfRef = useRef<HTMLDivElement | null>(null)
+  const slotRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const bookRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const prevRectsRef = useRef<Record<string, DOMRect>>({})
+  const flipCleanupRef = useRef<number[]>([])
+
+  const selectBook = useCallback((row: PcLibraryRow, options?: { focus?: boolean; persistHost?: boolean }) => {
+    setError('')
+    setTab('overview')
+    setSelected({ ...row })
+    writePersistedSelection(row)
+    if (options?.persistHost !== false) {
+      void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
+    }
+    if (options?.focus) {
+      const key = libraryRowKey(row.key)
+      requestAnimationFrame(() => {
+        bookRefs.current[key]?.focus()
+        slotRefs.current[key]?.scrollIntoView?.({
+          block: 'nearest',
+          behavior: reducedMotion ? 'auto' : 'smooth'
+        })
+      })
+    }
+  }, [adapter, reducedMotion])
 
   useEffect(() => {
     let live = true
@@ -971,7 +1034,19 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
       void adapter.listLibrary().then(r => {
         if (!live) return
         setRows(r)
-        if (r.length > 0) setSelected(prev => prev && r.some(x => JSON.stringify(x.key) === JSON.stringify(prev.key)) ? prev : r[0])
+        if (r.length === 0) {
+          setSelected(null)
+          return
+        }
+        setSelected(prev => {
+          if (prev) {
+            const matchedPrev = r.find(x => libraryRowKey(x.key) === libraryRowKey(prev.key))
+            if (matchedPrev) return matchedPrev
+          }
+          const picked = pickPersistedSelection(r, readPersistedSelection(), lastSelectedPackageId)
+          if (picked) writePersistedSelection(picked)
+          return picked
+        })
       }).catch((err: unknown) => {
         if (!live) return
         const msg = err instanceof Error ? err.message : ''
@@ -984,15 +1059,15 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
     }
     load()
     return () => { live = false }
-  }, [adapter])
+  }, [adapter, lastSelectedPackageId])
 
-  const selectedKey = selected ? JSON.stringify(selected.key) : ''
+  const selectedKey = selected ? libraryRowKey(selected.key) : ''
   const preview = selectedKey ? previewCache[selectedKey] ?? null : null
   const introReview = selectedKey ? introReviewCache[selectedKey] ?? null : null
 
   useEffect(() => {
     if (!selected || !modal) return
-    const keyStr = JSON.stringify(selected.key)
+    const keyStr = libraryRowKey(selected.key)
     let live = true
     void adapter.getIntroReview(selected.key)
       .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [keyStr]: review })) })
@@ -1002,7 +1077,7 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
 
   async function confirmIntro(kind: 'synopsis' | 'role', roleId: string, text: string, clearImage = false) {
     if (!selected) return
-    const keyStr = JSON.stringify(selected.key)
+    const keyStr = libraryRowKey(selected.key)
     const updatedReview = await adapter.confirmIntro({ package: selected.key, kind, roleId, text, clearImage })
     setIntroReviewCache(prev => ({ ...prev, [keyStr]: updatedReview }))
     const updatedPreview = await adapter.previewLibrary(selected.key)
@@ -1017,7 +1092,7 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
 
   useEffect(() => {
     if (!selected) return
-    const keyStr = JSON.stringify(selected.key)
+    const keyStr = libraryRowKey(selected.key)
     let live = true
     const loadPreview = (attempt = 0) => {
       void adapter.previewLibrary(selected.key)
@@ -1036,161 +1111,251 @@ function ProductionLibrary({ adapter, run }: { adapter: WebView2Adapter; run: Ru
     return () => { live = false }
   }, [adapter, selected])
 
-  const selectedIdx = rows.findIndex(r => JSON.stringify(r.key) === selectedKey)
+  const displayedRows = useMemo(
+    () => sortShelfRows(rows, isOverflowing, localLastPlayed),
+    [rows, isOverflowing, localLastPlayed]
+  )
+
+  const measureOverflow = useCallback(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const nextOverflow = stage.clientHeight > 0 && stage.scrollHeight > stage.clientHeight + 2
+    setIsOverflowing(prev => (prev === nextOverflow ? prev : nextOverflow))
+  }, [])
 
   useEffect(() => {
-    if (rows.length <= 1 || modal) return
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-      if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        const next = rows[(Math.max(0, selectedIdx) + 1) % rows.length]
-        setSelected({ ...next })
-        setTab('overview')
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        const prev = rows[(Math.max(0, selectedIdx) - 1 + rows.length) % rows.length]
-        setSelected({ ...prev })
-        setTab('overview')
+    const stage = stageRef.current
+    const shelf = shelfRef.current
+    if (!stage && !shelf) return
+    let rafId = 0
+    const onResize = () => {
+      measureOverflow()
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => setLayoutTick(t => t + 1))
+    }
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(onResize)
+      if (stage) observer.observe(stage)
+      if (shelf) observer.observe(shelf)
+      return () => {
+        if (rafId) cancelAnimationFrame(rafId)
+        observer.disconnect()
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [rows, selectedIdx, modal])
-
-  useEffect(() => {
-    if (selectedKey && rows.length > 4) {
-      posterRefs.current[selectedKey]?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    window.addEventListener('resize', onResize)
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', onResize)
     }
-  }, [selectedKey, rows.length])
+  }, [measureOverflow, rows.length])
+
+  // FLIP 过渡：布局变化导致书籍位置移动时平滑补间，不瞬间跳动
+  useLayoutEffect(() => {
+    measureOverflow()
+
+    for (const id of flipCleanupRef.current) clearTimeout(id)
+    flipCleanupRef.current = []
+
+    const currRects: Record<string, DOMRect> = {}
+    const orderedKeys = displayedRows.map(r => libraryRowKey(r.key))
+    for (const key of orderedKeys) {
+      const slot = slotRefs.current[key]
+      if (!slot) continue
+      slot.style.transition = 'none'
+      slot.style.transform = ''
+    }
+    for (const key of orderedKeys) {
+      const slot = slotRefs.current[key]
+      if (!slot) continue
+      currRects[key] = slot.getBoundingClientRect()
+    }
+
+    const prevRects = prevRectsRef.current
+    if (!reducedMotion && Object.keys(prevRects).length > 0) {
+      const movedSlots: HTMLElement[] = []
+      for (const key of orderedKeys) {
+        const slot = slotRefs.current[key]
+        const prev = prevRects[key]
+        const curr = currRects[key]
+        if (!slot || !prev || !curr) continue
+        const dx = prev.left - curr.left
+        const dy = prev.top - curr.top
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          slot.style.transition = 'none'
+          slot.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
+          movedSlots.push(slot)
+        }
+      }
+      if (movedSlots.length > 0) {
+        void shelfRef.current?.offsetWidth
+        requestAnimationFrame(() => {
+          for (const slot of movedSlots) {
+            slot.style.transition = 'transform 320ms cubic-bezier(.2, .8, .2, 1)'
+            slot.style.transform = ''
+          }
+          const timer = window.setTimeout(() => {
+            for (const slot of movedSlots) {
+              slot.style.transition = ''
+            }
+          }, 340)
+          flipCleanupRef.current.push(timer)
+        })
+      }
+    }
+
+    prevRectsRef.current = currRects
+  }, [displayedRows, layoutTick, reducedMotion, measureOverflow])
+
+  const selectedIdx = displayedRows.findIndex(r => libraryRowKey(r.key) === selectedKey)
+  const activeIdx = selectedIdx >= 0 ? selectedIdx : 0
+
+  const getFallbackColumns = useCallback(() => {
+    const shelf = shelfRef.current
+    if (!shelf) return 1
+    const colsRaw = getComputedStyle(shelf).gridTemplateColumns
+    if (colsRaw && colsRaw !== 'none') {
+      const parts = colsRaw.trim().split(/\s+/).filter(Boolean)
+      if (parts.length > 0) return parts.length
+    }
+    return 1
+  }, [])
+
+  const handleBookKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>, currentIdx: number) => {
+    if (e.target !== e.currentTarget) return
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      const targetRow = displayedRows[currentIdx]
+      if (targetRow && libraryRowKey(targetRow.key) !== selectedKey) {
+        selectBook(targetRow)
+      }
+      return
+    }
+    if (
+      e.key !== 'ArrowLeft' &&
+      e.key !== 'ArrowRight' &&
+      e.key !== 'ArrowUp' &&
+      e.key !== 'ArrowDown' &&
+      e.key !== 'Home' &&
+      e.key !== 'End'
+    ) {
+      return
+    }
+    if (displayedRows.length <= 1) return
+    e.preventDefault()
+    const rects = displayedRows.map(r => {
+      const slot = slotRefs.current[libraryRowKey(r.key)]
+      const rect = slot?.getBoundingClientRect()
+      return {
+        left: rect?.left ?? 0,
+        top: rect?.top ?? 0,
+        width: rect?.width ?? 0,
+        height: rect?.height ?? 0
+      }
+    })
+    const nextIdx = resolveShelfGridMove(rects, currentIdx, e.key, getFallbackColumns())
+    if (nextIdx >= 0 && nextIdx < displayedRows.length) {
+      selectBook(displayedRows[nextIdx], { focus: true })
+    }
+  }, [displayedRows, selectedKey, selectBook, getFallbackColumns])
 
   const previewArgs = preview ? toPreviewArgs(preview) : null
-  const orderedRows = useMemo(() => {
-    if (rows.length <= 4 && selectedIdx > 0) {
-      const copy = [...rows]
-      const [picked] = copy.splice(selectedIdx, 1)
-      return [picked, ...copy]
-    }
-    return rows
-  }, [rows, selectedIdx])
-
-  const isScrollWall = rows.length > 4
+  const activeBook = selected ?? displayedRows[0] ?? null
+  const activePreview = activeBook ? previewCache[libraryRowKey(activeBook.key)] : undefined
+  const detailMetaParts = activeBook
+    ? [
+        `${activeBook.playerCount} 人`,
+        activePreview ? `${activePreview.phases.length} 环` : null,
+        !activeBook.canStart ? '准备未完成' : null
+      ].filter(Boolean)
+    : []
 
   return (
     <div className="fy-library">
       {error && <p role="alert" className="error-text" style={{ marginBottom: 8 }}>{error}</p>}
 
-      {rows.length === 0 ? (
-        <div className="fy-poster-empty">
+      {displayedRows.length === 0 ? (
+        <div className="fy-shelf-empty fy-poster-empty">
+          <p className="muted">还没有可用剧本，请先导入一份剧本。</p>
           <Button size="lg" onClick={() => void run({ command: 'wizard.open', payload: {} })}>
             <Plus size={18} />
             导入剧本
           </Button>
         </div>
       ) : (
-        <div
-          className={'fy-posters' + (isScrollWall ? ' is-scroll' : '')}
-          style={!isScrollWall ? {
-            gridTemplateColumns: orderedRows.map(r => (JSON.stringify(r.key) === selectedKey ? '1.55fr' : '1fr')).join(' ')
-          } : undefined}
-        >
-          {orderedRows.map(r => {
-            const key = JSON.stringify(r.key)
-            const isBig = key === selectedKey
-            const cached = previewCache[key]
-            const metaParts = [
-              `${r.playerCount} 人`,
-              cached ? `${cached.phases.length} 环` : null,
-              cached ? `${cached.materialCount} 项材料` : null
-            ].filter(Boolean)
-            return (
-              <div
-                key={key}
-                ref={el => { posterRefs.current[key] = el }}
-                role="button"
-                tabIndex={0}
-                aria-pressed={isBig}
-                className={'fy-poster' + (isBig ? ' big' : '') + (r.title.length > 10 ? ' is-long-title' : '')}
-                style={{ background: posterGradient(r.title) }}
-                onClick={() => {
-                  if (!isBig) {
-                    setError('')
-                    setTab('overview')
-                    setSelected({ ...r })
-                  }
-                }}
-                onKeyDown={e => {
-                  if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-                    e.preventDefault()
-                    setError('')
-                    setTab('overview')
-                    setSelected({ ...r })
-                  }
-                }}
-              >
-                <span className={'fy-poster-st' + (r.canStart ? '' : ' warn')}>
-                  {r.canStart ? '可以开局' : '准备未完成'}
-                </span>
-                <div className="fy-poster-t">{r.title}</div>
-                <div className="fy-poster-m">{isBig ? metaParts.join(' · ') : `${r.playerCount} 人`}</div>
-                {isBig && (
-                  <>
-                    <p className="fy-poster-desc">{cached?.synopsis ?? '点击下方「看原件」核对公开角色与流程。'}</p>
-                    <div className="fy-poster-acts">
-                      <Button
-                        size="lg"
-                        disabled={!r.canStart}
-                        onClick={e => { e.stopPropagation(); void run({ command: 'library.open', payload: r.key }) }}
-                      >
-                        开局
-                      </Button>
-                      <Button
-                        size="lg"
-                        variant="outline"
-                        onClick={e => { e.stopPropagation(); trigger.current = e.currentTarget; setModal(true) }}
-                      >
-                        看原件
-                      </Button>
+        <>
+          <div ref={stageRef} className="fy-shelf-stage">
+            <div ref={shelfRef} className="fy-shelf" role="region" aria-label="剧本架">
+              {displayedRows.map((r, idx) => {
+                const key = libraryRowKey(r.key)
+                const isSelected = key === selectedKey
+                const isTabStop = idx === activeIdx
+                return (
+                  <div
+                    key={key}
+                    ref={el => { slotRefs.current[key] = el }}
+                    className={'fy-shelf-slot' + (isSelected ? ' is-selected' : '')}
+                    data-testid="shelf-slot"
+                    data-package-id={r.key.packageId}
+                  >
+                    <div
+                      ref={el => { bookRefs.current[key] = el }}
+                      role="button"
+                      tabIndex={isTabStop ? 0 : -1}
+                      aria-pressed={isSelected}
+                      aria-label={`${r.title}，${r.playerCount} 人${r.canStart ? '' : '，准备未完成'}`}
+                      className={'fy-book' + (isSelected ? ' is-selected' : '') + (r.title.length > 10 ? ' is-long-title' : '')}
+                      style={bookCoverStyle(r)}
+                      onClick={() => {
+                        if (!isSelected) {
+                          selectBook(r)
+                        }
+                      }}
+                      onKeyDown={e => handleBookKeyDown(e, idx)}
+                    >
+                      {!r.canStart && (
+                        <span className="fy-book-st warn">准备未完成</span>
+                      )}
+                      <div className="fy-book-t">{r.title}</div>
+                      <div className="fy-book-m">{r.playerCount} 人</div>
                     </div>
-                  </>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
 
-      <div className="fy-lib-foot">
-        <span>{rows.length} 本</span>
-        {rows.length > 1 && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-            <button
-              type="button"
-              className="fy-text-link"
-              aria-label="上一本"
-              onClick={() => {
-                const prev = rows[(Math.max(0, selectedIdx) - 1 + rows.length) % rows.length]
-                setSelected({ ...prev })
-              }}
-            >
-              ←
-            </button>
-            <button
-              type="button"
-              className="fy-text-link"
-              aria-label="下一本"
-              onClick={() => {
-                const next = rows[(Math.max(0, selectedIdx) + 1) % rows.length]
-                setSelected({ ...next })
-              }}
-            >
-              →
-            </button>
-            <span>切换</span>
-          </span>
-        )}
-      </div>
+          {activeBook && (
+            <div className="fy-shelf-detail" data-testid="shelf-detail">
+              <div className="fy-shelf-detail-info">
+                <h2 className="fy-shelf-detail-title">{activeBook.title}</h2>
+                <div className="fy-shelf-detail-meta">
+                  {detailMetaParts.join(' · ')}
+                  <span className="fy-shelf-count"> · 共 {displayedRows.length} 本</span>
+                </div>
+              </div>
+              <div className="fy-shelf-detail-acts">
+                <Button
+                  size="lg"
+                  disabled={!activeBook.canStart}
+                  onClick={() => {
+                    setLocalLastPlayed(recordLocalLastPlayed(activeBook.key.packageId))
+                    void run({ command: 'library.open', payload: activeBook.key })
+                  }}
+                >
+                  开局
+                </Button>
+                <Button
+                  size="lg"
+                  variant="outline"
+                  onClick={e => { trigger.current = e.currentTarget; setModal(true) }}
+                >
+                  看原件
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
 
       {selected && modal && (
         narrow ? (
@@ -2004,7 +2169,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           ) : effectivePage === 'wizard' ? (
             <ProductionWizard state={state} run={run} />
           ) : (
-            <ProductionLibrary adapter={adapter} run={run} />
+            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} />
           )}
         </main>
       </div>

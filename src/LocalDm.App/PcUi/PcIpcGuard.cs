@@ -7,7 +7,7 @@ namespace LocalDm.App.PcUi;
 
 public enum PcCommand
 {
-    LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
+    LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
     HostSend, HostStop, HostAskStatus, HostAskRules, HostOpening, HostCompact, HostReplay,
     SessionStart, SessionAdvance, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
@@ -112,11 +112,13 @@ public sealed class PcIpcGuard
                     break;
                 case "library.preview":
                 case "library.intro-review":
+                case "library.select":
                 case "library.open":
                     command = root.GetProperty("command").GetString() switch
                     {
                         "library.preview" => PcCommand.LibraryPreview,
                         "library.intro-review" => PcCommand.LibraryIntroReview,
+                        "library.select" => PcCommand.LibrarySelect,
                         _ => PcCommand.LibraryOpen,
                     };
                     if (!ReadPackageKey(payload, out key)) return false;

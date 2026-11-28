@@ -343,7 +343,7 @@ test('五类页面双主题放映厅实测截图及离线资源清单', async ({
 
     // 1. 剧本库
     await page.getByRole('button', { name: '剧本库', exact: true }).click()
-    await expect(page.getByText('示例剧目一')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '示例剧目一' })).toBeVisible()
     await capture(`${theme}-01-library`)
 
     // 2. 主持台默认态（确保记录抽屉与确认条关闭）

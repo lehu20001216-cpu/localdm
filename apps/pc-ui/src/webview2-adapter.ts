@@ -3,7 +3,7 @@ import type { PcActionRequest, PcShellSnapshot, PcCommandReceipt } from './pc-sh
 // Read-only production transport foundation. Never fall back to MockAdapter.
 export type PcContext=Readonly<{epoch:string;revision:number}>
 export type PcPackageKey=Readonly<{packageId:string;packageVersion:string;identity:string}>
-export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean}>
+export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean;lastPlayedAt?:number|null;coverUrl?:string|null;accentColor?:string|null}>
 export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[]}>
 export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number}>
 export type PcIntroStatus='confirmed'|'pending'|'missing'
@@ -11,7 +11,7 @@ export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;descrip
 export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[]}>
 export type PcSourceThumbnail=Readonly<{dataUrl:string}>
 export type PcConfirmIntroInput=Readonly<{package:PcPackageKey;kind:'synopsis'|'role';roleId:string;text:string;clearImage:boolean}>
-type Command='library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'state.get'|PcActionRequest['command']
+type Command='library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'library.select'|'state.get'|PcActionRequest['command']
 export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']|{package:PcPackageKey;fileId:string;pageNumber:number}|PcConfirmIntroInput}>
 export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
 type Pending={context:PcContext;command:Command;key?:PcPackageKey;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
@@ -21,7 +21,20 @@ const text=(n:unknown):n is string=>typeof n==='string'
 const nullableText=(n:unknown):n is string|null=>n===null||text(n)
 function isKey(k:unknown):k is PcPackageKey{return own(k,['packageId','packageVersion','identity'])&&text(k.packageId)&&text(k.packageVersion)&&text(k.identity)}
 function sameKey(a:PcPackageKey,b:PcPackageKey){return a.packageId===b.packageId&&a.packageVersion===b.packageVersion&&a.identity===b.identity}
-function isRow(o:unknown):o is PcLibraryRow{return own(o,['key','title','playerCount','canStart'])&&isKey(o.key)&&text(o.title)&&integer(o.playerCount)&&typeof o.canStart==='boolean'}
+function isRow(o:unknown):o is PcLibraryRow{
+  if(typeof o!=='object'||o===null||Array.isArray(o))return false
+  const r=o as Record<string,unknown>
+  const required=['key','title','playerCount','canStart']
+  const optional=['lastPlayedAt','coverUrl','accentColor']
+  const keys=Object.keys(r)
+  if(!required.every(k=>Object.hasOwn(r,k)))return false
+  if(!keys.every(k=>required.includes(k)||optional.includes(k)))return false
+  if(!isKey(r.key)||!text(r.title)||!integer(r.playerCount)||typeof r.canStart!=='boolean')return false
+  if(Object.hasOwn(r,'lastPlayedAt')&&r.lastPlayedAt!==null&&!integer(r.lastPlayedAt))return false
+  if(Object.hasOwn(r,'coverUrl')&&!nullableText(r.coverUrl))return false
+  if(Object.hasOwn(r,'accentColor')&&!nullableText(r.accentColor))return false
+  return true
+}
 function isPreview(o:unknown):o is PcLibraryPreview{
   return own(o,['key','title','playerCount','canStart','materialCount','synopsis','roles','phases'])&&
     isKey(o.key)&&text(o.title)&&integer(o.playerCount)&&typeof o.canStart==='boolean'&&integer(o.materialCount)&&nullableText(o.synopsis)&&
