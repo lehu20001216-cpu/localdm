@@ -25,6 +25,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 {
     public const int PreferredPort = 5188;
 
+    // 平板要从局域网连进来，正式软件监听全部网卡；测试设成 127.0.0.1，免得每个 worktree 的测试程序都触发防火墙弹窗
+    private static string BindAddress => Environment.GetEnvironmentVariable("LOCALDM_TABLET_BIND") is { Length: > 0 } bind ? bind : "0.0.0.0";
+
     private readonly IPublicFeedSource _feed;
     private readonly string _webRoot;
     private readonly ITabletSpeech? _speech;
@@ -239,7 +242,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 WebApplication? server = null;
                 try
                 {
-                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://0.0.0.0:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
+                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
                         transcribe: TranscribeAudio, administration: Administration);
                     await server.StartAsync();
                     started = server;
