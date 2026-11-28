@@ -15,8 +15,10 @@ dependencies:
   mobile_scanner: ^7.1.2
   path_provider: 2.1.5
   shared_preferences: ^2.5.6
+  wakelock_plus: ^1.8.2
 
 dev_dependencies:
+  wakelock_plus_platform_interface: ^1.7.0
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
@@ -26,3 +28,12 @@ flutter:
   assets:
     - assets/fixtures/
     - assets/fake/
+  fonts:
+    - family: Noto Sans SC
+      fonts:
+        - asset: assets/fonts/NotoSansSC-400.ttf
+          weight: 400
+        - asset: assets/fonts/NotoSansSC-500.ttf
+          weight: 500
+        - asset: assets/fonts/NotoSansSC-700.ttf
+          weight: 700

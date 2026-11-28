@@ -24,7 +24,7 @@ try {
     if ($StagedOnly) {
         $staged = @(git diff --cached --name-only)
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $runPcUi = [bool]($staged | Where-Object { $_ -match '^apps/pc-ui/' })
+        $runPcUi = [bool]($staged | Where-Object { $_ -match '^apps/pc-ui/|^design/tokens/|^apps/tablet/lib/generated/' })
         $changedCoreOrInfra = [bool]($staged | Where-Object { $_ -match '^src/(LocalDm\.Core|LocalDm\.Infrastructure|LocalDm\.Tablet)/' })
         $changedApp = [bool]($staged | Where-Object { $_ -match '^src/LocalDm\.App/' })
         $changedProbe = [bool]($staged | Where-Object { $_ -match '^tools/LocalDm\.Probe/' })
@@ -120,6 +120,8 @@ try {
         try {
             npm ci
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npm run tokens:check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if ($StagedOnly) {
                 # 截图验收需要已提交的干净工作区；暂存检查不冒充全量门禁。
                 foreach ($gate in @('typecheck', 'lint', 'test', 'build')) {
@@ -195,7 +197,10 @@ try {
 
     $flutterPs1 = Join-Path $repoRoot "apps\tablet\tool\flutter.ps1"
     if ($runFlutterAnalyze) {
-        if (Test-Path (Join-Path $repoRoot ".tools\flutter\bin\flutter.bat")) {
+        $gitCommon = git rev-parse --path-format=absolute --git-common-dir
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $flutterSdk = Join-Path (Split-Path $gitCommon -Parent) ".tools\flutter\bin\flutter.bat"
+        if (Test-Path $flutterSdk) {
             Write-Host "[flutter] flutter analyze (apps/tablet)"
             & pwsh -NoProfile -File $flutterPs1 analyze
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

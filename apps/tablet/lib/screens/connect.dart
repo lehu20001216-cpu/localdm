@@ -31,6 +31,9 @@ class ConnectScreen extends StatelessWidget {
         const _Step(n: 1, text: '平板和电脑连同一个 Wi-Fi'),
         const _Step(n: 2, text: '对准电脑上的二维码'),
         const _Step(n: 3, text: '以后打开 App 会自动连上这台电脑'),
+        const SizedBox(height: 12),
+        Text('iPad：设置 → 辅助功能 → 引导式访问，开局前在本 App 里三击侧边按钮开启',
+            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
         const SizedBox(height: 28),
         OutlinedButton.icon(
           icon: const Icon(Icons.keyboard_outlined),

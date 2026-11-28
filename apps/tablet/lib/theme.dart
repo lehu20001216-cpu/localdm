@@ -3,52 +3,55 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-/// 「灯下」：围桌时房间暗、屏幕是自己手里的一盏灯。
-/// 深色是默认，近黑的暖灰底 + 一种琥珀色（台灯光）当唯一强调色；浅色给白天和亮房间。
-class Palette {
-  static const lamp = Color(0xFFF2B35E);
+import 'generated/design_tokens.dart';
 
+/// 与电脑端「放映厅」共用的日场和夜场颜色。
+class Palette {
   static final dark = ColorScheme.fromSeed(
-    seedColor: lamp,
+    seedColor: DesignTokens.darkBrass,
     brightness: Brightness.dark,
-    primary: lamp,
-    onPrimary: const Color(0xFF2B1C05),
-    primaryContainer: const Color(0xFF4A3410),
-    onPrimaryContainer: const Color(0xFFFFDDB0),
-    surface: const Color(0xFF14120F),
-    onSurface: const Color(0xFFECE5D8),
-    onSurfaceVariant: const Color(0xFFB5AC9C),
-    surfaceContainerLowest: const Color(0xFF0E0C0A),
-    surfaceContainerLow: const Color(0xFF1A1714),
-    surfaceContainer: const Color(0xFF1E1B17),
-    surfaceContainerHigh: const Color(0xFF29251F),
-    surfaceContainerHighest: const Color(0xFF34302A),
-    outline: const Color(0xFF8C8475),
-    outlineVariant: const Color(0xFF3E3931),
-    error: const Color(0xFFFFB4A6),
-    onError: const Color(0xFF561E12),
+    primary: DesignTokens.darkBrass,
+    onPrimary: DesignTokens.darkOnBrass,
+    primaryContainer: DesignTokens.darkBrass,
+    onPrimaryContainer: DesignTokens.darkOnBrass,
+    surface: DesignTokens.darkBg,
+    onSurface: DesignTokens.darkInk,
+    onSurfaceVariant: DesignTokens.darkInk2,
+    surfaceContainerLowest: DesignTokens.darkDeep,
+    surfaceContainerLow: DesignTokens.darkPanel,
+    surfaceContainer: DesignTokens.darkPanel,
+    surfaceContainerHigh: DesignTokens.darkHigh,
+    surfaceContainerHighest: DesignTokens.darkHigh,
+    outline: DesignTokens.darkInk2,
+    outlineVariant: DesignTokens.darkLine,
+    error: DesignTokens.darkWarn,
+    onError: DesignTokens.darkDeep,
   );
 
   static final light = ColorScheme.fromSeed(
-    seedColor: lamp,
+    seedColor: DesignTokens.lightBrass,
     brightness: Brightness.light,
-    primary: const Color(0xFF7A4A00),
-    onPrimary: Colors.white,
-    primaryContainer: const Color(0xFFFFDDB0),
-    onPrimaryContainer: const Color(0xFF2B1C05),
-    surface: const Color(0xFFFAF7F2),
-    onSurface: const Color(0xFF1F1B16),
-    onSurfaceVariant: const Color(0xFF575045),
-    surfaceContainerLowest: Colors.white,
-    surfaceContainerLow: const Color(0xFFF4F0E9),
-    surfaceContainer: const Color(0xFFEFEAE2),
-    surfaceContainerHigh: const Color(0xFFE9E3DA),
-    surfaceContainerHighest: const Color(0xFFE2DCD2),
-    outline: const Color(0xFF7D7567),
-    outlineVariant: const Color(0xFFD3CCC0),
-    error: const Color(0xFFB3261E),
-    onError: Colors.white,
+    primary: DesignTokens.lightBrass,
+    onPrimary: DesignTokens.lightOnBrass,
+    primaryContainer: DesignTokens.lightBrass,
+    onPrimaryContainer: DesignTokens.lightOnBrass,
+    surface: DesignTokens.lightBg,
+    onSurface: DesignTokens.lightInk,
+    onSurfaceVariant: DesignTokens.lightInk2,
+    surfaceContainerLowest: DesignTokens.lightPanel,
+    surfaceContainerLow: DesignTokens.lightPanel,
+    surfaceContainer: DesignTokens.lightBg,
+    surfaceContainerHigh: DesignTokens.lightHigh,
+    surfaceContainerHighest: DesignTokens.lightHigh,
+    outline: DesignTokens.lightInk2,
+    outlineVariant: DesignTokens.lightLine,
+    error: DesignTokens.lightWarn,
+    onError: DesignTokens.lightOnBrass,
   );
+
+  /// 已认领角色牌锁徽章描边色：让暗色圆底在卡片底上也有 ≥ 3:1 的轮廓辨识度。
+  static Color claimedBadgeBorder(ColorScheme s) =>
+      s.brightness == Brightness.dark ? DesignTokens.darkInk3 : DesignTokens.lightInk3;
 
   /// 文字与背景的配对：设计里出现的每一对都在这里，测试逐对算对比度。
   static List<(String, Color, Color)> textPairs(ColorScheme s) => [
@@ -60,10 +63,17 @@ class Palette {
         ('强调字 primary / surfaceContainer', s.primary, s.surfaceContainer),
         ('角色牌「可以选」 primary / surfaceContainerHigh', s.primary, s.surfaceContainerHigh),
         ('角色牌「已被认领」 onSurfaceVariant / surfaceContainerLow', s.onSurfaceVariant, s.surfaceContainerLow),
+        ('角色牌「已被认领」锁图标 onSurface / surfaceContainerHighest', s.onSurface, s.surfaceContainerHighest),
+        ('角色牌「已被认领」锁图标对卡片底 onSurface / surfaceContainerLow', s.onSurface, s.surfaceContainerLow),
         ('阅读控件页码 onSurfaceVariant / surfaceContainerHigh', s.onSurfaceVariant, s.surfaceContainerHigh),
         ('按钮字 onPrimary / primary', s.onPrimary, s.primary),
         ('徽标字 onPrimaryContainer / primaryContainer', s.onPrimaryContainer, s.primaryContainer),
         ('错误字 error / surface', s.error, s.surface),
+      ];
+
+  /// 图形与边界的非文字配对（WCAG 1.4.11 要求 ≥ 3:1）。
+  static List<(String, Color, Color)> graphicPairs(ColorScheme s) => [
+        ('角色牌「已被认领」锁徽章描边 / surfaceContainerLow', claimedBadgeBorder(s), s.surfaceContainerLow),
       ];
 }
 
@@ -79,9 +89,11 @@ double contrast(Color a, Color b) {
 }
 
 ThemeData buildTheme(ColorScheme scheme) {
-  final base = ThemeData(colorScheme: scheme, useMaterial3: true);
+  final base = ThemeData(colorScheme: scheme, useMaterial3: true, fontFamily: DesignTokens.sharedFontSans);
   return base.copyWith(
     scaffoldBackgroundColor: scheme.surface,
+    cardTheme: CardThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(DesignTokens.sharedRadiusLg.toDouble()))),
+    dialogTheme: DialogThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(DesignTokens.sharedRadiusLg.toDouble()))),
     navigationRailTheme: NavigationRailThemeData(
       backgroundColor: scheme.surfaceContainerLow,
       indicatorColor: scheme.primaryContainer,
