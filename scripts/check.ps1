@@ -193,9 +193,22 @@ try {
         }
     }
 
+    $toolsRoot = Join-Path $repoRoot ".tools"
+    if (-not (Test-Path (Join-Path $toolsRoot "flutter\bin\flutter.bat"))) {
+        $mainWtLine = git worktree list --porcelain 2>$null | Select-String -Pattern '^worktree ' | Select-Object -First 1
+        if ($mainWtLine) {
+            $mainRoot = $mainWtLine.Line.Substring(9).Trim()
+            $fallbackTools = Join-Path $mainRoot ".tools"
+            if (Test-Path (Join-Path $fallbackTools "flutter\bin\flutter.bat")) {
+                $toolsRoot = $fallbackTools
+            }
+        }
+    }
+
     $flutterPs1 = Join-Path $repoRoot "apps\tablet\tool\flutter.ps1"
     if ($runFlutterAnalyze) {
-        if (Test-Path (Join-Path $repoRoot ".tools\flutter\bin\flutter.bat")) {
+        if (Test-Path (Join-Path $toolsRoot "flutter\bin\flutter.bat")) {
+            $env:FLUTTER_ROOT = Join-Path $toolsRoot "flutter"
             Write-Host "[flutter] flutter analyze (apps/tablet)"
             & pwsh -NoProfile -File $flutterPs1 analyze
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -225,7 +238,7 @@ try {
         $gradlew = Join-Path $repoRoot "apps\tablet\android\gradlew.bat"
         if (Test-Path $gradlew) {
             Write-Host "[android] gradlew :app:compileDebugKotlin"
-            $tools = Join-Path $repoRoot ".tools"
+            $tools = $toolsRoot
             $env:ANDROID_HOME = Join-Path $tools "android-sdk"
             $env:ANDROID_USER_HOME = Join-Path $tools "android-home"
             $env:GRADLE_USER_HOME = Join-Path $tools "gradle"
