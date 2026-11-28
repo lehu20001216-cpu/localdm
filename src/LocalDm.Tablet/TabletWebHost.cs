@@ -27,7 +27,8 @@ public static partial class TabletWebHost
         TimeProvider? time = null,
         ITabletUiSource? ui = null,
         ITabletFlow? flow = null,
-        string? grantStorePath = null)
+        string? grantStorePath = null,
+        Func<float[], string>? transcribe = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -53,6 +54,9 @@ public static partial class TabletWebHost
         builder.Services.AddSingleton<ITabletFlow>(flow ?? new NoTabletFlow());
         builder.Services.AddSingleton<TabletVoteCoordinator>();
         builder.Services.AddSingleton<TabletSpeechService>();
+        builder.Services.AddSingleton<TabletFloorQueue>();
+        builder.Services.AddSingleton<TabletEventStream>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<TabletEventStream>());
         var app = builder.Build();
         // 当数据源未实现 IAuthoritativeSessionSource（仅测试替身/静态源）时串行化回退读取与会话状态更新；
         // 真实桌面会话通过 IAuthoritativeSessionSource 直接在 WPF Dispatcher 串行边界内完成实时校验与写入。
@@ -274,6 +278,7 @@ public static partial class TabletWebHost
                 },
                 context.RequestAborted);
 
+            if (status == TabletSpikeState.CardViewUpdateStatus.Updated) TabletSessions.RaiseChanged();
             return status switch
             {
                 TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
@@ -483,6 +488,9 @@ public static partial class TabletWebHost
 
         MapHandbookAndTruthEndpoints(app);
         MapActionAndVoteEndpoints(app);
+        MapFloorEndpoints(app);
+        MapAudioEndpoint(app, transcribe);
+        app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));
 
         // 停止主持朗读。
         app.MapPost("/tablet/say/stop", (TabletSpeechService service, HttpContext context) =>

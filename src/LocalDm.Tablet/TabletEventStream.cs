@@ -1,0 +1,153 @@
+using LocalDm.Core.Tablet;
+using System.Text.Json;
+
+namespace LocalDm.Tablet;
+
+public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource source, TabletSpeechService speech, TabletSpikeState state, TabletFloorQueue floor) : BackgroundService
+{
+    private readonly object _gate = new();
+    private readonly Queue<(long Id, string Type)> _history = new();
+    private long _version;
+    private TaskCompletionSource _changed = NewSignal();
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private void OnSessionChanged() => Publish("state");
+    private void OnFloorChanged() => Publish("floor");
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        TabletSessions.Changed += OnSessionChanged;
+        floor.Changed += OnFloorChanged;
+        return base.StartAsync(cancellationToken);
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        TabletSessions.Changed -= OnSessionChanged;
+        floor.Changed -= OnFloorChanged;
+        await base.StopAsync(cancellationToken);
+    }
+
+    private void Publish(string type)
+    {
+        lock (_gate)
+        {
+            _history.Enqueue((++_version, type));
+            while (_history.Count > 256) _history.Dequeue();
+            var old = _changed;
+            _changed = NewSignal();
+            old.TrySetResult();
+        }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        string? last = null;
+        string? session = null;
+        long sequence = 0;
+        var generation = state.ContentGeneration;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (generation != state.ContentGeneration) { generation = state.ContentGeneration; sequence = 0; }
+                var projection = await ui.ReadAsync(sequence, speech.HostBusy, speech.HostSpeaking, stoppingToken);
+                if (projection?.SessionId != session)
+                {
+                    session = projection?.SessionId;
+                    sequence = 0;
+                }
+                else if (projection is not null && projection.NextSequence > sequence)
+                {
+                    sequence = projection.NextSequence;
+                }
+                string current;
+                if (projection is null)
+                {
+                    var feed = await source.ReadAsync(long.MaxValue, stoppingToken);
+                    current = $"{state.ContentGeneration}:{speech.HostBusy}:{speech.HostSpeaking}:{feed.SessionId}:{feed.PhaseId}:{feed.NextSequence}";
+                }
+                else
+                {
+                    current = $"{state.ContentGeneration}:{sequence}:{speech.HostBusy}:{speech.HostSpeaking}:{JsonSerializer.Serialize(projection with { Messages = [], NextSequence = 0 })}";
+                }
+                if (current != last) { last = current; Publish("state"); }
+                floor.RemoveUnclaimed(state.ContentGeneration, state.ClaimedRoles);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception) { /* 下一次采样重试。 */ }
+            try
+            {
+                await Task.Delay(250, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+        }
+    }
+
+    public async Task StreamAsync(HttpContext context)
+    {
+        if (TabletSessions.KeyFor(context) is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        context.Response.ContentType = "text/event-stream";
+        context.Response.Headers.CacheControl = "no-cache";
+        context.Response.Headers["X-Accel-Buffering"] = "no";
+        var hasLast = long.TryParse(context.Request.Headers["Last-Event-ID"], out var cursor);
+        lock (_gate)
+        {
+            if (!hasLast)
+            {
+                cursor = _version;
+            }
+            else if (cursor > _version || (_history.Count > 0 && cursor < _history.Peek().Id - 1))
+            {
+                // 服务重启或历史已被淘汰时重新发送当前可用事件，客户端据此刷新全量状态。
+                cursor = 0;
+            }
+        }
+        await context.Response.StartAsync(context.RequestAborted);
+        Task? heartbeat = null;
+        CancellationTokenSource? heartbeatCts = null;
+        try
+        {
+            while (!context.RequestAborted.IsCancellationRequested)
+            {
+                (long Id, string Type)[] events;
+                Task signal;
+                lock (_gate)
+                {
+                    events = _history.Where(e => e.Id > cursor).ToArray();
+                    signal = _changed.Task;
+                }
+                foreach (var item in events)
+                {
+                    await context.Response.WriteAsync($"id: {item.Id}\nevent: {item.Type}\ndata: {JsonSerializer.Serialize(new { type = item.Type, version = item.Id })}\n\n", context.RequestAborted);
+                    cursor = item.Id;
+                }
+                if (events.Length > 0) await context.Response.Body.FlushAsync(context.RequestAborted);
+                if (heartbeat is null)
+                {
+                    heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                    heartbeat = Task.Delay(TimeSpan.FromSeconds(15), heartbeatCts.Token);
+                }
+                if (await Task.WhenAny(signal, heartbeat) == heartbeat)
+                {
+                    await context.Response.WriteAsync(": heartbeat\n\n", context.RequestAborted);
+                    await context.Response.Body.FlushAsync(context.RequestAborted);
+                    heartbeatCts?.Dispose();
+                    heartbeat = null;
+                    heartbeatCts = null;
+                }
+            }
+        }
+        finally
+        {
+            heartbeatCts?.Cancel();
+            heartbeatCts?.Dispose();
+        }
+    }
+}

@@ -34,7 +34,7 @@ type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]
 type PcWizardFlow={title:string;kind:string;hint:string;editable:boolean;conditions?:string;conditionsRemoved?:boolean;canDelete?:boolean;options?:PcChoice[];materials?:PcCheckedRow[]}
 type PcCardGroup={name:string;requiresGrant:boolean;flipped:boolean;roles:string[];sheets:{name:string;rows:number;columns:number;mirrored:boolean;hasFace:boolean;cells:{label:string;present:boolean;recipient:string}[]}[]}
 export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:PcWizardGroup[];flow:PcWizardFlow[];actions:PcAction[];layers?:{label:string;value:string;options:string[]}[];draftPages?:PcCheckedRow[];cards?:PcCardGroup[];hasBlankFiles?:boolean;blankFilesConfirmed?:boolean;publicLayerReviewConfirmed?:boolean}
-export type PcTabletState={running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string}
+export type PcTabletState={running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;floorQueue?:string[]}
 export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
 export type PcCommandReceipt={accepted:true;command:string}
 type Validator=(value:unknown)=>boolean
@@ -65,7 +65,8 @@ const card=object({name:str,requiresGrant:bool,flipped:bool,roles:array(str),she
 const wizard:Validator=v=>object({...wizardFields,groups:array(object({name:str,pageCount:int,kind:str})),flow:array(object({title:str,kind:str,hint:str,editable:bool}))})(v)||
   object({...wizardFields,groups:array(object({name:str,pageCount:int,kind:str,options:array(choice)})),flow:array(object({title:str,kind:str,hint:str,editable:bool,conditions:str,conditionsRemoved:bool,canDelete:bool,options:array(choice),materials:array(checked)})),layers:array(object({label:str,value:str,options:array(str)})),draftPages:array(checked),cards:array(card),hasBlankFiles:bool,blankFilesConfirmed:bool,publicLayerReviewConfirmed:bool})(v)
 const tabletFields={running:bool,summary:str,status:str,error:nullable(str),localUrl:str,joinedRoles:array(str)}
-const tablet:Validator=v=>object(tabletFields)(v)||object({...tabletFields,addresses:array(str),selectedAddress:nullable(str),roles:array(object({label:str,admin:bool,cards:array(object({label:str,granted:bool}))})),grantStatus:str})(v)
+const tabletExtendedFields={...tabletFields,addresses:array(str),selectedAddress:nullable(str),roles:array(object({label:str,admin:bool,cards:array(object({label:str,granted:bool}))})),grantStatus:str}
+const tablet:Validator=v=>object(tabletFields)(v)||object(tabletExtendedFields)(v)||object({...tabletExtendedFields,floorQueue:nullable(array(str))})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
 export function isShellSnapshot(v:unknown):v is PcShellSnapshot{return snapshot(v)}
 export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accepted:x=>x===true,command:str})(v)}

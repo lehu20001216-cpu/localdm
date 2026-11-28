@@ -44,7 +44,7 @@ public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
-    string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "");
+    string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "", IReadOnlyList<string>? FloorQueue = null);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -134,7 +134,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
                 tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
                     new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
-                tablet.PrivateGrantStatus));
+                tablet.PrivateGrantStatus, tablet.FloorQueue));
     }
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)

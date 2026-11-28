@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
+using LocalDm.Infrastructure.Voice.Dictation;
 using LocalDm.Tablet;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,6 +45,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private BitmapImage? _qrCode;
     private volatile bool _disposed;
     private readonly string? _grantStorePath;
+    private readonly object _dictationGate = new();
+    private DictationRecognizer? _dictationRecognizer;
+    private TabletFloorQueue? _floorQueue;
 
     public TabletJoinViewModel(
         IPublicFeedSource feed,
@@ -79,6 +83,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public RelayCommand CopyCommand { get; }
     public ObservableCollection<string> Addresses { get; } = [];
     public bool IsRunning => _server is not null;
+    public IReadOnlyList<string> FloorQueue => _server is null ? [] : _server.Services.GetRequiredService<TabletFloorQueue>()
+        .Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.Select(r => r.DisplayName).ToArray();
     public string LocalUrl { get; private set; } = string.Empty;
     public string StoryTitle => _package?.Title ?? "尚未打开剧本";
     public string Headline { get => _headline; private set => SetProperty(ref _headline, value); }
@@ -182,7 +188,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 WebApplication? server = null;
                 try
                 {
-                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://0.0.0.0:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath);
+                    server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://0.0.0.0:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
+                        transcribe: TranscribeAudio);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;
@@ -207,6 +214,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             }
 
             _server = started;
+            _floorQueue = started.Services.GetRequiredService<TabletFloorQueue>();
+            _floorQueue.Changed += OnFloorChanged;
             var actualPort = new Uri(started.Urls.First()).Port;
             LocalUrl = $"http://127.0.0.1:{actualPort}/";
             Addresses.Clear();
@@ -312,8 +321,46 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             .ToArray();
     }
 
+    private void OnFloorChanged() => OnPropertyChanged(nameof(FloorQueue));
+
+    private string TranscribeAudio(float[] samples)
+    {
+        var dataRoot = _grantStorePath is null ? null : Path.GetDirectoryName(_grantStorePath);
+        if (string.IsNullOrEmpty(dataRoot))
+        {
+            throw new InvalidOperationException("电脑尚未准备离线语音模型。");
+        }
+
+        lock (_dictationGate)
+        {
+            var store = new DictationModelStore(dataRoot);
+            if (!store.IsReady)
+            {
+                throw new InvalidOperationException("电脑尚未准备离线语音模型。");
+            }
+
+            _dictationRecognizer ??= new DictationRecognizer(store.Destination);
+            return _dictationRecognizer.Transcribe(samples);
+        }
+    }
+
+    private void DisposeDictationRecognizer()
+    {
+        lock (_dictationGate)
+        {
+            _dictationRecognizer?.Dispose();
+            _dictationRecognizer = null;
+        }
+    }
+
     private async Task StopCoreAsync()
     {
+        if (_floorQueue is not null)
+        {
+            _floorQueue.Changed -= OnFloorChanged;
+            _floorQueue = null;
+        }
+        DisposeDictationRecognizer();
         if (_server is { } server)
         {
             _server = null;
@@ -326,6 +373,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         LocalUrl = string.Empty;
         JoinedSummary = string.Empty;
         JoinedRoles = [];
+        OnPropertyChanged(nameof(FloorQueue));
         NotifyRunning();
     }
 
@@ -365,6 +413,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     {
         _disposed = true;
         TabletSessions.Changed -= RefreshJoined;
+        if (_floorQueue is not null)
+        {
+            _floorQueue.Changed -= OnFloorChanged;
+            _floorQueue = null;
+        }
+        DisposeDictationRecognizer();
         // 关闭应用时只释放宿主，不从退出线程修改仍绑定到 WPF 的集合。
         await _gate.WaitAsync().ConfigureAwait(false);
         try

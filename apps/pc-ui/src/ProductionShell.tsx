@@ -259,6 +259,7 @@ function StageControlBody({
 }) {
   const session = state.session
   const tablet = state.tablet
+  const floorQueue = tablet?.floorQueue ?? []
   return (
     <>
       {!session.statusIsSuccess && session.status && (
@@ -271,6 +272,7 @@ function StageControlBody({
             <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
           </h3>
           {tablet.error && <p role="alert" className="error-text" style={{ fontSize: 13 }}>{tablet.error}</p>}
+          {floorQueue.length > 0 && <p>发言队列：{floorQueue.map((name, i) => <span key={`${name}-${i}`}><strong>{i === 0 ? `当前：${name}` : name}</strong>{i < floorQueue.length - 1 ? ' → ' : ''}</span>)}</p>}
           {joinedRoles.length > 0 || unjoinedCount > 0 ? (
             <div className="fy-seats">
               {joinedRoles.map((r, i) => <span key={i} className="fy-seat">{r}</span>)}
