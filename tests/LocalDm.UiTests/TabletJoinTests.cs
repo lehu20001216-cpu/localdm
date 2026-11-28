@@ -206,7 +206,7 @@ public sealed class TabletJoinTests
     {
         await WpfRunner.RunAsync(async () =>
         {
-            var listener = new TcpListener(IPAddress.Any, 5188);
+            var listener = new TcpListener(IPAddress.Loopback, 5188);
             try
             {
                 listener.Start();
