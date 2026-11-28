@@ -23,6 +23,7 @@ public sealed class AppComposition : IDisposable
 {
     private readonly SessionContext _context;
     private readonly Task _ttsWarmup;
+    private readonly bool _enableHostWarmup;
     private IDictationService? _dictation;
     private HostViewModel? _host;
     private TabletJoinViewModel? _tablet;
@@ -34,10 +35,12 @@ public sealed class AppComposition : IDisposable
         TtsService tts,
         HostDirector director,
         HostInputController input,
-        Task ttsWarmup)
+        Task ttsWarmup,
+        bool enableHostWarmup)
     {
         _context = context;
         _ttsWarmup = ttsWarmup;
+        _enableHostWarmup = enableHostWarmup;
         ModelGateway = modelGateway;
         Tts = tts;
         Director = director;
@@ -67,13 +70,14 @@ public sealed class AppComposition : IDisposable
     public static async Task<AppComposition> CreateAsync(CancellationToken cancellationToken)
     {
         var context = await SessionContext.OpenAsync(dataRoot: null, cancellationToken);
-        return await CreateFromContextAsync(context, cancellationToken);
+        return await CreateFromContextAsync(context, cancellationToken, enableHostWarmup: true);
     }
 
-    /// <summary>供自动化测试注入独立的临时数据根目录。</summary>
+    /// <summary>供自动化测试注入独立的临时数据根目录；默认关闭进入主持台外部进程预热。</summary>
     public static async Task<AppComposition> CreateFromContextAsync(
         SessionContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool enableHostWarmup = false)
     {
         await context.Settings.RetireLegacyModelSettingsAsync(cancellationToken);
 
@@ -86,7 +90,7 @@ public sealed class AppComposition : IDisposable
         // 之后界面线程问「有没有神经音色」就是瞬时的，不会在启动时卡住。
         var warmup = EdgeTtsEngine.WarmUpAsync();
 
-        return new AppComposition(context, modelGateway, tts, director, input, warmup);
+        return new AppComposition(context, modelGateway, tts, director, input, warmup, enableHostWarmup);
     }
 
     public async Task<ShellViewModel> CreateShellAsync(CancellationToken cancellationToken)
@@ -209,7 +213,14 @@ public sealed class AppComposition : IDisposable
         ApplyUiSettings?.Invoke(settings);
 
         // 先建立壳，再让首页的开局动作装入剧本（切页由 ShellViewModel 负责）
-        var shell = new ShellViewModel(library, setup, host, wizard);
+        Func<Task>? onHostEntered = _enableHostWarmup
+            ? () =>
+            {
+                var current = Settings.Load();
+                return ModelGateway.WarmUpCodexAsync(current.ModelId, current.ModelProvider, CancellationToken.None);
+            }
+            : null;
+        var shell = new ShellViewModel(library, setup, host, wizard, onHostEntered);
 
         // 导入建好一本：装进主持台，并把剧本库刷新一遍（新剧本要出现在列表里）。
         shell.ImportCompleted += async (_, package) =>
@@ -278,5 +289,6 @@ public sealed class AppComposition : IDisposable
         _host?.Dispose();
         _dictation?.Dispose();
         Tts.Dispose();
+        ModelGateway.Dispose();
         _context.Dispose();
     }}

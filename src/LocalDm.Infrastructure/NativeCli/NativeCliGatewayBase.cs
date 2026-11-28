@@ -82,7 +82,9 @@ public sealed record CliOutputStep(
     MagpieUsage? Usage = null,
     bool Success = false,
     string? Error = null,
-    bool Quota = false);
+    bool Quota = false,
+    string? EventKind = null,
+    string? DeltaSource = null);
 
 public sealed record CliCapabilityReport(string? Version, bool SupportsEffortFlag, IReadOnlyList<string> AdvertisedEfforts,
     bool ModelEntitlementsVerified);
@@ -213,7 +215,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
         return new MagpieCompletion(text.ToString(), usage);
     }
 
-    public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
+    public virtual async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
         MagpieCompletionRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -250,7 +252,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
         int? exitCode = null;
         MagpieUsage? usage = null;
         await using var enumerator = Runner.RunAsync(new CliProcessRequest(
-            executable, arguments, sandbox.Path, standardInput, SafeEnvironment), timeout.Token)
+            executable, arguments, sandbox.Path, standardInput, SafeEnvironment, request.Timing), timeout.Token)
             .GetAsyncEnumerator(timeout.Token);
         while (true)
         {
@@ -283,6 +285,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
             {
                 throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, Label + " CLI JSONL 格式无效。");
             }
+            request.Timing?.MarkFirstEvent(step.EventKind);
             if (step.Error is not null)
                 throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, step.Quota
                     ? Label + " 原生订阅额度已用完，请切换模型或等待额度恢复。"
@@ -292,6 +295,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
             if (!string.IsNullOrEmpty(step.Delta))
             {
                 emitted = true;
+                request.Timing?.MarkDelta(step.DeltaSource);
                 yield return new MagpieStreamChunk(step.Delta);
             }
         }
@@ -300,6 +304,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
         if (!emitted && !string.IsNullOrEmpty(state.FallbackText))
         {
             emitted = true;
+            request.Timing?.MarkDelta("fallback", isFallback: true);
             yield return new MagpieStreamChunk(state.FallbackText);
         }
         if (!emitted)

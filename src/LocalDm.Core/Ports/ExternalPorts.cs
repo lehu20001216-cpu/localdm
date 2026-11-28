@@ -1,3 +1,4 @@
+using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
@@ -68,6 +69,9 @@ public sealed record MagpieCompletionRequest
     public required IReadOnlyList<MagpieMessage> Messages { get; init; }
 
     public bool Stream { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TurnTimingRecorder? Timing { get; init; }
 }
 
 public sealed record MagpieMessage
@@ -99,6 +103,9 @@ public interface ITtsService
 
     /// <summary>开启一次流式按句播音会话；默认回退为逐句排队调用 <see cref="SpeakAsync"/>。</summary>
     ITtsStreamSession BeginStream(string? voiceId) => new FallbackTtsStreamSession(this, voiceId);
+
+    /// <summary>开启一次带分段计时的流式按句播音会话。</summary>
+    ITtsStreamSession BeginStream(string? voiceId, TurnTimingRecorder? timing) => BeginStream(voiceId);
 }
 
 /// <summary>流式播音会话：边收句边预合成并按顺序播放，CompleteAsync 等待全部播完。</summary>

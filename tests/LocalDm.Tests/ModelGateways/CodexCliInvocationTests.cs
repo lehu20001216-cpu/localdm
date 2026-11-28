@@ -17,5 +17,18 @@ public sealed class CodexCliInvocationTests
         Assert.Equal("-",spec.Arguments[^1]);
         Assert.Contains(large,spec.StandardInput!);
         Assert.True(string.Join(" ",spec.Arguments).Length<2048);
+        Assert.DoesNotContain("model_reasoning_effort='low'", spec.Arguments);
+    }
+
+    [Fact]
+    public async Task LowReasoningEffortPassesCodexConfigOverride()
+    {
+        var r = new FakeCliRunner();
+        r.Enqueue(CliFixtures.CodexResult(), new CliProcessEvent(StdoutLine: "{\"type\":\"turn.completed\"}"), CliFixtures.Exit());
+        var req = CliFixtures.Request("codex/gpt-6.2-sol", "测试") with { ReasoningEffort = "low" };
+        await new CodexCliGateway(r, CliFixtures.Resolver).CompleteAsync(req, CancellationToken.None);
+        var spec = Assert.Single(r.Requests);
+        Assert.Contains("model_reasoning_effort='low'", spec.Arguments);
+        Assert.Equal("-", spec.Arguments[^1]);
     }
 }

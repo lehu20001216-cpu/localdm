@@ -133,6 +133,47 @@ public sealed class ReleaseSmokeTests
         });
     }
 
+    [Fact]
+    public async Task Shell_triggers_host_warmup_only_when_injected_and_entering_host()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            using var context = await SessionContext.OpenAsync(root.Path, CancellationToken.None);
+            var tts = new SilentTts();
+            var gateway = new EchoGateway();
+            var director = new LocalDm.Core.Hosting.HostDirector(gateway, tts);
+            var setup = new SetupViewModel(context.Settings, gateway, tts, director);
+            var host = new HostViewModel(
+                director,
+                () => context.Settings.Load(),
+                new LocalDm.Core.Hosting.HostIntentRouter(),
+                new LocalDm.Core.Game.CommandDispatcher(context.Store),
+                context.Store,
+                tts);
+            var library = new LibraryViewModel(Path.Combine(root.Path, "packages"));
+
+            var calls = 0;
+            var invoked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var shell = new ShellViewModel(library, setup, host, onHostEntered: () =>
+            {
+                Interlocked.Increment(ref calls);
+                invoked.TrySetResult();
+                throw new InvalidOperationException("模拟预热失败不应外抛");
+            });
+
+            // 停在剧本库或设置页时绝不触发
+            shell.ShowSetupCommand.Execute(null);
+            await Task.Delay(50);
+            Assert.Equal(0, Volatile.Read(ref calls));
+
+            // 进入主持台触发一次且吞掉内部异常
+            shell.ShowHostCommand.Execute(null);
+            await invoked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, Volatile.Read(ref calls));
+        });
+    }
+
     private static HostViewModel NewHost(ISessionStore store)
     {
         var tts = new SilentTts();

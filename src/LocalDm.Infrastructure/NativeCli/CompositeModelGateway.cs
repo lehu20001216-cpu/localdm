@@ -10,7 +10,7 @@ using LocalDm.Core.Ports;
 namespace LocalDm.Infrastructure.NativeCli;
 
 /// <summary>兼容历史接口的模型路由；选定通道失败时不静默切换。</summary>
-public sealed class CompositeModelGateway : IMagpieGateway
+public sealed class CompositeModelGateway : IMagpieGateway, IDisposable
 {
     private readonly ClaudeCliGateway _claude;
     private readonly CodexCliGateway _codex;
@@ -32,6 +32,28 @@ public sealed class CompositeModelGateway : IMagpieGateway
             ModelProvider.CodexNative => "Codex CLI",
             _ => "所选模型通道",
         };
+
+    /// <summary>进入主持台时在后台预热 Codex 常驻通道；仅当当前路由到 CodexNative 时触发。</summary>
+    public Task WarmUpCodexAsync(string? modelId, string? modelProvider, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            return Task.CompletedTask;
+        }
+
+        var source = ModelCatalog.ProviderFor(modelId);
+        if (source != ModelProvider.CodexNative)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (modelProvider is not (null or "" or nameof(ModelProvider.CodexNative)))
+        {
+            return Task.CompletedTask;
+        }
+
+        return _codex.WarmUpAsync(modelId, cancellationToken);
+    }
 
     private IMagpieGateway Route(MagpieCompletionRequest request)
     {
@@ -143,4 +165,6 @@ public sealed class CompositeModelGateway : IMagpieGateway
             yield return reader.Current;
         }
     }
+
+    public void Dispose() => _codex.Dispose();
 }

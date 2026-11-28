@@ -15,7 +15,8 @@ public sealed record CliProcessRequest(
     IReadOnlyList<string> Arguments,
     string WorkingDirectory,
     string? StandardInput = null,
-    IReadOnlyDictionary<string, string?>? EnvironmentOverrides = null);
+    IReadOnlyDictionary<string, string?>? EnvironmentOverrides = null,
+    LocalDm.Core.Diagnostics.TurnTimingRecorder? Timing = null);
 
 public sealed record CliProcessEvent(string? StdoutLine = null, string? StderrLine = null, int? ExitCode = null);
 
@@ -75,6 +76,7 @@ public sealed class CliProcessRunner : ICliProcessRunner
         using var process = new Process { StartInfo = start };
         cancellationToken.ThrowIfCancellationRequested();
         if (!process.Start()) throw new InvalidOperationException("无法启动本机 CLI。");
+        request.Timing?.MarkProcessStarted();
 
         // stdin and stderr must be processed concurrently with stdout to avoid pipe deadlocks.
         var stdinTask = Task.Run(async () =>
@@ -141,9 +143,35 @@ public static class CliExecutableLocator
             foreach (var extension in new[] { ".exe", ".cmd" })
             {
                 var candidate = Path.Combine(directory.Trim('"'), command + extension);
-                if (File.Exists(candidate)) return candidate;
+                if (File.Exists(candidate))
+                {
+                    return ResolveNativeVendorExecutable(command, candidate) ?? candidate;
+                }
             }
         }
         return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static string? ResolveNativeVendorExecutable(string command, string candidate)
+    {
+        if (!string.Equals(command, "codex", StringComparison.OrdinalIgnoreCase) ||
+            !candidate.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var dir = Path.GetDirectoryName(candidate);
+        if (string.IsNullOrEmpty(dir))
+        {
+            return null;
+        }
+
+        // npm 全局安装的 codex.cmd 经 cmd.exe + node.exe 转发；若同目录存在对应平台原生 codex.exe 则直连，避免每轮双层包装启动。
+        var vendorExe = Path.Combine(
+            dir,
+            "node_modules", "@openai", "codex",
+            "node_modules", "@openai", "codex-win32-x64",
+            "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe");
+        return File.Exists(vendorExe) ? vendorExe : null;
     }
 }
