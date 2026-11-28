@@ -1765,8 +1765,15 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   const run: Run = useCallback(async request => {
     setError('')
-    try { await adapter.command(request); return true }
-    catch { setError('命令未确认，请核对当前宿主状态后重试。'); return false }
+    // 宿主丢弃带旧版本号的命令且不执行（界面随即收到新状态，表现为 context-changed），换新版本号重发是安全的
+    for (let attempt = 0; ; attempt++) {
+      try { await adapter.command(request); return true }
+      catch (err: unknown) {
+        if (err instanceof Error && err.message === 'context-changed' && attempt < 3) continue
+        setError('刚才的操作没有生效，请再试一次。')
+        return false
+      }
+    }
   }, [adapter])
 
   useEffect(() => {

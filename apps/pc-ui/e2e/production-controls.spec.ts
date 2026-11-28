@@ -26,6 +26,7 @@ async function bootProductionHost(page: Page) {
     let revision = 1
     const commands: string[] = []
     let autoSetListeningDelayMs = 0
+    let staleNext: string | null = null
 
     const state = {
       page: 'host',
@@ -134,7 +135,8 @@ async function bootProductionHost(page: Page) {
           emitSnapshot()
         },
         setIsListening: (v: boolean) => { state.host.isListening = v; emitSnapshot() },
-        getPhaseTitle: () => state.session.phaseTitle
+        getPhaseTitle: () => state.session.phaseTitle,
+        dropNextAsStale: (command: string) => { staleNext = command }
       }
     })
 
@@ -147,6 +149,8 @@ async function bootProductionHost(page: Page) {
           removeEventListener: (_type: string, fn: (event: MessageEvent) => void) => listeners.delete(fn),
           postMessage: (req: { requestId: string; epoch: string; revision: number; command: string }) => {
             commands.push(req.command)
+            // 同真宿主：版本号已过期的命令不执行、不回复，随后推送新状态
+            if (staleNext === req.command) { staleNext = null; setTimeout(emitSnapshot, 0); return }
             if (req.command === 'session.release' && state.session.pendingMaterials.length > 0) {
               const item = state.session.pendingMaterials.shift()!
               state.session.releasedMaterials.push(item)
@@ -309,4 +313,15 @@ test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，�
   await expect(hostStatus).toHaveText('模型生成失败，请检查本机模型服务。')
   await expect(hostStatus).toHaveClass(/is-warn/)
   await expect(hostStatus).toHaveAttribute('role', 'alert')
+})
+
+test('刚打开时命令撞上版本号变化被宿主丢弃，界面自动重发且不提示出错', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await bootProductionHost(page)
+  await page.evaluate(() => (window as unknown as { __testBridge: { dropNextAsStale: (c: string) => void } }).__testBridge.dropNextAsStale('session.release'))
+  await page.getByRole('complementary', { name: '场控面板' }).getByRole('button', { name: '发放材料 现场线索甲组' }).click()
+  await expect(page.getByRole('button', { name: '进入公开情报集中讨论' })).toBeEnabled()
+  const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
+  expect(sent.filter(c => c === 'session.release')).toHaveLength(2)
+  await expect(page.getByText('刚才的操作没有生效')).toHaveCount(0)
 })
