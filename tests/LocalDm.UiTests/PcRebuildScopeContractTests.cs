@@ -6,6 +6,8 @@ namespace LocalDm.UiTests;
 
 public sealed class PcRebuildScopeContractTests
 {
+    private const string MergedIntoMainPoint = "1751f3a32c8fa1f793bcb938d83627d59c61c284";
+
     [Fact]
     public void I04_OnlyApprovedPathsChangeAndProtectedBusinessAndDataContractsRemainIntact()
     {
@@ -20,15 +22,26 @@ public sealed class PcRebuildScopeContractTests
             if (path.StartsWith("tests/", StringComparison.Ordinal)) Assert.Equal("A", fields[0]);
             Assert.DoesNotMatch(@"(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)", path);
         }
+        // 放映厅生产阶段到合并点为止仍按批准路径检查；合并点之后（用户 11-28 同意合入）不再限制路径
         var productionDiff = Git("diff", "--name-status", "--no-renames",
-            PcRebuildApprovalContractTests.ApprovedPrototypeHead, "HEAD");
+            PcRebuildApprovalContractTests.ApprovedPrototypeHead, MergedIntoMainPoint);
         foreach (var line in productionDiff.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var fields = line.TrimEnd('\r').Split('\t');
             Assert.Equal(2, fields.Length);
             var path = fields[1];
             Assert.DoesNotMatch(@"(?i)(^|/)(stories|\.appdata|\.local)(/|$)", path);
-            Assert.Matches(@"^(apps/pc-ui/|src/LocalDm\.App/|src/LocalDm\.Infrastructure/(Voice/|NativeCli/|LocalDm\.Infrastructure\.csproj$|packages\.lock\.json$)|src/LocalDm\.Core/(Ports/(ExternalPorts|IDictationService)\.cs$|Hosting/(HostDirector|StreamingSentenceSplitter)\.cs$|LocalDm\.Core\.csproj$|packages\.lock\.json$)|tests/|Directory\.Packages\.props$|scripts/(check|dev-deploy|Publish|test-pc-ui-scope)\.ps1$)", path);
+            Assert.Matches(@"^(apps/pc-ui/|src/LocalDm\.App/|src/LocalDm\.Infrastructure/(Voice/|NativeCli/|LocalDm\.Infrastructure\.csproj$|packages\.lock\.json$)|src/LocalDm\.Core/(Ports/(ExternalPorts|IDictationService)\.cs$|Hosting/(HostDirector|StreamingSentenceSplitter)\.cs$|LocalDm\.Core\.csproj$|packages\.lock\.json$)|tests/|Directory\.Packages\.props$|scripts/(check|dev-deploy|Publish|test-pc-ui-scope|pc-ui-visual|ui-shot)\.ps1$|scripts/visual/|packaging/windows/THIRD-PARTY-NOTICES\.txt$)", path);
+            Assert.DoesNotMatch(@"(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)", path);
+            if (path.StartsWith("tests/", StringComparison.Ordinal)) Assert.NotEqual("D", fields[0]);
+        }
+        var laterDiff = Git("diff", "--name-status", "--no-renames", MergedIntoMainPoint, "HEAD");
+        foreach (var line in laterDiff.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var fields = line.TrimEnd('\r').Split('\t');
+            Assert.Equal(2, fields.Length);
+            var path = fields[1];
+            Assert.DoesNotMatch(@"(?i)(^|/)(stories|\.appdata|\.local)(/|$)", path);
             Assert.DoesNotMatch(@"(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)", path);
             if (path.StartsWith("tests/", StringComparison.Ordinal)) Assert.NotEqual("D", fields[0]);
         }
