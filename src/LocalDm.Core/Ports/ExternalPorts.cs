@@ -1,3 +1,4 @@
+using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
@@ -54,6 +55,13 @@ public sealed record MagpieUsage(int PromptTokens, int CompletionTokens, int? Ca
 /// <summary>模型返回的文字与用量。用量为 null 表示这次响应没有带来可用的 usage。</summary>
 public sealed record MagpieCompletion(string Content, MagpieUsage? Usage);
 
+/// <summary>模型推理强度提示：Default 保持模型/CLI 默认（用于整理、导入等离线任务）；Low 用于主持实时回复。</summary>
+public enum ModelReasoningEffort
+{
+    Default = 0,
+    Low = 1,
+}
+
 public sealed record MagpieCompletionRequest
 {
     public required string ModelId { get; init; }
@@ -65,6 +73,11 @@ public sealed record MagpieCompletionRequest
     public required IReadOnlyList<MagpieMessage> Messages { get; init; }
 
     public bool Stream { get; init; }
+
+    public ModelReasoningEffort ReasoningEffort { get; init; } = ModelReasoningEffort.Default;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TurnTimingRecorder? Timing { get; init; }
 }
 
 public sealed record MagpieMessage
@@ -96,6 +109,9 @@ public interface ITtsService
 
     /// <summary>开启一次流式按句播音会话；默认回退为逐句排队调用 <see cref="SpeakAsync"/>。</summary>
     ITtsStreamSession BeginStream(string? voiceId) => new FallbackTtsStreamSession(this, voiceId);
+
+    /// <summary>开启一次带分段计时的流式按句播音会话。</summary>
+    ITtsStreamSession BeginStream(string? voiceId, TurnTimingRecorder? timing) => BeginStream(voiceId);
 }
 
 /// <summary>流式播音会话：边收句边预合成并按顺序播放，CompleteAsync 等待全部播完。</summary>

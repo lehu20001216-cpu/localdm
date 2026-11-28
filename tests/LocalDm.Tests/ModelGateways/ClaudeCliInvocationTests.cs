@@ -20,5 +20,18 @@ public sealed class ClaudeCliInvocationTests
         Assert.DoesNotContain("--bare",spec.Arguments);
         Assert.True(string.Join(" ",spec.Arguments).Length<2048);
         Assert.DoesNotContain(large,spec.StandardInput??"");
+        Assert.DoesNotContain("--effort", spec.Arguments);
+    }
+
+    [Fact]
+    public async Task LowReasoningEffortPassesClaudeEffortFlag()
+    {
+        var r = new FakeCliRunner();
+        r.Enqueue(CliFixtures.ClaudeResult(), CliFixtures.Exit());
+        var req = CliFixtures.Request() with { ReasoningEffort = ModelReasoningEffort.Low };
+        await new ClaudeCliGateway(r, CliFixtures.Resolver).CompleteAsync(req, CancellationToken.None);
+        var spec = Assert.Single(r.Requests);
+        Assert.Contains("--effort", spec.Arguments);
+        Assert.Contains("low", spec.Arguments);
     }
 }

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 
@@ -116,10 +117,13 @@ public sealed class HostDirector
         string? voiceId,
         Action<string>? onAccumulatedText,
         CancellationToken cancellationToken = default,
-        string? modelProvider = null)
+        string? modelProvider = null,
+        ModelReasoningEffort reasoningEffort = ModelReasoningEffort.Low)
     {
+        var timing = new TurnTimingRecorder();
+        var status = "error";
         var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
-        ITtsStreamSession? ttsStream = autoRead ? _tts.BeginStream(voiceId) : null;
+        ITtsStreamSession? ttsStream = autoRead ? _tts.BeginStream(voiceId, timing) : null;
         var splitter = new StreamingSentenceSplitter();
         var full = new StringBuilder();
         MagpieUsage? usage = null;
@@ -127,11 +131,12 @@ public sealed class HostDirector
         try
         {
             await foreach (var chunk in _gateway.StreamAsync(
-                new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, Messages = messages, Stream = true },
+                new MagpieCompletionRequest { ModelId = modelId, ModelProvider = modelProvider, Messages = messages, Stream = true, ReasoningEffort = reasoningEffort, Timing = timing },
                 linked.Token))
             {
                 if (!IsLive(context.RequestId, linked))
                 {
+                    status = "late";
                     return new HostStreamResult(null, "已取消，晚到的回复不会显示。", Late: true, Spoken: false, null);
                 }
 
@@ -145,6 +150,11 @@ public sealed class HostDirector
                     continue;
                 }
 
+                if (timing.FirstDeltaMs < 0)
+                {
+                    timing.MarkDelta("director");
+                }
+
                 full.Append(chunk.Delta);
                 onAccumulatedText?.Invoke(full.ToString());
 
@@ -152,15 +162,18 @@ public sealed class HostDirector
                 {
                     foreach (var sentence in splitter.Push(chunk.Delta))
                     {
+                        timing.MarkFirstSentence(sentence.Length, duringStream: true);
                         await ttsStream.EnqueueSentenceAsync(sentence, linked.Token);
                     }
                 }
             }
 
+            timing.MarkGenDone();
             var text = full.ToString().Trim();
             if (string.IsNullOrWhiteSpace(text))
             {
                 TrySetStateIfLive(context.RequestId, SpeechState.Error);
+                status = "empty";
                 return new HostStreamResult(null, "模型返回了空内容。", Late: false, Spoken: false, null);
             }
 
@@ -168,6 +181,7 @@ public sealed class HostDirector
             {
                 if (!IsLiveLocked(context.RequestId, linked))
                 {
+                    status = "late";
                     return new HostStreamResult(null, "已取消，晚到的回复不会显示。", Late: true, Spoken: false, null);
                 }
 
@@ -180,6 +194,8 @@ public sealed class HostDirector
             if (ttsStream is null)
             {
                 TrySetStateIfLive(context.RequestId, SpeechState.Idle);
+                timing.MarkAllDone();
+                status = "ok";
                 return new HostStreamResult(text, null, Late: false, Spoken: false, null);
             }
 
@@ -190,11 +206,14 @@ public sealed class HostDirector
                 TrySetStateIfLive(context.RequestId, SpeechState.Speaking);
                 foreach (var tail in splitter.Flush())
                 {
+                    timing.MarkFirstSentence(tail.Length, duringStream: false);
                     await ttsStream.EnqueueSentenceAsync(tail, linked.Token);
                 }
 
                 await ttsStream.CompleteAsync(linked.Token);
+                timing.MarkAllDone();
                 spoken = true;
+                status = "ok";
                 lock (_stateLock)
                 {
                     if (IsLiveLocked(context.RequestId, linked))
@@ -212,16 +231,19 @@ public sealed class HostDirector
             }
             catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
             {
+                status = "tts_cancelled";
                 return new HostStreamResult(text, ex.PublicReason, Late: false, Spoken: false, ex.PublicReason);
             }
             catch (OperationCanceledException)
             {
+                status = "tts_cancelled";
                 return new HostStreamResult(text, "已停止播音。", Late: false, Spoken: false, "已停止播音。");
             }
             catch (DomainRuleException ex)
             {
                 speechError = ex.PublicReason;
                 TrySetStateIfLive(context.RequestId, SpeechState.Error);
+                status = "tts_error";
             }
 
             return new HostStreamResult(text, null, Late: false, Spoken: spoken, speechError);
@@ -229,16 +251,19 @@ public sealed class HostDirector
         catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.REQUEST_CANCELLED)
         {
             var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            status = wasLive ? "cancelled" : "late";
             return new HostStreamResult(null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", Late: !wasLive, Spoken: false, null);
         }
         catch (DomainRuleException ex)
         {
             var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Error);
+            status = wasLive ? "error" : "late";
             return new HostStreamResult(null, wasLive ? ex.PublicReason : "已取消，晚到的回复不会显示。", Late: !wasLive, Spoken: false, null);
         }
         catch (OperationCanceledException)
         {
             var wasLive = TrySetStateIfLive(context.RequestId, SpeechState.Cancelled);
+            status = wasLive ? "cancelled" : "late";
             return new HostStreamResult(null, wasLive ? "已取消。" : "已取消，晚到的回复不会显示。", Late: !wasLive, Spoken: false, null);
         }
         finally
@@ -248,6 +273,7 @@ public sealed class HostDirector
                 await ttsStream.DisposeAsync();
             }
 
+            RunLog.Write("TurnLatency", timing.FormatSummary(status, autoRead));
             FinishRequest(context.RequestId, linked);
         }
     }
@@ -329,6 +355,7 @@ public sealed class HostDirector
                 new MagpieCompletionRequest
                 {
                     ModelId = modelId,
+                    ReasoningEffort = ModelReasoningEffort.Low,
                     Messages =
                     [
                         new MagpieMessage

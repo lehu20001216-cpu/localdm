@@ -87,4 +87,13 @@ public sealed class TtsSpokenTextTests
         Assert.Contains("card_view_state", spoken, StringComparison.Ordinal);
         Assert.Contains("#1号位", spoken, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("请于 3:00 前到 K16 房间，第2幕开始。", "请于 3点整 前到 K 16 房间，第二幕开始。")]
+    [InlineData("时间在 09:05 到 14:30 之间，查看 A-03 与 AB12。", "时间在 9点零5分 到 14点30分 之间，查看 A 零三 与 AB 12。")]
+    [InlineData("第10页写着 2026年 3~5人参与。", "第十页写着 二零二六年 3到5人参与。")]
+    public void Normalize_handles_times_ordinals_years_ranges_and_alphanumeric_codes(string raw, string expected)
+    {
+        Assert.Equal(expected, TtsSpokenText.Normalize(raw));
+    }
 }

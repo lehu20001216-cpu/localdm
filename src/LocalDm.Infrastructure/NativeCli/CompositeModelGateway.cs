@@ -11,7 +11,7 @@ using LocalDm.Infrastructure.Magpie;
 namespace LocalDm.Infrastructure.NativeCli;
 
 /// <summary>兼容 IMagpieGateway 的模型路由；配额失败最多回退一次 Claude 原生 CLI。</summary>
-public sealed class CompositeModelGateway : IMagpieGateway
+public sealed class CompositeModelGateway : IMagpieGateway, IDisposable
 {
     private readonly IMagpieGateway _magpie;
     private readonly ClaudeCliGateway _claude;
@@ -37,6 +37,28 @@ public sealed class CompositeModelGateway : IMagpieGateway
 
     /// <summary>供设置页更新 loopback URI 和 caller key，保留原始 MagpieGateway。</summary>
     public MagpieGateway? Magpie => _magpie as MagpieGateway;
+
+    /// <summary>进入主持台时在后台预热 Codex 常驻通道；仅当当前路由到 CodexNative 时触发。</summary>
+    public Task WarmUpCodexAsync(string? modelId, string? modelProvider, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(modelId) || modelProvider == nameof(ModelProvider.Magpie))
+        {
+            return Task.CompletedTask;
+        }
+
+        var source = ModelCatalog.ProviderFor(modelId);
+        if (source != ModelProvider.CodexNative)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (modelProvider is not (null or "" or nameof(ModelProvider.CodexNative)))
+        {
+            return Task.CompletedTask;
+        }
+
+        return _codex.WarmUpAsync(modelId, cancellationToken);
+    }
 
     private IMagpieGateway Route(MagpieCompletionRequest request)
     {
@@ -205,4 +227,10 @@ public sealed class CompositeModelGateway : IMagpieGateway
     private static bool IsClaudeQuota(DomainRuleException ex) =>
         ex.Code == DomainErrorCode.MODEL_FAILED &&
         ex.PublicReason.Contains("Claude 原生订阅额度已用完", StringComparison.Ordinal);
+
+    public void Dispose()
+    {
+        _codex.Dispose();
+        (_magpie as IDisposable)?.Dispose();
+    }
 }

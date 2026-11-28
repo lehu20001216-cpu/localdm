@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using System.Speech.Synthesis;
 using System.Threading.Channels;
+using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 
@@ -97,16 +98,20 @@ public sealed class TtsService : ITtsService, IDisposable
         }
     }
 
-    public ITtsStreamSession BeginStream(string? voiceId)
+    public ITtsStreamSession BeginStream(string? voiceId) => BeginStream(voiceId, null);
+
+    public ITtsStreamSession BeginStream(string? voiceId, TurnTimingRecorder? timing)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return new TtsStreamSession(this, voiceId);
+        return new TtsStreamSession(this, voiceId, timing);
     }
 
     private sealed class TtsStreamSession : ITtsStreamSession
     {
         private readonly TtsService _owner;
         private readonly string? _voiceId;
+        private readonly TurnTimingRecorder _timing;
+        private readonly bool _ownsTiming;
         private readonly Channel<(string Text, Task<byte[]?> SynthTask)> _queue =
             Channel.CreateBounded<(string, Task<byte[]?>)>(new BoundedChannelOptions(3)
             {
@@ -117,12 +122,15 @@ public sealed class TtsService : ITtsService, IDisposable
         private readonly SemaphoreSlim _synthSem = new(3, 3);
         private readonly CancellationTokenSource _sessionCts = new();
         private readonly Task _consumerTask;
+        private int _chunkIndex;
         private bool _completed;
 
-        public TtsStreamSession(TtsService owner, string? voiceId)
+        public TtsStreamSession(TtsService owner, string? voiceId, TurnTimingRecorder? timing)
         {
             _owner = owner;
             _voiceId = voiceId;
+            _ownsTiming = timing is null;
+            _timing = timing ?? new TurnTimingRecorder();
             _consumerTask = Task.Run(ConsumeAsync);
         }
 
@@ -137,7 +145,17 @@ public sealed class TtsService : ITtsService, IDisposable
             foreach (var chunk in SpeechChunks.Split(spoken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var synthTask = StartSynthAsync(chunk, _sessionCts.Token);
+                var idx = Interlocked.Increment(ref _chunkIndex);
+                if (idx == 1)
+                {
+                    _timing.MarkFirstTtsEnqueue();
+                }
+                else
+                {
+                    _timing.IncrementTtsChunk();
+                }
+
+                var synthTask = StartSynthAsync(chunk, idx == 1, _sessionCts.Token);
                 await _queue.Writer.WriteAsync((chunk, synthTask), cancellationToken).ConfigureAwait(false);
             }
         }
@@ -153,6 +171,12 @@ public sealed class TtsService : ITtsService, IDisposable
             try
             {
                 await _consumerTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (_ownsTiming)
+                {
+                    _timing.MarkAllDone();
+                }
+
+                RunLog.Write("TtsTiming", _timing.FormatTtsSummary());
             }
             catch (OperationCanceledException)
             {
@@ -161,7 +185,7 @@ public sealed class TtsService : ITtsService, IDisposable
             }
         }
 
-        private async Task<byte[]?> StartSynthAsync(string chunk, CancellationToken ct)
+        private async Task<byte[]?> StartSynthAsync(string chunk, bool isFirstChunk, CancellationToken ct)
         {
             var targetEdgeVoice = _voiceId is not null && _voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
                 ? _voiceId
@@ -176,7 +200,13 @@ public sealed class TtsService : ITtsService, IDisposable
             await _synthSem.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                return await _owner._synthesizer.SynthesizeMp3Async(chunk, targetEdgeVoice, ct).ConfigureAwait(false);
+                var mp3 = await _owner._synthesizer.SynthesizeMp3Async(chunk, targetEdgeVoice, ct).ConfigureAwait(false);
+                if (isFirstChunk && mp3 is { Length: > 0 })
+                {
+                    _timing.MarkFirstMp3Ready(mp3.Length);
+                }
+
+                return mp3;
             }
             catch (OperationCanceledException)
             {
@@ -235,7 +265,7 @@ public sealed class TtsService : ITtsService, IDisposable
                         try
                         {
                             lock (_owner._stateLock) { _owner._isPlayingEdge = true; }
-                            await _owner._mp3Player.PlayAsync(mp3, linked.Token).ConfigureAwait(false);
+                            await _owner._mp3Player.PlayAsync(mp3, linked.Token, _timing.MarkFirstPlayStart).ConfigureAwait(false);
                             continue;
                         }
                         catch (OperationCanceledException)
@@ -257,6 +287,7 @@ public sealed class TtsService : ITtsService, IDisposable
                     }
 
                     linked.Token.ThrowIfCancellationRequested();
+                    _timing.MarkFirstPlayStart();
                     await _owner.SpeakLocalAsync(chunk, _voiceId, linked.Token).ConfigureAwait(false);
                 }
             }

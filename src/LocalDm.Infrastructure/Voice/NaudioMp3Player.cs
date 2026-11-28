@@ -11,7 +11,7 @@ public sealed class NaudioMp3Player : IDisposable
     private readonly object _gate = new();
     private WaveOut? _activeWaveOut;
 
-    public async Task PlayAsync(byte[] mp3Bytes, CancellationToken cancellationToken)
+    public async Task PlayAsync(byte[] mp3Bytes, CancellationToken cancellationToken, Action? onPlaybackStarted = null)
     {
         if (mp3Bytes.Length == 0)
         {
@@ -44,6 +44,8 @@ public sealed class NaudioMp3Player : IDisposable
             waveOut.Init(reader);
             waveOut.Play();
         }
+
+        onPlaybackStarted?.Invoke();
 
         using var reg = cancellationToken.Register(() =>
         {

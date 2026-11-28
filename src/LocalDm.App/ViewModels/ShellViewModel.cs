@@ -108,18 +108,21 @@ public sealed class ShellViewModel : ObservableObject
     private readonly SetupViewModel _setup;
     private readonly HostViewModel _host;
     private readonly ImportWizardViewModel? _wizard;
+    private readonly Func<Task>? _onHostEntered;
     private object? _current;
 
     public ShellViewModel(
         LibraryViewModel library,
         SetupViewModel setup,
         HostViewModel host,
-        ImportWizardViewModel? wizard = null)
+        ImportWizardViewModel? wizard = null,
+        Func<Task>? onHostEntered = null)
     {
         _library = library;
         _setup = setup;
         _host = host;
         _wizard = wizard;
+        _onHostEntered = onHostEntered;
         _current = library;
         ShowLibraryCommand = new RelayCommand(() => { Current = _library; return Task.CompletedTask; });
         ShowSetupCommand = new RelayCommand(() => { Current = _setup; _ = _setup.RefreshModelsAsync(CancellationToken.None); return Task.CompletedTask; });
@@ -208,7 +211,23 @@ public sealed class ShellViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsSetupActive));
                 OnPropertyChanged(nameof(IsLibraryActive));
                 OnPropertyChanged(nameof(CanReturnToSession));
+                if (ReferenceEquals(value, _host) && _onHostEntered is not null)
+                {
+                    _ = TriggerHostEnteredAsync(_onHostEntered);
+                }
             }
+        }
+    }
+
+    private static async Task TriggerHostEnteredAsync(Func<Task> onHostEntered)
+    {
+        try
+        {
+            await Task.Run(onHostEntered).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("HostWarmup", $"进入主持台后台预热异常：{ex.GetType().Name}");
         }
     }
 

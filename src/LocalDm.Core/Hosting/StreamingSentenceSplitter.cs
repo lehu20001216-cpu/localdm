@@ -10,8 +10,11 @@ namespace LocalDm.Core.Hosting;
 /// </summary>
 public sealed class StreamingSentenceSplitter
 {
+    public const int FirstSentenceCommaMinChars = 12;
+
     private readonly StringBuilder _buffer = new();
     private bool _leadingTagPending = true;
+    private bool _firstSentenceEmitted;
 
     public IReadOnlyList<string> Push(string delta)
     {
@@ -72,7 +75,7 @@ public sealed class StreamingSentenceSplitter
             }
 
             var text = _buffer.ToString();
-            var cut = FindSentenceBoundary(text);
+            var cut = FindSentenceBoundary(text, allowComma: !_firstSentenceEmitted, flushAll);
             if (cut < 0)
             {
                 if (!flushAll)
@@ -85,6 +88,7 @@ public sealed class StreamingSentenceSplitter
                 if (tail.Length > 0)
                 {
                     sentences.Add(tail);
+                    _firstSentenceEmitted = true;
                 }
 
                 break;
@@ -95,17 +99,24 @@ public sealed class StreamingSentenceSplitter
             if (piece.Length > 0)
             {
                 sentences.Add(piece);
+                _firstSentenceEmitted = true;
             }
         }
 
         return sentences;
     }
 
-    private static int FindSentenceBoundary(string text)
+    private static int FindSentenceBoundary(string text, bool allowComma, bool flushAll)
     {
+        var nonWhitespaceChars = 0;
         for (var i = 0; i < text.Length; i++)
         {
             var ch = text[i];
+            if (!char.IsWhiteSpace(ch))
+            {
+                nonWhitespaceChars++;
+            }
+
             if (ch is '。' or '！' or '？' or '；' or '!' or '?' or '\n')
             {
                 return i;
@@ -116,6 +127,25 @@ public sealed class StreamingSentenceSplitter
                 var prevDigit = i > 0 && char.IsDigit(text[i - 1]);
                 var nextDigit = i + 1 < text.Length && char.IsDigit(text[i + 1]);
                 if (!prevDigit || !nextDigit)
+                {
+                    return i;
+                }
+            }
+
+            if (allowComma && ch is '，' or ',')
+            {
+                if (ch == ',')
+                {
+                    var prevDigit = i > 0 && char.IsDigit(text[i - 1]);
+                    var nextDigit = i + 1 < text.Length && char.IsDigit(text[i + 1]);
+                    if (prevDigit && (nextDigit || (!flushAll && i + 1 == text.Length)))
+                    {
+                        continue;
+                    }
+                }
+
+                // 逗号本身不计入有效字数，累计至少 12 个非空白字符后再遇到逗号即切出首句。
+                if (nonWhitespaceChars - 1 >= FirstSentenceCommaMinChars)
                 {
                     return i;
                 }

@@ -144,6 +144,56 @@ public sealed class SpeechLifecycleTests
         Assert.Null(result.Item);
     }
 
+    [Fact]
+    public async Task Stream_uses_low_reasoning_effort_while_generate_only_keeps_default()
+    {
+        var tts = new RecordingTts();
+        var capture = new EffortCapturingGateway();
+        var director = new HostDirector(capture, tts);
+
+        await director.StreamGenerateAndSpeakAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "测试流式" }],
+            autoRead: false,
+            voiceId: null,
+            onAccumulatedText: null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(ModelReasoningEffort.Low, capture.LastStreamEffort);
+
+        await director.GenerateOnlyAsync(
+            "m",
+            [new MagpieMessage { Role = "user", Content = "测试整理" }],
+            TestContext.Current.CancellationToken);
+        Assert.Equal(ModelReasoningEffort.Default, capture.LastCompleteEffort);
+    }
+
+    private sealed class EffortCapturingGateway : IMagpieGateway
+    {
+        public ModelReasoningEffort? LastStreamEffort { get; private set; }
+        public ModelReasoningEffort? LastCompleteEffort { get; private set; }
+
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["m"]);
+
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult("ok");
+
+        public Task<MagpieCompletion> CompleteWithUsageAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
+        {
+            LastCompleteEffort = request.ReasoningEffort;
+            return Task.FromResult(new MagpieCompletion("ok", null));
+        }
+
+        public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
+            MagpieCompletionRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            LastStreamEffort = request.ReasoningEffort;
+            yield return new MagpieStreamChunk("ok");
+            await Task.CompletedTask;
+        }
+    }
+
     private sealed class SequentialGateGateway : IMagpieGateway
     {
         private int _calls;

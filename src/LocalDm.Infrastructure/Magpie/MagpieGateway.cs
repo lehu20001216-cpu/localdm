@@ -161,6 +161,7 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
         });
 
         using var response = await SendStreamAsync(message, cancellationToken);
+        request.Timing?.MarkProcessStarted();
         if (!response.IsSuccessStatusCode)
         {
             throw new DomainRuleException(
@@ -219,6 +220,7 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
                 continue;
             }
 
+            request.Timing?.MarkFirstEvent("sse");
             var firstChoice = chunk.Choices?.FirstOrDefault();
             if (!string.IsNullOrWhiteSpace(firstChoice?.FinishReason))
             {
@@ -241,6 +243,10 @@ public sealed class MagpieGateway : IMagpieGateway, IDisposable
 
             if (delta.Length > 0 || usage is not null)
             {
+                if (delta.Length > 0)
+                {
+                    request.Timing?.MarkDelta("sse.delta");
+                }
                 yield return new MagpieStreamChunk(delta, usage);
             }
         }

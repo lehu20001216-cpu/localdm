@@ -65,6 +65,11 @@ if (args.Length > 0 && args[0] == "--context-size")
     return ContextSizeProbe.Run(args.Skip(1).ToArray());
 }
 
+if (args.Length > 0 && args[0] == "--latency-probe")
+{
+    return await LatencyProbe.RunAsync(args.Skip(1).ToArray());
+}
+
 Console.WriteLine("LocalDm.Probe:");
 Console.WriteLine("  --speech [--out <dir>] [--model <id>] [--voice <name>]");
 Console.WriteLine("  --import --story <dir> [--pages N] [--tier Flash|Basic|Standard|Advanced] [--out <dir>]");

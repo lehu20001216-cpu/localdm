@@ -54,6 +54,11 @@ public sealed class ClaudeCliGateway : NativeCliGatewayBase
         }
         args.Add("--model");
         args.Add(ModelCatalog.ToCliArgument(request.ModelId));
+        if (request.ReasoningEffort == ModelReasoningEffort.Low)
+        {
+            args.Add("--effort");
+            args.Add("low");
+        }
         var history = CliMessageCodec.Serialize(request.Messages.Where(m => m.Role != "system"));
         return (args, "以下是按顺序组织的对话 JSON，messages 数组中的 role 指示原始说话者。仅续写最后一条 user 请求：\n" + history);
     }
@@ -64,22 +69,25 @@ public sealed class ClaudeCliGateway : NativeCliGatewayBase
         if (type == "stream_event")
         {
             var ev = Child(json, "event");
-            if (Property(ev, "type") == "content_block_start" &&
+            var evType = Property(ev, "type");
+            var eventKind = evType is not null ? $"stream_event:{evType}" : type;
+            if (evType == "content_block_start" &&
                 Property(Child(ev, "content_block"), "type") == "tool_use")
-                return new CliOutputStep(Error: "工具调用被禁止");
-            if (Property(ev, "type") == "content_block_delta")
+                return new CliOutputStep(Error: "工具调用被禁止", EventKind: eventKind);
+            if (evType == "content_block_delta")
             {
                 var delta = Child(ev, "delta");
                 if (Property(delta, "type") == "text_delta")
-                    return new CliOutputStep(Delta: Property(delta, "text"));
+                    return new CliOutputStep(Delta: Property(delta, "text"), EventKind: eventKind, DeltaSource: "stream_event.text_delta");
             }
+            return new CliOutputStep(EventKind: eventKind);
         }
         if (type == "assistant")
         {
             if (Boolean(json, "is_api_error_message"))
             {
                 var error = Property(json, "error") ?? "";
-                return new CliOutputStep(Error: "官方 CLI 报告 API 错误", Quota: IsQuota(error));
+                return new CliOutputStep(Error: "官方 CLI 报告 API 错误", Quota: IsQuota(error), EventKind: type);
             }
             var message = Child(json, "message");
             var content = Child(message, "content");
@@ -89,11 +97,12 @@ public sealed class ClaudeCliGateway : NativeCliGatewayBase
                 foreach (var part in content.EnumerateArray())
                 {
                     if (Property(part, "type") == "tool_use")
-                        return new CliOutputStep(Error: "工具调用被禁止");
+                        return new CliOutputStep(Error: "工具调用被禁止", EventKind: type);
                     if (Property(part, "type") == "text") builder.Append(Property(part, "text"));
                 }
                 if (builder.Length > 0) state.FallbackText = builder.ToString();
             }
+            return new CliOutputStep(EventKind: type);
         }
         if (type == "result")
         {
@@ -110,12 +119,12 @@ public sealed class ClaudeCliGateway : NativeCliGatewayBase
                 var status = Integer(json, "api_error_status");
                 var error = (Property(json, "api_error_type") ?? "") + " " +
                             (Property(json, "api_error") ?? "") + " " + (Property(json, "result") ?? "");
-                return new CliOutputStep(Error: "官方 CLI 生成失败", Quota: status == 429 || IsQuota(error));
+                return new CliOutputStep(Error: "官方 CLI 生成失败", Quota: status == 429 || IsQuota(error), EventKind: type);
             }
             state.FallbackText = Property(json, "result") ?? state.FallbackText;
-            return new CliOutputStep(Usage: mapped, Success: Property(json, "subtype") == "success");
+            return new CliOutputStep(Usage: mapped, Success: Property(json, "subtype") == "success", EventKind: type);
         }
-        return new CliOutputStep();
+        return new CliOutputStep(EventKind: type);
     }
 
     private static bool IsQuota(string raw) =>
