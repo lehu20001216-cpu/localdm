@@ -8,6 +8,7 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
 {
     private readonly object _gate = new();
     private Capture? _current;
+    private DictationOptions _options = new();
     private bool _disposed;
     private DictationState _state;
     private sealed class Capture
@@ -29,6 +30,25 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
     public RecognitionPartial Latest { get { lock (_gate) return _current is { } c ? Volatile.Read(ref c.Latest) : new("", 0, false); } }
     public event Action<DictationState>? StateChanged;
     public event Action<string>? Progress;
+    event Action<string>? IDictationService.PartialResult { add { } remove { } }
+    public event Action<double>? InputLevelChanged;
+
+    public void Configure(DictationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        lock (_gate) _options = options;
+    }
+
+    public void SetHotwords(IReadOnlyList<string> hotwords) { }
+
+    public IReadOnlyList<string> ListInputDevices() => WaveInDeviceCatalog.ListDevices();
+
+    public IDisposable? StartInputMonitor(string? deviceName, Action<double> onLevel)
+    {
+        ArgumentNullException.ThrowIfNull(onLevel);
+        try { return new WaveInLevelMonitor(deviceName, onLevel); }
+        catch { return null; }
+    }
 
     public async Task<string?> StartAsync(CancellationToken cancellationToken)
     {
@@ -48,7 +68,11 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
             var f = ModelFiles(dataRoot);
             var decoder = await Task.Run(() => new ZipformerSileroDecoder(f[0], f[1], f[2], f[3], f[4]), cancellationToken);
             var session = new StreamingRecognitionSession(decoder);
-            session.Partial += partial => Volatile.Write(ref capture.Latest, partial);
+            session.Partial += partial =>
+            {
+                Volatile.Write(ref capture.Latest, partial);
+                InputLevelChanged?.Invoke(partial.Level);
+            };
             lock (_gate)
             {
                 if (!ReferenceEquals(_current, capture) || cancellationToken.IsCancellationRequested)

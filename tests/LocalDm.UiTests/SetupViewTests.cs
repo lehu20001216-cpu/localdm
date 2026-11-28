@@ -201,6 +201,60 @@ public sealed class SetupViewTests
         });
     }
 
+    [Fact]
+    public async Task Dictation_settings_bind_and_save_microphone_and_vad_options()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var store = new SettingsStore(
+                Path.Combine(root.Path, "settings.json"),
+                Path.Combine(root.Path, "secrets"));
+            var gateway = new StubGateway();
+            var tts = new SilentTts();
+            var director = new HostDirector(gateway, tts);
+            var dictation = new FakeSetupDictation(["桌麦 A", "桌麦 B"]);
+            var setup = new SetupViewModel(store, gateway, tts, director, dictation);
+            await setup.LoadAsync(CancellationToken.None);
+
+            Assert.Contains("桌麦 A", setup.AvailableMicrophones);
+            Assert.Contains("桌麦 B", setup.AvailableMicrophones);
+
+            setup.SelectedMicrophone = "桌麦 B";
+            setup.IsDictationPushToTalkMode = true;
+            setup.DictationVadSilenceMs = 900;
+
+            var savedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            setup.SettingsSaved += (_, _) => savedTcs.TrySetResult();
+            setup.SaveCommand.Execute(null);
+            await savedTcs.Task;
+
+            var loaded = store.Load();
+            Assert.Equal("桌麦 B", loaded.DictationDeviceName);
+            Assert.Equal(DictationMode.PushToTalk, loaded.DictationMode);
+            Assert.Equal(900, loaded.DictationVadSilenceMs);
+        });
+    }
+
+    private sealed class FakeSetupDictation(IReadOnlyList<string> devices) : IDictationService
+    {
+        public DictationState State => DictationState.Idle;
+#pragma warning disable CS0067
+        public event Action<DictationState>? StateChanged;
+        public event Action<string>? Progress;
+        public event Action<string>? PartialResult;
+        public event Action<double>? InputLevelChanged;
+#pragma warning restore CS0067
+        public void Configure(DictationOptions options) { }
+        public void SetHotwords(IReadOnlyList<string> hotwords) { }
+        public IReadOnlyList<string> ListInputDevices() => devices;
+        public IDisposable? StartInputMonitor(string? deviceName, Action<double> onLevel) => null;
+        public Task<string?> StartAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+        public Task<DictationResult> StopAsync(CancellationToken cancellationToken) => Task.FromResult(new DictationResult("", null));
+        public void Cancel() { }
+        public void Dispose() { }
+    }
+
     private sealed class StubGateway : IMagpieGateway
     {
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>

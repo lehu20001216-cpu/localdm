@@ -5,6 +5,8 @@ namespace LocalDm.Infrastructure.Voice.Dictation;
 public sealed class DictationModelStore
 {
     public const string ModelName = "qwen3-asr-0.6b-int8";
+    public const string VadModelFileName = "silero_vad.onnx";
+    private const string DefaultVadDownloadUrl = "https://github.com/k2fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
 
     public const string PrepareFailedMessage = "语音模型准备失败，请确认磁盘剩余空间大于 1 GB 后重试。";
 
@@ -16,18 +18,135 @@ public sealed class DictationModelStore
     ];
 
     private readonly string _sourceDirectory;
+    private readonly Func<string, CancellationToken, Task<bool>>? _vadDownloader;
+
+    public string DataRoot { get; }
 
     public string Destination { get; }
 
-    public DictationModelStore(string dataRoot, string? sourceDirectory = null)
+    public string VadModelPath { get; }
+
+    public DictationModelStore(
+        string dataRoot,
+        string? sourceDirectory = null,
+        Func<string, CancellationToken, Task<bool>>? vadDownloader = null)
     {
+        DataRoot = dataRoot;
         Destination = Path.Combine(dataRoot, "models", ModelName);
+        VadModelPath = Path.Combine(dataRoot, "models", VadModelFileName);
+        _vadDownloader = vadDownloader;
         _sourceDirectory = sourceDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "OpenLess",
             "models",
             "sherpa-onnx",
             ModelName);
+    }
+
+    public bool IsVadReady =>
+        File.Exists(VadModelPath) && new FileInfo(VadModelPath).Length > 0;
+
+    public async Task<bool> EnsureVadAsync(CancellationToken cancellationToken)
+    {
+        if (IsVadReady)
+        {
+            return true;
+        }
+
+        string?[] candidates =
+        [
+            Path.Combine(_sourceDirectory, VadModelFileName),
+            Path.GetDirectoryName(_sourceDirectory) is { } p ? Path.Combine(p, VadModelFileName) : null,
+            Path.Combine(AppContext.BaseDirectory, VadModelFileName),
+            Path.Combine(AppContext.BaseDirectory, "models", VadModelFileName),
+        ];
+
+        var destDir = Path.GetDirectoryName(VadModelPath);
+        if (!string.IsNullOrEmpty(destDir))
+        {
+            Directory.CreateDirectory(destDir);
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (string.IsNullOrEmpty(candidate) || !File.Exists(candidate))
+            {
+                continue;
+            }
+
+            try
+            {
+                var part = VadModelPath + ".part";
+                File.Copy(candidate, part, overwrite: true);
+                File.Move(part, VadModelPath, overwrite: true);
+                return IsVadReady;
+            }
+            catch
+            {
+            }
+        }
+
+        if (_vadDownloader is not null)
+        {
+            try
+            {
+                return await _vadDownloader(VadModelPath, cancellationToken) && IsVadReady;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return await DownloadVadAsync(VadModelPath, cancellationToken);
+    }
+
+    private static async Task<bool> DownloadVadAsync(string destinationPath, CancellationToken cancellationToken)
+    {
+        var partPath = destinationPath + ".part";
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            using var response = await client.GetAsync(DefaultVadDownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return false;
+            }
+
+            await using (var netStream = await response.Content.ReadAsStreamAsync(cancellationToken))
+            await using (var fileStream = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await netStream.CopyToAsync(fileStream, cancellationToken);
+            }
+
+            if (new FileInfo(partPath).Length <= 0)
+            {
+                File.Delete(partPath);
+                return false;
+            }
+
+            File.Move(partPath, destinationPath, overwrite: true);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(partPath)) File.Delete(partPath);
+            }
+            catch
+            {
+            }
+            return false;
+        }
     }
 
     public bool IsReady

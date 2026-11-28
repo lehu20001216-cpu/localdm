@@ -19,7 +19,10 @@ public sealed class SetupViewModel : ObservableObject
     private readonly IMagpieGateway _gateway;
     private readonly ITtsService _tts;
     private readonly HostDirector _director;
+    private readonly IDictationService? _dictation;
     private ToolSettings _settings = ToolSettings.Default;
+
+    public const string DefaultMicrophoneOption = "系统默认";
 
     /// <summary>载入时设置页里的音色。用来判断「用户是否真的在设置页改过音色」。</summary>
     private string _loadedVoiceId = string.Empty;
@@ -33,6 +36,12 @@ public sealed class SetupViewModel : ObservableObject
     private double _uiScale = ToolSettings.DefaultUiScale;
     private ChatWidthMode _chatWidthMode = ChatWidthMode.Standard;
     private bool _lightTheme;
+    private DictationMode _dictationMode = DictationMode.Vad;
+    private int _dictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs;
+    private string _selectedMicrophone = DefaultMicrophoneOption;
+    private double _micTestLevel;
+    private bool _isTestingMic;
+    private IDisposable? _micMonitor;
     private bool _busy;
     private bool _discovering;
     private string? _modelProvider;
@@ -43,16 +52,20 @@ public sealed class SetupViewModel : ObservableObject
         SettingsStore settingsStore,
         IMagpieGateway gateway,
         ITtsService tts,
-        HostDirector director)
+        HostDirector director,
+        IDictationService? dictation = null)
     {
         _settingsStore = settingsStore;
         _gateway = gateway;
         _tts = tts;
         _director = director;
+        _dictation = dictation;
 
         CheckConnectionCommand = new RelayCommand(CheckConnectionAsync, () => !Busy);
         CheckVoicesCommand = new RelayCommand(() => { RefreshVoices(); return Task.CompletedTask; }, () => !Busy);
         PreviewVoiceCommand = new RelayCommand(PreviewVoiceAsync, () => !Busy && AvailableVoices.Count > 0);
+        RefreshMicrophonesCommand = new RelayCommand(() => { RefreshMicrophones(); return Task.CompletedTask; }, () => !Busy);
+        ToggleMicTestCommand = new RelayCommand(() => { ToggleMicTest(); return Task.CompletedTask; }, () => !Busy && _dictation is not null);
         SaveCommand = new RelayCommand(SaveAsync, () => !Busy);
         ExportLogsCommand = new RelayCommand(ExportLogsAsync, () => Store is not null);
     }
@@ -87,6 +100,90 @@ public sealed class SetupViewModel : ObservableObject
     }
 
     public ObservableCollection<VoiceOption> AvailableVoices { get; } = [];
+
+    public ObservableCollection<string> AvailableMicrophones { get; } = [DefaultMicrophoneOption];
+
+    public bool HasDictation => _dictation is not null;
+
+    public string SelectedMicrophone
+    {
+        get => _selectedMicrophone;
+        set
+        {
+            if (SetProperty(ref _selectedMicrophone, string.IsNullOrWhiteSpace(value) ? DefaultMicrophoneOption : value) && IsTestingMic)
+            {
+                StopMicTest();
+                StartMicTest();
+            }
+        }
+    }
+
+    public DictationMode DictationMode
+    {
+        get => _dictationMode;
+        set
+        {
+            if (SetProperty(ref _dictationMode, value))
+            {
+                OnPropertyChanged(nameof(IsDictationVadMode));
+                OnPropertyChanged(nameof(IsDictationPushToTalkMode));
+            }
+        }
+    }
+
+    public bool IsDictationVadMode
+    {
+        get => DictationMode == DictationMode.Vad;
+        set
+        {
+            if (value)
+            {
+                DictationMode = DictationMode.Vad;
+            }
+        }
+    }
+
+    public bool IsDictationPushToTalkMode
+    {
+        get => DictationMode == DictationMode.PushToTalk;
+        set
+        {
+            if (value)
+            {
+                DictationMode = DictationMode.PushToTalk;
+            }
+        }
+    }
+
+    public int DictationVadSilenceMs
+    {
+        get => _dictationVadSilenceMs;
+        set => SetProperty(ref _dictationVadSilenceMs, value);
+    }
+
+    public double MicTestLevel
+    {
+        get => _micTestLevel;
+        private set => SetProperty(ref _micTestLevel, value);
+    }
+
+    public bool IsTestingMic
+    {
+        get => _isTestingMic;
+        private set
+        {
+            if (SetProperty(ref _isTestingMic, value))
+            {
+                OnPropertyChanged(nameof(MicTestLabel));
+            }
+        }
+    }
+
+    public string MicTestLabel => IsTestingMic ? "停止测试" : "测试麦克风";
+
+    public RelayCommand RefreshMicrophonesCommand { get; }
+
+    public RelayCommand ToggleMicTestCommand { get; }
 
     public TabletJoinViewModel? Tablet { get; set; }
 
@@ -325,6 +422,23 @@ public sealed class SetupViewModel : ObservableObject
             _loadedVoiceId = VoiceId;
         }
 
+        DictationMode = _settings.DictationMode;
+        DictationVadSilenceMs = _settings.DictationVadSilenceMs;
+        RefreshMicrophones();
+        var savedMic = _settings.DictationDeviceName;
+        if (!string.IsNullOrWhiteSpace(savedMic))
+        {
+            if (!AvailableMicrophones.Contains(savedMic))
+            {
+                AvailableMicrophones.Add(savedMic);
+            }
+            SelectedMicrophone = savedMic;
+        }
+        else
+        {
+            SelectedMicrophone = DefaultMicrophoneOption;
+        }
+
         // 启动时恢复设置后立即发现；不阻塞加载页面。
         _ = RefreshModelsAsync(cancellationToken);
     }
@@ -476,8 +590,89 @@ public sealed class SetupViewModel : ObservableObject
         return _settingsStore.Load().VoiceId;
     }
 
+    public void RefreshMicrophones()
+    {
+        var current = SelectedMicrophone;
+        AvailableMicrophones.Clear();
+        AvailableMicrophones.Add(DefaultMicrophoneOption);
+        if (_dictation is not null)
+        {
+            try
+            {
+                foreach (var dev in _dictation.ListInputDevices())
+                {
+                    if (!string.IsNullOrWhiteSpace(dev) && !AvailableMicrophones.Contains(dev))
+                    {
+                        AvailableMicrophones.Add(dev);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        SelectedMicrophone = AvailableMicrophones.Contains(current) ? current : DefaultMicrophoneOption;
+    }
+
+    private void ToggleMicTest()
+    {
+        if (IsTestingMic)
+        {
+            StopMicTest();
+        }
+        else
+        {
+            StartMicTest();
+        }
+    }
+
+    private void StartMicTest()
+    {
+        if (_dictation is null)
+        {
+            return;
+        }
+
+        StopMicTest();
+        var device = SelectedMicrophone == DefaultMicrophoneOption ? null : SelectedMicrophone;
+        var monitor = _dictation.StartInputMonitor(device, level =>
+        {
+            var pct = Math.Round(Math.Clamp(level, 0.0, 1.0) * 100.0, 1);
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(() => MicTestLevel = pct);
+            }
+            else
+            {
+                MicTestLevel = pct;
+            }
+        });
+
+        if (monitor is null)
+        {
+            Status = "没有找到可用的麦克风，或系统未授权录音权限。";
+            IsTestingMic = false;
+            MicTestLevel = 0;
+            return;
+        }
+
+        _micMonitor = monitor;
+        IsTestingMic = true;
+    }
+
+    public void StopMicTest()
+    {
+        _micMonitor?.Dispose();
+        _micMonitor = null;
+        IsTestingMic = false;
+        MicTestLevel = 0;
+    }
+
     private async Task SaveAsync()
     {
+        StopMicTest();
         var requested = ModelId.Trim();
         ModelProvider? provider = null;
         if (!string.IsNullOrEmpty(requested))
@@ -510,6 +705,9 @@ public sealed class SetupViewModel : ObservableObject
                 UiScale = UiScale,
                 ChatWidthMode = ChatWidthMode,
                 LightTheme = LightTheme,
+                DictationMode = DictationMode,
+                DictationVadSilenceMs = DictationVadSilenceMs,
+                DictationDeviceName = SelectedMicrophone == DefaultMicrophoneOption ? null : SelectedMicrophone,
             };
             _settings.Validate();
             await _settingsStore.SaveAsync(_settings, CancellationToken.None);

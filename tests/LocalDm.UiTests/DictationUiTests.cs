@@ -209,6 +209,85 @@ public sealed class DictationUiTests
         });
     }
 
+    [Fact]
+    public async Task Vad_partials_update_input_immediately_and_finalize_without_duplication()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            var fakeDictation = new FakeDictation
+            {
+                StopResult = new DictationResult("先查书房 再去客厅", null)
+            };
+            var host = NewHost(fakeDictation);
+            host.InputText = "我建议";
+
+            var view = new HostView { DataContext = host };
+            var window = new Window { Content = view, Width = 1200, Height = 800 };
+            WpfRunner.ShowOffscreen(window);
+            try
+            {
+                await WaitForRenderAsync();
+
+                host.ToggleDictationCommand.Execute(null);
+                Assert.True(host.IsListening);
+
+                fakeDictation.EmitPartial("先查书房");
+                await WaitForRenderAsync();
+                Assert.Equal("我建议 先查书房", host.InputText);
+
+                fakeDictation.EmitPartial("再去客厅");
+                await WaitForRenderAsync();
+                Assert.Equal("我建议 先查书房 再去客厅", host.InputText);
+
+                host.ToggleDictationCommand.Execute(null);
+                Assert.False(host.IsListening);
+                Assert.Equal("我建议 先查书房 再去客厅", host.InputText);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Loading_package_pushes_script_hotwords_to_dictation()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            var fakeDictation = new FakeDictation();
+            using var tempRoot = new TempRootDir();
+            using var store = new LocalDm.Infrastructure.Storage.SessionStore(
+                System.IO.Path.Combine(tempRoot.Path, "sessions.db"));
+            await store.InitializeAsync(CancellationToken.None);
+
+            var tts = new SilentTts();
+            var settings = ToolSettings.Default with { ModelId = "ui-test-model", AutoRead = false };
+            var host = new HostViewModel(
+                new HostDirector(new EchoGateway(), tts),
+                () => settings,
+                new HostIntentRouter(),
+                new LocalDm.Core.Game.CommandDispatcher(store),
+                store,
+                tts,
+                null,
+                fakeDictation);
+
+            var pkg = LocalDm.App.Demo.DemoPackage.Create();
+            pkg = pkg with
+            {
+                Roles =
+                [
+                    new RoleIndex { RoleId = "陆青黛", PrivateMaterialRef = "r1", SourceSpanIds = ["demo-s1"] },
+                ],
+            };
+
+            await host.LoadPackageAsync(pkg);
+            Assert.NotNull(fakeDictation.LastHotwords);
+            Assert.Contains("陆青黛", fakeDictation.LastHotwords!);
+        });
+    }
+
     private static HostViewModel NewHost(IDictationService? dictation = null, SilentTts? tts = null)
     {
         tts ??= new SilentTts();
@@ -276,13 +355,22 @@ public sealed class DictationUiTests
         public DictationResult StopResult { get; set; } = new("", null);
         public int StartCalls { get; private set; }
         public int StopCalls { get; private set; }
+        public IReadOnlyList<string>? LastHotwords { get; private set; }
 
         public DictationState State { get; private set; } = DictationState.Idle;
 
 #pragma warning disable CS0067
         public event Action<DictationState>? StateChanged;
         public event Action<string>? Progress;
+        public event Action<string>? PartialResult;
+        public event Action<double>? InputLevelChanged;
 #pragma warning restore CS0067
+
+        public void EmitPartial(string segment) => PartialResult?.Invoke(segment);
+        public void Configure(DictationOptions options) { }
+        public void SetHotwords(IReadOnlyList<string> hotwords) => LastHotwords = hotwords;
+        public IReadOnlyList<string> ListInputDevices() => [];
+        public IDisposable? StartInputMonitor(string? deviceName, Action<double> onLevel) => null;
 
         public Task<string?> StartAsync(CancellationToken cancellationToken)
         {
@@ -311,6 +399,20 @@ public sealed class DictationUiTests
 
         public void Dispose()
         {
+        }
+    }
+
+    private sealed class TempRootDir : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "localdm-dictation-ui-" + Guid.NewGuid().ToString("N"));
+
+        public TempRootDir() => System.IO.Directory.CreateDirectory(Path);
+
+        public void Dispose()
+        {
+            try { System.IO.Directory.Delete(Path, recursive: true); } catch { }
         }
     }
 }

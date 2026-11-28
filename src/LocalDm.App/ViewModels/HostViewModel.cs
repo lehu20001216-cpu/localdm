@@ -47,6 +47,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private DispatcherTimer? _dictationTimer;
     private bool _isListening;
     private string _dictationHint = "";
+    private readonly List<string> _dictationPartials = [];
+    private string _dictationWrittenText = "";
 
     private string? _selectedVoiceId;
 
@@ -101,7 +103,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         if (_dictation is not null)
         {
-            _dictation.Progress += text => DictationHint = text;
+            _dictation.Progress += text => DispatchToUi(() => DictationHint = text);
+            _dictation.PartialResult += OnDictationPartial;
         }
 
         // 枚举音色可能因为语音组件异常而失败：不能让整个主持台构造不出来。
@@ -744,6 +747,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             _activePendingPackage = package;
             _session.Attach(package, session);
+            _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
             OnPropertyChanged(nameof(SessionSummary));
 
             AnnounceLoadedSession(
@@ -933,6 +937,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             _activePendingPackage = package;
             _session.Attach(package, session);
+            _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
             OnPropertyChanged(nameof(SessionSummary));
 
             AnnounceLoadedSession(
@@ -2240,8 +2245,60 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _dictationTimer?.Stop();
         _dictationTimer = null;
         _dictation?.Cancel();
+        _dictationPartials.Clear();
+        _dictationWrittenText = "";
         IsListening = false;
         DictationHint = "";
+    }
+
+    private static void DispatchToUi(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(action);
+            return;
+        }
+        action();
+    }
+
+    private void OnDictationPartial(string segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment))
+        {
+            return;
+        }
+
+        DispatchToUi(() =>
+        {
+            if (!IsListening)
+            {
+                return;
+            }
+
+            _dictationPartials.Add(segment.Trim());
+            var combined = Infrastructure.Voice.Dictation.DictationService.JoinSegments(_dictationPartials);
+            ApplyDictationText(combined);
+        });
+    }
+
+    private void ApplyDictationText(string speechText)
+    {
+        if (string.IsNullOrWhiteSpace(speechText))
+        {
+            return;
+        }
+
+        var current = InputText;
+        if (!string.IsNullOrEmpty(_dictationWrittenText) && current.EndsWith(_dictationWrittenText, StringComparison.Ordinal))
+        {
+            current = current[..^_dictationWrittenText.Length].TrimEnd();
+        }
+
+        InputText = string.IsNullOrWhiteSpace(current)
+            ? speechText
+            : current.TrimEnd() + " " + speechText;
+        _dictationWrittenText = speechText;
     }
 
     private async Task ToggleDictationAsync()
@@ -2255,6 +2312,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             if (!StopReadingOnly()) _tts?.Stop();
             DictationHint = "";
+            _dictationPartials.Clear();
+            _dictationWrittenText = "";
             _dictationBusy = true;
             var generation = ++_dictationGeneration;
             var problem = await _dictation.StartAsync(CancellationToken.None);
@@ -2268,7 +2327,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             IsListening = true;
             DictationHint = "正在听…";
-            _dictationTimer = new DispatcherTimer { Interval = DictationLimit };
+            var mode = _settingsProvider()?.DictationMode ?? DictationMode.Vad;
+            var interval = mode == DictationMode.Vad && DictationLimit == TimeSpan.FromSeconds(60)
+                ? TimeSpan.FromMinutes(30)
+                : DictationLimit;
+            _dictationTimer = new DispatcherTimer { Interval = interval };
             _dictationTimer.Tick += (_, _) => _ = StopDictationAsync();
             _dictationTimer.Start();
         }
@@ -2296,15 +2359,19 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _dictationBusy = false;
         if (!string.IsNullOrEmpty(result.Text))
         {
-            InputText = string.IsNullOrWhiteSpace(InputText)
-                ? result.Text
-                : InputText.TrimEnd() + " " + result.Text;
+            ApplyDictationText(result.Text);
+            DictationHint = "";
+        }
+        else if (!string.IsNullOrEmpty(_dictationWrittenText))
+        {
             DictationHint = "";
         }
         else
         {
             DictationHint = result.Problem ?? "";
         }
+        _dictationPartials.Clear();
+        _dictationWrittenText = "";
     }
 
     /// <summary>

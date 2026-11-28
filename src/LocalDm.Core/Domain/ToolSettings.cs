@@ -57,12 +57,27 @@ public sealed record ToolSettings
     /// <summary>界面用浅色配色（白天、亮房间）。默认深色；改了重启后生效。</summary>
     public bool LightTheme { get; init; }
 
+    /// <summary>语音听写方式：默认 VAD 自动分段免按住，可退回按住/手动模式。</summary>
+    public DictationMode DictationMode { get; init; } = DictationMode.Vad;
+
+    /// <summary>VAD 尾部静音触发识别的阈值（毫秒），默认 700ms。</summary>
+    public int DictationVadSilenceMs { get; init; } = DefaultDictationVadSilenceMs;
+
+    /// <summary>指定听写麦克风名称；为空表示使用系统默认录音设备。</summary>
+    public string? DictationDeviceName { get; init; }
+
     // 主持资料含全部角色本（ADR 0011），5 人本约 5 万 token，6.5 万的旧默认放不下对话。
     public const int DefaultContextWindowTokens = 1_000_000;
 
     public const int MinContextWindowTokens = 8_192;
 
     public const int MaxContextWindowTokens = 2_000_000;
+
+    public const int DefaultDictationVadSilenceMs = 700;
+
+    public const int MinDictationVadSilenceMs = 300;
+
+    public const int MaxDictationVadSilenceMs = 3_000;
 
     public const double DefaultUiScale = 1.0;
 
@@ -122,6 +137,18 @@ public sealed record ToolSettings
         {
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "对话宽度只有标准、宽、满宽三档。");
         }
+
+        if (!Enum.IsDefined(DictationMode))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "语音听写只支持自动分段或手动模式。");
+        }
+
+        if (DictationVadSilenceMs is < MinDictationVadSilenceMs or > MaxDictationVadSilenceMs)
+        {
+            throw new DomainRuleException(
+                DomainErrorCode.INVALID_INPUT,
+                $"语音停顿分段阈值必须在 {MinDictationVadSilenceMs} 到 {MaxDictationVadSilenceMs} 毫秒之间。");
+        }
     }
 
     /// <summary>这一档对话与输入区的最大宽度；满宽返回 null，表示不限宽。</summary>
@@ -156,6 +183,15 @@ public enum ChatWidthMode
 
     /// <summary>满宽：不限宽，只剩两端边距。</summary>
     Full = 2,
+}
+
+public enum DictationMode
+{
+    /// <summary>VAD 检测到开口后分段，停顿超过阈值自动识别上屏。</summary>
+    Vad = 0,
+
+    /// <summary>手动开始与结束录音，录完整段再识别（后备模式）。</summary>
+    PushToTalk = 1,
 }
 
 /// <summary>

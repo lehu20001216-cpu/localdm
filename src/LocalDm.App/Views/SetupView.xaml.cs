@@ -14,6 +14,7 @@ public partial class SetupView : UserControl
     public SetupView()
     {
         InitializeComponent();
+        Unloaded += (_, _) => (DataContext as ViewModels.SetupViewModel)?.StopMicTest();
     }
 
     /// <summary>左侧分类锚点仅滚动页面，不更改设置的保存语义。</summary>
