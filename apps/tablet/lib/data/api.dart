@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show SocketException;
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
@@ -70,6 +71,10 @@ class TabletApi {
           headers: {..._headers, if (body != null) 'content-type': 'application/json'},
           body: body == null ? null : jsonEncode(body))
       .timeout(const Duration(seconds: 6));
+
+  Future<http.Response> postAudio(Uint8List bytes) => _client.post(base.resolve('/tablet/say/audio'),
+      headers: {..._headers, 'content-type': 'audio/L16; rate=16000; channels=1'}, body: bytes)
+      .timeout(const Duration(minutes: 2));
 
   /// 200 时返回 JSON，其余状态码返回 null；连不上抛异常，由调用方算作断线。
   Future<Map<String, dynamic>?> json(String path) async {

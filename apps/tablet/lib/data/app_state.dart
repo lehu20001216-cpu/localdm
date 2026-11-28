@@ -14,6 +14,7 @@ import 'android_ink.dart';
 import 'api.dart';
 import 'card_store.dart';
 import 'models.dart';
+import 'live_events.dart';
 import 'offline_reader_cache.dart';
 import 'pencil_kit.dart';
 import 'reader_notes.dart';
@@ -38,6 +39,30 @@ class _OfflineUnavailableImage extends ImageProvider<_OfflineUnavailableImage> {
 /// 没连电脑时用 assets/fixtures 的假数据，给原型调试抽屉和 flutter test 用。
 class AppState extends ChangeNotifier {
   static const pollEvery = Duration(seconds: 2);
+  LiveEvents? _liveEvents;
+  bool _liveRefreshPending = false;
+
+  void _onLiveEvent() {
+    if (_pollingForToken == _connectToken) {
+      _liveRefreshPending = true;
+    } else {
+      unawaited(poll());
+    }
+  }
+  List<Role> floorQueue = [];
+
+  Future<void> changeFloor(String action) async {
+    final client = api;
+    if (client == null) return;
+    try {
+      final response = await client.post('/tablet/floor/$action');
+      if (response.statusCode == 200) await refreshNow();
+    } catch (_) {}
+  }
+
+  void _startPolling() {
+    _poller ??= Timer.periodic(pollEvery, (_) => poll());
+  }
 
   TabletApi? api;
   String serverAddress = ''; // 连上后记下真地址
@@ -309,6 +334,10 @@ class AppState extends ChangeNotifier {
     _readerAuthorizationPending = false;
     _resetReaderAuthorization(forget: false);
     _catalogConfirmedSinceConnect = false;
+    _liveEvents?.close();
+    _liveEvents = null;
+    _liveRefreshPending = false;
+    floorQueue = [];
     _poller?.cancel();
     _poller = null;
     api?.close();
@@ -346,11 +375,18 @@ class AppState extends ChangeNotifier {
     }
     if (token != _connectToken) return;
     _poller?.cancel();
-    _poller = Timer.periodic(pollEvery, (_) => poll());
+    _startPolling();
+    final client = api!;
+    _liveEvents = LiveEvents(client.base, client.device, () {
+      _poller?.cancel();
+      _poller = null;
+    }, _startPolling, _onLiveEvent)..start();
   }
 
   /// 断开当前电脑，回到扫码/输地址页。
   Future<void> disconnect() async {
+    _liveEvents?.close();
+    _liveEvents = null;
     _readerAuthorizationPending = false;
     _resetReaderAuthorization();
     ++_connectToken;
@@ -377,6 +413,8 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _liveEvents?.close();
+    _liveEvents = null;
     _resetReaderAuthorization(forget: false);
     ++_connectToken;
     _poller?.cancel();
@@ -499,6 +537,10 @@ class AppState extends ChangeNotifier {
       }
     } finally {
       if (_pollingForToken == token) _pollingForToken = null;
+      if (_liveRefreshPending && token == _connectToken) {
+        _liveRefreshPending = false;
+        unawaited(poll());
+      }
     }
   }
 
@@ -545,9 +587,15 @@ class AppState extends ChangeNotifier {
     final results = await Future.wait([
       api.json('/tablet/public?after=$_nextSequence'),
       api.json('/tablet/ui'),
+      api.json('/tablet/floor'),
     ]);
     final pub = results[0];
     if (!identical(api, this.api)) return;
+    final floor = results[2];
+    if (floor != null && floor['queue'] is List) {
+      final roles = {for (final role in catalog.roles) role.roleId: role};
+      floorQueue = [for (final entry in floor['queue'] as List) if (roles[(entry as Map)['roleId']] != null) roles[entry['roleId']]!];
+    }
     if (pub != null) {
       final resetNeeded = _syncSessionId(pub['sessionId'] as String?);
       _mergeCardViews(Catalog.parseCardViews(pub['cardViews']), authoritative: pub['cardViews'] is Map);

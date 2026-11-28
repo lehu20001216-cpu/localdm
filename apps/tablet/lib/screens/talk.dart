@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/models.dart';
 import '../main.dart';
 import '../widgets/markdown_text.dart';
+import 'hold_to_talk.dart';
 
 /// 公开对话：全桌可见，认领角色后可以发言（ADR 0012 决定 4，2026-10-28 修订）。
 class TalkScreen extends StatefulWidget {
@@ -33,6 +34,20 @@ class _TalkScreenState extends State<TalkScreen> {
           Text('公开对话', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
           const SizedBox(width: 14),
           HostStatus(speaking: app.hostSpeaking, busy: app.hostBusy),
+        ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('发言队列'),
+          for (final role in app.floorQueue)
+            Chip(label: Text(role.displayName), backgroundColor: role.roleId == app.floorQueue.first.roleId ? scheme.primaryContainer : null),
+          TextButton(
+            onPressed: app.myRoleId == null ? null : () => app.changeFloor(app.floorQueue.any((r) => r.roleId == app.myRoleId) ? 'lower' : 'raise'),
+            child: Text(app.floorQueue.any((r) => r.roleId == app.myRoleId) ? '放下' : '举手'),
+          ),
+          if (app.isAdmin) TextButton(onPressed: app.floorQueue.isEmpty ? null : () => app.changeFloor('skip'), child: const Text('跳过')),
+          if (app.isAdmin) TextButton(onPressed: app.floorQueue.isEmpty ? null : () => app.changeFloor('clear'), child: const Text('清空')),
         ]),
       ),
       Expanded(
@@ -70,11 +85,31 @@ class SayBar extends StatefulWidget {
 class _SayBarState extends State<SayBar> {
   final _text = TextEditingController();
   bool _sending = false;
+  bool _hasVoiceEcho = false;
+  String? _draftBeforeVoice;
 
   @override
   void dispose() {
     _text.dispose();
     super.dispose();
+  }
+
+  void _onVoiceText(String recognized) {
+    setState(() {
+      _draftBeforeVoice ??= _text.text;
+      _text.text = recognized;
+      _text.selection = TextSelection.collapsed(offset: recognized.length);
+      _hasVoiceEcho = true;
+    });
+  }
+
+  void _retractVoice() {
+    setState(() {
+      _text.text = _draftBeforeVoice ?? '';
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+      _draftBeforeVoice = null;
+      _hasVoiceEcho = false;
+    });
   }
 
   Future<void> _send() async {
@@ -85,8 +120,14 @@ class _SayBarState extends State<SayBar> {
     setState(() => _sending = true);
     final result = await app.say(text, asAll: app.isAdmin && app.speakerAll);
     if (mounted) {
-      setState(() => _sending = false);
-      if (result.ok) _text.clear();
+      setState(() {
+        _sending = false;
+        if (result.ok) {
+          _text.clear();
+          _draftBeforeVoice = null;
+          _hasVoiceEcho = false;
+        }
+      });
     }
     if (!result.ok || mounted) {
       messenger?.showSnackBar(SnackBar(content: Text(result.message)));
@@ -98,6 +139,15 @@ class _SayBarState extends State<SayBar> {
     final app = AppScope.of(context);
     final locked = app.hostBusy || _sending;
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          HoldToTalk(api: app.api, enabled: !locked, onText: _onVoiceText),
+          if (_hasVoiceEcho) ...[
+            TextButton(onPressed: locked ? null : _retractVoice, child: const Text('撤回')),
+          ],
+        ]),
+      ),
       if (app.isAdmin) ...[
         Padding(
           padding: const EdgeInsets.only(bottom: 8),

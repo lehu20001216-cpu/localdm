@@ -9,7 +9,7 @@ public static partial class TabletWebHost
     private static void MapActionAndVoteEndpoints(WebApplication app)
     {
         // 平板发言：支持管理员切换「全体」身份（非管理员伪造 speakerMode=all 一律 403）。
-        app.MapPost("/tablet/say", async (TabletSpeechService service, HttpContext context) =>
+        app.MapPost("/tablet/say", async (TabletSpeechService service, TabletSpikeState state, TabletFloorQueue floor, HttpContext context) =>
         {
             SayRequest? request = null;
             try
@@ -22,6 +22,11 @@ public static partial class TabletWebHost
             }
 
             var result = await service.SayAsync(TabletSessions.KeyFor(context), request?.Text, request?.SpeakerMode);
+            if (result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed)
+            {
+                var role = SessionRole(state, context);
+                if (role is not null) floor.Change(state.ContentGeneration, "done", role);
+            }
             return Results.Json(
                 new
                 {
