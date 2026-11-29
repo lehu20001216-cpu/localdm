@@ -30,6 +30,10 @@ public sealed class TabletSpikeState
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
+    // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
+    private readonly object _grantPersistenceGate = new();
+    private readonly object _adminPersistenceGate = new();
+    private readonly Action<string, string> _writeAdminFile;
     private string? _activeSessionId;
     private string? _startedSessionId;
 
@@ -39,8 +43,13 @@ public sealed class TabletSpikeState
 
     /// <param name="grantStorePath">专属卡授权的保存位置；为空时只存在内存里，软件重启后要重新授权。</param>
     public TabletSpikeState(ITabletContent content, string? grantStorePath = null)
+        : this(content, grantStorePath, File.WriteAllText) { }
+
+    // 可注入文件写入用于确定性慢 I/O 测试；原有构造及文件格式保持不变。
+    public TabletSpikeState(ITabletContent content, string? grantStorePath, Action<string, string> writeAdminFile)
     {
         Content = content;
+        _writeAdminFile = writeAdminFile;
         _grantStorePath = grantStorePath;
         _adminStorePath = grantStorePath is null
             ? null
@@ -200,8 +209,11 @@ public sealed class TabletSpikeState
             return false;
         }
 
-        lock (_claimGate)
+        lock (_grantPersistenceGate)
         {
+            SavedGrants? saved = null;
+            lock (_claimGate)
+            {
             var (storyState, activeContent) = ResolveActiveContent();
             var card = activeContent?.Cards.FirstOrDefault(item =>
                 string.Equals(item.CardId, cardId, StringComparison.Ordinal));
@@ -222,14 +234,14 @@ public sealed class TabletSpikeState
             var key = (cardId, roleId);
             var changed = granted ? _cardGrants.Add(key) : _cardGrants.Remove(key);
 
-            if (changed)
-            {
-                SaveGrantsLocked();
-                RaiseChanged();
+            if (!changed) return false;
+            saved = new SavedGrants(_activeSessionId,
+                _cardGrants.Select(g => new SavedGrant(g.CardId, g.RoleId)).ToArray());
             }
-
-            return changed;
+            SaveGrants(saved);
         }
+        RaiseChanged();
+        return true;
     }
 
     public bool HasCardGrant(string cardId, string roleId)
@@ -262,80 +274,66 @@ public sealed class TabletSpikeState
 
     public bool SetSessionStarted(string sessionId, bool started, string? authoritativeSessionId)
     {
-        lock (_claimGate)
+        lock (_grantPersistenceGate)
         {
-            SyncSessionLocked(authoritativeSessionId);
-            if (string.IsNullOrEmpty(sessionId)
-                || !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal))
+            bool load;
+            bool forget;
+            int generation;
+            lock (_claimGate)
             {
-                return false;
+                SyncSessionLocked(authoritativeSessionId);
+                if (string.IsNullOrEmpty(sessionId) ||
+                    !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal)) return false;
+                var wasStarted = string.Equals(_startedSessionId, sessionId, StringComparison.Ordinal);
+                _startedSessionId = started ? sessionId : null;
+                generation = ContentGeneration;
+                // 真实包全部卡面公开，不再每次轮询读写旧授权文件。
+                // 合成内容及扩展实现仍有调用方和测试覆盖，保留原契约。
+                var hasGrants = Content.Cards.Any(c => Content.RequiresCardGrant(c.CardId));
+                load = hasGrants && started && !wasStarted;
+                forget = hasGrants && !started;
+                if (!started && wasStarted) _cardGrants.Clear();
             }
 
-            var wasStarted = string.Equals(_startedSessionId, sessionId, StringComparison.Ordinal);
-            _startedSessionId = started ? sessionId : null;
-            if (started && !wasStarted)
+            if (load)
             {
-                LoadGrantsLocked(sessionId);
-            }
-            else if (!started)
-            {
-                // 同一存档回到未开始就是重新开局：上一局的授权作废。
-                // shortcut: 重开后没有平板轮询、软件就被关掉，下次开局仍会读回旧授权；真遇到再把开局次数写进授权文件。
-                if (wasStarted)
+                var saved = ReadGrants(sessionId);
+                lock (_claimGate)
                 {
-                    _cardGrants.Clear();
+                    if (generation == ContentGeneration && _activeSessionId == sessionId && _startedSessionId == sessionId)
+                    {
+                        foreach (var grant in saved?.Grants ?? []) _cardGrants.Add((grant.CardId, grant.RoleId));
+                    }
                 }
-
-                ForgetGrantsLocked(sessionId);
             }
-
+            else if (forget) ForgetGrants(sessionId);
             return true;
         }
     }
 
     private sealed record SavedGrant(string CardId, string RoleId);
-
     private sealed record SavedGrants(string SessionId, IReadOnlyList<SavedGrant> Grants);
 
-    private void LoadGrantsLocked(string sessionId)
+    private SavedGrants? ReadGrants(string sessionId)
     {
-        if (_grantStorePath is null || !File.Exists(_grantStorePath))
-        {
-            return;
-        }
-
+        if (_grantStorePath is null || !File.Exists(_grantStorePath)) return null;
         try
         {
             var saved = JsonSerializer.Deserialize<SavedGrants>(File.ReadAllText(_grantStorePath));
-            if (saved is null || !string.Equals(saved.SessionId, sessionId, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            foreach (var grant in saved.Grants ?? [])
-            {
-                _cardGrants.Add((grant.CardId, grant.RoleId));
-            }
+            return saved?.SessionId == sessionId ? saved : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             RunLog.Write("Tablet", "读取专属卡授权失败，本局需重新授权：" + ex.GetType().Name);
+            return null;
         }
     }
 
-    // shortcut: 文件只存当前这一局；同时开着两局来回切换授权时，只保留最后授权的那局，真有需要再按存档分文件。
-    private void SaveGrantsLocked()
+    private void SaveGrants(SavedGrants saved)
     {
-        if (_grantStorePath is null || _activeSessionId is null)
-        {
-            return;
-        }
-
+        if (_grantStorePath is null) return;
         try
         {
-            var saved = new SavedGrants(
-                _activeSessionId,
-                _cardGrants.Select(g => new SavedGrant(g.CardId, g.RoleId)).ToArray());
             var temp = _grantStorePath + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(saved));
             File.Move(temp, _grantStorePath, overwrite: true);
@@ -346,7 +344,7 @@ public sealed class TabletSpikeState
         }
     }
 
-    private void ForgetGrantsLocked(string sessionId)
+    private void ForgetGrants(string sessionId)
     {
         if (_grantStorePath is null || !File.Exists(_grantStorePath))
         {
@@ -560,52 +558,48 @@ public sealed class TabletSpikeState
 
     public bool SetRoleAdmin(string roleId, bool isAdmin)
     {
-        if (string.IsNullOrWhiteSpace(roleId))
+        if (string.IsNullOrWhiteSpace(roleId)) return false;
+        lock (_adminPersistenceGate)
         {
-            return false;
-        }
-
-        lock (_claimGate)
-        {
-            var matched = false;
-            foreach (var (key, session) in _sessions)
+            Dictionary<string, string> snapshot;
+            lock (_claimGate)
             {
-                if (string.Equals(session.RoleId, roleId, StringComparison.Ordinal))
+                var matched = false;
+                foreach (var (key, session) in _sessions)
                 {
+                    if (!string.Equals(session.RoleId, roleId, StringComparison.Ordinal)) continue;
                     var identity = HashCredential(key);
                     if (isAdmin && session.CredentialHash is null) return false;
                     if (isAdmin) _adminCredentials[identity] = session.CredentialHash!;
                     else _adminCredentials.Remove(identity);
                     matched = true;
                 }
+                if (!matched) return false;
+                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
-
-            if (matched)
-            {
-                SaveAdminsLocked();
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{roleId}" : $"撤销平板管理员：{roleId}");
-                RaiseChanged();
-            }
-
-            return matched;
+            SaveAdmins(snapshot);
         }
+        RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{roleId}" : $"撤销平板管理员：{roleId}");
+        RaiseChanged();
+        return true;
     }
 
     public bool ClearAdmins()
     {
-        lock (_claimGate)
+        lock (_adminPersistenceGate)
         {
-            if (_adminCredentials.Count == 0)
+            Dictionary<string, string> snapshot;
+            lock (_claimGate)
             {
-                return false;
+                if (_adminCredentials.Count == 0) return false;
+                _adminCredentials.Clear();
+                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
-
-            _adminCredentials.Clear();
-            SaveAdminsLocked();
-            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "撤销全部平板管理员");
-            RaiseChanged();
-            return true;
+            SaveAdmins(snapshot);
         }
+        RunLog.Write("Tablet", "撤销全部平板管理员");
+        RaiseChanged();
+        return true;
     }
 
     private static string HashCredential(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -642,7 +636,7 @@ public sealed class TabletSpikeState
         }
     }
 
-    private void SaveAdminsLocked()
+    private void SaveAdmins(Dictionary<string, string> snapshot)
     {
         if (_adminStorePath is null) return;
         try
@@ -656,7 +650,7 @@ public sealed class TabletSpikeState
             var temporary = Path.Combine(
                 string.IsNullOrEmpty(directory) ? "." : directory,
                 $".{Path.GetFileName(_adminStorePath)}.{Path.GetRandomFileName()}.tmp");
-            File.WriteAllText(temporary, JsonSerializer.Serialize(_adminCredentials));
+            _writeAdminFile(temporary, JsonSerializer.Serialize(snapshot));
             File.Move(temporary, _adminStorePath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
