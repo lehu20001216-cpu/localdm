@@ -196,6 +196,66 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public async Task Ui_projection_read_before_restart_requires_resync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        content.Set(new MinimalContent("r1"));
+        var source = new BlockingGenerationFeed();
+        var ui = new BlockingGenerationUi();
+        var app = TabletWebHost.Create(content, source, ["--urls", TabletTestEndpoint.ListenUrl], root, ui: ui);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "generationuidevice12345");
+            // 用专用 after 区分后台事件采样，不依赖随机延迟。
+            var pending = client.GetStringAsync("/tablet/ui?after=42", ct);
+            await ui.Entered.Task.WaitAsync(ct);
+            content.Set(new MinimalContent("r1"));
+            ui.Release.TrySetResult();
+            using var stale = JsonDocument.Parse(await pending);
+            Assert.True(stale.RootElement.GetProperty("resyncRequired").GetBoolean());
+            Assert.False(stale.RootElement.TryGetProperty("phaseTitle", out _));
+            using var fresh = JsonDocument.Parse(await client.GetStringAsync("/tablet/ui", ct));
+            Assert.Equal(1, fresh.RootElement.GetProperty("contentGeneration").GetInt32());
+            Assert.Equal("same-session", fresh.RootElement.GetProperty("sessionId").GetString());
+        }
+        finally
+        {
+            ui.Release.TrySetResult();
+            source.Release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class BlockingGenerationUi : ITabletUiSource
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
+        {
+            if (after == 42)
+            {
+                Entered.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            return new TabletUiProjection
+            {
+                SessionId = "same-session", Title = "合成测试", State = "Playing", Revision = 0,
+                PhaseId = "p1", PhaseTitle = "合成阶段", PhaseIndex = 1, PhaseCount = 1,
+                Phases = [], Controls = [], ControlsNote = "", PendingMaterialCount = 0,
+                ReleasedMaterialCount = 0, Messages = [], NextSequence = 0,
+                HostBusy = hostBusy, HostSpeaking = hostSpeaking,
+            };
+        }
+    }
+
+    [Fact]
     public async Task CurrentSessionPublicFeedSource_reads_session_on_dispatcher_thread()
     {
         Dispatcher? dispatcher = null;

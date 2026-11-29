@@ -91,8 +91,8 @@ describe('认领角色与长按逐页拆封', () => {
         return res({ roleId: mine, storyTitle: '甲', chapters: [], sourcePageCount: 4, openedPages: 0 });
       }
       if (p === '/tablet/role/progress') return res({}, 404);
-      if (p === '/tablet/public') return res({ sessionId: 's1', messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
-      if (p === '/tablet/ui') return res({ phaseTitle: '第一幕', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
+      if (p === '/tablet/public') return res({ sessionId: 's1', generation: 0, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      if (p === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: 0, phaseTitle: '第一幕', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
       return res({}, 404);
     };
 

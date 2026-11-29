@@ -69,7 +69,7 @@ describe('投票、手册与举手队列', () => {
       }
       if (path === '/tablet/role/progress') return res({}, 404);
       if (path === '/tablet/vote') return res({ ok: true, submittedCount: 1, requiredCount: 4, completed: false });
-      if (path === '/tablet/public') return res({ sessionId: 's1', messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      if (path === '/tablet/public') return res({ sessionId: 's1', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
       if (path === '/tablet/ui') {
         return res({
           sessionId: 's1',
@@ -87,7 +87,7 @@ describe('投票、手册与举手队列', () => {
           releasedMaterialCount: 0,
         });
       }
-      if (path === '/tablet/floor') return res({ version: 1, queue: [] });
+      if (path === '/tablet/floor') return res({ generation: 1, version: 1, queue: [] });
       return res({});
     });
     state.stage = 'waitingStory';

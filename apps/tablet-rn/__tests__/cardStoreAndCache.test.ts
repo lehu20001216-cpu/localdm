@@ -167,9 +167,9 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
         return res({ roleId: 'role-1', storyTitle: '测试', chapters: [], sourcePageCount: 1, openedPages: 0 });
       }
       if (p === '/tablet/role/progress') return res({}, 404);
-      if (p === '/tablet/public') return res({ sessionId: 's1', messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
-      if (p === '/tablet/ui') return res({ phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
-      if (p === '/tablet/floor') return res({ version: 1, queue: [] });
+      if (p === '/tablet/public') return res({ sessionId: 's1', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      if (p === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: 1, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
+      if (p === '/tablet/floor') return res({ generation: 1, version: 1, queue: [] });
       if (p === '/tablet/cards/card-1/view') {
         attempts++;
         const body = JSON.parse(String(init?.body ?? '{}')) as { expectedVersion: number; seen: boolean };

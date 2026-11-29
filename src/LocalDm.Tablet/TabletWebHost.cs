@@ -223,37 +223,33 @@ public static partial class TabletWebHost
                 return Results.Unauthorized();
             }
 
-            var (liveSessionId, claimedRoles, cardViews, cards) = await InvokeWithAuthoritativeSessionAsync(
+            return await InvokeWithAuthoritativeSessionAsync<IResult>(
                 source,
                 liveId =>
                 {
-                    state.SyncSession(liveId);
-                    var roleId = state.RoleIdForSession(key);
-                    return (liveId, state.ClaimedRoles, state.CardViewsSnapshot(roleId), state.CardsForSession(key));
+                    var identity = state.CaptureTaskIdentity(liveId);
+                    var (storyState, storyTitle, publicSynopsis, roles) = content is SwitchableTabletContent switchable
+                        ? switchable.Snapshot is var snap
+                            ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.PublicSynopsis, snap.Inner?.Roles ?? [])
+                            : default
+                        : (content.StoryState, content.StoryTitle, content.PublicSynopsis, content.Roles);
+                    var claimedRoles = state.ClaimedRoles;
+                    var mine = state.Session(key).RoleId ?? string.Empty;
+                    var cardViews = state.CardViewsSnapshot(state.RoleIdForSession(key));
+                    var cards = state.CardsForSession(key);
+                    var isAdmin = state.IsAdmin(key);
+                    if (identity != state.CaptureTaskIdentity(liveId))
+                    {
+                        return Results.Json(new { resyncRequired = true });
+                    }
+                    return Results.Json(new
+                    {
+                        storyTitle, publicSynopsis, storyState = storyState.ToString(),
+                        generation = identity.Generation, sessionId = identity.SessionId,
+                        roles, cards, claimedRoles, mine, isAdmin, cardViews,
+                    });
                 },
                 context.RequestAborted);
-
-            var (storyState, storyTitle, publicSynopsis, roles) = content is SwitchableTabletContent switchable
-                ? switchable.Snapshot is var snap
-                    ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.PublicSynopsis, snap.Inner?.Roles ?? [])
-                    : default
-                : (content.StoryState, content.StoryTitle, content.PublicSynopsis, content.Roles);
-
-            return Results.Json(new
-            {
-                storyTitle,
-                publicSynopsis,
-                storyState = storyState.ToString(),
-                generation = state.ContentGeneration,
-                sessionId = liveSessionId,
-                roles,
-                cards,
-                claimedRoles,
-                // 本设备自己持有的角色（没有为空串）：claimedRoles 是所有设备的占用，分不出是不是自己的。
-                mine = state.Session(key).RoleId ?? string.Empty,
-                isAdmin = state.IsAdmin(key),
-                cardViews,
-            });
         });
 
         // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在真实会话串行边界内按实时对局/代次/版本号原子校验。
@@ -608,33 +604,48 @@ public static partial class TabletWebHost
                 return Results.BadRequest();
             }
 
+            var initialGeneration = state.ContentGeneration;
+            var initialIdentity = source is IAuthoritativeSessionSource authoritative
+                ? await authoritative.InvokeWithCurrentSessionAsync(
+                    liveId => state.CaptureTaskIdentity(liveId), context.RequestAborted)
+                : null;
             var projection = await ui.ReadAsync(after, speechService.HostBusy, speechService.HostSpeaking, context.RequestAborted);
-            if (projection is null)
-            {
-                return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局" }, statusCode: 404);
-            }
-
-            var sessionStarted = projection.State is "Playing" or "Paused" or "Revealed" or "Completed";
-            await InvokeWithAuthoritativeSessionAsync(
+            return await InvokeWithAuthoritativeSessionAsync<IResult>(
                 source,
-                liveId => state.SetSessionStarted(projection.SessionId, sessionStarted, liveId),
+                liveId =>
+                {
+                    var identity = state.CaptureTaskIdentity(liveId);
+                    if ((initialIdentity is not null && initialIdentity != identity) ||
+                        (initialIdentity is null && initialGeneration != identity.Generation) ||
+                        (initialIdentity is not null && projection is not null && projection.SessionId != identity.SessionId))
+                    {
+                        return Results.Json(new { resyncRequired = true });
+                    }
+                    if (projection is null)
+                    {
+                        return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局" }, statusCode: 404);
+                    }
+
+                    var sessionStarted = projection.State is "Playing" or "Paused" or "Revealed" or "Completed";
+                    state.SetSessionStarted(projection.SessionId, sessionStarted, liveId);
+                    var innerContent = activeRootContent is SwitchableTabletContent sw && sw.Snapshot.Inner is { } inner
+                        ? inner
+                        : activeRootContent;
+                    var allRoles = innerContent.Roles.Select(r => r.RoleId).ToArray();
+                    var enrichedBase = projection with { ContentGeneration = identity.Generation };
+                    var enriched = enrichedBase with
+                    {
+                        Controls = state.IsAdmin(key) ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
+                        VoteProgress = coordinator.GetProgress(enrichedBase, allRoles),
+                        PublicGuideCount = innerContent.PublicHandbookPageCount,
+                        ReviewUnlocked = true,
+                        ReviewPageCount = innerContent.TruthPageCount,
+                    };
+                    return identity == state.CaptureTaskIdentity(liveId)
+                        ? Results.Json(enriched, UiJson)
+                        : Results.Json(new { resyncRequired = true });
+                },
                 context.RequestAborted);
-
-            var innerContent = activeRootContent is SwitchableTabletContent sw && sw.Snapshot.Inner is { } inner
-                ? inner
-                : activeRootContent;
-            var allRoles = innerContent.Roles.Select(r => r.RoleId).ToArray();
-            var enrichedBase = projection with { ContentGeneration = state.ContentGeneration };
-            var enriched = enrichedBase with
-            {
-                Controls = state.IsAdmin(key) ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
-                VoteProgress = coordinator.GetProgress(enrichedBase, allRoles),
-                PublicGuideCount = innerContent.PublicHandbookPageCount,
-                ReviewUnlocked = true,
-                ReviewPageCount = innerContent.TruthPageCount,
-            };
-
-            return Results.Json(enriched, UiJson);
         });
 
         app.MapRazorComponents<App>()

@@ -8,8 +8,9 @@ public static partial class TabletWebHost
     {
         app.MapGet("/tablet/floor", (TabletSpikeState state, TabletFloorQueue floor) =>
         {
-            var snapshot = floor.Read(state.ContentGeneration);
-            return Results.Json(new { version = snapshot.Version, queue = snapshot.Roles });
+            var generation = state.ContentGeneration;
+            var snapshot = floor.Read(generation);
+            return Results.Json(new { generation, version = snapshot.Version, queue = snapshot.Roles });
         });
 
         app.MapPost("/tablet/floor/{action}", (string action, TabletSpikeState state, TabletFloorQueue floor, HttpContext context) =>
