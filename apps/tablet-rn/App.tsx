@@ -6,6 +6,7 @@ import { AmbientBackdrop } from './src/components/AmbientBackdrop';
 import { AppState } from './src/data/appState';
 import { AppStateProvider, useAppState } from './src/data/AppStateContext';
 import type { Section, Stage } from './src/data/models';
+import { DownloadScreen } from './src/screens/DownloadScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { RolePickScreen } from './src/screens/RolePickScreen';
 import { Shell } from './src/screens/Shell';
@@ -72,6 +73,8 @@ function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolea
         app.stage === 'waitingStory' && app.online && app.api ? <LobbyScreen /> : <WaitingScreen />
       ) : app.stage === 'pickRole' ? (
         <RolePickScreen />
+      ) : app.readerCacheAvailable && !app.downloadSkipped && !app.downloadDisabled ? (
+        <DownloadScreen />
       ) : (
         <Shell />
       )}

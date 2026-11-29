@@ -183,6 +183,14 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     state.dispose();
   });
 
+  test('未拆封的角色本页也包含在下载路径中', () => {
+    const state = new AppState();
+    const paths = (state as unknown as { authorizedReaderPaths: (cat: typeof state.catalog, book: Record<string, unknown>) => Set<string> })
+      .authorizedReaderPaths(state.catalog, { sourcePageCount: 3, openedPages: 1 });
+    expect([...paths].filter(path => path.startsWith('/tablet/role/'))).toEqual(['/tablet/role/source/1', '/tablet/role/source/2', '/tablet/role/source/3']);
+    state.dispose();
+  });
+
   test('OfflineReaderCache 按服务端/设备/剧本/局/角色/代数/修订版严格隔离并校验 SHA-256', async () => {
     const cache = OfflineReaderCache.at(tmpDir);
     const scope = new ReaderCacheScope({
@@ -222,6 +230,22 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     await reopened.activate(scope, new Set([p2]));
     expect(reopened.has(p2)).toBe(false);
     expect(reopened.ready).toBe(0);
+  });
+
+  test('清除同时删除旧修订版和当前修订版文件', async () => {
+    const cache = OfflineReaderCache.at(tmpDir);
+    const scope = new ReaderCacheScope({ server: 'http://pc/', device: 'd', pkg: 'p', session: 's', role: 'r', generation: 1 });
+    const page = '/tablet/role/source/1';
+    await cache.activate(scope.withRevision('old'), new Set([page]));
+    await cache.prepare(async () => new Uint8Array([1]));
+    await cache.activate(scope.withRevision('new'), new Set([page]));
+    await cache.prepare(async () => new Uint8Array([2]));
+    expect(fs.readdirSync(tmpDir)).toHaveLength(4);
+    await cache.clear();
+    expect(fs.existsSync(tmpDir)).toBe(false);
+    expect(cache.ready).toBe(0);
+    await cache.activate(scope.withRevision('old'), new Set([page]));
+    expect(cache.has(page)).toBe(false);
   });
 
   test('已看过提交遇到 VersionConflict(409) 自动用最新版本重试一次', async () => {
@@ -268,3 +292,4 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     state.dispose();
   });
 });
+

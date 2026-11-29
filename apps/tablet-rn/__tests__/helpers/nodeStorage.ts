@@ -135,6 +135,11 @@ export class NodeFsReaderCacheStorage implements ReaderCacheStorage {
     ]);
   }
 
+  async clearAll(): Promise<void> {
+    await fs.promises.rm(this.directory, { recursive: true, force: true });
+    this.ready = false;
+  }
+
   fileUrl(key: string): string | null {
     const p = path.join(this.directory, `${key}.bin`).replace(/\\/g, '/');
     return p.startsWith('/') ? `file://${p}` : `file:///${p}`;

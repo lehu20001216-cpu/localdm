@@ -9,6 +9,7 @@ export interface ReaderCacheStorage {
   read(key: string): Promise<ReaderCacheRecord | null>;
   write(key: string, bytes: Uint8Array, digest: string): Promise<void>;
   remove(key: string): Promise<void>;
+  clearAll(): Promise<void>;
   fileUrl(key: string): string | null;
 }
 
@@ -131,6 +132,8 @@ export class MemoryReaderCacheStorage implements ReaderCacheStorage {
     this.records.delete(key);
   }
 
+  async clearAll(): Promise<void> { this.records.clear(); }
+
   fileUrl(): string | null {
     return null;
   }
@@ -228,6 +231,14 @@ export class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
         }
       }
     }
+  }
+
+  async clearAll(): Promise<void> {
+    const uri = await this.openDir();
+    const dir = new this.fsMod.Directory(uri);
+    if (dir.exists) dir.delete();
+    this.dirUri = null;
+    this.opening = null;
   }
 
   fileUrl(key: string): string | null {
@@ -350,6 +361,9 @@ export class OfflineReaderCache {
     }
     return sum;
   }
+
+  get authorizedPaths(): ReadonlySet<string> { return this.allowed; }
+  get readyPaths(): ReadonlySet<string> { return new Set(this.verified.keys()); }
 
   has(path: string): boolean {
     return this.allowed.has(path) && this.verified.has(path);
@@ -520,29 +534,17 @@ export class OfflineReaderCache {
   }
 
   async clear(): Promise<void> {
-    const scope = this.scope;
-    const paths = Array.from(this.allowed);
     this.cancel();
     this.verified.clear();
+    this.resolvedKeys.clear();
     this.lastError = null;
-    if (!scope) return;
-    const epoch = this.epoch;
-    const cleanup = this.resourceOperations.then(async () => {
-      for (const path of paths) {
-        try {
-          const hashedKey = await scope.key(path);
-          await this.store.remove(hashedKey);
-        } catch {
-          if (epoch === this.epoch) {
-            this.lastError = '部分离线文件未能清理。';
-          }
-        }
-      }
-    });
-    this.resourceOperations = cleanup.then(
-      () => {},
-      () => {},
-    );
-    await cleanup;
+    const cleanup = Promise.all([this.resourceOperations, this.snapshotOperations]).then(() => this.store.clearAll());
+    this.resourceOperations = cleanup.then(() => {}, () => {});
+    this.snapshotOperations = cleanup.then(() => {}, () => {});
+    try {
+      await cleanup;
+    } catch {
+      this.lastError = '部分离线文件未能清理。';
+    }
   }
 }
