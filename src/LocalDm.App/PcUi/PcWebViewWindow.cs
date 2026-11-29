@@ -45,6 +45,8 @@ public sealed class PcWebViewWindow : Window
     private static extern bool ReleaseCapture();
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativeMonitor.Pt lpPoint);
 
     public WebView2 Browser { get; } = new();
     public bool HasInitializationError { get; private set; }
@@ -244,7 +246,14 @@ public sealed class PcWebViewWindow : Window
                 {
                     if (_closed) return;
                     var hwnd = new WindowInteropHelper(this).Handle;
-                    if (hwnd != IntPtr.Zero) { ReleaseCapture(); SendMessage(hwnd, 0x00A1, (IntPtr)2, IntPtr.Zero); }
+                    if (hwnd != IntPtr.Zero)
+                    {
+                        var lParam = GetCursorPos(out var pt)
+                            ? (IntPtr)((pt.Y << 16) | (pt.X & 0xFFFF))
+                            : IntPtr.Zero;
+                        ReleaseCapture();
+                        SendMessage(hwnd, 0x00A1, (IntPtr)2, lParam);
+                    }
                 }));
                 return true;
             default: return false;
@@ -291,6 +300,7 @@ public sealed class PcWebViewWindow : Window
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsWebMessageEnabled = true;
+            core.Settings.IsNonClientRegionSupportEnabled = true;
             core.SetVirtualHostNameToFolderMapping("paletale.local", _assets, CoreWebView2HostResourceAccessKind.Deny);
             core.NavigationStarting += (_, e) =>
             {

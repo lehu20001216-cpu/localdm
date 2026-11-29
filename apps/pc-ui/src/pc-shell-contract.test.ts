@@ -15,6 +15,9 @@ describe('生产宿主快照契约',()=>{
   it('接受当前完整宿主快照，并拒绝未知字段和错误类型',()=>{
     expect(isShellSnapshot(snapshot)).toBe(true)
     expect(isShellSnapshot({...snapshot,tablet:{running:true,summary:'1 / 2',status:'ok',error:null,localUrl:'http://127.0.0.1:5188/',joinedRoles:['甲'],addresses:[],selectedAddress:null,roles:[],grantStatus:'',floorQueue:['甲']}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,tablet:{running:true,summary:'1 / 2',status:'ok',error:null,localUrl:'http://127.0.0.1:5188/',joinedRoles:['甲'],addresses:['http://192.168.1.101:5188/'],selectedAddress:'http://192.168.1.101:5188/',roles:[],grantStatus:'',floorQueue:['甲'],adminCount:0,qrCodeDataUrl:'data:image/png;base64,iVBORw0KGgo='}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,tablet:{running:true,summary:'1 / 2',status:'ok',error:null,localUrl:'http://127.0.0.1:5188/',joinedRoles:['甲'],addresses:[],selectedAddress:null,roles:[],grantStatus:'',qrCodeDataUrl:null}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,tablet:{running:true,summary:'1 / 2',status:'ok',error:null,localUrl:'http://127.0.0.1:5188/',joinedRoles:['甲'],addresses:[],selectedAddress:null,roles:[],grantStatus:'',qrCodeDataUrl:'http://evil'}})).toBe(false)
     const withDictation={...snapshot,setup:{...snapshot.setup,dictationAvailable:true,dictationMode:'PushToTalk',dictationVadSilenceMs:1200,dictationDevice:'USB Mic',microphones:['系统默认','USB Mic'],micTesting:true,micLevel:42.5}}
     expect(isShellSnapshot(withDictation)).toBe(true)
     expect(isShellSnapshot({...withDictation,setup:{...withDictation.setup,dictationMode:'Invalid'}})).toBe(false)

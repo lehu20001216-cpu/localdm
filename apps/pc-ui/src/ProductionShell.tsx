@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { FormEvent, KeyboardEvent, MouseEvent, MutableRefObject } from 'react'
+import type { KeyboardEvent, MouseEvent, MutableRefObject } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, Copy, Info, Maximize2,
-  Mic, Minus, Moon, MoreHorizontal, Plus, RotateCw, SlidersHorizontal, Square, Sun, X
+  Mic, Minus, Moon, MoreHorizontal, Plus, QrCode, RotateCw, SlidersHorizontal, Square, Sun, X
 } from 'lucide-react'
 import { Button, Choice, Hint, Status, Toggle } from './components/ui'
 import { Input } from './components/primitives/input'
@@ -36,6 +36,88 @@ function useMediaQuery(query: string): boolean {
     [query]
   )
   return useSyncExternalStore(subscribe, getSnapshot, () => false)
+}
+
+type VirtualKeyboardLike = {
+  overlaysContent: boolean
+  boundingRect?: DOMRectReadOnly
+  addEventListener?: (type: 'geometrychange', listener: () => void) => void
+  removeEventListener?: (type: 'geometrychange', listener: () => void) => void
+}
+
+const KEYBOARD_INSET_THRESHOLD_PX = 80
+
+function readKeyboardInset(): number {
+  if (typeof window === 'undefined') return 0
+  const vk = (navigator as Navigator & { virtualKeyboard?: VirtualKeyboardLike }).virtualKeyboard
+  const rect = vk?.boundingRect
+  const vkInset = rect && rect.height > 0
+    ? Math.max(0, Math.round(Math.min(rect.height, window.innerHeight - rect.top)))
+    : 0
+  const vv = window.visualViewport
+  const vvInset = vv && (vv.scale ?? 1) <= 1.01
+    ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
+    : 0
+  const inset = Math.max(vkInset, vvInset)
+  return inset >= KEYBOARD_INSET_THRESHOLD_PX ? inset : 0
+}
+
+function scrollFocusedFieldIntoView() {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement)) return
+  if (active.tagName !== 'TEXTAREA' && active.tagName !== 'INPUT' && !active.isContentEditable) return
+  if (typeof active.scrollIntoView === 'function') {
+    active.scrollIntoView({ block: 'nearest' })
+  }
+}
+
+function useKeyboardInset(): number {
+  const [inset, setInset] = useState(0)
+
+  useEffect(() => {
+    const vk = (navigator as Navigator & { virtualKeyboard?: VirtualKeyboardLike }).virtualKeyboard
+    if (vk) {
+      try { vk.overlaysContent = true } catch { /* 忽略受限环境只读异常 */ }
+    }
+
+    let raf = 0
+    const sync = () => {
+      const next = readKeyboardInset()
+      document.documentElement.style.setProperty('--kb-inset-js', `${next}px`)
+      setInset(prev => (prev === next ? prev : next))
+      if (next > 0) {
+        cancelAnimationFrame(raf)
+        raf = requestAnimationFrame(scrollFocusedFieldIntoView)
+      }
+    }
+
+    const onFocusIn = () => {
+      if (readKeyboardInset() > 0) {
+        cancelAnimationFrame(raf)
+        raf = requestAnimationFrame(scrollFocusedFieldIntoView)
+      }
+    }
+
+    sync()
+    const vv = window.visualViewport
+    vk?.addEventListener?.('geometrychange', sync)
+    vv?.addEventListener('resize', sync)
+    vv?.addEventListener('scroll', sync)
+    window.addEventListener('resize', sync)
+    document.addEventListener('focusin', onFocusIn)
+
+    return () => {
+      cancelAnimationFrame(raf)
+      vk?.removeEventListener?.('geometrychange', sync)
+      vv?.removeEventListener('resize', sync)
+      vv?.removeEventListener('scroll', sync)
+      window.removeEventListener('resize', sync)
+      document.removeEventListener('focusin', onFocusIn)
+      document.documentElement.style.removeProperty('--kb-inset-js')
+    }
+  }, [])
+
+  return inset
 }
 
 function isHostStatusWarning(status: string): boolean {
@@ -123,6 +205,25 @@ function posterGradient(title: string): string {
   let hash = 0
   for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) >>> 0
   return posterPalettes[hash % posterPalettes.length]
+}
+
+function TabletQrCard({ tablet, size }: { tablet: NonNullable<PcShellSnapshot['tablet']>; size: number }) {
+  if (!tablet.running || !tablet.qrCodeDataUrl) return null
+  const url = tablet.selectedAddress ?? tablet.localUrl
+  return (
+    <div className="fy-qr-card">
+      <div className="fy-qr-frame">
+        <img
+          className="fy-qr-img"
+          src={tablet.qrCodeDataUrl}
+          alt="平板扫码连接二维码"
+          width={size}
+          height={size}
+        />
+      </div>
+      <div className="fy-qr-url">{url}</div>
+    </div>
+  )
 }
 
 function TabletGrants({ state, run }: { state: PcShellSnapshot; run: Run }) {
@@ -249,7 +350,7 @@ function PhaseReel({ phases, advanceAction, run }: {
 
 function StageControlBody({
   state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, restartAction,
-  joinedRoles, totalSeats, unjoinedCount
+  joinedRoles, totalSeats, unjoinedCount, onOpenQr
 }: {
   state: PcShellSnapshot
   run: Run
@@ -263,6 +364,7 @@ function StageControlBody({
   joinedRoles: readonly string[]
   totalSeats: number
   unjoinedCount: number
+  onOpenQr?: () => void
 }) {
   const session = state.session
   const tablet = state.tablet
@@ -276,7 +378,12 @@ function StageControlBody({
         <>
           <h3>
             <span>平板</span>
-            <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
+              {tablet.running && tablet.qrCodeDataUrl && onOpenQr && (
+                <button type="button" className="fy-text-link" onClick={onOpenQr}>扫码</button>
+              )}
+            </span>
           </h3>
           {tablet.error && <p role="alert" className="error-text" style={{ fontSize: 13 }}>{tablet.error}</p>}
           {floorQueue.length > 0 && <p>发言队列：{floorQueue.map((name, i) => <span key={`${name}-${i}`}><strong>{i === 0 ? `当前：${name}` : name}</strong>{i < floorQueue.length - 1 ? ' → ' : ''}</span>)}</p>}
@@ -369,7 +476,7 @@ function StageControlBody({
 
 function ProductionHost({
   state, run, logOpen, narrowDrawer, stageControlOpen, setStageControlOpen,
-  model, effort, spaceHeldRef, pendingStopRef
+  model, effort, spaceHeldRef, pendingStopRef, onOpenQr
 }: {
   state: PcShellSnapshot
   run: Run
@@ -381,6 +488,7 @@ function ProductionHost({
   effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh'
   spaceHeldRef: MutableRefObject<boolean>
   pendingStopRef: MutableRefObject<boolean>
+  onOpenQr?: () => void
 }) {
   const [typingOpen, setTypingOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -580,6 +688,7 @@ function ProductionHost({
       joinedRoles={joinedRoles}
       totalSeats={totalSeats}
       unjoinedCount={unjoinedCount}
+      onOpenQr={onOpenQr}
     />
   )
 
@@ -1264,29 +1373,133 @@ function SettingTip({ label, tip }: { label: string; tip: string }) {
   )
 }
 
-export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run: Run }) {
+export function ProductionSettings({
+  state,
+  run,
+  effectiveLight,
+  onThemePreview,
+}: {
+  state: PcShellSnapshot
+  run: Run
+  effectiveLight?: boolean
+  onThemePreview?: (light: boolean) => void
+}) {
   const s = state.setup
-  const [value, setValue] = useState<PcSettingsInput>({
+  const [value, setValue] = useState<PcSettingsInput>(() => ({
     modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: s.lightTheme,
     zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard',
     dictationMode: s.dictationMode ?? 'Vad',
     dictationVadSilenceMs: s.dictationVadSilenceMs ?? 700,
     dictationDevice: s.dictationDevice ?? '系统默认',
-  })
-  const update = <K extends keyof PcSettingsInput,>(k: K, v: PcSettingsInput[K]) => setValue(old => ({ ...old, [k]: v }))
+  }))
+  const prevSetupRef = useRef(s)
+  const latestRef = useRef(value)
+  latestRef.current = value
+  const numTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    const prev = prevSetupRef.current
+    if (prev === s) return
+    prevSetupRef.current = s
+    setValue(old => {
+      const next = { ...old }
+      let changed = false
+      if (s.modelId !== prev.modelId) { next.modelId = s.modelId; changed = true }
+      if (s.voiceId !== prev.voiceId) { next.voiceId = s.voiceId; changed = true }
+      if (s.autoRead !== prev.autoRead) { next.autoRead = s.autoRead; changed = true }
+      if (s.lightTheme !== prev.lightTheme) { next.lightTheme = s.lightTheme; changed = true }
+      if (s.zoom !== prev.zoom) { next.zoom = s.zoom; changed = true }
+      if (s.contextTokens !== prev.contextTokens) { next.contextTokens = s.contextTokens; changed = true }
+      const curW = s.chatWidth ?? 'Standard'
+      if (curW !== (prev.chatWidth ?? 'Standard')) { next.chatWidth = curW; changed = true }
+      const curDm = s.dictationMode ?? 'Vad'
+      if (curDm !== (prev.dictationMode ?? 'Vad')) { next.dictationMode = curDm; changed = true }
+      const curVad = s.dictationVadSilenceMs ?? 700
+      if (curVad !== (prev.dictationVadSilenceMs ?? 700)) { next.dictationVadSilenceMs = curVad; changed = true }
+      const curDev = s.dictationDevice ?? '系统默认'
+      if (curDev !== (prev.dictationDevice ?? '系统默认')) { next.dictationDevice = curDev; changed = true }
+      if (changed) latestRef.current = next
+      return changed ? next : old
+    })
+  }, [s])
+
+  useEffect(() => () => {
+    if (numTimerRef.current !== null) window.clearTimeout(numTimerRef.current)
+  }, [])
+
   const micOptions = s.microphones && s.microphones.length > 0 ? s.microphones : ['系统默认']
   const activeMic = micOptions.includes(value.dictationDevice ?? '') ? (value.dictationDevice ?? '系统默认') : micOptions[0]
   const vadSilenceMs = value.dictationVadSilenceMs ?? 700
   const vadValid = Number.isSafeInteger(vadSilenceMs) && vadSilenceMs >= 300 && vadSilenceMs <= 3000
+  const tokensValid = Number.isSafeInteger(value.contextTokens) && value.contextTokens >= 8192 && value.contextTokens <= 2000000
+  const hasSelection = !!value.modelId && value.modelId !== 'none' && !!value.voiceId && value.voiceId !== 'none'
   const micLevel = Number.isFinite(s.micLevel) ? Math.min(100, Math.max(0, s.micLevel ?? 0)) : 0
-  function save(e: FormEvent) {
-    e.preventDefault()
-    if (!vadValid) return
-    void run({ command: 'settings.save', payload: { ...value, dictationDevice: activeMic } })
+  const activeLightTheme = effectiveLight ?? value.lightTheme
+  const baseZooms = [0.8, 1, 1.25, 1.5, 2]
+  const zoomOptions = (
+    Number.isFinite(value.zoom) && value.zoom >= 0.8 && value.zoom <= 2 && !baseZooms.includes(value.zoom)
+      ? [...baseZooms, value.zoom].sort((a, b) => a - b)
+      : baseZooms
+  ).map(v => ({ value: String(v), label: Math.round(v * 100) + '%' }))
+
+  function isValidInput(v: PcSettingsInput): boolean {
+    const vad = v.dictationVadSilenceMs ?? 700
+    return !s.busy &&
+      !!v.modelId && v.modelId !== 'none' &&
+      !!v.voiceId && v.voiceId !== 'none' &&
+      Number.isSafeInteger(v.contextTokens) && v.contextTokens >= 8192 && v.contextTokens <= 2000000 &&
+      Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
+  }
+
+  function persist(next: PcSettingsInput) {
+    if (numTimerRef.current !== null) {
+      window.clearTimeout(numTimerRef.current)
+      numTimerRef.current = null
+    }
+    if (!isValidInput(next)) return
+    const mic = micOptions.includes(next.dictationDevice ?? '') ? (next.dictationDevice ?? '系统默认') : micOptions[0]
+    void run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } })
+  }
+
+  function updateImmediate<K extends keyof PcSettingsInput>(k: K, v: PcSettingsInput[K]) {
+    const next = { ...latestRef.current, [k]: v }
+    latestRef.current = next
+    setValue(next)
+    persist(next)
+  }
+
+  function updateNumber(k: 'contextTokens' | 'dictationVadSilenceMs', v: number) {
+    const next = { ...latestRef.current, [k]: v }
+    latestRef.current = next
+    setValue(next)
+    if (numTimerRef.current !== null) {
+      window.clearTimeout(numTimerRef.current)
+      numTimerRef.current = null
+    }
+    if (isValidInput(next)) {
+      numTimerRef.current = window.setTimeout(() => {
+        numTimerRef.current = null
+        persist(latestRef.current)
+      }, 350)
+    }
+  }
+
+  function flushNumber(k: 'contextTokens' | 'dictationVadSilenceMs') {
+    if (numTimerRef.current !== null) {
+      window.clearTimeout(numTimerRef.current)
+      numTimerRef.current = null
+      persist(latestRef.current)
+      return
+    }
+    const cur = latestRef.current[k]
+    const savedVal = k === 'contextTokens' ? s.contextTokens : (s.dictationVadSilenceMs ?? 700)
+    if (cur !== savedVal) {
+      persist(latestRef.current)
+    }
   }
 
   return (
-    <form className="fy-settings" onSubmit={save}>
+    <div className="fy-settings">
       <div className="fy-settings-col">
         <h1>设置</h1>
 
@@ -1302,7 +1515,7 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
                 id="actual-model"
                 label="模型选择"
                 value={value.modelId || 'none'}
-                onChange={v => update('modelId', v)}
+                onChange={v => updateImmediate('modelId', v)}
                 options={[{ value: 'none', label: '未选择' }, ...s.models.filter(m => m.availability !== 'Unavailable').map(m => ({ value: m.id, label: cleanModelLabel(m.label) }))]}
               />
             </div>
@@ -1320,7 +1533,7 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
                 id="actual-voice"
                 label="朗读音色"
                 value={value.voiceId || 'none'}
-                onChange={v => update('voiceId', v)}
+                onChange={v => updateImmediate('voiceId', v)}
                 options={[{ value: 'none', label: '未选择' }, ...s.voices.map(v => ({ value: v.id, label: v.label }))]}
               />
             </div>
@@ -1328,13 +1541,23 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
           <div className="fy-row">
             <SettingTip label="自动朗读" tip="助手回复生成时自动流式朗读。" />
             <div className="fy-row-ctrl">
-              <Toggle id="actual-autoread" label="" checked={value.autoRead} onChange={v => update('autoRead', v)} />
+              <Toggle id="actual-autoread" label="" checked={value.autoRead} onChange={v => updateImmediate('autoRead', v)} />
             </div>
           </div>
           <div className="fy-row">
-            <SettingTip label="上下文长度" tip="单局对话与参考资料上下文令牌上限。" />
+            <SettingTip label="上下文长度" tip="单局对话与参考资料上下文令牌上限（8192–2000000）。" />
             <div className="fy-row-ctrl">
-              <Input id="actual-context" aria-label="上下文长度" type="number" min={8192} max={2000000} value={value.contextTokens} onChange={e => update('contextTokens', Number(e.target.value))} />
+              <Input
+                id="actual-context"
+                aria-label="上下文长度"
+                type="number"
+                min={8192}
+                max={2000000}
+                value={value.contextTokens}
+                onChange={e => updateNumber('contextTokens', Number(e.target.value))}
+                onBlur={() => flushNumber('contextTokens')}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); flushNumber('contextTokens') } }}
+              />
             </div>
           </div>
         </section>
@@ -1346,7 +1569,7 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
             <div className="fy-row-ctrl">
               <div className="fy-seg" role="group" aria-label="听写方式">
                 {([['Vad', '免按住自动分段'], ['PushToTalk', '手动按住/开关']] as const).map(([v, label]) => (
-                  <button key={v} type="button" aria-pressed={(value.dictationMode ?? 'Vad') === v} onClick={() => update('dictationMode', v)}>
+                  <button key={v} type="button" aria-pressed={(value.dictationMode ?? 'Vad') === v} onClick={() => updateImmediate('dictationMode', v)}>
                     {label}
                   </button>
                 ))}
@@ -1363,12 +1586,14 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
                 min={300}
                 max={3000}
                 value={vadSilenceMs}
-                onChange={e => update('dictationVadSilenceMs', Number(e.target.value))}
+                onChange={e => updateNumber('dictationVadSilenceMs', Number(e.target.value))}
+                onBlur={() => flushNumber('dictationVadSilenceMs')}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); flushNumber('dictationVadSilenceMs') } }}
               />
             </div>
           </div>
           <div className="fy-row">
-            <SettingTip label="麦克风设备" tip="选择桌上收音用的麦克风；改选后记得点保存设置" />
+            <SettingTip label="麦克风设备" tip="选择桌上收音用的麦克风，切换后立即生效" />
             <div className="fy-row-ctrl">
               <Button
                 type="button"
@@ -1383,7 +1608,7 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
                 id="actual-mic"
                 label="麦克风设备"
                 value={activeMic}
-                onChange={v => update('dictationDevice', v)}
+                onChange={v => updateImmediate('dictationDevice', v)}
                 options={micOptions}
               />
             </div>
@@ -1420,8 +1645,8 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
             <SettingTip label="主题" tip="在夜场深色与日场浅色之间切换。" />
             <div className="fy-row-ctrl">
               <div className="fy-seg" role="group" aria-label="主题">
-                <button type="button" aria-pressed={!value.lightTheme} onClick={() => update('lightTheme', false)}>夜场</button>
-                <button type="button" aria-pressed={value.lightTheme} onClick={() => update('lightTheme', true)}>日场</button>
+                <button type="button" aria-pressed={!activeLightTheme} onClick={() => { onThemePreview?.(false); updateImmediate('lightTheme', false) }}>夜场</button>
+                <button type="button" aria-pressed={activeLightTheme} onClick={() => { onThemePreview?.(true); updateImmediate('lightTheme', true) }}>日场</button>
               </div>
             </div>
           </div>
@@ -1430,7 +1655,7 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
             <div className="fy-row-ctrl">
               <div className="fy-seg" role="group" aria-label="对话宽度">
                 {([['Standard', '标准'], ['Wide', '宽'], ['Full', '全宽']] as const).map(([v, label]) => (
-                  <button key={v} type="button" aria-pressed={(value.chatWidth ?? 'Standard') === v} onClick={() => update('chatWidth', v)}>
+                  <button key={v} type="button" aria-pressed={(value.chatWidth ?? 'Standard') === v} onClick={() => updateImmediate('chatWidth', v)}>
                     {label}
                   </button>
                 ))}
@@ -1444,8 +1669,8 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
                 id="actual-zoom"
                 label="界面缩放"
                 value={String(value.zoom)}
-                onChange={v => update('zoom', Number(v))}
-                options={[0.8, 1, 1.25, 1.5, 2].map(v => ({ value: String(v), label: Math.round(v * 100) + '%' }))}
+                onChange={v => updateImmediate('zoom', Number(v))}
+                options={zoomOptions}
               />
             </div>
           </div>
@@ -1457,7 +1682,7 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
             <SettingTip label="局域网连接" tip="控制局域网平板同步服务的启停。" />
             <div className="fy-row-ctrl">
               <span style={{ color: state.tablet?.running ? 'var(--ok)' : 'var(--ink3)', fontSize: 14 }}>
-                {state.tablet?.running ? `已开 · ${state.tablet.localUrl.replace(/^https?:\/\//, '')}` : '已关闭'}
+                {state.tablet?.running ? `已开 · ${(state.tablet.selectedAddress ?? state.tablet.localUrl).replace(/^https?:\/\//, '')}` : '已关闭'}
               </span>
               <Button type="button" variant="outline" size="sm" disabled={!state.tablet} onClick={() => void run({ command: 'tablet.toggle', payload: {} })}>
                 {state.tablet?.running ? '关闭服务' : '开启服务'}
@@ -1481,12 +1706,20 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
                 </div>
               </div>
               <div className="fy-row">
-                <SettingTip label="连接快捷操作" tip={state.tablet.localUrl} />
+                <SettingTip label="连接快捷操作" tip={state.tablet.selectedAddress ?? state.tablet.localUrl} />
                 <div className="fy-row-ctrl">
                   <Button type="button" variant="outline" size="sm" onClick={() => void run({ command: 'tablet.copy', payload: {} })}>复制连接</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => void run({ command: 'tablet.open', payload: {} })}>打开连接</Button>
                 </div>
               </div>
+              {state.tablet.qrCodeDataUrl && (
+                <div className="fy-row fy-row-qr">
+                  <SettingTip label="平板扫码" tip="确保平板与电脑连同一 Wi-Fi，用平板端扫此二维码。" />
+                  <div className="fy-row-ctrl">
+                    <TabletQrCard tablet={state.tablet} size={176} />
+                  </div>
+                </div>
+              )}
               <TabletGrants state={state} run={run} />
             </>
           )}
@@ -1527,13 +1760,18 @@ export function ProductionSettings({ state, run }: { state: PcShellSnapshot; run
         </section>
 
         <footer className="fy-settings-foot">
-          <span role="status" className="muted">{s.status}</span>
-          <Button type="submit" disabled={s.busy || !value.modelId || value.modelId === 'none' || !value.voiceId || value.voiceId === 'none' || !vadValid}>
-            保存设置
-          </Button>
+          {!vadValid ? (
+            <span role="alert" className="error-text">停顿分段阈值须在 300 至 3000 毫秒之间。</span>
+          ) : !tokensValid ? (
+            <span role="alert" className="error-text">上下文长度须在 8192 至 2000000 之间。</span>
+          ) : !hasSelection ? (
+            <span role="status" className="muted">请先选择模型和音色，设置更改会自动生效并保存。</span>
+          ) : (
+            <span role="status" className="muted">{s.status || '更改后立即生效并自动保存'}</span>
+          )}
         </footer>
       </div>
-    </form>
+    </div>
   )
 }
 
@@ -1722,11 +1960,14 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
 
 export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const state = useSyncExternalStore(adapter.subscribeShell, adapter.getShellState, adapter.getShellState)
+  const keyboardInset = useKeyboardInset()
+  const keyboardOpen = keyboardInset > 0
   const [error, setError] = useState('')
   const [optimisticPage, setOptimisticPage] = useState<PcShellSnapshot['page'] | null>(null)
   const [optimisticLight, setOptimisticLight] = useState<boolean | null>(null)
   const [logOpen, setLogOpen] = useState(false)
   const [stageControlOpen, setStageControlOpen] = useState(false)
+  const [qrOpen, setQrOpen] = useState(false)
   const [modelOverride, setModelOverride] = useState('')
   const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high' | 'xhigh'>('default')
   const narrowDrawer = useMediaQuery('(max-width: 960px)')
@@ -1808,13 +2049,23 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     }
   }, [showStageControlTrigger, stageControlOpen])
 
+  useEffect(() => {
+    if (!state?.tablet?.running || !state.tablet.qrCodeDataUrl) {
+      setQrOpen(false)
+    }
+  }, [state?.tablet?.running, state?.tablet?.qrCodeDataUrl])
+
+  function isHeaderInteractiveTarget(target: EventTarget | null): boolean {
+    return target instanceof Element &&
+      !!target.closest('button, a, input, select, textarea, [role="button"], [data-slot="select-trigger"], .window-controls')
+  }
   function handleHeaderMouseDown(e: MouseEvent<HTMLElement>) {
-    if (e.button !== 0) return
-    if ((e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"]')) return
+    if (e.button !== 0 || e.detail > 1) return
+    if (isHeaderInteractiveTarget(e.target)) return
     void run({ command: 'window.drag', payload: {} })
   }
   function handleHeaderDoubleClick(e: MouseEvent<HTMLElement>) {
-    if ((e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"]')) return
+    if (isHeaderInteractiveTarget(e.target)) return
     void run({ command: 'window.maximize', payload: {} })
   }
   function navigate(id: 'library' | 'host' | 'settings') {
@@ -1826,16 +2077,20 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     const next = !effectiveLight
     setOptimisticLight(next)
     const s = state.setup
+    if (!s.modelId || s.modelId === 'none' || !s.voiceId || s.voiceId === 'none') return
     void run({
       command: 'settings.save',
       payload: {
         modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: next,
-        zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard'
+        zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard',
+        ...(s.dictationMode ? { dictationMode: s.dictationMode } : {}),
+        ...(s.dictationVadSilenceMs !== undefined ? { dictationVadSilenceMs: s.dictationVadSilenceMs } : {}),
+        ...(s.dictationDevice?.trim() ? { dictationDevice: s.dictationDevice } : {}),
       }
     })
   }
 
-  if (!state) return <div className="app-shell fy-shell"><p role="status" style={{ padding: 24 }}>正在连接宿主服务…</p></div>
+  if (!state) return <div className="app-shell fy-shell" data-keyboard-open={keyboardOpen ? 'true' : undefined}><p role="status" style={{ padding: 24 }}>正在连接宿主服务…</p></div>
 
   const candidates = state.setup.models.filter(m => m.availability !== 'Unavailable')
   const model = modelOverride || state.setup.modelId
@@ -1848,7 +2103,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   return (
     <TooltipProvider>
-      <div className="app-shell fy-shell" data-testid="production-app" data-theme={effectiveLight ? 'light' : 'dark'}>
+      <div
+        className="app-shell fy-shell"
+        data-testid="production-app"
+        data-theme={effectiveLight ? 'light' : 'dark'}
+        data-keyboard-open={keyboardOpen ? 'true' : undefined}
+      >
         <header className="app-bar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
           <div className="fy-mark" aria-hidden="true">
             <img src={logoUrl} alt="" />
@@ -1968,6 +2228,18 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               </button>
             )}
 
+            {state.tablet?.running && state.tablet.qrCodeDataUrl && (
+              <button
+                type="button"
+                className="fy-pill"
+                aria-label="平板扫码"
+                onClick={() => setQrOpen(true)}
+              >
+                <QrCode size={13} />
+                <span>平板扫码</span>
+              </button>
+            )}
+
             <Hint label="切换主题">
               <Button variant="ghost" size="icon" aria-label="切换主题" onClick={toggleTheme}>
                 {effectiveLight ? <Moon size={16} /> : <Sun size={16} />}
@@ -1998,15 +2270,59 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               effort={selectedEffort}
               spaceHeldRef={spaceHeldRef}
               pendingStopRef={pendingStopRef}
+              onOpenQr={() => setQrOpen(true)}
             />
           ) : effectivePage === 'settings' ? (
-            <ProductionSettings state={state} run={run} />
+            <ProductionSettings
+              state={state}
+              run={run}
+              effectiveLight={effectiveLight}
+              onThemePreview={setOptimisticLight}
+            />
           ) : effectivePage === 'wizard' ? (
             <ProductionWizard state={state} run={run} />
           ) : (
             <ProductionLibrary adapter={adapter} run={run} />
           )}
         </main>
+
+        {state.tablet?.running && state.tablet.qrCodeDataUrl && (
+          <Dialog open={qrOpen} onOpenChange={setQrOpen}>
+            <DialogContent className="fy-qr-dialog" showCloseButton={false}>
+              <header className="sheet-header">
+                <DialogTitle>平板扫码连接</DialogTitle>
+                <DialogClose asChild>
+                  <Button variant="ghost" size="icon" aria-label="关闭扫码窗口"><X size={18} /></Button>
+                </DialogClose>
+              </header>
+              <DialogDescription className="sr-only">用平板 App 扫描二维码连接本机局域网服务</DialogDescription>
+              <div className="fy-qr-dialog-body">
+                <TabletQrCard tablet={state.tablet} size={240} />
+                {(state.tablet.addresses?.length ?? 0) > 1 && (
+                  <div className="fy-qr-addr-pick">
+                    <Choice
+                      label="选择局域网地址"
+                      value={state.tablet.selectedAddress ?? state.tablet.localUrl}
+                      options={state.tablet.addresses ?? [state.tablet.localUrl]}
+                      onChange={v => {
+                        const row = state.tablet?.addresses?.indexOf(v) ?? -1
+                        if (row >= 0) void run({ command: 'tablet.edit', payload: { operation: 'address', row, column: 0, desired: true } })
+                      }}
+                    />
+                  </div>
+                )}
+                <p className="muted" style={{ textAlign: 'center', fontSize: 13 }}>
+                  请确保 iPad 与电脑连同一个 Wi-Fi，用平板端扫描上方二维码。
+                </p>
+                <div className="fy-qr-dialog-acts">
+                  <Button variant="outline" size="sm" onClick={() => void run({ command: 'tablet.copy', payload: {} })}>
+                    复制连接
+                  </Button>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
       </div>
     </TooltipProvider>
   )

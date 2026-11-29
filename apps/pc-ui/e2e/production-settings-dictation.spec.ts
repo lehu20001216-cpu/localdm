@@ -132,12 +132,15 @@ test('设置页可配置听写方式、停顿阈值、刷新与测试麦克风�
   await expect(page.getByRole('button', { name: '停止测试' })).toBeVisible()
   await expect(page.getByRole('progressbar', { name: '麦克风电平' })).toHaveAttribute('aria-valuenow', '72')
 
+  await expect(page.getByRole('button', { name: '保存设置' })).toHaveCount(0)
+
   await page.getByRole('button', { name: '手动按住/开关' }).click()
-  await page.getByRole('spinbutton', { name: '停顿分段阈值（毫秒）' }).fill('1500')
+  const vadInput = page.getByRole('spinbutton', { name: '停顿分段阈值（毫秒）' })
+  await vadInput.fill('1500')
+  await vadInput.blur()
   await page.locator('#actual-mic').click()
   await page.getByRole('option', { name: '阵列麦克风' }).click()
 
-  await page.getByRole('button', { name: '保存设置' }).click()
   await expect(page.getByRole('status')).toHaveText('设置已保存。')
   await expect(page.getByRole('button', { name: '测试麦克风' })).toBeVisible()
 

@@ -53,22 +53,49 @@ function createSnapshot(overrides?: Partial<PcShellSnapshot['setup']>): PcShellS
   }
 }
 
-describe('生产设置页语音听写设置', () => {
-  it('展示听写设置并在交互与保存时发出正确 IPC 命令', () => {
+describe('生产设置页即时生效与二维码展示', () => {
+  it('移除保存按钮，点击主题与听写设置立即自动保存并支持展示平板二维码', () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
       return true
     })
+    const onThemePreview = vi.fn()
+
+    const withTablet = createSnapshot()
+    withTablet.tablet = {
+      running: true,
+      summary: '',
+      status: '已开启',
+      error: null,
+      localUrl: 'http://127.0.0.1:5188/',
+      joinedRoles: [],
+      addresses: ['http://192.168.1.101:5188/'],
+      selectedAddress: 'http://192.168.1.101:5188/',
+      roles: [],
+      grantStatus: '',
+      floorQueue: [],
+      adminCount: 0,
+      qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    }
 
     const { rerender } = render(
       <TooltipProvider>
-        <ProductionSettings state={createSnapshot()} run={run} />
+        <ProductionSettings state={withTablet} run={run} onThemePreview={onThemePreview} />
       </TooltipProvider>
     )
 
+    expect(screen.queryByRole('button', { name: '保存设置' })).toBeNull()
+    expect(screen.getByAltText('平板扫码连接二维码')).toBeTruthy()
+    expect(screen.getByText('已开 · 192.168.1.101:5188/')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '日场' }))
+    expect(onThemePreview).toHaveBeenCalledWith(true)
+    expect(sent.at(-1)).toMatchObject({ command: 'settings.save', payload: { lightTheme: true } })
+
     fireEvent.click(screen.getByRole('button', { name: '手动按住/开关' }))
     fireEvent.change(screen.getByLabelText('停顿分段阈值（毫秒）'), { target: { value: '1250' } })
+    fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
     fireEvent.click(screen.getByRole('button', { name: '刷新' }))
     fireEvent.click(screen.getByRole('button', { name: '测试麦克风' }))
 
@@ -83,18 +110,22 @@ describe('生产设置页语音听写设置', () => {
     expect(screen.getByRole('button', { name: '停止测试' })).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: '麦克风电平' }).getAttribute('aria-valuenow')).toBe('64')
 
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
-    const saveReq = sent.find(r => r.command === 'settings.save')
-    expect(saveReq).toBeDefined()
-    if (saveReq && saveReq.command === 'settings.save') {
-      expect(saveReq.payload.dictationMode).toBe('PushToTalk')
-      expect(saveReq.payload.dictationVadSilenceMs).toBe(1250)
-      expect(saveReq.payload.dictationDevice).toBe('系统默认')
+    const lastSave = [...sent].reverse().find(r => r.command === 'settings.save')
+    expect(lastSave).toBeDefined()
+    if (lastSave && lastSave.command === 'settings.save') {
+      expect(lastSave.payload.lightTheme).toBe(true)
+      expect(lastSave.payload.dictationMode).toBe('PushToTalk')
+      expect(lastSave.payload.dictationVadSilenceMs).toBe(1250)
+      expect(lastSave.payload.dictationDevice).toBe('系统默认')
     }
   })
 
-  it('阈值超范围时禁用保存且不提交', () => {
-    const run = vi.fn(async () => true)
+  it('阈值超范围时弹出提示且不自动提交保存', () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
     render(
       <TooltipProvider>
         <ProductionSettings state={createSnapshot()} run={run} />
@@ -102,7 +133,8 @@ describe('生产设置页语音听写设置', () => {
     )
 
     fireEvent.change(screen.getByLabelText('停顿分段阈值（毫秒）'), { target: { value: '200' } })
-    const saveBtn = screen.getByRole('button', { name: '保存设置' }) as HTMLButtonElement
-    expect(saveBtn.disabled).toBe(true)
+    fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
+    expect(screen.getByRole('alert').textContent).toContain('300 至 3000')
+    expect(sent.some(r => r.command === 'settings.save')).toBe(false)
   })
 })

@@ -375,7 +375,8 @@ test('模型不可用或未选模型时的禁用态提示与交互保护', async
       setup: { modelId: 'none' }
     })
   })
-  await expect(page.getByRole('button', { name: '保存设置' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '保存设置' })).toHaveCount(0)
+  await expect(page.getByRole('status')).toContainText('请先选择模型和音色')
 })
 
 test('听写中 isListening 与 dictationPartial 实时反馈、取消及结果填入', async ({ page }) => {

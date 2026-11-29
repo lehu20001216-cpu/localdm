@@ -212,6 +212,8 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
   flex-direction: column;
   width: 100%;
   height: 100%;
+  --kb-inset: max(env(keyboard-inset-height, 0px), var(--kb-inset-js, 0px));
+  padding-bottom: var(--kb-inset);
   overflow: hidden;
 }
 
@@ -314,6 +316,20 @@ p { overflow-wrap: anywhere; }
   gap: 24px;
   background: transparent;
   flex: none;
+  app-region: drag;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.app-bar button,
+.app-bar a,
+.app-bar input,
+.app-bar select,
+.app-bar textarea,
+.app-bar [role="button"],
+.app-bar [data-slot="select-trigger"],
+.app-bar .window-controls {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
 }
 .brand { flex: none; display: flex; align-items: center; gap: 10px; font-weight: 600; white-space: nowrap; }
 .brand-mark { width: 26px; height: 26px; flex: none; display: block; object-fit: contain; border-radius: 7px; }
@@ -1030,7 +1046,52 @@ body:has(.fy-poster-empty) .fy-import-top { display: none; }
 }
 .fy-fold > summary::-webkit-details-marker { display: none; }
 .fy-fold-body { padding-top: 12px; display: grid; gap: 10px; }
-.fy-settings-foot { display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding-top: 6px; }
+.fy-settings-foot { display: flex; align-items: center; justify-content: flex-start; gap: 16px; padding-top: 6px; min-height: 24px; font-size: 13px; }
+.fy-row-qr { align-items: flex-start; }
+.fy-qr-card { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.fy-qr-frame {
+  background: #ffffff;
+  padding: 12px;
+  border-radius: 12px;
+  display: inline-flex;
+  box-shadow: 0 2px 10px rgb(0 0 0 / .18);
+}
+.fy-qr-img { display: block; image-rendering: pixelated; }
+.fy-qr-url { font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: center; }
+[data-slot=dialog-content].fy-qr-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: min(400px, calc(100% - 32px));
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+}
+.fy-qr-dialog > .sheet-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--line);
+  background: var(--layer-field);
+  font-weight: 600;
+}
+.fy-qr-dialog-body {
+  padding: 20px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.fy-qr-addr-pick { width: 100%; display: flex; justify-content: center; }
+.fy-qr-addr-pick [data-slot=select-trigger] { min-width: 240px; }
+.fy-qr-dialog-acts { display: flex; gap: 10px; }
 
 /* ================= 生产端 · 导入向导 ================= */
 .fy-wizard {
@@ -1533,4 +1594,39 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
   .fy-fr { min-height: 48px; padding: 6px 8px; }
   .fy-poster { height: clamp(160px, calc(100vh - 180px), 240px); }
   .fy-poster.big { height: clamp(200px, calc(100vh - 140px), 300px); }
+}
+.app-shell[data-keyboard-open=true] {
+  --chrome-height: 44px;
+}
+.app-shell[data-keyboard-open=true] .fy-stage-wrap {
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+.app-shell[data-keyboard-open=true] .fy-chapter h1 {
+  font-size: clamp(20px, 3.2vh, 32px);
+  margin-top: 2px;
+}
+.app-shell[data-keyboard-open=true] .fy-chapter-k {
+  font-size: 12px;
+}
+.app-shell[data-keyboard-open=true] .fy-stage-scroll {
+  min-height: 0;
+  padding-block: 4px;
+}
+.app-shell[data-keyboard-open=true] .fy-call-dock {
+  padding-bottom: 6px;
+  gap: 6px;
+}
+.app-shell[data-keyboard-open=true] .fy-call-btn,
+.app-shell[data-keyboard-open=true] .fy-call-ring {
+  width: 44px;
+  height: 44px;
+}
+.app-shell[data-keyboard-open=true] .fy-reel {
+  min-height: 44px;
+  margin-bottom: 6px;
+}
+.app-shell[data-keyboard-open=true] .fy-fr {
+  min-height: 44px;
+  padding: 4px 8px;
 }

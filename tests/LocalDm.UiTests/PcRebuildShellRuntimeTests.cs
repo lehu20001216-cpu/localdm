@@ -115,4 +115,22 @@ public sealed class PcRebuildShellRuntimeTests
                 try { Directory.Delete(profile, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         });
+
+    [Fact]
+    public Task WindowDragCommandIsForwardedToHostWindowHandler() =>
+        UiScaleVisualTests.WithHostWindowAsync((_, shell) =>
+        {
+            PcRequest? forwarded = null;
+            var router = new PcShellCommandRouter(shell, windowCommands: req =>
+            {
+                forwarded = req;
+                return req.Command == PcCommand.WindowDrag;
+            });
+            var receipt = Assert.IsType<PcCommandReceipt>(router.Dispatch(new PcRequest(Guid.NewGuid(), Guid.NewGuid(), 0, PcCommand.WindowDrag, null)));
+            Assert.True(receipt.Accepted);
+            Assert.Equal("WindowDrag", receipt.Command);
+            Assert.NotNull(forwarded);
+            Assert.Equal(PcCommand.WindowDrag, forwarded!.Command);
+            return Task.CompletedTask;
+        });
 }

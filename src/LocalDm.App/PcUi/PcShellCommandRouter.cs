@@ -49,7 +49,7 @@ public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabl
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
-    IReadOnlyList<string>? FloorQueue = null, int AdminCount = 0);
+    IReadOnlyList<string>? FloorQueue = null, int AdminCount = 0, string? QrCodeDataUrl = null);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -142,7 +142,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
                 tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
                     new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
-                tablet.PrivateGrantStatus, tablet.FloorQueue, tablet.AdminCount));
+                tablet.PrivateGrantStatus, tablet.FloorQueue, tablet.AdminCount, tablet.QrCodeDataUrl));
     }
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
@@ -210,7 +210,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.VoiceToggle => Run(host.ToggleDictationCommand, host.DictationAvailable),
             PcCommand.VoiceCancel => CancelVoice(),
             PcCommand.VoiceStopReading => host.StopReadingOnly(),
-            PcCommand.WindowZoom or PcCommand.WindowMinimize or PcCommand.WindowMaximize or PcCommand.WindowClose =>
+            PcCommand.WindowZoom or PcCommand.WindowMinimize or PcCommand.WindowMaximize or PcCommand.WindowClose or PcCommand.WindowDrag =>
                 windowCommands?.Invoke(request) == true,
             _ => false
         };

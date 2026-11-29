@@ -325,3 +325,91 @@ test('刚打开时命令撞上版本号变化被宿主丢弃，界面自动重�
   expect(sent.filter(c => c === 'session.release')).toHaveLength(2)
   await expect(page.getByText('刚才的操作没有生效')).toHaveCount(0)
 })
+
+test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await bootProductionHost(page)
+
+  const headerStyles = await page.evaluate(() => {
+    const header = document.querySelector('.app-bar')!
+    const navBtn = header.querySelector('.nav-button')!
+    const winControls = header.querySelector('.window-controls')!
+    const getRegion = (el: Element) => {
+      const s = getComputedStyle(el)
+      return s.getPropertyValue('app-region') || s.getPropertyValue('-webkit-app-region')
+    }
+    return {
+      header: getRegion(header),
+      navBtn: getRegion(navBtn),
+      winControls: getRegion(winControls)
+    }
+  })
+  expect(headerStyles.header).toBe('drag')
+  expect(headerStyles.navBtn).toBe('no-drag')
+  expect(headerStyles.winControls).toBe('no-drag')
+
+  await page.evaluate(() => (window as unknown as { __testBridge: { clearCommands: () => void } }).__testBridge.clearCommands())
+  await page.getByRole('button', { name: '记录', exact: true }).click()
+  const afterButtonClick = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
+  expect(afterButtonClick).not.toContain('window.drag')
+
+  const headerBox = (await page.locator('.app-bar').boundingBox())!
+  const navBox = (await page.locator('.app-nav').boundingBox())!
+  const metaBox = (await page.locator('.fy-session-meta').boundingBox())!
+  const dragX = Math.round((navBox.x + navBox.width + metaBox.x) / 2)
+  const dragY = Math.round(headerBox.y + headerBox.height / 2)
+
+  await page.mouse.move(dragX, dragY)
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.locator('.app-bar').dispatchEvent('dblclick', { bubbles: true })
+
+  await expect.poll(async () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())).toEqual(
+    expect.arrayContaining(['window.drag', 'window.maximize'])
+  )
+})
+
+test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区', async ({ page }) => {
+  await page.addInitScript(() => {
+    const listeners = new Set<() => void>()
+    let rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }
+    Object.defineProperty(navigator, 'virtualKeyboard', {
+      configurable: true,
+      value: {
+        overlaysContent: false,
+        get boundingRect() { return rect },
+        addEventListener: (_type: string, cb: () => void) => listeners.add(cb),
+        removeEventListener: (_type: string, cb: () => void) => listeners.delete(cb)
+      }
+    })
+    Object.defineProperty(window, '__simulateVirtualKeyboard', {
+      value: (height: number) => {
+        const vh = window.innerHeight
+        rect = height > 0
+          ? { x: 0, y: vh - height, width: window.innerWidth, height, top: vh - height, right: window.innerWidth, bottom: vh, left: 0 }
+          : { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }
+        listeners.forEach(fn => fn())
+      }
+    })
+  })
+
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await bootProductionHost(page)
+  await page.getByRole('button', { name: '打字', exact: true }).click()
+
+  const composer = page.getByTestId('composer')
+  await expect(composer).toBeVisible()
+  const beforeBox = (await composer.boundingBox())!
+  expect(beforeBox.y + beforeBox.height).toBeGreaterThan(500)
+
+  await page.evaluate(() => (window as unknown as { __simulateVirtualKeyboard: (h: number) => void }).__simulateVirtualKeyboard(320))
+  await expect(page.getByTestId('production-app')).toHaveAttribute('data-keyboard-open', 'true')
+
+  const afterBox = (await composer.boundingBox())!
+  expect(afterBox.y).toBeGreaterThanOrEqual(0)
+  expect(afterBox.y + afterBox.height).toBeLessThanOrEqual(400)
+  expect(afterBox.y).toBeLessThan(beforeBox.y)
+
+  await page.evaluate(() => (window as unknown as { __simulateVirtualKeyboard: (h: number) => void }).__simulateVirtualKeyboard(0))
+  await expect(page.getByTestId('production-app')).not.toHaveAttribute('data-keyboard-open', 'true')
+})

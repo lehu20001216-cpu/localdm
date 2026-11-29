@@ -11,6 +11,7 @@
 
 [CmdletBinding()]
 param(
+    [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\LocalDm'),
     [string]$BackupDir = (Join-Path $env:LOCALAPPDATA 'Programs\LocalDm.dev-backup'),
     [string]$Configuration = 'Release',
@@ -21,7 +22,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = $RepoRoot
 $publishDir = Join-Path $repoRoot 'artifacts\publish\win-x64'
 
 # 进程检查：同步或回滚前确保没有占用安装目录文件的进程

@@ -28,6 +28,7 @@ public sealed class PcRebuildWebView2SecurityTests
             Assert.False(browser.Settings.AreHostObjectsAllowed);
             Assert.False(browser.Settings.AreDevToolsEnabled);
             Assert.False(browser.Settings.AreDefaultContextMenusEnabled);
+            Assert.True(browser.Settings.IsNonClientRegionSupportEnabled);
             await browser.ExecuteScriptAsync("""
                 window.responses=[];
                 chrome.webview.addEventListener('message', e=>window.responses.push(e.data));

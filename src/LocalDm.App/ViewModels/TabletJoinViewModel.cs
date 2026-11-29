@@ -47,6 +47,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private IReadOnlyList<JoinedRole> _joinedRoles = [];
     private string? _selectedAddress;
     private BitmapImage? _qrCode;
+    private string? _qrCodeDataUrl;
     private volatile bool _disposed;
     private readonly string? _grantStorePath;
     private readonly object _dictationGate = new();
@@ -167,6 +168,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     /// <summary>已认领的角色，每个带「释放」：平板丢了 Cookie 认不回角色时，在电脑上放开它重新认领。</summary>
     public IReadOnlyList<JoinedRole> JoinedRoles { get => _joinedRoles; private set => SetProperty(ref _joinedRoles, value); }
     public BitmapImage? QrCode { get => _qrCode; private set => SetProperty(ref _qrCode, value); }
+    public string? QrCodeDataUrl { get => _qrCodeDataUrl; private set => SetProperty(ref _qrCodeDataUrl, value); }
     public string? SelectedAddress
     {
         get => _selectedAddress;
@@ -174,7 +176,17 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         {
             if (SetProperty(ref _selectedAddress, value))
             {
-                QrCode = value is null ? null : CreateQrCode(value);
+                if (value is null)
+                {
+                    QrCode = null;
+                    QrCodeDataUrl = null;
+                }
+                else
+                {
+                    var bytes = PngByteQRCodeHelper.GetQRCode(value, QRCodeGenerator.ECCLevel.M, 8);
+                    QrCode = DecodeQrBitmap(bytes);
+                    QrCodeDataUrl = "data:image/png;base64," + Convert.ToBase64String(bytes);
+                }
             }
         }
     }
@@ -453,9 +465,14 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a) && !a.ToString().StartsWith("169.254.", StringComparison.Ordinal))
         .Distinct();
 
-    public static BitmapImage CreateQrCode(string url)
+    public static BitmapImage CreateQrCode(string url) =>
+        DecodeQrBitmap(PngByteQRCodeHelper.GetQRCode(url, QRCodeGenerator.ECCLevel.M, 8));
+
+    public static string CreateQrCodeDataUrl(string url) =>
+        "data:image/png;base64," + Convert.ToBase64String(PngByteQRCodeHelper.GetQRCode(url, QRCodeGenerator.ECCLevel.M, 8));
+
+    private static BitmapImage DecodeQrBitmap(byte[] bytes)
     {
-        var bytes = PngByteQRCodeHelper.GetQRCode(url, QRCodeGenerator.ECCLevel.M, 8);
         using var stream = new MemoryStream(bytes);
         var image = new BitmapImage();
         image.BeginInit();
