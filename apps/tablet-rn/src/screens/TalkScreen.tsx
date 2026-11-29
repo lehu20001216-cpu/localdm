@@ -38,6 +38,7 @@ import { useAppState } from '../data/AppStateContext';
 import type { PublicMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
 import { finishVoiceInputTask } from '../data/voiceInputTask';
+import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
 
@@ -104,7 +105,9 @@ export function TalkScreen() {
   const tapMode = app.talkMode === 'tap';
   const stopRef = useRef<() => Promise<void>>(async () => {});
 
-  const recorder = useAudioRecorder(PCM_16K_PRESET);
+  const expoRecorder = useAudioRecorder(PCM_16K_PRESET);
+  const androidRecorder = useAndroidPcmRecorder();
+  const recorder = androidRecorder ?? expoRecorder;
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
   const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
@@ -198,6 +201,9 @@ export function TalkScreen() {
       if (!isPreparing() || !current()) {
         finishPreparation();
         return;
+      }
+      if (Platform.OS === 'android' && !androidRecorder) {
+        throw new Error('安卓 PCM 录音模块不可用');
       }
       await recorder.prepareToRecordAsync();
       if (!isPreparing() || !current()) {
