@@ -202,14 +202,13 @@ public static partial class TabletWebHost
             var key = TabletSessions.KeyFor(context) ?? TabletSessions.Issue(context);
             if (!state.AuthenticateDevice(key, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
                 return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据不匹配。" }, statusCode: 403);
-            var result = source is IAuthoritativeSessionSource
-                ? await InvokeWithAuthoritativeSessionAsync(source, liveId =>
-                {
-                    var claimed = state.TryClaimDetailed(key, roleId);
-                    if (claimed == TabletSpikeState.ClaimResult.Claimed) state.JoinCurrentSession(key, liveId);
-                    return claimed;
-                }, context.RequestAborted)
-                : state.TryClaimDetailed(key, roleId);
+            // 探针也可能提供非空会话 ID；认领成功和加入记录必须走同一条会话来源。
+            var result = await InvokeWithAuthoritativeSessionAsync(source, liveId =>
+            {
+                var claimed = state.TryClaimDetailed(key, roleId);
+                if (claimed == TabletSpikeState.ClaimResult.Claimed) state.JoinCurrentSession(key, liveId);
+                return claimed;
+            }, context.RequestAborted);
             if (result == TabletSpikeState.ClaimResult.NotFound)
             {
                 return Results.NotFound();

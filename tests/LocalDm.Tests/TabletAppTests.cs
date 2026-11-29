@@ -426,7 +426,7 @@ public sealed class TabletAppTests : IDisposable
     }
 
     [Fact]
-    public async Task Handbook_pages_are_available_only_to_sessions_with_a_claimed_role()
+    public async Task Handbook_pages_are_available_to_joined_devices_without_a_claim()
     {
         using var host = TabletBlazorHost.Start(RepoRoot("LocalDm.Tablet.csproj"));
         var baseAddress = new Uri($"http://127.0.0.1:{PortOf(host)}");
@@ -438,8 +438,11 @@ public sealed class TabletAppTests : IDisposable
             (await anonymous.GetAsync(new Uri(baseAddress, "/tablet/handbook/source/1"), ct)).StatusCode);
 
         var client = NewClient(baseAddress);
-        await client.GetAsync("/", ct); // 拿到会话 Cookie，但还没认领角色
+        await client.GetAsync("/", ct); // 拿到会话 Cookie，但还没加入当前局
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
+        using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+        Assert.Equal("", catalog.RootElement.GetProperty("mine").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
 
         Assert.Equal(
             HttpStatusCode.OK,

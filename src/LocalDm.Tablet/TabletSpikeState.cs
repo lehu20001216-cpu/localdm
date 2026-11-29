@@ -129,16 +129,19 @@ public sealed class TabletSpikeState
         }
     }
 
+    // 加入和读取使用同一个权威 ID 快照，不提前同步全局会话（首次发言负责同步）。
+    private TabletTaskIdentity CaptureJoinedIdentity(string key, string liveId) =>
+        CaptureCurrentTaskIdentity(key) with { SessionId = liveId, RoleId = null, ClaimEpoch = 0 };
+
     // 加入当前局只记录内存身份，不改变角色认领或持久凭据。
     public void JoinCurrentSession(string key, string liveId)
     {
         lock (_claimGate)
         {
-            // liveId 来自权威会话回调；加入记录不应提前同步全局会话（首次发言负责同步）。
-            var identity = CaptureCurrentTaskIdentity(key) with { SessionId = liveId };
+            var identity = CaptureJoinedIdentity(key, liveId);
             if (StoryState != TabletStoryState.Ready ||
                 Content is SwitchableTabletContent switching && switching.IsTransitioning) return;
-            Session(key).JoinedIdentity = identity with { RoleId = null, ClaimEpoch = 0 };
+            Session(key).JoinedIdentity = identity;
         }
     }
 
@@ -147,16 +150,14 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            var identity = CaptureTaskIdentity(liveId, key) with { RoleId = null, ClaimEpoch = 0 };
+            var identity = CaptureJoinedIdentity(key, liveId);
             var (storyState, activeContent) = ResolveActiveContent();
             if (storyState != TabletStoryState.Ready || activeContent is null ||
                 Content is SwitchableTabletContent switching && switching.IsTransitioning ||
                 !_sessions.TryGetValue(key, out var entry)) return (identity, null);
-            // 独立探针没有桌面 SessionId；保留其旧的已认领访问契约。
+            // 独立包探针可能没有桌面 SessionId，但也必须显式加入，不能仅凭认领绕过检查。
             if (identity.SessionId.Length == 0 && !allowStaticProbe) return (identity, null);
-            if (entry.JoinedIdentity != identity &&
-                !(allowStaticProbe && identity.SessionId.Length == 0 && entry.RoleId is not null))
-                return (identity, null);
+            if (entry.JoinedIdentity != identity) return (identity, null);
             return (identity, activeContent);
         }
     }

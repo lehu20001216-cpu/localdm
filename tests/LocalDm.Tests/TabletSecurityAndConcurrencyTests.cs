@@ -270,6 +270,36 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public async Task Non_authoritative_nonempty_feed_claim_joins_before_first_handbook_read_and_expires_on_change()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        content.Set(new ExportContent(1, false));
+        var app = TabletWebHost.Create(content, new SpikePublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "staticmanual123456789");
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            Assert.Equal(new byte[] { 1 }, await client.GetByteArrayAsync("/tablet/handbook/source/1", ct));
+            content.Set(new ExportContent(2, false));
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
+            using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            Assert.Equal("", catalog.RootElement.GetProperty("mine").GetString());
+            Assert.Equal(new byte[] { 2 }, await client.GetByteArrayAsync("/tablet/handbook/source/1", ct));
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Joined_authenticated_unclaimed_device_can_read_handbook_and_truth_but_old_session_cannot()
     {
         var ct = TestContext.Current.CancellationToken;
