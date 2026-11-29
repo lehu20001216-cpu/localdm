@@ -51,6 +51,9 @@ export function GlassSurface({
   const app = useAppState();
   const glassPref = overrideGlassStyle ?? app.glassStyle;
   const alpha = 0.62;
+  // Android SDK 58 的真实背景模糊要求 BlurTargetView，不能直接沿用旧 experimentalBlurMethod。
+  // 先统一使用较不透明的渐变兜底，避免不同 GPU 上的模糊失效及滚动掉帧。
+  const androidFallback = Platform.OS === 'android' && glassPref !== 'solid';
 
   const supportsNativeGlass =
     Platform.OS === 'ios' &&
@@ -143,8 +146,8 @@ export function GlassSurface({
       <LinearGradient
         pointerEvents="none"
         colors={[
-          tintColor ?? `rgba(${baseRgb}, ${Math.min(1, topAlpha).toFixed(2)})`,
-          `rgba(${baseRgb}, ${Math.min(1, bottomAlpha).toFixed(2)})`,
+          tintColor ?? `rgba(${baseRgb}, ${Math.min(1, androidFallback ? Math.max(topAlpha, palette.isDark ? 0.72 : 0.82) : topAlpha).toFixed(2)})`,
+          `rgba(${baseRgb}, ${Math.min(1, androidFallback ? Math.max(bottomAlpha, palette.isDark ? 0.58 : 0.70) : bottomAlpha).toFixed(2)})`,
         ]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
