@@ -1,0 +1,702 @@
+import {
+  IOSOutputFormat,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
+import { File } from 'expo-file-system';
+import * as Haptics from 'expo-haptics';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
+import { AppIcon } from '../components/AppIcon';
+import { GlassSurface } from '../components/GlassSurface';
+import { SegmentedControl } from '../components/SegmentedControl';
+import { useKeyboardInset } from '../components/useKeyboardInset';
+import { useAppState } from '../data/AppStateContext';
+import type { PublicMessage } from '../data/models';
+import { useTheme } from '../theme/ThemeContext';
+import { MOTION, SHAPE } from '../theme/tokens';
+
+const PCM_16K_PRESET = {
+  ...RecordingPresets.HIGH_QUALITY,
+  extension: Platform.OS === 'ios' ? '.wav' : RecordingPresets.HIGH_QUALITY.extension,
+  sampleRate: 16000,
+  numberOfChannels: 1,
+  ios: {
+    ...RecordingPresets.HIGH_QUALITY.ios,
+    outputFormat: IOSOutputFormat.LINEARPCM,
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    linearPCMBitDepth: 16,
+    linearPCMIsBigEndian: false,
+    linearPCMIsFloat: false,
+  },
+};
+
+function renderMarkdownBold(text: string, baseColor: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <Text key={idx} style={{ fontWeight: '700', color: baseColor }}>
+          {part.slice(2, -2)}
+        </Text>
+      );
+    }
+    return <Text key={idx}>{part}</Text>;
+  });
+}
+
+/**
+ * 公开对话页（对照 a-glass/12.png、13.png）：
+ * 剧场大字幕式主持人回应、输入框旁同尺寸麦克风按钮。
+ */
+export function TalkScreen() {
+  const app = useAppState();
+  const keyboardInset = useKeyboardInset();
+  // 输入栏默认在底部胶囊上方 94；键盘起来时抬到键盘上方 12
+  const inputLiftStyle = useAnimatedStyle(() => ({
+    bottom: Math.max(94, keyboardInset.value + 12),
+  }));
+  const palette = useTheme();
+  const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
+
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceInsertion, setVoiceInsertion] = useState<{ before: string; after: string } | null>(null);
+  const [statusTip, setStatusTip] = useState<string | null>(null);
+  const [secs, setSecs] = useState(0);
+  const [fieldW, setFieldW] = useState(0);
+  const [reveal, setReveal] = useState<{ before: string; added: string; count: number } | null>(null);
+  const tapMode = app.talkMode === 'tap';
+  const stopRef = useRef<() => Promise<void>>(async () => {});
+
+  const recorder = useAudioRecorder(PCM_16K_PRESET);
+  const recorderRef = useRef(recorder);
+  recorderRef.current = recorder;
+  const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
+  const draftRef = useRef('');
+  const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const isPreparing = () => recordingRef.current === 'preparing';
+  const wasCancelled = () => recordingRef.current === 'cancelled';
+  const updateDraft = (value: string) => {
+    draftRef.current = value;
+    setDraft(value);
+  };
+  useEffect(() => () => {
+    mountedRef.current = false;
+    if (tipTimer.current) clearTimeout(tipTimer.current);
+    if (recordingRef.current === 'preparing') recordingRef.current = 'cancelled';
+    if (recordingRef.current === 'recording') {
+      recordingRef.current = 'stopping';
+      const activeRecorder = recorderRef.current;
+      void activeRecorder.stop().then(() => {
+        if (activeRecorder.uri) {
+          try {
+            new File(activeRecorder.uri).delete();
+          } catch {
+            // The temporary recording is best-effort cleanup during navigation.
+          }
+        }
+      }).catch(() => {});
+    }
+  }, []);
+
+  const locked = app.hostBusy || sending;
+
+  useEffect(() => {
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, [app.messages.length]);
+
+  const showTip = (msg: string) => {
+    if (!mountedRef.current) return;
+    setStatusTip(msg);
+    if (tipTimer.current) clearTimeout(tipTimer.current);
+    tipTimer.current = setTimeout(() => {
+      if (mountedRef.current) setStatusTip(null);
+    }, 4200);
+  };
+
+  const handleSend = async () => {
+    const trimmed = draft.trim();
+    if (!trimmed || locked || voiceActive || voiceBusy) return;
+    setSending(true);
+    const res = await app.say(trimmed, { asAll: app.isAdmin && app.speakerAll });
+    setSending(false);
+    if (res.ok) {
+      if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      updateDraft('');
+      setVoiceInsertion(null);
+    } else {
+      showTip(res.message);
+    }
+  };
+
+  const startHoldToTalk = async () => {
+    if (locked || recordingRef.current !== 'idle' || !app.api) {
+      if (!app.api) showTip('连上主持电脑后可使用按住说话');
+      return;
+    }
+    recordingRef.current = 'preparing';
+    setVoiceActive(true);
+    try {
+      const { granted } = await requestRecordingPermissionsAsync();
+      if (!granted) {
+        recordingRef.current = 'idle';
+        if (mountedRef.current) setVoiceActive(false);
+        showTip('请允许使用麦克风');
+        return;
+      }
+      if (!isPreparing()) {
+        recordingRef.current = 'idle';
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      if (!isPreparing()) {
+        await recorder.stop();
+        recordingRef.current = 'idle';
+        return;
+      }
+      recorder.record();
+      recordingRef.current = 'recording';
+      if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (e) {
+      const cancelled = wasCancelled();
+      recordingRef.current = 'idle';
+      if (mountedRef.current) setVoiceActive(false);
+      if (!cancelled) showTip(`录音失败：${String(e)}`);
+    }
+  };
+
+  const stopHoldToTalk = async () => {
+    if (recordingRef.current === 'preparing') {
+      recordingRef.current = 'cancelled';
+      setVoiceActive(false);
+      showTip('请按住麦克风，看到录音提示后再说话');
+      return;
+    }
+    if (recordingRef.current !== 'recording') return;
+    recordingRef.current = 'stopping';
+    const api = app.api;
+    const session = app.sessionId;
+    const role = app.myRoleId;
+    setVoiceActive(false);
+    setVoiceBusy(true);
+    try {
+      await recorder.stop();
+      const uri = recorder.uri;
+      if (!uri || !api) {
+        showTip('未录到声音，请按住后再说话');
+        return;
+      }
+      const file = new File(uri);
+      const wav = await file.bytes();
+      try {
+        file.delete();
+      } catch {
+        // Keep transcription working if deleting its temporary source fails.
+      }
+      const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
+        String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
+      if (Platform.OS === 'ios' && !isWav) {
+        showTip('没有收到有效的 WAV 录音，请重新按住说话');
+        return;
+      }
+      const resp = await api.postAudio(wav, isWav ? 'audio/wav' : undefined);
+      if (app.api !== api || app.sessionId !== session || app.myRoleId !== role) return;
+      if (resp.status !== 200) {
+        const message = resp.status === 503
+          ? '电脑语音模型未就绪，请检查主持端语音设置'
+          : resp.status === 403
+            ? '请先认领角色，再使用语音'
+            : resp.status === 400
+              ? '录音格式无效，请重新按住说话'
+              : resp.status === 413
+                ? '录音过长，请缩短后重试'
+                : `识别失败（${resp.status}），请重试`;
+        showTip(message);
+        return;
+      }
+      const payload: unknown = JSON.parse(await resp.text());
+      if (app.api !== api || app.sessionId !== session || app.myRoleId !== role) return;
+      const recognized =
+        typeof payload === 'object' &&
+        payload !== null &&
+        'text' in payload &&
+        typeof payload.text === 'string'
+          ? payload.text.trim()
+          : '';
+      if (!recognized) {
+        showTip('未识别到有效语音');
+        return;
+      }
+      const before = draftRef.current;
+      const separator = /[A-Za-z0-9]$/.test(before) &&
+        /^[A-Za-z0-9]/.test(recognized) ? ' ' : '';
+      const after = (before + separator + recognized).slice(0, 300);
+      if (after === before) {
+        showTip('输入框已满，先编辑或发送当前内容');
+        return;
+      }
+      if (!mountedRef.current) return;
+      await playReveal(before, after.slice(before.length));
+      if (!mountedRef.current) return;
+      setReveal(null);
+      setVoiceInsertion({ before, after });
+      updateDraft(after);
+      if (Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    } catch (e) {
+      showTip(`语音识别失败：${String(e)}`);
+    } finally {
+      recordingRef.current = 'idle';
+      if (mountedRef.current) setVoiceBusy(false);
+    }
+  };
+
+  stopRef.current = stopHoldToTalk;
+
+  // 点按模式：计秒，满 60 秒自动结束
+  useEffect(() => {
+    if (!voiceActive || !tapMode) {
+      setSecs(0);
+      return;
+    }
+    const t0 = Date.now();
+    const id = setInterval(() => {
+      const s = Math.floor((Date.now() - t0) / 1000);
+      setSecs(s);
+      if (s >= 60) {
+        clearInterval(id);
+        void stopRef.current();
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [voiceActive, tapMode]);
+
+  // 识别结果逐字淡入（约 20ms/字），播完再落进草稿
+  const playReveal = (before: string, added: string) =>
+    new Promise<void>((resolve) => {
+      let n = 0;
+      setReveal({ before, added, count: 0 });
+      const id = setInterval(() => {
+        n += 1;
+        if (!mountedRef.current || n > added.length + 4) {
+          clearInterval(id);
+          resolve();
+          return;
+        }
+        setReveal({ before, added, count: n });
+      }, 20);
+    });
+
+  // 流光：识别中从左往右循环扫过输入框
+  const sweep = useSharedValue(0);
+  useEffect(() => {
+    if (voiceBusy) {
+      sweep.value = 0;
+      sweep.value = withRepeat(withTiming(1, { duration: 1100, easing: Easing.linear }), -1, false);
+    } else {
+      cancelAnimation(sweep);
+    }
+  }, [voiceBusy, sweep]);
+  const sweepStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -120 + sweep.value * (fieldW + 120) }],
+  }));
+
+  const retractVoice = () => {
+    if (voiceInsertion && draftRef.current === voiceInsertion.after) updateDraft(voiceInsertion.before);
+    setVoiceInsertion(null);
+  };
+
+  return (
+    <View style={styles.root}>
+      {/* 消息流 */}
+      <ScrollView
+        ref={scrollRef as never}
+        style={styles.talkScroll}
+        contentContainerStyle={styles.talkContent}
+      >
+        {app.messages.map((m) => (
+          <MessageRow key={`${m.sequence}-${m.text.slice(0, 8)}`} message={m} />
+        ))}
+      </ScrollView>
+
+      {statusTip ? (
+        <View style={[styles.tipPill, { backgroundColor: palette.ink }]}>
+          <Text style={{ color: palette.bg, fontSize: 13 }}>{statusTip}</Text>
+        </View>
+      ) : null}
+
+      {/* 输入栏（在底部胶囊正上方） */}
+      <Animated.View style={[styles.inputWrap, inputLiftStyle]}>
+        <View style={styles.inputRow}>
+          {app.isAdmin ? (
+            <GlassSurface borderRadius={22} style={{ padding: 2 }}>
+              <SegmentedControl
+                compact
+                options={[
+                  { value: 'self', label: '本人' },
+                  { value: 'all', label: '全体' },
+                ]}
+                value={app.speakerAll ? 'all' : 'self'}
+                onChange={(v) => app.setSpeakerAll(v === 'all')}
+              />
+            </GlassSurface>
+          ) : null}
+
+          <GlassSurface borderRadius={26} style={styles.fieldGlass}>
+            <View style={styles.fieldInner} onLayout={(e) => setFieldW(e.nativeEvent.layout.width)}>
+              <TextInput
+                value={draft}
+                onChangeText={updateDraft}
+                editable={!locked && !voiceBusy}
+                maxLength={300}
+                placeholder={
+                  voiceActive
+                    ? tapMode ? '正在听… 再点一下结束' : '正在听… 松开识别'
+                    : voiceBusy
+                      ? '正在识别语音…'
+                      : locked
+                        ? '主持正在回应…'
+                        : app.isAdmin && app.speakerAll
+                          ? '以「全体」身份对大家说…'
+                          : '对大家说…'
+                }
+                placeholderTextColor={palette.ink3}
+                returnKeyType="send"
+                onSubmitEditing={() => void handleSend()}
+                style={[styles.textInput, { color: palette.ink }, reveal && { opacity: 0 }]}
+              />
+              {reveal ? (
+                <View style={styles.revealLayer} pointerEvents="none">
+                  <Text style={[styles.revealText, { color: palette.ink }]} numberOfLines={1}>
+                    {reveal.before}
+                    {Array.from(reveal.added).map((ch, i) => (
+                      <Text key={i} style={{ opacity: Math.min(1, Math.max(0, (reveal.count - i) / 4)) }}>
+                        {ch}
+                      </Text>
+                    ))}
+                  </Text>
+                </View>
+              ) : null}
+              {voiceInsertion && voiceInsertion.after === draft ? (
+                <Pressable onPress={retractVoice} style={styles.retractBtn}>
+                  <Text style={{ color: palette.brass, fontSize: 13 }}>撤回</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {voiceBusy ? (
+              <View style={styles.sweepClip} pointerEvents="none">
+                <Animated.View style={[styles.sweepBar, sweepStyle]}>
+                  <LinearGradient
+                    colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.35)', 'rgba(255,255,255,0)']}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
+              </View>
+            ) : null}
+          </GlassSurface>
+
+          {/* 麦克风按钮：只在输入框旁，与发送键一样大 (44x44) */}
+          {tapMode && voiceActive ? (
+            <Text style={{ color: palette.warn, fontSize: 14, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
+          ) : null}
+          <Pressable
+            {...(tapMode
+              ? {
+                  onPress: () => {
+                    if (recordingRef.current === 'idle') void startHoldToTalk();
+                    else if (recordingRef.current === 'recording') void stopHoldToTalk();
+                  },
+                }
+              : {
+                  onPressIn: () => void startHoldToTalk(),
+                  onPressOut: () => void stopHoldToTalk(),
+                })}
+          >
+            <GlassSurface
+              borderRadius={22}
+              tintColor={voiceActive ? (tapMode ? palette.warn : palette.brass) : undefined}
+              style={styles.circleBtn}
+            >
+              {voiceActive ? (
+                <WaveBars color={palette.on} />
+              ) : (
+                <AppIcon name="mic" size={19} color={palette.ink} />
+              )}
+            </GlassSurface>
+          </Pressable>
+
+          {/* 发送 / 停止朗读按钮 (44x44) */}
+          {app.hostSpeaking ? (
+            <Pressable
+              onPress={() => app.stopSpeaking()}
+              style={[styles.circleBtn, { backgroundColor: palette.high, borderRadius: 22 }]}
+            >
+              <AppIcon name="stop" size={18} color={palette.ink} />
+            </Pressable>
+          ) : (
+            <Pressable
+              disabled={locked || voiceActive || voiceBusy || draft.trim().length === 0}
+              onPress={() => void handleSend()}
+              style={[
+                styles.circleBtn,
+                {
+                  backgroundColor: palette.brass,
+                  borderRadius: 22,
+                  opacity: locked || draft.trim().length === 0 ? 0.5 : 1,
+                },
+              ]}
+            >
+              <AppIcon name="send" size={18} color={palette.on} />
+            </Pressable>
+          )}
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+
+const WAVE_PEAKS = [0.55, 1, 0.7, 0.9];
+
+function WaveBars({ color }: { color: string }) {
+  return (
+    <View style={styles.waveRow}>
+      {WAVE_PEAKS.map((peak, i) => (
+        <WaveBar key={i} peak={peak} delay={i * 90} color={color} />
+      ))}
+    </View>
+  );
+}
+
+// 没有音量值：各条错开节奏起伏
+function WaveBar({ peak, delay, color }: { peak: number; delay: number; color: string }) {
+  const h = useSharedValue(0.25);
+  useEffect(() => {
+    h.value = withDelay(
+      delay,
+      withRepeat(
+        withSequence(
+          withTiming(peak, { duration: 260 + delay, easing: Easing.inOut(Easing.quad) }),
+          withTiming(0.25, { duration: 300, easing: Easing.inOut(Easing.quad) }),
+        ),
+        -1,
+      ),
+    );
+    return () => cancelAnimation(h);
+  }, [h, peak, delay]);
+  const style = useAnimatedStyle(() => ({ height: 20 * h.value }));
+  return <Animated.View style={[styles.waveBar, { backgroundColor: color }, style]} />;
+}
+
+function MessageRow({ message }: { message: PublicMessage }) {
+  const palette = useTheme();
+  const enter = useSharedValue(0);
+
+  useEffect(() => {
+    enter.value = withTiming(1, { duration: 420, easing: MOTION.easeIos });
+  }, [enter]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: enter.value,
+    transform: [{ translateY: (1 - enter.value) * 14 }],
+  }));
+
+  if (message.kind === 'FlowEvent') {
+    return (
+      <Animated.View style={[styles.flowRow, animStyle]}>
+        <View style={[styles.flowLine, { backgroundColor: palette.line }]} />
+        <Text style={[styles.flowLabel, { color: palette.ink3 }]}>{message.text}</Text>
+        <View style={[styles.flowLine, { backgroundColor: palette.line }]} />
+      </Animated.View>
+    );
+  }
+
+  const isHost = message.author === 'Host';
+  if (isHost) {
+    return (
+      <Animated.View style={[styles.hostMsgWrap, animStyle]}>
+        <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
+        <Text style={[styles.hostMsgText, { color: palette.ink }]}>
+          {renderMarkdownBold(message.text, palette.ink)}
+        </Text>
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Animated.View style={[styles.meMsgWrap, animStyle]}>
+      <Text style={[styles.msgMeta, { color: palette.ink3, textAlign: 'right' }]}>我</Text>
+      <View style={[styles.meBubble, { backgroundColor: palette.high }]}>
+        <Text style={[styles.meText, { color: palette.ink }]}>{message.text}</Text>
+      </View>
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  talkScroll: {
+    flex: 1,
+    marginTop: 70,
+    marginBottom: 162,
+  },
+  talkContent: {
+    flexGrow: 1,
+    justifyContent: 'flex-end',
+    paddingHorizontal: 160,
+    gap: 18,
+    paddingBottom: 12,
+  },
+  flowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%',
+  },
+  flowLine: {
+    flex: 1,
+    height: 1,
+  },
+  flowLabel: {
+    fontSize: 12,
+    letterSpacing: 2,
+  },
+  hostMsgWrap: {
+    width: '100%',
+  },
+  msgMeta: {
+    fontSize: 12,
+    letterSpacing: 1,
+    marginBottom: 4,
+  },
+  hostMsgText: {
+    fontSize: 19,
+    lineHeight: 30,
+  },
+  meMsgWrap: {
+    width: '100%',
+    alignItems: 'flex-end',
+  },
+  meBubble: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    borderBottomLeftRadius: 18,
+    borderBottomRightRadius: 4,
+    maxWidth: '75%',
+  },
+  meText: {
+    fontSize: 17,
+    lineHeight: 26,
+  },
+  tipPill: {
+    position: 'absolute',
+    bottom: 160,
+    alignSelf: 'center',
+    height: 36,
+    paddingHorizontal: 16,
+    borderRadius: 18,
+    justifyContent: 'center',
+  },
+  inputWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  inputRow: {
+    width: '100%',
+    maxWidth: 860,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  fieldGlass: {
+    flex: 1,
+    height: 52,
+    justifyContent: 'center',
+  },
+  fieldInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    gap: 8,
+  },
+  textInput: {
+    flex: 1,
+    fontSize: 15,
+    height: 44,
+  },
+  retractBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  revealLayer: {
+    ...StyleSheet.absoluteFill,
+    left: 18,
+    right: 18,
+    justifyContent: 'center',
+  },
+  revealText: {
+    fontSize: 15,
+  },
+  sweepClip: {
+    ...StyleSheet.absoluteFill,
+    overflow: 'hidden',
+    borderRadius: 26,
+  },
+  sweepBar: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 120,
+  },
+  waveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  waveBar: {
+    width: 3,
+    borderRadius: 1.5,
+  },
+  circleBtn: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

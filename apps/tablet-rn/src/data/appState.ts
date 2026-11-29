@@ -1,0 +1,2014 @@
+import { Platform } from 'react-native';
+import {
+  classifyLinkFailure,
+  type FetchLike,
+  type LinkFailure,
+  TabletApi,
+  TabletApiError,
+} from './api';
+import { type CardStore, createCardStore } from './cardStore';
+import {
+  FIXTURE_CATALOG,
+  FIXTURE_PUBLIC,
+  FIXTURE_ROLE_BOOK,
+  FIXTURE_UI,
+} from './fixtures';
+import { LiveEvents, type LiveEventsConnector } from './liveEvents';
+import {
+  type CardViewState,
+  type Catalog,
+  type DraftPaperStyle,
+  type GlassStylePref,
+  type TalkMode,
+  type NightMode,
+  type PackageSummary,
+  parseCardViews,
+  parseCatalog,
+  parsePublicMessage,
+  parseRoleBook,
+  parseTableUi,
+  type PublicMessage,
+  type Role,
+  type RoleBook,
+  type Section,
+  type Stage,
+  type TableUi,
+  type ThemeModePref,
+  waitingTableUi,
+} from './models';
+import { PencilKitBridge } from './nativeBridge';
+import { OfflineReaderCache, ReaderCacheScope } from './offlineReaderCache';
+import { ReaderNotes } from './readerNotes';
+import { getPref, setPref } from './storage';
+
+export interface ImageSourceDesc {
+  kind: 'uri' | 'fake' | 'unavailable';
+  uri?: string;
+  headers?: Record<string, string>;
+  fakeKey?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isDraftPaperStyle(value: unknown): value is DraftPaperStyle {
+  return value === 'blank' || value === 'lined' || value === 'grid';
+}
+
+interface CardViewIntent {
+  seen: boolean;
+}
+
+function setsEqual(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function newRandomHex32(): string {
+  let out = '';
+  for (let i = 0; i < 32; i++) {
+    out += Math.floor(Math.random() * 16).toString(16);
+  }
+  return out;
+}
+
+export class AppState {
+  static readonly pollEveryMs = 2000;
+  static readonly scratchPanelMin = 0.25;
+  static readonly scratchPanelMax = 0.6;
+
+  api: TabletApi | null = null;
+  serverAddress = '';
+  rolePageCount = 12;
+  handbookPageCount = 4;
+  truthPageCount = 0;
+  truthUnlocked = false;
+  viewingTruthInHandbook = false;
+  truthPage = 1;
+  isAdmin = false;
+  speakerAll = false;
+  hasVotedThisPhase = false;
+  private lastVotePhaseKey: string | null = null;
+
+  catalog: Catalog = parseCatalog(FIXTURE_CATALOG);
+  book: RoleBook = parseRoleBook(FIXTURE_ROLE_BOOK);
+  ui: TableUi = waitingTableUi();
+  messages: PublicMessage[] = [];
+  floorQueue: Role[] = [];
+  readonly readerNotes = new ReaderNotes();
+  readonly cardViews = new Map<string, CardViewState>();
+  private readonly lastServerCardViews = new Map<string, CardViewState>();
+  private readonly cardViewLocalSeq = new Map<string, number>();
+  private readonly queuedCardViewIntents = new Map<string, CardViewIntent>();
+  private readonly inFlightCardViewWorkers = new Map<string, Promise<void>>();
+  private cardViewEpoch = 0;
+  private nextSequence = 0;
+  private _sessionId: string | null = null;
+  private _generation: number | null = null;
+
+  pencilToolPickerVisible = false;
+
+  scratchpadPageCount = 1;
+  scratchpadPage = 1;
+  private readonly scratchpadStyles = new Map<number, DraftPaperStyle>();
+  private scratchpadEpoch = 0;
+  private scratchpadBoundScope: string | null = null;
+  scratchPanelOpen = false;
+  scratchPanelFraction = 1 / 3;
+
+  stage: Stage = 'connect';
+  myRoleId: string | null = null;
+  section: Section = 'book';
+  page = 1;
+  handbookPage = 1;
+  openedPages = 0;
+  immersive = false;
+
+  night: NightMode = 'dim';
+  themePref: ThemeModePref = 'dark';
+  glassStyle: GlassStylePref = 'regular';
+  talkMode: TalkMode = 'hold';
+
+  online = true;
+  reconnectAttempt = 0;
+  debugLastPollError: unknown = null;
+  hostSpeaking = false;
+  hostBusy = false;
+  linkFailure: LinkFailure | null = null;
+
+  cardStore: CardStore = createCardStore();
+  readerCache: OfflineReaderCache = new OfflineReaderCache();
+  private confirmedReaderBook: Record<string, unknown> | null = null;
+  private confirmedReaderCatalog: Record<string, unknown> | null = null;
+  private readerCacheIdentity: string | null = null;
+  private readerCacheRevision: string | null = null;
+  private readerCardVersions: string | null = null;
+  private checkingReaderCache = false;
+  private _readerAuthorizationPending = false;
+  private readerCachePaths = new Set<string>();
+  private readerCacheEpoch = 0;
+  private catalogConfirmedSinceConnect = false;
+  private readerSnapshotRestored = false;
+
+  cardsPrepared = 0;
+  cardsToPrepare = 0;
+  private preparingCards = false;
+  private keptCardKeys = new Set<string>();
+  unreadTalk = 0;
+  hasNewCards = false;
+  nextClaimTaken = false;
+  pendingToast: string | null = null;
+  claiming = false;
+  showDemoMode = false;
+
+  // UI 抽屉开关状态
+  readingSheetOpen = false;
+  phaseSheetOpen = false;
+  roleSheetOpen = false;
+  fullscreenCardId: string | null = null;
+  fullscreenReaderPage: { kind: 'role' | 'handbook' | 'truth'; page: number } | null = null;
+
+  private liveEvents: LiveEvents | null = null;
+  private liveRefreshPending = false;
+  private poller: ReturnType<typeof setInterval> | null = null;
+  private connectToken = 0;
+  private pollingForToken: number | null = null;
+  private bookReloadPending = false;
+  private readonly listeners = new Set<() => void>();
+  private fetchFactory: (() => FetchLike | undefined) | null = null;
+  private liveConnector: LiveEventsConnector | undefined;
+  private _version = 0;
+
+  get version(): number {
+    return this._version;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  notify(): void {
+    this._version += 1;
+    for (const l of this.listeners) {
+      l();
+    }
+  }
+
+  setTestTransport(opts: { fetchFn?: FetchLike; liveConnector?: LiveEventsConnector }): void {
+    this.fetchFactory = () => opts.fetchFn;
+    this.liveConnector = opts.liveConnector;
+  }
+
+  get sessionId(): string | null {
+    return this._sessionId;
+  }
+
+  get generation(): number | null {
+    return this._generation;
+  }
+
+  get pencilSessionKey(): string {
+    return `${this._sessionId ?? 'prototype-session'}_${this._generation ?? this.catalog.generation}`;
+  }
+
+  get pencilRoleKey(): string {
+    return this.myRoleId ?? this.catalog.mine ?? 'prototype-role';
+  }
+
+  get myRole(): Role | null {
+    if (!this.myRoleId) return null;
+    return this.catalog.roles.find((r) => r.roleId === this.myRoleId) ?? null;
+  }
+
+  get readerAuthorizationPending(): boolean {
+    return this._readerAuthorizationPending;
+  }
+
+  get readerCacheBusy(): boolean {
+    return this.readerCache.busy || this.checkingReaderCache;
+  }
+
+  get readerCacheAvailable(): boolean {
+    return this.readerCacheIdentity !== null;
+  }
+
+  get readerCacheCanPrepare(): boolean {
+    return this.online && this.api !== null && this.readerCacheAvailable && !this._readerAuthorizationPending;
+  }
+
+  get linkFailureText(): string {
+    const at = this.serverAddress;
+    const isIos = Platform.OS === 'ios';
+    switch (this.linkFailure) {
+      case 'timeout':
+        return '电脑 6 秒没回应（可能正忙或 Wi-Fi 不稳），正在自动重试。一直这样：看电脑上软件是否还开着。';
+      case 'refused':
+        return `${at} 上的平板服务没开。请确认电脑上软件开着；电脑左下角平板入口显示的地址和 ${at} 不一样时，点「重新扫码」。`;
+      case 'unreachable':
+        return isIos
+          ? `找不到 ${at}。请确认平板和电脑连同一个 Wi-Fi，并在 iPad「设置 › 隐私与安全性 › 本地网络」里打开本地网络权限。`
+          : `找不到 ${at}。请确认平板和电脑连同一个 Wi-Fi（电脑开了热点时连电脑热点）。`;
+      case 'notLocalDm':
+        return `${at} 不是本软件的平板服务，可能地址变了。请重新扫电脑上的二维码。`;
+      default:
+        return isIos
+          ? `连不上 ${at}。请确认同一 Wi-Fi，并在 iPad「设置 › 隐私与安全性 › 本地网络」里打开权限，或重新扫码。`
+          : `连不上 ${at}。请确认平板和电脑在同一 Wi-Fi，或重新扫码。`;
+    }
+  }
+
+  scratchpadStyleFor(pageNum: number): DraftPaperStyle {
+    return this.scratchpadStyles.get(pageNum) ?? 'blank';
+  }
+
+  private scratchpadStorageKey(): string | null {
+    const session = this._sessionId ?? this.catalog.sessionId;
+    const role = this.myRoleId ?? this.catalog.mine;
+    if (!session || !role) return null;
+    return `localdm.scratchpad.v1.${encodeURIComponent(session)}.${this._generation ?? this.catalog.generation}.${encodeURIComponent(role)}`;
+  }
+
+  private async restoreScratchpad(): Promise<void> {
+    const key = this.scratchpadStorageKey();
+    if (!key) {
+      this.scratchpadBoundScope = null;
+      return;
+    }
+    if (key === this.scratchpadBoundScope) return;
+    this.scratchpadBoundScope = key;
+    const epoch = ++this.scratchpadEpoch;
+    const raw = await getPref(key);
+    if (epoch !== this.scratchpadEpoch || key !== this.scratchpadStorageKey() || !raw) return;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!isRecord(parsed)) return;
+      const pageCount = parsed.pageCount;
+      const page = parsed.page;
+      this.scratchpadPageCount =
+        typeof pageCount === 'number' && Number.isSafeInteger(pageCount)
+          ? Math.max(1, pageCount)
+          : 1;
+      this.scratchpadPage =
+        typeof page === 'number' && Number.isSafeInteger(page)
+          ? Math.min(this.scratchpadPageCount, Math.max(1, page))
+          : 1;
+      this.scratchpadStyles.clear();
+      if (Array.isArray(parsed.styles)) {
+        for (const item of parsed.styles) {
+          if (!Array.isArray(item)) continue;
+          const [pageNumber, style] = item;
+          if (
+            typeof pageNumber === 'number' &&
+            Number.isSafeInteger(pageNumber) &&
+            pageNumber >= 1 &&
+            pageNumber <= this.scratchpadPageCount &&
+            isDraftPaperStyle(style)
+          ) {
+            this.scratchpadStyles.set(pageNumber, style);
+          }
+        }
+      }
+      this.notify();
+    } catch {
+      // Ignore corrupt local preferences and start with a blank draft.
+    }
+  }
+
+  private saveScratchpad(): void {
+    const key = this.scratchpadStorageKey();
+    if (!key) return;
+    void setPref(
+      key,
+      JSON.stringify({
+        pageCount: this.scratchpadPageCount,
+        page: this.scratchpadPage,
+        styles: Array.from(this.scratchpadStyles.entries()),
+      }),
+    );
+  }
+
+  toggleScratchPanel(): void {
+    this.scratchPanelOpen = !this.scratchPanelOpen;
+    void setPref('localdm.scratchPanelOpen', String(this.scratchPanelOpen));
+    this.notify();
+  }
+
+  setScratchPanelFraction(fraction: number): void {
+    const next = Math.min(AppState.scratchPanelMax, Math.max(AppState.scratchPanelMin, fraction));
+    if (next === this.scratchPanelFraction) return;
+    this.scratchPanelFraction = next;
+    this.notify();
+  }
+
+  saveScratchPanelFraction(): void {
+    void setPref('localdm.scratchPanelFraction', String(this.scratchPanelFraction));
+  }
+
+  setPencilToolPickerVisible(visible: boolean): void {
+    if (this.pencilToolPickerVisible === visible) return;
+    this.pencilToolPickerVisible = visible;
+    void PencilKitBridge.setToolPickerVisible(visible);
+    this.notify();
+  }
+
+  addScratchpadPage(): number {
+    this.scratchpadPageCount += 1;
+    this.scratchpadPage = this.scratchpadPageCount;
+    this.saveScratchpad();
+    this.notify();
+    return this.scratchpadPage;
+  }
+
+  setScratchpadPage(p: number): void {
+    const next = Math.min(this.scratchpadPageCount, Math.max(1, p));
+    if (this.scratchpadPage === next) return;
+    this.scratchpadPage = next;
+    this.saveScratchpad();
+    this.notify();
+  }
+
+  setScratchpadStyle(pageNum: number, style: DraftPaperStyle): void {
+    if (this.scratchpadStyles.get(pageNum) === style) return;
+    this.scratchpadStyles.set(pageNum, style);
+    this.saveScratchpad();
+    this.notify();
+  }
+
+  resetScratchpad(): void {
+    this.scratchpadBoundScope = null;
+    this.scratchpadPageCount = 1;
+    this.scratchpadPage = 1;
+    this.scratchpadStyles.clear();
+  }
+
+  async bindReaderNotes(): Promise<void> {
+    await Promise.all([
+      this.readerNotes.bind(
+        this._sessionId ?? 'prototype-session',
+        this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
+      ),
+      this.restoreScratchpad(),
+    ]);
+  }
+
+  loadFixtures(): void {
+    this.catalog = parseCatalog(FIXTURE_CATALOG);
+    this.book = parseRoleBook(FIXTURE_ROLE_BOOK);
+    this.ui = parseTableUi(FIXTURE_UI);
+    const msgsRaw = Array.isArray(FIXTURE_PUBLIC.messages) ? FIXTURE_PUBLIC.messages : [];
+    this.messages = msgsRaw.map((m) => parsePublicMessage(m as Record<string, unknown>));
+    this.nextSequence = typeof FIXTURE_PUBLIC.nextSequence === 'number' ? FIXTURE_PUBLIC.nextSequence : 0;
+    this.rolePageCount = Number(FIXTURE_ROLE_BOOK.sourcePageCount ?? 12);
+    this.handbookPageCount = Number(FIXTURE_ROLE_BOOK.publicHandbookPageCount ?? 12);
+    this.truthUnlocked = FIXTURE_ROLE_BOOK.truthUnlocked === true;
+    this.truthPageCount = this.truthUnlocked ? Number(FIXTURE_ROLE_BOOK.truthPageCount ?? 0) : 0;
+    this.openedPages = Number(FIXTURE_ROLE_BOOK.openedPages ?? 2);
+    this.page = 2;
+    this.handbookPage = 4;
+    this.cardViews.clear();
+    for (const [k, v] of Object.entries(this.catalog.cardViews)) {
+      this.cardViews.set(k, v);
+    }
+    this.floorQueue = this.catalog.roles.slice(0, 3);
+    this.notify();
+  }
+
+  async loadLocalPrefs(): Promise<void> {
+    try {
+      const open = await getPref('localdm.scratchPanelOpen');
+      if (open != null) this.scratchPanelOpen = open === 'true';
+      const frac = await getPref('localdm.scratchPanelFraction');
+      if (frac != null) {
+        const parsed = Number.parseFloat(frac);
+        if (Number.isFinite(parsed)) {
+          this.scratchPanelFraction = Math.min(
+            AppState.scratchPanelMax,
+            Math.max(AppState.scratchPanelMin, parsed),
+          );
+        }
+      }
+      const nightPref = await getPref('localdm.nightMode');
+      if (nightPref === 'off' || nightPref === 'dim' || nightPref === 'invert') {
+        this.night = nightPref;
+      }
+      const theme = await getPref('localdm.themePref');
+      if (theme === 'dark' || theme === 'light' || theme === 'system') {
+        this.themePref = theme;
+      }
+      const glass = await getPref('localdm.glassStyle');
+      if (glass === 'clear' || glass === 'regular' || glass === 'solid') {
+        this.glassStyle = glass;
+      }
+      const talk = await getPref('localdm.talkMode');
+      if (talk === 'hold' || talk === 'tap') this.talkMode = talk;
+    } catch {
+      // ignore
+    }
+  }
+
+  static normalizeAddress(raw: string): string {
+    const s = raw.trim().replace(/：/g, ':').replace(/。/g, '.');
+    if (s.length === 0 || /\s/.test(s)) return '';
+    const withScheme = s.includes('://') ? s : `http://${s}`;
+    try {
+      const url = new URL(withScheme);
+      if (!url.hostname) return '';
+      const host = url.hostname.includes(':') && !url.hostname.startsWith('[') ? `[${url.hostname}]` : url.hostname;
+      const port = url.port ? url.port : '5188';
+      return `${host}:${port}`;
+    } catch {
+      return '';
+    }
+  }
+
+  private onLiveEvent = (): void => {
+    if (this.pollingForToken === this.connectToken) {
+      this.liveRefreshPending = true;
+    } else {
+      void this.poll();
+    }
+  };
+
+  private startPolling = (): void => {
+    if (this.poller) return;
+    this.poller = setInterval(() => {
+      void this.poll();
+    }, AppState.pollEveryMs);
+  };
+
+  private stopPolling = (): void => {
+    if (this.poller) {
+      clearInterval(this.poller);
+      this.poller = null;
+    }
+  };
+
+  async connect(address: string): Promise<void> {
+    const trimmed = AppState.normalizeAddress(address);
+    if (!trimmed) return;
+    const token = ++this.connectToken;
+    this._readerAuthorizationPending = false;
+    this.resetReaderAuthorization(false);
+    this.catalogConfirmedSinceConnect = false;
+    this.liveEvents?.close();
+    this.liveEvents = null;
+    this.liveRefreshPending = false;
+    this.floorQueue = [];
+    this.stopPolling();
+    this.api?.close();
+    this.api = null;
+
+    this.serverAddress = trimmed;
+    this.showDemoMode = false;
+    this.page = 1;
+    this.handbookPage = 1;
+    this.openedPages = 0;
+    this.myRoleId = null;
+    this.bookReloadPending = false;
+    this.ui = waitingTableUi();
+    this.messages = [];
+    this.resetCardViews();
+    this.nextSequence = 0;
+    this._sessionId = null;
+    this._generation = null;
+    this.online = false;
+    this.reconnectAttempt = 0;
+    this.stage = 'waitingStory';
+    this.notify();
+
+    const deviceId = await TabletApi.deviceId();
+    if (token !== this.connectToken) return;
+    const deviceSecret = await TabletApi.deviceSecret();
+    if (token !== this.connectToken) return;
+    await TabletApi.saveAddress(trimmed);
+    if (token !== this.connectToken) return;
+
+    const api = new TabletApi(
+      `http://${trimmed}/`,
+      deviceId,
+      this.fetchFactory?.() ?? null,
+      deviceSecret,
+    );
+    this.api = api;
+    await this.poll();
+    if (token !== this.connectToken) return;
+    if (!this.online && !this.catalogConfirmedSinceConnect && this.linkFailure !== 'notLocalDm') {
+      await this.restoreReaderSnapshot(api, token);
+    }
+    if (token !== this.connectToken) return;
+    this.stopPolling();
+    this.startPolling();
+    const live = new LiveEvents(
+      api.base,
+      api.device,
+      this.stopPolling,
+      this.startPolling,
+      this.onLiveEvent,
+      api.secret,
+      this.liveConnector,
+    );
+    this.liveEvents = live;
+    live.start();
+  }
+
+  async disconnect(): Promise<void> {
+    this.liveEvents?.close();
+    this.liveEvents = null;
+    this._readerAuthorizationPending = false;
+    this.resetReaderAuthorization(true);
+    ++this.connectToken;
+    this.stopPolling();
+    this.api?.close();
+    this.api = null;
+    await TabletApi.clearAddress();
+    this.myRoleId = null;
+    void this.readerNotes.bind(null, null);
+    this.openedPages = 0;
+    this.page = 1;
+    this.handbookPage = 1;
+    this.resetCardViews();
+    this.bookReloadPending = false;
+    this.online = true;
+    this.reconnectAttempt = 0;
+    this.stage = 'connect';
+    this.notify();
+  }
+
+  refreshNow(): Promise<void> {
+    return this.poll();
+  }
+
+  dispose(): void {
+    this.liveEvents?.close();
+    this.liveEvents = null;
+    this.resetReaderAuthorization(false);
+    ++this.connectToken;
+    this.stopPolling();
+    this.api?.close();
+    this.api = null;
+    this.readerNotes.dispose();
+    this.listeners.clear();
+  }
+
+  async poll(): Promise<void> {
+    const api = this.api;
+    const token = this.connectToken;
+    if (!api || this.pollingForToken === token) return;
+    this.pollingForToken = token;
+    try {
+      const catJson = await api.json<Record<string, unknown>>('/tablet/catalog');
+      if (token !== this.connectToken || api !== this.api) return;
+      if (!catJson) throw new TabletApiError('notLocalDm', 'catalog');
+      this.catalogConfirmedSinceConnect = true;
+
+      const wasOffline = !this.online;
+      if (wasOffline && this.readerCacheIdentity !== null) {
+        this._readerAuthorizationPending = true;
+        ++this.readerCacheEpoch;
+        this.readerCache.invalidate();
+        this.checkingReaderCache = true;
+        this.notify();
+        try {
+          await this.readerCache.forgetSnapshot(api.base, api.device);
+        } finally {
+          if (token === this.connectToken && api === this.api) {
+            this.checkingReaderCache = false;
+          }
+        }
+        if (token !== this.connectToken || api !== this.api) return;
+      }
+
+      const previousTitle = this.catalog.storyTitle;
+      const previousGen = this._generation;
+      const prevAvailableCardIds = new Set(
+        this.catalog.cards.filter((c) => c.isAvailable).map((c) => c.cardId),
+      );
+
+      this.catalog = parseCatalog(catJson);
+      this.confirmedReaderCatalog = catJson;
+      this._generation = this.catalog.generation;
+
+      // 新到线索卡提醒
+      const newCardAppeared = this.catalog.cards.some(
+        (c) => c.isAvailable && !prevAvailableCardIds.has(c.cardId),
+      );
+      if (newCardAppeared && this.stage === 'inGame' && this.section !== 'cards') {
+        this.hasNewCards = true;
+      }
+
+      const genChanged = previousGen !== null && previousGen !== this.catalog.generation;
+      if (genChanged) {
+        this.resetReaderAuthorization(true);
+        this.confirmedReaderCatalog = catJson;
+        this.messages = [];
+        this.resetCardViews();
+        this.nextSequence = 0;
+        this.unreadTalk = 0;
+        this.hasNewCards = false;
+        this.hasVotedThisPhase = false;
+        this.lastVotePhaseKey = null;
+        if (this.catalog.sessionId != null) {
+          this._sessionId = this.catalog.sessionId.length === 0 ? null : this.catalog.sessionId;
+        }
+        this.resetScratchpad();
+      } else {
+        this.syncSessionId(this.catalog.sessionId);
+      }
+
+      this.mergeCardViews(this.catalog.cardViews, this.catalog.hasCardViews);
+
+      if (this.catalog.storyState === 'None') {
+        this.leaveRole('waitingStory');
+      } else if (this.catalog.storyState === 'Preparing') {
+        this.leaveRole('preparing');
+      } else if (
+        this.stage === 'waitingStory' ||
+        this.stage === 'preparing' ||
+        previousTitle !== this.catalog.storyTitle ||
+        genChanged ||
+        this.bookReloadPending ||
+        this.readerSnapshotRestored ||
+        (wasOffline && this.confirmedReaderBook !== null)
+      ) {
+        this.bookReloadPending = true;
+        const loaded = await this.loadBook(api);
+        if (token !== this.connectToken || api !== this.api) return;
+        this.bookReloadPending = false;
+        if (loaded) {
+          this.stage = 'inGame';
+        } else {
+          this.leaveRole('pickRole');
+        }
+      } else if (
+        this.stage === 'inGame' &&
+        (this.catalog.mine == null
+          ? !this.catalog.claimedRoles.has(this.myRoleId ?? '')
+          : this.catalog.mine !== this.myRoleId)
+      ) {
+        this.leaveRole('pickRole');
+      }
+
+      if (token !== this.connectToken || api !== this.api) return;
+      this.isAdmin = this.catalog.isAdmin;
+      if (!this.isAdmin) this.speakerAll = false;
+
+      if (this.stage === 'inGame') {
+        await this.pollTable(api);
+        if (token !== this.connectToken || api !== this.api) return;
+        await this.flushQueuedCardViews(api);
+      }
+      if (token !== this.connectToken || api !== this.api) return;
+
+      void this.prepareCards(api);
+      this.linkFailure = null;
+      this.reconnectAttempt = 0;
+      this.debugLastPollError = null;
+      if (!this.online) {
+        this.online = true;
+      }
+      if (this.stage === 'inGame') {
+        await this.syncReaderCache(api, wasOffline || this.readerSnapshotRestored);
+      }
+      if (token !== this.connectToken || api !== this.api) return;
+      this.readerSnapshotRestored = false;
+      this._readerAuthorizationPending = false;
+      this.notify();
+    } catch (error) {
+      if (token !== this.connectToken || api !== this.api) return;
+      this.debugLastPollError = error;
+      this.linkFailure = classifyLinkFailure(error);
+      this.reconnectAttempt += 1;
+      if (this.online && this.reconnectAttempt >= 3) {
+        this.online = false;
+        this.readerCache.cancel();
+      }
+      this.notify();
+      if (
+        this.reconnectAttempt >= 2 &&
+        this.reconnectAttempt % 3 === 2 &&
+        this.serverAddress.length > 0 &&
+        api === this.api
+      ) {
+        this.api = new TabletApi(
+          api.base,
+          api.device,
+          this.fetchFactory?.() ?? null,
+          api.secret,
+        );
+        api.close();
+        ++this.connectToken;
+      }
+    } finally {
+      if (this.pollingForToken === token) {
+        this.pollingForToken = null;
+      }
+      if (this.liveRefreshPending && token === this.connectToken) {
+        this.liveRefreshPending = false;
+        void this.poll();
+      }
+    }
+  }
+
+  private syncSessionId(incoming: string | null): boolean {
+    if (incoming == null) return false;
+    if (incoming.length === 0) {
+      if (this._sessionId !== null) {
+        this.resetReaderAuthorization(true);
+        this.resetCardViews();
+        this._sessionId = null;
+        this.messages = [];
+        this.unreadTalk = 0;
+        this.nextSequence = 0;
+        return true;
+      }
+      return false;
+    }
+    if (this._sessionId === incoming) return false;
+    void this.readerNotes.bind(null, null);
+    const switchedFromKnown = this._sessionId !== null;
+    if (switchedFromKnown) {
+      this.resetReaderAuthorization(true);
+      this.resetCardViews();
+    }
+    const resetMessages = switchedFromKnown || this.nextSequence !== 0;
+    this._sessionId = incoming;
+    if (switchedFromKnown) {
+      this.resetScratchpad();
+    }
+    if (resetMessages) {
+      this.messages = [];
+      this.unreadTalk = 0;
+      this.nextSequence = 0;
+      return true;
+    }
+    return false;
+  }
+
+  private async pollTable(api: TabletApi): Promise<void> {
+    const [pub, table, floor] = await Promise.all([
+      api.json<Record<string, unknown>>(`/tablet/public?after=${this.nextSequence}`),
+      api.json<Record<string, unknown>>('/tablet/ui'),
+      api.json<Record<string, unknown>>('/tablet/floor').catch(() => null),
+    ]);
+    if (api !== this.api) return;
+    if (floor && Array.isArray(floor.queue)) {
+      const roleMap = new Map(this.catalog.roles.map((r) => [r.roleId, r]));
+      const nextQueue: Role[] = [];
+      for (const entry of floor.queue) {
+        const rid = (entry as { roleId?: unknown }).roleId;
+        if (typeof rid === 'string' && roleMap.has(rid)) {
+          nextQueue.push(roleMap.get(rid)!);
+        }
+      }
+      this.floorQueue = nextQueue;
+    }
+    if (pub) {
+      const resetNeeded = this.syncSessionId(typeof pub.sessionId === 'string' ? pub.sessionId : null);
+      this.mergeCardViews(parseCardViews(pub.cardViews), Boolean(pub.cardViews && typeof pub.cardViews === 'object'));
+      if (!resetNeeded) {
+        const freshRaw = Array.isArray(pub.messages) ? pub.messages : [];
+        const fresh = freshRaw.map((m) => parsePublicMessage(m as Record<string, unknown>));
+        if (fresh.length > 0) {
+          this.messages = [...this.messages, ...fresh];
+          if (this.section !== 'talk') {
+            this.unreadTalk += fresh.length;
+          }
+        }
+        if (typeof pub.nextSequence === 'number') {
+          this.nextSequence = pub.nextSequence;
+        }
+      }
+      const host = (pub.host as Record<string, unknown> | undefined) ?? {};
+      this.hostBusy = host.busy === true;
+      this.hostSpeaking = host.speaking === true;
+    }
+    this.ui = table ? parseTableUi(table) : waitingTableUi();
+    const voteKey = `${this.ui.contentGeneration}::${this.ui.sessionId}::${this.ui.voteRoundId ?? `${this.ui.phaseId}:${this.ui.revision}`}`;
+    if (this.lastVotePhaseKey !== voteKey) {
+      this.hasVotedThisPhase = false;
+    }
+    if (this.ui.reviewUnlocked && !this.truthUnlocked) {
+      this.bookReloadPending = true;
+    }
+  }
+
+  private leaveRole(next: Stage): void {
+    if (this.stage === 'connect') return;
+    this._readerAuthorizationPending = false;
+    this.resetReaderAuthorization(true);
+    this.myRoleId = null;
+    this.openedPages = 0;
+    this.page = 1;
+    this.handbookPage = 1;
+    this.bookReloadPending = false;
+    this.resetCardViews();
+    this.ui = waitingTableUi();
+    this.stage = next;
+  }
+
+  private async loadBook(api: TabletApi): Promise<boolean> {
+    const j = await api.json<Record<string, unknown>>('/tablet/role/book');
+    if (!j || api !== this.api || typeof j.roleId !== 'string' || j.roleId.length === 0) return false;
+    this.book = parseRoleBook(j);
+    this.myRoleId = j.roleId;
+    void this.bindReaderNotes();
+    this.rolePageCount = Number(j.sourcePageCount ?? 0);
+    this.handbookPageCount = Number(j.publicHandbookPageCount ?? j.handbookPageCount ?? 0);
+    this.truthUnlocked = j.truthUnlocked === true;
+    this.truthPageCount = this.truthUnlocked ? Number(j.truthPageCount ?? 0) : 0;
+    if (!this.truthUnlocked || this.truthPageCount === 0) {
+      this.viewingTruthInHandbook = false;
+    }
+    this.handbookPage = Math.min(Math.max(1, this.handbookPage), Math.max(1, this.handbookPageCount));
+    this.truthPage = Math.min(Math.max(1, this.truthPage), Math.max(1, this.truthPageCount));
+    this.openedPages = Number(j.openedPages ?? 0);
+    if (this.handbookPageCount === 0 && this.truthPageCount === 0 && this.section === 'manual') {
+      this.section = 'book';
+    }
+    const progress = await api.json<Record<string, unknown>>('/tablet/role/progress').catch(() => null);
+    if (api !== this.api) return false;
+    const settings = (progress?.settings as Record<string, unknown> | undefined) ?? null;
+    if (settings) {
+      const savedPage = Number(settings.sourcePageNumber ?? 1);
+      this.page = Math.min(Math.max(1, savedPage), Math.max(1, this.rolePageCount));
+      if (this.page > 1) {
+        this.pendingToast = `已回到第 ${this.page} 页，上次读到这里`;
+      }
+    }
+    this.confirmedReaderBook = j;
+    return true;
+  }
+
+  private cardKey(cardId: string, side: string): string | null {
+    const card = this.catalog.cards.find((c) => c.cardId === cardId);
+    const hash = side === 'back' ? card?.backHash : card?.frontHash;
+    return hash ? `${cardId}|${side}|${hash}` : null;
+  }
+
+  cardImageSource(cardId: string, side: 'front' | 'back'): ImageSourceDesc {
+    if (this._readerAuthorizationPending) return { kind: 'unavailable' };
+    const apiPath = `/tablet/cards/${encodeURIComponent(cardId)}/${side}`;
+    if (this.api && !this.online) {
+      const url = this.readerCache.fileUrl(apiPath) ?? this.readerCache.dataUri(apiPath);
+      return url ? { kind: 'uri', uri: url } : { kind: 'unavailable' };
+    }
+    const key = this.cardKey(cardId, side);
+    if (key) {
+      const localUrl = this.cardStore.fileUrl(key);
+      if (localUrl) return { kind: 'uri', uri: localUrl };
+    }
+    return this.imageSource(apiPath, `${cardId}_${side}`);
+  }
+
+  localCardUrl(apiPath: string): string | null {
+    if (this._readerAuthorizationPending) return null;
+    if (this.api && !this.online) return this.readerCache.fileUrl(apiPath);
+    const m = /^\/tablet\/cards\/([^/]+)\/(front|back)$/.exec(apiPath);
+    if (!m) return null;
+    const key = this.cardKey(decodeURIComponent(m[1]!), m[2]!);
+    return key ? this.cardStore.fileUrl(key) : null;
+  }
+
+  imageSource(apiPath: string, fakeKey: string): ImageSourceDesc {
+    const client = this.api;
+    if (!client) {
+      return { kind: 'fake', fakeKey };
+    }
+    if (!this.online) {
+      const url = this.readerCache.fileUrl(apiPath) ?? this.readerCache.dataUri(apiPath);
+      return url ? { kind: 'uri', uri: url } : { kind: 'unavailable' };
+    }
+    const ver = encodeURIComponent(
+      `${this.catalog.storyTitle}|${this.catalog.generation}|${this.catalog.sessionId ?? this._sessionId}|${this.myRoleId}`,
+    );
+    return {
+      kind: 'uri',
+      uri: client.resolve(`${apiPath}?v=${ver}`),
+      headers: client.headers,
+    };
+  }
+
+  private async prepareCards(api: TabletApi): Promise<void> {
+    if (this.preparingCards || !this.cardStore.supported) return;
+    this.preparingCards = true;
+    try {
+      await this.cardStore.open();
+      const all = new Set<string>();
+      const missing: Array<{ key: string; path: string }> = [];
+      let total = 0;
+      for (const card of this.catalog.cards) {
+        const sides = card.hasBack ? (['front', 'back'] as const) : (['front'] as const);
+        for (const side of sides) {
+          const key = this.cardKey(card.cardId, side);
+          if (!key) continue;
+          all.add(key);
+          if (!card.isAvailable) continue;
+          total++;
+          if (!this.cardStore.has(key)) {
+            missing.push({ key, path: `/tablet/cards/${encodeURIComponent(card.cardId)}/${side}` });
+          }
+        }
+      }
+      if (all.size > 0 && !setsEqual(all, this.keptCardKeys)) {
+        await this.cardStore.keepOnly(all);
+        this.keptCardKeys = all;
+      }
+      this.cardsToPrepare = total;
+      this.cardsPrepared = total - missing.length;
+      this.notify();
+      for (let i = 0; i < missing.length; i += 3) {
+        const batch = missing.slice(i, i + 3);
+        await Promise.all(
+          batch.map(async (item) => {
+            try {
+              const bytes = await api.imageBytes(item.path);
+              if (!bytes) return;
+              await this.cardStore.save(item.key, bytes);
+              this.cardsPrepared += 1;
+            } catch {
+              // ignore
+            }
+          }),
+        );
+        if (api !== this.api) return;
+        this.notify();
+      }
+    } catch {
+      // ignore
+    } finally {
+      this.preparingCards = false;
+    }
+  }
+
+  ownsOrFree(roleId: string): boolean {
+    return !this.catalog.claimedRoles.has(roleId) || this.catalog.mine === roleId;
+  }
+
+  async claim(roleId: string): Promise<string | null> {
+    if (this.claiming) return null;
+    this.claiming = true;
+    this.notify();
+    try {
+      const api = this.api;
+      if (api) {
+        try {
+          const response = await api.post(`/tablet/claim?roleId=${encodeURIComponent(roleId)}`);
+          if (api !== this.api) return null;
+          if (response.status === 409) {
+            this.catalog.claimedRoles.add(roleId);
+            this.notify();
+            return '刚被别人选走了，换一个吧';
+          }
+          if (response.status !== 200 || !(await this.loadBook(api))) {
+            if (api !== this.api) return null;
+            return '没选上，请再点一次';
+          }
+          if (api !== this.api) return null;
+          this.stage = 'inGame';
+          this.notify();
+          return null;
+        } catch {
+          if (api !== this.api) return null;
+          return '没连上电脑，请再点一次';
+        }
+      }
+      await new Promise((r) => setTimeout(r, 320));
+      if (this.api) return null;
+      if (this.nextClaimTaken || this.catalog.claimedRoles.has(roleId)) {
+        this.nextClaimTaken = false;
+        this.catalog.claimedRoles.add(roleId);
+        this.notify();
+        return '刚被别人选走了，换一个吧';
+      }
+      this.catalog.claimedRoles.add(roleId);
+      this.myRoleId = roleId;
+      void this.bindReaderNotes();
+      this.openedPages = 1;
+      this.page = 1;
+      this.stage = 'inGame';
+      this.notify();
+      return null;
+    } finally {
+      this.claiming = false;
+      this.notify();
+    }
+  }
+
+  async say(text: string, options?: { asAll?: boolean }): Promise<{ ok: boolean; message: string }> {
+    const api = this.api;
+    if (!api) {
+      this.messages = [
+        ...this.messages,
+        {
+          sequence: this.messages.length + 1,
+          author: 'Player',
+          kind: 'PlayerSpeech',
+          text,
+          createdAt: new Date(),
+        },
+      ];
+      this.notify();
+      return { ok: true, message: '已发送' };
+    }
+    try {
+      const body: Record<string, unknown> = { text };
+      if (options?.asAll && this.isAdmin) {
+        body.speakerMode = 'all';
+      }
+      const response = await api.post('/tablet/say', body);
+      const j = JSON.parse(await response.text()) as Record<string, unknown>;
+      const ok = j.ok === true;
+      if (ok) {
+        this.hostBusy = true;
+        this.notify();
+      }
+      return { ok, message: typeof j.message === 'string' ? j.message : '没发出去，请再试一次' };
+    } catch {
+      return { ok: false, message: '没连上电脑，请稍后再发' };
+    }
+  }
+
+  async changeFloor(action: 'raise' | 'lower' | 'skip' | 'clear'): Promise<void> {
+    const client = this.api;
+    if (!client) {
+      if (action === 'raise' && this.myRole) {
+        if (!this.floorQueue.some((r) => r.roleId === this.myRole!.roleId)) {
+          this.floorQueue = [...this.floorQueue, this.myRole];
+          this.notify();
+        }
+      } else if (action === 'lower' && this.myRoleId) {
+        this.floorQueue = this.floorQueue.filter((r) => r.roleId !== this.myRoleId);
+        this.notify();
+      } else if (action === 'skip') {
+        this.floorQueue = this.floorQueue.slice(1);
+        this.notify();
+      } else if (action === 'clear') {
+        this.floorQueue = [];
+        this.notify();
+      }
+      return;
+    }
+    try {
+      const res = await client.post(`/tablet/floor/${action}`);
+      if (res.status === 200) {
+        await this.refreshNow();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async executeFlow(
+    kind: string,
+    overrides?: {
+      sessionId?: string;
+      contentGeneration?: number;
+      phaseId?: string;
+      expectedRevision?: number;
+    },
+  ): Promise<{ ok: boolean; message: string }> {
+    const api = this.api;
+    if (!api) return { ok: false, message: '未连上电脑' };
+    try {
+      const opId = `flow-${Date.now()}`;
+      const response = await api.post('/tablet/flow', {
+        kind,
+        operationId: opId,
+        sessionId: overrides?.sessionId ?? this.ui.sessionId,
+        contentGeneration: overrides?.contentGeneration ?? this.ui.contentGeneration,
+        phaseId: overrides?.phaseId ?? this.ui.phaseId,
+        expectedRevision: overrides?.expectedRevision ?? this.ui.revision,
+      });
+      const j = JSON.parse(await response.text()) as Record<string, unknown>;
+      const ok = j.ok === true;
+      if (ok) await this.refreshNow();
+      return { ok, message: typeof j.message === 'string' ? j.message : '操作失败' };
+    } catch {
+      return { ok: false, message: '没连上电脑，请稍后再试' };
+    }
+  }
+
+  async submitVote(targetRoleId: string): Promise<{ ok: boolean; message: string }> {
+    const api = this.api;
+    if (!api) {
+      this.hasVotedThisPhase = true;
+      this.notify();
+      return { ok: true, message: '已完成匿名投票' };
+    }
+    try {
+      const roundKey = `${this.ui.contentGeneration}::${this.ui.sessionId}::${this.ui.voteRoundId ?? `${this.ui.phaseId}:${this.ui.revision}`}`;
+      const opId = `vote-${this.myRoleId ?? 'me'}-${roundKey}-${Date.now()}`;
+      const body: Record<string, unknown> = {
+        targetRoleId,
+        operationId: opId,
+        sessionId: this.ui.sessionId,
+        contentGeneration: this.ui.contentGeneration,
+        phaseId: this.ui.phaseId,
+        expectedRevision: this.ui.revision,
+      };
+      if (this.ui.voteRoundId != null) {
+        body.voteRoundId = this.ui.voteRoundId;
+      }
+      const response = await api.post('/tablet/vote', body);
+      const j = JSON.parse(await response.text()) as Record<string, unknown>;
+      const ok = j.ok === true;
+      if (ok) {
+        this.hasVotedThisPhase = true;
+        this.lastVotePhaseKey = roundKey;
+        this.notify();
+        await this.refreshNow();
+        const sub = Number(j.submittedCount ?? 0);
+        const req = Number(j.requiredCount ?? 0);
+        return {
+          ok: true,
+          message: j.completed === true ? '全员已投完，正在汇总' : `已匿名投票（${sub}/${req}）`,
+        };
+      }
+      return { ok: false, message: typeof j.message === 'string' ? j.message : '投票失败' };
+    } catch {
+      return { ok: false, message: '没连上电脑，请稍后再试' };
+    }
+  }
+
+  async fetchPackages(): Promise<PackageSummary[]> {
+    if (!this.api) return [];
+    const resp = await this.api.json<Record<string, unknown>>('/tablet/packages');
+    const raw = Array.isArray(resp?.packages) ? resp!.packages : [];
+    return raw.map((item) => {
+      const p = item as Record<string, unknown>;
+      return {
+        id: String(p.id ?? ''),
+        title: String(p.title ?? ''),
+        playerCount: Number(p.playerCount ?? 0),
+      };
+    });
+  }
+
+  async adminAction(
+    action: 'open' | 'restart',
+    packageId?: string,
+  ): Promise<{ ok: boolean; message: string }> {
+    const api = this.api;
+    if (!api) return { ok: false, message: '未连上电脑' };
+    try {
+      const body: Record<string, unknown> = {
+        action,
+        sessionId: this.ui.sessionId,
+        contentGeneration: this.ui.contentGeneration,
+        phaseId: this.ui.phaseId,
+        expectedRevision: this.ui.revision,
+        operationId: `admin-${Date.now()}`,
+      };
+      if (packageId) body.packageId = packageId;
+      const response = await api.post('/tablet/administration', body);
+      const data = JSON.parse(await response.text()) as Record<string, unknown>;
+      const ok = data.ok === true;
+      if (ok) await this.refreshNow();
+      return { ok, message: typeof data.message === 'string' ? data.message : '操作失败' };
+    } catch {
+      return { ok: false, message: '未收到结果，请刷新后检查当前状态。' };
+    }
+  }
+
+  setSpeakerAll(value: boolean): void {
+    if (!this.isAdmin) return;
+    this.speakerAll = value;
+    this.notify();
+  }
+
+  setViewingTruthInHandbook(value: boolean): void {
+    if (!this.truthUnlocked || this.truthPageCount === 0) {
+      this.viewingTruthInHandbook = false;
+    } else {
+      this.viewingTruthInHandbook = value;
+    }
+    this.notify();
+  }
+
+  setTruthPage(p: number): void {
+    this.truthPage = Math.min(Math.max(1, p), Math.max(1, this.truthPageCount));
+    this.notify();
+  }
+
+  stopSpeaking(): void {
+    void this.api?.post('/tablet/say/stop').catch(() => {});
+    if (!this.api) {
+      this.hostSpeaking = false;
+      this.notify();
+    }
+  }
+
+  release(): void {
+    this.resetReaderAuthorization(true);
+    void this.api?.post('/tablet/release').catch(() => {});
+    if (this.myRoleId) {
+      this.catalog.claimedRoles.delete(this.myRoleId);
+    }
+    this.myRoleId = null;
+    void this.readerNotes.bind(null, null);
+    this.page = 1;
+    this.handbookPage = 1;
+    this.openedPages = 0;
+    this.section = 'book';
+    this.immersive = false;
+    this.roleSheetOpen = false;
+    this.phaseSheetOpen = false;
+    this.readingSheetOpen = false;
+    this.bookReloadPending = false;
+    this.messages = [];
+    this.resetCardViews();
+    this.nextSequence = 0;
+    this.resetScratchpad();
+    this.unreadTalk = 0;
+    this.hasNewCards = false;
+    this.hostBusy = false;
+    this.hostSpeaking = false;
+    this.ui = waitingTableUi();
+    this.stage = 'pickRole';
+    this.notify();
+  }
+
+  select(s: Section): void {
+    this.section = s;
+    this.immersive = false;
+    if (s === 'talk') this.unreadTalk = 0;
+    if (s === 'cards') this.hasNewCards = false;
+    this.notify();
+  }
+
+  setPage(p: number): void {
+    this.page = Math.min(Math.max(1, p), Math.max(1, this.rolePageCount));
+    this.saveProgress();
+    this.notify();
+  }
+
+  private saveProgress(): void {
+    if (!this.api) return;
+    void this.api
+      .post('/tablet/role/progress', {
+        characterOffset: 0,
+        fontSize: 19,
+        lineSpacing: '1.95',
+        focusMode: false,
+        preferText: false,
+        sourcePageNumber: this.page,
+      })
+      .catch(() => {});
+  }
+
+  setHandbookPage(p: number): void {
+    this.handbookPage = Math.min(Math.max(1, p), Math.max(1, this.handbookPageCount));
+    this.notify();
+  }
+
+  setNightMode(mode: NightMode): void {
+    this.night = mode;
+    void setPref('localdm.nightMode', mode);
+    this.notify();
+  }
+
+  setThemePref(pref: ThemeModePref): void {
+    this.themePref = pref;
+    void setPref('localdm.themePref', pref);
+    this.notify();
+  }
+
+  setGlassStyle(style: GlassStylePref): void {
+    this.glassStyle = style;
+    void setPref('localdm.glassStyle', style);
+    this.notify();
+  }
+
+  setTalkMode(mode: TalkMode): void {
+    this.talkMode = mode;
+    void setPref('localdm.talkMode', mode);
+    this.notify();
+  }
+
+  toggleImmersive(value?: boolean): void {
+    const next = value ?? !this.immersive;
+    if (next !== this.immersive && this.pencilToolPickerVisible) {
+      void PencilKitBridge.setToolPickerVisible(!next);
+    }
+    this.immersive = next;
+    this.notify();
+  }
+
+  openPage(p: number, onConfirmed?: () => void, onRejected?: () => void): boolean {
+    const client = this.api;
+    if (client && !this.online) return false;
+    if (p !== this.openedPages + 1) return false;
+    const role = this.myRoleId;
+    const generation = this._generation;
+    const session = this._sessionId;
+    if (client) {
+      client
+        .post(`/tablet/role/open/${p}`)
+        .then(async (response) => {
+          let confirmedPages: number | null = null;
+          try {
+            const result: unknown = JSON.parse(await response.text());
+            if (
+              typeof result === 'object' &&
+              result !== null &&
+              'opened' in result &&
+              'openedPages' in result &&
+              result.opened === true &&
+              typeof result.openedPages === 'number'
+            ) {
+              confirmedPages = result.openedPages;
+            }
+          } catch {
+            // A malformed success response cannot confirm access to the page.
+          }
+          const currentRequest =
+            client === this.api &&
+            this.myRoleId === role &&
+            this._generation === generation &&
+            this._sessionId === session;
+          if (!currentRequest) return;
+
+          if (response.status !== 200 || confirmedPages !== p) {
+            onRejected?.();
+            return;
+          }
+
+          this.openedPages = p;
+          this.notify();
+          onConfirmed?.();
+          void this.refreshBookAfterOpen(client, role, generation);
+        })
+        .catch(() => {
+          if (client === this.api && this.myRoleId === role &&
+              this._generation === generation && this._sessionId === session) {
+            onRejected?.();
+          }
+        });
+    } else {
+      this.openedPages = p;
+      this.notify();
+      onConfirmed?.();
+    }
+    return true;
+  }
+
+  private async refreshBookAfterOpen(
+    api: TabletApi,
+    role: string | null,
+    generation: number | null,
+  ): Promise<void> {
+    try {
+      const j = await api.json<Record<string, unknown>>('/tablet/role/book');
+      if (!j || api !== this.api || this.myRoleId !== role || this._generation !== generation) return;
+      this.book = parseRoleBook(j);
+      this.confirmedReaderBook = j;
+      await this.syncReaderCache(api, false);
+      if (api !== this.api) return;
+      this.notify();
+    } catch {
+      // ignore
+    }
+  }
+
+  addHostMessage(text: string): void {
+    this.messages = [
+      ...this.messages,
+      {
+        sequence: this.messages.length + 1,
+        author: 'Host',
+        kind: 'HostReply',
+        text,
+        createdAt: new Date(),
+      },
+    ];
+    if (this.section !== 'talk') this.unreadTalk += 1;
+    this.notify();
+  }
+
+  setOnline(value: boolean): void {
+    this.online = value;
+    if (!value) this.readerCache.cancel();
+    this.reconnectAttempt = value ? 0 : 1;
+    this.notify();
+  }
+
+  cardView(cardId: string): CardViewState {
+    return this.cardViews.get(cardId) ?? { seen: false, showBack: false, version: 0 };
+  }
+
+  private resetCardViews(): void {
+    this.cardViewEpoch += 1;
+    this.cardViews.clear();
+    this.lastServerCardViews.clear();
+    this.cardViewLocalSeq.clear();
+    this.queuedCardViewIntents.clear();
+    this.inFlightCardViewWorkers.clear();
+  }
+
+  private isCardViewBusy(cardId: string): boolean {
+    return this.inFlightCardViewWorkers.has(cardId) || this.queuedCardViewIntents.has(cardId);
+  }
+
+  private mergeCardViews(incoming: Record<string, CardViewState>, authoritative: boolean): void {
+    if (!authoritative) return;
+    for (const [key, value] of Object.entries(incoming)) {
+      this.lastServerCardViews.set(key, value);
+      if (this.isCardViewBusy(key)) continue;
+      this.cardViews.set(key, {
+        seen: value.seen,
+        showBack: this.cardViews.get(key)?.showBack ?? false,
+        version: value.version,
+      });
+    }
+    for (const existingId of Array.from(this.lastServerCardViews.keys())) {
+      if (!(existingId in incoming)) {
+        this.lastServerCardViews.delete(existingId);
+      }
+    }
+    for (const existingId of Array.from(this.cardViews.keys())) {
+      if (!(existingId in incoming) && !this.isCardViewBusy(existingId)) {
+        const local = this.cardViews.get(existingId);
+        if (local?.showBack) {
+          this.cardViews.set(existingId, { seen: false, showBack: true, version: 0 });
+        } else {
+          this.cardViews.delete(existingId);
+        }
+      }
+    }
+  }
+
+  async recordCardView(
+    cardId: string,
+    opts: { seen?: boolean; showBack?: boolean },
+  ): Promise<void> {
+    const card = this.catalog.cards.find((c) => c.cardId === cardId);
+    if (!card || !card.isAvailable) return;
+    const prev = this.cardView(cardId);
+    const next: CardViewState = {
+      seen: opts.seen ?? prev.seen,
+      showBack: card.hasBack && (opts.showBack ?? prev.showBack),
+      version: prev.version,
+    };
+    if (next.seen === prev.seen && next.showBack === prev.showBack) return;
+
+    this.cardViews.set(cardId, next);
+    if (next.seen !== prev.seen) {
+      this.cardViewLocalSeq.set(cardId, (this.cardViewLocalSeq.get(cardId) ?? 0) + 1);
+    }
+    this.notify();
+
+    if (opts.seen === undefined || opts.seen === prev.seen) return;
+    const api = this.api;
+    if (!api) return;
+
+    this.queuedCardViewIntents.set(cardId, { seen: opts.seen });
+    const worker = this.ensureCardViewWorker(api, cardId);
+    if (worker) {
+      await worker;
+    }
+  }
+
+  toggleCardSeen(cardId: string): Promise<void> {
+    return this.recordCardView(cardId, { seen: !this.cardView(cardId).seen });
+  }
+
+  private ensureCardViewWorker(api: TabletApi, cardId: string): Promise<void> | null {
+    if (!this.queuedCardViewIntents.has(cardId)) return null;
+    if (!this._sessionId || this._generation === null) return null;
+    const existing = this.inFlightCardViewWorkers.get(cardId);
+    if (existing) return existing;
+    let workerRef: Promise<void>;
+    workerRef = this.drainCardViewQueue(api, cardId, () => workerRef);
+    this.inFlightCardViewWorkers.set(cardId, workerRef);
+    return workerRef;
+  }
+
+  private async flushQueuedCardViews(api: TabletApi): Promise<void> {
+    if (this.queuedCardViewIntents.size === 0 || this.stage !== 'inGame') return;
+    const workers: Promise<void>[] = [];
+    for (const cardId of Array.from(this.queuedCardViewIntents.keys())) {
+      const w = this.ensureCardViewWorker(api, cardId);
+      if (w) workers.push(w);
+    }
+    if (workers.length > 0) {
+      await Promise.all(workers);
+    }
+  }
+
+  private async drainCardViewQueue(
+    api: TabletApi,
+    cardId: string,
+    getSelf: () => Promise<void>,
+  ): Promise<void> {
+    const epoch = this.cardViewEpoch;
+    const generation = this._generation;
+    const sessionId = this._sessionId;
+    if (!sessionId || generation === null) {
+      if (this.inFlightCardViewWorkers.get(cardId) === getSelf()) {
+        this.inFlightCardViewWorkers.delete(cardId);
+      }
+      return;
+    }
+
+    const restorePending = (intent: CardViewIntent, dispatchedSeq: number) => {
+      if (
+        this.cardViewEpoch !== epoch ||
+        this._generation !== generation ||
+        this._sessionId !== sessionId
+      ) {
+        return;
+      }
+      if ((this.cardViewLocalSeq.get(cardId) ?? 0) !== dispatchedSeq) return;
+      if (!this.queuedCardViewIntents.has(cardId)) {
+        this.queuedCardViewIntents.set(cardId, intent);
+      }
+    };
+
+    try {
+      while (true) {
+        const intent = this.queuedCardViewIntents.get(cardId);
+        if (!intent) break;
+        this.queuedCardViewIntents.delete(cardId);
+        if (
+          api !== this.api ||
+          this.cardViewEpoch !== epoch ||
+          this._generation !== generation ||
+          this._sessionId !== sessionId
+        ) {
+          break;
+        }
+
+        const dispatchedSeq = this.cardViewLocalSeq.get(cardId) ?? 0;
+        let expectedVersion = this.lastServerCardViews.get(cardId)?.version ?? 0;
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+          let response;
+          try {
+            response = await api.post(`/tablet/cards/${encodeURIComponent(cardId)}/view`, {
+              seen: intent.seen,
+              expectedVersion,
+              sessionId,
+              generation,
+            });
+          } catch {
+            restorePending(intent, dispatchedSeq);
+            return;
+          }
+
+          if (
+            api !== this.api ||
+            this.cardViewEpoch !== epoch ||
+            this._generation !== generation ||
+            this._sessionId !== sessionId
+          ) {
+            restorePending(intent, dispatchedSeq);
+            return;
+          }
+
+          if (response.status === 200) {
+            let okBody: Record<string, unknown> | null = null;
+            try {
+              const decoded = JSON.parse(await response.text());
+              if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+                okBody = decoded as Record<string, unknown>;
+              }
+            } catch {
+              // ignore
+            }
+            if (!okBody) {
+              await this.syncAuthoritativeCardViews(api, epoch, generation, sessionId);
+              break;
+            }
+            const serverState: CardViewState = {
+              seen: okBody.seen === true,
+              showBack: okBody.showBack === true,
+              version: typeof okBody.version === 'number' ? Math.trunc(okBody.version) : 0,
+            };
+            this.lastServerCardViews.set(cardId, serverState);
+            const stillLatest =
+              (this.cardViewLocalSeq.get(cardId) ?? 0) === dispatchedSeq &&
+              !this.queuedCardViewIntents.has(cardId);
+            if (stillLatest) {
+              this.cardViews.set(cardId, {
+                seen: serverState.seen,
+                showBack: this.cardViews.get(cardId)?.showBack ?? false,
+                version: serverState.version,
+              });
+              this.notify();
+            } else {
+              const cur = this.cardViews.get(cardId);
+              if (cur && serverState.version > cur.version) {
+                this.cardViews.set(cardId, {
+                  seen: cur.seen,
+                  showBack: cur.showBack,
+                  version: serverState.version,
+                });
+              }
+            }
+            break;
+          }
+
+          let errBody: Record<string, unknown> | null = null;
+          try {
+            const decoded = JSON.parse(await response.text());
+            if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+              errBody = decoded as Record<string, unknown>;
+            }
+          } catch {
+            // ignore
+          }
+
+          if (
+            attempt === 0 &&
+            response.status === 409 &&
+            errBody?.reason === 'VersionConflict' &&
+            errBody?.current &&
+            typeof errBody.current === 'object'
+          ) {
+            const curRaw = errBody.current as Record<string, unknown>;
+            const serverCur: CardViewState = {
+              seen: curRaw.seen === true,
+              showBack: curRaw.showBack === true,
+              version: typeof curRaw.version === 'number' ? Math.trunc(curRaw.version) : 0,
+            };
+            this.lastServerCardViews.set(cardId, serverCur);
+            if (serverCur.seen === intent.seen) {
+              if (
+                (this.cardViewLocalSeq.get(cardId) ?? 0) === dispatchedSeq &&
+                !this.queuedCardViewIntents.has(cardId)
+              ) {
+                this.cardViews.set(cardId, {
+                  seen: serverCur.seen,
+                  showBack: this.cardViews.get(cardId)?.showBack ?? false,
+                  version: serverCur.version,
+                });
+                this.notify();
+              }
+              break;
+            }
+            expectedVersion = serverCur.version;
+            continue;
+          }
+
+          if (
+            (this.cardViewLocalSeq.get(cardId) ?? 0) === dispatchedSeq &&
+            !this.queuedCardViewIntents.has(cardId)
+          ) {
+            const rollback = this.lastServerCardViews.get(cardId);
+            if (rollback) {
+              this.cardViews.set(cardId, {
+                seen: rollback.seen,
+                showBack: this.cardViews.get(cardId)?.showBack ?? false,
+                version: rollback.version,
+              });
+            } else {
+              this.cardViews.delete(cardId);
+            }
+            this.notify();
+          }
+          await this.syncAuthoritativeCardViews(api, epoch, generation, sessionId);
+          break;
+        }
+      }
+    } finally {
+      if (this.inFlightCardViewWorkers.get(cardId) === getSelf()) {
+        this.inFlightCardViewWorkers.delete(cardId);
+      }
+    }
+  }
+
+  private async syncAuthoritativeCardViews(
+    api: TabletApi,
+    epoch: number,
+    generation: number,
+    sessionId: string,
+  ): Promise<void> {
+    try {
+      const pub = await api.json<Record<string, unknown>>(`/tablet/public?after=${this.nextSequence}`);
+      if (
+        !pub ||
+        api !== this.api ||
+        this.cardViewEpoch !== epoch ||
+        this._generation !== generation ||
+        this._sessionId !== sessionId
+      ) {
+        return;
+      }
+      this.mergeCardViews(
+        parseCardViews(pub.cardViews),
+        Boolean(pub.cardViews && typeof pub.cardViews === 'object'),
+      );
+      this.notify();
+    } catch {
+      // ignore
+    }
+  }
+
+  private readerPagePath(p: number, kind: 'role' | 'handbook' | 'truth'): string {
+    return `/tablet/${kind}/source/${p}`;
+  }
+
+  pageCached(p: number, kind: 'role' | 'handbook' | 'truth' = 'role'): boolean {
+    return this.readerCache.has(this.readerPagePath(p, kind));
+  }
+
+  pageAvailable(p: number, kind: 'role' | 'handbook' | 'truth' = 'role'): boolean {
+    return p > 0 && !this._readerAuthorizationPending && (this.api === null || this.online || this.pageCached(p, kind));
+  }
+
+  localReaderUrl(path: string): string | null {
+    return this.online || this._readerAuthorizationPending ? null : this.readerCache.fileUrl(path);
+  }
+
+  private resetReaderAuthorization(forget: boolean): void {
+    ++this.readerCacheEpoch;
+    this.readerCache.invalidate();
+    this.readerCacheIdentity = null;
+    this.readerCacheRevision = null;
+    this.readerCardVersions = null;
+    this.checkingReaderCache = false;
+    this.readerCachePaths = new Set();
+    this.confirmedReaderBook = null;
+    this.confirmedReaderCatalog = null;
+    this.readerSnapshotRestored = false;
+    const current = this.api;
+    if (forget && current) {
+      void this.readerCache.forgetSnapshot(current.base, current.device).catch(() => {});
+    }
+  }
+
+  private readerScope(
+    client: TabletApi,
+    cat: Catalog,
+    roleBook: Record<string, unknown>,
+  ): ReaderCacheScope | null {
+    const session = cat.sessionId;
+    const role = typeof roleBook.roleId === 'string' ? roleBook.roleId : null;
+    if (
+      cat.storyState !== 'Ready' ||
+      !session ||
+      !role ||
+      cat.storyTitle !== roleBook.storyTitle ||
+      (cat.mine == null ? !cat.claimedRoles.has(role) : cat.mine !== role)
+    ) {
+      return null;
+    }
+    return new ReaderCacheScope({
+      server: client.base,
+      device: client.device,
+      pkg: cat.storyTitle,
+      session,
+      role,
+      generation: cat.generation,
+    });
+  }
+
+  private authorizedReaderPaths(cat: Catalog, roleBook: Record<string, unknown>): Set<string> {
+    const source = Math.min(100000, Math.max(0, Number(roleBook.sourcePageCount ?? 0)));
+    const opened = Math.min(source, Math.max(0, Number(roleBook.openedPages ?? 0)));
+    const handbook = Math.min(
+      100000,
+      Math.max(0, Number(roleBook.publicHandbookPageCount ?? roleBook.handbookPageCount ?? 0)),
+    );
+    const review =
+      roleBook.truthUnlocked === true
+        ? Math.min(100000, Math.max(0, Number(roleBook.truthPageCount ?? 0)))
+        : 0;
+    const paths = new Set<string>();
+    for (let i = 1; i <= opened; i++) paths.add(`/tablet/role/source/${i}`);
+    for (let i = 1; i <= handbook; i++) paths.add(`/tablet/handbook/source/${i}`);
+    for (let i = 1; i <= review; i++) paths.add(`/tablet/truth/source/${i}`);
+    for (const card of cat.cards) {
+      if (!card.isAvailable) continue;
+      paths.add(`/tablet/cards/${encodeURIComponent(card.cardId)}/front`);
+      if (card.hasBack) {
+        paths.add(`/tablet/cards/${encodeURIComponent(card.cardId)}/back`);
+      }
+    }
+    return paths;
+  }
+
+  private cardVersions(cat: Catalog): string {
+    const cards = cat.cards
+      .filter((c) => c.isAvailable)
+      .slice()
+      .sort((a, b) => a.cardId.localeCompare(b.cardId));
+    return JSON.stringify(cards.map((c) => [c.cardId, c.frontHash ?? null, c.backHash ?? null, c.hasBack]));
+  }
+
+  private async syncReaderCache(client: TabletApi, forceRefresh: boolean): Promise<void> {
+    const roleBook = this.confirmedReaderBook;
+    const catJson = this.confirmedReaderCatalog;
+    if (!roleBook || !catJson || this.api !== client || this.stage !== 'inGame') return;
+    const cat = parseCatalog(catJson);
+    const authority = this.readerScope(client, cat, roleBook);
+    if (
+      !authority ||
+      authority.role !== this.myRoleId ||
+      authority.session !== this._sessionId ||
+      authority.generation !== this._generation
+    ) {
+      this.resetReaderAuthorization(true);
+      return;
+    }
+    const paths = this.authorizedReaderPaths(cat, roleBook);
+    const versions = this.cardVersions(cat);
+    const sameIdentity = this.readerCacheIdentity === authority.authorityIdentity;
+    const sameVersions = this.readerCardVersions === versions;
+    if (sameIdentity && sameVersions && !forceRefresh && setsEqual(paths, this.readerCachePaths)) {
+      return;
+    }
+    const prevAllInNew = Array.from(this.readerCachePaths).every((p) => paths.has(p));
+    const reuse =
+      sameIdentity &&
+      sameVersions &&
+      !forceRefresh &&
+      this.readerCacheRevision !== null &&
+      prevAllInNew;
+    const revision = reuse ? this.readerCacheRevision! : newRandomHex32();
+    const scope = authority.withRevision(revision);
+    const epoch = ++this.readerCacheEpoch;
+    this.readerCacheIdentity = authority.authorityIdentity;
+    this.readerCacheRevision = revision;
+    this.readerCardVersions = versions;
+    this.readerCachePaths = paths;
+    const current = () =>
+      this.api === client &&
+      epoch === this.readerCacheEpoch &&
+      this.myRoleId === scope.role &&
+      this._sessionId === scope.session &&
+      this._generation === scope.generation;
+    this.checkingReaderCache = true;
+    try {
+      await this.readerCache.activate(scope, paths, { reuse });
+    } finally {
+      if (epoch === this.readerCacheEpoch) this.checkingReaderCache = false;
+    }
+    if (!current()) return;
+    try {
+      await this.readerCache.saveSnapshot(
+        scope.server,
+        scope.device,
+        {
+          identity: scope.identity,
+          revision,
+          catalog: catJson,
+          book: roleBook,
+          page: this.page,
+          textMode: false,
+        },
+        current,
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  private async restoreReaderSnapshot(client: TabletApi, token: number): Promise<void> {
+    try {
+      const saved = await this.readerCache.readSnapshot(client.base, client.device);
+      if (
+        !saved ||
+        token !== this.connectToken ||
+        this.api !== client ||
+        this.catalogConfirmedSinceConnect
+      ) {
+        return;
+      }
+      const catJson = saved.catalog as Record<string, unknown>;
+      const roleBook = saved.book as Record<string, unknown>;
+      const cat = parseCatalog(catJson);
+      const authority = this.readerScope(client, cat, roleBook);
+      const revision = typeof saved.revision === 'string' ? saved.revision : null;
+      if (!authority || !revision) return;
+      const scope = authority.withRevision(revision);
+      if (saved.identity !== scope.identity) return;
+      const paths = this.authorizedReaderPaths(cat, roleBook);
+      const epoch = ++this.readerCacheEpoch;
+      await this.readerCache.activate(scope, paths);
+      if (token !== this.connectToken || epoch !== this.readerCacheEpoch || this.api !== client) return;
+
+      this.catalog = cat;
+      this.book = parseRoleBook(roleBook);
+      this.confirmedReaderCatalog = catJson;
+      this.confirmedReaderBook = roleBook;
+      this.readerCacheIdentity = scope.authorityIdentity;
+      this.readerCacheRevision = revision;
+      this.readerCardVersions = this.cardVersions(cat);
+      this.readerCachePaths = paths;
+      this._sessionId = scope.session;
+      this._generation = scope.generation;
+      this.myRoleId = scope.role;
+      this.rolePageCount = Number(roleBook.sourcePageCount ?? 0);
+      this.openedPages = Number(roleBook.openedPages ?? 0);
+      this.handbookPageCount = Number(
+        roleBook.publicHandbookPageCount ?? roleBook.handbookPageCount ?? 0,
+      );
+      this.truthUnlocked = roleBook.truthUnlocked === true;
+      this.truthPageCount = this.truthUnlocked ? Number(roleBook.truthPageCount ?? 0) : 0;
+      this.page = Math.min(Math.max(1, Number(saved.page ?? 1)), Math.max(1, this.rolePageCount));
+      this.isAdmin = false;
+      this.speakerAll = false;
+      this.section = 'book';
+      this.stage = 'inGame';
+      this.online = false;
+      this.readerSnapshotRestored = true;
+      void this.bindReaderNotes();
+      this.notify();
+    } catch {
+      if (token === this.connectToken && this.api === client) {
+        this.resetReaderAuthorization(false);
+      }
+    }
+  }
+
+  async prepareReaderCache(): Promise<void> {
+    const client = this.api;
+    if (!client || !this.readerCacheCanPrepare || this.readerCacheBusy) return;
+    const epoch = this.readerCacheEpoch;
+    const current = () =>
+      this.api === client && epoch === this.readerCacheEpoch && this.online;
+    this.checkingReaderCache = true;
+    this.notify();
+    try {
+      await this.readerCache.recheck();
+    } finally {
+      if (epoch === this.readerCacheEpoch) this.checkingReaderCache = false;
+    }
+    if (!current()) return;
+    await this.readerCache.prepare(
+      async (path) => {
+        if (!current() || !this.readerCachePaths.has(path)) return null;
+        const bytes = await client.imageBytes(path);
+        if (!bytes || !current() || !this.readerCachePaths.has(path)) return null;
+        return bytes;
+      },
+      {
+        onProgress: () => {
+          if (current()) this.notify();
+        },
+      },
+    );
+    if (current()) this.notify();
+  }
+
+  cancelReaderCache(): void {
+    ++this.readerCacheEpoch;
+    this.checkingReaderCache = false;
+    this.readerCache.cancel();
+    this.notify();
+  }
+
+  async clearReaderCache(): Promise<void> {
+    const epoch = this.readerCacheEpoch;
+    await this.readerCache.clear();
+    if (epoch === this.readerCacheEpoch) this.notify();
+  }
+}

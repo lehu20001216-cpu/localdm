@@ -1,0 +1,124 @@
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import { Platform } from 'react-native';
+
+export interface PencilKitNativeModule {
+  setToolPickerVisible(visible: boolean): Promise<void>;
+  undo(pageKey?: string | null): Promise<void>;
+  redo(pageKey?: string | null): Promise<void>;
+  clearPage(sessionKey: string, roleId: string, pageKey?: string | null): Promise<void>;
+  clearSession(keepSessionKey?: string | null): Promise<void>;
+  preloadImages(urls: string[], deviceHeader?: string | null, secretHeader?: string | null): Promise<void>;
+}
+
+export interface RolePdfNativeModule {
+  exportRolePdf(fileName: string, base64Pages: string[]): Promise<string>;
+}
+
+export interface NativeImageViewerItem {
+  uri: string;
+  headers?: Record<string, string>;
+  aspectRatio?: number;
+}
+
+export interface NativeImageViewerModule {
+  openGallery(items: NativeImageViewerItem[], initialIndex: number, nightMode: string): Promise<number>;
+}
+
+let cachedPencilKit: PencilKitNativeModule | null | undefined;
+let cachedRolePdf: RolePdfNativeModule | null | undefined;
+let cachedImageViewer: NativeImageViewerModule | null | undefined;
+
+export function getNativePencilKitModule(): PencilKitNativeModule | null {
+  if (Platform.OS !== 'ios') return null;
+  if (cachedPencilKit !== undefined) return cachedPencilKit;
+  cachedPencilKit = requireOptionalNativeModule<PencilKitNativeModule>('LocalDmPencilKit');
+  return cachedPencilKit;
+}
+
+export function getNativeRolePdfModule(): RolePdfNativeModule | null {
+  if (Platform.OS !== 'ios') return null;
+  if (cachedRolePdf !== undefined) return cachedRolePdf;
+  cachedRolePdf = requireOptionalNativeModule<RolePdfNativeModule>('LocalDmRolePdfExport');
+  return cachedRolePdf;
+}
+
+export function getNativeImageViewerModule(): NativeImageViewerModule | null {
+  if (Platform.OS !== 'ios') return null;
+  if (cachedImageViewer !== undefined) return cachedImageViewer;
+  cachedImageViewer = requireOptionalNativeModule<NativeImageViewerModule>('LocalDmImageViewer');
+  return cachedImageViewer;
+}
+
+export function isNativePencilKitAvailable(): boolean {
+  return getNativePencilKitModule() != null;
+}
+
+export function isNativeImageViewerAvailable(): boolean {
+  return getNativeImageViewerModule() != null;
+}
+
+export function isNativeRolePdfAvailable(): boolean {
+  return getNativeRolePdfModule() != null;
+}
+
+export const PencilKitBridge = {
+  async setToolPickerVisible(visible: boolean): Promise<void> {
+    const mod = getNativePencilKitModule();
+    if (!mod) return;
+    try {
+      await mod.setToolPickerVisible(visible);
+    } catch {
+      // ignore in Expo Go
+    }
+  },
+  async undo(pageKey?: string | null): Promise<void> {
+    const mod = getNativePencilKitModule();
+    if (!mod) return;
+    try {
+      await mod.undo(pageKey ?? null);
+    } catch {
+      // ignore
+    }
+  },
+  async redo(pageKey?: string | null): Promise<void> {
+    const mod = getNativePencilKitModule();
+    if (!mod) return;
+    try {
+      await mod.redo(pageKey ?? null);
+    } catch {
+      // ignore
+    }
+  },
+  async clearPage(sessionKey: string, roleId: string, pageKey?: string | null): Promise<void> {
+    const mod = getNativePencilKitModule();
+    if (!mod) return;
+    try {
+      await mod.clearPage(sessionKey, roleId, pageKey ?? null);
+    } catch {
+      // ignore
+    }
+  },
+  async clearSession(keepSessionKey?: string | null): Promise<void> {
+    const mod = getNativePencilKitModule();
+    if (!mod) return;
+    try {
+      await mod.clearSession(keepSessionKey ?? null);
+    } catch {
+      // ignore
+    }
+  },
+  async preloadImages(
+    urls: string[],
+    deviceHeader?: string | null,
+    secretHeader?: string | null,
+  ): Promise<void> {
+    if (urls.length === 0) return;
+    const mod = getNativePencilKitModule();
+    if (!mod) return;
+    try {
+      await mod.preloadImages(urls, deviceHeader ?? null, secretHeader ?? null);
+    } catch {
+      // ignore
+    }
+  },
+};
