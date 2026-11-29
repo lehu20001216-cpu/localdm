@@ -659,7 +659,16 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
         }
     }
 
-    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+    // 同步调用方可能在 WPF Dispatcher 上，播放结束回调也可能需要该线程。
+    // 关闭入口并启动同一个异步取消、停止及清理任务，不在这里等待。
+    // 需要完整收尾的调用方必须 await DisposeAsync（生产退出走 StopTtsAsync）。
+    public void Dispose()
+    {
+        var shutdown = DisposeAsync().AsTask();
+        _ = shutdown.ContinueWith(task =>
+            RunLog.Write("TTS", "释放失败：" + task.Exception!.GetBaseException().GetType().Name),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+    }
 
     public ValueTask DisposeAsync()
     {
