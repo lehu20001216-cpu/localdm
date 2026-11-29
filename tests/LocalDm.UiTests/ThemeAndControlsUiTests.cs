@@ -300,7 +300,7 @@ public sealed class ThemeAndControlsUiTests
             try
             {
                 var context = await SessionContext.OpenAsync(root, CancellationToken.None);
-                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None);
+                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None, ttsService: new SilentTts());
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
                 var window = new MainWindow
                 {
@@ -351,7 +351,7 @@ public sealed class ThemeAndControlsUiTests
             try
             {
                 var context = await SessionContext.OpenAsync(root, CancellationToken.None);
-                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None);
+                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None, ttsService: new SilentTts());
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
                 var main = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1280, Height = 720 };
                 WpfRunner.ShowOffscreen(main);
@@ -418,7 +418,7 @@ public sealed class ThemeAndControlsUiTests
             try
             {
                 var context = await SessionContext.OpenAsync(root, CancellationToken.None);
-                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None);
+                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None, ttsService: new SilentTts());
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
                 var main = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1280, Height = 720 };
                 WpfRunner.ShowOffscreen(main);
@@ -624,7 +624,7 @@ public sealed class ThemeAndControlsUiTests
             try
             {
                 var context = await SessionContext.OpenAsync(root, CancellationToken.None);
-                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None);
+                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None, ttsService: new SilentTts());
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
                 var main = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1280, Height = 720 };
                 WpfRunner.ShowOffscreen(main);

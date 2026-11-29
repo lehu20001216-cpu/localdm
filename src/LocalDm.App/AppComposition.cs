@@ -32,7 +32,7 @@ public sealed class AppComposition : IDisposable
     private AppComposition(
         SessionContext context,
         CompositeModelGateway modelGateway,
-        TtsService tts,
+        ITtsService tts,
         HostDirector director,
         HostInputController input,
         Task ttsWarmup,
@@ -49,7 +49,7 @@ public sealed class AppComposition : IDisposable
 
     public CompositeModelGateway ModelGateway { get; }
 
-    public TtsService Tts { get; }
+    public ITtsService Tts { get; }
 
     public HostDirector Director { get; }
 
@@ -77,18 +77,19 @@ public sealed class AppComposition : IDisposable
     public static async Task<AppComposition> CreateFromContextAsync(
         SessionContext context,
         CancellationToken cancellationToken,
-        bool enableHostWarmup = false)
+        bool enableHostWarmup = false,
+        ITtsService? ttsService = null)
     {
         await context.Settings.RetireLegacyModelSettingsAsync(cancellationToken);
 
         var modelGateway = CompositeModelGateway.CreateDefault();
-        var tts = new TtsService(context.DataRoot);
+        var tts = ttsService ?? new TtsService(context.DataRoot);
         var director = new HostDirector(modelGateway, tts);
         var input = new HostInputController(new HostIntentRouter());
 
         // 探测 Edge-TTS 依赖要起 python 进程，最多几秒。放到后台先跑，
         // 之后界面线程问「有没有神经音色」就是瞬时的，不会在启动时卡住。
-        var warmup = EdgeTtsEngine.WarmUpAsync();
+        var warmup = ttsService is null ? EdgeTtsEngine.WarmUpAsync() : Task.CompletedTask;
 
         return new AppComposition(context, modelGateway, tts, director, input, warmup, enableHostWarmup);
     }
@@ -290,7 +291,13 @@ public sealed class AppComposition : IDisposable
 
     public Task StopTabletAsync() => _tablet?.DisposeAsync().AsTask() ?? Task.CompletedTask;
 
-    public Task StopTtsAsync() => Tts.DisposeAsync().AsTask();
+    public Task StopTtsAsync()
+    {
+        if (Tts is IAsyncDisposable asyncDisposable)
+            return asyncDisposable.DisposeAsync().AsTask();
+        Tts.Stop();
+        return Task.CompletedTask;
+    }
 
     private static DictationOptions ToDictationOptions(ToolSettings settings) => new()
     {
@@ -321,7 +328,8 @@ public sealed class AppComposition : IDisposable
         }
         _host?.Dispose();
         _dictation?.Dispose();
-        Tts.Dispose();
+        if (Tts is IDisposable disposable) disposable.Dispose();
+        else Tts.Stop();
         ModelGateway.Dispose();
         _context.Dispose();
     }}

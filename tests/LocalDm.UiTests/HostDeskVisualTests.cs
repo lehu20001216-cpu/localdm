@@ -44,7 +44,7 @@ public sealed class HostDeskVisualTests
             using var root = new TempRoot();
             using var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(root.Path, CancellationToken.None),
-                CancellationToken.None);
+                CancellationToken.None, ttsService: new SilentTts());
 
             var shell = await composition.CreateShellAsync(CancellationToken.None);
             var window = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1320, Height = 820 };
@@ -104,7 +104,7 @@ public sealed class HostDeskVisualTests
             using var root = new TempRoot();
             using var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(root.Path, CancellationToken.None),
-                CancellationToken.None);
+                CancellationToken.None, ttsService: new SilentTts());
 
             var shell = await composition.CreateShellAsync(CancellationToken.None);
             var window = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1320, Height = 820 };
@@ -142,7 +142,7 @@ public sealed class HostDeskVisualTests
             // 第一局：走到搜证就停下来
             using (var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(dataRoot, CancellationToken.None),
-                CancellationToken.None))
+                CancellationToken.None, ttsService: new SilentTts()))
             {
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
                 var host = shell.Host;
@@ -154,7 +154,7 @@ public sealed class HostDeskVisualTests
             // 重启：同一份数据根目录
             using (var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(dataRoot, CancellationToken.None),
-                CancellationToken.None))
+                CancellationToken.None, ttsService: new SilentTts()))
             {
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
 
@@ -176,7 +176,7 @@ public sealed class HostDeskVisualTests
             using var root = new TempRoot();
             using var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(root.Path, CancellationToken.None),
-                CancellationToken.None);
+                CancellationToken.None, ttsService: new SilentTts());
 
             var shell = await composition.CreateShellAsync(CancellationToken.None);
             var window = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1320, Height = 820 };
@@ -208,7 +208,7 @@ public sealed class HostDeskVisualTests
             using var root = new TempRoot();
             using var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(root.Path, CancellationToken.None),
-                CancellationToken.None);
+                CancellationToken.None, ttsService: new SilentTts());
 
             var shell = await composition.CreateShellAsync(CancellationToken.None);
             var window = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1320, Height = 820 };
@@ -240,7 +240,7 @@ public sealed class HostDeskVisualTests
             using var root = new TempRoot();
             using var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(root.Path, CancellationToken.None),
-                CancellationToken.None);
+                CancellationToken.None, ttsService: new SilentTts());
 
             var shell = await composition.CreateShellAsync(CancellationToken.None);
             var window = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1320, Height = 820 };
@@ -282,7 +282,7 @@ public sealed class HostDeskVisualTests
             using var root = new TempRoot();
             using var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(root.Path, CancellationToken.None),
-                CancellationToken.None);
+                CancellationToken.None, ttsService: new SilentTts());
 
             var shell = await composition.CreateShellAsync(CancellationToken.None);
             var window = new MainWindow { DataContext = shell, ShowActivated = false, Width = 1320, Height = 820 };

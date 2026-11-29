@@ -23,7 +23,7 @@ public sealed class ReleaseSmokeTests
             using var root = new TempRoot();
             using var composition = await AppComposition.CreateFromContextAsync(
                 await SessionContext.OpenAsync(root.Path, CancellationToken.None),
-                CancellationToken.None);
+                CancellationToken.None, ttsService: new SilentTts());
 
             var shell = await composition.CreateShellAsync(CancellationToken.None);
             var window = new MainWindow { DataContext = shell, ShowActivated = false };
@@ -194,24 +194,6 @@ public sealed class ReleaseSmokeTests
             LocalDm.Core.Ports.MagpieCompletionRequest request,
             CancellationToken cancellationToken) =>
             Task.FromResult("这是测试用的公开主持文字。");
-    }
-
-    private sealed class SilentTts : LocalDm.Core.Ports.ITtsService
-    {
-        public bool IsSpeaking => false;
-
-        public IReadOnlyList<LocalDm.Core.Ports.TtsVoice> GetChineseVoices() =>
-            [new LocalDm.Core.Ports.TtsVoice { Name = "测试音色", Culture = "zh-CN" }];
-
-        public Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) =>
-            Task.CompletedTask;
-
-        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) =>
-            Task.CompletedTask;
-
-        public void Stop()
-        {
-        }
     }
 
     private sealed class TempRoot : IDisposable
