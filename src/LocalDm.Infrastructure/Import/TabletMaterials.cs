@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Security.Cryptography;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
@@ -17,11 +18,14 @@ public static class TabletMaterials
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Gates = new(StringComparer.Ordinal);
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
-    public static ScriptPackage Ensure(ScriptPackage package, string packagePath)
+    public static ScriptPackage Ensure(ScriptPackage package, string packagePath) =>
+        EnsureCore(package, packagePath, force: false);
+
+    private static ScriptPackage EnsureCore(ScriptPackage package, string packagePath, bool force)
     {
         ArgumentNullException.ThrowIfNull(package);
 
-        if (package.Tablet is { ManifestVersion: TabletManifest.CurrentManifestVersion })
+        if (!force && package.Tablet is { ManifestVersion: TabletManifest.CurrentManifestVersion })
         {
             return package;
         }
@@ -33,21 +37,21 @@ public static class TabletMaterials
 
         lock (GateFor(package.PackageId))
         {
-            if ((TryRead(accessControlledSidecar, assetsDir) ?? TryRead(sidecar, assetsDir)) is { } saved)
+            var sheets = CardSheet.LoadAll(assetsDir);
+            var fingerprint = SourceFingerprint(package, sheets);
+            if (!force && (TryRead(accessControlledSidecar, assetsDir, fingerprint) ?? TryRead(sidecar, assetsDir, fingerprint)) is { } saved)
             {
                 return package with { Tablet = saved };
             }
 
             var confirmed = package.Materials.Select(m => m.MaterialId).ToHashSet(StringComparer.Ordinal);
-            var manifest = TabletPackagePreparer.Prepare(
-                package,
-                assetsDir,
-                confirmed,
-                CardSheet.LoadAll(assetsDir));
+            var manifest = TabletPackagePreparer.Prepare(package, assetsDir, confirmed, sheets);
+            if (SourceFingerprint(package, CardSheet.LoadAll(assetsDir)) != fingerprint)
+                throw new InvalidDataException("准备平板材料期间源内容已变化，请重新准备。");
             Directory.CreateDirectory(assetsDir);
             // 有专属卡就只写带授权字段的旁路文件：老版本只认普通旁路文件，读不到就不会把专属卡公开。
             var hasPrivate = manifest.Cards.Values.Any(card => card.RequiresGrant);
-            File.WriteAllText(hasPrivate ? accessControlledSidecar : sidecar, JsonSerializer.Serialize(manifest, Options));
+            PublishSidecar(hasPrivate ? accessControlledSidecar : sidecar, manifest with { SidecarSourceFingerprint = fingerprint });
             File.Delete(hasPrivate ? sidecar : accessControlledSidecar);
             LogPrepared(package.PackageId, manifest);
             return package with { Tablet = manifest };
@@ -63,13 +67,8 @@ public static class TabletMaterials
             .Where(a => a.Kind == TabletAssetKind.PublicRoleIntroduction)
             .ToArray();
         var assetsDir = AssetsDirectory(packagePath);
-        lock (GateFor(package.PackageId))
-        {
-            File.Delete(Path.Combine(assetsDir, package.PackageId + ".tablet.json"));
-            File.Delete(Path.Combine(assetsDir, package.PackageId + ".tablet.private.json"));
-        }
-
-        var ensured = Ensure(package with { Tablet = null }, packagePath);
+        // 旧清单保留到新清单完整发布，准备失败不留下半截 JSON。
+        var ensured = EnsureCore(package with { Tablet = null }, packagePath, force: true);
         if (preservedIntros is null || ensured.Tablet is null)
         {
             return ensured;
@@ -114,7 +113,9 @@ public static class TabletMaterials
             var hasPrivate = manifest.Cards.Values.Any(card => card.RequiresGrant);
             if (File.Exists(sidecar) || File.Exists(privateSidecar))
             {
-                File.WriteAllText(hasPrivate ? privateSidecar : sidecar, JsonSerializer.Serialize(manifest, Options));
+                var fingerprint = ReadManifest(privateSidecar)?.SidecarSourceFingerprint ??
+                    ReadManifest(sidecar)?.SidecarSourceFingerprint;
+                PublishSidecar(hasPrivate ? privateSidecar : sidecar, manifest with { SidecarSourceFingerprint = fingerprint });
                 File.Delete(hasPrivate ? sidecar : privateSidecar);
             }
         }
@@ -142,25 +143,63 @@ public static class TabletMaterials
         }
     }
 
-    private static TabletManifest? TryRead(string sidecar, string assetsDir)
+    private static string SourceFingerprint(ScriptPackage package, IReadOnlyDictionary<string, IReadOnlyList<CardSheet>> sheets)
     {
-        if (!File.Exists(sidecar))
+        // 仅保存 SHA-256，不把剧本正文或物理路径写入旁路字段。
+        var sources = package.SourceFiles.OrderBy(f => f.FileId, StringComparer.Ordinal)
+            .Select(f => new { f.FileId, Actual = File.Exists(f.PrivatePath) ? TabletAssetBuilder.ComputeFileHash(f.PrivatePath) : null })
+            .ToArray();
+        var relevantSheets = sheets.Where(pair => package.SourceFiles.Any(f =>
+            string.Equals(f.ContentHash, pair.Key, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            return null;
-        }
+            Recipe = TabletManifest.CurrentManifestVersion,
+            Package = package with { Tablet = null },
+            Sources = sources,
+            Sheets = relevantSheets,
+        });
+        return Convert.ToHexStringLower(SHA256.HashData(bytes));
+    }
 
+    private static void PublishSidecar(string path, TabletManifest manifest)
+    {
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var manifest = JsonSerializer.Deserialize<TabletManifest>(File.ReadAllText(sidecar));
-            // 旧版本的旁路文件不认：准备规则变过（版本 2 起线索 PDF 按页出卡），要重新准备。
-            return manifest is { ManifestVersion: TabletManifest.CurrentManifestVersion }
-                && Directory.Exists(Path.Combine(assetsDir, manifest.AssetRootFingerprint))
-                ? manifest
-                : null;
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, manifest, Options);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
         }
-        catch (JsonException)
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+    }
+
+    private static TabletManifest? ReadManifest(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<TabletManifest>(File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
+    }
+
+    private static TabletManifest? TryRead(string sidecar, string assetsDir, string fingerprint)
+    {
+        var manifest = ReadManifest(sidecar);
+        return manifest is { ManifestVersion: TabletManifest.CurrentManifestVersion }
+            && string.Equals(manifest.SidecarSourceFingerprint, fingerprint, StringComparison.Ordinal)
+            && Directory.Exists(Path.Combine(assetsDir, manifest.AssetRootFingerprint))
+            ? manifest with { SidecarSourceFingerprint = null }
+            : null;
     }
 }

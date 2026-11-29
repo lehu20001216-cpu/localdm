@@ -18,6 +18,10 @@ public sealed record TabletManifest
 
     public required int ManifestVersion { get; init; }
 
+    /// <summary>旁路清单的源内容绑定；旧清单缺此字段时重新准备。冻结包不写此字段。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SidecarSourceFingerprint { get; init; }
+
     /// <summary>
     /// 资产目录的包内容指纹。资产按它隔离存放：换一版包不会覆盖上一版的图，
     /// 旧页面也取不到新局的同号卡。
