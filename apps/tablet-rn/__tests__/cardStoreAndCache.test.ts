@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { AppState } from '../src/data/appState';
 import { TabletApi, type HttpResponseLike } from '../src/data/api';
 import { createCardStore, setCardStoreFactoryForTest } from '../src/data/cardStore';
-import { OfflineReaderCache, ReaderCacheScope, setReaderCacheTestAdapters } from '../src/data/offlineReaderCache';
+import { ExpoFileReaderCacheStorage, OfflineReaderCache, ReaderCacheScope, setReaderCacheTestAdapters } from '../src/data/offlineReaderCache';
 import { NodeFsCardStore, NodeFsReaderCacheStorage, nodeSha256Hex } from './helpers/nodeStorage';
 
 function res(body: unknown, status = 200, contentType = 'application/json'): HttpResponseLike {
@@ -41,6 +41,37 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     setCardStoreFactoryForTest(null);
     setReaderCacheTestAdapters(null);
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('Expo 阅读缓存 move 后仍可读回刚写入的原始字节', async () => {
+    const files = new Map<string, Uint8Array | string>();
+    class FakeFile {
+      uri: string;
+      constructor(...parts: string[]) { this.uri = parts.join('/'); }
+      get exists() { return files.has(this.uri); }
+      create() { files.set(this.uri, new Uint8Array()); }
+      async write(data: Uint8Array | string) { files.set(this.uri, typeof data === 'string' ? data : new Uint8Array(data)); }
+      async bytes() { return files.get(this.uri) as Uint8Array; }
+      async text() { return files.get(this.uri) as string; }
+      delete() { files.delete(this.uri); }
+      async move(destination: FakeFile) {
+        files.set(destination.uri, files.get(this.uri)!);
+        files.delete(this.uri);
+        this.uri = destination.uri;
+      }
+    }
+    const storage = new ExpoFileReaderCacheStorage(tmpDir);
+    setReaderCacheTestAdapters({
+      expoFileSystem: {
+        Directory: class { uri = tmpDir; exists = true; create() {} },
+        Paths: { document: tmpDir },
+        File: FakeFile,
+      } as unknown as typeof import('expo-file-system'),
+    });
+    const expected = new Uint8Array([0, 1, 2, 127, 255]);
+    await storage.write('fixture', expected, 'digest');
+    const actual = await storage.read('fixture');
+    expect(actual?.bytes).toEqual(expected);
   });
 
   test('CardStore 存已放出卡面，不存未放出卡，哈希变更重下并清旧文件', async () => {
@@ -108,6 +139,15 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(requests).toEqual(['/tablet/cards/a/front']);
     expect(fs.readdirSync(tmpDir)).toHaveLength(3);
+    await s2.clearReaderCache();
+    expect(fs.existsSync(tmpDir)).toBe(false);
+    requests.length = 0;
+    await s2.poll();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(requests).toHaveLength(0);
+    await s2.restartReaderDownload();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(requests.length).toBeGreaterThan(0);
     s2.dispose();
   });
 
@@ -152,6 +192,14 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     state.dispose();
   });
 
+  test('未拆封的角色本页也包含在下载路径中', () => {
+    const state = new AppState();
+    const paths = (state as unknown as { authorizedReaderPaths: (cat: typeof state.catalog, book: Record<string, unknown>) => Set<string> })
+      .authorizedReaderPaths(state.catalog, { sourcePageCount: 3, openedPages: 1 });
+    expect([...paths].filter(path => path.startsWith('/tablet/role/'))).toEqual(['/tablet/role/source/1', '/tablet/role/source/2', '/tablet/role/source/3']);
+    state.dispose();
+  });
+
   test('OfflineReaderCache 按服务端/设备/剧本/局/角色/代数/修订版严格隔离并校验 SHA-256', async () => {
     const cache = OfflineReaderCache.at(tmpDir);
     const scope = new ReaderCacheScope({
@@ -191,6 +239,22 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     await reopened.activate(scope, new Set([p2]));
     expect(reopened.has(p2)).toBe(false);
     expect(reopened.ready).toBe(0);
+  });
+
+  test('清除同时删除旧修订版和当前修订版文件', async () => {
+    const cache = OfflineReaderCache.at(tmpDir);
+    const scope = new ReaderCacheScope({ server: 'http://pc/', device: 'd', pkg: 'p', session: 's', role: 'r', generation: 1 });
+    const page = '/tablet/role/source/1';
+    await cache.activate(scope.withRevision('old'), new Set([page]));
+    await cache.prepare(async () => new Uint8Array([1]));
+    await cache.activate(scope.withRevision('new'), new Set([page]));
+    await cache.prepare(async () => new Uint8Array([2]));
+    expect(fs.readdirSync(tmpDir)).toHaveLength(4);
+    await cache.clear();
+    expect(fs.existsSync(tmpDir)).toBe(false);
+    expect(cache.ready).toBe(0);
+    await cache.activate(scope.withRevision('old'), new Set([page]));
+    expect(cache.has(page)).toBe(false);
   });
 
   test('已看过提交遇到 VersionConflict(409) 自动用最新版本重试一次', async () => {
@@ -237,3 +301,4 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     state.dispose();
   });
 });
+

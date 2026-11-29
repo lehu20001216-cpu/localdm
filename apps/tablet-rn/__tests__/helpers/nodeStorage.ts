@@ -68,6 +68,13 @@ export class NodeFsCardStore implements CardStore {
     this.present.add(this.fileName(key));
   }
 
+  async clear(): Promise<void> {
+    await fs.promises.rm(this.directory, { recursive: true, force: true });
+    this.present.clear();
+    this.dirReady = false;
+    this.opening = null;
+  }
+
   async keepOnly(keys: Set<string>): Promise<void> {
     await this.open();
     const keep = new Set(Array.from(keys, (k) => this.fileName(k)));
@@ -133,6 +140,11 @@ export class NodeFsReaderCacheStorage implements ReaderCacheStorage {
       fs.promises.rm(path.join(this.directory, `${key}.bin`), { force: true }).catch(() => {}),
       fs.promises.rm(path.join(this.directory, `${key}.sha256`), { force: true }).catch(() => {}),
     ]);
+  }
+
+  async clearAll(): Promise<void> {
+    await fs.promises.rm(this.directory, { recursive: true, force: true });
+    this.ready = false;
   }
 
   fileUrl(key: string): string | null {

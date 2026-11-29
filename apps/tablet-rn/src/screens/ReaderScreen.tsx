@@ -12,24 +12,26 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
+  Extrapolation,
+  interpolate,
   runOnJS,
   type SharedValue,
-  useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle } from 'react-native-svg';
 import { AppIcon } from '../components/AppIcon';
 import { GlassModal } from '../components/GlassModal';
 import { GlassSurface } from '../components/GlassSurface';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { SegmentedControl } from '../components/SegmentedControl';
-import { KINDS, pickKind, RING_COL, RING_GLOW, shakeAt, type UnsealKind } from '../components/unseal/kinds';
-import { preloadUnsealSfx, startChargeSfx, stopChargeSfx } from '../components/unseal/sfx';
-import { ChargeFx, UnsealFx } from '../components/unseal/UnsealFx';
+import { KINDS, shakeAt, type UnsealKind } from '../components/unseal/kinds';
+import { preloadUnsealSfx, playOpenSfx } from '../components/unseal/sfx';
+import { NumeralFill } from '../components/unseal/NumeralFill';
+import { getMeteorPage } from '../data/meteorPage';
+import { UnsealFx } from '../components/unseal/UnsealFx';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { getNativeImageViewerModule, isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
@@ -38,12 +40,8 @@ import { openImageViewerTask } from '../data/imageViewerTask';
 import type { InkTool, PenWidthPreset } from '../data/readerNotes';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-const RING_RADIUS = 44;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-const RING_COLORS = KINDS.map((k) => RING_COL[k]);
-const RING_GLOWS = KINDS.map((k) => RING_GLOW[k]);
+import { BookView } from './BookView';
+import { BookTransition } from './BookTransition';
 
 export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
   const app = useAppState();
@@ -53,6 +51,18 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
   const topPad = insets.top > 0 ? insets.top : 24;
   const drag = useSharedValue(0);
 
+  const [meteorPage, setMeteorPage] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    void getMeteorPage(app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount).then(page => { if (active) setMeteorPage(page); });
+    return () => { active = false; };
+  }, [app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount]);
+  const [bookView, setBookView] = useState(false);
+  const [bookTransition, setBookTransition] = useState<'enter' | 'exit' | null>(null);
+  const finishBookTransition = useCallback(() => {
+    setBookView(bookTransition === 'enter');
+    setBookTransition(null);
+  }, [bookTransition]);
   const [penBarOpen, setPenBarOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -118,16 +128,17 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     penBarX.value = withSpring(penBarOpen && !app.immersive ? 0 : -120, MOTION.bounceSpring);
   }, [penBarOpen, app.immersive, penBarX]);
 
+  const penBarShown = penBarOpen && !app.immersive;
   const penBarStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: penBarX.value }],
-    opacity: penBarOpen && !app.immersive ? 1 : 0,
+    opacity: penBarShown ? 1 : 0,
   }));
 
   // 三页尺寸自适应窗口高度
   const effectiveW = app.scratchPanelOpen || app.readerNotes.notebookVisible ? winW * (1 - app.scratchPanelFraction) : winW;
   const centerH = Math.min(590, Math.max(380, winH - 224));
   const centerW = Math.round(centerH * 0.68);
-  const sideScale = 0.645;
+  const sideScale = 0.78;
   const sideGap = Math.max(24, Math.min(44, (effectiveW - centerW * (1 + 2 * sideScale)) * 0.25));
   const sideOffset = centerW * 0.5 + sideGap + (centerW * sideScale) * 0.5;
 
@@ -244,7 +255,8 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       ) : null}
 
       {/* 三页并排舞台 */}
-      <GestureDetector gesture={swipeGesture}>
+      {bookTransition ? <BookTransition entering={bookTransition === 'enter'} page={currentPage} count={pageCount} opened={openedPages} isRole={isRole} kind={pageKind} width={effectiveW} height={winH} centerWidth={centerW} centerHeight={centerH} sideOffset={sideOffset} onDone={finishBookTransition} /> : bookView ? <BookView page={currentPage} pageCount={pageCount} opened={openedPages} isRole={isRole} pageKind={pageKind} width={effectiveW} height={winH} setPage={setCurrentPage} onExit={() => setBookTransition('exit')} /> :
+      <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, Gesture.Pinch().onEnd(e => { if (e.scale < 0.85) runOnJS(setBookTransition)('enter'); }))}>
         <View style={styles.stage}>
           {pagesToShow.map((p) => {
             const delta = p - currentPage;
@@ -252,9 +264,8 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
             const sealed = isRole && p > openedPages;
             const isNextToOpen = isRole && p === openedPages + 1;
             const translateX = delta * sideOffset;
-            const scale = isCenter ? 1 : sideScale;
-            const baseOpacity = isCenter ? 1 : penBarOpen ? 0.12 : 0.5;
-            const src = sealed ? null : resolveImageSource(
+            const baseOpacity = penBarOpen ? 0.12 : 0.5;
+            const src = resolveImageSource(
               app.imageSource(`/tablet/${pageKind}/source/${p}`, fakeKeyOf(p)),
             );
 
@@ -266,13 +277,13 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
                 height={centerH}
                 translateX={translateX}
                 drag={drag}
-                scale={scale}
+                sideOffset={sideOffset}
                 opacity={baseOpacity}
                 zIndex={isCenter ? 10 : 5}
                 isCenter={isCenter}
                 sealed={sealed}
                 isNextToOpen={isNextToOpen}
-                nextToOpenNum={openedPages + 1}
+                meteor={p === meteorPage}
                 source={src}
                 nightMode={app.night}
                 pageKey={`${pageKind}_${p}`}
@@ -281,8 +292,9 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
                 roleId={app.pencilRoleKey}
                 deviceHeader={app.api?.device}
                 secretHeader={app.api?.secret}
-                onUnseal={(onRejected) => {
+                onUnseal={(onConfirmed, onRejected) => {
                   const accepted = app.openPage(p, () => {
+                    onConfirmed();
                     setCurrentPage(p);
                     if (Platform.OS !== 'web') {
                       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -313,7 +325,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
             );
           })}
         </View>
-      </GestureDetector>
+      </GestureDetector>}
 
       {/* 底部页码 */}
       {!app.immersive ? (
@@ -422,13 +434,13 @@ function TrioPageSlot({
   height,
   translateX,
   drag,
-  scale,
+  sideOffset,
   opacity,
   zIndex,
   isCenter,
   sealed,
   isNextToOpen,
-  nextToOpenNum,
+  meteor,
   source,
   nightMode,
   pageKey,
@@ -446,13 +458,13 @@ function TrioPageSlot({
   height: number;
   translateX: number;
   drag: SharedValue<number>;
-  scale: number;
+  sideOffset: number;
   opacity: number;
   zIndex: number;
   isCenter: boolean;
   sealed: boolean;
   isNextToOpen: boolean;
-  nextToOpenNum: number;
+  meteor: boolean;
   source: ReturnType<typeof resolveImageSource>;
   nightMode: 'off' | 'dim' | 'invert';
   pageKey: string;
@@ -461,30 +473,34 @@ function TrioPageSlot({
   roleId: string;
   deviceHeader?: string;
   secretHeader?: string | null;
-  onUnseal: (onRejected: () => void) => boolean;
+  onUnseal: (onConfirmed: () => void, onRejected: () => void) => boolean;
   onPress: () => void;
   onPencilTouch: () => void;
 }) {
   const app = useAppState();
   const palette = useTheme();
   const holdProgress = useSharedValue(0);
+  const reveal = useSharedValue(0);
   // 特效时钟(ms)，-1 表示没在播；kindIdx 为本次长按抽到的特效（-1 = 还没抽）
   const fxClock = useSharedValue(-1);
   const kindIdx = useSharedValue(-1);
   const coverOn = useSharedValue(sealed ? 1 : 0);
-  const kindRef = useRef<UnsealKind>('fire');
+  const kindRef = useRef<UnsealKind>('meteor');
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [revealing, setRevealing] = useState(false);
   // 长按拆封已触发：松手时不再当作单击（否则新翻开的中间页会被 onPress 送进全屏）
   const holdFired = useRef(false);
   // 服务端接受拆封后抽到的特效；播完置空
   const [unseal, setUnseal] = useState<UnsealKind | null>(null);
-  const opening = unseal !== null && sealed;
+  const opening = revealing || (unseal !== null && sealed);
   const fxOn = Platform.OS !== 'web';
   useEffect(() => () => {
     if (holdTimer.current) clearTimeout(holdTimer.current);
+    if (revealTimer.current) clearTimeout(revealTimer.current);
   }, []);
   useEffect(() => {
-    if (sealed) coverOn.value = 1;
+    if (sealed) { coverOn.value = 1; reveal.value = 0; }
     else if (!unseal) coverOn.value = 0;
     // 特效播放中封面一直保留到画布接手
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -497,74 +513,71 @@ function TrioPageSlot({
   }, [coverOn, fxClock, holdProgress]);
 
   const tx = useSharedValue(translateX);
-  const sc = useSharedValue(scale);
-  const op = useSharedValue(opacity);
 
   useEffect(() => {
     tx.value = withTiming(translateX, { duration: 480, easing: MOTION.easeIos });
-    sc.value = withTiming(scale, { duration: 480, easing: MOTION.easeIos });
-    op.value = withTiming(opacity, { duration: 380, easing: MOTION.easeIos });
-  }, [translateX, scale, opacity, tx, sc, op]);
+  }, [translateX, tx]);
 
-  const slotStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: tx.value + drag.value + shakeAt(fxClock.value, kindIdx.value).x },
-      { translateY: shakeAt(fxClock.value, kindIdx.value).y },
-      { scale: sc.value },
-    ],
-    opacity: op.value,
-    zIndex,
-  }));
+  const slotStyle = useAnimatedStyle(() => {
+    const distance = Math.abs((tx.value + drag.value) / sideOffset);
+    return {
+      transform: [
+        { translateX: tx.value + drag.value + shakeAt(fxClock.value, kindIdx.value).x },
+        { translateY: shakeAt(fxClock.value, kindIdx.value).y },
+        { scale: interpolate(distance, [0, 1], [1, 0.78], Extrapolation.CLAMP) },
+      ],
+      opacity: interpolate(distance, [0, 1], [1, opacity], Extrapolation.CLAMP),
+      zIndex,
+    };
+  });
 
-  const ringProps = useAnimatedProps(() => ({
-    strokeDashoffset: RING_CIRCUMFERENCE * (1 - holdProgress.value),
-    stroke: RING_COLORS[kindIdx.value] ?? palette.brass,
-  }));
-  const ringGlowProps = useAnimatedProps(() => ({
-    strokeDashoffset: RING_CIRCUMFERENCE * (1 - holdProgress.value),
-    stroke: RING_GLOWS[kindIdx.value] ?? palette.brass,
-  }));
   // 封面：画布接手前可见；蓄力越满抖得越厉害
   const sealedCoverStyle = useAnimatedStyle(() => {
-    const amp = holdProgress.value * holdProgress.value * 2.2;
-    return {
-      opacity: coverOn.value === 1 && fxClock.value < 0 ? 1 : 0,
-      transform: [{ translateX: (Math.random() * 2 - 1) * amp }, { translateY: (Math.random() * 2 - 1) * amp }],
-    };
+    return { opacity: coverOn.value === 1 && fxClock.value < 0 ? 1 : 0 };
   });
 
   const startHold = () => {
     holdFired.current = false;
     if (!sealed || !isNextToOpen || opening) return;
-    kindRef.current = pickKind();
+    kindRef.current = 'meteor';
     kindIdx.value = KINDS.indexOf(kindRef.current);
-    startChargeSfx();
+    const remaining = Math.max(0, 1100 * (1 - holdProgress.value));
     holdProgress.value = withTiming(1, {
-      duration: MOTION.holdToOpenMs,
+      duration: remaining,
       easing: Easing.linear,
     });
     holdTimer.current = setTimeout(() => {
       holdTimer.current = null;
       holdFired.current = true;
-      stopChargeSfx();
-      const accepted = onUnseal(() => {
-        setUnseal(null);
-        holdProgress.value = withTiming(0, { duration: 180 });
-      });
-      if (accepted) {
-        if (fxOn) setUnseal(kindRef.current);
-      } else {
-        holdProgress.value = withTiming(0, { duration: 180 });
+      setRevealing(true);
+      if (!meteor) {
+        playOpenSfx();
+        reveal.value = withTiming(1, { duration: 700 });
       }
-    }, MOTION.holdToOpenMs);
+      revealTimer.current = setTimeout(() => {
+        revealTimer.current = null;
+        if (fxOn && meteor) setUnseal(kindRef.current);
+        const accepted = onUnseal(() => setRevealing(false), () => {
+          setUnseal(null);
+          setRevealing(false);
+          reveal.value = withTiming(0, { duration: 200 });
+          holdProgress.value = withTiming(0, { duration: 450 });
+        });
+        if (!accepted) {
+          setUnseal(null);
+          setRevealing(false);
+          reveal.value = withTiming(0, { duration: 200 });
+          holdProgress.value = withTiming(0, { duration: 450 });
+        }
+      }, meteor ? 0 : 700);
+    }, remaining);
   };
 
   const cancelHold = () => {
     if (holdTimer.current) {
       clearTimeout(holdTimer.current);
       holdTimer.current = null;
-      stopChargeSfx();
-      holdProgress.value = withTiming(0, { duration: 180 });
+      holdProgress.value = withTiming(0, { duration: 450 });
     }
   };
 
@@ -596,7 +609,7 @@ function TrioPageSlot({
         style={StyleSheet.absoluteFill}
       >
         <View style={[styles.pagePaper, { borderColor: isCenter ? 'rgba(255,255,255,0.1)' : 'transparent' }]}>
-          {!sealed && (isCenter && isNativePencilKitAvailable() ? (
+          {isCenter && !sealed && isNativePencilKitAvailable() ? (
             <NativePencilCanvas
               sessionKey={sessionKey}
               roleId={roleId}
@@ -620,61 +633,15 @@ function TrioPageSlot({
               contentFit="cover"
               style={StyleSheet.absoluteFill}
             />
-          ))}
+          )}
           <Animated.View
             pointerEvents={sealed ? 'auto' : 'none'}
             style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: palette.deep }, sealedCoverStyle]}
           >
-              <View style={styles.sealedOverlay}>
-                <View style={styles.ringWrap}>
-                  <Svg width={108} height={108} viewBox="0 0 100 100" style={styles.ringSvg}>
-                    <Circle
-                      cx={50}
-                      cy={50}
-                      r={RING_RADIUS}
-                      stroke="rgba(255,255,255,0.2)"
-                      strokeWidth={4}
-                      fill="none"
-                    />
-                    <AnimatedCircle
-                      cx={50}
-                      cy={50}
-                      r={RING_RADIUS}
-                      stroke={palette.brass}
-                      strokeWidth={9}
-                      strokeOpacity={0.35}
-                      strokeDasharray={RING_CIRCUMFERENCE}
-                      animatedProps={ringGlowProps}
-                      fill="none"
-                    />
-                    <AnimatedCircle
-                      cx={50}
-                      cy={50}
-                      r={RING_RADIUS}
-                      stroke={palette.brass}
-                      strokeWidth={4}
-                      strokeLinecap="round"
-                      strokeDasharray={RING_CIRCUMFERENCE}
-                      animatedProps={ringProps}
-                      fill="none"
-                    />
-                  </Svg>
-                  <AppIcon name="seal" size={24} color="#FFF6EC" />
-                </View>
-                <Text style={styles.sealedText}>
-                  {opening
-                    ? '正在确认拆封…'
-                    : isNextToOpen
-                      ? `长按拆开第 ${pageNum} 页`
-                      : `先拆第 ${nextToOpenNum} 页`}
-                </Text>
-              </View>
+              <NumeralFill page={pageNum} width={width} height={height} source={source} progress={holdProgress} reveal={reveal} canOpen={isNextToOpen} />
           </Animated.View>
         </View>
       </Pressable>
-      {fxOn && isNextToOpen && sealed && (
-        <ChargeFx width={width} height={height} progress={holdProgress} kindIdx={kindIdx} />
-      )}
       {fxOn && !sealed && unseal && (
         <UnsealFx
           kind={unseal}
@@ -961,28 +928,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sealedOverlay: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-  },
-  ringWrap: {
-    width: 108,
-    height: 108,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ringSvg: {
-    position: 'absolute',
-    transform: [{ rotate: '-90deg' }],
-  },
-  sealedText: {
-    color: '#FFF6EC',
-    fontSize: 15,
-    fontWeight: '500',
-    textAlign: 'center',
-  },
   pnoWrap: {
     position: 'absolute',
     bottom: 88,
@@ -1110,3 +1055,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 });
+

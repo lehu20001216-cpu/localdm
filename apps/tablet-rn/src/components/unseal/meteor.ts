@@ -113,7 +113,7 @@ export function drawMeteor(canvas: SkCanvas, tm: number, c: Ctx, d: MeteorData) 
   const a = eff(tm, HIT, STOP);
   const full = tm < HIT + STOP;
   if (full) {
-    drawSeal(canvas, c, 1, tm >= HIT, true);
+    drawSeal(canvas, c, 1, tm >= HIT, false);
   } else {
     const t = clamp01((a - HIT) / HOLE);
     if (t < 1) {
@@ -121,7 +121,7 @@ export function drawMeteor(canvas: SkCanvas, tm: number, c: Ctx, d: MeteorData) 
       const hole = Skia.PathBuilder.Make().addCircle(d.ex, d.ey, rr).build();
       canvas.save();
       canvas.clipPath(hole, ClipOp.Difference, true);
-      drawSeal(canvas, c, 1, false, true);
+      drawSeal(canvas, c, 1, false, false);
       canvas.restore();
       // 熔边：白 - 金 - 橙 - 焦黑，只画在页面范围内
       const R2 = rr + 34;

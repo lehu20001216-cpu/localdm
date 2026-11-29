@@ -8,6 +8,7 @@ export interface CardStore {
   fileUrl(key: string): string | null;
   save(key: string, bytes: Uint8Array): Promise<void>;
   keepOnly(keys: Set<string>): Promise<void>;
+  clear(): Promise<void>;
 }
 
 function encodeKeyBase64Url(key: string): string {
@@ -34,6 +35,7 @@ export class MemoryCardStore implements CardStore {
   }
   async save(): Promise<void> {}
   async keepOnly(): Promise<void> {}
+  async clear(): Promise<void> {}
 }
 
 class ExpoFileCardStore implements CardStore {
@@ -118,6 +120,17 @@ class ExpoFileCardStore implements CardStore {
     }
     await part.move(target);
     this.present.add(name);
+  }
+
+  async clear(): Promise<void> {
+    await this.open();
+    if (this.dirUri) {
+      const dir = new this.fsMod.Directory(this.dirUri);
+      if (dir.exists) dir.delete();
+    }
+    this.present.clear();
+    this.dirUri = null;
+    this.opening = null;
   }
 
   async keepOnly(keys: Set<string>): Promise<void> {

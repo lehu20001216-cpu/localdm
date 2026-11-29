@@ -124,7 +124,7 @@ export function TalkScreen() {
             // The temporary recording is best-effort cleanup during navigation.
           }
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => { void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {}); });
     }
   }, []);
 
@@ -172,6 +172,7 @@ export function TalkScreen() {
     const current = () => mountedRef.current && recordingIdentityRef.current === identity &&
       isTaskIdentityCurrent(app, identity);
     const finishPreparation = () => {
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
       recordingRef.current = 'idle';
       recordingIdentityRef.current = null;
       if (mountedRef.current) setVoiceActive(false);
@@ -228,7 +229,7 @@ export function TalkScreen() {
         isCurrent: current,
         stopAndRead: async () => {
           // 过期也必须停录音、删临时文件；过期录音不再读入内存或上传。
-          await recorder.stop();
+          try { await recorder.stop(); } finally { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }); }
           const uri = recorder.uri;
           if (!uri) {
             if (current()) showTip('未录到声音，请按住后再说话');

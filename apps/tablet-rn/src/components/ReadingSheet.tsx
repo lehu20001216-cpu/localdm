@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GlassModal } from './GlassModal';
 import { GlassSurface } from './GlassSurface';
 import { SegmentedControl } from './SegmentedControl';
@@ -159,23 +159,23 @@ export function ReadingSheet({
           ) : (
             <Pressable
               disabled={!app.readerCacheCanPrepare}
-              onPress={() => void app.prepareReaderCache()}
+              onPress={() => void app.restartReaderDownload()}
               style={{ opacity: app.readerCacheCanPrepare ? 1 : 0.45 }}
             >
               <GlassSurface borderRadius={17} style={styles.smallBtn}>
                 <Text style={{ color: palette.ink, fontSize: 13 }}>
-                  {app.readerCache.complete ? '检查已存' : '准备全部'}
+                  {app.readerCache.complete ? '检查已存' : '重新下载'}
                 </Text>
               </GlassSurface>
             </Pressable>
           )}
           <Pressable
             disabled={app.readerCacheBusy}
-            onPress={() => void app.clearReaderCache()}
+            onPress={() => Alert.alert('清除已下载的剧本', '清除后需重新下载才能离线阅读。', [{ text: '取消', style: 'cancel' }, { text: '清除', style: 'destructive', onPress: () => void app.clearReaderCache() }])}
             style={{ opacity: app.readerCacheBusy ? 0.45 : 1 }}
           >
             <GlassSurface borderRadius={17} style={styles.smallBtn}>
-              <Text style={{ color: palette.ink2, fontSize: 13 }}>清理本局缓存</Text>
+              <Text style={{ color: palette.ink2, fontSize: 13 }}>清除已下载的剧本</Text>
             </GlassSurface>
           </Pressable>
         </View>

@@ -9,18 +9,22 @@ export interface ReaderCacheStorage {
   read(key: string): Promise<ReaderCacheRecord | null>;
   write(key: string, bytes: Uint8Array, digest: string): Promise<void>;
   remove(key: string): Promise<void>;
+  clearAll(): Promise<void>;
   fileUrl(key: string): string | null;
 }
 
 let customSha256: ((data: Uint8Array | string) => Promise<string>) | null = null;
 let customReaderCacheStorageFactory: ((dir: string) => ReaderCacheStorage) | null = null;
+let customExpoFileSystem: typeof import('expo-file-system') | null = null;
 
 export function setReaderCacheTestAdapters(opts: {
   sha256?: (data: Uint8Array | string) => Promise<string>;
   storageFactory?: (dir: string) => ReaderCacheStorage;
+  expoFileSystem?: typeof import('expo-file-system');
 } | null): void {
   customSha256 = opts?.sha256 ?? null;
   customReaderCacheStorageFactory = opts?.storageFactory ?? null;
+  customExpoFileSystem = opts?.expoFileSystem ?? null;
 }
 
 export async function sha256Hex(data: Uint8Array | string): Promise<string> {
@@ -128,18 +132,21 @@ export class MemoryReaderCacheStorage implements ReaderCacheStorage {
     this.records.delete(key);
   }
 
+  async clearAll(): Promise<void> { this.records.clear(); }
+
   fileUrl(): string | null {
     return null;
   }
 }
 
-class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
+export class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
   private dirUri: string | null = null;
   private opening: Promise<string> | null = null;
 
   constructor(private readonly fixedDirectory: string | null = null) {}
 
   private get fsMod() {
+    if (customExpoFileSystem) return customExpoFileSystem;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('expo-file-system') as typeof import('expo-file-system');
   }
@@ -180,6 +187,8 @@ class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
     const stamp = `${key}.${Date.now()}.part`;
     const partBin = new File(uri, stamp);
     const partSha = new File(uri, `${stamp}.sha`);
+    let binMoved = false;
+    let shaMoved = false;
     try {
       partBin.create({ overwrite: true });
       await partBin.write(bytes);
@@ -187,17 +196,19 @@ class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
       await partSha.write(digest);
       if (binFile.exists) binFile.delete();
       await partBin.move(binFile);
+      binMoved = true;
       if (shaFile.exists) shaFile.delete();
       await partSha.move(shaFile);
+      shaMoved = true;
     } finally {
-      if (partBin.exists) {
+      if (!binMoved && partBin.exists) {
         try {
           partBin.delete();
         } catch {
           // ignore
         }
       }
-      if (partSha.exists) {
+      if (!shaMoved && partSha.exists) {
         try {
           partSha.delete();
         } catch {
@@ -220,6 +231,14 @@ class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
         }
       }
     }
+  }
+
+  async clearAll(): Promise<void> {
+    const uri = await this.openDir();
+    const dir = new this.fsMod.Directory(uri);
+    if (dir.exists) dir.delete();
+    this.dirUri = null;
+    this.opening = null;
   }
 
   fileUrl(key: string): string | null {
@@ -343,6 +362,9 @@ export class OfflineReaderCache {
     return sum;
   }
 
+  get authorizedPaths(): ReadonlySet<string> { return this.allowed; }
+  get readyPaths(): ReadonlySet<string> { return new Set(this.verified.keys()); }
+
   has(path: string): boolean {
     return this.allowed.has(path) && this.verified.has(path);
   }
@@ -415,6 +437,14 @@ export class OfflineReaderCache {
         this._busy = false;
       }
     }
+  }
+
+  async removePaths(scope: ReaderCacheScope, paths: Iterable<string>): Promise<void> {
+    const operation = this.resourceOperations.then(async () => {
+      for (const path of paths) await this.store.remove(await scope.key(path));
+    });
+    this.resourceOperations = operation.then(() => {}, () => {});
+    await operation;
   }
 
   async recheck(): Promise<void> {
@@ -512,29 +542,17 @@ export class OfflineReaderCache {
   }
 
   async clear(): Promise<void> {
-    const scope = this.scope;
-    const paths = Array.from(this.allowed);
     this.cancel();
     this.verified.clear();
+    this.resolvedKeys.clear();
     this.lastError = null;
-    if (!scope) return;
-    const epoch = this.epoch;
-    const cleanup = this.resourceOperations.then(async () => {
-      for (const path of paths) {
-        try {
-          const hashedKey = await scope.key(path);
-          await this.store.remove(hashedKey);
-        } catch {
-          if (epoch === this.epoch) {
-            this.lastError = '部分离线文件未能清理。';
-          }
-        }
-      }
-    });
-    this.resourceOperations = cleanup.then(
-      () => {},
-      () => {},
-    );
-    await cleanup;
+    const cleanup = Promise.all([this.resourceOperations, this.snapshotOperations]).then(() => this.store.clearAll());
+    this.resourceOperations = cleanup.then(() => {}, () => {});
+    this.snapshotOperations = cleanup.then(() => {}, () => {});
+    try {
+      await cleanup;
+    } catch {
+      this.lastError = '部分离线文件未能清理。';
+    }
   }
 }
