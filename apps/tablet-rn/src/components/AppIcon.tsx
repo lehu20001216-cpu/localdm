@@ -105,7 +105,6 @@ export const ANDROID_SF_SYMBOLS: Readonly<Record<string, IconName>> = {
   'magnifyingglass': 'search',
   'square.grid.2x2': 'grid',
   'rectangle.split.3x1': 'carousel',
-  'none': 'fill',
 };
 
 let SymbolViewComp: React.ComponentType<{
