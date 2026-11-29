@@ -45,3 +45,6 @@
 - 改了电脑↔平板的 JSON 字段（如 11-22 去掉 `showBack`）→ 旧平板 App 配新电脑会出怪行为（翻面后被回复翻回正面）→ 正式版电脑和平板一起换；只换电脑 DLL 的应急包要基于平板已装的那个提交。
 - Git Bash 里跑 `flutter build web --base-href /app/` 报 base-href 不以 / 开头 → MSYS 把 `/app/` 改写成 Windows 路径，`--base-href=/app/` 写法也照样被改 → 命令前加 `MSYS_NO_PATHCONV=1`，或在 PowerShell 里跑。
 - 提交钩子按「引用改动类型的测试文件」挑测试，只认名字直接引用 → 间接用到的测试漏掉，由 `Publish.ps1` 出包前的全套兜底。
+- 文档和代码里还写着 Magpie（如接口名 `IMagpieGateway`）→ 以为模型走 Magpie 的 HTTP 端点 → 实际已改为本机 Claude CLI / Codex CLI（`src/LocalDm.Infrastructure/NativeCli/`），接口只是沿用旧名；排查模型问题看 CLI 是否安装、能否运行，不查 Magpie。
+- 审查别人的分支时切了提交但用 `dotnet test --no-build` → 跑的是上一个提交编出来的程序，结论全错 → 每次切换提交先 `dotnet build` 再测。
+- `scripts/check.ps1` 在某个测试项目失败后就停，后面的 UiTests 和 Flutter 没跑 → 看日志里有没有 `总计: 2xx`（UiTests）和 `All tests passed!`（Flutter）→ 缺的单独补跑；疑似卡死的测试连跑 3 次判断是不是间歇性的。

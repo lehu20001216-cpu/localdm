@@ -1,6 +1,6 @@
 # LocalDm 本局主持
 
-Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机 Windows Magpie 调用模型。
+Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机已安装的 Claude CLI 或 Codex CLI 调用模型（`src/LocalDm.Infrastructure/NativeCli/`），已不再依赖 Magpie。
 
 **接手前先读根目录 `HANDOFF.md` 与 `git worktree list`**（查项目进度与未合并分支以仓库文档和 worktree 为准，Hindsight 仅作补充）；用户已确认的需求和旧记录在 `docs/handoff-archive.md`，踩过的坑在 `LESSONS.md`。
 
