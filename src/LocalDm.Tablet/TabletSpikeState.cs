@@ -134,7 +134,8 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            var identity = CaptureTaskIdentity(liveId, key);
+            // liveId 来自权威会话回调；加入记录不应提前同步全局会话（首次发言负责同步）。
+            var identity = CaptureCurrentTaskIdentity(key) with { SessionId = liveId };
             if (StoryState != TabletStoryState.Ready ||
                 Content is SwitchableTabletContent switching && switching.IsTransitioning) return;
             Session(key).JoinedIdentity = identity with { RoleId = null, ClaimEpoch = 0 };
