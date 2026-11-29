@@ -5,6 +5,7 @@ import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'reac
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { SHAPE } from '../theme/tokens';
+import { androidGlassAlpha } from './androidLayout';
 
 let NativeGlassView: React.ComponentType<{
   style?: StyleProp<ViewStyle>;
@@ -51,6 +52,9 @@ export function GlassSurface({
   const app = useAppState();
   const glassPref = overrideGlassStyle ?? app.glassStyle;
   const alpha = 0.62;
+  // Android SDK 58 的真实背景模糊要求 BlurTargetView，不能直接沿用旧 experimentalBlurMethod。
+  // 先统一使用较不透明的渐变兜底，避免不同 GPU 上的模糊失效及滚动掉帧。
+  const androidFallback = Platform.OS === 'android' && glassPref !== 'solid';
 
   const supportsNativeGlass =
     Platform.OS === 'ios' &&
@@ -114,6 +118,10 @@ export function GlassSurface({
         ? (glassPref === 'clear' ? 0.03 : 0.07) * alpha + 0.02
         : (glassPref === 'clear' ? 0.22 : 0.38) * alpha + 0.08;
 
+  const [resolvedTop, resolvedBottom] = androidFallback
+    ? androidGlassAlpha(glassPref, palette.isDark, topAlpha, bottomAlpha)
+    : [topAlpha, bottomAlpha];
+
   const baseRgb = palette.isDark
     ? glassPref === 'solid'
       ? '42, 16, 22'
@@ -143,8 +151,8 @@ export function GlassSurface({
       <LinearGradient
         pointerEvents="none"
         colors={[
-          tintColor ?? `rgba(${baseRgb}, ${Math.min(1, topAlpha).toFixed(2)})`,
-          `rgba(${baseRgb}, ${Math.min(1, bottomAlpha).toFixed(2)})`,
+          tintColor ?? `rgba(${baseRgb}, ${Math.min(1, resolvedTop).toFixed(2)})`,
+          `rgba(${baseRgb}, ${Math.min(1, resolvedBottom).toFixed(2)})`,
         ]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}

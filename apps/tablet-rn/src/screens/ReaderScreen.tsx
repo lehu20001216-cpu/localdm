@@ -23,6 +23,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
 import { GlassModal } from '../components/GlassModal';
+import { useAndroidBack } from '../components/androidSystemUi';
 import { GlassSurface } from '../components/GlassSurface';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
@@ -67,6 +68,18 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [viewerPage, setViewerPage] = useState<number | null>(null);
+  const androidViewerCurrent = useRef<(() => boolean) | null>(null);
+  useAndroidBack(90, viewerPage !== null, () => {
+    setViewerPage(null);
+    if (androidViewerCurrent.current?.()) app.toggleImmersive(false);
+    androidViewerCurrent.current = null;
+    return true;
+  });
+  useAndroidBack(50, penBarOpen, () => {
+    setPenBarOpen(false);
+    app.setPencilToolPickerVisible(false);
+    return true;
+  });
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewerPending = useRef(false);
   const viewerMounted = useRef(true);
@@ -97,6 +110,13 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
   const openedPages = isRole ? app.openedPages : pageCount;
   const viewerKind = useRef(pageKind);
   viewerKind.current = pageKind;
+  // 安卓 RN 浮层已打开后也要检查身份，不能把旧局的翻页/关闭写入新局。
+  useEffect(() => {
+    if (Platform.OS === 'android' && viewerPage !== null && !androidViewerCurrent.current?.()) {
+      androidViewerCurrent.current = null;
+      setViewerPage(null);
+    }
+  }, [viewerPage, app.api, app.sessionId, app.generation, app.myRoleId, app.taskIdentityEpoch, pageKind]);
 
   const setCurrentPage = (p: number) => {
     const clamped = Math.min(pageCount, Math.max(1, p));
@@ -204,6 +224,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       (identity ? isTaskIdentityCurrent(app, identity) : app.api === null);
     const maxReadable = isRole ? openedPages : pageCount;
     const fallback = () => {
+      if (Platform.OS === 'android') androidViewerCurrent.current = isCurrent;
       app.toggleImmersive(true);
       setViewerPage(p);
     };
@@ -378,15 +399,18 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       ) : null}
 
       {/* 全屏看页浮层（RN 回落版，轻点页面退出） */}
-      {viewerPage != null ? (
+      {viewerPage != null && (Platform.OS !== 'android' || androidViewerCurrent.current?.()) ? (
         <FullscreenReaderOverlay
           initialPage={viewerPage}
           maxPage={isRole ? openedPages : pageCount}
           pageKind={pageKind}
-          onChangePage={(p) => setCurrentPage(p)}
+          onChangePage={(p) => {
+            if (Platform.OS !== 'android' || androidViewerCurrent.current?.()) setCurrentPage(p);
+          }}
           onClose={() => {
             setViewerPage(null);
-            app.toggleImmersive(false);
+            if (Platform.OS !== 'android' || androidViewerCurrent.current?.()) app.toggleImmersive(false);
+            androidViewerCurrent.current = null;
           }}
         />
       ) : null}

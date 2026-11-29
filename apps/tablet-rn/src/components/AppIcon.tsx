@@ -76,6 +76,37 @@ const SF_SYMBOLS: Partial<Record<IconName, string>> = {
   carousel: 'rectangle.split.3x1',
 };
 
+// SF Symbol -> Android SVG 图标；与 iOS 表共用唯一的语义键，避免图标遗漏。
+export const ANDROID_SF_SYMBOLS: Readonly<Record<string, IconName>> = {
+  'book.closed': 'book',
+  'rectangle.stack': 'cards',
+  'book': 'manual',
+  'bubble.left.and.bubble.right': 'chat',
+  'doc.text': 'note',
+  'pencil.and.outline': 'draft',
+  'eye.slash': 'hide',
+  'slider.horizontal.3': 'set',
+  'mic.fill': 'mic',
+  'paperplane.fill': 'send',
+  'hand.raised': 'hand',
+  'stop.fill': 'stop',
+  'lock.fill': 'seal',
+  'checkmark': 'check',
+  'plus.magnifyingglass': 'zoom',
+  'arrow.trianglehead.2.counterclockwise.rotate.90': 'flip',
+  'arrow.down.doc': 'pdf',
+  'xmark': 'x',
+  'pencil.tip': 'pen',
+  'highlighter': 'hl',
+  'eraser': 'eraser',
+  'arrow.uturn.backward': 'undo',
+  'arrow.uturn.forward': 'redo',
+  'trash': 'trash',
+  'magnifyingglass': 'search',
+  'square.grid.2x2': 'grid',
+  'rectangle.split.3x1': 'carousel',
+};
+
 let SymbolViewComp: React.ComponentType<{
   name: string;
   size?: number;
@@ -104,7 +135,9 @@ export function AppIcon({
   color?: string;
   preferNativeSymbol?: boolean;
 }) {
-  const svgFallback = renderSvgIcon(name, size, color);
+  const symbol = SF_SYMBOLS[name];
+  const androidName = Platform.OS === 'android' && symbol ? ANDROID_SF_SYMBOLS[symbol] ?? name : name;
+  const svgFallback = renderSvgIcon(androidName, size, color);
   if (preferNativeSymbol && Platform.OS === 'ios' && SymbolViewComp && SF_SYMBOLS[name]) {
     const Comp = SymbolViewComp;
     return <Comp name={SF_SYMBOLS[name]!} size={size} tintColor={color} fallback={svgFallback} />;

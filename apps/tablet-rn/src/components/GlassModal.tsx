@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useAndroidBack } from './androidSystemUi';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -26,6 +27,7 @@ export function GlassModal({
   children: React.ReactNode;
 }) {
   const palette = useTheme();
+  useAndroidBack(100, visible, () => { onClose(); return true; });
   const progress = useSharedValue(0);
 
   useEffect(() => {

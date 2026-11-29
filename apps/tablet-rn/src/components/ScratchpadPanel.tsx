@@ -6,6 +6,8 @@ import { DRAFT_PAPER_LABELS, type DraftPaperStyle } from '../data/models';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import { useTheme } from '../theme/ThemeContext';
 import { NativePencilCanvas } from './NativePencilCanvas';
+import { AndroidScratchCanvas } from './AndroidScratchCanvas';
+import { scratchInkKey } from '../data/androidScratchInk';
 
 const PAPER_STYLES: readonly DraftPaperStyle[] = ['blank', 'lined', 'grid'];
 
@@ -77,7 +79,12 @@ export function ScratchpadPanel() {
               zoomEnabled
               showToolPicker={app.pencilToolPickerVisible}
             />
-            {!isNativePencilKitAvailable() ? (
+            {Platform.OS === 'android' ? (
+              <AndroidScratchCanvas
+                key={scratchInkKey(app.pencilSessionKey, app.pencilRoleKey, pageKey)}
+                storageKey={scratchInkKey(app.pencilSessionKey, app.pencilRoleKey, pageKey)}
+              />
+            ) : !isNativePencilKitAvailable() ? (
               <View pointerEvents="none" style={styles.fallbackTip}>
                 <Text style={[styles.fallbackText, { color: palette.ink3 }]}>
                   第 {currentPage} 张（{DRAFT_PAPER_LABELS[currentStyle]}）· Apple Pencil 手写正式版可用

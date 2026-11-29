@@ -13,6 +13,7 @@ import { Shell } from './src/screens/Shell';
 import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { ThemeProvider } from './src/theme/ThemeContext';
+import { AndroidSystemUi, useAndroidBack } from './src/components/androidSystemUi';
 
 function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean } {
   if (Platform.OS !== 'web' || typeof window === 'undefined') {
@@ -63,9 +64,19 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
 
 function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolean }) {
   const app = useAppState();
+  useAndroidBack(0, true, () => {
+    if (app.stage === 'waitingStory' || app.stage === 'preparing' || app.stage === 'pickRole') {
+      void app.disconnect();
+    } else if (app.stage === 'inGame' && app.section !== 'book') {
+      app.select('book');
+    }
+    // 连接首页和角色本根页不退出应用，避免误触断局。
+    return true;
+  });
 
   return (
     <View style={styles.root}>
+      {Platform.OS === 'android' ? <AndroidSystemUi /> : null}
       {app.stage !== 'inGame' ? <AmbientBackdrop /> : null}
       {app.stage === 'connect' ? (
         <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
