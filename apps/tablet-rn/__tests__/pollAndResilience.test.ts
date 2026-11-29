@@ -1,0 +1,349 @@
+import { AppState } from '../src/data/appState';
+import { TabletApi, type FetchLike, type HttpResponseLike } from '../src/data/api';
+import { resetMemoryKeyValueStore } from '../src/data/storage';
+
+function jsonRes(body: unknown, status = 200): HttpResponseLike {
+  const text = JSON.stringify(body);
+  const bytes = new TextEncoder().encode(text);
+  return {
+    status,
+    headers: { get: (name) => (name.toLowerCase() === 'content-type' ? 'application/json' : null) },
+    arrayBuffer: async () => bytes.buffer,
+    text: async () => text,
+  };
+}
+
+class FakePc {
+  storyState = 'Ready';
+  title = '甲';
+  generation = 0;
+  mine: string | null = null;
+  bookFails = false;
+  handbookPageCount = 0;
+  sessionId = 's1';
+  hostBusy = false;
+  hostSpeaking = false;
+  phaseTitle = '第一幕';
+  phaseIndex = 1;
+  phaseCount = 3;
+  messages: Array<Record<string, unknown>> = [];
+  pendingCatalog: { promise: Promise<HttpResponseLike>; resolve: (r: HttpResponseLike) => void } | null = null;
+  catalogCalls = 0;
+  publicCalls = 0;
+  uiCalls = 0;
+  reachable = true;
+
+  say(text: string) {
+    this.messages.push({
+      sequence: this.messages.length + 1,
+      author: 'Host',
+      kind: 'HostReply',
+      text,
+      createdAt: '2026-11-13T10:00:00Z',
+    });
+  }
+
+  handle: FetchLike = async (url) => {
+    const u = new URL(url);
+    const path = u.pathname;
+    if (path === '/tablet/catalog') {
+      this.catalogCalls++;
+      if (!this.reachable) return jsonRes({ ok: false }, 503);
+      if (this.pendingCatalog) return this.pendingCatalog.promise;
+      return jsonRes({
+        storyTitle: this.title,
+        storyState: this.storyState,
+        generation: this.generation,
+        sessionId: this.sessionId,
+        roles: [
+          { roleId: 'role-1', displayName: '一' },
+          { roleId: 'role-2', displayName: '二' },
+        ],
+        cards: [],
+        claimedRoles: this.mine ? [this.mine] : [],
+        mine: this.mine ?? '',
+      });
+    }
+    if (path === '/tablet/claim') {
+      this.mine = u.searchParams.get('roleId');
+      return jsonRes({ claimed: true });
+    }
+    if (path === '/tablet/role/book') {
+      if (this.bookFails) throw new Error('timeout');
+      if (!this.mine) return jsonRes({}, 404);
+      return jsonRes({
+        roleId: this.mine,
+        storyTitle: this.title,
+        chapters: [],
+        sourcePageCount: 3,
+        handbookPageCount: this.handbookPageCount,
+        openedPages: 0,
+      });
+    }
+    if (path === '/tablet/role/progress') {
+      return jsonRes({}, 404);
+    }
+    if (path === '/tablet/public') {
+      this.publicCalls++;
+      const after = Number.parseInt(u.searchParams.get('after') ?? '0', 10);
+      const fresh = this.messages.filter((m) => Number(m.sequence) > after);
+      return jsonRes({
+        sessionId: this.sessionId,
+        messages: fresh,
+        nextSequence: this.messages.length,
+        host: { busy: this.hostBusy, speaking: this.hostSpeaking },
+      });
+    }
+    if (path === '/tablet/ui') {
+      this.uiCalls++;
+      return jsonRes({
+        sessionId: this.sessionId,
+        phaseTitle: this.phaseTitle,
+        phaseIndex: this.phaseIndex,
+        phaseCount: this.phaseCount,
+        hint: null,
+        phases: [],
+        controlsNote: '由主持人在电脑上操作',
+        pendingMaterialCount: 0,
+        releasedMaterialCount: 0,
+      });
+    }
+    if (path === '/tablet/floor') {
+      return jsonRes({ version: 1, queue: [] });
+    }
+    return jsonRes({}, 404);
+  };
+}
+
+function makeDeferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+async function connectFake(pc: FakePc): Promise<AppState> {
+  const state = new AppState();
+  state.loadFixtures();
+  state.api = new TabletApi('http://pc:5188/', 'device-0123456789abcdef', pc.handle, 'secret-0123456789abcdef0123456789abcdef');
+  state.stage = 'waitingStory';
+  await state.poll();
+  return state;
+}
+
+describe('轮询容错与加载不卡死', () => {
+  beforeEach(() => {
+    resetMemoryKeyValueStore();
+    TabletApi.resetMemoryCredentialsForTest();
+  });
+
+  test('loadFixtures 与本地凭证生成不挂起且持久化设备 ID 与 Secret', async () => {
+    const state = new AppState();
+    state.loadFixtures();
+    expect(state.catalog.roles.length).toBeGreaterThan(0);
+
+    const id1 = await TabletApi.deviceId();
+    const id2 = await TabletApi.deviceId();
+    const sec1 = await TabletApi.deviceSecret();
+    const sec2 = await TabletApi.deviceSecret();
+    expect(id1).toHaveLength(32);
+    expect(id1).toBe(id2);
+    expect(sec1).toHaveLength(64);
+    expect(sec1).toBe(sec2);
+
+    await TabletApi.saveAddress('192.168.1.20:5188');
+    expect(await TabletApi.savedAddress()).toBe('192.168.1.20:5188');
+    await TabletApi.clearAddress();
+    expect(await TabletApi.savedAddress()).toBeNull();
+  });
+
+  test('normalizeAddress 自动补全端口 5188 并保留 IPv6', () => {
+    expect(AppState.normalizeAddress('192.168.1.20')).toBe('192.168.1.20:5188');
+    expect(AppState.normalizeAddress('http://192.168.1.20:5199/tablet')).toBe('192.168.1.20:5199');
+    expect(AppState.normalizeAddress('   ')).toBe('');
+  });
+
+  test('连续 3 次失败才离线，恢复后同步公开消息与 UI', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    expect(state.online).toBe(true);
+    expect(state.stage).toBe('inGame');
+
+    pc.reachable = false;
+    pc.publicCalls = 0;
+    pc.uiCalls = 0;
+
+    await state.poll();
+    expect(state.online).toBe(true);
+    await state.poll();
+    expect(state.online).toBe(true);
+    await state.poll();
+    expect(state.online).toBe(false);
+
+    pc.reachable = true;
+    await state.poll();
+    expect(state.online).toBe(true);
+    expect(state.reconnectAttempt).toBe(0);
+    expect(pc.publicCalls).toBe(1);
+    expect(pc.uiCalls).toBe(1);
+    state.dispose();
+  });
+
+  test('未完成的 poll 不允许重入或堆积', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    pc.catalogCalls = 0;
+    pc.publicCalls = 0;
+    pc.uiCalls = 0;
+
+    const gate = makeDeferred<HttpResponseLike>();
+    pc.pendingCatalog = gate;
+
+    const first = state.poll();
+    await Promise.all([state.poll(), state.poll(), state.refreshNow()]);
+    expect(pc.catalogCalls).toBe(1);
+    expect(pc.publicCalls).toBe(0);
+    expect(pc.uiCalls).toBe(0);
+
+    pc.pendingCatalog = null;
+    gate.resolve(
+      jsonRes({
+        storyTitle: pc.title,
+        storyState: 'Ready',
+        generation: 0,
+        sessionId: 's1',
+        roles: [{ roleId: 'role-1', displayName: '一' }],
+        cards: [],
+        claimedRoles: ['role-1'],
+        mine: 'role-1',
+      }),
+    );
+    await first;
+    expect(pc.catalogCalls).toBe(1);
+    expect(pc.publicCalls).toBe(1);
+    expect(pc.uiCalls).toBe(1);
+    state.dispose();
+  });
+
+  test('电脑未开剧本时等待，开了剧本后自动进入选角色', async () => {
+    const pc = new FakePc();
+    pc.storyState = 'None';
+    const state = await connectFake(pc);
+    expect(state.stage).toBe('waitingStory');
+    expect(state.online).toBe(true);
+
+    pc.storyState = 'Ready';
+    await state.poll();
+    expect(state.stage).toBe('pickRole');
+    state.dispose();
+  });
+
+  test('App 重开时电脑还记着认领则直接回到阅读页；电脑释放后退回选角色', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-2';
+    const state = await connectFake(pc);
+    expect(state.stage).toBe('inGame');
+    expect(state.myRoleId).toBe('role-2');
+
+    pc.mine = null;
+    await state.poll();
+    expect(state.stage).toBe('pickRole');
+    expect(state.myRoleId).toBeNull();
+    state.dispose();
+  });
+
+  test('重新开始本局：清掉旧对话、草稿页与未认领回选角色', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    pc.say('欢迎');
+    await state.poll();
+    expect(state.messages.map((m) => m.text)).toEqual(['欢迎']);
+    state.addScratchpadPage();
+    expect(state.scratchpadPageCount).toBe(2);
+
+    pc.generation = 1;
+    pc.mine = null;
+    pc.messages = [];
+    await state.poll();
+    expect(state.stage).toBe('pickRole');
+    expect(state.messages).toHaveLength(0);
+    expect(state.scratchpadPageCount).toBe(1);
+    state.dispose();
+  });
+
+  test('旧连接 poll 挂起时不阻塞新连接；disconnect 后晚到响应不写回', async () => {
+    const oldPc = new FakePc();
+    oldPc.mine = 'role-1';
+    const state = await connectFake(oldPc);
+
+    const gate = makeDeferred<HttpResponseLike>();
+    oldPc.pendingCatalog = gate;
+    const oldPoll = state.poll();
+
+    const newPc = new FakePc();
+    newPc.title = '新剧本';
+    newPc.mine = 'role-2';
+    state.setTestTransport({ fetchFn: newPc.handle });
+    await state.connect('new-pc:5188');
+    expect(state.stage).toBe('inGame');
+    expect(state.myRoleId).toBe('role-2');
+    expect(state.catalog.storyTitle).toBe('新剧本');
+
+    gate.resolve(jsonRes({}, 500));
+    await oldPoll;
+    expect(state.stage).toBe('inGame');
+    expect(state.myRoleId).toBe('role-2');
+
+    const lateGate = makeDeferred<HttpResponseLike>();
+    newPc.pendingCatalog = lateGate;
+    const latePoll = state.poll();
+    await state.disconnect();
+    lateGate.resolve(jsonRes({}, 500));
+    await latePoll;
+    expect(state.stage).toBe('connect');
+    expect(state.api).toBeNull();
+    state.dispose();
+  });
+
+  test('release() 完整清理对局状态；sessionId 变更不跳过 ui 与 host 状态更新', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    pc.handbookPageCount = 4;
+    const state = await connectFake(pc);
+    pc.say('主持回复');
+    await state.poll();
+    state.select('manual');
+    state.setHandbookPage(3);
+    state.addHostMessage('额外消息');
+    expect(state.unreadTalk).toBeGreaterThan(0);
+
+    pc.sessionId = 's2';
+    pc.messages = [];
+    pc.hostBusy = true;
+    pc.hostSpeaking = true;
+    pc.phaseTitle = '第二幕';
+    pc.phaseIndex = 2;
+    pc.phaseCount = 4;
+    await state.poll();
+    expect(state.unreadTalk).toBe(0);
+    expect(state.hostBusy).toBe(true);
+    expect(state.hostSpeaking).toBe(true);
+    expect(state.ui.phaseTitle).toBe('第二幕');
+    expect(state.ui.phaseIndex).toBe(2);
+
+    state.release();
+    expect(state.stage).toBe('pickRole');
+    expect(state.myRoleId).toBeNull();
+    expect(state.section).toBe('book');
+    expect(state.handbookPage).toBe(1);
+    expect(state.messages).toHaveLength(0);
+    expect(state.unreadTalk).toBe(0);
+    expect(state.hostBusy).toBe(false);
+    expect(state.hostSpeaking).toBe(false);
+    state.dispose();
+  });
+});

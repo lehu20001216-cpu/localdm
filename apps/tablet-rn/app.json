@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "本局主持 · 平板端",
+    "slug": "localdm-tablet",
+    "version": "1.0.0",
+    "orientation": "landscape",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "requireFullScreen": true,
+      "bundleIdentifier": "com.localdm.tablet",
+      "infoPlist": {
+        "NSCameraUsageDescription": "用于扫描电脑屏幕上的局域网连接二维码",
+        "NSMicrophoneUsageDescription": "用于按住说话向主持人或全场玩家语音发言",
+        "NSSpeechRecognitionUsageDescription": "用于将语音转为文字填入对话输入框",
+        "NSLocalNetworkUsageDescription": "用于连接同一局域网内的主持电脑"
+      }
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "用于扫描电脑屏幕上的连接二维码",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "用于按住说话语音输入"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "用于从照片图库选择本机背景壁纸",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      "expo-secure-store"
+    ]
+  }
+}

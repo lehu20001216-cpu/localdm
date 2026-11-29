@@ -1,0 +1,264 @@
+export interface LiveEventsFetchOptions {
+  headers: Record<string, string>;
+  signal: AbortSignal;
+}
+
+export type LiveEventsConnector = (
+  url: string,
+  options: LiveEventsFetchOptions,
+) => Promise<{
+  status: number;
+  body?: ReadableStream<Uint8Array> | null;
+  text?: () => Promise<string>;
+}>;
+
+/**
+ * 独立 SSE 连接，断开时通知调用方启用 2 秒轮询；重新连接沿用事件编号 Last-Event-ID。
+ */
+export class LiveEvents {
+  private closed = false;
+  private lastId: string | null = null;
+  private activeAbort: AbortController | null = null;
+  private activeXhr: XMLHttpRequest | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectResolve: (() => void) | null = null;
+  private readonly base: string;
+
+  constructor(
+    base: string,
+    private readonly device: string,
+    private readonly onConnected: () => void,
+    private readonly onDisconnected: () => void,
+    private readonly onEvent: () => void,
+    private readonly secret?: string | null,
+    private readonly connector?: LiveEventsConnector,
+  ) {
+    this.base = base.endsWith('/') ? base : `${base}/`;
+  }
+
+  start(): void {
+    void this.run();
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectResolve?.();
+    this.reconnectResolve = null;
+    this.activeAbort?.abort();
+    this.activeAbort = null;
+    try {
+      this.activeXhr?.abort();
+    } catch {
+      // ignore
+    }
+    this.activeXhr = null;
+  }
+
+  private resolveEventsUrl(): string {
+    return `${this.base}tablet/events`;
+  }
+
+  private buildHeaders(): Record<string, string> {
+    const h: Record<string, string> = {
+      'X-LocalDm-Device': this.device,
+      Accept: 'text/event-stream',
+    };
+    if (this.secret && this.secret.length > 0) {
+      h['X-LocalDm-Secret'] = this.secret;
+    }
+    if (this.lastId != null) {
+      h['Last-Event-ID'] = this.lastId;
+    }
+    return h;
+  }
+
+  private async run(): Promise<void> {
+    while (!this.closed) {
+      try {
+        if (this.connector || typeof XMLHttpRequest === 'undefined') {
+          await this.runFetchStream();
+        } else {
+          await this.runXhrStream();
+        }
+      } catch {
+        // 连接中断后启用轮询并重新尝试。
+      } finally {
+        this.activeAbort = null;
+        this.activeXhr = null;
+        if (!this.closed) {
+          this.onDisconnected();
+        }
+      }
+      if (!this.closed) {
+        await new Promise<void>((r) => {
+          this.reconnectResolve = r;
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            this.reconnectResolve = null;
+            r();
+          }, 2000);
+        });
+      }
+    }
+  }
+
+  private async runFetchStream(): Promise<void> {
+    const controller = new AbortController();
+    this.activeAbort = controller;
+    const connectTimer = setTimeout(() => controller.abort(), 6000);
+    let response: { status: number; body?: ReadableStream<Uint8Array> | null };
+    try {
+      const fn: LiveEventsConnector =
+        this.connector ??
+        ((url, opts) => fetch(url, { headers: opts.headers, signal: opts.signal }));
+      response = await fn(this.resolveEventsUrl(), {
+        headers: this.buildHeaders(),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(connectTimer);
+    }
+    if (response.status !== 200) {
+      throw new Error(`events ${response.status}`);
+    }
+    if (this.closed) return;
+    this.onConnected();
+    this.onEvent();
+
+    const reader = response.body?.getReader();
+    if (!reader) return;
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let hasEvent = false;
+    let nextId: string | null = null;
+
+    while (!this.closed) {
+      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      const readPromise = reader.read();
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        idleTimer = setTimeout(() => {
+          controller.abort();
+          reject(new Error('sse idle timeout'));
+        }, 40000);
+      });
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await Promise.race([readPromise, timeoutPromise]);
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+      }
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('id:')) {
+          nextId = line.slice(3).trim();
+        } else if (line.startsWith('event:') || line.startsWith('data:')) {
+          hasEvent = true;
+        } else if (line === '' && hasEvent) {
+          hasEvent = false;
+          this.lastId = nextId;
+          this.onEvent();
+        }
+      }
+    }
+  }
+
+  private runXhrStream(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      this.activeXhr = xhr;
+      let connectedNotified = false;
+      let processed = 0;
+      let buffer = '';
+      let hasEvent = false;
+      let nextId: string | null = null;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      const connectTimer = setTimeout(() => {
+        xhr.abort();
+        reject(new Error('sse connect timeout'));
+      }, 6000);
+
+      const resetIdle = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          xhr.abort();
+          reject(new Error('sse idle timeout'));
+        }, 40000);
+      };
+
+      const consumeText = (chunkText: string) => {
+        buffer += chunkText;
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.startsWith('id:')) {
+            nextId = line.slice(3).trim();
+          } else if (line.startsWith('event:') || line.startsWith('data:')) {
+            hasEvent = true;
+          } else if (line === '' && hasEvent) {
+            hasEvent = false;
+            this.lastId = nextId;
+            this.onEvent();
+          }
+        }
+      };
+
+      xhr.open('GET', this.resolveEventsUrl(), true);
+      for (const [k, v] of Object.entries(this.buildHeaders())) {
+        xhr.setRequestHeader(k, v);
+      }
+
+      xhr.onreadystatechange = () => {
+        if (xhr.readyState >= 2 && !connectedNotified) {
+          clearTimeout(connectTimer);
+          if (xhr.status !== 200) {
+            xhr.abort();
+            reject(new Error(`events ${xhr.status}`));
+            return;
+          }
+          connectedNotified = true;
+          if (!this.closed) {
+            this.onConnected();
+            this.onEvent();
+          }
+          resetIdle();
+        }
+      };
+
+      xhr.onprogress = () => {
+        resetIdle();
+        const text = xhr.responseText ?? '';
+        if (text.length > processed) {
+          consumeText(text.slice(processed));
+          processed = text.length;
+        }
+      };
+
+      xhr.onload = () => {
+        clearTimeout(connectTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+        resolve();
+      };
+
+      xhr.onerror = () => {
+        clearTimeout(connectTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+        reject(new Error('sse error'));
+      };
+
+      xhr.onabort = () => {
+        clearTimeout(connectTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+        resolve();
+      };
+
+      xhr.send();
+    });
+  }
+}

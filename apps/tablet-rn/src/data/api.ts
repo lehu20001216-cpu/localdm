@@ -1,0 +1,244 @@
+import { getSecurePref, removeSecurePref, setSecurePref } from './storage';
+
+export type LinkFailure = 'timeout' | 'refused' | 'unreachable' | 'notLocalDm' | 'other';
+
+export interface HttpResponseLike {
+  status: number;
+  headers: { get(name: string): string | null };
+  arrayBuffer(): Promise<ArrayBufferLike>;
+  text(): Promise<string>;
+}
+
+export type FetchLike = (
+  input: string,
+  init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string | Uint8Array;
+    signal?: AbortSignal;
+  },
+) => Promise<HttpResponseLike>;
+
+export class TabletApiError extends Error {
+  constructor(
+    public readonly kind: LinkFailure,
+    message?: string,
+  ) {
+    super(message ?? kind);
+  }
+}
+
+export function classifyLinkFailure(error: unknown): LinkFailure {
+  if (error instanceof TabletApiError) return error.kind;
+  if (error && typeof error === 'object') {
+    const name = (error as { name?: string }).name;
+    const msg = String((error as { message?: string }).message ?? '').toLowerCase();
+    const code = String(
+      (error as { code?: string | number; cause?: { code?: string | number } }).code ??
+        (error as { cause?: { code?: string | number } }).cause?.code ??
+        '',
+    ).toLowerCase();
+    if (name === 'AbortError' || msg.includes('timeout') || msg.includes('timed out') || msg.includes('aborted')) {
+      return 'timeout';
+    }
+    if (msg.includes('notlocaldm') || msg === 'catalog') {
+      return 'notLocalDm';
+    }
+    if (code === 'econnrefused' || code === '111' || code === '61' || code === '10061' || msg.includes('econnrefused') || msg.includes('connection refused')) {
+      return 'refused';
+    }
+    if (
+      code === 'enetunreach' ||
+      code === 'ehostunreach' ||
+      code === 'etimedout' ||
+      code === '101' ||
+      code === '113' ||
+      code === '51' ||
+      code === '65' ||
+      code === '10051' ||
+      code === '10065' ||
+      msg.includes('unreachable') ||
+      msg.includes('network request failed')
+    ) {
+      return 'unreachable';
+    }
+  }
+  return 'other';
+}
+
+function newRandomHex(length: number): string {
+  const bytes = new Uint8Array(Math.ceil(length / 2));
+  const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }).crypto;
+  if (cryptoObj?.getRandomValues) {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, length);
+}
+
+let memoryDevice: string | null = null;
+let memorySecret: string | null = null;
+let memoryAddress: string | null = null;
+
+export class TabletApi {
+  readonly base: string;
+  readonly device: string;
+  readonly secret: string | null;
+  private readonly fetchImpl: FetchLike;
+  private closed = false;
+  private readonly controllers = new Set<AbortController>();
+
+  constructor(
+    base: string,
+    device: string,
+    fetchImpl?: FetchLike | null,
+    secret?: string | null,
+  ) {
+    this.base = base.endsWith('/') ? base : `${base}/`;
+    this.device = device;
+    this.secret = secret ?? null;
+    this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init as RequestInit) as unknown as Promise<HttpResponseLike>);
+  }
+
+  get headers(): Record<string, string> {
+    const h: Record<string, string> = {
+      'X-LocalDm-Device': this.device,
+    };
+    if (this.secret && this.secret.length > 0) {
+      h['X-LocalDm-Secret'] = this.secret;
+    }
+    return h;
+  }
+
+  resolve(path: string): string {
+    const clean = path.startsWith('/') ? path.slice(1) : path;
+    return `${this.base}${clean}`;
+  }
+
+  static async deviceId(): Promise<string> {
+    const saved = await getSecurePref('device');
+    if (saved) return saved;
+    const fresh = (memoryDevice ??= newRandomHex(32));
+    await setSecurePref('device', fresh);
+    return fresh;
+  }
+
+  static async deviceSecret(): Promise<string> {
+    const saved = await getSecurePref('device_secret');
+    if (saved && saved.length >= 32) return saved;
+    const fresh = (memorySecret ??= newRandomHex(64));
+    await setSecurePref('device_secret', fresh);
+    return fresh;
+  }
+
+  static async savedAddress(): Promise<string | null> {
+    const saved = await getSecurePref('address');
+    return saved ?? memoryAddress;
+  }
+
+  static async saveAddress(address: string): Promise<void> {
+    memoryAddress = address;
+    await setSecurePref('address', address);
+  }
+
+  static async clearAddress(): Promise<void> {
+    memoryAddress = null;
+    await removeSecurePref('address');
+  }
+
+  static resetMemoryCredentialsForTest(): void {
+    memoryDevice = null;
+    memorySecret = null;
+    memoryAddress = null;
+  }
+
+  private async request(
+    method: string,
+    path: string,
+    options?: {
+      headers?: Record<string, string>;
+      body?: string | Uint8Array;
+      timeoutMs?: number;
+    },
+  ): Promise<HttpResponseLike> {
+    if (this.closed) {
+      throw new TabletApiError('other', 'client closed');
+    }
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    const timeoutMs = options?.timeoutMs ?? 6000;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await this.fetchImpl(this.resolve(path), {
+        method,
+        headers: { ...this.headers, ...options?.headers },
+        body: options?.body,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) {
+        throw new TabletApiError('timeout', 'request timed out');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      this.controllers.delete(controller);
+    }
+  }
+
+  async get(path: string, timeoutMs = 6000): Promise<HttpResponseLike> {
+    return this.request('GET', path, { timeoutMs });
+  }
+
+  async post(path: string, body?: unknown, timeoutMs = 6000): Promise<HttpResponseLike> {
+    const headers: Record<string, string> = {};
+    let encoded: string | undefined;
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+      encoded = JSON.stringify(body);
+    }
+    return this.request('POST', path, { headers, body: encoded, timeoutMs });
+  }
+
+  async postAudio(bytes: Uint8Array, contentType = 'audio/L16; rate=16000; channels=1'): Promise<HttpResponseLike> {
+    return this.request('POST', '/tablet/say/audio', {
+      headers: { 'content-type': contentType },
+      body: bytes,
+      timeoutMs: 120000,
+    });
+  }
+
+  async json<T = Record<string, unknown>>(path: string): Promise<T | null> {
+    const response = await this.get(path);
+    if (response.status !== 200) return null;
+    const text = await response.text();
+    return JSON.parse(text) as T;
+  }
+
+  async imageBytes(path: string): Promise<Uint8Array | null> {
+    const response = await this.get(path, 30000);
+    const type = response.headers.get('content-type') ?? '';
+    if (response.status !== 200 || !type.startsWith('image/')) return null;
+    const buf = await response.arrayBuffer();
+    if (!buf || buf.byteLength === 0) return null;
+    return new Uint8Array(buf);
+  }
+
+  imageSource(path: string): { uri: string; headers: Record<string, string> } {
+    return {
+      uri: this.resolve(path),
+      headers: this.headers,
+    };
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const c of this.controllers) {
+      c.abort();
+    }
+    this.controllers.clear();
+  }
+}

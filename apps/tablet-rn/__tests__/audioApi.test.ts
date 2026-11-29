@@ -1,0 +1,40 @@
+import { TabletApi, type FetchLike, type HttpResponseLike } from '../src/data/api';
+
+function response(): HttpResponseLike {
+  return {
+    status: 200,
+    headers: { get: () => null },
+    arrayBuffer: async () => new ArrayBuffer(0),
+    text: async () => '',
+  };
+}
+
+describe('音频上传协议', () => {
+  test('按服务器预期上传 WAV 容器，并保留音频字节', async () => {
+    const bytes = new Uint8Array([82, 73, 70, 70, 87, 65, 86, 69]);
+    let request: Parameters<FetchLike>[1] | undefined;
+    const fetchAudio: FetchLike = async (_url, init) => {
+      request = init;
+      return response();
+    };
+    const api = new TabletApi('http://pc/', 'device', fetchAudio);
+
+    await api.postAudio(bytes, 'audio/wav');
+
+    expect(request?.method).toBe('POST');
+    expect(request?.headers?.['content-type']).toBe('audio/wav');
+    expect(request?.body).toEqual(bytes);
+  });
+
+  test('保留现有原始 L16 上传协议', async () => {
+    let contentType: string | undefined;
+    const api = new TabletApi('http://pc/', 'device', async (_url, init) => {
+      contentType = init?.headers?.['content-type'];
+      return response();
+    });
+
+    await api.postAudio(new Uint8Array([1, 2]));
+
+    expect(contentType).toBe('audio/L16; rate=16000; channels=1');
+  });
+});

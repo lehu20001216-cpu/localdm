@@ -1,0 +1,146 @@
+import { Platform } from 'react-native';
+
+export interface CardStore {
+  readonly supported: boolean;
+  open(): Promise<void>;
+  has(key: string): boolean;
+  fileUrl(key: string): string | null;
+  save(key: string, bytes: Uint8Array): Promise<void>;
+  keepOnly(keys: Set<string>): Promise<void>;
+}
+
+function encodeKeyBase64Url(key: string): string {
+  const utf8 = new TextEncoder().encode(key);
+  let binary = '';
+  for (let i = 0; i < utf8.length; i++) {
+    binary += String.fromCharCode(utf8[i]!);
+  }
+  const b64 =
+    typeof btoa === 'function'
+      ? btoa(binary)
+      : Buffer.from(utf8).toString('base64');
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+export class MemoryCardStore implements CardStore {
+  readonly supported = false;
+  async open(): Promise<void> {}
+  has(): boolean {
+    return false;
+  }
+  fileUrl(): string | null {
+    return null;
+  }
+  async save(): Promise<void> {}
+  async keepOnly(): Promise<void> {}
+}
+
+class ExpoFileCardStore implements CardStore {
+  readonly supported = true;
+  private dirUri: string | null = null;
+  private opening: Promise<void> | null = null;
+  private readonly present = new Set<string>();
+
+  constructor(private readonly fixedDirectory: string | null = null) {}
+
+  private get fsMod() {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-file-system') as typeof import('expo-file-system');
+  }
+
+  private fileName(key: string): string {
+    return encodeKeyBase64Url(key);
+  }
+
+  async open(): Promise<void> {
+    if (this.opening) return this.opening;
+    this.opening = (async () => {
+      const { Directory, File, Paths } = this.fsMod;
+      const dir = this.fixedDirectory
+        ? new Directory(this.fixedDirectory)
+        : new Directory(Paths.document, 'LocalDmCards');
+      if (!dir.exists) {
+        dir.create({ intermediates: true, idempotent: true });
+      }
+      this.present.clear();
+      for (const item of dir.list()) {
+        if (item instanceof File && !item.name.endsWith('.part')) {
+          this.present.add(item.name);
+        }
+      }
+      this.dirUri = dir.uri;
+    })();
+    return this.opening;
+  }
+
+  has(key: string): boolean {
+    return this.dirUri !== null && this.present.has(this.fileName(key));
+  }
+
+  fileUrl(key: string): string | null {
+    if (!this.has(key) || !this.dirUri) return null;
+    const { File } = this.fsMod;
+    return new File(this.dirUri, this.fileName(key)).uri;
+  }
+
+  async save(key: string, bytes: Uint8Array): Promise<void> {
+    await this.open();
+    if (!this.dirUri) return;
+    const { File } = this.fsMod;
+    const name = this.fileName(key);
+    const target = new File(this.dirUri, name);
+    const part = new File(this.dirUri, `${name}.part`);
+    if (part.exists) {
+      try {
+        part.delete();
+      } catch {
+        // ignore
+      }
+    }
+    part.create({ overwrite: true });
+    await part.write(bytes);
+    if (target.exists) {
+      try {
+        target.delete();
+      } catch {
+        // ignore
+      }
+    }
+    await part.move(target);
+    this.present.add(name);
+  }
+
+  async keepOnly(keys: Set<string>): Promise<void> {
+    await this.open();
+    if (!this.dirUri) return;
+    const { Directory, File } = this.fsMod;
+    const keep = new Set(Array.from(keys, (k) => this.fileName(k)));
+    const dir = new Directory(this.dirUri);
+    for (const item of dir.list()) {
+      if (item instanceof File && !keep.has(item.name)) {
+        try {
+          item.delete();
+        } catch {
+          // ignore
+        }
+        this.present.delete(item.name);
+      }
+    }
+  }
+}
+
+let customCardStoreFactory: ((dir: string) => CardStore) | null = null;
+
+export function setCardStoreFactoryForTest(factory: ((dir: string) => CardStore) | null): void {
+  customCardStoreFactory = factory;
+}
+
+export function createCardStore(fixedDirectory?: string | null): CardStore {
+  if (fixedDirectory && customCardStoreFactory) {
+    return customCardStoreFactory(fixedDirectory);
+  }
+  if (Platform.OS === 'web') {
+    return new MemoryCardStore();
+  }
+  return new ExpoFileCardStore(fixedDirectory ?? null);
+}

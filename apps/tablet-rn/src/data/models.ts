@@ -1,0 +1,304 @@
+// 字段名与电脑端 /tablet/* 接口逐字一致。
+
+export interface Role {
+  roleId: string;
+  displayName: string;
+  publicDescription?: string | null;
+  publicImageUrl?: string | null;
+}
+
+export interface ClueCard {
+  cardId: string;
+  displayName: string;
+  groupName: string;
+  sourceOrder: number;
+  isAvailable: boolean;
+  notReadyReason?: string | null;
+  hasBack: boolean;
+  frontWidth?: number | null;
+  frontHeight?: number | null;
+  frontHash?: string | null;
+  backHash?: string | null;
+}
+
+export function cardFrontAspectRatio(card: ClueCard): number | null {
+  if (
+    card.frontWidth != null &&
+    card.frontHeight != null &&
+    card.frontWidth > 0 &&
+    card.frontHeight > 0
+  ) {
+    return card.frontWidth / card.frontHeight;
+  }
+  return null;
+}
+
+export interface CardViewState {
+  seen: boolean;
+  showBack: boolean;
+  version: number;
+}
+
+export interface Catalog {
+  storyTitle: string;
+  storyState: string; // 'None' | 'Preparing' | 'Ready'
+  generation: number;
+  sessionId: string | null;
+  roles: Role[];
+  cards: ClueCard[];
+  claimedRoles: Set<string>;
+  mine: string | null;
+  isAdmin: boolean;
+  hasCardViews: boolean;
+  cardViews: Record<string, CardViewState>;
+}
+
+export interface Block {
+  blockId: string;
+  kind: string;
+  text: string;
+  sourcePageNumber?: number | null;
+}
+
+export interface Chapter {
+  title: string;
+  blocks: Block[];
+}
+
+export interface RoleBook {
+  storyTitle: string;
+  chapters: Chapter[];
+}
+
+export interface PublicMessage {
+  sequence: number;
+  author: string; // 'Host' | 'Player' | 'System'
+  kind: string; // 'HostReply' | 'PlayerSpeech' | 'FlowEvent'
+  text: string;
+  createdAt: Date;
+}
+
+export interface PhaseItem {
+  title: string;
+  status: string; // 'Done' | 'Current' | 'Upcoming'
+}
+
+export interface UiControl {
+  kind: string;
+  label: string;
+  visible: boolean;
+  enabled: boolean;
+}
+
+export interface VoteProgress {
+  submittedCount: number;
+  requiredCount: number;
+  canVote: boolean;
+  roles: string[];
+}
+
+export interface TableUi {
+  sessionId: string;
+  contentGeneration: number;
+  phaseId: string;
+  revision: number;
+  voteRoundId: string | null;
+  phaseTitle: string;
+  phaseIndex: number;
+  phaseCount: number;
+  hint: string | null;
+  phases: PhaseItem[];
+  controls: UiControl[];
+  controlsNote: string;
+  pendingMaterialCount: number;
+  releasedMaterialCount: number;
+  previousPhaseTitle: string | null;
+  voteProgress: VoteProgress | null;
+  reviewUnlocked: boolean;
+  reviewPageCount: number;
+}
+
+export interface PackageSummary {
+  id: string;
+  title: string;
+  playerCount: number;
+}
+
+export type Stage = 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'inGame';
+export type Section = 'book' | 'cards' | 'manual' | 'talk';
+export type NightMode = 'off' | 'dim' | 'invert';
+export type ThemeModePref = 'dark' | 'light' | 'system';
+export type GlassStylePref = 'clear' | 'regular' | 'solid';
+export type TalkMode = 'hold' | 'tap';
+export type DraftPaperStyle = 'blank' | 'lined' | 'grid';
+
+export const DRAFT_PAPER_LABELS: Record<DraftPaperStyle, string> = {
+  blank: '空白',
+  lined: '横线',
+  grid: '方格',
+};
+
+export function parseCardViews(raw: unknown): Record<string, CardViewState> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, CardViewState> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const obj = v as Record<string, unknown>;
+      result[k] = {
+        seen: obj.seen === true,
+        showBack: obj.showBack === true,
+        version: typeof obj.version === 'number' ? Math.trunc(obj.version) : 0,
+      };
+    }
+  }
+  return result;
+}
+
+export function parseRole(j: Record<string, unknown>): Role {
+  return {
+    roleId: String(j.roleId ?? ''),
+    displayName: String(j.displayName ?? ''),
+    publicDescription: typeof j.publicDescription === 'string' ? j.publicDescription : null,
+    publicImageUrl: typeof j.publicImageUrl === 'string' ? j.publicImageUrl : null,
+  };
+}
+
+export function parseClueCard(j: Record<string, unknown>): ClueCard {
+  return {
+    cardId: String(j.cardId ?? ''),
+    displayName: String(j.displayName ?? ''),
+    groupName: String(j.groupName ?? ''),
+    sourceOrder: typeof j.sourceOrder === 'number' ? Math.trunc(j.sourceOrder) : 0,
+    isAvailable: j.isAvailable === true,
+    notReadyReason: typeof j.notReadyReason === 'string' ? j.notReadyReason : null,
+    hasBack: j.hasBack === true,
+    frontWidth: typeof j.frontWidth === 'number' ? Math.trunc(j.frontWidth) : null,
+    frontHeight: typeof j.frontHeight === 'number' ? Math.trunc(j.frontHeight) : null,
+    frontHash: typeof j.frontHash === 'string' ? j.frontHash : null,
+    backHash: typeof j.backHash === 'string' ? j.backHash : null,
+  };
+}
+
+export function parseCatalog(j: Record<string, unknown>): Catalog {
+  const rolesRaw = Array.isArray(j.roles) ? j.roles : [];
+  const cardsRaw = Array.isArray(j.cards) ? j.cards : [];
+  const claimedRaw = Array.isArray(j.claimedRoles) ? j.claimedRoles : [];
+  return {
+    storyTitle: String(j.storyTitle ?? ''),
+    storyState: typeof j.storyState === 'string' ? j.storyState : 'Ready',
+    generation: typeof j.generation === 'number' ? Math.trunc(j.generation) : 0,
+    sessionId: typeof j.sessionId === 'string' ? j.sessionId : null,
+    roles: rolesRaw.map((r) => parseRole(r as Record<string, unknown>)),
+    cards: cardsRaw.map((c) => parseClueCard(c as Record<string, unknown>)),
+    claimedRoles: new Set(claimedRaw.map((x) => String(x))),
+    mine: typeof j.mine === 'string' ? j.mine : null,
+    isAdmin: j.isAdmin === true,
+    hasCardViews: Boolean(j.cardViews && typeof j.cardViews === 'object' && !Array.isArray(j.cardViews)),
+    cardViews: parseCardViews(j.cardViews),
+  };
+}
+
+export function parseRoleBook(j: Record<string, unknown>): RoleBook {
+  const chaptersRaw = Array.isArray(j.chapters) ? j.chapters : [];
+  return {
+    storyTitle: String(j.storyTitle ?? ''),
+    chapters: chaptersRaw.map((cRaw) => {
+      const c = cRaw as Record<string, unknown>;
+      const title = String(c.title ?? '');
+      const chId = typeof c.chapterId === 'string' ? c.chapterId : title;
+      const blocksRaw = Array.isArray(c.blocks) ? c.blocks : [];
+      return {
+        title,
+        blocks: blocksRaw.map((bRaw, index) => {
+          const b = bRaw as Record<string, unknown>;
+          return {
+            blockId: typeof b.blockId === 'string' ? b.blockId : `${chId}-block-${index}`,
+            kind: String(b.kind ?? 'Paragraph'),
+            text: String(b.text ?? ''),
+            sourcePageNumber: typeof b.sourcePageNumber === 'number' ? Math.trunc(b.sourcePageNumber) : null,
+          };
+        }),
+      };
+    }),
+  };
+}
+
+export function parsePublicMessage(j: Record<string, unknown>): PublicMessage {
+  const created = typeof j.createdAt === 'string' ? new Date(j.createdAt) : new Date();
+  return {
+    sequence: typeof j.sequence === 'number' ? Math.trunc(j.sequence) : 0,
+    author: String(j.author ?? 'System'),
+    kind: String(j.kind ?? 'FlowEvent'),
+    text: String(j.text ?? ''),
+    createdAt: Number.isNaN(created.getTime()) ? new Date() : created,
+  };
+}
+
+export function parseTableUi(j: Record<string, unknown>): TableUi {
+  const phasesRaw = Array.isArray(j.phases) ? j.phases : [];
+  const controlsRaw = Array.isArray(j.controls) ? j.controls : [];
+  const vpRaw = j.voteProgress && typeof j.voteProgress === 'object' && !Array.isArray(j.voteProgress)
+    ? (j.voteProgress as Record<string, unknown>)
+    : null;
+  return {
+    sessionId: typeof j.sessionId === 'string' ? j.sessionId : '',
+    contentGeneration: typeof j.contentGeneration === 'number' ? Math.trunc(j.contentGeneration) : 0,
+    phaseId: typeof j.phaseId === 'string' ? j.phaseId : '',
+    revision: typeof j.revision === 'number' ? Math.trunc(j.revision) : 0,
+    voteRoundId: typeof j.voteRoundId === 'string' ? j.voteRoundId : null,
+    phaseTitle: String(j.phaseTitle ?? ''),
+    phaseIndex: typeof j.phaseIndex === 'number' ? Math.trunc(j.phaseIndex) : 0,
+    phaseCount: typeof j.phaseCount === 'number' ? Math.trunc(j.phaseCount) : 1,
+    hint: typeof j.hint === 'string' ? j.hint : null,
+    phases: phasesRaw.map((pRaw) => {
+      const p = pRaw as Record<string, unknown>;
+      return { title: String(p.title ?? ''), status: String(p.status ?? 'Upcoming') };
+    }),
+    controls: controlsRaw.map((cRaw) => {
+      const c = cRaw as Record<string, unknown>;
+      return {
+        kind: String(c.kind ?? ''),
+        label: String(c.label ?? ''),
+        visible: c.visible === true,
+        enabled: c.enabled === true,
+      };
+    }),
+    controlsNote: typeof j.controlsNote === 'string' ? j.controlsNote : '',
+    pendingMaterialCount: typeof j.pendingMaterialCount === 'number' ? Math.trunc(j.pendingMaterialCount) : 0,
+    releasedMaterialCount: typeof j.releasedMaterialCount === 'number' ? Math.trunc(j.releasedMaterialCount) : 0,
+    previousPhaseTitle: typeof j.previousPhaseTitle === 'string' ? j.previousPhaseTitle : null,
+    voteProgress: vpRaw
+      ? {
+          submittedCount: typeof vpRaw.submittedCount === 'number' ? Math.trunc(vpRaw.submittedCount) : 0,
+          requiredCount: typeof vpRaw.requiredCount === 'number' ? Math.trunc(vpRaw.requiredCount) : 0,
+          canVote: vpRaw.canVote === true,
+          roles: Array.isArray(vpRaw.roles) ? vpRaw.roles.map((r) => String(r)) : [],
+        }
+      : null,
+    reviewUnlocked: j.reviewUnlocked === true,
+    reviewPageCount: typeof j.reviewPageCount === 'number' ? Math.trunc(j.reviewPageCount) : 0,
+  };
+}
+
+export function waitingTableUi(): TableUi {
+  return {
+    sessionId: '',
+    contentGeneration: 0,
+    phaseId: '',
+    revision: 0,
+    voteRoundId: null,
+    phaseTitle: '等待开局',
+    phaseIndex: 0,
+    phaseCount: 1,
+    hint: '全员选好角色后，由主持人在电脑上点击「开始这一局」。',
+    phases: [],
+    controls: [],
+    controlsNote: '可在平板或电脑上操作',
+    pendingMaterialCount: 0,
+    releasedMaterialCount: 0,
+    previousPhaseTitle: null,
+    voteProgress: null,
+    reviewUnlocked: false,
+    reviewPageCount: 0,
+  };
+}

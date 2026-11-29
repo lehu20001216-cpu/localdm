@@ -1,0 +1,540 @@
+import { Platform } from 'react-native';
+
+export interface ReaderCacheRecord {
+  bytes: Uint8Array;
+  digest: string;
+}
+
+export interface ReaderCacheStorage {
+  read(key: string): Promise<ReaderCacheRecord | null>;
+  write(key: string, bytes: Uint8Array, digest: string): Promise<void>;
+  remove(key: string): Promise<void>;
+  fileUrl(key: string): string | null;
+}
+
+let customSha256: ((data: Uint8Array | string) => Promise<string>) | null = null;
+let customReaderCacheStorageFactory: ((dir: string) => ReaderCacheStorage) | null = null;
+
+export function setReaderCacheTestAdapters(opts: {
+  sha256?: (data: Uint8Array | string) => Promise<string>;
+  storageFactory?: (dir: string) => ReaderCacheStorage;
+} | null): void {
+  customSha256 = opts?.sha256 ?? null;
+  customReaderCacheStorageFactory = opts?.storageFactory ?? null;
+}
+
+async function sha256Hex(data: Uint8Array | string): Promise<string> {
+  if (customSha256) return customSha256(data);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
+    const raw = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+    const buf = await globalThis.crypto.subtle.digest('SHA-256', raw as BufferSource);
+    return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ExpoCrypto = require('expo-crypto') as typeof import('expo-crypto');
+  if (typeof data === 'string') {
+    return ExpoCrypto.digestStringAsync(ExpoCrypto.CryptoDigestAlgorithm.SHA256, data);
+  }
+  const buf = await ExpoCrypto.digest(
+    ExpoCrypto.CryptoDigestAlgorithm.SHA256,
+    data as BufferSource,
+  );
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export class ReaderCacheScope {
+  readonly server: string;
+  readonly device: string;
+  readonly pkg: string;
+  readonly session: string;
+  readonly role: string;
+  readonly generation: number;
+  readonly revision: string;
+
+  constructor(params: {
+    server: string;
+    device: string;
+    pkg: string;
+    session: string;
+    role: string;
+    generation: number;
+    revision?: string;
+  }) {
+    this.server = params.server;
+    this.device = params.device;
+    this.pkg = params.pkg;
+    this.session = params.session;
+    this.role = params.role;
+    this.generation = params.generation;
+    this.revision = params.revision ?? '';
+  }
+
+  static normalizeServer(value: string): string {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return value;
+      return `${url.origin}/`;
+    } catch {
+      return value;
+    }
+  }
+
+  get authorityIdentity(): string {
+    return JSON.stringify([
+      ReaderCacheScope.normalizeServer(this.server),
+      this.device,
+      this.pkg,
+      this.session,
+      this.role,
+      this.generation,
+    ]);
+  }
+
+  get identity(): string {
+    return JSON.stringify([this.authorityIdentity, this.revision]);
+  }
+
+  withRevision(value: string): ReaderCacheScope {
+    return new ReaderCacheScope({
+      server: this.server,
+      device: this.device,
+      pkg: this.pkg,
+      session: this.session,
+      role: this.role,
+      generation: this.generation,
+      revision: value,
+    });
+  }
+
+  key(path: string): Promise<string> {
+    return sha256Hex(JSON.stringify([this.identity, path]));
+  }
+}
+
+export class MemoryReaderCacheStorage implements ReaderCacheStorage {
+  private readonly records = new Map<string, ReaderCacheRecord>();
+
+  async read(key: string): Promise<ReaderCacheRecord | null> {
+    const rec = this.records.get(key);
+    if (!rec) return null;
+    return { bytes: new Uint8Array(rec.bytes), digest: rec.digest };
+  }
+
+  async write(key: string, bytes: Uint8Array, digest: string): Promise<void> {
+    this.records.set(key, { bytes: new Uint8Array(bytes), digest });
+  }
+
+  async remove(key: string): Promise<void> {
+    this.records.delete(key);
+  }
+
+  fileUrl(): string | null {
+    return null;
+  }
+}
+
+class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
+  private dirUri: string | null = null;
+  private opening: Promise<string> | null = null;
+
+  constructor(private readonly fixedDirectory: string | null = null) {}
+
+  private get fsMod() {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-file-system') as typeof import('expo-file-system');
+  }
+
+  private async openDir(): Promise<string> {
+    if (this.dirUri) return this.dirUri;
+    if (!this.opening) {
+      this.opening = (async () => {
+        const { Directory, Paths } = this.fsMod;
+        const dir = this.fixedDirectory
+          ? new Directory(this.fixedDirectory)
+          : new Directory(Paths.document, 'LocalDmReaderCache');
+        if (!dir.exists) {
+          dir.create({ intermediates: true, idempotent: true });
+        }
+        this.dirUri = dir.uri;
+        return dir.uri;
+      })();
+    }
+    return this.opening;
+  }
+
+  async read(key: string): Promise<ReaderCacheRecord | null> {
+    const uri = await this.openDir();
+    const { File } = this.fsMod;
+    const binFile = new File(uri, `${key}.bin`);
+    const shaFile = new File(uri, `${key}.sha256`);
+    if (!binFile.exists || !shaFile.exists) return null;
+    const [bytes, digest] = await Promise.all([binFile.bytes(), shaFile.text()]);
+    return { bytes: new Uint8Array(bytes), digest };
+  }
+
+  async write(key: string, bytes: Uint8Array, digest: string): Promise<void> {
+    const uri = await this.openDir();
+    const { File } = this.fsMod;
+    const binFile = new File(uri, `${key}.bin`);
+    const shaFile = new File(uri, `${key}.sha256`);
+    const stamp = `${key}.${Date.now()}.part`;
+    const partBin = new File(uri, stamp);
+    const partSha = new File(uri, `${stamp}.sha`);
+    try {
+      partBin.create({ overwrite: true });
+      await partBin.write(bytes);
+      partSha.create({ overwrite: true });
+      await partSha.write(digest);
+      if (binFile.exists) binFile.delete();
+      await partBin.move(binFile);
+      if (shaFile.exists) shaFile.delete();
+      await partSha.move(shaFile);
+    } finally {
+      if (partBin.exists) {
+        try {
+          partBin.delete();
+        } catch {
+          // ignore
+        }
+      }
+      if (partSha.exists) {
+        try {
+          partSha.delete();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  async remove(key: string): Promise<void> {
+    const uri = await this.openDir();
+    const { File } = this.fsMod;
+    for (const suffix of ['bin', 'sha256']) {
+      const f = new File(uri, `${key}.${suffix}`);
+      if (f.exists) {
+        try {
+          f.delete();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  fileUrl(key: string): string | null {
+    if (!this.dirUri) return null;
+    const { File } = this.fsMod;
+    return new File(this.dirUri, `${key}.bin`).uri;
+  }
+}
+
+export function createReaderCacheStorage(fixedDirectory?: string | null): ReaderCacheStorage {
+  if (fixedDirectory && customReaderCacheStorageFactory) {
+    return customReaderCacheStorageFactory(fixedDirectory);
+  }
+  if (Platform.OS === 'web' || (!fixedDirectory && typeof process !== 'undefined' && process.env?.JEST_WORKER_ID != null)) {
+    return new MemoryReaderCacheStorage();
+  }
+  return new ExpoFileReaderCacheStorage(fixedDirectory ?? null);
+}
+
+/**
+ * 离线阅读缓存：只加载明确授权的资源，持久化原始字节与 SHA-256 摘要，读取时重新校验。
+ */
+export class OfflineReaderCache {
+  private readonly store: ReaderCacheStorage;
+  readonly maxBytes: number;
+  private scope: ReaderCacheScope | null = null;
+  private allowed = new Set<string>();
+  private readonly verified = new Map<string, Uint8Array>();
+  private readonly resolvedKeys = new Map<string, string>();
+  private epoch = 0;
+  private _busy = false;
+  lastError: string | null = null;
+  private snapshotOperations: Promise<void> = Promise.resolve();
+  private resourceOperations: Promise<void> = Promise.resolve();
+
+  constructor(options?: { storage?: ReaderCacheStorage; directory?: string | null; maxBytes?: number }) {
+    this.store = options?.storage ?? createReaderCacheStorage(options?.directory);
+    this.maxBytes = options?.maxBytes ?? 256 * 1024 * 1024;
+  }
+
+  static at(directory: string, maxBytes = 256 * 1024 * 1024): OfflineReaderCache {
+    return new OfflineReaderCache({ directory, maxBytes });
+  }
+
+  private snapshotKey(server: string, device: string): Promise<string> {
+    return sha256Hex(
+      JSON.stringify(['authorization', ReaderCacheScope.normalizeServer(server), device]),
+    );
+  }
+
+  saveSnapshot(
+    server: string,
+    device: string,
+    snapshot: Record<string, unknown>,
+    stillAuthorized: () => boolean,
+  ): Promise<void> {
+    const operation = this.snapshotOperations.then(async () => {
+      if (!stillAuthorized()) return;
+      const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
+      const digest = await sha256Hex(bytes);
+      const key = await this.snapshotKey(server, device);
+      await this.store.write(key, bytes, digest);
+    });
+    this.snapshotOperations = operation.then(
+      () => {},
+      () => {},
+    );
+    return operation;
+  }
+
+  async readSnapshot(server: string, device: string): Promise<Record<string, unknown> | null> {
+    await this.snapshotOperations;
+    const key = await this.snapshotKey(server, device);
+    const record = await this.store.read(key);
+    if (!record) return null;
+    const actualDigest = await sha256Hex(record.bytes);
+    if (actualDigest !== record.digest) return null;
+    const decoded = JSON.parse(new TextDecoder('utf-8').decode(record.bytes));
+    return decoded && typeof decoded === 'object' && !Array.isArray(decoded)
+      ? (decoded as Record<string, unknown>)
+      : null;
+  }
+
+  forgetSnapshot(server: string, device: string): Promise<void> {
+    const operation = this.snapshotOperations.then(async () => {
+      const key = await this.snapshotKey(server, device);
+      await this.store.remove(key);
+    });
+    this.snapshotOperations = operation.then(
+      () => {},
+      () => {},
+    );
+    return operation;
+  }
+
+  get busy(): boolean {
+    return this._busy;
+  }
+
+  get total(): number {
+    return this.allowed.size;
+  }
+
+  get ready(): number {
+    return this.verified.size;
+  }
+
+  get missing(): number {
+    return this.total - this.ready;
+  }
+
+  get complete(): boolean {
+    return this.total > 0 && this.missing === 0;
+  }
+
+  get usedBytes(): number {
+    let sum = 0;
+    for (const b of this.verified.values()) {
+      sum += b.length;
+    }
+    return sum;
+  }
+
+  has(path: string): boolean {
+    return this.allowed.has(path) && this.verified.has(path);
+  }
+
+  bytes(path: string): Uint8Array | null {
+    if (!this.has(path)) return null;
+    const b = this.verified.get(path)!;
+    return new Uint8Array(b);
+  }
+
+  dataUri(path: string): string | null {
+    const b = this.bytes(path);
+    if (!b) return null;
+    let binary = '';
+    for (let i = 0; i < b.length; i++) {
+      binary += String.fromCharCode(b[i]!);
+    }
+    const b64 = typeof btoa === 'function' ? btoa(binary) : Buffer.from(b).toString('base64');
+    return `data:image/jpeg;base64,${b64}`;
+  }
+
+  fileUrl(path: string): string | null {
+    if (!this.has(path)) return null;
+    const hashedKey = this.resolvedKeys.get(path);
+    if (!hashedKey) return null;
+    return this.store.fileUrl(hashedKey);
+  }
+
+  async activate(
+    scope: ReaderCacheScope,
+    allowed: Set<string>,
+    options?: { reuse?: boolean },
+  ): Promise<void> {
+    const reuse = options?.reuse ?? true;
+    const epoch = ++this.epoch;
+    this.scope = scope;
+    this.allowed = new Set(allowed);
+    this.verified.clear();
+    this.resolvedKeys.clear();
+    this._busy = false;
+    this.lastError = null;
+    if (!reuse) return;
+    this._busy = true;
+    try {
+      await this.resourceOperations;
+      if (epoch !== this.epoch) return;
+      for (const path of this.allowed) {
+        try {
+          const hashedKey = await scope.key(path);
+          if (epoch !== this.epoch) return;
+          this.resolvedKeys.set(path, hashedKey);
+          const record = await this.store.read(hashedKey);
+          if (epoch !== this.epoch) return;
+          if (
+            record &&
+            record.bytes.length > 0 &&
+            (await sha256Hex(record.bytes)) === record.digest &&
+            this.usedBytes + record.bytes.length <= this.maxBytes
+          ) {
+            if (epoch !== this.epoch) return;
+            this.verified.set(path, record.bytes);
+          }
+        } catch {
+          if (epoch !== this.epoch) return;
+          this.lastError = '离线缓存读取失败，请重新准备。';
+        }
+      }
+    } finally {
+      if (epoch === this.epoch) {
+        this._busy = false;
+      }
+    }
+  }
+
+  async recheck(): Promise<void> {
+    const scope = this.scope;
+    if (!scope || this.busy) return;
+    const epoch = this.epoch;
+    const allowed = new Set(this.allowed);
+    await this.resourceOperations;
+    if (epoch !== this.epoch || scope !== this.scope) return;
+    await this.activate(scope, allowed);
+  }
+
+  invalidate(): void {
+    ++this.epoch;
+    this.scope = null;
+    this.allowed = new Set();
+    this.verified.clear();
+    this.resolvedKeys.clear();
+    this._busy = false;
+    this.lastError = null;
+  }
+
+  cancel(): void {
+    ++this.epoch;
+    this._busy = false;
+  }
+
+  async prepare(
+    fetchBytes: (path: string) => Promise<Uint8Array | null>,
+    options?: { onProgress?: () => void },
+  ): Promise<void> {
+    const scope = this.scope;
+    if (!scope || this._busy) return;
+    const epoch = ++this.epoch;
+    const paths = Array.from(this.allowed);
+    this._busy = true;
+    this.lastError = null;
+    try {
+      for (const path of paths) {
+        if (epoch !== this.epoch) return;
+        if (this.has(path)) continue;
+        try {
+          const data = await fetchBytes(path);
+          if (epoch !== this.epoch) return;
+          if (!data || data.length === 0) {
+            this.lastError = '部分资源未下载成功，可以重试。';
+            continue;
+          }
+          if (this.usedBytes + data.length > this.maxBytes) {
+            this.lastError = '当前离线缓存配额不足，请清理后重试。';
+            continue;
+          }
+          const digest = await sha256Hex(data);
+          const hashedKey = await scope.key(path);
+          if (epoch !== this.epoch) return;
+          this.resolvedKeys.set(path, hashedKey);
+          const writeOp = this.resourceOperations.then(async () => {
+            if (epoch === this.epoch) {
+              await this.store.write(hashedKey, data, digest);
+            }
+          });
+          this.resourceOperations = writeOp.then(
+            () => {},
+            () => {},
+          );
+          await writeOp;
+          if (epoch !== this.epoch) return;
+          const persisted = await this.store.read(hashedKey);
+          if (epoch !== this.epoch) return;
+          if (
+            !persisted ||
+            persisted.digest !== digest ||
+            (await sha256Hex(persisted.bytes)) !== digest
+          ) {
+            this.lastError = '资源写入后校验失败，请重试。';
+            continue;
+          }
+          if (epoch !== this.epoch) return;
+          this.verified.set(path, persisted.bytes);
+        } catch {
+          if (epoch !== this.epoch) return;
+          this.lastError = '离线资源写入失败，请检查存储空间或重试。';
+        } finally {
+          if (epoch === this.epoch) {
+            options?.onProgress?.();
+          }
+        }
+      }
+    } finally {
+      if (epoch === this.epoch) {
+        this._busy = false;
+        options?.onProgress?.();
+      }
+    }
+  }
+
+  async clear(): Promise<void> {
+    const scope = this.scope;
+    const paths = Array.from(this.allowed);
+    this.cancel();
+    this.verified.clear();
+    this.lastError = null;
+    if (!scope) return;
+    const epoch = this.epoch;
+    const cleanup = this.resourceOperations.then(async () => {
+      for (const path of paths) {
+        try {
+          const hashedKey = await scope.key(path);
+          await this.store.remove(hashedKey);
+        } catch {
+          if (epoch === this.epoch) {
+            this.lastError = '部分离线文件未能清理。';
+          }
+        }
+      }
+    });
+    this.resourceOperations = cleanup.then(
+      () => {},
+      () => {},
+    );
+    await cleanup;
+  }
+}
