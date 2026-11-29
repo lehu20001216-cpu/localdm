@@ -22,11 +22,13 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
     {
         try
         {
-            using var doc = JsonDocument.Parse(json ?? "");
+            if (json is null || json.Length > 65536) return "命令=? 前端版本=?";
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return "命令=? 前端版本=?";
             var command = root.TryGetProperty("command", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
-            var revision = root.TryGetProperty("revision", out var r) && r.TryGetInt64(out var n) ? n.ToString() : "?";
-            return $"命令={(command is { Length: <= 40 } ? command : "?")} 前端版本={revision}";
+            var revision = root.TryGetProperty("revision", out var r) && r.ValueKind == JsonValueKind.Number && r.TryGetInt64(out var n) ? n.ToString() : "?";
+            return $"命令={(command is { Length: <= 40 } && command.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-') ? command : "?")} 前端版本={revision}";
         }
         catch (JsonException) { return "命令=? 前端版本=?"; }
     }

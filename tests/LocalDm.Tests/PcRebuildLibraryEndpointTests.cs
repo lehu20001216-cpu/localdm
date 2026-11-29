@@ -28,6 +28,27 @@ public sealed class PcRebuildLibraryEndpointTests
         Assert.Equal(1, calls);
     }
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("42")]
+    [InlineData("true")]
+    [InlineData("\"synthetic\"")]
+    [InlineData("{\"revision\":\"wrong-type\"}")]
+    [InlineData("{\"revision\":{},\"command\":[]}")]
+    [InlineData("{")]
+    public void RejectedNonObjectOrWrongTypeEnvelopeNeverThrows(string json)
+    {
+        var calls = 0;
+        var endpoint = new PcLibraryEndpoint(Guid.NewGuid(), () =>
+        {
+            calls++;
+            return Array.Empty<LibraryPackageRow>();
+        });
+        Assert.Null(endpoint.Handle(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 0, json));
+        Assert.Equal(0, calls);
+    }
+
     [Fact]
     public void GuardAcceptsLibrarySelectCommand()
     {
