@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
@@ -39,9 +40,13 @@ public static class TabletMaterials
         {
             var sheets = CardSheet.LoadAll(assetsDir);
             var fingerprint = SourceFingerprint(package, sheets);
-            if (!force && (TryRead(accessControlledSidecar, assetsDir, fingerprint) ?? TryRead(sidecar, assetsDir, fingerprint)) is { } saved)
+            if (!force)
             {
-                return package with { Tablet = saved };
+                // 受限清单是向导的人工确认结果，不是可丢弃缓存。即使源变化也不能覆盖。
+                if (File.Exists(accessControlledSidecar))
+                    return package with { Tablet = ReadUserSidecar(accessControlledSidecar, assetsDir, fingerprint, package.PackageId) };
+                if (TryRead(sidecar, assetsDir, fingerprint) is { } saved)
+                    return package with { Tablet = saved };
             }
 
             var confirmed = package.Materials.Select(m => m.MaterialId).ToHashSet(StringComparer.Ordinal);
@@ -162,7 +167,44 @@ public static class TabletMaterials
         return Convert.ToHexStringLower(SHA256.HashData(bytes));
     }
 
-    private static void PublishSidecar(string path, TabletManifest manifest)
+    private static TabletManifest ReadUserSidecar(string path, string assetsDir, string fingerprint, string packageId)
+    {
+        // 迁移只增加指纹，保留人工字段及本版本未知的 JSON 字段。
+        JsonObject json;
+        TabletManifest manifest;
+        try
+        {
+            json = JsonNode.Parse(File.ReadAllText(path)) as JsonObject
+                ?? throw new JsonException("受限清单不是 JSON 对象。");
+            manifest = json.Deserialize<TabletManifest>()
+                ?? throw new JsonException("受限清单为空。");
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Import", $"平板材料 {packageId} 受限清单无法读取，保留原文件，请在向导里重新确认。");
+            throw new InvalidDataException("受限清单无法读取，已保留原文件，请在向导里重新确认。", ex);
+        }
+
+        if (manifest.ManifestVersion != TabletManifest.CurrentManifestVersion)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Import", $"平板材料 {packageId} 受限清单版本不同，保留原文件，请在向导里重新确认。");
+            throw new InvalidDataException("受限清单版本不同，已保留原文件，请在向导里重新确认。");
+        }
+        if (string.IsNullOrEmpty(manifest.SidecarSourceFingerprint))
+        {
+            json[nameof(TabletManifest.SidecarSourceFingerprint)] = fingerprint;
+            PublishSidecar(path, json);
+        }
+        else if (!string.Equals(manifest.SidecarSourceFingerprint, fingerprint, StringComparison.Ordinal))
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Import", $"平板材料 {packageId} 受限清单源已变化，需要在向导里重新确认；保留人工结果和原文件。");
+        }
+        if (!Directory.Exists(Path.Combine(assetsDir, manifest.AssetRootFingerprint)))
+            LocalDm.Core.Diagnostics.RunLog.Write("Import", $"平板材料 {packageId} 受限清单资产目录缺失，需要在向导里重新确认；保留原文件。");
+        return manifest with { SidecarSourceFingerprint = null };
+    }
+
+    private static void PublishSidecar<T>(string path, T manifest)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

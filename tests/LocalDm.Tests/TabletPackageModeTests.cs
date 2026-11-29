@@ -195,6 +195,44 @@ public sealed class TabletPackageModeTests : IDisposable
         Assert.Equal("受限材料", loaded.Tablet!.Cards[cardId].DisplayName);
     }
 
+    [Fact]
+    public void Legacy_private_sidecar_migrates_fingerprint_without_losing_user_edits()
+    {
+        var (packagePath, cardId) = PrepareSyntheticPackage();
+        var bare = JsonSerializer.Deserialize<ScriptPackage>(File.ReadAllText(packagePath))! with { Tablet = null };
+        var manifest = TabletQueries.Rename(TabletMaterials.Ensure(bare, packagePath).Tablet!, cardId, "合成人工名称");
+        var path = Path.Combine(_root, "assets", bare.PackageId + ".tablet.private.json");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(manifest))!.AsObject();
+        node["SyntheticFutureField"] = "保留";
+        File.WriteAllText(path, node.ToJsonString());
+
+        var loaded = TabletMaterials.Ensure(bare, packagePath).Tablet!;
+        Assert.Equal("合成人工名称", loaded.Cards[cardId].DisplayName);
+        var migrated = JsonSerializer.Deserialize<TabletManifest>(File.ReadAllText(path))!;
+        Assert.NotNull(migrated.SidecarSourceFingerprint);
+        Assert.Equal("合成人工名称", migrated.Cards[cardId].DisplayName);
+        Assert.Equal(manifest.AssetRootFingerprint, migrated.AssetRootFingerprint);
+        Assert.Equal("保留", System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!["SyntheticFutureField"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Changed_sources_leave_private_sidecar_bytes_and_user_edits_intact()
+    {
+        var (packagePath, cardId) = PrepareSyntheticPackage();
+        var bare = JsonSerializer.Deserialize<ScriptPackage>(File.ReadAllText(packagePath))! with { Tablet = null };
+        var manifest = TabletQueries.Rename(TabletMaterials.Ensure(bare, packagePath).Tablet!, cardId, "合成人工名称");
+        var path = Path.Combine(_root, "assets", bare.PackageId + ".tablet.private.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(manifest));
+        TabletMaterials.Ensure(bare, packagePath); // migrate
+        var before = File.ReadAllBytes(path);
+        // 修改实际源字节（不要求重新解析受限文件），指纹必变。
+        File.AppendAllText(bare.SourceFiles[0].PrivatePath, "synthetic-source-change");
+
+        var loaded = TabletMaterials.Ensure(bare, packagePath).Tablet!;
+        Assert.Equal("合成人工名称", loaded.Cards[cardId].DisplayName);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
     /// <summary>软件导入的真包把平板清单放在旁路文件里：独立服务也要能读，不能报「没有平板清单」。</summary>
     [Fact]
     public async Task Standalone_service_reads_the_sidecar_manifest()

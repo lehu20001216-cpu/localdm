@@ -18,7 +18,7 @@ public sealed record TabletManifest
 
     public required int ManifestVersion { get; init; }
 
-    /// <summary>旁路清单的源内容绑定；旧清单缺此字段时重新准备。冻结包不写此字段。</summary>
+    /// <summary>旁路清单的源内容绑定；公开旧清单重新准备，受限旧清单保留人工结果并迁移。冻结包不写此字段。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? SidecarSourceFingerprint { get; init; }
 
