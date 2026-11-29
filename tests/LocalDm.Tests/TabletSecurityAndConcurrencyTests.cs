@@ -196,6 +196,62 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public void Audio_admission_is_bounded_and_rejects_duplicate_device()
+    {
+        var admission = new TabletAudioAdmission();
+        for (var i = 0; i < TabletAudioAdmission.Capacity; i++)
+        {
+            Assert.True(admission.TryEnter($"device-{i}"));
+            Assert.False(admission.TryEnter($"device-{i}"));
+        }
+        Assert.False(admission.TryEnter("overflow"));
+        admission.Exit("device-0");
+        Assert.True(admission.TryEnter("overflow"));
+        Assert.False(admission.TryEnter("device-0"));
+    }
+
+    [Fact]
+    public async Task Duplicate_audio_upload_is_rejected_until_native_recognition_exits()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var app = TabletWebHost.Create(new ExportContent(1, false), new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl], root, transcribe: samples =>
+            {
+                entered.TrySetResult();
+                release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                return "合成识别";
+            });
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "audiodevice1234567890");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            var first = client.PostAsync("/tablet/say/audio", new ByteArrayContent([1, 2]), ct);
+            await entered.Task.WaitAsync(ct);
+            using var duplicate = await client.PostAsync("/tablet/say/audio", new ByteArrayContent([3, 4]), ct);
+            Assert.Equal(HttpStatusCode.TooManyRequests, duplicate.StatusCode);
+            using var json = JsonDocument.Parse(await duplicate.Content.ReadAsStringAsync(ct));
+            Assert.Equal("ASR_BUSY", json.RootElement.GetProperty("code").GetString());
+            release.TrySetResult();
+            using var completed = await first;
+            Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+            using var next = await client.PostAsync("/tablet/say/audio", new ByteArrayContent([5, 6]), ct);
+            Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Bound_card_download_rejects_wrong_hash_and_generation()
     {
         using var host = TabletBlazorHost.Start(Project("LocalDm.Tablet.csproj"));

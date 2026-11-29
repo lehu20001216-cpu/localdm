@@ -7,17 +7,30 @@ public static partial class TabletWebHost
     private static void MapAudioEndpoint(WebApplication app, Func<float[], string>? transcribe)
     {
         var gate = new SemaphoreSlim(1, 1);
+        var admission = new TabletAudioAdmission();
         app.MapPost("/tablet/say/audio", async (HttpContext context, TabletSpikeState state) =>
         {
-            if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
+            var device = TabletSessions.KeyFor(context);
+            if (device is null) return Results.Unauthorized();
             if (SessionRole(state, context) is null) return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色" }, statusCode: 403);
             if (transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
             const int maximumBytes = 16000 * 2 * 60;
             if (context.Request.ContentLength is > maximumBytes) return Results.StatusCode(413);
+            // 在任何大缓冲分配之前准入：最多 6 台不同设备（包含正在识别的一台）。
+            if (!admission.TryEnter(device))
+            {
+                context.Response.Headers["Retry-After"] = "2";
+                return Results.Json(new { ok = false, code = "ASR_BUSY", message = "语音识别队列繁忙，请稍后重试。" }, statusCode: 429);
+            }
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+            deadline.CancelAfter(TimeSpan.FromSeconds(120));
+            var token = deadline.Token;
+            try
+            {
             using var data = new MemoryStream();
             var buffer = new byte[8192];
             int count;
-            while ((count = await context.Request.Body.ReadAsync(buffer, context.RequestAborted)) > 0)
+            while ((count = await context.Request.Body.ReadAsync(buffer, token)) > 0)
             {
                 if (data.Length + count > maximumBytes) return Results.StatusCode(413);
                 data.Write(buffer, 0, count);
@@ -37,10 +50,22 @@ public static partial class TabletWebHost
             if (bytes.Length == 0 || bytes.Length % 2 != 0) return Results.BadRequest();
             var samples = new float[bytes.Length / 2];
             for (var i = 0; i < samples.Length; i++) samples[i] = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i * 2, 2)) / 32768f;
-            await gate.WaitAsync(context.RequestAborted);
-            try { return Results.Ok(new { text = await Task.Run(() => transcribe(samples), context.RequestAborted) }); }
+            await gate.WaitAsync(token);
+            try
+            {
+                // 原生同步识别可能无法立即取消。实际返回前不得释放准入/识别许可。
+                var text = await Task.Run(() => transcribe(samples), token);
+                token.ThrowIfCancellationRequested();
+                return Results.Ok(new { text });
+            }
             catch (InvalidOperationException ex) { return Results.Problem(ex.Message, statusCode: 503); }
             finally { gate.Release(); }
+            }
+            catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Json(new { ok = false, code = "ASR_TIMEOUT", message = "识别等待超时，请重试。" }, statusCode: 408);
+            }
+            finally { admission.Exit(device); }
         });
     }
 
@@ -69,5 +94,22 @@ public static partial class TabletWebHost
             offset = (int)next;
         }
         return validFormat ? pcm : null;
+    }
+}
+
+/// <summary>上传准入覆盖读请求体、PCM 转换、排队和实际同步识别全过程。</summary>
+public sealed class TabletAudioAdmission
+{
+    public const int Capacity = 6;
+    private readonly object _gate = new();
+    private readonly HashSet<string> _devices = new(StringComparer.Ordinal);
+    public bool TryEnter(string device)
+    {
+        lock (_gate)
+            return _devices.Count < Capacity && _devices.Add(device);
+    }
+    public void Exit(string device)
+    {
+        lock (_gate) _devices.Remove(device);
     }
 }
