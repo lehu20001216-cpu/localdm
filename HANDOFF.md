@@ -19,5 +19,5 @@
 - 旧版 iPad 实测反馈清单：`git show b3301a1:HANDOFF.md`
 
 ## 等用户回答
-- GitHub 账号 Settings → Billing and plans 里 Actions 是否被限；修好后 GPT 的 PR 能自己看到编译结果。
+- CI 不跑的原因已查明（11-29）：`kyrieove` 账号被风控标记（未登录访问主页 404，API 报 "Actions has been disabled for this user"），不是计费问题。已提交恢复申诉工单 #5075670（旧的计费工单 #5023959 无人回复）。等 GitHub 回复；不想等就把 CI 挪到 `xburner23412`（未做）。
 - 审查工具 `ocr` 仍配 Magpie 而 Magpie 已停，要换哪个 provider（见记忆 no-sol-for-ocr）。

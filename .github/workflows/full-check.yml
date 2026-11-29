@@ -34,7 +34,11 @@ jobs:
         run: dotnet build LocalDm.slnx
       - name: 核心测试
         timeout-minutes: 15
-        run: dotnet test tests/LocalDm.Tests
+        # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）
+        run: >-
+          dotnet test tests/LocalDm.Tests
+          --filter-not-method "LocalDm.Tests.TtsServiceTests.Enumerates_installed_chinese_voices_on_this_machine"
+          --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
       - name: 桌面 UI 测试
         timeout-minutes: 15
         run: dotnet test tests/LocalDm.UiTests

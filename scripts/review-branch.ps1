@@ -26,6 +26,7 @@ try {
     Push-Location $worktree
     try {
         pwsh -NoProfile -File scripts/sync-local-fixtures.ps1
+        dotnet restore LocalDm.slnx -v q  # check.ps1 用 --no-restore，新 worktree 得先还原
         # 新 worktree 没有旧编译产物，check.ps1 会完整编译，不会拿上一个提交的程序来测。
         pwsh -NoProfile -File scripts/check.ps1 -ForceCheck
         $checkExit = $LASTEXITCODE
