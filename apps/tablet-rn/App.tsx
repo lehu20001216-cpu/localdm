@@ -3,7 +3,6 @@ import { AppState as RNAppState, Platform, StyleSheet, View } from 'react-native
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from './src/components/AmbientBackdrop';
-import { TabletApi } from './src/data/api';
 import { AppState } from './src/data/appState';
 import { AppStateProvider, useAppState } from './src/data/AppStateContext';
 import type { Section, Stage } from './src/data/models';
@@ -96,13 +95,9 @@ export default function App() {
 
     void (async () => {
       await app.loadLocalPrefs();
-      if (!app.showDemoMode) {
-        const savedAddr = await TabletApi.savedAddress();
-        if (savedAddr && active) {
-          void app.connect(savedAddr);
-        }
-      }
-      if (active) setReady(true);
+      if (!active) return;
+      setReady(true);
+      if (!app.showDemoMode) void app.autoConnect();
     })();
 
     const sub = RNAppState.addEventListener('change', (nextState) => {

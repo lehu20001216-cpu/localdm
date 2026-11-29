@@ -87,7 +87,7 @@ public static partial class TabletWebHost
         }
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/tablet"))
+            if (context.Request.Path.StartsWithSegments("/tablet") && context.Request.Path != "/tablet/identify")
             {
                 var deviceKey = TabletSessions.KeyFor(context);
                 if (deviceKey is not null && !context.RequestServices.GetRequiredService<TabletSpikeState>()
@@ -127,6 +127,11 @@ public static partial class TabletWebHost
             await next(context);
         });
         app.UseAntiforgery();
+        app.MapGet("/tablet/identify", () => Results.Json(new
+        {
+            app = "localdm",
+            version = typeof(TabletWebHost).Assembly.GetName().Version?.ToString() ?? "unknown"
+        }));
 
         // Debug 下 wwwroot 留在源目录；内容根指到输出目录时把它作为静态文件源。
         // blazor.web.js 在 Debug 输出里不存在（只在 publish 产物里），

@@ -42,6 +42,7 @@ import { OfflineReaderCache, ReaderCacheScope, sha256Hex } from './offlineReader
 import { ReaderNotes } from './readerNotes';
 import { getPref, setPref } from './storage';
 import { captureTaskIdentity, isTaskIdentityCurrent } from './taskIdentity';
+import { findLocalDm } from './discovery';
 
 export interface ImageSourceDesc {
   kind: 'uri' | 'fake' | 'unavailable';
@@ -508,10 +509,41 @@ export class AppState {
     }
   };
 
+  discoveryStatus: 'idle' | 'searching' | 'notFound' = 'idle';
+
+  async autoConnect(discover: typeof findLocalDm = findLocalDm): Promise<void> {
+    const initialToken = this.connectToken;
+    const saved = await TabletApi.savedAddress();
+    if (initialToken !== this.connectToken) return;
+    if (saved) {
+      const pending = this.connect(saved);
+      const attemptToken = this.connectToken;
+      await pending;
+      if (attemptToken !== this.connectToken || this.online) return;
+      await this.disconnect(true);
+    }
+    const scanToken = this.connectToken;
+    this.discoveryStatus = 'searching';
+    this.notify();
+    let address: string | null = null;
+    try { address = await discover(() => scanToken !== this.connectToken); } catch { /* QR fallback */ }
+    if (scanToken !== this.connectToken) return;
+    if (address) {
+      const pending = this.connect(address);
+      const attemptToken = this.connectToken;
+      await pending;
+      if (attemptToken !== this.connectToken || this.online) return;
+      await this.disconnect(true);
+    }
+    this.discoveryStatus = 'notFound';
+    this.notify();
+  }
+
   async connect(address: string): Promise<void> {
     const trimmed = AppState.normalizeAddress(address);
     if (!trimmed) return;
     const token = ++this.connectToken;
+    this.discoveryStatus = 'idle';
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(false);
     this.catalogConfirmedSinceConnect = false;
@@ -545,8 +577,6 @@ export class AppState {
     if (token !== this.connectToken) return;
     const deviceSecret = await TabletApi.deviceSecret();
     if (token !== this.connectToken) return;
-    await TabletApi.saveAddress(trimmed);
-    if (token !== this.connectToken) return;
 
     const api = new TabletApi(
       `http://${trimmed}/`,
@@ -579,16 +609,17 @@ export class AppState {
     live.start();
   }
 
-  async disconnect(): Promise<void> {
+  async disconnect(preserveAddress = false): Promise<void> {
     this.liveEvents?.close();
     this.liveEvents = null;
     this._readerAuthorizationPending = false;
-    this.resetReaderAuthorization(true);
+    this.resetReaderAuthorization(!preserveAddress);
     ++this.connectToken;
+    this.discoveryStatus = 'idle';
     this.stopPolling();
     this.api?.close();
     this.api = null;
-    await TabletApi.clearAddress();
+    if (!preserveAddress) await TabletApi.clearAddress();
     this.myRoleId = null;
     void this.readerNotes.bind(null, null);
     this.openedPages = 0;
@@ -776,6 +807,7 @@ export class AppState {
       this.debugLastPollError = null;
       if (!this.online) {
         this.online = true;
+        void TabletApi.saveAddress(this.serverAddress);
       }
       if (this.stage === 'inGame') {
         await this.syncReaderCache(api, wasOffline || this.readerSnapshotRestored);
