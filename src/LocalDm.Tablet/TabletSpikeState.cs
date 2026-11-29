@@ -558,6 +558,26 @@ public sealed class TabletSpikeState
         }
     }
 
+    /// <summary>Explicit device join, not a polling request. First authenticated device wins atomically.</summary>
+    public bool TryGrantFirstAdmin(string key)
+    {
+        lock (_adminPersistenceGate)
+        {
+            Dictionary<string, string> snapshot;
+            lock (_claimGate)
+            {
+                if (_adminCredentials.Count != 0 ||
+                    !_sessions.TryGetValue(key, out var session) || session.CredentialHash is null)
+                    return false;
+                _adminCredentials[HashCredential(key)] = session.CredentialHash;
+                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+            }
+            SaveAdmins(snapshot);
+        }
+        RaiseChanged();
+        return true;
+    }
+
     public bool SetRoleAdmin(string roleId, bool isAdmin)
     {
         if (string.IsNullOrWhiteSpace(roleId)) return false;

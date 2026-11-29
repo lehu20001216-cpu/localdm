@@ -11,6 +11,19 @@ public static partial class TabletWebHost
 
     private static void MapAdministrationEndpoints(WebApplication app)
     {
+        // Only explicit connection attempts can take the vacant administrator seat.
+        // Regular catalog polling must not undo a PC-side administrator reset.
+        app.MapPost("/tablet/join", (TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            if (key.StartsWith("app-", StringComparison.Ordinal) &&
+                string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+                return Results.Unauthorized();
+            state.TryGrantFirstAdmin(key);
+            return Results.Json(new { ok = true, isAdmin = state.IsAdmin(key) }, UiJson);
+        });
+
         app.MapGet("/tablet/packages", async (ITabletAdministration admin, TabletSpikeState state, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);

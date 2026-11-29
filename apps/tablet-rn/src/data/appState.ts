@@ -554,6 +554,9 @@ export class AppState {
       deviceSecret,
     );
     this.api = api;
+    // Older desktop servers may not expose join; catalog remains the compatibility path.
+    await api.post('/tablet/join', undefined, 3000).catch(() => null);
+    if (token !== this.connectToken) return;
     await this.poll();
     if (token !== this.connectToken) return;
     if (!this.online && !this.catalogConfirmedSinceConnect && this.linkFailure !== 'notLocalDm') {

@@ -101,6 +101,55 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
+    public async Task First_explicit_join_grants_admin_persists_and_clear_allows_next_join()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-first-admin-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var grantPath = Path.Combine(root, "grants.json");
+        const string firstKey = "app-firstdevice123456";
+        const string nextKey = "app-nextdevice1234567";
+        const string firstSecret = "0123456789abcdef0123456789abcdef";
+        const string nextSecret = "abcdef0123456789abcdef0123456789";
+        var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl], root, grantStorePath: grantPath,
+            administration: new RecordingAdministration());
+        try
+        {
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            using var first = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using var next = new HttpClient { BaseAddress = first.BaseAddress };
+            first.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, firstKey[4..]);
+            first.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, firstSecret);
+            next.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, nextKey[4..]);
+            next.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, nextSecret);
+            Assert.Equal(HttpStatusCode.OK, (await first.PostAsync("/tablet/join", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await next.PostAsync("/tablet/join", null, ct)).StatusCode);
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            Assert.True(state.IsAdmin(firstKey));
+            Assert.False(state.IsAdmin(nextKey));
+            Assert.Equal(1, state.AdminCount);
+            var restored = new TabletSpikeState(new FakeTabletContent(), grantPath);
+            Assert.True(restored.AuthenticateDevice(firstKey, firstSecret));
+            Assert.True(restored.IsAdmin(firstKey));
+            Assert.True(restored.AuthenticateDevice(nextKey, nextSecret));
+            Assert.False(restored.TryGrantFirstAdmin(nextKey));
+            Assert.True(state.ClearAdmins());
+            await first.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(0, state.AdminCount);
+            Assert.Equal(HttpStatusCode.OK, (await next.PostAsync("/tablet/join", null, ct)).StatusCode);
+            Assert.True(state.IsAdmin(nextKey));
+            Assert.False(state.IsAdmin(firstKey));
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Administration_requires_admin_and_dispatches_confirmed_actions()
     {
         var ct = TestContext.Current.CancellationToken;
