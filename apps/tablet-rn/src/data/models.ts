@@ -59,6 +59,7 @@ export interface Catalog {
   mine: string | null;
   isAdmin: boolean;
   taskIdentity?: TabletAdministrativeIdentity;
+  devices?: { id: string; label: string; isAdmin: boolean; isSelf: boolean }[];
   hasCardViews: boolean;
   cardViews: Record<string, CardViewState>;
 }
@@ -220,6 +221,7 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
     taskIdentity: j.taskIdentity && typeof j.taskIdentity === 'object'
       ? j.taskIdentity as TabletAdministrativeIdentity
       : undefined,
+    devices: Array.isArray(j.devices) ? j.devices as NonNullable<Catalog['devices']> : [],
     hasCardViews: Boolean(j.cardViews && typeof j.cardViews === 'object' && !Array.isArray(j.cardViews)),
     cardViews: parseCardViews(j.cardViews),
   };

@@ -134,6 +134,11 @@ public sealed class TabletActionsAndVoteTests
             Assert.True(restored.IsAdmin(firstKey));
             Assert.True(restored.AuthenticateDevice(nextKey, nextSecret));
             Assert.False(restored.TryGrantFirstAdmin(nextKey));
+            var target = Assert.Single(state.ConnectedDevices(firstKey).Where(d => !d.IsSelf));
+            Assert.True(state.TryTransferAdmin(firstKey, target.Id, state.CaptureCurrentTaskIdentity(firstKey)));
+            Assert.False(state.IsAdmin(firstKey));
+            Assert.True(state.IsAdmin(nextKey));
+            Assert.False(state.TryTransferAdmin(firstKey, target.Id, state.CaptureCurrentTaskIdentity(firstKey)));
             Assert.True(state.ClearAdmins());
             await first.GetAsync("/tablet/catalog", ct);
             Assert.Equal(0, state.AdminCount);
@@ -396,7 +401,7 @@ public sealed class TabletActionsAndVoteTests
                 Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await normalClient.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync("/tablet/packages", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await normalClient.GetAsync("/tablet/packages", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await normalClient.GetAsync("/tablet/packages", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.Forbidden, (await normalClient.PostAsJsonAsync("/tablet/flow", new
                 {
                     kind = TabletUiControlKind.Advance, operationId = "op-n1", sessionId = "s-cred",

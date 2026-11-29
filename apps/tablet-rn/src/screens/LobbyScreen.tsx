@@ -12,6 +12,7 @@ export function LobbyScreen() {
   const [packages, setPackages] = useState<PackageSummary[]>([]);
   const [selected, setSelected] = useState<PackageSummary | null>(null);
   const [confirmation, setConfirmation] = useState<{ packageId: string; context: AdminActionContext } | null>(null);
+  const [transfer, setTransfer] = useState<{ id: string; label: string; context: AdminActionContext } | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const api = app.api;
@@ -48,6 +49,19 @@ export function LobbyScreen() {
         </View>
         <Pressable onPress={() => void load()}><Text style={{ color: palette.brass }}>刷新剧本</Text></Pressable>
         <Pressable onPress={() => void app.disconnect()}><Text style={{ color: palette.ink2 }}>换电脑</Text></Pressable>
+      </View>
+      <View>
+        <Text style={{ color: palette.ink }}>已连接设备</Text>
+        {(app.catalog.devices ?? []).map(device => (
+          <View key={device.id} style={styles.header}>
+            <Text style={{ color: palette.ink2 }}>{device.label}{device.isSelf ? '（本机）' : ''}{device.isAdmin ? ' · 管理员' : ''}</Text>
+            {app.isAdmin && !device.isSelf && !device.isAdmin ? (
+              <Pressable disabled={busy} onPress={() => setTransfer({ id: device.id, label: device.label, context: app.adminActionContext() })}>
+                <Text style={{ color: palette.brass }}>转让管理员</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ))}
       </View>
       <View style={styles.columns}>
         <ScrollView style={{ flex: 1 }}>
@@ -87,6 +101,19 @@ export function LobbyScreen() {
         </ScrollView>
       </View>
       {feedback ? <Text style={{ color: palette.ink2 }}>{feedback}</Text> : null}
+      <GlassModal visible={transfer !== null} onClose={() => setTransfer(null)} variant="dialog">
+        <Text style={{ color: palette.ink }}>将管理员转让给 {transfer?.label}？</Text>
+        <Pressable onPress={() => setTransfer(null)}><Text style={{ color: palette.ink2 }}>取消</Text></Pressable>
+        <Pressable onPress={async () => {
+          if (!transfer || busy || !app.isAdmin) return;
+          const target = transfer;
+          setTransfer(null);
+          setBusy(true);
+          const result = await app.adminAction('transfer', target.id, target.context);
+          setFeedback(result.message);
+          setBusy(false);
+        }}><Text style={{ color: palette.brass }}>确认转让</Text></Pressable>
+      </GlassModal>
       <GlassModal visible={confirmation !== null} onClose={() => setConfirmation(null)} variant="dialog">
         <Text style={[styles.title, { color: palette.ink }]}>选定剧本？</Text>
         <Text style={{ color: palette.ink2 }}>所有平板将进入选角页。</Text>

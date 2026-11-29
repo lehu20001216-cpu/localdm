@@ -1332,7 +1332,7 @@ export class AppState {
   }
 
   async adminAction(
-    action: 'open' | 'restart' | 'end' | 'opening' | 'ask-status' | 'ask-rules' | 'replay' | 'confirm-correction' | 'dismiss-correction',
+    action: 'open' | 'restart' | 'end' | 'opening' | 'ask-status' | 'ask-rules' | 'replay' | 'confirm-correction' | 'dismiss-correction' | 'transfer',
     packageId?: string,
     captured: AdminActionContext = this.adminActionContext(),
   ): Promise<{ ok: boolean; message: string }> {

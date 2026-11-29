@@ -105,6 +105,16 @@ export function PhaseSheet({
         buildFlowItem('PauseResume', 'pause', '暂停 / 继续', {
           confirmDesc: '确认切换本局暂停/继续状态？',
         }),
+        ...(app.catalog.devices ?? []).filter(d => !d.isSelf && !d.isAdmin).map((d): AdminActionItem => ({
+          key: 'transfer-' + d.id,
+          icon: 'swap',
+          label: '转让给 ' + d.label,
+          enabled: app.api != null && app.online,
+          confirmTitle: '转让管理员？',
+          confirmDesc: '转让后本机不再是管理员。',
+          confirmActionText: '确认转让',
+          onConfirm: () => app.adminAction('transfer', d.id, adminContext),
+        })),
         ...([
           ['opening', '开场白'],
           ['ask-status', '问进度'],

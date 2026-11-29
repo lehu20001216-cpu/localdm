@@ -253,6 +253,8 @@ public static partial class TabletWebHost
                         return Results.Json(new { resyncRequired = true });
                     }
                     state.JoinCurrentSession(key, liveId);
+                    state.TouchDevice(key);
+                    var devices = state.ConnectedDevices(key);
                     var taskIdentity = state.CaptureTaskIdentity(liveId, key);
                     if (identity != state.CaptureTaskIdentity(liveId))
                         return Results.Json(new { resyncRequired = true });
@@ -260,7 +262,7 @@ public static partial class TabletWebHost
                     {
                         storyTitle, publicSynopsis, storyState = storyState.ToString(),
                         generation = identity.Generation, sessionId = identity.SessionId,
-                        roles, cards, claimedRoles, mine, isAdmin, cardViews, taskIdentity,
+                        roles, cards, claimedRoles, mine, isAdmin, cardViews, taskIdentity, devices,
                     });
                 },
                 context.RequestAborted);
