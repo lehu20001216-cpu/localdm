@@ -276,7 +276,9 @@ public static class EdgeTtsEngine
             // 把管道读干，读取任务才不会带着未观察的异常结束。
             try
             {
+#pragma warning disable VSTHRD002 // 最多等 1 秒把管道读干，超时即放弃，不会无限卡住
                 Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(1));
+#pragma warning restore VSTHRD002
             }
             catch (AggregateException)
             {

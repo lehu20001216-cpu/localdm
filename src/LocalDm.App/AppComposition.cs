@@ -83,6 +83,9 @@ public sealed class AppComposition : IDisposable
         await context.Settings.RetireLegacyModelSettingsAsync(cancellationToken);
 
         var modelGateway = CompositeModelGateway.CreateDefault();
+        // 测试进程设了 LOCALDM_TEST_SILENT：漏传静音 TTS 就当场失败，免得测试从音箱出声。
+        if (ttsService is null && Environment.GetEnvironmentVariable("LOCALDM_TEST_SILENT") == "1")
+            throw new InvalidOperationException("测试必须给 AppComposition 注入静音 TTS（SilentTts）。");
         var tts = ttsService ?? new TtsService(context.DataRoot);
         var director = new HostDirector(modelGateway, tts);
         var input = new HostInputController(new HostIntentRouter());
@@ -324,7 +327,9 @@ public sealed class AppComposition : IDisposable
                     System.Windows.Threading.Dispatcher.PushFrame(frame);
                 }
             }
+#pragma warning disable VSTHRD002 // UI 线程上已用 PushFrame 抽消息直到任务完成，这里只取结果
             disposeTask.GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
         }
         _host?.Dispose();
         _dictation?.Dispose();

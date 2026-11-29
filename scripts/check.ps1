@@ -4,7 +4,32 @@
 )
 
 $ErrorActionPreference = "Stop"
+$env:NO_COLOR = '1'  # 输出给人和 agent 读，不要 ANSI 颜色码
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$failures = [System.Collections.Generic.List[string]]::new()
+
+# 全量检查跑完所有步骤再汇总，免得前面一项失败就看不到后面的；提交前的暂存检查失败即停。
+function Test-Step([string]$name) {
+    if ($LASTEXITCODE -eq 0) { return }
+    $script:failures.Add("$name（退出码 $LASTEXITCODE）")
+    Write-Host "失败：$name"
+    if ($StagedOnly) { exit $LASTEXITCODE }
+}
+
+# 测试进程卡死（例如 UI 线程死锁）时按时限杀掉整棵进程树，记为失败而不是一直挂着。
+function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
+    $process = Start-Process dotnet -ArgumentList $arguments -NoNewWindow -PassThru
+    $null = $process.Handle  # 先取句柄，进程结束后才读得到 ExitCode
+    if ($process.WaitForExit($minutes * 60000)) {
+        $global:LASTEXITCODE = $process.ExitCode
+    }
+    else {
+        taskkill /F /T /PID $process.Id | Out-Null
+        Write-Host "超时 $minutes 分钟：$name。定位卡住的测试：运行该测试项目 bin 下的 exe，加 -parallel none -longRunning 60"
+        $global:LASTEXITCODE = 124
+    }
+    Test-Step $name
+}
 Push-Location $repoRoot
 try {
     # 同一份代码全套通过过就不重跑：按树哈希认，记号放在各 worktree 共用的 .git 下；有未提交改动不复用
@@ -29,11 +54,20 @@ try {
     # 全量检查始终构建 Flutter Web；暂存检查仍按改动范围执行。
     $runFlutterWeb = -not $StagedOnly
     $runPcUi = -not $StagedOnly
+    $runTabletRn = -not $StagedOnly
     $runAndroidKotlin = $false
+
+    # 每次都会加载的说明文件里不能再写模型走 Magpie（已改为本机 Claude CLI / Codex CLI）；历史记录类文档不查。
+    $staleMagpie = @(Select-String -Path CLAUDE.md, PRODUCT.md, docs/user-guide.md -Pattern 'Magpie' |
+        Where-Object { $_.Line -notmatch '不再依赖 Magpie' })
+    $staleMagpie | ForEach-Object { Write-Host "过时说明：$($_.Path):$($_.LineNumber) $($_.Line.Trim())" }
+    $global:LASTEXITCODE = [int]($staleMagpie.Count -gt 0)
+    Test-Step '说明文件里的 Magpie 残留'
 
     if ($StagedOnly) {
         $staged = @(git diff --cached --name-only)
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $runTabletRn = [bool]($staged | Where-Object { $_ -match '^apps/tablet-rn/' })
         $runPcUi = [bool]($staged | Where-Object { $_ -match '^apps/pc-ui/|^design/tokens/|^apps/tablet/lib/generated/' })
         $changedCoreOrInfra = [bool]($staged | Where-Object { $_ -match '^src/(LocalDm\.Core|LocalDm\.Infrastructure|LocalDm\.Tablet)/' })
         $changedApp = [bool]($staged | Where-Object { $_ -match '^src/LocalDm\.App/' })
@@ -109,7 +143,7 @@ try {
 
         $runAndroidKotlin = [bool]($staged | Where-Object { $_ -match '^apps/tablet/android/' })
 
-        if (-not $runDotnetFull -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runFlutterAnalyze -and -not $runAndroidKotlin -and -not $runPcUi) {
+        if (-not $runDotnetFull -and -not $runDotnetUnit -and -not $runDotnetUi -and -not $runFlutterAnalyze -and -not $runAndroidKotlin -and -not $runPcUi -and -not $runTabletRn) {
             Write-Host "仅改动文档或脚本，跳过构建与测试。"
             exit 0
         }
@@ -117,7 +151,7 @@ try {
 
     if (-not $StagedOnly) {
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot "test-pc-ui-scope.ps1")
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Test-Step 'PC 前端范围检查'
     }
 
     # UI 运行时门禁依赖真实前端产物，包括仅改动 C# 的暂存检查。
@@ -129,24 +163,25 @@ try {
         Push-Location (Join-Path $repoRoot "apps/pc-ui")
         try {
             npm ci
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Test-Step 'pc-ui npm ci'
             npm run tokens:check
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Test-Step 'pc-ui tokens:check'
             if ($StagedOnly) {
                 # 截图验收需要已提交的干净工作区；暂存检查不冒充全量门禁。
                 foreach ($gate in @('typecheck', 'lint', 'test', 'build')) {
                     npm run $gate
-                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                    Test-Step "pc-ui $gate"
                 }
             }
             else {
                 npm run check
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                Test-Step 'pc-ui check'
             }
         }
         finally { Pop-Location; $pcUiLock.ReleaseMutex(); $pcUiLock.Dispose() }
         if (-not (Test-Path (Join-Path $repoRoot 'apps/pc-ui/dist/index.html') -PathType Leaf)) {
-            throw 'PC 前端构建未生成 dist/index.html。'
+            $global:LASTEXITCODE = 1
+            Test-Step 'PC 前端构建未生成 dist/index.html'
         }
     }
 
@@ -163,18 +198,18 @@ try {
         if ($runDotnetFull) {
             Write-Host "[dotnet] dotnet build LocalDm.slnx"
             dotnet build LocalDm.slnx --no-restore -v q
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Test-Step 'dotnet build LocalDm.slnx'
         }
         else {
             if ($runDotnetUnit) {
                 Write-Host "[dotnet] dotnet build tests/LocalDm.Tests"
                 dotnet build tests/LocalDm.Tests --no-restore -v q
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                Test-Step 'dotnet build LocalDm.Tests'
             }
             if ($runDotnetUi) {
                 Write-Host "[dotnet] dotnet build tests/LocalDm.UiTests"
                 dotnet build tests/LocalDm.UiTests --no-restore -v q
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                Test-Step 'dotnet build LocalDm.UiTests'
             }
         }
 
@@ -182,26 +217,24 @@ try {
             if ($unitFilter) {
                 $unitSummary = if ($unitNames.Count -gt 5) { "共 $($unitNames.Count) 个测试类: $(($unitNames | Select-Object -First 5) -join ', ')..." } else { $unitFilter }
                 Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitSummary)"
-                dotnet test tests/LocalDm.Tests --no-build --filter $unitFilter -v q
+                Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q')
             }
             else {
                 Write-Host "[dotnet] dotnet test tests/LocalDm.Tests"
-                dotnet test tests/LocalDm.Tests --no-build -v q
+                Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '-v', 'q')
             }
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
 
         if ($runDotnetUi) {
             if ($uiFilter) {
                 $uiSummary = if ($uiNames.Count -gt 5) { "共 $($uiNames.Count) 个测试类: $(($uiNames | Select-Object -First 5) -join ', ')..." } else { $uiFilter }
                 Write-Host "[dotnet] 定向 UI 测试 LocalDm.UiTests ($uiSummary)"
-                dotnet test tests/LocalDm.UiTests --no-build --filter $uiFilter -v q
+                Invoke-TimedTest 'LocalDm.UiTests' 10 @('test', 'tests/LocalDm.UiTests', '--no-build', '--filter', $uiFilter, '-v', 'q')
             }
             else {
                 Write-Host "[dotnet] dotnet test tests/LocalDm.UiTests"
-                dotnet test tests/LocalDm.UiTests --no-build -v q
+                Invoke-TimedTest 'LocalDm.UiTests' 10 @('test', 'tests/LocalDm.UiTests', '--no-build', '-v', 'q')
             }
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
     }
 
@@ -223,7 +256,7 @@ try {
             $env:FLUTTER_ROOT = Join-Path $toolsRoot "flutter"
             Write-Host "[flutter] flutter analyze (apps/tablet)"
             & pwsh -NoProfile -File $flutterPs1 analyze
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Test-Step 'flutter analyze'
 
             if ($runFlutterAll) {
                 Write-Host "[flutter] flutter test (apps/tablet)"
@@ -233,12 +266,12 @@ try {
                 Write-Host "[flutter] 定向测试 ($($flutterTestFiles -join ', '))"
                 & pwsh -NoProfile -File $flutterPs1 test @flutterTestFiles
             }
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Test-Step 'flutter test'
 
             if ($runFlutterWeb) {
                 Write-Host "[flutter] flutter build web (apps/tablet)"
                 & pwsh -NoProfile -File $flutterPs1 build web --base-href=/app/
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                Test-Step 'flutter build web'
             }
         }
         else {
@@ -257,12 +290,36 @@ try {
             Push-Location (Join-Path $repoRoot "apps\tablet\android")
             try {
                 & $gradlew :app:compileDebugKotlin --quiet
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                Test-Step 'android Kotlin 编译'
             }
             finally {
                 Pop-Location
             }
         }
+    }
+
+    # 主力平板 App（Expo / React Native）。
+    if ($runTabletRn) {
+        Push-Location (Join-Path $repoRoot "apps/tablet-rn")
+        try {
+            if (-not (Test-Path node_modules)) {
+                npm ci --no-audit --no-fund
+                Test-Step 'tablet-rn npm ci'
+            }
+            Write-Host "[tablet-rn] tsc --noEmit"
+            npx tsc --noEmit
+            Test-Step 'tablet-rn 类型检查'
+            Write-Host "[tablet-rn] jest"
+            npx jest --ci
+            Test-Step 'tablet-rn jest'
+        }
+        finally { Pop-Location }
+    }
+
+    if ($failures.Count -gt 0) {
+        Write-Host "检查未通过，共 $($failures.Count) 项失败："
+        $failures | ForEach-Object { Write-Host "  - $_" }
+        exit 1
     }
 
     if ($passFile) {

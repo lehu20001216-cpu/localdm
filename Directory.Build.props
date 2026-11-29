@@ -16,4 +16,13 @@
     <PackageReference Include="MinVer" PrivateAssets="all" />
   </ItemGroup>
 
+  <!-- 产品代码禁止同步死等异步（VSTHRD002）：F-010 曾在 WPF UI 线程上 GetResult 导致卡死。
+       只启用这一条；分析器的其余规则关掉，否则 TreatWarningsAsErrors 会让整库编译失败。测试项目不启用。 -->
+  <ItemGroup Condition="$(MSBuildProjectDirectory.Replace('\', '/').Contains('/src/'))">
+    <PackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" PrivateAssets="all" />
+  </ItemGroup>
+  <PropertyGroup Condition="$(MSBuildProjectDirectory.Replace('\', '/').Contains('/src/'))">
+    <NoWarn>$(NoWarn);VSTHRD001;VSTHRD003;VSTHRD004;VSTHRD010;VSTHRD011;VSTHRD012;VSTHRD100;VSTHRD101;VSTHRD102;VSTHRD103;VSTHRD104;VSTHRD105;VSTHRD106;VSTHRD107;VSTHRD108;VSTHRD109;VSTHRD110;VSTHRD111;VSTHRD112;VSTHRD113;VSTHRD114;VSTHRD115;VSTHRD200</NoWarn>
+  </PropertyGroup>
+
 </Project>
