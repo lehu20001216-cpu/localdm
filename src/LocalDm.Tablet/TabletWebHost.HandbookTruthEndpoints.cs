@@ -6,22 +6,35 @@ namespace LocalDm.Tablet;
 
 public static partial class TabletWebHost
 {
-    private static void MapHandbookAndTruthEndpoints(WebApplication app)
+    private static void MapHandbookAndTruthEndpoints(WebApplication app,
+        Func<IPublicFeedSource, Func<string, (TabletTaskIdentity Identity, ITabletContent? Content)>,
+            CancellationToken, Task<(TabletTaskIdentity Identity, ITabletContent? Content)>> invoke)
     {
-        // 经审核可公开的组织者流程页：要求已认领角色，没认领就 404。
-        app.MapGet("/tablet/handbook/source/{page:int}", (int page, ITabletContent content, TabletSpikeState state, HttpContext context) =>
-            SessionRole(state, context) is not null && content.TryGetHandbookPage(page, out var bytes, out var contentType)
-                ? Results.File(bytes, contentType)
-                : Results.NotFound());
+        // 已通过设备认证并加入当前局即可读取，不要求认领角色。
+        async Task<IResult> ReadPage(int page, bool truth, TabletSpikeState state, IPublicFeedSource source, HttpContext context)
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.NotFound();
+            var staticProbe = source is not IAuthoritativeSessionSource;
+            var snapshot = await invoke(source, liveId => state.CaptureJoinedContent(key, liveId, staticProbe),
+                context.RequestAborted);
+            if (snapshot.Content is null) return Results.NotFound();
+            byte[] bytes;
+            string contentType;
+            var found = truth
+                ? snapshot.Content.TryGetTruthPage(page, out bytes, out contentType)
+                : snapshot.Content.TryGetHandbookPage(page, out bytes, out contentType);
+            if (!found) return Results.NotFound();
+            var current = await invoke(source, liveId => state.CaptureJoinedContent(key, liveId, staticProbe),
+                context.RequestAborted);
+            if (current.Identity != snapshot.Identity || !ReferenceEquals(current.Content, snapshot.Content))
+                return Results.NotFound();
+            return Results.File(bytes, contentType);
+        }
 
-        // 真相/复盘页：已认领角色即可随时读取，不再检查揭秘状态。
-        app.MapGet("/tablet/truth/source/{page:int}", (
-            int page,
-            ITabletContent content,
-            TabletSpikeState state,
-            HttpContext context) =>
-            SessionRole(state, context) is not null && content.TryGetTruthPage(page, out var bytes, out var contentType)
-                ? Results.File(bytes, contentType)
-                : Results.NotFound());
+        app.MapGet("/tablet/handbook/source/{page:int}", (int page, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+            ReadPage(page, false, state, source, context));
+        app.MapGet("/tablet/truth/source/{page:int}", (int page, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+            ReadPage(page, true, state, source, context));
     }
 }

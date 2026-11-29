@@ -30,6 +30,27 @@ public sealed class PcRebuildIpcContractTests
         Assert.Equal("synthetic", preview!.Package!.PackageId);
     }
 
+    [Fact]
+    public void ReplayCapacityRotatesWithoutAcceptingOldEpochOrRevision()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+        var first = Request(Guid.NewGuid(), epoch, 7);
+        Assert.True(guard.TryAccept(Origin, Origin, 7, first, out _, out _));
+        for (var i = 1; i < PcIpcGuard.ReplayCapacity; i++)
+            Assert.True(guard.TryAccept(Origin, Origin, 7, Request(Guid.NewGuid(), epoch, 7), out _, out _));
+        Assert.True(guard.NeedsEpochRotation);
+        Assert.False(guard.TryAccept(Origin, Origin, 7, first, out _, out _));
+        var nextEpoch = Guid.NewGuid();
+        var next = new PcIpcGuard(nextEpoch);
+        Assert.False(next.TryAccept(Origin, Origin, 7, first, out _, out _));
+        Assert.False(next.TryAccept(Origin, Origin, 8, Request(Guid.NewGuid(), nextEpoch, 7), out _, out _));
+        var fresh = Request(Guid.NewGuid(), nextEpoch, 8);
+        Assert.True(next.TryAccept(Origin, Origin, 8, fresh, out _, out _));
+        Assert.False(next.TryAccept(Origin, Origin, 8, fresh, out _, out _));
+        Assert.False(next.NeedsEpochRotation);
+    }
+
     [Theory]
     [InlineData("https://paletale.local.evil/index.html", Origin)]
     [InlineData(Origin, "https://paletale.local/other.html")]

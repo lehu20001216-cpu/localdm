@@ -119,6 +119,15 @@ export class WebView2Adapter {
   private receive(data:unknown){
     if(this.disposed||typeof data!=='object'||data===null)return
     const result=data as Record<string,unknown>
+    if(result.kind==='context-rotated'){
+      if(!own(result,['kind','version','previousEpoch','epoch','revision'])||result.version!==1||
+         result.previousEpoch!==this.context.epoch||!text(result.epoch)||result.epoch===this.context.epoch||
+         !integer(result.revision)||result.revision<this.context.revision)return
+      try{this.updateContext({epoch:result.epoch,revision:result.revision})}catch{return}
+      // Do not retry mutations automatically. A new snapshot may have the same revision.
+      this.stateRevision=-1
+      return
+    }
     if(result.kind==='snapshot'){
       if(!own(result,['kind','version','epoch','revision','data'])||result.version!==1||result.epoch!==this.context.epoch||
          !integer(result.revision)||result.revision<this.context.revision||!isShellSnapshot(result.data))return

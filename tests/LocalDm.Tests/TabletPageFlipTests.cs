@@ -17,7 +17,12 @@ public sealed class TabletPageFlipTests
 
         public IReadOnlyList<TabletCatalogItem> Cards => [];
 
-        public IReadOnlyDictionary<string, RoleBookText> RoleBooks => new Dictionary<string, RoleBookText>();
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } =
+            new Dictionary<string, RoleBookText>
+            {
+                ["role-1"] = new RoleBookText { RoleId = "role-1", Chapters = [], SourcePageAssetIds = ["p1", "p2"] },
+                ["role-2"] = new RoleBookText { RoleId = "role-2", Chapters = [], SourcePageAssetIds = ["p1"] },
+            };
 
         public bool TryGetCardImage(string cardId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure)
         {
@@ -48,6 +53,22 @@ public sealed class TabletPageFlipTests
         Assert.Null(state.Session("lost-cookie").RoleId);
         Assert.Equal("role-2", state.Session("other").RoleId);
         Assert.True(state.TryClaim("rescanned", "role-1"));
+    }
+
+    [Fact]
+    public void OpenPage_rejects_out_of_range_without_changing_progress()
+    {
+        var state = new TabletSpikeState(new MinimalTabletContent());
+        Assert.True(state.TryClaim("device", "role-1"));
+        Assert.False(state.OpenPage("device", -1));
+        Assert.False(state.OpenPage("device", 0));
+        Assert.False(state.OpenPage("device", 2));
+        Assert.Equal(0, state.Session("device").OpenedPages);
+        Assert.True(state.OpenPage("device", 1));
+        Assert.True(state.OpenPage("device", 2));
+        Assert.False(state.OpenPage("device", 3));
+        Assert.False(state.OpenPage("device", int.MaxValue));
+        Assert.Equal(2, state.Session("device").OpenedPages);
     }
 
     [Fact]

@@ -196,6 +196,154 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public void Audio_admission_is_bounded_and_rejects_duplicate_device()
+    {
+        var admission = new TabletAudioAdmission();
+        for (var i = 0; i < TabletAudioAdmission.Capacity; i++)
+        {
+            Assert.True(admission.TryEnter($"device-{i}"));
+            Assert.False(admission.TryEnter($"device-{i}"));
+        }
+        Assert.False(admission.TryEnter("overflow"));
+        admission.Exit("device-0");
+        Assert.True(admission.TryEnter("overflow"));
+        Assert.False(admission.TryEnter("device-0"));
+    }
+
+    [Fact]
+    public async Task Duplicate_audio_upload_is_rejected_until_native_recognition_exits()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var app = TabletWebHost.Create(new ExportContent(1, false), new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl], root, transcribe: samples =>
+            {
+                entered.TrySetResult();
+                release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                return "合成识别";
+            });
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "audiodevice1234567890");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            var first = client.PostAsync("/tablet/say/audio", new ByteArrayContent([1, 2]), ct);
+            await entered.Task.WaitAsync(ct);
+            using var duplicate = await client.PostAsync("/tablet/say/audio", new ByteArrayContent([3, 4]), ct);
+            Assert.Equal(HttpStatusCode.TooManyRequests, duplicate.StatusCode);
+            using var json = JsonDocument.Parse(await duplicate.Content.ReadAsStringAsync(ct));
+            Assert.Equal("ASR_BUSY", json.RootElement.GetProperty("code").GetString());
+            release.TrySetResult();
+            using var completed = await first;
+            Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+            using var next = await client.PostAsync("/tablet/say/audio", new ByteArrayContent([5, 6]), ct);
+            Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Bound_card_download_rejects_wrong_hash_and_generation()
+    {
+        using var host = TabletBlazorHost.Start(Project("LocalDm.Tablet.csproj"));
+        var ct = TestContext.Current.CancellationToken;
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{host.Port}") };
+        client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "cardbounddevice123456");
+        using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+        var session = catalog.RootElement.GetProperty("sessionId").GetString();
+        var generation = catalog.RootElement.GetProperty("generation").GetInt32();
+        var bytes = await client.GetByteArrayAsync("/tablet/cards/card-1/front", ct);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var prefix = "/tablet/cards/card-1/front?sessionId=" + Uri.EscapeDataString(session ?? "");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(prefix + $"&generation={generation}&expectedHash={hash}", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(prefix + $"&generation={generation + 1}&expectedHash={hash}", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(prefix + $"&generation={generation}&expectedHash={new string('0', 64)}", ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Non_authoritative_nonempty_feed_claim_joins_before_first_handbook_read_and_expires_on_change()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        content.Set(new ExportContent(1, false));
+        var app = TabletWebHost.Create(content, new SpikePublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "staticmanual123456789");
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            Assert.Equal(new byte[] { 1 }, await client.GetByteArrayAsync("/tablet/handbook/source/1", ct));
+            content.Set(new ExportContent(2, false));
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/handbook/source/1", ct)).StatusCode);
+            using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            Assert.Equal("", catalog.RootElement.GetProperty("mine").GetString());
+            Assert.Equal(new byte[] { 2 }, await client.GetByteArrayAsync("/tablet/handbook/source/1", ct));
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Joined_authenticated_unclaimed_device_can_read_handbook_and_truth_but_old_session_cannot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        content.Set(new ExportContent(1, false));
+        var source = new BlockingGenerationFeed();
+        var app = TabletWebHost.Create(content, source, ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var anonymous = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using var client = new HttpClient { BaseAddress = anonymous.BaseAddress };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "manualdevice123456789");
+            client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('a', 32));
+            foreach (var path in new[] { "/tablet/handbook/source/1", "/tablet/truth/source/1" })
+            {
+                Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync(path, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path, ct)).StatusCode);
+            }
+            using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            Assert.Equal("", catalog.RootElement.GetProperty("mine").GetString());
+            foreach (var path in new[] { "/tablet/handbook/source/1", "/tablet/truth/source/1" })
+                Assert.Equal(new byte[] { 1 }, await client.GetByteArrayAsync(path, ct));
+            using var impostor = new HttpClient { BaseAddress = anonymous.BaseAddress };
+            impostor.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "manualdevice123456789");
+            impostor.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('b', 32));
+            Assert.Equal(HttpStatusCode.Forbidden, (await impostor.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+            content.Set(new ExportContent(2, false));
+            foreach (var path in new[] { "/tablet/handbook/source/1", "/tablet/truth/source/1" })
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path, ct)).StatusCode);
+            await client.GetStringAsync("/tablet/catalog", ct);
+            Assert.Equal(new byte[] { 2 }, await client.GetByteArrayAsync("/tablet/truth/source/1", ct));
+        }
+        finally
+        {
+            source.Release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Ui_projection_read_before_restart_requires_resync()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -320,6 +468,14 @@ public sealed class TabletSecurityAndConcurrencyTests
         public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string StoryTitle => "合成导出测试";
+        public int HandbookPageCount => 1;
+        public int TruthPageCount => 1;
+        public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
+        {
+            bytes = [marker]; contentType = "image/png"; return pageNumber == 1;
+        }
+        public bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType) =>
+            TryGetHandbookPage(pageNumber, out bytes, out contentType);
         public IReadOnlyList<TabletRole> Roles { get; } = [new TabletRole("r1", "合成角色")];
         public IReadOnlyList<TabletCatalogItem> Cards => [];
         public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } =

@@ -45,7 +45,12 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
 
   test('CardStore 存已放出卡面，不存未放出卡，哈希变更重下并清旧文件', async () => {
     const requests: string[] = [];
-    let hashA = 'aaa';
+    const hashFor = (p: string) => nodeSha256Hex(new TextEncoder().encode(`img:${p}`));
+    let imageA = 'img:/tablet/cards/a/front';
+    let hashA = await nodeSha256Hex(imageA);
+    const hashBack = await hashFor('/tablet/cards/a/back');
+    const hashB = await hashFor('/tablet/cards/b/front');
+    const hashC = await hashFor('/tablet/cards/c/front');
     const handler = async (url: string): Promise<HttpResponseLike> => {
       const p = new URL(url).pathname;
       if (p === '/tablet/catalog') {
@@ -55,9 +60,9 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
           generation: 0,
           roles: [{ roleId: 'role-1', displayName: '一' }],
           cards: [
-            { cardId: 'a', displayName: 'A', groupName: 'g', sourceOrder: 1, isAvailable: true, hasBack: true, frontHash: hashA, backHash: 'aaa-back' },
-            { cardId: 'b', displayName: 'B', groupName: 'g', sourceOrder: 2, isAvailable: true, frontHash: 'bbb' },
-            { cardId: 'c', displayName: 'C', groupName: 'h', sourceOrder: 1, isAvailable: false, frontHash: 'ccc' },
+            { cardId: 'a', displayName: 'A', groupName: 'g', sourceOrder: 1, isAvailable: true, hasBack: true, frontHash: hashA, backHash: hashBack },
+            { cardId: 'b', displayName: 'B', groupName: 'g', sourceOrder: 2, isAvailable: true, frontHash: hashB },
+            { cardId: 'c', displayName: 'C', groupName: 'h', sourceOrder: 1, isAvailable: false, frontHash: hashC },
           ],
           claimedRoles: [],
           mine: '',
@@ -65,7 +70,7 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
       }
       if (p.startsWith('/tablet/cards/')) {
         requests.push(p);
-        return res(new TextEncoder().encode(`img:${p}`), 200, 'image/png');
+        return res(new TextEncoder().encode(p === '/tablet/cards/a/front' ? imageA : `img:${p}`), 200, 'image/png');
       }
       return res({}, 404);
     };
@@ -97,12 +102,54 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     expect(requests).toHaveLength(0);
     expect(s2.cardsPrepared).toBe(3);
 
-    hashA = 'aaa2';
+    imageA = 'img:changed';
+    hashA = await nodeSha256Hex(imageA);
     await s2.poll();
     await new Promise((r) => setTimeout(r, 80));
     expect(requests).toEqual(['/tablet/cards/a/front']);
     expect(fs.readdirSync(tmpDir)).toHaveLength(3);
     s2.dispose();
+  });
+
+  test('F-012：同号新局卡面晚到，不污染旧哈希缓存', async () => {
+    const oldBytes = new Uint8Array([1, 2]);
+    const newBytes = new Uint8Array([3, 4]);
+    const oldHash = await nodeSha256Hex(oldBytes);
+    const newHash = await nodeSha256Hex(newBytes);
+    let generation = 0;
+    let entered!: () => void;
+    const started = new Promise<void>(r => { entered = r; });
+    let release!: (value: HttpResponseLike) => void;
+    const blocked = new Promise<HttpResponseLike>(r => { release = r; });
+    const state = new AppState();
+    state.cardStore = createCardStore(tmpDir);
+    state.api = new TabletApi('http://pc/', 'dev', async (url) => {
+      const u = new URL(url);
+      if (u.pathname === '/tablet/catalog') return res({
+        storyTitle: '合成', storyState: 'Ready', generation, sessionId: 's1', mine: '', roles: [], claimedRoles: [],
+        cards: [{ cardId: 'same', displayName: '卡', isAvailable: true, frontHash: generation ? newHash : oldHash }],
+      });
+      if (u.pathname === '/tablet/cards/same/front') {
+        if (generation === 0) {
+          expect(u.searchParams.get('expectedHash')).toBe(oldHash);
+          entered();
+          return blocked;
+        }
+        return res(newBytes, 200, 'image/png');
+      }
+      return res({}, 404);
+    });
+    state.stage = 'waitingStory';
+    await state.poll();
+    await started;
+    generation = 1;
+    await state.poll();
+    release(res(newBytes, 200, 'image/png'));
+    // 先等待旧任务的 Promise 链完整退出，再确认旧键从未写入。
+    await state.cardStore.open();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(state.cardStore.has(`same|front|${oldHash}`)).toBe(false);
+    state.dispose();
   });
 
   test('OfflineReaderCache 按服务端/设备/剧本/局/角色/代数/修订版严格隔离并校验 SHA-256', async () => {

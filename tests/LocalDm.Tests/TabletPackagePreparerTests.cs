@@ -217,6 +217,40 @@ public sealed class TabletPackagePreparerTests : IDisposable
     }
 
     [Fact]
+    public void Sidecar_is_regenerated_for_changed_sources_legacy_or_corrupt_manifest()
+    {
+        var package = CreatePackage(("clues", "1.png", 3));
+        var path = Path.Combine(_root, "packages", "synthetic.json");
+        var assets = TabletMaterials.AssetsDirectory(path);
+        var sidecar = Path.Combine(assets, package.PackageId + ".tablet.json");
+        var first = TabletMaterials.Ensure(package, path).Tablet!;
+        Assert.Null(first.SidecarSourceFingerprint);
+        var oldJson = File.ReadAllText(sidecar);
+        Assert.NotNull(System.Text.Json.JsonSerializer.Deserialize<TabletManifest>(oldJson)!.SidecarSourceFingerprint);
+
+        // 老格式即使目录存在也不复用。
+        File.WriteAllText(sidecar, System.Text.Json.JsonSerializer.Serialize(first));
+        TabletMaterials.Ensure(package, path);
+        Assert.NotNull(System.Text.Json.JsonSerializer.Deserialize<TabletManifest>(File.ReadAllText(sidecar))!.SidecarSourceFingerprint);
+        File.WriteAllText(sidecar, "{");
+        Assert.NotNull(TabletMaterials.Ensure(package, path).Tablet);
+
+        var source = package.SourceFiles[0];
+        File.WriteAllBytes(source.PrivatePath, PngCodec.Encode(SolidImage(9)));
+        var changed = package with { SourceFiles = [source with { ContentHash = TabletAssetBuilder.ComputeFileHash(source.PrivatePath) }] };
+        File.WriteAllText(sidecar, oldJson);
+        var regenerated = TabletMaterials.Ensure(changed, path).Tablet!;
+        Assert.NotEqual(first.AssetRootFingerprint, regenerated.AssetRootFingerprint);
+
+        var other = changed with { PackageId = "other-package" };
+        var otherSidecar = Path.Combine(assets, other.PackageId + ".tablet.json");
+        File.Copy(sidecar, otherSidecar);
+        TabletMaterials.Ensure(other, path);
+        Assert.NotEqual(File.ReadAllText(sidecar), File.ReadAllText(otherSidecar));
+        Assert.Empty(Directory.GetFiles(assets, "*.tmp"));
+    }
+
+    [Fact]
     public void The_asset_root_fingerprint_includes_role_source_content()
     {
         var package = CreatePackage(("clues", "1.png", 3));

@@ -61,7 +61,7 @@ public sealed class TabletJoinTests
             try
             {
                 var context = await SessionContext.OpenAsync(root);
-                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None);
+                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None, ttsService: new SilentTts());
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
                 var view = new SetupView { DataContext = shell.Setup };
                 var window = new Window { Content = view, Width = 1200, Height = 800 };
@@ -95,7 +95,7 @@ public sealed class TabletJoinTests
             try
             {
                 var context = await SessionContext.OpenAsync(root);
-                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None);
+                using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None, ttsService: new SilentTts());
                 var shell = await composition.CreateShellAsync(CancellationToken.None);
                 await shell.Library.Tablet!.StartAsync();
                 var view = new TabletJoinPanel { DataContext = shell.Library.Tablet };

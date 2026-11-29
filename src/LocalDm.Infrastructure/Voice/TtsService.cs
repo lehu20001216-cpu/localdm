@@ -12,7 +12,7 @@ namespace LocalDm.Infrastructure.Voice;
 /// Stop 取消当前与待播项；Replay 只复用已保存 safeText，不请求模型、不写状态。
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class TtsService : ITtsService, IDisposable
+public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
 {
     private readonly SpeechSynthesizer _synth = new();
     private readonly SemaphoreSlim _queueLock = new(1, 1);
@@ -27,6 +27,10 @@ public sealed class TtsService : ITtsService, IDisposable
     private StreamingPcmTurn? _pcmTurn;
     private const string KokoroVoice = "local-kokoro";
     private bool _disposed;
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly HashSet<TtsStreamSession> _streams = [];
+    private readonly HashSet<Task> _plays = [];
+    private Task? _disposeTask;
 
     public TtsService() : this(new SystemEdgeTtsEngine(), new EdgeTtsWorker())
     {
@@ -59,6 +63,9 @@ public sealed class TtsService : ITtsService, IDisposable
 
     public IReadOnlyList<TtsVoice> GetChineseVoices()
     {
+        lock (_stateLock)
+        {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var list = new List<TtsVoice>();
         if (_edge.IsAvailable())
         {
@@ -79,6 +86,7 @@ public sealed class TtsService : ITtsService, IDisposable
         if (_kokoro is not null) list.Add(new TtsVoice { Name = KokoroVoice, Culture = "zh-CN" });
         list.AddRange(local);
         return list;
+        }
     }
 
     public bool IsSpeaking
@@ -87,7 +95,7 @@ public sealed class TtsService : ITtsService, IDisposable
         {
             lock (_stateLock)
             {
-                return _synth.State == SynthesizerState.Speaking || _isPlayingEdge || _pcmTurn is not null;
+                return !_disposed && (_synth.State == SynthesizerState.Speaking || _isPlayingEdge || _pcmTurn is not null);
             }
         }
     }
@@ -107,20 +115,41 @@ public sealed class TtsService : ITtsService, IDisposable
 
     private async Task PlaySelectedAsync(SpeechItem item, string? voiceId, CancellationToken token)
     {
-        if (voiceId != KokoroVoice || _kokoro is null)
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationTokenSource linked;
+        lock (_stateLock)
         {
-            await PlayAsync(item, voiceId, token);
-            return;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+            _plays.Add(finished.Task);
         }
-        await using var stream = BeginStream(voiceId);
-        await stream.EnqueueSentenceAsync(item.SafeText, token);
-        await stream.CompleteAsync(token);
+        try
+        {
+            if (voiceId != KokoroVoice || _kokoro is null)
+            {
+                await PlayAsync(item, voiceId, linked.Token).ConfigureAwait(false);
+                return;
+            }
+            await using var stream = BeginStream(voiceId);
+            await stream.EnqueueSentenceAsync(item.SafeText, linked.Token).ConfigureAwait(false);
+            await stream.CompleteAsync(linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            linked.Dispose();
+            lock (_stateLock)
+            {
+                _plays.Remove(finished.Task);
+                finished.TrySetResult();
+            }
+        }
     }
 
     public void Stop()
     {
         lock (_stateLock)
         {
+            if (_disposed) return;
             _isPlayingEdge = false;
             _speechEpoch.Cancel();
             _speechEpoch.Dispose();
@@ -137,8 +166,13 @@ public sealed class TtsService : ITtsService, IDisposable
 
     public ITtsStreamSession BeginStream(string? voiceId, TurnTimingRecorder? timing)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        lock (_stateLock) return new TtsStreamSession(this, voiceId, _speechEpoch.Token, timing);
+        lock (_stateLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var stream = new TtsStreamSession(this, voiceId, _speechEpoch.Token, timing);
+            _streams.Add(stream);
+            return stream;
+        }
     }
 
     private sealed class TtsStreamSession : ITtsStreamSession
@@ -159,6 +193,29 @@ public sealed class TtsService : ITtsService, IDisposable
         private readonly Task _consumerTask;
         private int _chunkIndex;
         private bool _completed;
+        private readonly object _lifecycleGate = new();
+        private readonly List<Task> _synthTasks = [];
+        private int _activeUses;
+        private TaskCompletionSource? _usesDrained;
+        private Task? _disposeTask;
+
+        private bool BeginUse()
+        {
+            lock (_lifecycleGate)
+            {
+                if (_disposeTask is not null) return false;
+                if (_activeUses++ == 0) _usesDrained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                return true;
+            }
+        }
+
+        private void EndUse()
+        {
+            lock (_lifecycleGate)
+            {
+                if (--_activeUses == 0) _usesDrained!.TrySetResult();
+            }
+        }
 
         public TtsStreamSession(TtsService owner, string? voiceId, CancellationToken speechEpoch, TurnTimingRecorder? timing)
         {
@@ -172,6 +229,9 @@ public sealed class TtsService : ITtsService, IDisposable
 
         public async Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken)
         {
+            if (!BeginUse()) return;
+            try
+            {
             var spoken = TtsSpokenText.Normalize(rawText);
             if (string.IsNullOrWhiteSpace(spoken))
             {
@@ -194,18 +254,28 @@ public sealed class TtsService : ITtsService, IDisposable
                 }
 
                 var synthTask = StartSynthAsync(chunk, idx == 1, _sessionCts.Token);
+                lock (_lifecycleGate) _synthTasks.Add(synthTask);
                 try { await _queue.Writer.WriteAsync((chunk, synthTask), write.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _sessionCts.IsCancellationRequested) { return; }
                 catch (ChannelClosedException) { return; }
             }
+            }
+            finally { EndUse(); }
         }
 
         public async Task CompleteAsync(CancellationToken cancellationToken)
         {
-            if (!_completed)
+            if (!BeginUse())
+                throw new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "已停止播音。");
+            try
             {
-                _completed = true;
-                _queue.Writer.TryComplete();
+            lock (_lifecycleGate)
+            {
+                if (!_completed)
+                {
+                    _completed = true;
+                    _queue.Writer.TryComplete();
+                }
             }
 
             try
@@ -223,6 +293,8 @@ public sealed class TtsService : ITtsService, IDisposable
                 await _sessionCts.CancelAsync();
                 throw new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "已停止播音。");
             }
+            }
+            finally { EndUse(); }
         }
 
         private async Task<byte[]?> StartSynthAsync(string chunk, bool isFirstChunk, CancellationToken ct)
@@ -378,34 +450,40 @@ public sealed class TtsService : ITtsService, IDisposable
             }
         }
 
-        public async ValueTask DisposeAsync()
+        public ValueTask DisposeAsync()
         {
-            if (!_completed)
+            lock (_lifecycleGate)
             {
+                if (_disposeTask is not null) return new ValueTask(_disposeTask);
                 _completed = true;
                 _queue.Writer.TryComplete();
+                var uses = _usesDrained?.Task ?? Task.CompletedTask;
+                _disposeTask = Task.Run(() => DisposeCoreAsync(uses));
+                return new ValueTask(_disposeTask);
             }
+        }
 
-            await _sessionCts.CancelAsync();
-            try
-            {
-                await _consumerTask.ConfigureAwait(false);
-            }
-            catch
-            {
-                // 忽略收尾异常
-            }
+        private async Task DisposeCoreAsync(Task uses)
+        {
+            await _sessionCts.CancelAsync().ConfigureAwait(false);
+            await uses.ConfigureAwait(false);
+            try { await _consumerTask.ConfigureAwait(false); }
+            catch { /* 取消及播放错误由正常调用路径报告。 */ }
+            Task[] synthTasks;
+            lock (_lifecycleGate) synthTasks = _synthTasks.ToArray();
+            // 取消消费者不等于合成结束：等待所有预合成（包括未成功入队的任务）。
+            try { await Task.WhenAll(synthTasks).ConfigureAwait(false); }
+            catch { /* 已观察预合成的取消或异常。 */ }
             _sessionCts.Dispose();
             _synthSem.Dispose();
+            lock (_owner._stateLock) _owner._streams.Remove(this);
         }
     }
 
     private async Task PlayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        // 串行化：同一时刻只有一个播音会话
-        await _queueLock.WaitAsync(cancellationToken);
+        // 入口已经登记在 _plays；等待队列时也受关闭令牌控制。
+        await _queueLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             CancellationTokenSource linked;
@@ -439,7 +517,7 @@ public sealed class TtsService : ITtsService, IDisposable
                         try
                         {
                             lock (_stateLock) { _isPlayingEdge = true; }
-                            usedEdge = await _edge.TrySpeakAsync(chunk, targetEdgeVoice, linked.Token);
+                            usedEdge = await _edge.TrySpeakAsync(chunk, targetEdgeVoice, linked.Token).ConfigureAwait(false);
                         }
                         catch (OperationCanceledException)
                         {
@@ -466,7 +544,7 @@ public sealed class TtsService : ITtsService, IDisposable
                         // 非 0 退出码正常返回 false（没观察到取消），直接降级会把刚被主持人
                         // 停掉的文本又用本地语音念一遍。
                         linked.Token.ThrowIfCancellationRequested();
-                        await SpeakLocalAsync(chunk, voiceId, linked.Token);
+                        await SpeakLocalAsync(chunk, voiceId, linked.Token).ConfigureAwait(false);
                     }
                 }
             }
@@ -517,7 +595,7 @@ public sealed class TtsService : ITtsService, IDisposable
         try
         {
             _synth.SpeakAsync(text);
-            await tcs.Task.WaitAsync(token);
+            await tcs.Task.WaitAsync(token).ConfigureAwait(false);
         }
         finally
         {
@@ -581,31 +659,56 @@ public sealed class TtsService : ITtsService, IDisposable
         }
     }
 
+    // 同步调用方可能在 WPF Dispatcher 上，播放结束回调也可能需要该线程。
+    // 关闭入口并启动同一个异步取消、停止及清理任务，不在这里等待。
+    // 需要完整收尾的调用方必须 await DisposeAsync（生产退出走 StopTtsAsync）。
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
+        var shutdown = DisposeAsync().AsTask();
+        _ = shutdown.ContinueWith(task =>
+            RunLog.Write("TTS", "释放失败：" + task.Exception!.GetBaseException().GetType().Name),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+    }
 
-        _disposed = true;
+    public ValueTask DisposeAsync()
+    {
+        lock (_stateLock)
+        {
+            if (_disposeTask is not null) return new ValueTask(_disposeTask);
+            _disposed = true; // 先关闭入口，再在后台等待所有已登记任务。
+            var streams = _streams.ToArray();
+            var plays = _plays.ToArray();
+            _disposeTask = Task.Run(() => ShutdownAsync(streams, plays));
+            return new ValueTask(_disposeTask);
+        }
+    }
+
+    private async Task ShutdownAsync(TtsStreamSession[] streams, Task[] plays)
+    {
+        await _shutdown.CancelAsync().ConfigureAwait(false);
         lock (_stateLock)
         {
             _isPlayingEdge = false;
+            _speechEpoch.Cancel();
             _currentCts.Cancel();
+            _pcmTurn?.Stop();
             _mp3Player.Stop();
             _edge.Stop();
             _synth.SpeakAsyncCancelAll();
-            _currentCts.Dispose();
-            _speechEpoch.Cancel();
-            _speechEpoch.Dispose();
-            _pcmTurn?.Stop();
         }
-        if (_kokoro?.IsValueCreated == true) _kokoro.Value.Dispose();
-
-        (_synthesizer as IDisposable)?.Dispose();
-        _mp3Player.Dispose();
-        _synth.Dispose();
-        _queueLock.Dispose();
+        await Task.WhenAll(streams.Select(stream => stream.DisposeAsync().AsTask())).ConfigureAwait(false);
+        await Task.WhenAll(plays).ConfigureAwait(false);
+        // 所有消费者和预合成任务已退出，才释放原生资源及同步原语。
+        lock (_stateLock)
+        {
+            _currentCts.Dispose();
+            _speechEpoch.Dispose();
+            _shutdown.Dispose();
+            if (_kokoro?.IsValueCreated == true) _kokoro.Value.Dispose();
+            (_synthesizer as IDisposable)?.Dispose();
+            _mp3Player.Dispose();
+            _synth.Dispose();
+            _queueLock.Dispose();
+        }
     }
 }

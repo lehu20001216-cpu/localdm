@@ -1,3 +1,6 @@
+import { captureTaskIdentity, isTaskIdentityCurrent } from '../src/data/taskIdentity';
+import type { TabletApi } from '../src/data/api';
+import { openImageViewerTask } from '../src/data/imageViewerTask';
 import {
   getNativeImageViewerModule,
   getNativePencilKitModule,
@@ -23,5 +26,37 @@ describe('原生模块可选加载与 Expo Go 安全降级', () => {
     await expect(PencilKitBridge.clearPage('s1', 'r1', 'role_1')).resolves.toBeUndefined();
     await expect(PencilKitBridge.clearSession('s1')).resolves.toBeUndefined();
     await expect(PencilKitBridge.preloadImages(['http://pc/1'])).resolves.toBeUndefined();
+  });
+});
+
+describe('F-015 原生看图器失败与身份切换', () => {
+  test('拒绝时同局只回落一次，原生成功不回落', async () => {
+    const fallback = jest.fn();
+    const onClose = jest.fn();
+    await openImageViewerTask(() => true, async () => { throw new Error('native'); }, onClose, fallback);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    await openImageViewerTask(() => true, async () => 2, onClose, fallback);
+    expect(onClose).toHaveBeenCalledWith(2);
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  test('换局后原生晚到拒绝或成功均不得打开旧浮层或改变页码', async () => {
+    for (const rejects of [true, false]) {
+      const app = { api: {} as TabletApi, sessionId: 's', generation: 1, myRoleId: 'r', taskIdentityEpoch: 0 };
+      const identity = captureTaskIdentity(app)!;
+      let settle!: () => void;
+      const native = new Promise<number>((resolve, reject) => {
+        settle = () => rejects ? reject(new Error('native')) : resolve(1);
+      });
+      const fallback = jest.fn();
+      const onClose = jest.fn();
+      const task = openImageViewerTask(() => isTaskIdentityCurrent(app, identity), () => native, onClose, fallback);
+      app.generation++;
+      settle();
+      await task;
+      expect(fallback).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    }
   });
 });

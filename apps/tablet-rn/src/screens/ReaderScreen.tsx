@@ -32,7 +32,9 @@ import { preloadUnsealSfx, startChargeSfx, stopChargeSfx } from '../components/u
 import { ChargeFx, UnsealFx } from '../components/unseal/UnsealFx';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
-import { isNativeImageViewerAvailable, isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
+import { getNativeImageViewerModule, isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
+import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
+import { openImageViewerTask } from '../data/imageViewerTask';
 import type { InkTool, PenWidthPreset } from '../data/readerNotes';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
@@ -56,6 +58,12 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [viewerPage, setViewerPage] = useState<number | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewerPending = useRef(false);
+  const viewerMounted = useRef(true);
+  useEffect(() => {
+    viewerMounted.current = true;
+    return () => { viewerMounted.current = false; };
+  }, []);
 
   const isRole = mode === 'role';
   const hasTruth = app.truthUnlocked && app.truthPageCount > 0;
@@ -77,6 +85,8 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       ? app.truthPage
       : app.handbookPage;
   const openedPages = isRole ? app.openedPages : pageCount;
+  const viewerKind = useRef(pageKind);
+  viewerKind.current = pageKind;
 
   const setCurrentPage = (p: number) => {
     const clamped = Math.min(pageCount, Math.max(1, p));
@@ -173,32 +183,36 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     });
 
   const handleOpenFullscreen = (p: number) => {
+    if (viewerPending.current || viewerPage !== null) return;
     if (isRole && p > openedPages) {
       showToast(`先拆第 ${openedPages + 1} 页`);
       return;
     }
-    if (isNativeImageViewerAvailable()) {
-      // 原生看图器在编译版可用时调用
-      const mod = require('../data/nativeBridge').getNativeImageViewerModule();
-      const maxReadable = isRole ? openedPages : pageCount;
-      const items = Array.from({ length: maxReadable }, (_, idx) => {
-        const n = idx + 1;
-        const src = app.imageSource(`/tablet/${pageKind}/source/${n}`, `${pageKind}_${n}`);
-        return {
-          uri: src.uri ?? '',
-          headers: src.headers,
-          aspectRatio: 0.68,
-        };
-      });
-      if (mod && items.every((x) => x.uri.length > 0)) {
-        void mod.openGallery(items, p - 1, app.night).then((finalIdx: number) => {
-          setCurrentPage(finalIdx + 1);
-        });
-        return;
-      }
-    }
-    app.toggleImmersive(true);
-    setViewerPage(p);
+    const identity = captureTaskIdentity(app);
+    const isCurrent = () => viewerMounted.current && viewerKind.current === pageKind &&
+      (identity ? isTaskIdentityCurrent(app, identity) : app.api === null);
+    const maxReadable = isRole ? openedPages : pageCount;
+    const fallback = () => {
+      app.toggleImmersive(true);
+      setViewerPage(p);
+    };
+    const mod = getNativeImageViewerModule();
+    const items = mod ? Array.from({ length: maxReadable }, (_, idx) => {
+      const n = idx + 1;
+      const src = app.imageSource(`/tablet/${pageKind}/source/${n}`, `${pageKind}_${n}`);
+      return { uri: src.uri ?? '', headers: src.headers, aspectRatio: 0.68 };
+    }) : [];
+    viewerPending.current = true;
+    void openImageViewerTask(
+      isCurrent,
+      mod && items.length > 0 && items.every((x) => x.uri.length > 0)
+        ? () => mod.openGallery(items, p - 1, app.night)
+        : null,
+      (finalIdx) => {
+        if (Number.isInteger(finalIdx) && finalIdx >= 0 && finalIdx < maxReadable) setCurrentPage(finalIdx + 1);
+      },
+      fallback,
+    ).finally(() => { viewerPending.current = false; });
   };
 
   const pageUrlOf = (p: number) => {

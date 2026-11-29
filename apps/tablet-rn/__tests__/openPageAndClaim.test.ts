@@ -12,6 +12,39 @@ function res(body: unknown, status = 200): HttpResponseLike {
 }
 
 describe('认领角色与长按逐页拆封', () => {
+  test('F-009：成功响应丢失后使用 409 权威进度恢复并继续顺序拆封', async () => {
+    const state = new AppState();
+    let serverOpened = 0;
+    let loseFirst = true;
+    state.rolePageCount = 3;
+    state.api = new TabletApi('http://pc/', 'device', async (url) => {
+      const path = new URL(url).pathname;
+      if (path.startsWith('/tablet/role/open/')) {
+        const page = Number(path.split('/').pop());
+        if (page !== serverOpened + 1) return res({ opened: false, openedPages: serverOpened }, 409);
+        serverOpened = page;
+        if (loseFirst) { loseFirst = false; throw new Error('模拟成功响应丢失'); }
+        return res({ opened: true, openedPages: serverOpened });
+      }
+      return res({}, 404);
+    });
+    await new Promise<void>(resolve => {
+      expect(state.openPage(1, undefined, resolve)).toBe(true);
+    });
+    expect(serverOpened).toBe(1);
+    expect(state.openedPages).toBe(0);
+    await new Promise<void>((resolve, reject) => {
+      expect(state.openPage(1, resolve, () => reject(new Error('重复拆封未恢复')))).toBe(true);
+    });
+    expect(state.openedPages).toBe(1);
+    expect(state.openPage(3)).toBe(false);
+    await new Promise<void>((resolve, reject) => {
+      expect(state.openPage(2, resolve, () => reject(new Error('下一页失败')))).toBe(true);
+    });
+    expect(state.openedPages).toBe(2);
+    state.dispose();
+  });
+
   test('电脑拒绝翻页时从未显示受保护的页面', async () => {
     const state = new AppState();
     let rejected = false;

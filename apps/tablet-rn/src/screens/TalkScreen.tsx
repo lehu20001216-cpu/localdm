@@ -252,7 +252,11 @@ export function TalkScreen() {
           const resp = await identity.api.postAudio(wav, isWav ? 'audio/wav' : undefined);
           if (!current()) return null;
           if (resp.status !== 200) {
-            const message = resp.status === 503
+            const message = resp.status === 429
+              ? '语音识别队列繁忙，请稍后重新录音'
+              : resp.status === 408
+                ? '语音识别等待超时，请重试'
+                : resp.status === 503
               ? '电脑语音模型未就绪，请检查主持端语音设置'
               : resp.status === 403
                 ? '请先认领角色，再使用语音'

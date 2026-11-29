@@ -57,10 +57,10 @@ public interface ITabletContent
     /// <summary>经审核可公开的组织者流程页数（与 <see cref="HandbookPageCount"/> 同义）。</summary>
     int PublicHandbookPageCount => HandbookPageCount;
 
-    /// <summary>真相/复盘原稿页数；仅揭秘后才允许下发。</summary>
+    /// <summary>真相/复盘原稿页数。</summary>
     int TruthPageCount => 0;
 
-    /// <summary>取经审核可公开的组织者流程页（1 起）。调用方负责只给已认领角色的会话。</summary>
+    /// <summary>取经审核可公开的组织者流程页（1 起）。调用方负责设备认证及当前会话隔离。</summary>
     bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {
         bytes = [];
@@ -68,7 +68,7 @@ public interface ITabletContent
         return false;
     }
 
-    /// <summary>取真相/复盘原稿页（1 起）。调用方必须先确认已认领角色且本局已揭秘。</summary>
+    /// <summary>取真相/复盘原稿页（1 起）。调用方负责设备认证及当前会话隔离，不要求认领或揭秘。</summary>
     bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType)
     {
         bytes = [];

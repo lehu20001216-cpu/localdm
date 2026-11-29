@@ -37,7 +37,7 @@ import {
   waitingTableUi,
 } from './models';
 import { PencilKitBridge } from './nativeBridge';
-import { OfflineReaderCache, ReaderCacheScope } from './offlineReaderCache';
+import { OfflineReaderCache, ReaderCacheScope, sha256Hex } from './offlineReaderCache';
 import { ReaderNotes } from './readerNotes';
 import { getPref, setPref } from './storage';
 import { captureTaskIdentity, isTaskIdentityCurrent } from './taskIdentity';
@@ -968,7 +968,11 @@ export class AppState {
   private cardKey(cardId: string, side: string): string | null {
     const card = this.catalog.cards.find((c) => c.cardId === cardId);
     const hash = side === 'back' ? card?.backHash : card?.frontHash;
-    return hash ? `${cardId}|${side}|${hash}` : null;
+    return hash && /^[0-9a-f]{64}$/i.test(hash) ? `${cardId}|${side}|${hash.toLowerCase()}` : null;
+  }
+
+  private cardDownloadPath(path: string, hash: string): string {
+    return `${path}?sessionId=${encodeURIComponent(this._sessionId ?? '')}&generation=${this._generation ?? this.catalog.generation}&expectedHash=${encodeURIComponent(hash)}`;
   }
 
   cardImageSource(cardId: string, side: 'front' | 'back'): ImageSourceDesc {
@@ -982,6 +986,10 @@ export class AppState {
     if (key) {
       const localUrl = this.cardStore.fileUrl(key);
       if (localUrl) return { kind: 'uri', uri: localUrl };
+    }
+    if (key && this.api) {
+      const hash = key.slice(key.lastIndexOf('|') + 1);
+      return { kind: 'uri', uri: this.api.resolve(this.cardDownloadPath(apiPath, hash)), headers: this.api.headers };
     }
     return this.imageSource(apiPath, `${cardId}_${side}`);
   }
@@ -1016,11 +1024,16 @@ export class AppState {
 
   private async prepareCards(api: TabletApi): Promise<void> {
     if (this.preparingCards || !this.cardStore.supported) return;
+    const identity = captureTaskIdentity(this);
+    if (!identity || identity.api !== api) return;
+    const catalog = this.catalog;
+    const current = () => isTaskIdentityCurrent(this, identity) && this.catalog === catalog;
     this.preparingCards = true;
     try {
       await this.cardStore.open();
+      if (!current()) return;
       const all = new Set<string>();
-      const missing: Array<{ key: string; path: string }> = [];
+      const missing: Array<{ key: string; path: string; hash: string }> = [];
       let total = 0;
       for (const card of this.catalog.cards) {
         const sides = card.hasBack ? (['front', 'back'] as const) : (['front'] as const);
@@ -1031,12 +1044,14 @@ export class AppState {
           if (!card.isAvailable) continue;
           total++;
           if (!this.cardStore.has(key)) {
-            missing.push({ key, path: `/tablet/cards/${encodeURIComponent(card.cardId)}/${side}` });
+            const hash = key.slice(key.lastIndexOf('|') + 1);
+            missing.push({ key, hash, path: this.cardDownloadPath(`/tablet/cards/${encodeURIComponent(card.cardId)}/${side}`, hash) });
           }
         }
       }
       if (all.size > 0 && !setsEqual(all, this.keptCardKeys)) {
         await this.cardStore.keepOnly(all);
+        if (!current()) return;
         this.keptCardKeys = all;
       }
       this.cardsToPrepare = total;
@@ -1047,16 +1062,22 @@ export class AppState {
         await Promise.all(
           batch.map(async (item) => {
             try {
+              if (!current()) return;
               const bytes = await api.imageBytes(item.path);
-              if (!bytes) return;
+              if (!current()) return;
+              if (!bytes || await sha256Hex(bytes) !== item.hash) {
+                if (current()) this.liveRefreshPending = true;
+                return;
+              }
+              if (!current()) return;
               await this.cardStore.save(item.key, bytes);
-              this.cardsPrepared += 1;
+              if (current()) this.cardsPrepared += 1;
             } catch {
               // ignore
             }
           }),
         );
-        if (api !== this.api) return;
+        if (!current()) return;
         this.notify();
       }
     } catch {
@@ -1434,10 +1455,8 @@ export class AppState {
     const client = this.api;
     if (client && !this.online) return false;
     if (p !== this.openedPages + 1) return false;
-    const role = this.myRoleId;
-    const generation = this._generation;
-    const session = this._sessionId;
-    if (client) {
+    const identity = captureTaskIdentity(this);
+    if (client && identity) {
       client
         .post(`/tablet/role/open/${p}`)
         .then(async (response) => {
@@ -1445,40 +1464,36 @@ export class AppState {
           try {
             const result: unknown = JSON.parse(await response.text());
             if (
-              typeof result === 'object' &&
-              result !== null &&
-              'opened' in result &&
-              'openedPages' in result &&
-              result.opened === true &&
-              typeof result.openedPages === 'number'
+              typeof result === 'object' && result !== null &&
+              'opened' in result && 'openedPages' in result &&
+              ((response.status === 200 && result.opened === true) ||
+               (response.status === 409 && result.opened === false)) &&
+              typeof result.openedPages === 'number' &&
+              Number.isSafeInteger(result.openedPages) &&
+              result.openedPages >= 0 &&
+              (this.rolePageCount <= 0 || result.openedPages <= this.rolePageCount)
             ) {
               confirmedPages = result.openedPages;
             }
           } catch {
-            // A malformed success response cannot confirm access to the page.
+            // Malformed responses cannot authorize a page.
           }
-          const currentRequest =
-            client === this.api &&
-            this.myRoleId === role &&
-            this._generation === generation &&
-            this._sessionId === session;
-          if (!currentRequest) return;
-
-          if (response.status !== 200 || confirmedPages !== p) {
+          if (!isTaskIdentityCurrent(this, identity)) return;
+          // 丢失成功响应后，409 中的权威进度证明该页已经拆封。
+          // 不把跳页冲突当成功，也不让晚到的旧进度回退本地已确认的页。
+          if (confirmedPages === null || confirmedPages < p ||
+              (response.status === 200 && confirmedPages !== p)) {
             onRejected?.();
             return;
           }
 
-          this.openedPages = p;
+          this.openedPages = Math.max(this.openedPages, confirmedPages);
           this.notify();
           onConfirmed?.();
-          void this.refreshBookAfterOpen(client, role, generation);
+          void this.refreshBookAfterOpen(identity);
         })
         .catch(() => {
-          if (client === this.api && this.myRoleId === role &&
-              this._generation === generation && this._sessionId === session) {
-            onRejected?.();
-          }
+          if (isTaskIdentityCurrent(this, identity)) onRejected?.();
         });
     } else {
       this.openedPages = p;
@@ -1489,13 +1504,12 @@ export class AppState {
   }
 
   private async refreshBookAfterOpen(
-    api: TabletApi,
-    role: string | null,
-    generation: number | null,
+    identity: NonNullable<ReturnType<typeof captureTaskIdentity>>,
   ): Promise<void> {
+    const api = identity.api;
     try {
       const j = await api.json<Record<string, unknown>>('/tablet/role/book');
-      if (!j || api !== this.api || this.myRoleId !== role || this._generation !== generation) return;
+      if (!j || !isTaskIdentityCurrent(this, identity)) return;
       this.book = parseRoleBook(j);
       this.confirmedReaderBook = j;
       await this.syncReaderCache(api, false);
@@ -2075,9 +2089,15 @@ export class AppState {
     await this.readerCache.prepare(
       async (path) => {
         if (!current() || !this.readerCachePaths.has(path)) return null;
-        const bytes = await client.imageBytes(path);
+        const cardPath = /^\/tablet\/cards\/([^/]+)\/(front|back)$/.exec(path);
+        const key = cardPath ? this.cardKey(decodeURIComponent(cardPath[1]!), cardPath[2]!) : null;
+        // 旧探针没有内容哈希，可在线查看，但不能写入未经校验的卡面缓存。
+        if (cardPath && !key) return null;
+        const hash = key?.slice(key.lastIndexOf('|') + 1);
+        const bytes = await client.imageBytes(hash ? this.cardDownloadPath(path, hash) : path);
         if (!bytes || !current() || !this.readerCachePaths.has(path)) return null;
-        return bytes;
+        if (hash && await sha256Hex(bytes) !== hash) return null;
+        return current() ? bytes : null;
       },
       {
         onProgress: () => {

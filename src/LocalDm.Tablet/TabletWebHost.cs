@@ -103,7 +103,10 @@ public static partial class TabletWebHost
                 {
                     if (context.Request.Method == "GET"
                         && context.Response.StatusCode == StatusCodes.Status200OK
+                        && !context.Request.Query.ContainsKey("expectedHash")
                         && !context.Request.Path.StartsWithSegments("/tablet/role/export")
+                        && !context.Request.Path.StartsWithSegments("/tablet/handbook")
+                        && !context.Request.Path.StartsWithSegments("/tablet/truth")
                         && context.Response.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
                     {
                         context.Response.Headers.CacheControl = "private, max-age=3600";
@@ -192,14 +195,20 @@ public static partial class TabletWebHost
 
         // 认领角色：同一角色被别的会话占用时返回 409。网页按钮与测试都走这一个入口，
         // 保证「界面能点到」和「接口能被验证」是同一套逻辑。
-        app.MapPost("/tablet/claim", (string? roleId, TabletSpikeState state, HttpContext context) =>
+        app.MapPost("/tablet/claim", async (string? roleId, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
         {
             // 没有会话 Cookie 的请求先发一个：认领必须落到某个具体会话上，
             // 否则「谁认领的」无从谈起。
             var key = TabletSessions.KeyFor(context) ?? TabletSessions.Issue(context);
             if (!state.AuthenticateDevice(key, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
                 return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据不匹配。" }, statusCode: 403);
-            var result = state.TryClaimDetailed(key, roleId);
+            // 探针也可能提供非空会话 ID；认领成功和加入记录必须走同一条会话来源。
+            var result = await InvokeWithAuthoritativeSessionAsync(source, liveId =>
+            {
+                var claimed = state.TryClaimDetailed(key, roleId);
+                if (claimed == TabletSpikeState.ClaimResult.Claimed) state.JoinCurrentSession(key, liveId);
+                return claimed;
+            }, context.RequestAborted);
             if (result == TabletSpikeState.ClaimResult.NotFound)
             {
                 return Results.NotFound();
@@ -243,6 +252,7 @@ public static partial class TabletWebHost
                     {
                         return Results.Json(new { resyncRequired = true });
                     }
+                    state.JoinCurrentSession(key, liveId);
                     return Results.Json(new
                     {
                         storyTitle, publicSynopsis, storyState = storyState.ToString(),
@@ -324,6 +334,18 @@ public static partial class TabletWebHost
                 return Results.NotFound();
             }
 
+            var bound = context.Request.Query.ContainsKey("expectedHash");
+            var identity = state.CaptureCurrentTaskIdentity();
+            var expectedHash = context.Request.Query["expectedHash"].ToString();
+            bool MatchesIdentity() => identity == state.CaptureCurrentTaskIdentity() &&
+                (content is not SwitchableTabletContent switching || !switching.IsTransitioning);
+            if (bound && (expectedHash.Length != 64 ||
+                !int.TryParse(context.Request.Query["generation"], out var expectedGeneration) ||
+                expectedGeneration != identity.Generation ||
+                context.Request.Query["sessionId"].ToString() != identity.SessionId ||
+                !MatchesIdentity()))
+                return Results.Conflict(new { reason = "StaleMaterial" });
+
             if (!state.TryGetCardImage(sessionKey, cardId, side, out var bytes, out var contentType, out var failure))
             {
                 // 「这一组暂停分发」与「没有这张卡」是两回事：
@@ -338,6 +360,13 @@ public static partial class TabletWebHost
                     : Results.NotFound();
             }
 
+            if (bound)
+            {
+                if (!MatchesIdentity() || !string.Equals(expectedHash,
+                    Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+                    return Results.Conflict(new { reason = "StaleMaterial" });
+                return Results.File(bytes, contentType);
+            }
             return CacheImage(bytes, contentType, context);
         }
 
@@ -539,7 +568,7 @@ public static partial class TabletWebHost
             return found ? Results.File(bytes, contentType) : Results.NotFound();
         });
 
-        MapHandbookAndTruthEndpoints(app);
+        MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>);
         MapActionAndVoteEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);

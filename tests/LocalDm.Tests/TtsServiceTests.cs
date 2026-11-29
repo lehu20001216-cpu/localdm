@@ -13,6 +13,64 @@ namespace LocalDm.Tests;
 public sealed class TtsServiceTests
 {
     [Fact]
+    public async Task Dispose_waits_for_inflight_synthesis_and_queued_stream_before_releasing_resources()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var synth = new BlockingSynthesizer();
+        var tts = new TtsService(new SilentEdge(), synth);
+        var first = tts.BeginStream("zh-CN-YunxiNeural");
+        var queued = tts.BeginStream("zh-CN-YunxiNeural");
+        try
+        {
+            await first.EnqueueSentenceAsync("合成测试。", ct);
+            await synth.Entered.Task.WaitAsync(ct);
+            var closing = tts.DisposeAsync().AsTask();
+            await synth.Cancelled.Task.WaitAsync(ct);
+            Assert.False(closing.IsCompleted);
+            Assert.False(synth.Disposed);
+            Assert.Throws<ObjectDisposedException>(() => tts.BeginStream(null));
+            synth.Release.TrySetResult();
+            await closing.WaitAsync(ct);
+            Assert.True(synth.Disposed);
+            Assert.False(tts.IsSpeaking);
+            await tts.DisposeAsync();
+        }
+        finally
+        {
+            synth.Release.TrySetResult();
+            await first.DisposeAsync();
+            await queued.DisposeAsync();
+            await tts.DisposeAsync();
+        }
+    }
+
+    private sealed class SilentEdge : IEdgeTtsEngine
+    {
+        public bool IsAvailable() => true;
+        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) => Task.FromResult(true);
+        public void Stop() { }
+    }
+
+    private sealed class BlockingSynthesizer : IEdgeTtsSynthesizer, IDisposable
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Disposed { get; private set; }
+        public async Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken)
+        {
+            using var registration = cancellationToken.Register(() => Cancelled.TrySetResult());
+            Entered.TrySetResult();
+            await Release.Task;
+            Assert.False(Disposed);
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+        public void Reset() { }
+        public void Dispose() => Disposed = true;
+    }
+
+    [Fact]
     public void Enumerates_installed_chinese_voices_on_this_machine()
     {
         using var tts = new TtsService();

@@ -336,6 +336,15 @@ public sealed class PcWebViewWindow : Window
                 var response = _endpoint.Handle(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
                 if (response is not null && !_closed && core.Source == PcIpcGuard.DocumentUri)
                     core.PostWebMessageAsJson(response);
+                // 先发送已执行请求的响应，再切换代次。旧信封永远不能在新 guard 中重放。
+                if (!_closed && core.Source == PcIpcGuard.DocumentUri && _endpoint.NeedsEpochRotation)
+                {
+                    var previousEpoch = _epoch;
+                    _epoch = Guid.NewGuid();
+                    _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "context-rotated", version = 1,
+                        previousEpoch, epoch = _epoch, revision = RefreshRevision() }, _wireJson));
+                }
                 PublishSnapshot(force: true);
             };
             core.NavigationCompleted += (_, e) =>

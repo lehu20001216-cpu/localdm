@@ -1,3 +1,4 @@
+using System.IO;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
 
@@ -6,6 +7,56 @@ namespace LocalDm.Tests;
 /// <summary>读卡图（读盘+校验哈希）期间，心跳要用的全局状态不能被挡住：否则多台平板一起拉图时心跳超时、平板显示断开。</summary>
 public sealed class TabletCardReadLockTests
 {
+    [Fact]
+    public async Task Slow_admin_persistence_does_not_block_claims_and_newer_revocation_wins()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-admin-io-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = 0;
+        var storePath = Path.Combine(root, "grants.json");
+        var state = new TabletSpikeState(new BlockingCardContent(), storePath, (path, json) =>
+        {
+            if (Interlocked.Increment(ref writes) == 1)
+            {
+                entered.TrySetResult();
+                release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            }
+            File.WriteAllText(path, json);
+        });
+        try
+        {
+            Assert.True(state.AuthenticateDevice("cookie", null));
+            Assert.True(state.TryClaim("cookie", "role-1"));
+            var granting = Task.Run(() => state.SetRoleAdmin("role-1", true), ct);
+            await entered.Task.WaitAsync(ct);
+            var heartbeat = Task.Run(() =>
+            {
+                Assert.True(state.IsAdmin("cookie"));
+                state.Release("cookie");
+                Assert.True(state.TryClaim("new-cookie", "role-1"));
+                return state.ClaimedRoles;
+            }, ct);
+            var revoking = Task.Run(state.ClearAdmins, ct);
+            try
+            {
+                Assert.Single(await heartbeat.WaitAsync(TimeSpan.FromSeconds(2), ct));
+            }
+            finally { release.TrySetResult(); }
+            Assert.True(await granting);
+            Assert.True(await revoking);
+            var reopened = new TabletSpikeState(new BlockingCardContent(), storePath);
+            Assert.Equal(0, reopened.AdminCount);
+        }
+        finally
+        {
+            release.TrySetResult();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Slow_card_read_does_not_block_heartbeat_state()
     {

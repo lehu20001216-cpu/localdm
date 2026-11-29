@@ -64,7 +64,9 @@ public sealed class PcIpcGuard
         ["window.minimize"] = PcCommand.WindowMinimize, ["window.maximize"] = PcCommand.WindowMaximize,
         ["window.close"] = PcCommand.WindowClose, ["window.drag"] = PcCommand.WindowDrag,
     };
+    public const int ReplayCapacity = 4096;
     private readonly Guid _epoch;
+    public bool NeedsEpochRotation { get { lock (_gate) return _accepted.Count >= ReplayCapacity; } }
     private readonly HashSet<Guid> _accepted = [];
     private readonly object _gate = new();
     public PcIpcGuard(Guid epoch)
@@ -238,7 +240,7 @@ public sealed class PcIpcGuard
             lock (_gate)
             {
                 error = "replay-or-capacity";
-                if (_accepted.Count >= 4096 || !_accepted.Add(id)) return false;
+                if (_accepted.Count >= ReplayCapacity || !_accepted.Add(id)) return false;
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit, tabletEdit, sourcePreview, confirmIntro);
             error = "";
