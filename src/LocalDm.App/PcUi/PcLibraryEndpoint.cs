@@ -31,6 +31,7 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         catch (JsonException) { return "命令=? 前端版本=?"; }
     }
     private readonly PcIpcGuard _guard = new(epoch);
+    public bool NeedsEpochRotation => _guard.NeedsEpochRotation;
 
     public string? Handle(string? sender, string? topDocument, long revision, string? json)
     {

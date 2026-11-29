@@ -38,6 +38,22 @@ describe('生产只读适配器',()=>{
     await closed
     await expect(adapter.listLibrary()).rejects.toThrow('disposed')
   })
+  it('宿主轮换代次后拒绝旧待处理请求且不自动重发',async()=>{
+    const {adapter,sent,receive}=setup()
+    const first=adapter.listLibrary()
+    const rejected=expect(first).rejects.toThrow('context-changed')
+    const nextEpoch='22222222-2222-4222-8222-222222222222'
+    receive({kind:'context-rotated',version:1,previousEpoch:epoch,epoch:nextEpoch,revision:1})
+    await rejected
+    expect(sent).toHaveLength(1)
+    receive({kind:'context-rotated',version:1,previousEpoch:epoch,epoch:'33333333-3333-4333-8333-333333333333',revision:1})
+    const next=adapter.listLibrary()
+    expect(sent[1].epoch).toBe(nextEpoch)
+    receive({version:1,requestId:sent[1].requestId,epoch,revision:1,ok:true,data:[row]})
+    receive({version:1,requestId:sent[1].requestId,epoch:nextEpoch,revision:1,ok:true,data:[row]})
+    await expect(next).resolves.toEqual([row])
+    adapter.dispose()
+  })
   it('未接收宿主结果不得产生假成功，超时后忽略晚到响应',async()=>{
     vi.useFakeTimers()
     const {adapter,sent,receive}=setup()
