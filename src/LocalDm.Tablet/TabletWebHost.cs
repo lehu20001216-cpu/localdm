@@ -103,6 +103,7 @@ public static partial class TabletWebHost
                 {
                     if (context.Request.Method == "GET"
                         && context.Response.StatusCode == StatusCodes.Status200OK
+                        && !context.Request.Query.ContainsKey("expectedHash")
                         && !context.Request.Path.StartsWithSegments("/tablet/role/export")
                         && !context.Request.Path.StartsWithSegments("/tablet/handbook")
                         && !context.Request.Path.StartsWithSegments("/tablet/truth")
@@ -334,6 +335,18 @@ public static partial class TabletWebHost
                 return Results.NotFound();
             }
 
+            var bound = context.Request.Query.ContainsKey("expectedHash");
+            var identity = state.CaptureCurrentTaskIdentity();
+            var expectedHash = context.Request.Query["expectedHash"].ToString();
+            bool MatchesIdentity() => identity == state.CaptureCurrentTaskIdentity() &&
+                (content is not SwitchableTabletContent switching || !switching.IsTransitioning);
+            if (bound && (expectedHash.Length != 64 ||
+                !int.TryParse(context.Request.Query["generation"], out var expectedGeneration) ||
+                expectedGeneration != identity.Generation ||
+                context.Request.Query["sessionId"].ToString() != identity.SessionId ||
+                !MatchesIdentity()))
+                return Results.Conflict(new { reason = "StaleMaterial" });
+
             if (!state.TryGetCardImage(sessionKey, cardId, side, out var bytes, out var contentType, out var failure))
             {
                 // 「这一组暂停分发」与「没有这张卡」是两回事：
@@ -348,6 +361,13 @@ public static partial class TabletWebHost
                     : Results.NotFound();
             }
 
+            if (bound)
+            {
+                if (!MatchesIdentity() || !string.Equals(expectedHash,
+                    Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+                    return Results.Conflict(new { reason = "StaleMaterial" });
+                return Results.File(bytes, contentType);
+            }
             return CacheImage(bytes, contentType, context);
         }
 

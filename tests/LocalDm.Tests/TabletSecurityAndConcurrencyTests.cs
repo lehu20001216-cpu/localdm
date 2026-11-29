@@ -196,6 +196,24 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public async Task Bound_card_download_rejects_wrong_hash_and_generation()
+    {
+        using var host = TabletBlazorHost.Start(Project("LocalDm.Tablet.csproj"));
+        var ct = TestContext.Current.CancellationToken;
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{host.Port}") };
+        client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "cardbounddevice123456");
+        using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+        var session = catalog.RootElement.GetProperty("sessionId").GetString();
+        var generation = catalog.RootElement.GetProperty("generation").GetInt32();
+        var bytes = await client.GetByteArrayAsync("/tablet/cards/card-1/front", ct);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var prefix = "/tablet/cards/card-1/front?sessionId=" + Uri.EscapeDataString(session ?? "");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(prefix + $"&generation={generation}&expectedHash={hash}", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(prefix + $"&generation={generation + 1}&expectedHash={hash}", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync(prefix + $"&generation={generation}&expectedHash={new string('0', 64)}", ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task Joined_authenticated_unclaimed_device_can_read_handbook_and_truth_but_old_session_cannot()
     {
         var ct = TestContext.Current.CancellationToken;

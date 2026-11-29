@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { sha256Hex } from './offlineReaderCache';
 
 export interface CardStore {
   readonly supported: boolean;
@@ -49,7 +50,8 @@ class ExpoFileCardStore implements CardStore {
   }
 
   private fileName(key: string): string {
-    return encodeKeyBase64Url(key);
+    const hash = key.slice(key.lastIndexOf('|') + 1);
+    return `v2-${hash}-${encodeKeyBase64Url(key)}`;
   }
 
   async open(): Promise<void> {
@@ -64,9 +66,15 @@ class ExpoFileCardStore implements CardStore {
       }
       this.present.clear();
       for (const item of dir.list()) {
-        if (item instanceof File && !item.name.endsWith('.part')) {
-          this.present.add(item.name);
-        }
+        if (!(item instanceof File)) continue;
+        const match = /^v2-([0-9a-f]{64})-/.exec(item.name);
+        try {
+          if (match && !item.name.endsWith('.part') && await sha256Hex(await item.bytes()) === match[1]) {
+            this.present.add(item.name);
+          } else {
+            item.delete();
+          }
+        } catch { /* 未验证文件不进入 present。 */ }
       }
       this.dirUri = dir.uri;
     })();
@@ -88,6 +96,8 @@ class ExpoFileCardStore implements CardStore {
     if (!this.dirUri) return;
     const { File } = this.fsMod;
     const name = this.fileName(key);
+    const hash = key.slice(key.lastIndexOf('|') + 1);
+    if (!/^[0-9a-f]{64}$/.test(hash) || await sha256Hex(bytes) !== hash) return;
     const target = new File(this.dirUri, name);
     const part = new File(this.dirUri, `${name}.part`);
     if (part.exists) {

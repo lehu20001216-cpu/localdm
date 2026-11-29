@@ -23,7 +23,7 @@ export function setReaderCacheTestAdapters(opts: {
   customReaderCacheStorageFactory = opts?.storageFactory ?? null;
 }
 
-async function sha256Hex(data: Uint8Array | string): Promise<string> {
+export async function sha256Hex(data: Uint8Array | string): Promise<string> {
   if (customSha256) return customSha256(data);
   if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
     const raw = typeof data === 'string' ? new TextEncoder().encode(data) : data;

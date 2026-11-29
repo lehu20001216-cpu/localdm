@@ -21,7 +21,7 @@ export class NodeFsCardStore implements CardStore {
   constructor(private readonly directory: string) {}
 
   private fileName(key: string): string {
-    return encodeKeyBase64Url(key);
+    return `v2-${key.slice(key.lastIndexOf('|') + 1)}-${encodeKeyBase64Url(key)}`;
   }
 
   private filePath(key: string): string {
@@ -35,8 +35,12 @@ export class NodeFsCardStore implements CardStore {
       this.present.clear();
       const entries = await fs.promises.readdir(this.directory, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.isFile() && !entry.name.endsWith('.part')) {
+        if (!entry.isFile()) continue;
+        const match = /^v2-([0-9a-f]{64})-/.exec(entry.name);
+        if (match && !entry.name.endsWith('.part') && await nodeSha256Hex(await fs.promises.readFile(path.join(this.directory, entry.name))) === match[1]) {
           this.present.add(entry.name);
+        } else {
+          await fs.promises.rm(path.join(this.directory, entry.name), { force: true });
         }
       }
       this.dirReady = true;
@@ -56,6 +60,7 @@ export class NodeFsCardStore implements CardStore {
 
   async save(key: string, bytes: Uint8Array): Promise<void> {
     await this.open();
+    if (await nodeSha256Hex(bytes) !== key.slice(key.lastIndexOf('|') + 1)) return;
     const target = this.filePath(key);
     const part = `${target}.part`;
     await fs.promises.writeFile(part, bytes);
