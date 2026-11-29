@@ -458,6 +458,7 @@ public sealed class TabletSpeechE2ETests
             new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public int CompletionCount => Volatile.Read(ref _count);
+        public string Reply { get; set; } = "这是端到端测试的主持回复。";
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(["ui-test-model"]);
@@ -466,7 +467,7 @@ public sealed class TabletSpeechE2ETests
         {
             Interlocked.Increment(ref _count);
             await Gate.Task;
-            return "这是端到端测试的主持回复。";
+            return Reply;
         }
     }
 
