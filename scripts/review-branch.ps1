@@ -27,6 +27,9 @@ try {
     try {
         pwsh -NoProfile -File scripts/sync-local-fixtures.ps1
         dotnet restore LocalDm.slnx -v q  # check.ps1 用 --no-restore，新 worktree 得先还原
+        # 用主仓库当前的 check.ps1，不用分支自带的：分支拉得早就会缺后来加的检查（11-29 两条分支漏查 RN）
+        Copy-Item (Join-Path $repoRoot 'scripts/check.ps1') scripts/check.ps1 -Force
+        Write-Host "==> 检查脚本来自主仓库 $(git -C $repoRoot rev-parse --short HEAD)"
         # 新 worktree 没有旧编译产物，check.ps1 会完整编译，不会拿上一个提交的程序来测。
         pwsh -NoProfile -File scripts/check.ps1 -ForceCheck
         $checkExit = $LASTEXITCODE
