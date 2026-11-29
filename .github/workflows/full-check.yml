@@ -6,8 +6,8 @@ on:
       - feat/k16-batch2
       - feat/k16-batch3
       - main
+  # 叠加 PR 的目标可能是另一条功能分支，不限目标分支
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,20 +16,63 @@ permissions:
 jobs:
   dotnet:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 构建 PC 前端（UI 测试要用它的产物）
+        working-directory: apps/pc-ui
+        run: |
+          npm ci
+          npm run build
       - name: 构建解决方案
         run: dotnet build LocalDm.slnx
       - name: 核心测试
+        timeout-minutes: 15
         run: dotnet test tests/LocalDm.Tests
       - name: 桌面 UI 测试
+        timeout-minutes: 15
         run: dotnet test tests/LocalDm.UiTests
+
+  pc-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/pc-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+  tablet-rn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/tablet-rn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx jest --ci
 
   flutter:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/tablet
