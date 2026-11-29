@@ -859,6 +859,48 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         return list;
     }
 
+    /// <summary>
+    /// 按包 ID 读取最近一次开局/活动的时间戳（Unix 毫秒）。
+    /// 数据库尚不存在或未建表时返回空字典，不阻塞或新建文件。
+    /// </summary>
+    public IReadOnlyDictionary<string, long> TryReadLastPlayedByPackage()
+    {
+        if (!File.Exists(_databasePath))
+        {
+            return new Dictionary<string, long>(StringComparer.Ordinal);
+        }
+
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = _databasePath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Cache = SqliteCacheMode.Shared,
+                Pooling = false,
+            };
+            using var connection = new SqliteConnection(builder.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                "SELECT package_id, MAX(updated_at) FROM sessions GROUP BY package_id";
+            using var reader = command.ExecuteReader();
+            var result = new Dictionary<string, long>(StringComparer.Ordinal);
+            while (reader.Read())
+            {
+                if (!reader.IsDBNull(0) && !reader.IsDBNull(1))
+                {
+                    result[reader.GetString(0)] = reader.GetInt64(1);
+                }
+            }
+            return result;
+        }
+        catch (SqliteException)
+        {
+            return new Dictionary<string, long>(StringComparer.Ordinal);
+        }
+    }
+
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         var builder = new SqliteConnectionStringBuilder

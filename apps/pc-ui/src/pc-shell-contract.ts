@@ -12,7 +12,7 @@ export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;ligh
 export type PcWizardEdit={operation:'title'|'players'|'group-kind'|'flow-title'|'flow-kind'|'flow-hint'|'flow-conditions'|'flow-material'|'flow-delete'|'flow-move'|'layer'|'draft-page'|'blank-confirm'|'card-grant'|'card-flip'|'card-rows'|'card-columns'|'card-mirror'|'card-present'|'card-recipient';row:number;column:number;cell:number;value:string}
 export type PcActionRequest=
   |{command:EmptyCommand;payload:Record<string,never>}
-  |{command:'library.open';payload:PcPackageKey}
+  |{command:'library.select'|'library.open';payload:PcPackageKey}
   |{command:'host.send';payload:{text:string;modelId:string;effort:'default'|'low'|'medium'|'high'|'xhigh'}}
   |{command:'host.replay'|'session.vote';payload:{text:string}}
   |{command:'window.zoom';payload:{zoom:number}}
@@ -28,7 +28,7 @@ export type PcHostMessage={id:string;author:string;text:string;speechState:strin
 export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[]}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]}
 export type PcVoice={id:string;label:string}
-export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number}
+export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null}
 type PcChoice={value:string;label:string}
 type PcCheckedRow={label:string;checked:boolean}
 type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]}
@@ -60,7 +60,8 @@ const modelFields={id:str,provider:str,label:str,availability:str}
 const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supportedReasoningEfforts:array(x=>x==='low'||x==='medium'||x==='high'||x==='xhigh')})(v)
 const setupFields:Record<string,Validator>={modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))}
 const setupExtendedFields:Record<string,Validator>={...setupFields,chatWidth:x=>x==='Standard'||x==='Wide'||x==='Full',mineruExecutable:str,ocrPythonPath:str,hostPrompt:str,flowPrompt:str,canExportLogs:bool}
-const setup:Validator=v=>object(setupFields)(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,dictationAvailable:bool,dictationMode:x=>x==='Vad'||x==='PushToTalk',dictationVadSilenceMs:x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=300&&x<=3000,dictationDevice:str,microphones:array(str),micTesting:bool,micLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100})(v)
+const setupDictationFields:Record<string,Validator>={...setupExtendedFields,dictationAvailable:bool,dictationMode:x=>x==='Vad'||x==='PushToTalk',dictationVadSilenceMs:x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=300&&x<=3000,dictationDevice:str,microphones:array(str),micTesting:bool,micLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100}
+const setup:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||object(setupDictationFields)(v)||object({...setupDictationFields,lastSelectedPackageId:nullable(str)})(v)
 const wizardFields={step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,actions:array(action)}
 const choice=object({value:str,label:str}),checked=object({label:str,checked:bool})
 const card=object({name:str,requiresGrant:bool,flipped:bool,roles:array(str),sheets:array(object({name:str,rows:int,columns:int,mirrored:bool,hasFace:bool,cells:array(object({label:str,present:bool,recipient:str}))}))})

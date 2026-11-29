@@ -147,6 +147,7 @@ public sealed class SettingsStore
             DictationMode = dto.DictationMode ?? DictationMode.Vad,
             DictationVadSilenceMs = dto.DictationVadSilenceMs ?? ToolSettings.DefaultDictationVadSilenceMs,
             DictationDeviceName = dto.DictationDeviceName,
+            LastSelectedPackageId = dto.LastSelectedPackageId,
         };
     }
 
@@ -218,6 +219,7 @@ public sealed class SettingsStore
         DictationMode = settings.DictationMode,
         DictationVadSilenceMs = settings.DictationVadSilenceMs,
         DictationDeviceName = settings.DictationDeviceName,
+        LastSelectedPackageId = settings.LastSelectedPackageId,
     };
 
     private static string Serialize(ToolSettings settings)
@@ -333,6 +335,9 @@ public sealed class SettingsStore
 
         /// <summary>可空：指定麦克风名称。</summary>
         public string? DictationDeviceName { get; set; }
+
+        /// <summary>可空：上次在剧本库选中的剧本包 ID。</summary>
+        public string? LastSelectedPackageId { get; set; }
     }
 }
 

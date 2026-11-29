@@ -89,6 +89,28 @@
   --shadow-surface: var(--elev-1);
   --shadow-control: var(--elev-1);
   --shadow-float: var(--elev-3);
+  --shelf-plank: linear-gradient(180deg, var(--shelf-plank-top), var(--shelf-plank-bottom));
+  --shelf-plank-shadow: 0 8px 14px rgb(0 0 0 / 60%);
+  --shelf-plank-edge: inset 0 1px 0 rgb(255 214 166 / 14%);
+  --shelf-book-shadow: -10px 8px 18px rgb(0 0 0 / 55%);
+  --shelf-book-hover-shadow: -6px 14px 26px rgb(0 0 0 / 62%);
+  --shelf-detail-bg: color-mix(in srgb, var(--panel) 84%, rgb(0 0 0 / 28%));
+  --book-title-color: var(--ink);
+  --book-meta-color: var(--ink2);
+  --book-border: color-mix(in srgb, var(--ink) 11%, transparent);
+  --book-sheen: linear-gradient(115deg, transparent 30%, color-mix(in srgb, var(--ink) 18%, transparent) 45%, transparent 60%);
+  --book-badge-bg: rgb(0 0 0 / 52%);
+  --book-badge-border: transparent;
+  --book-badge-color: var(--warn);
+  --book-cover-scrim: linear-gradient(180deg, rgb(0 0 0 / 10%) 20%, color-mix(in srgb, var(--deep) 88%, transparent) 86%);
+  --book-accent-top-scrim: rgb(0 0 0 / 12%);
+  --book-accent-bottom-scrim: color-mix(in srgb, var(--deep) 90%, transparent);
+  --book-tone-0: linear-gradient(180deg in oklch, transparent 30%, color-mix(in srgb, var(--deep) 92%, transparent)), radial-gradient(circle at 70% 25% in oklch, var(--book-tone-0-hi), var(--book-tone-0-mid) 55%, var(--book-tone-0-lo));
+  --book-tone-1: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-1-lo) 92%, transparent)), radial-gradient(circle at 40% 30% in oklch, var(--book-tone-1-hi), var(--book-tone-1-mid) 60%);
+  --book-tone-2: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-2-lo) 92%, transparent)), radial-gradient(circle at 60% 30% in oklch, var(--book-tone-2-hi), var(--book-tone-2-mid) 60%);
+  --book-tone-3: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-3-lo) 92%, transparent)), radial-gradient(circle at 50% 30% in oklch, var(--book-tone-3-hi), var(--book-tone-3-mid) 60%);
+  --book-tone-4: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-4-lo) 92%, transparent)), radial-gradient(circle at 55% 28% in oklch, var(--book-tone-4-hi), var(--book-tone-4-mid) 60%);
+  --book-tone-5: linear-gradient(180deg in oklch, transparent 35%, color-mix(in srgb, var(--book-tone-5-lo) 92%, transparent)), radial-gradient(circle at 45% 28% in oklch, var(--book-tone-5-hi), var(--book-tone-5-mid) 60%);
   color-scheme: dark;
 }
 
@@ -145,6 +167,45 @@
   --shadow-surface: var(--elev-1);
   --shadow-control: var(--elev-1);
   --shadow-float: var(--elev-3);
+  --shelf-plank: linear-gradient(180deg, var(--shelf-plank-top), var(--shelf-plank-bottom));
+  --shelf-plank-shadow: 0 8px 14px rgb(90 50 30 / 22%);
+  --shelf-plank-edge: inset 0 1px 0 color-mix(in srgb, var(--panel) 65%, transparent);
+  --shelf-book-shadow: -8px 8px 16px rgb(60 32 18 / 22%);
+  --shelf-book-hover-shadow: -4px 14px 24px rgb(60 32 18 / 30%);
+  --shelf-detail-bg: color-mix(in srgb, var(--panel) 94%, var(--bg));
+  --book-title-color: var(--ink);
+  --book-meta-color: var(--ink2);
+  --book-border: color-mix(in srgb, var(--ink) 14%, var(--line));
+  --book-sheen: linear-gradient(115deg, transparent 26%, color-mix(in oklch, var(--panel) 46%, transparent) 42%, color-mix(in oklch, var(--brass) 8%, var(--panel) 32%) 50%, transparent 64%);
+  --book-badge-bg: color-mix(in srgb, var(--panel) 92%, var(--warn) 8%);
+  --book-badge-border: color-mix(in srgb, var(--warn) 30%, transparent);
+  --book-badge-color: var(--warn);
+  --book-cover-scrim: linear-gradient(180deg, color-mix(in srgb, var(--panel) 6%, transparent) 18%, color-mix(in srgb, var(--panel) 78%, transparent) 56%, color-mix(in srgb, var(--panel) 94%, transparent) 82%);
+  --book-spine-crease: linear-gradient(90deg, color-mix(in oklch, var(--ink) 10%, transparent) 0 4px, color-mix(in oklch, var(--panel) 60%, transparent) 5px 7px, color-mix(in oklch, var(--ink) 11%, transparent) 8px 9px, transparent 13px);
+  --book-tone-0:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-0-lo) 55%, transparent) 61%, var(--book-tone-0-lo) 65% 100%),
+    radial-gradient(circle at 70% 25% in oklch, var(--book-tone-0-hi), var(--book-tone-0-mid) 68%);
+  --book-tone-1:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-1-lo) 55%, transparent) 61%, var(--book-tone-1-lo) 65% 100%),
+    radial-gradient(circle at 40% 30% in oklch, var(--book-tone-1-hi), var(--book-tone-1-mid) 68%);
+  --book-tone-2:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-2-lo) 55%, transparent) 61%, var(--book-tone-2-lo) 65% 100%),
+    radial-gradient(circle at 60% 30% in oklch, var(--book-tone-2-hi), var(--book-tone-2-mid) 68%);
+  --book-tone-3:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-3-lo) 55%, transparent) 61%, var(--book-tone-3-lo) 65% 100%),
+    radial-gradient(circle at 50% 30% in oklch, var(--book-tone-3-hi), var(--book-tone-3-mid) 68%);
+  --book-tone-4:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-4-lo) 55%, transparent) 61%, var(--book-tone-4-lo) 65% 100%),
+    radial-gradient(circle at 55% 28% in oklch, var(--book-tone-4-hi), var(--book-tone-4-mid) 68%);
+  --book-tone-5:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--book-tone-5-lo) 55%, transparent) 61%, var(--book-tone-5-lo) 65% 100%),
+    radial-gradient(circle at 45% 28% in oklch, var(--book-tone-5-hi), var(--book-tone-5-mid) 68%);
   color-scheme: light;
 }
 
@@ -855,125 +916,238 @@ p { overflow-wrap: anywhere; }
 .fy-enter-pill:hover:not(:disabled) { background: color-mix(in srgb, var(--brass) 14%, transparent); }
 .fy-enter-pill:disabled { opacity: .45; }
 
-/* ================= 生产端 · 剧本库海报墙 ================= */
+/* ================= 生产端 · 剧本库 3D 书架 ================= */
 .fy-library {
   position: relative;
   width: 100%;
   height: 100%;
-  padding: clamp(20px, 3vh, 36px) 32px clamp(18px, 2.6vh, 28px);
+  padding: clamp(14px, 2.4vh, 28px) 32px clamp(16px, 2.4vh, 24px);
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  gap: 16px;
   overflow: hidden;
 }
-.fy-posters {
-  flex: 1;
+.fy-shelf-stage {
+  flex: 1 1 0;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 1.55fr 1fr 1fr 1fr;
-  gap: clamp(12px, 1.4vw, 20px);
-  align-content: center;
-  align-items: end;
-  margin: 0;
-}
-.fy-posters.is-scroll {
-  flex: 0 0 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
-  overflow-x: auto;
-  overflow-y: hidden;
-  align-items: flex-end;
-  margin: auto 0;
-  padding-bottom: 8px;
+  flex-direction: column;
   scrollbar-width: thin;
 }
-.fy-posters.is-scroll .fy-poster { flex: 0 0 280px; }
-.fy-posters.is-scroll .fy-poster.big { flex: 0 0 460px; }
-
-.fy-poster {
-  border-radius: 14px;
+.fy-shelf {
+  width: min(1160px, 100%);
+  margin: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(136px, 100%), 1fr));
+  gap: 42px 20px;
+  padding: 36px 24px 36px;
+}
+.fy-shelf-slot {
   position: relative;
+  height: clamp(174px, 24vh, 224px);
+  perspective: 1100px;
+  pointer-events: none;
+}
+.fy-shelf-slot::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  right: -12px;
+  bottom: -14px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--shelf-plank);
+  box-shadow: var(--shelf-plank-edge), var(--shelf-plank-shadow);
+  pointer-events: none;
+}
+.fy-shelf-slot.is-selected { z-index: 3; }
+
+.fy-book {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-md);
   overflow: hidden;
-  padding: clamp(16px, 2.2vh, 24px);
+  cursor: pointer;
+  pointer-events: auto;
+  padding: 14px 12px 14px;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  /* 窗口矮时海报跟着变矮，最大化时按可用高度等比放大 */
-  height: clamp(200px, calc((100vh - 160px) * 0.60), 580px);
-  container-type: inline-size;
-  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-  box-shadow: var(--elev-1);
   text-align: left;
-  color: var(--ink);
-  transition: transform var(--transition), box-shadow var(--transition);
+  color: var(--book-title-color);
+  background-image: var(--book-tone-0);
+  container-type: inline-size;
+  border: 1px solid var(--book-border);
+  transform-origin: 50% 100%;
+  transform: translateZ(36px) rotateY(-28deg) rotateX(4deg);
+  box-shadow: var(--shelf-book-shadow);
+  transition: transform 420ms cubic-bezier(.2, .8, .2, 1), box-shadow 420ms, filter 300ms;
 }
-.fy-poster:not(.big):hover { transform: translateY(-4px); box-shadow: var(--elev-2); }
-.fy-poster.big {
-  height: clamp(260px, calc((100vh - 160px) * 0.78), 760px);
-  padding: clamp(20px, 2.5vh, 32px) clamp(18px, 2vw, 28px);
-  box-shadow: var(--elev-3), 0 0 0 1px var(--brass);
+.fy-book[data-book-tone="0"] { background-image: var(--book-tone-0); }
+.fy-book[data-book-tone="1"] { background-image: var(--book-tone-1); }
+.fy-book[data-book-tone="2"] { background-image: var(--book-tone-2); }
+.fy-book[data-book-tone="3"] { background-image: var(--book-tone-3); }
+.fy-book[data-book-tone="4"] { background-image: var(--book-tone-4); }
+.fy-book[data-book-tone="5"] { background-image: var(--book-tone-5); }
+.fy-book[data-book-mode="accent"] {
+  background-image:
+    linear-gradient(180deg, var(--book-accent-top-scrim) 28%, var(--book-accent-bottom-scrim)),
+    radial-gradient(circle at 60% 24%, var(--book-accent, var(--brass)), var(--bg) 72%);
 }
-.fy-poster-st {
+[data-theme=light] .fy-book[data-book-mode="accent"] {
+  --_book-accent-muted: color-mix(in srgb, var(--book-accent, var(--brass)) 28%, var(--high) 72%);
+  --_book-accent-lo: color-mix(in srgb, var(--_book-accent-muted) 42%, var(--deep) 58%);
+  background-image:
+    var(--book-spine-crease),
+    linear-gradient(180deg, transparent 0 56%, color-mix(in oklch, var(--_book-accent-lo) 55%, transparent) 61%, var(--_book-accent-lo) 65% 100%),
+    radial-gradient(circle at 65% 24% in srgb, color-mix(in srgb, var(--_book-accent-muted) 22%, var(--panel) 78%), color-mix(in srgb, var(--_book-accent-muted) 34%, var(--bg) 66%) 68%);
+}
+.fy-book[data-book-mode="image"] {
+  background-image: var(--book-cover-scrim), var(--book-cover-image);
+  background-size: cover;
+  background-position: center;
+}
+.fy-book::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--book-sheen);
+  opacity: 0;
+  transition: opacity 380ms;
+}
+.fy-book > * {
+  position: relative;
+  z-index: 1;
+}
+.fy-book:not(.is-selected):hover {
+  transform: translateZ(50px) rotateY(-12deg);
+  box-shadow: var(--shelf-book-hover-shadow);
+}
+.fy-book.is-selected {
+  transform: translateZ(62px) rotateY(0deg) scale(1.04);
+  box-shadow: var(--elev-3), 0 0 0 1.5px var(--brass);
+}
+.fy-book.is-selected::after { opacity: 1; }
+.fy-book:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 4px;
+}
+
+.fy-book-st {
   align-self: flex-start;
   margin-bottom: auto;
-  font-size: 13px;
-  line-height: 18px;
-  padding: 4px 10px;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 2px 8px;
   border-radius: 9999px;
-  background: rgb(0 0 0 / 38%);
-  color: #CDB9A8; /* 海报底两种主题都是深色，字色不跟主题走 */
+  background: var(--book-badge-bg);
+  border: 1px solid var(--book-badge-border);
+  color: var(--book-badge-color);
 }
-.fy-poster-st.warn { color: #F0A08C; }
-.fy-poster-t {
-  font-family: "ZCOOL XiaoWei", "Noto Sans SC", serif;
-  font-size: min(40px, 14cqi);
-  line-height: 1.2;
-  letter-spacing: .06em;
-  color: #F6EBDD;
+.fy-book-t {
+  font-family: var(--token-font-display);
+  font-size: clamp(16px, 14cqi, 22px);
+  line-height: 1.25;
+  letter-spacing: .04em;
+  color: var(--book-title-color);
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-.fy-poster.big .fy-poster-t {
-  font-size: min(80px, 12cqi);
-  line-height: 1.12;
-  letter-spacing: 0;
-  display: block;
-  -webkit-line-clamp: unset;
-  -webkit-box-orient: initial;
-  overflow: visible;
   overflow-wrap: anywhere;
 }
-.fy-poster.big.is-long-title .fy-poster-t {
-  font-size: clamp(24px, 8.6cqi, 54px);
-  line-height: 1.18;
+.fy-book.is-long-title .fy-book-t {
+  font-size: clamp(14px, 11.5cqi, 18px);
 }
-body:has(.fy-poster-empty) .fy-import-top { display: none; }
-.fy-poster-m { color: #CDB9A8; font-size: 14px; line-height: 20px; margin-top: 10px; }
-.fy-poster.big .fy-poster-desc { color: #CDB9A8; font-size: 16px; line-height: 1.85; max-width: 440px; margin-top: 16px; }
-.fy-poster-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-.fy-poster.big .button-outline { border-color: #9A8274; color: #F6EBDD; }
-.fy-poster-empty {
-  height: 480px;
+.fy-book-m {
+  color: var(--book-meta-color);
+  font-size: 12px;
+  line-height: 18px;
+  margin-top: 6px;
+}
+
+.fy-shelf-detail {
+  width: min(1160px, 100%);
+  margin-inline: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--shelf-detail-bg);
+  border: 1px solid var(--line);
+  box-shadow: var(--elev-1);
+}
+.fy-shelf-detail-info { min-width: 0; flex: 1 1 220px; }
+.fy-shelf-detail-title {
+  font-family: var(--token-font-display);
+  font-size: clamp(20px, 2.2vw, 26px);
+  line-height: 1.25;
+  letter-spacing: .04em;
+  color: var(--ink);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.fy-shelf-detail-meta {
+  color: var(--ink2);
+  font-size: 13px;
+  line-height: 20px;
+  margin-top: 3px;
+}
+.fy-shelf-count { color: var(--ink3); }
+.fy-shelf-detail-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: none;
+}
+
+.fy-shelf-empty {
+  height: min(420px, 100%);
   width: min(460px, 100%);
   margin: auto;
-  border-radius: 14px;
+  padding: 28px;
+  border-radius: var(--radius-lg);
   border: 1px dashed var(--line);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
+  gap: 16px;
+  text-align: center;
   background: color-mix(in srgb, var(--panel) 60%, transparent);
 }
-.fy-lib-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  color: var(--ink3);
-  font-size: 14px;
-  padding-top: 12px;
-  flex: none;
+body:has(.fy-poster-empty) .fy-import-top { display: none; }
+
+.app-shell[data-motion=off] .fy-book,
+.app-shell[data-motion=off] .fy-book:not(.is-selected):hover,
+.app-shell[data-motion=off] .fy-book.is-selected {
+  transform: none;
+  transition: none;
+}
+.app-shell[data-motion=off] .fy-book.is-selected {
+  box-shadow: var(--elev-2), 0 0 0 2px var(--brass);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-book,
+  .fy-book:not(.is-selected):hover,
+  .fy-book.is-selected {
+    transform: none;
+    transition: none;
+  }
+  .fy-book.is-selected {
+    box-shadow: var(--elev-2), 0 0 0 2px var(--brass);
+  }
+  .fy-book::after { transition: none; }
+  .fy-shelf-slot { transition: none !important; }
 }
 
 /* ================= 生产端 · 设置页 ================= */
@@ -1520,7 +1694,6 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
   .settings-body { padding: var(--s6); }
   .setting-row { grid-template-columns: minmax(0, 1fr) 220px; gap: var(--s3); }
   .library-grid { grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); gap: var(--s3); }
-  .fy-posters { grid-template-columns: 1.55fr 1fr; }
   .fy-wiz-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 960px) {
@@ -1572,6 +1745,21 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
   .fy-call-side { display: none; }
   .fy-reel { margin: 0 12px 10px; min-height: 54px; height: auto; }
   .fy-fr { min-height: 54px; padding: 6px 8px; font-size: 12px; }
+  .fy-library { padding: 12px 14px 14px; gap: 12px; }
+  .fy-shelf { grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr)); gap: 32px 14px; padding: 18px 12px 24px; }
+  .fy-shelf-slot { height: clamp(148px, 22vh, 184px); }
+  .fy-shelf-detail { padding: 12px 14px; gap: 10px; }
+}
+@media (max-width: 480px) {
+  .app-bar { gap: 4px; padding: 0 8px; }
+  .fy-mark { display: none; }
+  .app-nav { gap: 2px; }
+  .nav-button { height: 28px; padding: 0 6px; font-size: 11px; }
+  .app-actions { gap: 4px; }
+  .fy-pill { height: 28px; padding: 0 7px; font-size: 11px; }
+  .window-controls { margin-left: 0; padding-left: 3px; gap: 0; }
+  .window-controls .ui-button { width: 20px; height: 22px; }
+  .fy-shelf-detail-acts .button-size-lg { height: 40px; padding: 0 16px; font-size: 14px; }
 }
 @media (max-height: 450px) {
   .app-shell { --chrome-height: 40px; }
@@ -1592,8 +1780,7 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
   .fy-call-ring { width: 48px; height: 48px; }
   .fy-reel { min-height: 48px; height: auto; margin-bottom: 8px; }
   .fy-fr { min-height: 48px; padding: 6px 8px; }
-  .fy-poster { height: clamp(160px, calc(100vh - 180px), 240px); }
-  .fy-poster.big { height: clamp(200px, calc(100vh - 140px), 300px); }
+  .fy-shelf-slot { height: clamp(130px, 38vh, 176px); }
 }
 .app-shell[data-keyboard-open=true] {
   --chrome-height: 44px;

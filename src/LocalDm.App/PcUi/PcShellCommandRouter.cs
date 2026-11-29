@@ -27,7 +27,7 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     string HostPrompt = "", string FlowPrompt = "", bool CanExportLogs = false,
     bool DictationAvailable = false, string DictationMode = "Vad", int DictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs,
     string DictationDevice = SetupViewModel.DefaultMicrophoneOption, IReadOnlyList<string>? Microphones = null,
-    bool MicTesting = false, double MicLevel = 0);
+    bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -136,7 +136,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.HostPromptText, setup.FlowDraftPromptText, setup.ExportLogsCommand.CanExecute(null),
                 setup.HasDictation, setup.DictationMode.ToString(), setup.DictationVadSilenceMs,
                 setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
-                setup.IsTestingMic, setup.MicTestLevel),
+                setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -159,6 +159,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.NavLibrary => NavigateAwayFromSetup(shell.ShowLibraryCommand),
             PcCommand.NavHost => NavigateAwayFromSetup(shell.ShowHostCommand),
             PcCommand.NavSettings => Run(shell.ShowSetupCommand),
+            PcCommand.LibrarySelect => SelectPackage(request.Package),
             PcCommand.LibraryOpen => OpenPackage(request.Package),
             PcCommand.HostSend => Send(request),
             PcCommand.HostStop => Run(host.StopCommand, host.IsBusy),
@@ -222,6 +223,17 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (!allowed || !command.CanExecute(null)) return false;
         command.Execute(null); return true;
     }
+    private bool SelectPackage(PcPackageKey? key)
+    {
+        if (key is null) return false;
+        var matches = shell.Library.Packages.Where(r => r.Package.PackageId == key.PackageId &&
+            r.Package.Version == key.PackageVersion && r.Package.Identity == key.Identity).Take(2).ToArray();
+        if (matches.Length != 1) return false;
+        shell.Library.Selected = matches[0];
+        shell.Setup.RememberSelectedPackage(key.PackageId);
+        return true;
+    }
+
     private bool OpenPackage(PcPackageKey? key)
     {
         if (key is null || shell.Host.IsBusy || shell.Import?.Busy == true) return false;
@@ -229,6 +241,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             r.Package.Version == key.PackageVersion && r.Package.Identity == key.Identity && r.CanStart).Take(2).ToArray();
         if (matches.Length != 1) return false;
         shell.Library.Selected = matches[0];
+        shell.Setup.RememberSelectedPackage(key.PackageId);
         return Run(shell.Library.OpenCommand, shell.Library.CanOpen);
     }
 

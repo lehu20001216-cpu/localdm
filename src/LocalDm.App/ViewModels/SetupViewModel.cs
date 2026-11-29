@@ -185,6 +185,36 @@ public sealed class SetupViewModel : ObservableObject
 
     public RelayCommand ToggleMicTestCommand { get; }
 
+    public string? LastSelectedPackageId => _lastSelectedPackageId;
+
+    private string? _lastSelectedPackageId;
+
+    /// <summary>静默记住上次选中的剧本包 ID 并写回设置文件，不触发整页快照刷新。</summary>
+    public void RememberSelectedPackage(string? packageId)
+    {
+        var normalized = string.IsNullOrWhiteSpace(packageId) ? null : packageId.Trim();
+        if (string.Equals(_lastSelectedPackageId, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastSelectedPackageId = normalized;
+        try
+        {
+            var current = _settingsStore.Load();
+            if (!string.Equals(current.LastSelectedPackageId, normalized, StringComparison.Ordinal))
+            {
+                var updated = current with { LastSelectedPackageId = normalized };
+                _settingsStore.Save(updated);
+                _settings = updated;
+            }
+        }
+        catch (Exception)
+        {
+            // 记住上次选中的剧本属于界面偏好，写盘失败不影响主流程。
+        }
+    }
+
     public TabletJoinViewModel? Tablet { get; set; }
 
     /// <summary>存档：由组装处设置，导出日志时要用它导出每一局。</summary>
@@ -424,6 +454,7 @@ public sealed class SetupViewModel : ObservableObject
 
         DictationMode = _settings.DictationMode;
         DictationVadSilenceMs = _settings.DictationVadSilenceMs;
+        _lastSelectedPackageId = _settings.LastSelectedPackageId;
         RefreshMicrophones();
         var savedMic = _settings.DictationDeviceName;
         if (!string.IsNullOrWhiteSpace(savedMic))
@@ -708,6 +739,7 @@ public sealed class SetupViewModel : ObservableObject
                 DictationMode = DictationMode,
                 DictationVadSilenceMs = DictationVadSilenceMs,
                 DictationDeviceName = SelectedMicrophone == DefaultMicrophoneOption ? null : SelectedMicrophone,
+                LastSelectedPackageId = _lastSelectedPackageId ?? _settingsStore.Load().LastSelectedPackageId,
             };
             _settings.Validate();
             await _settingsStore.SaveAsync(_settings, CancellationToken.None);

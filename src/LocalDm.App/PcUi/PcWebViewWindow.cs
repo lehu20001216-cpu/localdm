@@ -22,6 +22,7 @@ public sealed class PcWebViewWindow : Window
     private readonly string _profile;
     private readonly Func<long> _revision;
     private readonly Func<IReadOnlyList<LibraryPackageRow>> _catalog;
+    private readonly Func<IReadOnlyDictionary<string, long>>? _lastPlayedLookup;
     private PcLibraryEndpoint? _endpoint;
     private readonly TextBlock _diagnostic = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24) };
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -52,12 +53,14 @@ public sealed class PcWebViewWindow : Window
     public bool HasInitializationError { get; private set; }
     public Task DocumentReady => _ready.Task;
 
-    public PcWebViewWindow(string assets, string profile, Func<IReadOnlyList<LibraryPackageRow>> catalog, Func<long> revision)
+    public PcWebViewWindow(string assets, string profile, Func<IReadOnlyList<LibraryPackageRow>> catalog, Func<long> revision,
+        Func<IReadOnlyDictionary<string, long>>? lastPlayedLookup = null)
     {
         _assets = Path.GetFullPath(assets);
         _profile = Path.GetFullPath(profile);
         _catalog = catalog;
         _revision = revision;
+        _lastPlayedLookup = lastPlayedLookup;
         Title = "绘合 Paletale";
         Width = 1200; Height = 800; MinWidth = 320; MinHeight = 220;
         WindowStyle = WindowStyle.None;
@@ -322,7 +325,7 @@ public sealed class PcWebViewWindow : Window
                     e.Response = environment.CreateWebResourceResponse(null, 403, "Forbidden", "Content-Type: text/plain");
             };
             _epoch = Guid.NewGuid();
-            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch);
+            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
             var initial = JsonSerializer.Serialize(new { epoch = _epoch, revision = RefreshRevision() });
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 "if(window===window.top&&location.href==='https://paletale.local/index.html'){Object.defineProperty(window,'__paletaleContext',{value:Object.freeze(" + initial + "),writable:false,configurable:false});Object.defineProperty(window,'__paletaleMode',{value:'" + (_router is null ? "library" : "shell") + "',writable:false,configurable:false});}");

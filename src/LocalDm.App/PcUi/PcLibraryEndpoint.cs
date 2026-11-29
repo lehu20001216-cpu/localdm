@@ -7,13 +7,13 @@ using LocalDm.Core.Diagnostics;
 
 namespace LocalDm.App.PcUi;
 
-public sealed record PcLibraryRow(PcPackageKey Key, string Title, int PlayerCount, bool CanStart);
+public sealed record PcLibraryRow(PcPackageKey Key, string Title, int PlayerCount, bool CanStart, long? LastPlayedAt = null);
 
 /// <summary>Read-only endpoint for the loaded desktop catalog. Invoke on the host UI thread.
 /// No file access, mutation, or arbitrary dispatch; rejected messages receive no data.
 /// The WebView host must independently enforce top-level navigation and lifetime.</summary>
 public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPackageRow>> catalog,
-    Func<PcRequest, object?>? dispatch = null)
+    Func<PcRequest, object?>? dispatch = null, Func<IReadOnlyDictionary<string, long>>? lastPlayedLookup = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -48,10 +48,7 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
             IReadOnlyList<LibraryPackageRow> rows = request.Command is PcCommand.LibraryList or PcCommand.LibraryPreview or PcCommand.LibraryIntroReview or PcCommand.LibraryPreviewSource ? catalog() : [];
             data = request.Command switch
             {
-                PcCommand.LibraryList => rows.Select(row => new PcLibraryRow(
-                    new PcPackageKey(row.Package.PackageId, row.Package.Version, row.Package.Identity),
-                    row.Package.Title, row.Package.PlayerCount,
-                    row.CanStart && row.Package.Validation == LocalDm.Core.Domain.PackageValidationState.Ready)).ToArray(),
+                PcCommand.LibraryList => BuildLibraryRows(rows),
                 PcCommand.LibraryPreview when request.Package is { } key => LibraryPreviewProjection.Find(rows, key),
                 PcCommand.LibraryIntroReview when request.Package is { } key => LibraryPreviewProjection.FindIntroReview(rows, key),
                 PcCommand.LibraryPreviewSource when request.SourcePreview is { } src => LibraryPreviewProjection.RenderSourceThumbnail(rows, src.Package, src.FileId, src.PageNumber),
@@ -66,6 +63,20 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         if (data is null) return Error(request, "not-found-or-rejected");
         return JsonSerializer.Serialize(new { version = 1, requestId = request.RequestId,
             epoch = request.Epoch, revision = request.Revision, ok = true, data }, Json);
+    }
+
+    private PcLibraryRow[] BuildLibraryRows(IReadOnlyList<LibraryPackageRow> rows)
+    {
+        var lastPlayed = lastPlayedLookup?.Invoke();
+        return rows.Select(row =>
+        {
+            long? playedAt = lastPlayed is not null && lastPlayed.TryGetValue(row.Package.PackageId, out var ts) ? ts : null;
+            return new PcLibraryRow(
+                new PcPackageKey(row.Package.PackageId, row.Package.Version, row.Package.Identity),
+                row.Package.Title, row.Package.PlayerCount,
+                row.CanStart && row.Package.Validation == LocalDm.Core.Domain.PackageValidationState.Ready,
+                playedAt);
+        }).ToArray();
     }
 
     private static string Error(PcRequest request, string error) =>

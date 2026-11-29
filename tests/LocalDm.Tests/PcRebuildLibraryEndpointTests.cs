@@ -27,4 +27,24 @@ public sealed class PcRebuildLibraryEndpointTests
         Assert.Null(endpoint.Handle(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 0, json));
         Assert.Equal(1, calls);
     }
+
+    [Fact]
+    public void GuardAcceptsLibrarySelectCommand()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+        var json = JsonSerializer.Serialize(new
+        {
+            version = 1,
+            requestId = Guid.NewGuid(),
+            epoch,
+            revision = 3,
+            command = "library.select",
+            payload = new { packageId = "pkg-1", packageVersion = "1", identity = "hash-1" }
+        });
+
+        Assert.True(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 3, json, out var req, out _));
+        Assert.Equal(PcCommand.LibrarySelect, req!.Command);
+        Assert.Equal("pkg-1", req.Package!.PackageId);
+    }
 }

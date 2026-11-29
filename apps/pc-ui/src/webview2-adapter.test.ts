@@ -21,8 +21,8 @@ describe('生产只读适配器',()=>{
     receive({version:1,requestId:envelope.requestId,epoch,revision:1,ok:true,data:[{...row,privatePath:'SYNTHETIC'}]})
     await expect(pending).rejects.toThrow('invalid-response')
     const next=adapter.listLibrary()
-    receive({version:1,requestId:sent[1].requestId,epoch,revision:1,ok:true,data:[row]})
-    await expect(next).resolves.toEqual([row])
+    receive({version:1,requestId:sent[1].requestId,epoch,revision:1,ok:true,data:[{...row,lastPlayedAt:1700000000000}]})
+    await expect(next).resolves.toEqual([{...row,lastPlayedAt:1700000000000}])
     adapter.dispose()
   })
   it('上下文变化与关闭均拒绝未完成请求，旧回应不能覆盖新请求',async()=>{
