@@ -541,21 +541,28 @@ public static partial class TabletWebHost
                 return Results.BadRequest();
             }
 
+            // 真实桌面在 Dispatcher 边界捕获对局身份；静态/测试源没有权威接口时，
+            // 至少在异步读之前固定代次，读完再使用数据源实际返回的对局 ID。
+            var initialGeneration = state.ContentGeneration;
+            var initialIdentity = source is IAuthoritativeSessionSource authoritative
+                ? await authoritative.InvokeWithCurrentSessionAsync(
+                    liveId => state.CaptureTaskIdentity(liveId), context.RequestAborted)
+                : null;
             var snapshot = await source.ReadAsync(after, context.RequestAborted);
-            var (liveSessionId, cardViews) = await InvokeWithAuthoritativeSessionAsync(
+            var (liveIdentity, cardViews) = await InvokeWithAuthoritativeSessionAsync(
                 source,
-                liveId =>
-                {
-                    state.SyncSession(liveId);
-                    return (liveId, state.CardViewsSnapshot(state.RoleIdForSession(TabletSessions.KeyFor(context))));
-                },
+                liveId => state.CapturePublicTaskState(liveId),
                 context.RequestAborted);
-            if (!string.Equals(snapshot.SessionId, liveSessionId, StringComparison.Ordinal))
+            var expectedIdentity = initialIdentity ?? new TabletTaskIdentity(snapshot.SessionId, initialGeneration);
+            var resyncRequired = expectedIdentity != liveIdentity
+                || !string.Equals(snapshot.SessionId, liveIdentity.SessionId, StringComparison.Ordinal);
+            if (resyncRequired)
             {
-                // 查库等待期间桌面已切局：不得沿用或暴露旧局消息/对局号，直接以实时对局空段响应。
+                // 即使重开沿用相同存档 ID，也绝不把上一代消息标成新代消息。
+                // 旧客户端仍可按代次和游标 0 重拉，新客户端还可识别显式重同步信号。
                 snapshot = new PublicFeedSnapshot
                 {
-                    SessionId = liveSessionId,
+                    SessionId = liveIdentity.SessionId,
                     Messages = [],
                     NextSequence = 0,
                 };
@@ -564,7 +571,8 @@ public static partial class TabletWebHost
             return Results.Json(new
             {
                 sessionId = snapshot.SessionId,
-                generation = state.ContentGeneration,
+                generation = liveIdentity.Generation,
+                resyncRequired,
                 phase = new { id = snapshot.PhaseId, title = snapshot.PhaseTitle },
                 messages = snapshot.Messages.Select(m => new
                 {

@@ -51,7 +51,6 @@ public sealed class TabletSpikeState
             // 换剧本：所有设备的认领与阅读状态一并清掉，页面自动回到选角色页或等待页。
             switchable.Changed += () =>
             {
-                Interlocked.Increment(ref _contentGeneration);
                 ResetAll();
                 RaiseChanged();
             };
@@ -74,6 +73,30 @@ public sealed class TabletSpikeState
     /// </summary>
     public int ContentGeneration => Volatile.Read(ref _contentGeneration);
 
+    /// <summary>在权威会话的串行边界内调用；把代次与会话、认领身份固定为一份快照。</summary>
+    public TabletTaskIdentity CaptureTaskIdentity(string? authoritativeSessionId, string? sessionKey = null)
+    {
+        lock (_claimGate)
+        {
+            SyncSessionLocked(authoritativeSessionId);
+            return new TabletTaskIdentity(
+                _activeSessionId ?? string.Empty,
+                ContentGeneration,
+                TryGetClaimedRoleLocked(sessionKey, out var roleId) ? roleId : null);
+        }
+    }
+
+    /// <summary>公开消息响应的身份与卡片状态必须来自同一个锁内快照。</summary>
+    public (TabletTaskIdentity Identity, IReadOnlyDictionary<string, TabletCardViewState> CardViews)
+        CapturePublicTaskState(string? authoritativeSessionId)
+    {
+        lock (_claimGate)
+        {
+            var identity = CaptureTaskIdentity(authoritativeSessionId);
+            return (identity, new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal));
+        }
+    }
+
     /// <summary>当前剧本状态；合成探针与真实包始终是 Ready。</summary>
     public TabletStoryState StoryState => Content.StoryState;
 
@@ -81,6 +104,7 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
+            Interlocked.Increment(ref _contentGeneration);
             foreach (var session in _sessions.Values)
             {
                 session.RoleId = null;
