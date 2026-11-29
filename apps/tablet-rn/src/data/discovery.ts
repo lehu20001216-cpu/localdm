@@ -32,6 +32,7 @@ export async function findLocalDm(
   const worker = async () => {
     while (!found && !cancelled() && index < targets.length) {
       const address = targets[index++];
+      if (address === undefined) continue;
       const controller = new AbortController();
       controllers.add(controller);
       let timer: ReturnType<typeof setTimeout> | undefined;
