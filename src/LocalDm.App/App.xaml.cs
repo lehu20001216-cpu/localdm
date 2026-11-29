@@ -86,6 +86,8 @@ public partial class App : Application
                 window.IsEnabled = false;
                 try { await _composition.StopTabletAsync(); }
                 catch (Exception ex) { LogCrash("TabletShutdown", ex.GetType().Name); }
+                try { await _composition.StopTtsAsync(); }
+                catch (Exception ex) { LogCrash("TtsShutdown", ex.GetType().Name); }
                 finally { closing = true; window.Close(); }
             };
             window.Closed += (_, _) =>

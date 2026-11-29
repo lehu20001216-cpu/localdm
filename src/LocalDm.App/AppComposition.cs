@@ -290,6 +290,8 @@ public sealed class AppComposition : IDisposable
 
     public Task StopTabletAsync() => _tablet?.DisposeAsync().AsTask() ?? Task.CompletedTask;
 
+    public Task StopTtsAsync() => Tts.DisposeAsync().AsTask();
+
     private static DictationOptions ToDictationOptions(ToolSettings settings) => new()
     {
         Mode = settings.DictationMode,
