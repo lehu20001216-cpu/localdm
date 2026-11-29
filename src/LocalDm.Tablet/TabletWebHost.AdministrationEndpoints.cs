@@ -7,7 +7,8 @@ namespace LocalDm.Tablet;
 public static partial class TabletWebHost
 {
     private sealed record AdministrationRequest(string? Action, string? PackageId, string? SessionId,
-        int? ContentGeneration, string? PhaseId, int? ExpectedRevision, string? OperationId);
+        int? ContentGeneration, string? PhaseId, int? ExpectedRevision, string? OperationId,
+        string? RoleId, long? ClaimEpoch, long? TransitionEpoch, string? InstanceId);
 
     private static void MapAdministrationEndpoints(WebApplication app)
     {
@@ -43,14 +44,27 @@ public static partial class TabletWebHost
             try { request = await context.Request.ReadFromJsonAsync<AdministrationRequest>(UiJson, context.RequestAborted); }
             catch { request = null; }
             if (request is null || request.Action is not ("open" or "restart") ||
-                string.IsNullOrWhiteSpace(request.SessionId) || request.ContentGeneration is null ||
-                string.IsNullOrWhiteSpace(request.PhaseId) || request.ExpectedRevision is null ||
+                request.SessionId is null || request.ContentGeneration is null ||
+                request.PhaseId is null || request.ExpectedRevision is null ||
                 string.IsNullOrWhiteSpace(request.OperationId) || (request.Action == "open" && string.IsNullOrWhiteSpace(request.PackageId)))
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作参数不完整。" }, statusCode: 400);
+            var lobby = request.SessionId.Length == 0 && request.PhaseId.Length == 0 && request.ExpectedRevision == 0;
+            if ((!lobby && (string.IsNullOrWhiteSpace(request.SessionId) || string.IsNullOrWhiteSpace(request.PhaseId))) ||
+                (lobby && request.Action != "open"))
+                return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作上下文不完整。" }, statusCode: 400);
+            var identity = state.CaptureCurrentTaskIdentity(key);
+            var hasFullIdentity = request.InstanceId is not null || request.ClaimEpoch is not null || request.TransitionEpoch is not null;
+            if (request.ContentGeneration != identity.Generation ||
+                (lobby && (!hasFullIdentity || state.StoryState != TabletStoryState.None)) ||
+                (hasFullIdentity && (request.SessionId != identity.SessionId || request.RoleId != identity.RoleId ||
+                    request.InstanceId != identity.InstanceId || request.ClaimEpoch != identity.ClaimEpoch ||
+                    request.TransitionEpoch != identity.TransitionEpoch)) ||
+                !state.IsAdministrativeIdentityCurrent(identity, key))
+                return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局身份已变化，请重新同步。" }, statusCode: 409);
             var actionContext = new TabletActionContext(request.SessionId, request.ContentGeneration.Value,
                 request.PhaseId, request.ExpectedRevision.Value, request.OperationId);
             var result = await admin.ExecuteAsync(request.Action, request.PackageId, actionContext,
-                () => state.IsAdmin(key) && state.ContentGeneration == actionContext.ContentGeneration, context.RequestAborted);
+                () => state.IsAdministrativeIdentityCurrent(identity, key), context.RequestAborted);
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
         });
     }

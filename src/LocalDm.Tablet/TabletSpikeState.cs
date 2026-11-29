@@ -129,6 +129,17 @@ public sealed class TabletSpikeState
         }
     }
 
+    /// <summary>Administrator tasks may originate in the lobby without a claimed role.</summary>
+    public bool IsAdministrativeIdentityCurrent(TabletTaskIdentity identity, string key)
+    {
+        lock (_claimGate)
+        {
+            return !(Content is SwitchableTabletContent switching && switching.IsTransitioning)
+                && identity == CaptureCurrentTaskIdentity(key)
+                && IsAdmin(key);
+        }
+    }
+
     // 加入和读取使用同一个权威 ID 快照，不提前同步全局会话（首次发言负责同步）。
     private TabletTaskIdentity CaptureJoinedIdentity(string key, string liveId) =>
         CaptureCurrentTaskIdentity(key) with { SessionId = liveId, RoleId = null, ClaimEpoch = 0 };

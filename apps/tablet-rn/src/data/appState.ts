@@ -15,6 +15,7 @@ import {
 } from './fixtures';
 import { LiveEvents, type LiveEventsConnector } from './liveEvents';
 import {
+  type AdminActionContext,
   type CardViewState,
   type Catalog,
   type DraftPaperStyle,
@@ -1292,7 +1293,10 @@ export class AppState {
 
   async fetchPackages(): Promise<PackageSummary[]> {
     if (!this.api) return [];
-    const resp = await this.api.json<Record<string, unknown>>('/tablet/packages');
+    const api = this.api;
+    const identity = captureTaskIdentity(this);
+    const resp = await api.json<Record<string, unknown>>('/tablet/packages');
+    if (!identity || !isTaskIdentityCurrent(this, identity)) return [];
     const raw = Array.isArray(resp?.packages) ? resp!.packages : [];
     return raw.map((item) => {
       const p = item as Record<string, unknown>;
@@ -1300,30 +1304,52 @@ export class AppState {
         id: String(p.id ?? ''),
         title: String(p.title ?? ''),
         playerCount: Number(p.playerCount ?? 0),
+        durationMinutes: typeof p.durationMinutes === 'number' ? p.durationMinutes : null,
+        synopsis: typeof p.synopsis === 'string' ? p.synopsis : null,
+        roles: Array.isArray(p.roles) ? p.roles.filter(isRecord).map((role) => ({
+          name: String(role.name ?? ''),
+          description: String(role.description ?? ''),
+          imageUrl: typeof role.imageUrl === 'string' && role.imageUrl.startsWith('data:image/jpeg;base64,')
+            ? role.imageUrl : null,
+        })) : [],
       };
     });
+  }
+
+  adminActionContext(): AdminActionContext {
+    const lobby = this.catalog.storyState === 'None';
+    const identity = this.catalog.taskIdentity;
+    return {
+      sessionId: lobby ? '' : this.ui.sessionId,
+      contentGeneration: lobby ? this.catalog.generation : this.ui.contentGeneration,
+      phaseId: lobby ? '' : this.ui.phaseId,
+      expectedRevision: lobby ? 0 : this.ui.revision,
+      roleId: identity?.roleId,
+      claimEpoch: identity?.claimEpoch,
+      transitionEpoch: identity?.transitionEpoch,
+      instanceId: identity?.instanceId,
+    };
   }
 
   async adminAction(
     action: 'open' | 'restart',
     packageId?: string,
+    captured: AdminActionContext = this.adminActionContext(),
   ): Promise<{ ok: boolean; message: string }> {
     const api = this.api;
     if (!api) return { ok: false, message: '未连上电脑' };
     try {
       const body: Record<string, unknown> = {
         action,
-        sessionId: this.ui.sessionId,
-        contentGeneration: this.ui.contentGeneration,
-        phaseId: this.ui.phaseId,
-        expectedRevision: this.ui.revision,
-        operationId: `admin-${Date.now()}`,
+        ...captured,
+        operationId: `admin-${newRandomHex32()}`,
       };
       if (packageId) body.packageId = packageId;
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = data.ok === true;
-      if (ok) await this.refreshNow();
+      if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT'))
+        await this.refreshNow();
       return { ok, message: typeof data.message === 'string' ? data.message : '操作失败' };
     } catch {
       return { ok: false, message: '未收到结果，请刷新后检查当前状态。' };

@@ -5,7 +5,7 @@ import { AppIcon, type IconName } from './AppIcon';
 import { GlassModal } from './GlassModal';
 import { GlassSurface } from './GlassSurface';
 import { useAppState } from '../data/AppStateContext';
-import type { PackageSummary, UiControl } from '../data/models';
+import type { AdminActionContext, PackageSummary, UiControl } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { SHAPE } from '../theme/tokens';
 
@@ -42,6 +42,8 @@ export function PhaseSheet({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<AdminActionItem | null>(null);
   const [packages, setPackages] = useState<PackageSummary[] | null>(null);
+  const [packageContext, setPackageContext] = useState<AdminActionContext | null>(null);
+  const adminContext = app.adminActionContext();
 
   const vote = ui.voteProgress;
   const totalSteps = Math.max(ui.phaseCount, ui.phases.length, 1);
@@ -80,6 +82,10 @@ export function PhaseSheet({
 
   const admin8: AdminActionItem[] = app.isAdmin
     ? [
+        ...(findCtl('Start')?.visible ? [buildFlowItem('Start', 'next', '开始这一局', {
+          primary: true,
+          confirmDesc: '确认所有玩家已准备好，开始这一局。',
+        })] : []),
         buildFlowItem('Advance', 'next', '下一环节', {
           primary: true,
           confirmDesc: '进入下一环节后，所有平板会同时切换过去。',
@@ -108,7 +114,7 @@ export function PhaseSheet({
           confirmTitle: '重新开始本局？',
           confirmDesc: '操作后所有平板需要重新认领角色，管理员权限会保留在当前平板。',
           confirmActionText: '重新开始',
-          onConfirm: () => app.adminAction('restart'),
+          onConfirm: () => app.adminAction('restart', undefined, adminContext),
         },
         {
           key: 'swap',
@@ -121,6 +127,7 @@ export function PhaseSheet({
           confirmActionText: '选择剧本',
           onConfirm: async () => {
             const list = await app.fetchPackages();
+            setPackageContext(adminContext);
             setPackages(list);
             return { ok: true, message: '' };
           },
@@ -155,7 +162,8 @@ export function PhaseSheet({
   const handleSelectPackage = async (pkg: PackageSummary) => {
     setPackages(null);
     setSubmitting(true);
-    const res = await app.adminAction('open', pkg.id);
+    if (!packageContext) { setSubmitting(false); return; }
+    const res = await app.adminAction('open', pkg.id, packageContext);
     setSubmitting(false);
     if (res.message) setFeedback(res.message);
     if (res.ok) onClose();

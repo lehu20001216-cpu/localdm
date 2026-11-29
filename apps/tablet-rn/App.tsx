@@ -11,6 +11,7 @@ import { ConnectScreen } from './src/screens/ConnectScreen';
 import { RolePickScreen } from './src/screens/RolePickScreen';
 import { Shell } from './src/screens/Shell';
 import { WaitingScreen } from './src/screens/WaitingScreen';
+import { LobbyScreen } from './src/screens/LobbyScreen';
 import { ThemeProvider } from './src/theme/ThemeContext';
 
 function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean } {
@@ -69,7 +70,7 @@ function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolea
       {app.stage === 'connect' ? (
         <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
       ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
-        <WaitingScreen />
+        app.stage === 'waitingStory' && app.online && app.api ? <LobbyScreen /> : <WaitingScreen />
       ) : app.stage === 'pickRole' ? (
         <RolePickScreen />
       ) : (

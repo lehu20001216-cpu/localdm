@@ -28,8 +28,10 @@ public sealed class TabletAdministrationBridge(
             var task = await dispatcher.InvokeAsync(async () =>
             {
                 var p = session.Projection;
-                if (!authorized() || p is null || p.SessionId != context.SessionId ||
-                    p.CurrentPhase.PhaseId != context.PhaseId || p.Revision != context.ExpectedRevision)
+                var lobby = p is null && action == "open" && context.SessionId.Length == 0 &&
+                    context.PhaseId.Length == 0 && context.ExpectedRevision == 0;
+                if (!authorized() || (!lobby && (p is null || p.SessionId != context.SessionId ||
+                    p.CurrentPhase.PhaseId != context.PhaseId || p.Revision != context.ExpectedRevision)))
                     return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态或管理员权限已变化，请刷新后重试。", 409);
                 if (session.Busy)
                     return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);

@@ -39,6 +39,15 @@ export interface CardViewState {
   version: number;
 }
 
+export interface TabletAdministrativeIdentity {
+  sessionId: string;
+  generation: number;
+  roleId: string | null;
+  claimEpoch: number;
+  transitionEpoch: number;
+  instanceId: string;
+}
+
 export interface Catalog {
   storyTitle: string;
   storyState: string; // 'None' | 'Preparing' | 'Ready'
@@ -49,6 +58,7 @@ export interface Catalog {
   claimedRoles: Set<string>;
   mine: string | null;
   isAdmin: boolean;
+  taskIdentity?: TabletAdministrativeIdentity;
   hasCardViews: boolean;
   cardViews: Record<string, CardViewState>;
 }
@@ -122,6 +132,20 @@ export interface PackageSummary {
   id: string;
   title: string;
   playerCount: number;
+  durationMinutes?: number | null;
+  synopsis?: string | null;
+  roles?: { name: string; description: string; imageUrl: string | null }[];
+}
+
+export interface AdminActionContext {
+  sessionId: string;
+  contentGeneration: number;
+  phaseId: string;
+  expectedRevision: number;
+  roleId?: string | null;
+  claimEpoch?: number;
+  transitionEpoch?: number;
+  instanceId?: string;
 }
 
 export type Stage = 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'inGame';
@@ -193,6 +217,9 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
     claimedRoles: new Set(claimedRaw.map((x) => String(x))),
     mine: typeof j.mine === 'string' ? j.mine : null,
     isAdmin: j.isAdmin === true,
+    taskIdentity: j.taskIdentity && typeof j.taskIdentity === 'object'
+      ? j.taskIdentity as TabletAdministrativeIdentity
+      : undefined,
     hasCardViews: Boolean(j.cardViews && typeof j.cardViews === 'object' && !Array.isArray(j.cardViews)),
     cardViews: parseCardViews(j.cardViews),
   };
