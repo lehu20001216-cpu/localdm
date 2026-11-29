@@ -10,6 +10,7 @@ import * as Haptics from 'expo-haptics';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Platform,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -32,6 +33,7 @@ import { AppIcon } from '../components/AppIcon';
 import { GlassSurface } from '../components/GlassSurface';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { useKeyboardInset } from '../components/useKeyboardInset';
+import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
 import type { PublicMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
@@ -76,9 +78,16 @@ function renderMarkdownBold(text: string, baseColor: string) {
 export function TalkScreen() {
   const app = useAppState();
   const keyboardInset = useKeyboardInset();
+  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   // 输入栏默认在底部胶囊上方 94；键盘起来时抬到键盘上方 12
   const inputLiftStyle = useAnimatedStyle(() => ({
-    bottom: Math.max(94, keyboardInset.value + 12),
+    bottom: talkInputBottom(androidKeyboardVisible, keyboardInset.value),
   }));
   const palette = useTheme();
   const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);

@@ -5,6 +5,7 @@ import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'reac
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { SHAPE } from '../theme/tokens';
+import { androidGlassAlpha } from './androidLayout';
 
 let NativeGlassView: React.ComponentType<{
   style?: StyleProp<ViewStyle>;
@@ -117,6 +118,10 @@ export function GlassSurface({
         ? (glassPref === 'clear' ? 0.03 : 0.07) * alpha + 0.02
         : (glassPref === 'clear' ? 0.22 : 0.38) * alpha + 0.08;
 
+  const [resolvedTop, resolvedBottom] = androidFallback
+    ? androidGlassAlpha(glassPref, palette.isDark, topAlpha, bottomAlpha)
+    : [topAlpha, bottomAlpha];
+
   const baseRgb = palette.isDark
     ? glassPref === 'solid'
       ? '42, 16, 22'
@@ -146,8 +151,8 @@ export function GlassSurface({
       <LinearGradient
         pointerEvents="none"
         colors={[
-          tintColor ?? `rgba(${baseRgb}, ${Math.min(1, androidFallback ? Math.max(topAlpha, palette.isDark ? 0.72 : 0.82) : topAlpha).toFixed(2)})`,
-          `rgba(${baseRgb}, ${Math.min(1, androidFallback ? Math.max(bottomAlpha, palette.isDark ? 0.58 : 0.70) : bottomAlpha).toFixed(2)})`,
+          tintColor ?? `rgba(${baseRgb}, ${Math.min(1, resolvedTop).toFixed(2)})`,
+          `rgba(${baseRgb}, ${Math.min(1, resolvedBottom).toFixed(2)})`,
         ]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
