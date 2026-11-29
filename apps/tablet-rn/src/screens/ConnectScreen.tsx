@@ -167,7 +167,14 @@ export function ConnectScreen({
             连上主持电脑
           </Text>
           <Text style={[styles.lead, keyboardVisible && styles.leadKeyboard, { color: palette.ink3 }]}>
-            扫电脑屏幕上的二维码。{'\n'}扫不了就输地址。
+            {app.discoveryStatus === 'searching' ? '正在自动查找局域网内的主持电脑…' :
+              app.discoveryStatus === 'notFound' ? '未找到电脑。请确认本地网络权限和 Wi-Fi；若电脑 5188 端口被占用并使用随机端口，请扫码。' :
+                "扫电脑屏幕上的二维码。扫不了就输地址。"}
+          </Text>
+          <Pressable disabled={app.discoveryStatus === 'searching'} onPress={() => void app.autoConnect()}>
+            <Text style={{ color: palette.brass, marginBottom: 12 }}>重新自动查找</Text>
+          </Pressable>
+          <Text style={{ color: palette.ink3 }}>
           </Text>
 
           <GlassSurface borderRadius={18} style={styles.addrWrap}>

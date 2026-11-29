@@ -129,6 +129,17 @@ public sealed class TabletSpikeState
         }
     }
 
+    /// <summary>Administrator tasks may originate in the lobby without a claimed role.</summary>
+    public bool IsAdministrativeIdentityCurrent(TabletTaskIdentity identity, string key)
+    {
+        lock (_claimGate)
+        {
+            return !(Content is SwitchableTabletContent switching && switching.IsTransitioning)
+                && identity == CaptureCurrentTaskIdentity(key)
+                && IsAdmin(key);
+        }
+    }
+
     // 加入和读取使用同一个权威 ID 快照，不提前同步全局会话（首次发言负责同步）。
     private TabletTaskIdentity CaptureJoinedIdentity(string key, string liveId) =>
         CaptureCurrentTaskIdentity(key) with { SessionId = liveId, RoleId = null, ClaimEpoch = 0 };
@@ -558,6 +569,76 @@ public sealed class TabletSpikeState
         }
     }
 
+    /// <summary>Explicit device join, not a polling request. First authenticated device wins atomically.</summary>
+    public bool TryGrantFirstAdmin(string key)
+    {
+        lock (_adminPersistenceGate)
+        {
+            Dictionary<string, string> snapshot;
+            lock (_claimGate)
+            {
+                if (_adminCredentials.Count != 0 ||
+                    !_sessions.TryGetValue(key, out var session) || session.CredentialHash is null)
+                    return false;
+                _adminCredentials[HashCredential(key)] = session.CredentialHash;
+                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+            }
+            SaveAdmins(snapshot);
+        }
+        RaiseChanged();
+        return true;
+    }
+
+    public sealed record ConnectedDevice(string Id, string Label, bool IsAdmin, bool IsSelf);
+    private static readonly TimeSpan PresenceTimeout = TimeSpan.FromSeconds(45);
+
+    public void TouchDevice(string key)
+    {
+        bool changed;
+        lock (_claimGate)
+        {
+            if (!_sessions.TryGetValue(key, out var entry) || entry.CredentialHash is null) return;
+            var now = DateTimeOffset.UtcNow;
+            changed = now - entry.LastSeen > PresenceTimeout;
+            entry.LastSeen = now;
+        }
+        if (changed) RaiseChanged();
+    }
+
+    public IReadOnlyList<ConnectedDevice> ConnectedDevices(string? self = null)
+    {
+        lock (_claimGate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            return _sessions.Where(pair => pair.Value.CredentialHash is not null &&
+                    now - pair.Value.LastSeen <= PresenceTimeout)
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => new ConnectedDevice(HashCredential(pair.Key), "平板 " + Short(pair.Key),
+                    IsAdmin(pair.Key), pair.Key == self)).ToArray();
+        }
+    }
+
+    public bool TryTransferAdmin(string key, string targetId, TabletTaskIdentity identity)
+    {
+        lock (_adminPersistenceGate)
+        {
+            Dictionary<string, string> snapshot;
+            lock (_claimGate)
+            {
+                if (!IsAdministrativeIdentityCurrent(identity, key)) return false;
+                var target = _sessions.FirstOrDefault(pair => HashCredential(pair.Key) == targetId);
+                if (target.Key is null || target.Key == key || target.Value.CredentialHash is null ||
+                    DateTimeOffset.UtcNow - target.Value.LastSeen > PresenceTimeout) return false;
+                _adminCredentials.Remove(HashCredential(key));
+                _adminCredentials[targetId] = target.Value.CredentialHash;
+                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+            }
+            SaveAdmins(snapshot);
+        }
+        RaiseChanged();
+        return true;
+    }
+
     public bool SetRoleAdmin(string roleId, bool isAdmin)
     {
         if (string.IsNullOrWhiteSpace(roleId)) return false;
@@ -971,6 +1052,7 @@ public sealed class TabletSpikeState
         public TabletTaskIdentity? JoinedIdentity { get; set; }
 
         public string? CredentialHash { get; set; }
+        public DateTimeOffset LastSeen { get; set; }
 
         public string? SelectedCardId { get; set; }
 

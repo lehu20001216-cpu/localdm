@@ -5,7 +5,7 @@ import { AppIcon, type IconName } from './AppIcon';
 import { GlassModal } from './GlassModal';
 import { GlassSurface } from './GlassSurface';
 import { useAppState } from '../data/AppStateContext';
-import type { PackageSummary, UiControl } from '../data/models';
+import type { AdminActionContext, PackageSummary, UiControl } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { SHAPE } from '../theme/tokens';
 
@@ -42,6 +42,8 @@ export function PhaseSheet({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<AdminActionItem | null>(null);
   const [packages, setPackages] = useState<PackageSummary[] | null>(null);
+  const [packageContext, setPackageContext] = useState<AdminActionContext | null>(null);
+  const adminContext = app.adminActionContext();
 
   const vote = ui.voteProgress;
   const totalSteps = Math.max(ui.phaseCount, ui.phases.length, 1);
@@ -80,6 +82,10 @@ export function PhaseSheet({
 
   const admin8: AdminActionItem[] = app.isAdmin
     ? [
+        ...(findCtl('Start')?.visible ? [buildFlowItem('Start', 'next', '开始这一局', {
+          primary: true,
+          confirmDesc: '确认所有玩家已准备好，开始这一局。',
+        })] : []),
         buildFlowItem('Advance', 'next', '下一环节', {
           primary: true,
           confirmDesc: '进入下一环节后，所有平板会同时切换过去。',
@@ -99,6 +105,53 @@ export function PhaseSheet({
         buildFlowItem('PauseResume', 'pause', '暂停 / 继续', {
           confirmDesc: '确认切换本局暂停/继续状态？',
         }),
+        ...(app.catalog.devices ?? []).filter(d => !d.isSelf && !d.isAdmin).map((d): AdminActionItem => ({
+          key: 'transfer-' + d.id,
+          icon: 'swap',
+          label: '转让给 ' + d.label,
+          enabled: app.api != null && app.online,
+          confirmTitle: '转让管理员？',
+          confirmDesc: '转让后本机不再是管理员。',
+          confirmActionText: '确认转让',
+          onConfirm: () => app.adminAction('transfer', d.id, adminContext),
+        })),
+        ...([
+          ['opening', '开场白'],
+          ['ask-status', '问进度'],
+          ['ask-rules', '问规则'],
+          ['replay', '重播上一句'],
+          ['confirm-correction', '确认 AI 纠错'],
+          ['dismiss-correction', '忽略 AI 纠错'],
+        ] as const).map(([action, label]): AdminActionItem => ({
+          key: action,
+          icon: 'next',
+          label,
+          enabled: app.api != null && app.online && ({
+            opening: ui.hostActions?.opening,
+            'ask-status': ui.hostActions?.askStatus,
+            'ask-rules': ui.hostActions?.askRules,
+            replay: ui.hostActions?.replay,
+            'confirm-correction': ui.hostActions?.confirmCorrection,
+            'dismiss-correction': ui.hostActions?.dismissCorrection,
+          }[action] === true),
+          confirmTitle: label + '？',
+          confirmDesc: action === 'confirm-correction' || action === 'dismiss-correction'
+            ? ui.hostActions?.correctionText ?? '当前没有待确认的提议。'
+            : '由电脑主持台执行此操作。',
+          confirmActionText: '确认',
+          onConfirm: () => app.adminAction(action, undefined, adminContext),
+        })),
+        {
+          key: 'end',
+          icon: 'back',
+          label: '结束本局，回到大厅',
+          warn: true,
+          enabled: app.api != null,
+          confirmTitle: '结束本局？',
+          confirmDesc: '本局归档后清除当前进度，所有平板返回大厅。管理员身份保留。',
+          confirmActionText: '结束本局',
+          onConfirm: () => app.adminAction('end', undefined, adminContext),
+        },
         {
           key: 'restart',
           icon: 'restart',
@@ -108,7 +161,7 @@ export function PhaseSheet({
           confirmTitle: '重新开始本局？',
           confirmDesc: '操作后所有平板需要重新认领角色，管理员权限会保留在当前平板。',
           confirmActionText: '重新开始',
-          onConfirm: () => app.adminAction('restart'),
+          onConfirm: () => app.adminAction('restart', undefined, adminContext),
         },
         {
           key: 'swap',
@@ -121,6 +174,7 @@ export function PhaseSheet({
           confirmActionText: '选择剧本',
           onConfirm: async () => {
             const list = await app.fetchPackages();
+            setPackageContext(adminContext);
             setPackages(list);
             return { ok: true, message: '' };
           },
@@ -155,7 +209,8 @@ export function PhaseSheet({
   const handleSelectPackage = async (pkg: PackageSummary) => {
     setPackages(null);
     setSubmitting(true);
-    const res = await app.adminAction('open', pkg.id);
+    if (!packageContext) { setSubmitting(false); return; }
+    const res = await app.adminAction('open', pkg.id, packageContext);
     setSubmitting(false);
     if (res.message) setFeedback(res.message);
     if (res.ok) onClose();
@@ -164,6 +219,7 @@ export function PhaseSheet({
   return (
     <>
       <GlassModal visible={visible} onClose={onClose} variant="sheet">
+        <ScrollView style={{ maxHeight: 480 }}>
         <Text style={[styles.title, { color: palette.ink }]}>{ui.phaseTitle}</Text>
         <Text style={[styles.lead, { color: palette.ink3 }]}>
           {ui.phaseIndex} / {ui.phaseCount} · 已发材料 {ui.releasedMaterialCount} 份
@@ -325,6 +381,7 @@ export function PhaseSheet({
         {feedback ? (
           <Text style={[styles.feedback, { color: palette.brass }]}>{feedback}</Text>
         ) : null}
+        </ScrollView>
       </GlassModal>
 
       {/* 二次确认框 */}

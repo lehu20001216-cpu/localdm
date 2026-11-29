@@ -29,6 +29,29 @@ public sealed class PcRebuildLibraryPreviewTests
     };
 
     [Fact]
+    public void TabletPreviewHasOnlyWhitelistedPublicFields()
+    {
+        var package = Package() with { PublicSynopsis = new PublicSynopsis
+            { Text = "合成公开简介", Status = PublicIntroStatus.Confirmed } };
+        var row = new LibraryPackageRow(package.PackageId, package.Title, package.PlayerCount, package.Version,
+            "可以开局", true, 0, "", package);
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(LibraryPreviewProjection.CreateTabletOption(row),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var root = doc.RootElement;
+        Assert.Equal(new[] { "durationMinutes", "id", "playerCount", "roles", "synopsis", "title" },
+            root.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+        var role = Assert.Single(root.GetProperty("roles").EnumerateArray().ToArray());
+        Assert.Equal(new[] { "description", "imageUrl", "name" },
+            role.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+        Assert.Equal("合成公开介绍", role.GetProperty("description").GetString());
+        Assert.Equal("合成公开简介", root.GetProperty("synopsis").GetString());
+        Assert.DoesNotContain("SYNTHETIC_", root.GetRawText(), StringComparison.Ordinal);
+        var pending = LibraryPreviewProjection.CreateTabletOption(row with { CanStart = false });
+        Assert.Null(pending.Synopsis);
+        Assert.Empty(pending.Roles!);
+    }
+
+    [Fact]
     public void LibraryPreviewProjectionExcludesPrivateTruthAndUnapprovedAssets()
     {
         var package = Package();

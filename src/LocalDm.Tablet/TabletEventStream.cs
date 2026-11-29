@@ -70,6 +70,7 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
                 {
                     current = $"{state.ContentGeneration}:{sequence}:{speech.HostBusy}:{speech.HostSpeaking}:{JsonSerializer.Serialize(projection with { Messages = [], NextSequence = 0 })}";
                 }
+                current += JsonSerializer.Serialize(state.ConnectedDevices());
                 if (current != last) { last = current; Publish("state"); }
                 floor.RemoveUnclaimed(state.ContentGeneration, state.ClaimedRoles);
             }
@@ -88,11 +89,13 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
 
     public async Task StreamAsync(HttpContext context)
     {
-        if (TabletSessions.KeyFor(context) is null)
+        var deviceKey = TabletSessions.KeyFor(context);
+        if (deviceKey is null)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
+        state.TouchDevice(deviceKey);
         context.Response.ContentType = "text/event-stream";
         context.Response.Headers.CacheControl = "no-cache";
         context.Response.Headers["X-Accel-Buffering"] = "no";
@@ -136,6 +139,7 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
                 }
                 if (await Task.WhenAny(signal, heartbeat) == heartbeat)
                 {
+                    state.TouchDevice(deviceKey);
                     await context.Response.WriteAsync(": heartbeat\n\n", context.RequestAborted);
                     await context.Response.Body.FlushAsync(context.RequestAborted);
                     heartbeatCts?.Dispose();

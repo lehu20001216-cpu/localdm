@@ -7,18 +7,39 @@ namespace LocalDm.Tablet;
 public static partial class TabletWebHost
 {
     private sealed record AdministrationRequest(string? Action, string? PackageId, string? SessionId,
-        int? ContentGeneration, string? PhaseId, int? ExpectedRevision, string? OperationId);
+        int? ContentGeneration, string? PhaseId, int? ExpectedRevision, string? OperationId,
+        string? RoleId, long? ClaimEpoch, long? TransitionEpoch, string? InstanceId,
+        string? TargetDeviceId, string? CorrectionId);
 
     private static void MapAdministrationEndpoints(WebApplication app)
     {
+        // Only explicit connection attempts can take the vacant administrator seat.
+        // Regular catalog polling must not undo a PC-side administrator reset.
+        app.MapPost("/tablet/join", (TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            if (key.StartsWith("app-", StringComparison.Ordinal) &&
+                string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+                return Results.Unauthorized();
+            state.TouchDevice(key);
+            state.TryGrantFirstAdmin(key);
+            return Results.Json(new { ok = true, isAdmin = state.IsAdmin(key) }, UiJson);
+        });
+
         app.MapGet("/tablet/packages", async (ITabletAdministration admin, TabletSpikeState state, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null)
                 return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, statusCode: 401);
-            if (!state.IsAdmin(key))
-                return Results.Json(new { ok = false, code = "NOT_ADMIN", message = "只有管理员可以选择剧本。" }, statusCode: 403);
-            return Results.Json(new { ok = true, packages = await admin.PackagesAsync(context.RequestAborted) }, UiJson);
+            if (key.StartsWith("app-", StringComparison.Ordinal) &&
+                string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+                return Results.Json(new { ok = false, code = "INVALID_DEVICE" }, statusCode: 403);
+            var identity = state.CaptureCurrentTaskIdentity(key);
+            var packages = await admin.PackagesAsync(context.RequestAborted);
+            return identity == state.CaptureCurrentTaskIdentity(key)
+                ? Results.Json(new { ok = true, packages }, UiJson)
+                : Results.Json(new { resyncRequired = true }, UiJson);
         });
 
         app.MapPost("/tablet/administration", async (ITabletAdministration admin, TabletSpikeState state, HttpContext context) =>
@@ -31,15 +52,35 @@ public static partial class TabletWebHost
             AdministrationRequest? request;
             try { request = await context.Request.ReadFromJsonAsync<AdministrationRequest>(UiJson, context.RequestAborted); }
             catch { request = null; }
-            if (request is null || request.Action is not ("open" or "restart") ||
-                string.IsNullOrWhiteSpace(request.SessionId) || request.ContentGeneration is null ||
-                string.IsNullOrWhiteSpace(request.PhaseId) || request.ExpectedRevision is null ||
-                string.IsNullOrWhiteSpace(request.OperationId) || (request.Action == "open" && string.IsNullOrWhiteSpace(request.PackageId)))
+            if (request is null || request.Action is not ("open" or "restart" or "end" or "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction" or "transfer") ||
+                request.SessionId is null || request.ContentGeneration is null ||
+                request.PhaseId is null || request.ExpectedRevision is null ||
+                string.IsNullOrWhiteSpace(request.OperationId) || (request.Action == "open" && string.IsNullOrWhiteSpace(request.PackageId)) ||
+                (request.Action == "transfer" && string.IsNullOrWhiteSpace(request.TargetDeviceId)) ||
+                ((request.Action is "confirm-correction" or "dismiss-correction") && string.IsNullOrWhiteSpace(request.CorrectionId)))
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作参数不完整。" }, statusCode: 400);
+            var lobby = request.PhaseId.Length == 0 && request.ExpectedRevision == 0;
+            if ((!lobby && (string.IsNullOrWhiteSpace(request.SessionId) || string.IsNullOrWhiteSpace(request.PhaseId))) ||
+                (lobby && request.Action is not ("open" or "transfer")))
+                return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作上下文不完整。" }, statusCode: 400);
+            var identity = state.CaptureCurrentTaskIdentity(key);
+            var hasFullIdentity = request.InstanceId is not null || request.ClaimEpoch is not null || request.TransitionEpoch is not null;
+            if (request.ContentGeneration != identity.Generation ||
+                (request.Action is not ("open" or "restart") && !hasFullIdentity) ||
+                 (lobby && (!hasFullIdentity || state.StoryState != TabletStoryState.None)) ||
+                (hasFullIdentity && (request.SessionId != identity.SessionId || request.RoleId != identity.RoleId ||
+                    request.InstanceId != identity.InstanceId || request.ClaimEpoch != identity.ClaimEpoch ||
+                    request.TransitionEpoch != identity.TransitionEpoch)) ||
+                !state.IsAdministrativeIdentityCurrent(identity, key))
+                return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局身份已变化，请重新同步。" }, statusCode: 409);
             var actionContext = new TabletActionContext(request.SessionId, request.ContentGeneration.Value,
                 request.PhaseId, request.ExpectedRevision.Value, request.OperationId);
-            var result = await admin.ExecuteAsync(request.Action, request.PackageId, actionContext,
-                () => state.IsAdmin(key) && state.ContentGeneration == actionContext.ContentGeneration, context.RequestAborted);
+            var result = request.Action == "transfer"
+                ? await admin.TransferAsync(actionContext,
+                    () => request.TargetDeviceId is not null && state.TryTransferAdmin(key, request.TargetDeviceId, identity), context.RequestAborted)
+                : await admin.ExecuteAsync(request.Action,
+                    request.Action is "confirm-correction" or "dismiss-correction" ? request.CorrectionId : request.PackageId, actionContext,
+                    () => state.IsAdministrativeIdentityCurrent(identity, key), context.RequestAborted);
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
         });
     }

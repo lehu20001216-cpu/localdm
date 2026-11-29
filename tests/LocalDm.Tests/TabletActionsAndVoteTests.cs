@@ -89,6 +89,8 @@ public sealed class TabletActionsAndVoteTests
     private sealed class RecordingAdministration : ITabletAdministration
     {
         public int Calls { get; private set; }
+        public Task<TabletFlowActionResult> TransferAsync(TabletActionContext context, Func<bool> transfer, CancellationToken cancellationToken) =>
+            Task.FromResult(transfer() ? new TabletFlowActionResult(true, "COMMITTED", "完成", 200) : new TabletFlowActionResult(false, "STALE_SESSION", "状态已变", 409));
         public Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<TabletPackageOption>>([new("pkg", "测试剧本", 3)]);
         public Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,
@@ -97,6 +99,152 @@ public sealed class TabletActionsAndVoteTests
             if (!authorized()) return Task.FromResult(new TabletFlowActionResult(false, "STALE_CONTEXT", "状态已变", 409));
             Calls++;
             return Task.FromResult(new TabletFlowActionResult(true, "COMMITTED", "完成", 200));
+        }
+    }
+
+    [Fact]
+    public async Task First_explicit_join_grants_admin_persists_and_clear_allows_next_join()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-first-admin-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var grantPath = Path.Combine(root, "grants.json");
+        const string firstKey = "app-firstdevice123456";
+        const string nextKey = "app-nextdevice1234567";
+        const string firstSecret = "0123456789abcdef0123456789abcdef";
+        const string nextSecret = "abcdef0123456789abcdef0123456789";
+        var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl], root, grantStorePath: grantPath,
+            administration: new RecordingAdministration());
+        try
+        {
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            using var first = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using var next = new HttpClient { BaseAddress = first.BaseAddress };
+            first.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, firstKey[4..]);
+            first.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, firstSecret);
+            next.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, nextKey[4..]);
+            next.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, nextSecret);
+            Assert.Equal(HttpStatusCode.OK, (await first.PostAsync("/tablet/join", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await next.PostAsync("/tablet/join", null, ct)).StatusCode);
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            Assert.True(state.IsAdmin(firstKey));
+            Assert.False(state.IsAdmin(nextKey));
+            Assert.Equal(1, state.AdminCount);
+            // Existing dictionary format remains readable by a newly started host.
+            var oldFormat = await File.ReadAllTextAsync(Path.Combine(root, "tablet-admins.json"), ct);
+            var persisted = JsonSerializer.Deserialize<Dictionary<string, string>>(oldFormat);
+            Assert.NotNull(persisted);
+            Assert.Single(persisted);
+            var restored = new TabletSpikeState(new FakeTabletContent(), grantPath);
+            Assert.True(restored.AuthenticateDevice(firstKey, firstSecret));
+            Assert.True(restored.IsAdmin(firstKey));
+            Assert.True(restored.AuthenticateDevice(nextKey, nextSecret));
+            Assert.False(restored.TryGrantFirstAdmin(nextKey));
+            var target = Assert.Single(state.ConnectedDevices(firstKey), d => !d.IsSelf);
+            Assert.True(state.TryTransferAdmin(firstKey, target.Id, state.CaptureCurrentTaskIdentity(firstKey)));
+            Assert.False(state.IsAdmin(firstKey));
+            Assert.True(state.IsAdmin(nextKey));
+            Assert.False(state.TryTransferAdmin(firstKey, target.Id, state.CaptureCurrentTaskIdentity(firstKey)));
+            var transferred = new TabletSpikeState(new FakeTabletContent(), grantPath);
+            Assert.True(transferred.AuthenticateDevice(firstKey, firstSecret));
+            Assert.True(transferred.AuthenticateDevice(nextKey, nextSecret));
+            Assert.False(transferred.IsAdmin(firstKey));
+            Assert.True(transferred.IsAdmin(nextKey));
+            Assert.True(state.ClearAdmins());
+            await first.GetAsync("/tablet/catalog", ct);
+            Assert.Equal(0, state.AdminCount);
+            Assert.Equal(HttpStatusCode.OK, (await next.PostAsync("/tablet/join", null, ct)).StatusCode);
+            Assert.True(state.IsAdmin(nextKey));
+            Assert.False(state.IsAdmin(firstKey));
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Lobby_catalog_and_identification_expose_only_public_contracts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-lobby-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var content = new SwitchableTabletContent();
+        var service = new RecordingAdministration();
+        var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl], root, administration: service);
+        try
+        {
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            using var anonymous = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using (var marker = JsonDocument.Parse(await anonymous.GetStringAsync("/tablet/identify", ct)))
+            {
+                Assert.Equal(new[] { "app", "version" }, marker.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+                Assert.Equal("localdm", marker.RootElement.GetProperty("app").GetString());
+            }
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/tablet/packages", ct)).StatusCode);
+            using var client = new HttpClient { BaseAddress = anonymous.BaseAddress };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "lobbyadmindevice12345");
+            client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, "lobbyadminsecret0123456789abcdef0123456789abcdef");
+            (await client.PostAsync("/tablet/join", null, ct)).EnsureSuccessStatusCode();
+            using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            var cat = catalog.RootElement;
+            Assert.Equal("None", cat.GetProperty("storyState").GetString());
+            Assert.Empty(cat.GetProperty("roles").EnumerateArray());
+            Assert.Empty(cat.GetProperty("cards").EnumerateArray());
+            using var list = JsonDocument.Parse(await client.GetStringAsync("/tablet/packages", ct));
+            Assert.Equal(new[] { "ok", "packages" }, list.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+            var item = Assert.Single(list.RootElement.GetProperty("packages").EnumerateArray().ToArray());
+            Assert.Equal(new[] { "durationMinutes", "id", "playerCount", "roles", "synopsis", "title" },
+                item.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+            var identity = cat.GetProperty("taskIdentity");
+            var old = new
+            {
+                action = "open", packageId = "pkg", sessionId = "",
+                contentGeneration = identity.GetProperty("generation").GetInt32(),
+                phaseId = "", expectedRevision = 0, operationId = "old-lobby-operation",
+                roleId = identity.GetProperty("roleId").GetString(),
+                claimEpoch = identity.GetProperty("claimEpoch").GetInt64(),
+                transitionEpoch = identity.GetProperty("transitionEpoch").GetInt64(),
+                instanceId = identity.GetProperty("instanceId").GetString()
+            };
+            (await client.PostAsJsonAsync("/tablet/administration", old, ct)).EnsureSuccessStatusCode();
+            content.Set(new FakeTabletContent());
+            content.SetNone();
+            var stale = await client.PostAsJsonAsync("/tablet/administration", old, ct);
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            using var error = JsonDocument.Parse(await stale.Content.ReadAsStringAsync(ct));
+            Assert.Equal("STALE_SESSION", error.RootElement.GetProperty("code").GetString());
+            Assert.Equal(1, service.Calls);
+            using var next = new HttpClient { BaseAddress = anonymous.BaseAddress };
+            next.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "lobbynextdevice12345");
+            next.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, "lobbynextsecret0123456789abcdef0123456789abcdef");
+            (await next.PostAsync("/tablet/join", null, ct)).EnsureSuccessStatusCode();
+            using var currentCatalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            var currentIdentity = currentCatalog.RootElement.GetProperty("taskIdentity");
+            var target = Assert.Single(currentCatalog.RootElement.GetProperty("devices").EnumerateArray(), d => !d.GetProperty("isSelf").GetBoolean());
+            (await client.PostAsJsonAsync("/tablet/administration", new
+            {
+                action = "transfer", targetDeviceId = target.GetProperty("id").GetString(), sessionId = "",
+                contentGeneration = currentIdentity.GetProperty("generation").GetInt32(), phaseId = "", expectedRevision = 0,
+                operationId = "transfer-lobby", roleId = currentIdentity.GetProperty("roleId").GetString(),
+                claimEpoch = currentIdentity.GetProperty("claimEpoch").GetInt64(),
+                transitionEpoch = currentIdentity.GetProperty("transitionEpoch").GetInt64(),
+                instanceId = currentIdentity.GetProperty("instanceId").GetString()
+            }, ct)).EnsureSuccessStatusCode();
+            using var former = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            using var successor = JsonDocument.Parse(await next.GetStringAsync("/tablet/catalog", ct));
+            Assert.False(former.RootElement.GetProperty("isAdmin").GetBoolean());
+            Assert.True(successor.RootElement.GetProperty("isAdmin").GetBoolean());
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
         }
     }
 
@@ -116,7 +264,28 @@ public sealed class TabletActionsAndVoteTests
             client.DefaultRequestHeaders.Add("X-LocalDm-Device", "admintestdevice12345");
             client.DefaultRequestHeaders.Add("X-LocalDm-Secret", "admintestsecret0123456789abcdef0123456789abcdef");
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/packages", ct)).StatusCode);
+            using (var publicList = JsonDocument.Parse(await client.GetStringAsync("/tablet/packages", ct)))
+            {
+                Assert.Equal(new[] { "ok", "packages" }, publicList.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+                var option = Assert.Single(publicList.RootElement.GetProperty("packages").EnumerateArray().ToArray());
+                Assert.Equal(new[] { "durationMinutes", "id", "playerCount", "roles", "synopsis", "title" },
+                    option.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+            }
+            var rejected = await client.PostAsJsonAsync("/tablet/administration", new {
+                action = "open", packageId = "pkg", sessionId = "s", contentGeneration = 0,
+                phaseId = "p", expectedRevision = 1, operationId = "unauthorized"
+            }, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, rejected.StatusCode);
+            foreach (var action in new[] { "end", "opening", "ask-status", "ask-rules", "replay", "confirm-correction", "dismiss-correction", "transfer" })
+            {
+                var forbidden = await client.PostAsJsonAsync("/tablet/administration", new
+                {
+                    action, sessionId = "s", contentGeneration = 0, phaseId = "p",
+                    expectedRevision = 1, operationId = Guid.NewGuid().ToString("N")
+                }, ct);
+                Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            }
+            Assert.Equal(0, admin.Calls);
             Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin("r1", true));
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/packages", ct)).StatusCode);
             foreach (var action in new[] { "open", "restart" })
@@ -335,7 +504,7 @@ public sealed class TabletActionsAndVoteTests
                 Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await normalClient.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync("/tablet/packages", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await normalClient.GetAsync("/tablet/packages", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await normalClient.GetAsync("/tablet/packages", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.Forbidden, (await normalClient.PostAsJsonAsync("/tablet/flow", new
                 {
                     kind = TabletUiControlKind.Advance, operationId = "op-n1", sessionId = "s-cred",
@@ -390,7 +559,7 @@ public sealed class TabletActionsAndVoteTests
                 Assert.Equal(0, state2.AdminCount);
                 using (var catRevoked = JsonDocument.Parse(await realAdmin.GetStringAsync("/tablet/catalog", ct)))
                     Assert.False(catRevoked.RootElement.GetProperty("isAdmin").GetBoolean());
-                Assert.Equal(HttpStatusCode.Forbidden, (await realAdmin.GetAsync("/tablet/packages", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await realAdmin.GetAsync("/tablet/packages", ct)).StatusCode);
             }
             finally
             {

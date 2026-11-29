@@ -5,6 +5,7 @@ using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
+using LocalDm.Tablet;
 
 namespace LocalDm.App.PcUi;
 
@@ -44,6 +45,26 @@ public static class LibraryPreviewProjection
         var phases = package.Phases.Select((_, index) => new PcPreviewPhase($"流程环节 {index + 1}")).ToArray();
         return new PcLibraryPreview(new PcPackageKey(package.PackageId, package.Version, package.Identity),
             package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases);
+    }
+
+    /// <summary>Tablet lobby whitelist. Reuse the desktop preview's approval checks;
+    /// never serialize its phase list, source references, material counts or package key.</summary>
+    public static TabletPackageOption CreateTabletOption(LibraryPackageRow row)
+    {
+        var preview = Create(row);
+        var package = row.Package;
+        var assetsDir = string.IsNullOrWhiteSpace(row.FilePath) ? null : TabletMaterials.AssetsDirectory(row.FilePath);
+        var roles = preview.Roles.Select((role, index) =>
+        {
+            if (string.IsNullOrWhiteSpace(role.Description)) return null;
+            var image = assetsDir is not null
+                ? PublicIntroService.TryRenderRoleImageDataUrl(package, package.Roles[index].RoleId, assetsDir, 360)
+                : null;
+            return new TabletPublicPreviewRole(role.Name, role.Description, image);
+        }).OfType<TabletPublicPreviewRole>().ToArray();
+        // ScriptPackage currently has no approved duration field; never estimate from private material.
+        return new TabletPackageOption(package.PackageId, preview.Title, preview.PlayerCount,
+            DurationMinutes: null, Synopsis: preview.Synopsis, Roles: roles);
     }
 
     public static PcLibraryPreview? Find(IReadOnlyList<LibraryPackageRow> rows, PcPackageKey key)

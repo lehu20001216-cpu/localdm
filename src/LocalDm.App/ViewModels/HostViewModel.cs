@@ -63,6 +63,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private CorrectionKind? _pendingCorrection;
     private int _pendingRevision;
 
+    public string? PendingCorrectionId { get; private set; }
     public bool HasPendingCorrection => _pendingCorrection is not null;
     public string PendingCorrectionText => _pendingCorrection switch
     {
@@ -775,6 +776,40 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// 重新开始：删掉这一局的存档、事件、对话与公开消息，再按新局装载（回到「开始这一局」之前）。
     /// 只在主持人确认后调用；平板复位由调用方包在外面。
     /// </summary>
+    public async Task EndSessionAsync()
+    {
+        if (_store is not SessionStore store || _session.Package is not { } package ||
+            _session.Session is not { } current || _session.Busy || IsBusy || IsListening || _dictationBusy)
+            throw new InvalidOperationException("当前不能结束本局。");
+        _session.SetNarrationBusy(true);
+        try
+        {
+            await SessionExport.ArchiveAsync(store, current.SessionId, package.Title, CancellationToken.None);
+            if (_publicFeed is not null) await _publicFeed.DiscardAsync();
+            _generation++;
+            await _conversationSaveGate.WaitAsync();
+            try
+            {
+                await store.DeleteSessionAsync(current.SessionId, CancellationToken.None);
+                _conversationSessionId = null;
+                _conversation = new DmConversation();
+            }
+            finally { _conversationSaveGate.Release(); }
+            _director.ResetToIdle();
+            SpeechState = SpeechState.Idle;
+            SetPendingCorrection(null);
+            _activePendingPackage = null;
+            _session.Detach();
+            Messages.Clear();
+            InputText = string.Empty;
+            ShowPublicHandbook = false;
+            ShowMaterials = false;
+            RefreshContextUsage();
+            Status = "本局已归档，等待选择下一本剧本。";
+        }
+        finally { _session.SetNarrationBusy(false); }
+    }
+
     public async Task RestartPackageAsync(ScriptPackage package)
     {
         SetPendingCorrection(null);
@@ -1797,6 +1832,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private void SetPendingCorrection(CorrectionKind? kind)
     {
         _pendingCorrection = kind;
+        PendingCorrectionId = kind is null ? null : Guid.NewGuid().ToString("N");
         OnPropertyChanged(nameof(HasPendingCorrection));
         OnPropertyChanged(nameof(PendingCorrectionText));
         ConfirmCorrectionCommand.RaiseCanExecuteChanged();

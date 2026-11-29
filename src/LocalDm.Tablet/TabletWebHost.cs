@@ -87,7 +87,7 @@ public static partial class TabletWebHost
         }
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/tablet"))
+            if (context.Request.Path.StartsWithSegments("/tablet") && context.Request.Path != "/tablet/identify")
             {
                 var deviceKey = TabletSessions.KeyFor(context);
                 if (deviceKey is not null && !context.RequestServices.GetRequiredService<TabletSpikeState>()
@@ -127,6 +127,11 @@ public static partial class TabletWebHost
             await next(context);
         });
         app.UseAntiforgery();
+        app.MapGet("/tablet/identify", () => Results.Json(new
+        {
+            app = "localdm",
+            version = typeof(TabletWebHost).Assembly.GetName().Version?.ToString() ?? "unknown"
+        }));
 
         // Debug 下 wwwroot 留在源目录；内容根指到输出目录时把它作为静态文件源。
         // blazor.web.js 在 Debug 输出里不存在（只在 publish 产物里），
@@ -253,11 +258,16 @@ public static partial class TabletWebHost
                         return Results.Json(new { resyncRequired = true });
                     }
                     state.JoinCurrentSession(key, liveId);
+                    state.TouchDevice(key);
+                    var devices = state.ConnectedDevices(key);
+                    var taskIdentity = state.CaptureTaskIdentity(liveId, key);
+                    if (identity != state.CaptureTaskIdentity(liveId))
+                        return Results.Json(new { resyncRequired = true });
                     return Results.Json(new
                     {
                         storyTitle, publicSynopsis, storyState = storyState.ToString(),
                         generation = identity.Generation, sessionId = identity.SessionId,
-                        roles, cards, claimedRoles, mine, isAdmin, cardViews,
+                        roles, cards, claimedRoles, mine, isAdmin, cardViews, taskIdentity, devices,
                     });
                 },
                 context.RequestAborted);
@@ -624,7 +634,9 @@ public static partial class TabletWebHost
                 context.RequestAborted);
             var expectedIdentity = initialIdentity ?? new TabletTaskIdentity(snapshot.SessionId, initialGeneration);
             var resyncRequired = expectedIdentity != liveIdentity
-                || !string.Equals(snapshot.SessionId, liveIdentity.SessionId, StringComparison.Ordinal);
+                || !string.Equals(snapshot.SessionId, liveIdentity.SessionId, StringComparison.Ordinal)
+                || state.StoryState != TabletStoryState.Ready
+                || state.Content is SwitchableTabletContent transitioning && transitioning.IsTransitioning;
             if (resyncRequired)
             {
                 // 即使重开沿用相同存档 ID，也绝不把上一代消息标成新代消息。
@@ -694,7 +706,8 @@ public static partial class TabletWebHost
                     {
                         return Results.Json(new { resyncRequired = true });
                     }
-                    if (projection is null)
+                    if (projection is null || state.StoryState != TabletStoryState.Ready ||
+                        state.Content is SwitchableTabletContent switching && switching.IsTransitioning)
                     {
                         return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局" }, statusCode: 404);
                     }
@@ -709,6 +722,7 @@ public static partial class TabletWebHost
                     var enriched = enrichedBase with
                     {
                         Controls = state.IsAdmin(key) ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
+                        HostActions = state.IsAdmin(key) ? projection.HostActions : null,
                         VoteProgress = coordinator.GetProgress(enrichedBase, allRoles),
                         PublicGuideCount = innerContent.PublicHandbookPageCount,
                         ReviewUnlocked = true,

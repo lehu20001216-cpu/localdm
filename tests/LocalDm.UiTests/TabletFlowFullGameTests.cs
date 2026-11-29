@@ -9,6 +9,9 @@ using LocalDm.App.Demo;
 using LocalDm.App.ViewModels;
 using LocalDm.Infrastructure.Storage;
 using LocalDm.Core.Tablet;
+using LocalDm.Core.Domain;
+using LocalDm.Core.Game;
+using LocalDm.Core.Hosting;
 using LocalDm.Tablet;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -82,6 +85,133 @@ public sealed class TabletFlowFullGameTests
             }
         });
     }
+    [Fact]
+    public async Task Tablet_host_commands_end_and_reopen_use_the_real_desktop_view_models()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TabletSpeechE2ETests.TempRoot();
+            var store = new SessionStore(Path.Combine(root.Path, "sessions.db"));
+            await store.InitializeAsync(CancellationToken.None);
+            var gateway = new TabletSpeechE2ETests.GatedGateway();
+            gateway.Gate.TrySetResult();
+            var tts = new SilentTts();
+            var settings = ToolSettings.Default with { ModelId = "ui-test-model", AutoRead = false };
+            using var host = new HostViewModel(new HostDirector(gateway, tts), () => settings,
+                new HostIntentRouter(), new CommandDispatcher(store), store, tts);
+            var package = DemoPackage.Create();
+            await host.LoadPackageAsync(package);
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            var content = new SwitchableTabletContent();
+            content.Set(new FivePlayerContent());
+            var packagesDir = Path.Combine(root.Path, "packages");
+            Directory.CreateDirectory(packagesDir);
+            await File.WriteAllTextAsync(Path.Combine(packagesDir, "demo.json"), JsonSerializer.Serialize(package));
+            var library = new LibraryViewModel(packagesDir);
+            await library.LoadAsync(CancellationToken.None);
+            var bridge = new TabletAdministrationBridge(library, host.Session, dispatcher,
+                async selected => { await host.LoadPackageAsync(selected); content.Set(new FivePlayerContent()); },
+                async selected => { await host.RestartPackageAsync(selected); content.Set(new FivePlayerContent()); })
+            {
+                Host = host,
+                EndSession = async () =>
+                {
+                    content.BeginSessionTransition();
+                    try { await host.EndSessionAsync(); content.SetNone(); }
+                    finally { content.EndSessionTransition(); }
+                }
+            };
+            var feed = new CurrentSessionPublicFeedSource(store, () => host.Session, dispatcher);
+            var port = TabletSpeechE2ETests.FreePort();
+            var app = TabletWebHost.Create(content, feed, ["--urls", $"http://127.0.0.1:{port}"], root.Path,
+                ui: new CurrentSessionTabletUiSource(feed, () => host.Session, dispatcher) { Host = host },
+                flow: new TabletFlowBridge(host.Session, dispatcher), administration: bridge);
+            await app.StartAsync();
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add("X-LocalDm-Device", "lobbyfullgameadmin12345");
+                client.DefaultRequestHeaders.Add("X-LocalDm-Secret", "lobbyfullgameadminsecret0123456789abcdef0123456789");
+                (await client.PostAsync("tablet/join", null)).EnsureSuccessStatusCode();
+                (await client.PostAsync("tablet/claim?roleId=role-1", null)).EnsureSuccessStatusCode();
+                async Task<object> Body(string action, bool lobby = false, string? target = null)
+                {
+                    using var catalog = await client.GetFromJsonAsync<JsonDocument>("tablet/catalog");
+                    var identity = catalog!.RootElement.GetProperty("taskIdentity");
+                    using var ui = lobby ? null : await client.GetFromJsonAsync<JsonDocument>("tablet/ui");
+                    var p = ui?.RootElement;
+                    return new
+                    {
+                        action, packageId = target, sessionId = identity.GetProperty("sessionId").GetString(),
+                        contentGeneration = identity.GetProperty("generation").GetInt32(),
+                        phaseId = p?.GetProperty("phaseId").GetString() ?? "",
+                        expectedRevision = p?.GetProperty("revision").GetInt32() ?? 0,
+                        operationId = Guid.NewGuid().ToString("N"),
+                        roleId = identity.GetProperty("roleId").GetString(),
+                        claimEpoch = identity.GetProperty("claimEpoch").GetInt64(),
+                        transitionEpoch = identity.GetProperty("transitionEpoch").GetInt64(),
+                        instanceId = identity.GetProperty("instanceId").GetString(),
+                        correctionId = host.PendingCorrectionId
+                    };
+                }
+                async Task Run(string action)
+                {
+                    var body = await Body(action);
+                    (await client.PostAsJsonAsync("tablet/administration", body)).EnsureSuccessStatusCode();
+                    await TabletSpeechE2ETests.WaitUntilAsync(() => !host.IsBusy && !host.Session.Busy);
+                }
+
+                host.Session.StartCommand.Execute(null);
+                await TabletSpeechE2ETests.WaitUntilAsync(() => host.Session.SessionStateText == "Playing" && !host.Session.Busy && !host.IsBusy);
+                foreach (var action in new[] { "opening", "ask-status", "ask-rules" })
+                {
+                    var before = gateway.CompletionCount;
+                    await Run(action);
+                    await TabletSpeechE2ETests.WaitUntilAsync(() => gateway.CompletionCount > before && !host.IsBusy);
+                }
+                var replays = tts.ReplayCount;
+                await Run("replay");
+                await TabletSpeechE2ETests.WaitUntilAsync(() => tts.ReplayCount > replays);
+
+                host.Session.AdvanceCommand.Execute(null);
+                await TabletSpeechE2ETests.WaitUntilAsync(() => host.Session.PhaseTitle == "搜证" && !host.Session.Busy && !host.IsBusy);
+                gateway.Reply = "合成纠错提议。\n" + CorrectionProposal.RevertTag;
+                await Run("ask-status");
+                await TabletSpeechE2ETests.WaitUntilAsync(() => host.HasPendingCorrection && !host.IsBusy);
+                await Run("dismiss-correction");
+                Assert.False(host.HasPendingCorrection);
+                await Run("ask-status");
+                await TabletSpeechE2ETests.WaitUntilAsync(() => host.HasPendingCorrection && !host.IsBusy);
+                gateway.Reply = "合成主持回复。";
+                await Run("confirm-correction");
+                await TabletSpeechE2ETests.WaitUntilAsync(() => host.Session.PhaseTitle == "阅本" && !host.Session.Busy);
+                Assert.False(host.HasPendingCorrection);
+
+                var old = await Body("end");
+                (await client.PostAsJsonAsync("tablet/administration", old)).EnsureSuccessStatusCode();
+                Assert.Null(host.Session.Session);
+                using (var cat = await client.GetFromJsonAsync<JsonDocument>("tablet/catalog"))
+                {
+                    Assert.Equal("None", cat!.RootElement.GetProperty("storyState").GetString());
+                    Assert.True(cat.RootElement.GetProperty("isAdmin").GetBoolean());
+                    Assert.Equal("", cat.RootElement.GetProperty("mine").GetString());
+                }
+                Assert.Equal(System.Net.HttpStatusCode.Conflict,
+                    (await client.PostAsJsonAsync("tablet/administration", old)).StatusCode);
+                (await client.PostAsJsonAsync("tablet/administration", await Body("open", lobby: true, target: package.PackageId))).EnsureSuccessStatusCode();
+                Assert.Equal("Prepared", host.Session.SessionStateText);
+                using var reopened = await client.GetFromJsonAsync<JsonDocument>("tablet/catalog");
+                Assert.Equal("Ready", reopened!.RootElement.GetProperty("storyState").GetString());
+                Assert.Equal("", reopened.RootElement.GetProperty("mine").GetString());
+            }
+            finally
+            {
+                await app.StopAsync();
+                await app.DisposeAsync();
+            }
+        });
+    }
+
     [Fact]
     public async Task Synthetic_game_runs_through_http()
     {

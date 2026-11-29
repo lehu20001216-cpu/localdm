@@ -524,6 +524,26 @@ public sealed class SessionViewModel : ObservableObject
     private bool IsCurrentPhaseReveal => _projection?.CurrentPhase.PhaseId is { } id
                                          && _package?.Phases.FirstOrDefault(p => p.PhaseId == id)?.IsRevealPhase == true;
 
+    public void Detach()
+    {
+        _package = null;
+        _projection = null;
+        _correctingVote = false;
+        PhaseRail.Clear();
+        PhaseConditions.Clear();
+        PendingMaterials.Clear();
+        ReleasedMaterials.Clear();
+        SetRestartConfirming(false);
+        RefreshTruthBlocks();
+        OnPropertyChanged(nameof(Projection));
+        OnPropertyChanged(nameof(Package));
+        OnPropertyChanged(nameof(PhaseTitle));
+        OnPropertyChanged(nameof(SessionStateText));
+        OnPropertyChanged(nameof(Revision));
+        OnPropertyChanged(nameof(HasRevealedText));
+        OnPropertyChanged(string.Empty);
+    }
+
     public void Attach(ScriptPackage package, Session session)
     {
         _correctingVote = false;

@@ -1,5 +1,6 @@
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
+using LocalDm.App.PcUi;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
@@ -11,11 +12,81 @@ public sealed class TabletAdministrationBridge(
     Func<ScriptPackage, Task> open, Func<ScriptPackage, Task> restart) : ITabletAdministration
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    public Func<Task>? EndSession { get; init; }
+    public HostViewModel? Host { get; init; }
+    private readonly HashSet<string> _hostOperations = new(StringComparer.Ordinal);
+    private int _hostGeneration = -1;
+
+    public static TabletHostActions ReadHostActions(HostViewModel host) => new(
+        host.ShowOpeningSpeech && host.OpeningSpeechCommand.CanExecute(null),
+        host.ShowSuggestions && host.AskStatusCommand.CanExecute(null),
+        host.ShowSuggestions && host.AskRulesCommand.CanExecute(null),
+        !host.IsBusy && host.Messages.Any(m => m.CanReplay && !m.IsLocalOnly && m.ReplayCommand?.CanExecute(null) == true),
+        host.HasPendingCorrection && host.ConfirmCorrectionCommand.CanExecute(null),
+        host.HasPendingCorrection && !host.IsBusy,
+        host.PendingCorrectionId, host.HasPendingCorrection ? host.PendingCorrectionText : null);
+
+    private TabletFlowActionResult ExecuteHostAction(string action, string? correctionId, TabletActionContext context)
+    {
+        var host = Host;
+        if (host is null || host.IsBusy)
+            return new(false, "BUSY", "主持暂不可操作。", 409);
+        if (action is "confirm-correction" or "dismiss-correction" &&
+            (correctionId is null || correctionId != host.PendingCorrectionId))
+            return new(false, "STALE_CONTEXT", "纠错提议已变化，请重新同步。", 409);
+        var last = host.Messages.LastOrDefault(m => m.CanReplay && !m.IsLocalOnly && m.ReplayCommand is not null);
+        var command = action switch
+        {
+            "opening" when host.ShowOpeningSpeech => host.OpeningSpeechCommand,
+            "ask-status" when host.ShowSuggestions => host.AskStatusCommand,
+            "ask-rules" when host.ShowSuggestions => host.AskRulesCommand,
+            "replay" => last?.ReplayCommand,
+            "confirm-correction" when host.HasPendingCorrection => host.ConfirmCorrectionCommand,
+            "dismiss-correction" when host.HasPendingCorrection => host.DismissCorrectionCommand,
+            _ => null
+        };
+        if (_hostGeneration != context.ContentGeneration)
+        {
+            _hostGeneration = context.ContentGeneration;
+            _hostOperations.Clear();
+        }
+        if (_hostOperations.Contains(context.OperationId))
+            return new(true, "COMMITTED", "操作已提交。", 200);
+        if (command is null || !command.CanExecute(null))
+            return new(false, "UNAVAILABLE", "当前没有可执行的主持操作。", 409);
+        if (_hostOperations.Count >= 4096)
+            return new(false, "LIMIT", "本局主持操作次数达到上限。", 409);
+        _hostOperations.Add(context.OperationId);
+        command.Execute(null);
+        return new(true, "COMMITTED", "主持操作已提交。", 200);
+    }
 
     public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
         await dispatcher.InvokeAsync<IReadOnlyList<TabletPackageOption>>(
-            () => library.Packages.Where(p => p.CanStart).Select(p => new TabletPackageOption(p.PackageId, p.Title, p.PlayerCount)).ToArray(),
+            () => library.Packages.Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
+                .Select(LibraryPreviewProjection.CreateTabletOption).ToArray(),
             DispatcherPriority.Normal, cancellationToken);
+
+    public async Task<TabletFlowActionResult> TransferAsync(TabletActionContext context, Func<bool> transfer,
+        CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            return await dispatcher.InvokeAsync(() =>
+            {
+                var p = session.Projection;
+                var lobby = context.PhaseId.Length == 0 && context.ExpectedRevision == 0;
+                var current = lobby
+                    ? (p?.SessionId ?? string.Empty) == context.SessionId
+                    : p is not null && p.SessionId == context.SessionId && p.CurrentPhase.PhaseId == context.PhaseId && p.Revision == context.ExpectedRevision;
+                return current && transfer()
+                    ? new TabletFlowActionResult(true, "COMMITTED", "管理员已转让。", 200)
+                    : new TabletFlowActionResult(false, "STALE_SESSION", "设备或对局状态已变化。", 409);
+            }, DispatcherPriority.Normal, cancellationToken);
+        }
+        finally { _gate.Release(); }
+    }
 
     public async Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,
         Func<bool> authorized, CancellationToken cancellationToken)
@@ -26,11 +97,21 @@ public sealed class TabletAdministrationBridge(
             var task = await dispatcher.InvokeAsync(async () =>
             {
                 var p = session.Projection;
-                if (!authorized() || p is null || p.SessionId != context.SessionId ||
-                    p.CurrentPhase.PhaseId != context.PhaseId || p.Revision != context.ExpectedRevision)
+                var lobby = action == "open" && (p?.SessionId ?? string.Empty) == context.SessionId &&
+                    context.PhaseId.Length == 0 && context.ExpectedRevision == 0;
+                if (!authorized() || (!lobby && (p is null || p.SessionId != context.SessionId ||
+                    p.CurrentPhase.PhaseId != context.PhaseId || p.Revision != context.ExpectedRevision)))
                     return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态或管理员权限已变化，请刷新后重试。", 409);
                 if (session.Busy)
                     return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
+                if (action is "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction")
+                    return ExecuteHostAction(action, packageId, context);
+                if (action == "end")
+                {
+                    if (EndSession is null) return new TabletFlowActionResult(false, "UNAVAILABLE", "当前不能结束本局。", 409);
+                    await EndSession();
+                    return new TabletFlowActionResult(true, "COMMITTED", "已结束本局，返回大厅。", 200);
+                }
                 var package = action == "restart" ? session.Package : library.Packages.FirstOrDefault(x => x.CanStart && x.PackageId == packageId)?.Package;
                 if (package is null)
                     return new TabletFlowActionResult(false, "NOT_FOUND", "剧本不可用。", 404);
@@ -38,6 +119,10 @@ public sealed class TabletAdministrationBridge(
                 return new TabletFlowActionResult(true, "COMMITTED", "操作完成，请重新认领角色。", 200);
             }, DispatcherPriority.Normal, cancellationToken);
             return await task;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new TabletFlowActionResult(false, "FAILED", "操作未完成，请刷新后检查本局状态。", 409);
         }
         finally { _gate.Release(); }
     }
