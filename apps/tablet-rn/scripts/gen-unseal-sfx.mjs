@@ -68,45 +68,19 @@ function tone(buf, t, type, f0, f1, d, pk, a = 0.005) {
 }
 
 const SFX = {
-  fire(b) {
-    noise(b, 0, 0.6, 'bandpass', 300, 1900, 0.42, 0.06, 1.3);
-    for (let i = 0; i < 6; i++) noise(b, R(0.05, 0.5), 0.02, 'highpass', 3000, 0, 0.25, 0.002);
-  },
-  ice(b) {
-    noise(b, 0.36, 0.09, 'highpass', 4200, 0, 0.35, 0.002);
-    for (let i = 0; i < 6; i++) tone(b, 0.36 + R(0, 0.13), 'sine', R(2300, 4300), 0, R(0.08, 0.18), 0.13);
-    tone(b, 0, 'sine', 5200, 6400, 0.3, 0.03, 0.2);
+  open(b) {
+    for (let i = 0; i < Math.floor(0.605 * SR); i++) {
+      const t = i / SR;
+      const envelope = Math.min(1, t / 0.005) * Math.exp(-Math.max(0, t - 0.005) * 8);
+      b[i] += envelope * (Math.sin(2 * Math.PI * 1320 * t) + 0.4 * Math.sin(2 * Math.PI * 1980 * t));
+    }
   },
   meteor(b) {
     noise(b, 0, 0.3, 'bandpass', 2600, 380, 0.32, 0.04, 2);
     tone(b, 0.31, 'sine', 130, 38, 0.32, 0.75);
     noise(b, 0.31, 0.22, 'lowpass', 700, 0, 0.45, 0.003);
   },
-  wax(b) {
-    tone(b, 0, 'sine', 150, 60, 0.16, 0.55);
-    noise(b, 0.2, 0.08, 'lowpass', 900, 0, 0.3, 0.002);
-    tone(b, 0.21, 'triangle', 1318, 0, 0.7, 0.16);
-    tone(b, 0.21, 'sine', 2637, 0, 0.45, 0.05);
-  },
-  ink(b) {
-    noise(b, 0, 0.38, 'lowpass', 420, 180, 0.42, 0.05);
-    tone(b, 0.02, 'sine', 95, 52, 0.4, 0.32, 0.03);
-  },
-  bolt(b) {
-    noise(b, 0.12, 0.05, 'highpass', 2500, 0, 0.55, 0.001);
-    noise(b, 0.13, 0.6, 'lowpass', 1400, 180, 0.75, 0.004);
-    tone(b, 0.13, 'sine', 70, 35, 0.5, 0.4);
-  },
-  // 蓄力：200 -> 460Hz 上升正弦，0.1s 渐入后保持（HTML 里 0.06，文件里放大 3 倍以便和其他音效等响）
-  charge(b) {
-    const n = Math.floor(0.7 * SR);
-    let ph = 0;
-    for (let i = 0; i < n; i++) {
-      const x = i / SR;
-      ph += sweep(x, 0.65, 200, 460) / SR;
-      b[i] += Math.sin(2 * Math.PI * ph) * Math.min(1, x / 0.1) * 0.18;
-    }
-  },
+
 };
 
 function wav(samples) {
@@ -130,7 +104,7 @@ for (const [name, gen] of Object.entries(SFX)) {
   for (let i = 0; i < fade; i++) out[len - 1 - i] *= i / fade; // 截断处淡出，避免爆音
   // 各音效归一到相近响度（蓄力音更轻），播放音量交给 sfx.ts
   const peak0 = out.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-  const target = name === 'charge' ? 0.3 : 0.7;
+  const target = name === 'open' ? Math.pow(10, -18 / 20) : 0.7;
   out.forEach((v, i) => (out[i] = (v / peak0) * target));
   const peak = target;
   writeFileSync(join(OUT, `unseal-${name}.wav`), wav(out));

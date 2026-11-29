@@ -4,13 +4,8 @@ import type { UnsealKind } from './kinds';
 // 由 scripts/gen-unseal-sfx.mjs 离线合成；iOS 默认遵循静音开关
 /* eslint-disable @typescript-eslint/no-require-imports */
 const SRC = {
-  fire: require('../../../assets/sfx/unseal-fire.wav'),
-  ice: require('../../../assets/sfx/unseal-ice.wav'),
   meteor: require('../../../assets/sfx/unseal-meteor.wav'),
-  wax: require('../../../assets/sfx/unseal-wax.wav'),
-  ink: require('../../../assets/sfx/unseal-ink.wav'),
-  bolt: require('../../../assets/sfx/unseal-bolt.wav'),
-  charge: require('../../../assets/sfx/unseal-charge.wav'),
+  open: require('../../../assets/sfx/unseal-open.wav'),
 } as const;
 
 const VOLUME = 0.8;
@@ -46,12 +41,5 @@ function play(name: keyof typeof SRC) {
   }
 }
 
+export const playOpenSfx = () => play('open');
 export const playUnsealSfx = (kind: UnsealKind) => play(kind);
-export const startChargeSfx = () => play('charge');
-export function stopChargeSfx() {
-  try {
-    players.charge?.pause();
-  } catch {
-    // 同上
-  }
-}
