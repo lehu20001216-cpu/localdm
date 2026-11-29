@@ -146,9 +146,11 @@ export function TalkScreen() {
   const handleSend = async () => {
     const trimmed = draft.trim();
     if (!trimmed || locked || voiceActive || voiceBusy) return;
+    const identity = captureTaskIdentity(app);
     setSending(true);
     const res = await app.say(trimmed, { asAll: app.isAdmin && app.speakerAll });
     setSending(false);
+    if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
     if (res.ok) {
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       updateDraft('');

@@ -201,40 +201,45 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         try
         {
             if (_disposed) { return; }
-            // 先完成桌面切局/归档，再让平板离开旧剧本：若归档失败中止重启，平板仍留在原局。
-            if (loadDesktop is not null) { await loadDesktop(); }
-            _package = null;
-            _content.SetNone();
-            _package = package;
-            PrivateGrantStatus = string.Empty;
-            OnPropertyChanged(nameof(StoryTitle));
-            if (package is null || string.IsNullOrEmpty(packagePath))
-            {
-                SetReady("电脑上还没有打开真实剧本，平板会先看到等待页。");
-                return;
-            }
-
-            if (package.Tablet is null && package.PackageId == LocalDm.App.Demo.DemoPackage.PackageId)
-            {
-                SetReady("演示剧本没有平板材料，也不会用演示材料冒充。请先从剧本库打开一本真实剧本。");
-                return;
-            }
-
-            _content.SetPreparing(package.Title);
-            Headline = IsRunning ? "正在准备平板材料" : "平板服务没有启动";
-            Status = $"正在准备《{package.Title}》的平板材料（首次需要几秒，只在本机处理）。";
+            _content.BeginSessionTransition();
             try
             {
-                var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
-                _content.Set(new PackageTabletContent(ready, TabletAssetRoot.Resolve(packagePath, ready.Tablet!)));
-                SetReady($"平板扫码后选角色，当前剧本：《{package.Title}》。");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "备材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+                // 先完成桌面切局/归档，再让平板离开旧剧本：若归档失败中止重启，平板仍留在原局。
+                if (loadDesktop is not null) { await loadDesktop(); }
+                _package = null;
                 _content.SetNone();
-                SetReady("这本剧本的平板材料没有备好，这一局请用纸质材料。电脑端主持不受影响。");
+                _package = package;
+                PrivateGrantStatus = string.Empty;
+                OnPropertyChanged(nameof(StoryTitle));
+                if (package is null || string.IsNullOrEmpty(packagePath))
+                {
+                    SetReady("电脑上还没有打开真实剧本，平板会先看到等待页。");
+                    return;
+                }
+
+                if (package.Tablet is null && package.PackageId == LocalDm.App.Demo.DemoPackage.PackageId)
+                {
+                    SetReady("演示剧本没有平板材料，也不会用演示材料冒充。请先从剧本库打开一本真实剧本。");
+                    return;
+                }
+
+                _content.SetPreparing(package.Title);
+                Headline = IsRunning ? "正在准备平板材料" : "平板服务没有启动";
+                Status = $"正在准备《{package.Title}》的平板材料（首次需要几秒，只在本机处理）。";
+                try
+                {
+                    var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
+                    _content.Set(new PackageTabletContent(ready, TabletAssetRoot.Resolve(packagePath, ready.Tablet!)));
+                    SetReady($"平板扫码后选角色，当前剧本：《{package.Title}》。");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "备材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+                    _content.SetNone();
+                    SetReady("这本剧本的平板材料没有备好，这一局请用纸质材料。电脑端主持不受影响。");
+                }
             }
+            finally { _content.EndSessionTransition(); }
         }
         finally { _gate.Release(); }
     }

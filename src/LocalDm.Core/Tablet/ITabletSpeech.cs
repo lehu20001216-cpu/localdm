@@ -22,6 +22,9 @@ public enum TabletSpeechOutcome
 
     /// <summary>未配置模型 ID。</summary>
     NoModel,
+
+    /// <summary>发言任务的对局或认领已过期，客户端应重新同步。</summary>
+    StaleSession,
 }
 
 /// <summary>
@@ -46,6 +49,11 @@ public interface ITabletSpeech
 
     /// <summary>提交平板角色发言。</summary>
     Task<TabletSpeechAck> SubmitAsync(string roleName, string text);
+
+    /// <summary>异步宿主在最终提交的串行边界内调用校验；同步探针直接校验。</summary>
+    Task<TabletSpeechAck> SubmitAsync(string roleName, string text, Func<string?, bool> isCurrent) =>
+        isCurrent(null) ? SubmitAsync(roleName, text) :
+            Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession));
 
     /// <summary>打断当前的朗读。若正在朗读则打断并返回 true；否则返回 false。</summary>
     bool StopSpeaking();

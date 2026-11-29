@@ -284,6 +284,35 @@ describe('轮询容错与加载不卡死', () => {
     state.dispose();
   });
 
+  test('F-005：旧发言响应晚到不锁定新局主持状态', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    const response = makeDeferred<HttpResponseLike>();
+    const entered = makeDeferred<void>();
+    let body: Record<string, unknown> = {};
+    const oldApi = state.api!;
+    state.api = new TabletApi(oldApi.base, oldApi.device, async (url, init) => {
+      if (new URL(url).pathname === '/tablet/say') {
+        body = JSON.parse(String(init?.body));
+        entered.resolve(undefined);
+        return response.promise;
+      }
+      return pc.handle(url, init);
+    }, oldApi.secret);
+    const pending = state.say('合成旧发言');
+    await entered.promise;
+    expect(body).toMatchObject({ sessionId: 's1', generation: 0, roleId: 'role-1' });
+    pc.generation = 1;
+    await state.poll();
+    expect(state.hostBusy).toBe(false);
+    response.resolve(jsonRes({ ok: true, message: '已发送' }, 202));
+    expect((await pending).ok).toBe(false);
+    expect(state.hostBusy).toBe(false);
+    state.dispose();
+    oldApi.close();
+  });
+
   test('电脑未开剧本时等待，开了剧本后自动进入选角色', async () => {
     const pc = new FakePc();
     pc.storyState = 'None';

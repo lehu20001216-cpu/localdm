@@ -1137,12 +1137,22 @@ export class AppState {
       return { ok: true, message: '已发送' };
     }
     try {
+      const identity = captureTaskIdentity(this)!;
       const body: Record<string, unknown> = { text };
+      if (identity.sessionId && identity.generation !== null && identity.roleId) {
+        body.sessionId = identity.sessionId;
+        body.generation = identity.generation;
+        body.roleId = identity.roleId;
+      }
       if (options?.asAll && this.isAdmin) {
         body.speakerMode = 'all';
       }
       const response = await api.post('/tablet/say', body);
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
+      if (!isTaskIdentityCurrent(this, identity)) {
+        return { ok: false, message: '对局或角色已变化，请重新同步后再发言' };
+      }
+      if (j.code === 'STALE_SESSION') this.requestTableResync();
       const ok = j.ok === true;
       if (ok) {
         this.hostBusy = true;

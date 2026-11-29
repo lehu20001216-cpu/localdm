@@ -17,6 +17,7 @@ public enum TabletSayCode
     Accepted,
     Proposed,
     NotAdmin,
+    StaleSession,
 }
 
 /// <summary>
@@ -28,7 +29,7 @@ public sealed record TabletSayResult(TabletSayCode Code, int HttpStatus, string 
 /// 平板发言规则与转发服务。
 /// 将会话 Cookie 键与发言文本做合法性、频次及忙碌检查，转给 ITabletSpeech。
 /// </summary>
-public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech speech, TimeProvider time)
+public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech speech, TimeProvider time, IPublicFeedSource? source = null)
 {
     // shortcut: 按 UTF-16 单元计数，表情符号算 2，真要精确再改 StringInfo
     public const int MaxLength = 300;
@@ -43,17 +44,24 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     /// <summary>
     /// 校验发言规则并提交给主持宿主。
     /// </summary>
-    public async Task<TabletSayResult> SayAsync(string? sessionKey, string? text, string? speakerMode = null)
+    public async Task<TabletSayResult> SayAsync(string? sessionKey, string? text, string? speakerMode = null,
+        TabletTaskIdentity? capturedIdentity = null)
     {
         if (string.IsNullOrEmpty(sessionKey))
         {
             return new TabletSayResult(TabletSayCode.NoSessionKey, 401, "NO_SESSION_KEY", "请先从电脑上的二维码或网址重新打开本页。", Task.CompletedTask);
         }
 
-        var roleId = state.Session(sessionKey).RoleId;
+        var identity = capturedIdentity ?? state.CaptureCurrentTaskIdentity(sessionKey);
+        var roleId = identity.RoleId;
         if (string.IsNullOrEmpty(roleId))
         {
             return new TabletSayResult(TabletSayCode.NoRole, 403, "NO_ROLE", "请先认领角色", Task.CompletedTask);
+        }
+
+        if (!state.IsTaskIdentityCurrent(identity, sessionKey))
+        {
+            return Stale();
         }
 
         var role = state.Roles.FirstOrDefault(r => string.Equals(r.RoleId, roleId, StringComparison.Ordinal));
@@ -105,7 +113,9 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
         TabletSpeechAck ack;
         try
         {
-            ack = await speech.SubmitAsync(speakerName, trimmed);
+            ack = await speech.SubmitAsync(speakerName, trimmed,
+                liveSessionId => state.IsTaskIdentityCurrent(identity, sessionKey, liveSessionId,
+                    requireLiveSession: source is IAuthoritativeSessionSource, requiresAdmin: useAllSpeaker));
         }
         catch
         {
@@ -147,9 +157,13 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
             TabletSpeechOutcome.Empty => new TabletSayResult(TabletSayCode.Empty, 400, "EMPTY", "说点什么再发送。", Task.CompletedTask),
             TabletSpeechOutcome.NoSession => new TabletSayResult(TabletSayCode.NotReady, 409, "NOT_READY", "电脑还没有开始本局。", Task.CompletedTask),
             TabletSpeechOutcome.NoModel => new TabletSayResult(TabletSayCode.NotReady, 409, "NOT_READY", "电脑还没有选好主持模型。", Task.CompletedTask),
+            TabletSpeechOutcome.StaleSession => Stale(),
             _ => new TabletSayResult(TabletSayCode.NotReady, 409, "NOT_READY", "电脑还没有开始本局。", Task.CompletedTask),
         };
     }
+
+    private static TabletSayResult Stale() => new(TabletSayCode.StaleSession, 409, "STALE_SESSION",
+        "对局或角色已变化，请重新同步后再发言。", Task.CompletedTask);
 
     /// <summary>
     /// 打断主持朗读。

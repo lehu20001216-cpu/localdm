@@ -79,10 +79,41 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             SyncSessionLocked(authoritativeSessionId);
-            return new TabletTaskIdentity(
-                _activeSessionId ?? string.Empty,
-                ContentGeneration,
-                TryGetClaimedRoleLocked(sessionKey, out var roleId) ? roleId : null);
+            return CaptureCurrentTaskIdentity(sessionKey);
+        }
+    }
+
+    /// <summary>任务入口捕获设备当前认领，不通过后到的权威 ID 改写任务身份。</summary>
+    public TabletTaskIdentity CaptureCurrentTaskIdentity(string? sessionKey = null)
+    {
+        lock (_claimGate)
+        {
+            SessionEntry? session = null;
+            if (sessionKey is not null) _sessions.TryGetValue(sessionKey, out session);
+            var roleId = session?.RoleId;
+            if (StoryState != TabletStoryState.Ready ||
+                !Roles.Any(role => string.Equals(role.RoleId, roleId, StringComparison.Ordinal)))
+            {
+                roleId = null;
+            }
+            return new TabletTaskIdentity(_activeSessionId ?? string.Empty, ContentGeneration, roleId,
+                session?.ClaimEpoch ?? 0,
+                sessionKey is not null && Content is SwitchableTabletContent switching ? switching.TransitionEpoch : 0);
+        }
+    }
+
+    /// <summary>在最终提交边界线性化设备认领与对局检查；锁内不执行宿主模型或磁盘操作。</summary>
+    public bool IsTaskIdentityCurrent(TabletTaskIdentity identity, string? sessionKey,
+        string? liveSessionId = null, bool requireLiveSession = false, bool requiresAdmin = false)
+    {
+        lock (_claimGate)
+        {
+            if (Content is SwitchableTabletContent switching && switching.IsTransitioning) return false;
+            if (identity.RoleId is null || identity != CaptureCurrentTaskIdentity(sessionKey)) return false;
+            if (requireLiveSession && string.IsNullOrEmpty(identity.SessionId)) return false;
+            if ((requireLiveSession || (liveSessionId is not null && identity.SessionId.Length > 0)) &&
+                !string.Equals(identity.SessionId, liveSessionId, StringComparison.Ordinal)) return false;
+            return !requiresAdmin || IsAdmin(sessionKey);
         }
     }
 
@@ -891,7 +922,17 @@ public sealed class TabletSpikeState
 
     public sealed class SessionEntry
     {
-        public string? RoleId { get; set; }
+        private string? _roleId;
+        public long ClaimEpoch { get; private set; }
+        public string? RoleId
+        {
+            get => _roleId;
+            set
+            {
+                if (!string.Equals(_roleId, value, StringComparison.Ordinal)) ClaimEpoch++;
+                _roleId = value;
+            }
+        }
 
         public string? CredentialHash { get; set; }
 

@@ -11,6 +11,8 @@ public static partial class TabletWebHost
         // 平板发言：支持管理员切换「全体」身份（非管理员伪造 speakerMode=all 一律 403）。
         app.MapPost("/tablet/say", async (TabletSpeechService service, TabletSpikeState state, TabletFloorQueue floor, HttpContext context) =>
         {
+            var key = TabletSessions.KeyFor(context);
+            var identity = state.CaptureCurrentTaskIdentity(key);
             SayRequest? request = null;
             try
             {
@@ -21,11 +23,20 @@ public static partial class TabletWebHost
                 // body 缺失或不是 JSON → 当作 null
             }
 
-            var result = await service.SayAsync(TabletSessions.KeyFor(context), request?.Text, request?.SpeakerMode);
-            if (result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed)
+            // 新平板绑定发送时的身份；旧平板未传字段时仍以请求入口快照为准。
+            if (key is not null && request is not null &&
+                (request.SessionId is not null || request.Generation is not null || request.RoleId is not null) &&
+                (request.SessionId != identity.SessionId || request.Generation != identity.Generation || request.RoleId != identity.RoleId))
+            {
+                return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步后再发言。" }, statusCode: 409);
+            }
+
+            var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity);
+            if ((result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed) &&
+                state.IsTaskIdentityCurrent(identity, key))
             {
                 var role = SessionRole(state, context);
-                if (role is not null) floor.Change(state.ContentGeneration, "done", role);
+                if (role is not null && role.RoleId == identity.RoleId) floor.Change(identity.Generation, "done", role);
             }
             return Results.Json(
                 new

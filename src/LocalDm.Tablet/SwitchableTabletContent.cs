@@ -22,6 +22,13 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public ContentSnapshot Snapshot => _snapshot;
 
+    // 归档失败时保留旧局认领，但在途任务不能跨越桌面加载窗口。
+    private long _transitionEpoch;
+    public long TransitionEpoch => Interlocked.Read(ref _transitionEpoch);
+    public bool IsTransitioning => (TransitionEpoch & 1) != 0;
+    public void BeginSessionTransition() => Interlocked.Increment(ref _transitionEpoch);
+    public void EndSessionTransition() => Interlocked.Increment(ref _transitionEpoch);
+
     public TabletStoryState StoryState => _snapshot.State;
 
     public string StoryTitle
