@@ -12,6 +12,8 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
+  Extrapolation,
+  interpolate,
   runOnJS,
   type SharedValue,
   useAnimatedStyle,
@@ -128,7 +130,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
   const effectiveW = app.scratchPanelOpen || app.readerNotes.notebookVisible ? winW * (1 - app.scratchPanelFraction) : winW;
   const centerH = Math.min(590, Math.max(380, winH - 224));
   const centerW = Math.round(centerH * 0.68);
-  const sideScale = 0.645;
+  const sideScale = 0.78;
   const sideGap = Math.max(24, Math.min(44, (effectiveW - centerW * (1 + 2 * sideScale)) * 0.25));
   const sideOffset = centerW * 0.5 + sideGap + (centerW * sideScale) * 0.5;
 
@@ -253,8 +255,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
             const sealed = isRole && p > openedPages;
             const isNextToOpen = isRole && p === openedPages + 1;
             const translateX = delta * sideOffset;
-            const scale = isCenter ? 1 : sideScale;
-            const baseOpacity = isCenter ? 1 : penBarOpen ? 0.12 : 0.5;
+            const baseOpacity = penBarOpen ? 0.12 : 0.5;
             const src = resolveImageSource(
               app.imageSource(`/tablet/${pageKind}/source/${p}`, fakeKeyOf(p)),
             );
@@ -267,7 +268,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
                 height={centerH}
                 translateX={translateX}
                 drag={drag}
-                scale={scale}
+                sideOffset={sideOffset}
                 opacity={baseOpacity}
                 zIndex={isCenter ? 10 : 5}
                 isCenter={isCenter}
@@ -425,7 +426,7 @@ function TrioPageSlot({
   height,
   translateX,
   drag,
-  scale,
+  sideOffset,
   opacity,
   zIndex,
   isCenter,
@@ -450,7 +451,7 @@ function TrioPageSlot({
   height: number;
   translateX: number;
   drag: SharedValue<number>;
-  scale: number;
+  sideOffset: number;
   opacity: number;
   zIndex: number;
   isCenter: boolean;
@@ -506,24 +507,23 @@ function TrioPageSlot({
   }, [coverOn, fxClock, holdProgress]);
 
   const tx = useSharedValue(translateX);
-  const sc = useSharedValue(scale);
-  const op = useSharedValue(opacity);
 
   useEffect(() => {
     tx.value = withTiming(translateX, { duration: 480, easing: MOTION.easeIos });
-    sc.value = withTiming(scale, { duration: 480, easing: MOTION.easeIos });
-    op.value = withTiming(opacity, { duration: 380, easing: MOTION.easeIos });
-  }, [translateX, scale, opacity, tx, sc, op]);
+  }, [translateX, tx]);
 
-  const slotStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: tx.value + drag.value + shakeAt(fxClock.value, kindIdx.value).x },
-      { translateY: shakeAt(fxClock.value, kindIdx.value).y },
-      { scale: sc.value },
-    ],
-    opacity: op.value,
-    zIndex,
-  }));
+  const slotStyle = useAnimatedStyle(() => {
+    const distance = Math.abs((tx.value + drag.value) / sideOffset);
+    return {
+      transform: [
+        { translateX: tx.value + drag.value + shakeAt(fxClock.value, kindIdx.value).x },
+        { translateY: shakeAt(fxClock.value, kindIdx.value).y },
+        { scale: interpolate(distance, [0, 1], [1, 0.78], Extrapolation.CLAMP) },
+      ],
+      opacity: interpolate(distance, [0, 1], [1, opacity], Extrapolation.CLAMP),
+      zIndex,
+    };
+  });
 
   // 封面：画布接手前可见；蓄力越满抖得越厉害
   const sealedCoverStyle = useAnimatedStyle(() => {
