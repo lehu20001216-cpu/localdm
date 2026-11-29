@@ -1434,10 +1434,8 @@ export class AppState {
     const client = this.api;
     if (client && !this.online) return false;
     if (p !== this.openedPages + 1) return false;
-    const role = this.myRoleId;
-    const generation = this._generation;
-    const session = this._sessionId;
-    if (client) {
+    const identity = captureTaskIdentity(this);
+    if (client && identity) {
       client
         .post(`/tablet/role/open/${p}`)
         .then(async (response) => {
@@ -1445,40 +1443,36 @@ export class AppState {
           try {
             const result: unknown = JSON.parse(await response.text());
             if (
-              typeof result === 'object' &&
-              result !== null &&
-              'opened' in result &&
-              'openedPages' in result &&
-              result.opened === true &&
-              typeof result.openedPages === 'number'
+              typeof result === 'object' && result !== null &&
+              'opened' in result && 'openedPages' in result &&
+              ((response.status === 200 && result.opened === true) ||
+               (response.status === 409 && result.opened === false)) &&
+              typeof result.openedPages === 'number' &&
+              Number.isSafeInteger(result.openedPages) &&
+              result.openedPages >= 0 &&
+              (this.rolePageCount <= 0 || result.openedPages <= this.rolePageCount)
             ) {
               confirmedPages = result.openedPages;
             }
           } catch {
-            // A malformed success response cannot confirm access to the page.
+            // Malformed responses cannot authorize a page.
           }
-          const currentRequest =
-            client === this.api &&
-            this.myRoleId === role &&
-            this._generation === generation &&
-            this._sessionId === session;
-          if (!currentRequest) return;
-
-          if (response.status !== 200 || confirmedPages !== p) {
+          if (!isTaskIdentityCurrent(this, identity)) return;
+          // 丢失成功响应后，409 中的权威进度证明该页已经拆封。
+          // 不把跳页冲突当成功，也不让晚到的旧进度回退本地已确认的页。
+          if (confirmedPages === null || confirmedPages < p ||
+              (response.status === 200 && confirmedPages !== p)) {
             onRejected?.();
             return;
           }
 
-          this.openedPages = p;
+          this.openedPages = Math.max(this.openedPages, confirmedPages);
           this.notify();
           onConfirmed?.();
-          void this.refreshBookAfterOpen(client, role, generation);
+          void this.refreshBookAfterOpen(identity);
         })
         .catch(() => {
-          if (client === this.api && this.myRoleId === role &&
-              this._generation === generation && this._sessionId === session) {
-            onRejected?.();
-          }
+          if (isTaskIdentityCurrent(this, identity)) onRejected?.();
         });
     } else {
       this.openedPages = p;
@@ -1489,13 +1483,12 @@ export class AppState {
   }
 
   private async refreshBookAfterOpen(
-    api: TabletApi,
-    role: string | null,
-    generation: number | null,
+    identity: NonNullable<ReturnType<typeof captureTaskIdentity>>,
   ): Promise<void> {
+    const api = identity.api;
     try {
       const j = await api.json<Record<string, unknown>>('/tablet/role/book');
-      if (!j || api !== this.api || this.myRoleId !== role || this._generation !== generation) return;
+      if (!j || !isTaskIdentityCurrent(this, identity)) return;
       this.book = parseRoleBook(j);
       this.confirmedReaderBook = j;
       await this.syncReaderCache(api, false);
