@@ -2,7 +2,10 @@ using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
 
-public sealed record TabletPackageOption(string Id, string Title, int PlayerCount);
+public sealed record TabletPublicPreviewRole(string Name, string Description, string? ImageUrl);
+public sealed record TabletPackageOption(string Id, string Title, int PlayerCount,
+    int? DurationMinutes = null, string? Synopsis = null,
+    IReadOnlyList<TabletPublicPreviewRole>? Roles = null);
 
 public interface ITabletAdministration
 {

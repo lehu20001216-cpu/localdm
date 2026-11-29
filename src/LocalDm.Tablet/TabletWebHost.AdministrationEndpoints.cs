@@ -29,8 +29,6 @@ public static partial class TabletWebHost
             var key = TabletSessions.KeyFor(context);
             if (key is null)
                 return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, statusCode: 401);
-            if (!state.IsAdmin(key))
-                return Results.Json(new { ok = false, code = "NOT_ADMIN", message = "只有管理员可以选择剧本。" }, statusCode: 403);
             return Results.Json(new { ok = true, packages = await admin.PackagesAsync(context.RequestAborted) }, UiJson);
         });
 

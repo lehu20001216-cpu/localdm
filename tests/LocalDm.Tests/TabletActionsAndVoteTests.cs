@@ -165,7 +165,19 @@ public sealed class TabletActionsAndVoteTests
             client.DefaultRequestHeaders.Add("X-LocalDm-Device", "admintestdevice12345");
             client.DefaultRequestHeaders.Add("X-LocalDm-Secret", "admintestsecret0123456789abcdef0123456789abcdef");
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
-            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/packages", ct)).StatusCode);
+            using (var publicList = JsonDocument.Parse(await client.GetStringAsync("/tablet/packages", ct)))
+            {
+                Assert.Equal(new[] { "ok", "packages" }, publicList.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+                var option = Assert.Single(publicList.RootElement.GetProperty("packages").EnumerateArray().ToArray());
+                Assert.Equal(new[] { "durationMinutes", "id", "playerCount", "roles", "synopsis", "title" },
+                    option.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+            }
+            var rejected = await client.PostAsJsonAsync("/tablet/administration", new {
+                action = "open", packageId = "pkg", sessionId = "s", contentGeneration = 0,
+                phaseId = "p", expectedRevision = 1, operationId = "unauthorized"
+            }, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, rejected.StatusCode);
+            Assert.Equal(0, admin.Calls);
             Assert.True(app.Services.GetRequiredService<TabletSpikeState>().SetRoleAdmin("r1", true));
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/packages", ct)).StatusCode);
             foreach (var action in new[] { "open", "restart" })
@@ -439,7 +451,7 @@ public sealed class TabletActionsAndVoteTests
                 Assert.Equal(0, state2.AdminCount);
                 using (var catRevoked = JsonDocument.Parse(await realAdmin.GetStringAsync("/tablet/catalog", ct)))
                     Assert.False(catRevoked.RootElement.GetProperty("isAdmin").GetBoolean());
-                Assert.Equal(HttpStatusCode.Forbidden, (await realAdmin.GetAsync("/tablet/packages", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await realAdmin.GetAsync("/tablet/packages", ct)).StatusCode);
             }
             finally
             {

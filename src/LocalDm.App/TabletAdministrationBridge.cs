@@ -1,5 +1,6 @@
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
+using LocalDm.App.PcUi;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
@@ -14,7 +15,8 @@ public sealed class TabletAdministrationBridge(
 
     public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
         await dispatcher.InvokeAsync<IReadOnlyList<TabletPackageOption>>(
-            () => library.Packages.Where(p => p.CanStart).Select(p => new TabletPackageOption(p.PackageId, p.Title, p.PlayerCount)).ToArray(),
+            () => library.Packages.Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
+                .Select(LibraryPreviewProjection.CreateTabletOption).ToArray(),
             DispatcherPriority.Normal, cancellationToken);
 
     public async Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,
