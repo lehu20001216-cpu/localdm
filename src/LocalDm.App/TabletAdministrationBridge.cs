@@ -12,6 +12,8 @@ public sealed class TabletAdministrationBridge(
     Func<ScriptPackage, Task> open, Func<ScriptPackage, Task> restart) : ITabletAdministration
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    public Func<Task>? EndSession { get; init; }
+    public HostViewModel? Host { get; init; }
 
     public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
         await dispatcher.InvokeAsync<IReadOnlyList<TabletPackageOption>>(
@@ -35,6 +37,12 @@ public sealed class TabletAdministrationBridge(
                     return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态或管理员权限已变化，请刷新后重试。", 409);
                 if (session.Busy)
                     return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
+                if (action == "end")
+                {
+                    if (EndSession is null) return new TabletFlowActionResult(false, "UNAVAILABLE", "当前不能结束本局。", 409);
+                    await EndSession();
+                    return new TabletFlowActionResult(true, "COMMITTED", "已结束本局，返回大厅。", 200);
+                }
                 var package = action == "restart" ? session.Package : library.Packages.FirstOrDefault(x => x.CanStart && x.PackageId == packageId)?.Package;
                 if (package is null)
                     return new TabletFlowActionResult(false, "NOT_FOUND", "剧本不可用。", 404);
@@ -42,6 +50,10 @@ public sealed class TabletAdministrationBridge(
                 return new TabletFlowActionResult(true, "COMMITTED", "操作完成，请重新认领角色。", 200);
             }, DispatcherPriority.Normal, cancellationToken);
             return await task;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new TabletFlowActionResult(false, "FAILED", "操作未完成，请刷新后检查本局状态。", 409);
         }
         finally { _gate.Release(); }
     }

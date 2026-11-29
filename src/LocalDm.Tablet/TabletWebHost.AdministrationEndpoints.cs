@@ -43,7 +43,7 @@ public static partial class TabletWebHost
             AdministrationRequest? request;
             try { request = await context.Request.ReadFromJsonAsync<AdministrationRequest>(UiJson, context.RequestAborted); }
             catch { request = null; }
-            if (request is null || request.Action is not ("open" or "restart") ||
+            if (request is null || request.Action is not ("open" or "restart" or "end") ||
                 request.SessionId is null || request.ContentGeneration is null ||
                 request.PhaseId is null || request.ExpectedRevision is null ||
                 string.IsNullOrWhiteSpace(request.OperationId) || (request.Action == "open" && string.IsNullOrWhiteSpace(request.PackageId)))
@@ -55,7 +55,8 @@ public static partial class TabletWebHost
             var identity = state.CaptureCurrentTaskIdentity(key);
             var hasFullIdentity = request.InstanceId is not null || request.ClaimEpoch is not null || request.TransitionEpoch is not null;
             if (request.ContentGeneration != identity.Generation ||
-                (lobby && (!hasFullIdentity || state.StoryState != TabletStoryState.None)) ||
+                (request.Action == "end" && !hasFullIdentity) ||
+                 (lobby && (!hasFullIdentity || state.StoryState != TabletStoryState.None)) ||
                 (hasFullIdentity && (request.SessionId != identity.SessionId || request.RoleId != identity.RoleId ||
                     request.InstanceId != identity.InstanceId || request.ClaimEpoch != identity.ClaimEpoch ||
                     request.TransitionEpoch != identity.TransitionEpoch)) ||

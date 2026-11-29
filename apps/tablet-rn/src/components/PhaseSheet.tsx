@@ -106,6 +106,17 @@ export function PhaseSheet({
           confirmDesc: '确认切换本局暂停/继续状态？',
         }),
         {
+          key: 'end',
+          icon: 'back',
+          label: '结束本局，回到大厅',
+          warn: true,
+          enabled: app.api != null,
+          confirmTitle: '结束本局？',
+          confirmDesc: '本局归档后清除当前进度，所有平板返回大厅。管理员身份保留。',
+          confirmActionText: '结束本局',
+          onConfirm: () => app.adminAction('end', undefined, adminContext),
+        },
+        {
           key: 'restart',
           icon: 'restart',
           label: '重新开始',

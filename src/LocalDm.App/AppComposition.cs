@@ -169,14 +169,6 @@ public sealed class AppComposition : IDisposable
             });
         }
 
-        tablet.Administration = new TabletAdministrationBridge(library, host.Session, System.Windows.Application.Current.Dispatcher,
-            LoadCurrentPackageAsync,
-            async package =>
-            {
-                var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
-                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package));
-            });
-
         host.Session.RestartRequested += async (_, package) =>
         {
             try
@@ -232,6 +224,21 @@ public sealed class AppComposition : IDisposable
             }
             : null;
         var shell = new ShellViewModel(library, setup, host, wizard, onHostEntered);
+        tablet.Administration = new TabletAdministrationBridge(library, host.Session, System.Windows.Application.Current.Dispatcher,
+            async package => { await LoadCurrentPackageAsync(package); shell.ShowHostCommand.Execute(null); },
+            async package =>
+            {
+                var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
+                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package));
+            })
+        {
+            Host = host,
+            EndSession = async () =>
+            {
+                await tablet.SetPackageAsync(null, null, host.EndSessionAsync);
+                shell.ShowLibraryCommand.Execute(null);
+            }
+        };
 
         // 导入建好一本：装进主持台，并把剧本库刷新一遍（新剧本要出现在列表里）。
         shell.ImportCompleted += async (_, package) =>
