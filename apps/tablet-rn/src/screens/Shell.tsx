@@ -28,7 +28,8 @@ import { GlassSurface } from '../components/GlassSurface';
 import { PhaseSheet } from '../components/PhaseSheet';
 import { ReadingSheet } from '../components/ReadingSheet';
 import { RoleSheet } from '../components/RoleSheet';
-import { SideDrawer, toggleDrawerTab } from '../components/SideDrawer';
+import { SideDrawer, toggleDrawerTab, setDrawerTab } from '../components/SideDrawer';
+import { useAndroidBack } from '../components/androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { getPref, removePref, setPref } from '../data/storage';
@@ -55,6 +56,11 @@ interface NavTab {
 export function Shell() {
   useKeepAwake();
   const app = useAppState();
+  useAndroidBack(70, app.scratchPanelOpen || app.readerNotes.notebookVisible, () => {
+    setDrawerTab(app, null);
+    return true;
+  });
+  useAndroidBack(60, app.immersive, () => { app.toggleImmersive(false); return true; });
   const palette = useTheme();
   const [wallpaperUri, setWallpaperUri] = useState<string | null>(null);
   const [wallpaperBusy, setWallpaperBusy] = useState(false);

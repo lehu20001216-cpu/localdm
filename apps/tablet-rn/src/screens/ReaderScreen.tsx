@@ -23,6 +23,7 @@ import Animated, {
 import Svg, { Circle } from 'react-native-svg';
 import { AppIcon } from '../components/AppIcon';
 import { GlassModal } from '../components/GlassModal';
+import { useAndroidBack } from '../components/androidSystemUi';
 import { GlassSurface } from '../components/GlassSurface';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
@@ -57,6 +58,16 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [viewerPage, setViewerPage] = useState<number | null>(null);
+  useAndroidBack(90, viewerPage !== null, () => {
+    setViewerPage(null);
+    app.toggleImmersive(false);
+    return true;
+  });
+  useAndroidBack(50, penBarOpen, () => {
+    setPenBarOpen(false);
+    app.setPencilToolPickerVisible(false);
+    return true;
+  });
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewerPending = useRef(false);
   const viewerMounted = useRef(true);

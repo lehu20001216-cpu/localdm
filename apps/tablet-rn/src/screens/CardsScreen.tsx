@@ -1,4 +1,5 @@
 import { BlurView } from 'expo-blur';
+import { useAndroidBack } from '../components/androidSystemUi';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -156,6 +157,8 @@ export function CardsScreen() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [viewerCard, setViewerCard] = useState<ClueCard | null>(null);
+  useAndroidBack(90, viewerCard !== null, () => { setViewerCard(null); return true; });
+  useAndroidBack(50, searchOpen, () => { setSearchOpen(false); setQuery(''); return true; });
   const [toast, setToast] = useState<string | null>(null);
   const prevAvailableRef = useRef<Set<string>>(new Set());
   const [newlyArrivedIds, setNewlyArrivedIds] = useState<Set<string>>(new Set());
@@ -992,6 +995,8 @@ function FocusLayer({
       if (finished) runOnJS(onClosed)();
     });
   };
+
+  useAndroidBack(85, true, () => { void close(); return true; });
 
   const stageW = win.width;
   const pinch = Gesture.Pinch()
