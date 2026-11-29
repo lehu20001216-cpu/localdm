@@ -126,9 +126,18 @@ export function PhaseSheet({
           key: action,
           icon: 'next',
           label,
-          enabled: app.api != null && app.online,
+          enabled: app.api != null && app.online && ({
+            opening: ui.hostActions?.opening,
+            'ask-status': ui.hostActions?.askStatus,
+            'ask-rules': ui.hostActions?.askRules,
+            replay: ui.hostActions?.replay,
+            'confirm-correction': ui.hostActions?.confirmCorrection,
+            'dismiss-correction': ui.hostActions?.dismissCorrection,
+          }[action] === true),
           confirmTitle: label + '？',
-          confirmDesc: '由电脑主持台执行此操作。没有可执行的操作时会提示。',
+          confirmDesc: action === 'confirm-correction' || action === 'dismiss-correction'
+            ? ui.hostActions?.correctionText ?? '当前没有待确认的提议。'
+            : '由电脑主持台执行此操作。',
           confirmActionText: '确认',
           onConfirm: () => app.adminAction(action, undefined, adminContext),
         })),
@@ -210,6 +219,7 @@ export function PhaseSheet({
   return (
     <>
       <GlassModal visible={visible} onClose={onClose} variant="sheet">
+        <ScrollView style={{ maxHeight: 480 }}>
         <Text style={[styles.title, { color: palette.ink }]}>{ui.phaseTitle}</Text>
         <Text style={[styles.lead, { color: palette.ink3 }]}>
           {ui.phaseIndex} / {ui.phaseCount} · 已发材料 {ui.releasedMaterialCount} 份
@@ -371,6 +381,7 @@ export function PhaseSheet({
         {feedback ? (
           <Text style={[styles.feedback, { color: palette.brass }]}>{feedback}</Text>
         ) : null}
+        </ScrollView>
       </GlassModal>
 
       {/* 二次确认框 */}

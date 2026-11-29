@@ -8,7 +8,8 @@ public static partial class TabletWebHost
 {
     private sealed record AdministrationRequest(string? Action, string? PackageId, string? SessionId,
         int? ContentGeneration, string? PhaseId, int? ExpectedRevision, string? OperationId,
-        string? RoleId, long? ClaimEpoch, long? TransitionEpoch, string? InstanceId);
+        string? RoleId, long? ClaimEpoch, long? TransitionEpoch, string? InstanceId,
+        string? TargetDeviceId, string? CorrectionId);
 
     private static void MapAdministrationEndpoints(WebApplication app)
     {
@@ -31,7 +32,14 @@ public static partial class TabletWebHost
             var key = TabletSessions.KeyFor(context);
             if (key is null)
                 return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, statusCode: 401);
-            return Results.Json(new { ok = true, packages = await admin.PackagesAsync(context.RequestAborted) }, UiJson);
+            if (key.StartsWith("app-", StringComparison.Ordinal) &&
+                string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+                return Results.Json(new { ok = false, code = "INVALID_DEVICE" }, statusCode: 403);
+            var identity = state.CaptureCurrentTaskIdentity(key);
+            var packages = await admin.PackagesAsync(context.RequestAborted);
+            return identity == state.CaptureCurrentTaskIdentity(key)
+                ? Results.Json(new { ok = true, packages }, UiJson)
+                : Results.Json(new { resyncRequired = true }, UiJson);
         });
 
         app.MapPost("/tablet/administration", async (ITabletAdministration admin, TabletSpikeState state, HttpContext context) =>
@@ -47,7 +55,9 @@ public static partial class TabletWebHost
             if (request is null || request.Action is not ("open" or "restart" or "end" or "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction" or "transfer") ||
                 request.SessionId is null || request.ContentGeneration is null ||
                 request.PhaseId is null || request.ExpectedRevision is null ||
-                string.IsNullOrWhiteSpace(request.OperationId) || (request.Action == "open" && string.IsNullOrWhiteSpace(request.PackageId)))
+                string.IsNullOrWhiteSpace(request.OperationId) || (request.Action == "open" && string.IsNullOrWhiteSpace(request.PackageId)) ||
+                (request.Action == "transfer" && string.IsNullOrWhiteSpace(request.TargetDeviceId)) ||
+                ((request.Action is "confirm-correction" or "dismiss-correction") && string.IsNullOrWhiteSpace(request.CorrectionId)))
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作参数不完整。" }, statusCode: 400);
             var lobby = request.SessionId.Length == 0 && request.PhaseId.Length == 0 && request.ExpectedRevision == 0;
             if ((!lobby && (string.IsNullOrWhiteSpace(request.SessionId) || string.IsNullOrWhiteSpace(request.PhaseId))) ||
@@ -67,8 +77,9 @@ public static partial class TabletWebHost
                 request.PhaseId, request.ExpectedRevision.Value, request.OperationId);
             var result = request.Action == "transfer"
                 ? await admin.TransferAsync(actionContext,
-                    () => request.PackageId is not null && state.TryTransferAdmin(key, request.PackageId, identity), context.RequestAborted)
-                : await admin.ExecuteAsync(request.Action, request.PackageId, actionContext,
+                    () => request.TargetDeviceId is not null && state.TryTransferAdmin(key, request.TargetDeviceId, identity), context.RequestAborted)
+                : await admin.ExecuteAsync(request.Action,
+                    request.Action is "confirm-correction" or "dismiss-correction" ? request.CorrectionId : request.PackageId, actionContext,
                     () => state.IsAdministrativeIdentityCurrent(identity, key), context.RequestAborted);
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
         });

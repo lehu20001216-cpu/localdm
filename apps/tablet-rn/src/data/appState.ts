@@ -1329,6 +1329,7 @@ export class AppState {
     const identity = captureTaskIdentity(this);
     const resp = await api.json<Record<string, unknown>>('/tablet/packages');
     if (!identity || !isTaskIdentityCurrent(this, identity)) return [];
+    if (resp?.resyncRequired === true) { this.requestTableResync(); return []; }
     const raw = Array.isArray(resp?.packages) ? resp!.packages : [];
     return raw.map((item) => {
       const p = item as Record<string, unknown>;
@@ -1360,6 +1361,7 @@ export class AppState {
       claimEpoch: identity?.claimEpoch,
       transitionEpoch: identity?.transitionEpoch,
       instanceId: identity?.instanceId,
+      correctionId: this.ui.hostActions?.correctionId,
     };
   }
 
@@ -1376,7 +1378,10 @@ export class AppState {
         ...captured,
         operationId: `admin-${newRandomHex32()}`,
       };
-      if (packageId) body.packageId = packageId;
+      if (packageId) {
+        if (action === 'transfer') body.targetDeviceId = packageId;
+        else body.packageId = packageId;
+      }
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = data.ok === true;

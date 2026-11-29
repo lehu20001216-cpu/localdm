@@ -17,12 +17,24 @@ public sealed class TabletAdministrationBridge(
     private readonly HashSet<string> _hostOperations = new(StringComparer.Ordinal);
     private int _hostGeneration = -1;
 
-    private TabletFlowActionResult ExecuteHostAction(string action, TabletActionContext context)
+    public static TabletHostActions ReadHostActions(HostViewModel host) => new(
+        host.ShowOpeningSpeech && host.OpeningSpeechCommand.CanExecute(null),
+        host.ShowSuggestions && host.AskStatusCommand.CanExecute(null),
+        host.ShowSuggestions && host.AskRulesCommand.CanExecute(null),
+        !host.IsBusy && host.Messages.Any(m => m.CanReplay && !m.IsLocalOnly && m.ReplayCommand?.CanExecute(null) == true),
+        host.HasPendingCorrection && host.ConfirmCorrectionCommand.CanExecute(null),
+        host.HasPendingCorrection && !host.IsBusy,
+        host.PendingCorrectionId, host.HasPendingCorrection ? host.PendingCorrectionText : null);
+
+    private TabletFlowActionResult ExecuteHostAction(string action, string? correctionId, TabletActionContext context)
     {
         var host = Host;
         if (host is null || host.IsBusy)
             return new(false, "BUSY", "主持暂不可操作。", 409);
-        var last = host.Messages.LastOrDefault(m => m.CanReplay && m.ReplayCommand is not null);
+        if (action is "confirm-correction" or "dismiss-correction" &&
+            (correctionId is null || correctionId != host.PendingCorrectionId))
+            return new(false, "STALE_CONTEXT", "纠错提议已变化，请重新同步。", 409);
+        var last = host.Messages.LastOrDefault(m => m.CanReplay && !m.IsLocalOnly && m.ReplayCommand is not null);
         var command = action switch
         {
             "opening" when host.ShowOpeningSpeech => host.OpeningSpeechCommand,
@@ -92,7 +104,7 @@ public sealed class TabletAdministrationBridge(
                 if (session.Busy)
                     return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
                 if (action is "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction")
-                    return ExecuteHostAction(action, context);
+                    return ExecuteHostAction(action, packageId, context);
                 if (action == "end")
                 {
                     if (EndSession is null) return new TabletFlowActionResult(false, "UNAVAILABLE", "当前不能结束本局。", 409);

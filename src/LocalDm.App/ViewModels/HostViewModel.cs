@@ -63,6 +63,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private CorrectionKind? _pendingCorrection;
     private int _pendingRevision;
 
+    public string? PendingCorrectionId { get; private set; }
     public bool HasPendingCorrection => _pendingCorrection is not null;
     public string PendingCorrectionText => _pendingCorrection switch
     {
@@ -1831,6 +1832,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private void SetPendingCorrection(CorrectionKind? kind)
     {
         _pendingCorrection = kind;
+        PendingCorrectionId = kind is null ? null : Guid.NewGuid().ToString("N");
         OnPropertyChanged(nameof(HasPendingCorrection));
         OnPropertyChanged(nameof(PendingCorrectionText));
         ConfirmCorrectionCommand.RaiseCanExecuteChanged();

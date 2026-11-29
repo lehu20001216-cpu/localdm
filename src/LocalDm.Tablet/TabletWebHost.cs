@@ -634,7 +634,9 @@ public static partial class TabletWebHost
                 context.RequestAborted);
             var expectedIdentity = initialIdentity ?? new TabletTaskIdentity(snapshot.SessionId, initialGeneration);
             var resyncRequired = expectedIdentity != liveIdentity
-                || !string.Equals(snapshot.SessionId, liveIdentity.SessionId, StringComparison.Ordinal);
+                || !string.Equals(snapshot.SessionId, liveIdentity.SessionId, StringComparison.Ordinal)
+                || state.StoryState != TabletStoryState.Ready
+                || state.Content is SwitchableTabletContent transitioning && transitioning.IsTransitioning;
             if (resyncRequired)
             {
                 // 即使重开沿用相同存档 ID，也绝不把上一代消息标成新代消息。
@@ -704,7 +706,8 @@ public static partial class TabletWebHost
                     {
                         return Results.Json(new { resyncRequired = true });
                     }
-                    if (projection is null)
+                    if (projection is null || state.StoryState != TabletStoryState.Ready ||
+                        state.Content is SwitchableTabletContent switching && switching.IsTransitioning)
                     {
                         return Results.Json(new { ok = false, code = "NOT_READY", message = "等待主持人开始这一局" }, statusCode: 404);
                     }
@@ -719,6 +722,7 @@ public static partial class TabletWebHost
                     var enriched = enrichedBase with
                     {
                         Controls = state.IsAdmin(key) ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
+                        HostActions = state.IsAdmin(key) ? projection.HostActions : null,
                         VoteProgress = coordinator.GetProgress(enrichedBase, allRoles),
                         PublicGuideCount = innerContent.PublicHandbookPageCount,
                         ReviewUnlocked = true,

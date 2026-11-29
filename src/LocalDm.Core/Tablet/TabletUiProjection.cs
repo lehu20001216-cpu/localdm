@@ -23,6 +23,9 @@ public sealed record TabletUiControl
     public required bool Enabled { get; init; }
 }
 
+public sealed record TabletHostActions(bool Opening, bool AskStatus, bool AskRules, bool Replay,
+    bool ConfirmCorrection, bool DismissCorrection, string? CorrectionId, string? CorrectionText);
+
 public sealed record TabletUiProjection
 {
     public required string SessionId { get; init; }
@@ -52,4 +55,5 @@ public sealed record TabletUiProjection
     public required long NextSequence { get; init; }
     public required bool HostBusy { get; init; }
     public required bool HostSpeaking { get; init; }
+    public TabletHostActions? HostActions { get; init; }
 }

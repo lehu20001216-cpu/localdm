@@ -127,6 +127,7 @@ export interface TableUi {
   voteProgress: VoteProgress | null;
   reviewUnlocked: boolean;
   reviewPageCount: number;
+  hostActions?: { opening: boolean; askStatus: boolean; askRules: boolean; replay: boolean; confirmCorrection: boolean; dismissCorrection: boolean; correctionId: string | null; correctionText: string | null } | null;
 }
 
 export interface PackageSummary {
@@ -147,6 +148,7 @@ export interface AdminActionContext {
   claimEpoch?: number;
   transitionEpoch?: number;
   instanceId?: string;
+  correctionId?: string | null;
 }
 
 export type Stage = 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'inGame';
@@ -304,6 +306,7 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
           roles: Array.isArray(vpRaw.roles) ? vpRaw.roles.map((r) => String(r)) : [],
         }
       : null,
+    hostActions: j.hostActions && typeof j.hostActions === 'object' ? j.hostActions as TableUi['hostActions'] : null,
     reviewUnlocked: j.reviewUnlocked === true,
     reviewPageCount: typeof j.reviewPageCount === 'number' ? Math.trunc(j.reviewPageCount) : 0,
   };
@@ -319,7 +322,7 @@ export function waitingTableUi(): TableUi {
     phaseTitle: '等待开局',
     phaseIndex: 0,
     phaseCount: 1,
-    hint: '全员选好角色后，由主持人在电脑上点击「开始这一局」。',
+    hint: '全员选好角色后，由管理员点击「开始这一局」。',
     phases: [],
     controls: [],
     controlsNote: '可在平板或电脑上操作',

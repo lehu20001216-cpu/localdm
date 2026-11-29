@@ -10,6 +10,8 @@ namespace LocalDm.App;
 /// </summary>
 public sealed class CurrentSessionTabletUiSource(IPublicFeedSource feed, Func<SessionViewModel> session, Dispatcher dispatcher) : ITabletUiSource
 {
+    public HostViewModel? Host { get; init; }
+
     public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
     {
         var snapshot = await feed.ReadAsync(after, cancellationToken);
@@ -25,7 +27,8 @@ public sealed class CurrentSessionTabletUiSource(IPublicFeedSource feed, Func<Se
                 return null;
             }
 
-            return TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
+            var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
+            return result with { HostActions = Host is null ? null : TabletAdministrationBridge.ReadHostActions(Host) };
         }, DispatcherPriority.Normal, cancellationToken).Task;
     }
 }

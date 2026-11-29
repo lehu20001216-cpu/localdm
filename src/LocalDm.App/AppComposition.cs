@@ -142,7 +142,7 @@ public sealed class AppComposition : IDisposable
         var tablet = new TabletJoinViewModel(
             feedSource,
             speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
-            ui: new CurrentSessionTabletUiSource(feedSource, () => host.Session, System.Windows.Application.Current.Dispatcher),
+            ui: new CurrentSessionTabletUiSource(feedSource, () => host.Session, System.Windows.Application.Current.Dispatcher) { Host = host },
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"));
         setup.Tablet = tablet;
