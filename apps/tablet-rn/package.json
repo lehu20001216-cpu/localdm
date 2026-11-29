@@ -8,7 +8,11 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "test": "jest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:ios": "jest --selectProjects ios",
+    "test:android": "jest --selectProjects android",
+    "android": "expo run:android",
+    "prebuild:android": "expo prebuild --platform android"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",
@@ -17,7 +21,7 @@
     "expo": "~58.1.0",
     "expo-audio": "~58.0.12",
     "expo-blur": "~58.0.6",
-    "expo-build-properties": "~58.0.11",
+    "expo-build-properties": "~58.0.12",
     "expo-camera": "~58.0.14",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",

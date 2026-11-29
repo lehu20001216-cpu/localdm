@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { BackHandler, Platform } from 'react-native';
-import { NavigationBar } from 'expo-navigation-bar';
+import { AndroidBars } from './AndroidBars';
 import { useKeepAwake } from 'expo-keep-awake';
 import { AndroidBackRegistry } from '../data/androidBackRegistry';
 
@@ -22,5 +22,5 @@ export function AndroidSystemUi() {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => registry.dispatch());
     return () => sub.remove();
   }, []);
-  return <NavigationBar hidden />;
+  return <AndroidBars />;
 }
