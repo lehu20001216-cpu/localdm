@@ -121,7 +121,23 @@ export class AppState {
   scratchPanelFraction = 1 / 3;
 
   stage: Stage = 'connect';
-  myRoleId: string | null = null;
+  private _myRoleId: string | null = null;
+  private taskRoleEpoch = 0;
+
+  get myRoleId(): string | null {
+    return this._myRoleId;
+  }
+
+  set myRoleId(role: string | null) {
+    if (role !== this._myRoleId) this.taskRoleEpoch += 1;
+    this._myRoleId = role;
+  }
+
+  // 即使释放后重新认领同一角色，先前启动的任务也不得恢复有效。
+  get taskIdentityEpoch(): number {
+    return this.connectToken + this.taskRoleEpoch;
+  }
+
   section: Section = 'book';
   page = 1;
   handbookPage = 1;
