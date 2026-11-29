@@ -31,7 +31,7 @@
 确认改成「点击即确认」（见 `docs/progress/conversation-ui-v2.md`）。
 
 功能为 001-local-dm-mvp，活动规范是 specs/001-local-dm-mvp/spec.md。
-宪章 4.0.0；范围为从零自建 Windows 单电脑软件。OpenLess 负责外部转写，Windows Magpie 普通文字模型与 System.Speech TTS 主持。
+宪章 4.0.0；范围为从零自建 Windows 单电脑软件。OpenLess 负责外部转写，Windows Magpie 普通文字模型与 System.Speech TTS 主持。（现状：模型已改为本机 Claude CLI / Codex CLI，不再依赖 Magpie；下文涉及 Magpie 的条目是当时的记录。）
 
 ## 已实现
 

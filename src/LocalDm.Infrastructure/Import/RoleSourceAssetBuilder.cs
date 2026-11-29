@@ -74,7 +74,9 @@ public static class RoleSourceAssetBuilder
         }
 
         var fullAssetRoot = Path.GetFullPath(assetRoot);
+#pragma warning disable VSTHRD002 // Task.Run 在线程池上跑，内部不回 UI 线程，同步取结果不会死锁
         return Task.Run(() => MaterializeAsync(pages, fullAssetRoot, kind, idPrefix)).GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
     }
 
     /// <summary>
@@ -286,7 +288,9 @@ public static class RoleSourceAssetBuilder
         }
 
         var sourceBytes = ReadAndVerify(file);
+#pragma warning disable VSTHRD002 // Task.Run 在线程池上跑，内部不回 UI 线程，同步取结果不会死锁
         return Task.Run(() => RenderPagesAsync(file, sourceBytes, pageNumbers)).GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
     }
 
     private static async Task<IReadOnlyList<(int PageNumber, byte[] Png)>> RenderPagesAsync(

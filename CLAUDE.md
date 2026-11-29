@@ -1,13 +1,14 @@
 # LocalDm 本局主持
 
-Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机 Windows Magpie 调用模型。
+Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机已安装的 Claude CLI 或 Codex CLI 调用模型（`src/LocalDm.Infrastructure/NativeCli/`），已不再依赖 Magpie。
 
 **接手前先读根目录 `HANDOFF.md` 与 `git worktree list`**（查项目进度与未合并分支以仓库文档和 worktree 为准，Hindsight 仅作补充）；用户已确认的需求和旧记录在 `docs/handoff-archive.md`，踩过的坑在 `LESSONS.md`。
 
 - 查构建产物直接看 `artifacts/` 与 `%LOCALAPPDATA%\Programs\LocalDm\`，查源码用 `rg --files`（自动跳过忽略目录），不在仓库根做无过滤递归扫描。
 
 - 用户说的剧本名，先对 `stories/` 下的目录名（只列名字）。软件真正在用的数据在 `%LOCALAPPDATA%\LocalDm\packages`，`.appdata/` 是测试数据；只确认是哪一本时 grep `"Title"` 字段即可（值是 `\u` 转义的）。
-- 全量构建与测试直接跑 `pwsh -File scripts/check.ps1`（它会自动杀残留进程、构建并分项目跑 .NET 单测/UI 测试与 Flutter 检查）。
+- 全量构建与测试直接跑 `pwsh -File scripts/check.ps1`（它会自动杀残留进程、构建并分项目跑 .NET 单测/UI 测试、PC 前端、RN 平板与 Flutter 检查，跑完再汇总失败项）。
+- 审查别人交回的分支：`pwsh -File scripts/review-branch.ps1 -Ref <分支>`（独立 worktree、必然重新编译、全量检查，`-Flaky <测试类>` 连跑判断间歇性失败）。
 - 平板 App 的 Flutter 命令走 `pwsh apps/tablet/tool/flutter.ps1 <参数>`，它会设好 `.tools\` 下的环境变量；本机 `adb` 位于 `.tools\android-sdk\platform-tools\adb.exe`。
 - 平板断线、卡顿、线索卡加载慢：先用 `scripts/tablet-load/run.sh`（用法在文件头）压测修改前后，拿数字下结论。
 - 发布 PC 版后做无剧透平板页数/状态码核验，直接跑 `pwsh -File scripts/verify-tablet-counts.ps1 -Title <剧本名>`。

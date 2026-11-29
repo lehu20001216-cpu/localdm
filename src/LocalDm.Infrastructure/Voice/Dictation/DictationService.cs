@@ -665,7 +665,9 @@ public sealed class DictationService : IDictationService
         {
             try
             {
+#pragma warning disable VSTHRD002 // 最多等 1 秒的收尾，超时即放弃，不会无限卡住
                 vadWorker.Wait(TimeSpan.FromSeconds(1));
+#pragma warning restore VSTHRD002
             }
             catch
             {
