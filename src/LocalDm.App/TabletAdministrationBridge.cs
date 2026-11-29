@@ -76,9 +76,10 @@ public sealed class TabletAdministrationBridge(
             return await dispatcher.InvokeAsync(() =>
             {
                 var p = session.Projection;
-                var current = p is null
-                    ? context.SessionId.Length == 0 && context.PhaseId.Length == 0 && context.ExpectedRevision == 0
-                    : p.SessionId == context.SessionId && p.CurrentPhase.PhaseId == context.PhaseId && p.Revision == context.ExpectedRevision;
+                var lobby = context.PhaseId.Length == 0 && context.ExpectedRevision == 0;
+                var current = lobby
+                    ? (p?.SessionId ?? string.Empty) == context.SessionId
+                    : p is not null && p.SessionId == context.SessionId && p.CurrentPhase.PhaseId == context.PhaseId && p.Revision == context.ExpectedRevision;
                 return current && transfer()
                     ? new TabletFlowActionResult(true, "COMMITTED", "管理员已转让。", 200)
                     : new TabletFlowActionResult(false, "STALE_SESSION", "设备或对局状态已变化。", 409);
@@ -96,7 +97,7 @@ public sealed class TabletAdministrationBridge(
             var task = await dispatcher.InvokeAsync(async () =>
             {
                 var p = session.Projection;
-                var lobby = p is null && action == "open" && context.SessionId.Length == 0 &&
+                var lobby = action == "open" && (p?.SessionId ?? string.Empty) == context.SessionId &&
                     context.PhaseId.Length == 0 && context.ExpectedRevision == 0;
                 if (!authorized() || (!lobby && (p is null || p.SessionId != context.SessionId ||
                     p.CurrentPhase.PhaseId != context.PhaseId || p.Revision != context.ExpectedRevision)))

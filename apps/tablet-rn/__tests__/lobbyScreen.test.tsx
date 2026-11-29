@@ -1,14 +1,12 @@
 import React, { act } from 'react';
-import { AppState } from '../src/data/appState';
-import { AppStateProvider } from '../src/data/AppStateContext';
 import { LobbyScreen } from '../src/screens/LobbyScreen';
-import { TabletApi } from '../src/data/api';
+let mockApp: unknown;
+jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
 jest.mock('react-native', () => {
-  const real = jest.requireActual('react-native');
   const React = require('react');
   return {
-    ...real,
+    StyleSheet: { create: (styles: unknown) => styles },
     View: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children),
     Text: ({ children }: { children: React.ReactNode }) => React.createElement('span', null, children),
     ScrollView: ({ children }: { children: React.ReactNode }) => React.createElement('div', null, children),
@@ -39,19 +37,16 @@ test.each([true, false])('大厅的公开预览及管理员按钮按身份显示
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
   actGlobal.IS_REACT_ACT_ENVIRONMENT = true;
-  const app = new AppState();
-  app.api = new TabletApi('http://pc:5188/', 'testdevice1234567890');
-  app.online = true;
-  app.isAdmin = isAdmin;
-  app.catalog = { ...app.catalog, storyState: 'None', generation: 1,
-    taskIdentity: { sessionId: '', generation: 1, roleId: null, claimEpoch: 0, transitionEpoch: 0, instanceId: 'test' },
-    devices: [{ id: 'other', label: '平板 B', isAdmin: false, isSelf: false }] };
-  app.fetchPackages = jest.fn(async () => [{ id: 'p', title: '合成剧本', playerCount: 5,
-    synopsis: '合成公开简介', roles: [] }]);
+  mockApp = { api: {}, serverAddress: 'pc:5188', online: true, isAdmin,
+    catalog: { storyState: 'None', generation: 1,
+      taskIdentity: { sessionId: '', generation: 1, roleId: null, claimEpoch: 0, transitionEpoch: 0, instanceId: 'test' },
+      devices: [{ id: 'other', label: '平板 B', isAdmin: false, isSelf: false }] },
+    fetchPackages: jest.fn(async () => [{ id: 'p', title: '合成剧本', playerCount: 5,
+      synopsis: '合成公开简介', roles: [] }]) };
   const container = dom.window.document.getElementById('root')!;
   const root = createRoot(container);
   try {
-    await act(async () => { root.render(<AppStateProvider state={app}><LobbyScreen /></AppStateProvider>); });
+    await act(async () => { root.render(<LobbyScreen />); });
     const item = Array.from(container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
       .find(button => button.textContent?.includes('合成剧本'));
     expect(item).toBeDefined();
@@ -64,7 +59,7 @@ test.each([true, false])('大厅的公开预览及管理员按钮按身份显示
     if (!isAdmin) expect(container.textContent).toContain('等管理员选剧本');
   } finally {
     await act(async () => root.unmount());
-    app.dispose();
+    mockApp = undefined;
     globalThis.window = originalWindow;
     globalThis.document = originalDocument;
     actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;

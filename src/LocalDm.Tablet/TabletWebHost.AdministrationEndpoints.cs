@@ -59,7 +59,7 @@ public static partial class TabletWebHost
                 (request.Action == "transfer" && string.IsNullOrWhiteSpace(request.TargetDeviceId)) ||
                 ((request.Action is "confirm-correction" or "dismiss-correction") && string.IsNullOrWhiteSpace(request.CorrectionId)))
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作参数不完整。" }, statusCode: 400);
-            var lobby = request.SessionId.Length == 0 && request.PhaseId.Length == 0 && request.ExpectedRevision == 0;
+            var lobby = request.PhaseId.Length == 0 && request.ExpectedRevision == 0;
             if ((!lobby && (string.IsNullOrWhiteSpace(request.SessionId) || string.IsNullOrWhiteSpace(request.PhaseId))) ||
                 (lobby && request.Action is not ("open" or "transfer")))
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作上下文不完整。" }, statusCode: 400);

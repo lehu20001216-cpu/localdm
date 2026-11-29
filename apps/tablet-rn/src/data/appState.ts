@@ -1353,7 +1353,7 @@ export class AppState {
     const lobby = this.catalog.storyState === 'None';
     const identity = this.catalog.taskIdentity;
     return {
-      sessionId: lobby ? '' : this.ui.sessionId,
+      sessionId: lobby ? (identity?.sessionId ?? '') : this.ui.sessionId,
       contentGeneration: lobby ? this.catalog.generation : this.ui.contentGeneration,
       phaseId: lobby ? '' : this.ui.phaseId,
       expectedRevision: lobby ? 0 : this.ui.revision,

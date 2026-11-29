@@ -89,6 +89,8 @@ public sealed class TabletActionsAndVoteTests
     private sealed class RecordingAdministration : ITabletAdministration
     {
         public int Calls { get; private set; }
+        public Task<TabletFlowActionResult> TransferAsync(TabletActionContext context, Func<bool> transfer, CancellationToken cancellationToken) =>
+            Task.FromResult(transfer() ? new TabletFlowActionResult(true, "COMMITTED", "完成", 200) : new TabletFlowActionResult(false, "STALE_SESSION", "状态已变", 409));
         public Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<TabletPackageOption>>([new("pkg", "测试剧本", 3)]);
         public Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,
@@ -217,6 +219,26 @@ public sealed class TabletActionsAndVoteTests
             using var error = JsonDocument.Parse(await stale.Content.ReadAsStringAsync(ct));
             Assert.Equal("STALE_SESSION", error.RootElement.GetProperty("code").GetString());
             Assert.Equal(1, service.Calls);
+            using var next = new HttpClient { BaseAddress = anonymous.BaseAddress };
+            next.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "lobbynextdevice12345");
+            next.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, "lobbynextsecret0123456789abcdef0123456789abcdef");
+            (await next.PostAsync("/tablet/join", null, ct)).EnsureSuccessStatusCode();
+            using var currentCatalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            var currentIdentity = currentCatalog.RootElement.GetProperty("taskIdentity");
+            var target = Assert.Single(currentCatalog.RootElement.GetProperty("devices").EnumerateArray().Where(d => !d.GetProperty("isSelf").GetBoolean()));
+            (await client.PostAsJsonAsync("/tablet/administration", new
+            {
+                action = "transfer", targetDeviceId = target.GetProperty("id").GetString(), sessionId = "",
+                contentGeneration = currentIdentity.GetProperty("generation").GetInt32(), phaseId = "", expectedRevision = 0,
+                operationId = "transfer-lobby", roleId = currentIdentity.GetProperty("roleId").GetString(),
+                claimEpoch = currentIdentity.GetProperty("claimEpoch").GetInt64(),
+                transitionEpoch = currentIdentity.GetProperty("transitionEpoch").GetInt64(),
+                instanceId = currentIdentity.GetProperty("instanceId").GetString()
+            }, ct)).EnsureSuccessStatusCode();
+            using var former = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            using var successor = JsonDocument.Parse(await next.GetStringAsync("/tablet/catalog", ct));
+            Assert.False(former.RootElement.GetProperty("isAdmin").GetBoolean());
+            Assert.True(successor.RootElement.GetProperty("isAdmin").GetBoolean());
         }
         finally
         {
