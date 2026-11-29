@@ -45,9 +45,10 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($ipa)
     try {
-        $hasPlist = $zip.Entries | Where-Object { $_.FullName -eq 'Payload/Runner.app/Info.plist' }
-        $hasRunner = $zip.Entries | Where-Object { $_.FullName -eq 'Payload/Runner.app/Runner' }
-        if (-not $hasPlist -or -not $hasRunner) { throw "IPA 校验失败：缺少 Payload/Runner.app 核心文件。" }
+        # RN 版 .app 名随工程名变，只认 Payload/<任意>.app；Release 包必须内嵌 JS 包，否则装上是白屏
+        $hasPlist = $zip.Entries | Where-Object { $_.FullName -match '^Payload/[^/]+\.app/Info\.plist$' }
+        $hasBundle = $zip.Entries | Where-Object { $_.FullName -match '^Payload/[^/]+\.app/main\.jsbundle$' }
+        if (-not $hasPlist -or -not $hasBundle) { throw "IPA 校验失败：缺少 Payload/*.app 的 Info.plist 或 main.jsbundle。" }
     }
     finally {
         $zip.Dispose()

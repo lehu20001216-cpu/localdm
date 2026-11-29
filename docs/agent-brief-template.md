@@ -26,4 +26,5 @@
 - 最没把握的 3 处
 ```
 
+发出去的完整提示词存成 `docs/briefs/<日期>-<主题>.md`（开头写派给谁、时间、基于哪个 main SHA），和派活同一轮提交；审查时对照它核需求。
 交回后由 Claude 在本机跑 `pwsh -File scripts/review-branch.ps1 -Ref <分支>`（它用主仓库最新的 `check.ps1`，分支拉得早也会查全）。

@@ -34,7 +34,7 @@
 - 第二个软件实例一开就退、没有 crash.log → 推测：平板服务端口被已开的实例占着（未核实）→ 先关掉已开的那个再启动。
 - 剧本的组织者手册里可能只有真相和结局，流程写在角色本末尾 → 起草器只读手册，会编出一套流程 → 导入后对照角色本里的「第 N 步」核对环节，不对就改 `.flow.json` 再点「重新整理流程」。
 - `agent-browser --auto-connect` 连不上 Chrome 136+ `chrome://inspect/#remote-debugging`（`/json/version` 404、`--cdp 9222` 超时）→ Chrome 默认只开 WebSocket 入口 → 直接用 `agent-browser --cdp "ws://127.0.0.1:9222/devtools/browser"`，PowerShell 里 `@eN` 必须加双引号 `"@eN"`。
-- `kyrieove` 的 GitHub Actions 接口被限（`workflow_dispatch` 422、`actions/runs` 返回 0），本机 `gh` 还有 `xburner23412` → 别让用户手点或贴 PAT → 直接跑 `scripts/build-ipa-remote.ps1` 推 `xburner23412/localdm-ipa` 打包并拉回 `artifacts/ipa/`。
+- `kyrieove` 的 GitHub Actions 用不了（`workflow_dispatch` 报 422 "Actions has been disabled for this user"）→ 根因是账号被风控标记（未登录访问主页 404），不是计费，申诉工单 #5075670 → 本机 `gh` 还有 `xburner23412`，别让用户手点或贴 PAT：云端全量检查跑 `scripts/ci-mirror.ps1 -Ref <分支>`，打 ipa 跑 `scripts/build-ipa-remote.ps1`（用户批准后才打），都走 `xburner23412/localdm-ipa`。
 - 未核实的推断直接说成确定结论、还没穷尽本机 CLI/浏览器/备用账号就说「做不到」或让用户自己点 → 先用只读命令/工具实测边界，没核实标「推测：」，能用工具代劳的绝不丢给用户。
 - 整版图片线索卡在平板上一张都打不开、原因码全是 PairingConflict → 卡背正则只认「背/back/b」不认「反」，编号只取数字（调查1、随身物品1 撞号），图片也没有整版切卡路径（见 `docs/playtest/2026-11-20-import-retro-jinyuan.md`）→ 已修（2026-11-20，`claude/import-pipeline-fix-58486f`）：整版在导入向导第 5 步确认，版式按源文件 hash 存 `assets/card-layouts.json`；别手写清单绕过，先看清单里的 NotReadyReason 和运行日志 `Import` 行。
 - 直接改 `packages/*.json` 的环节（如给搜证挂材料）后 `ContentHash` 不再匹配内容，软件复现不出这份包；走「重新整理流程」又会换 `PackageId`，按旧编号命名的旁路清单失联 → 手改只当临时救急，并在 HANDOFF 写明。

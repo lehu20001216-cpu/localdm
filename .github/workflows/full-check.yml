@@ -9,6 +9,10 @@ on:
   # 叠加 PR 的目标可能是另一条功能分支，不限目标分支
   pull_request:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 要检查的分支或提交（工作流本身用触发分支上的版本）
+        required: false
 
 permissions:
   contents: read
@@ -19,6 +23,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -51,6 +57,8 @@ jobs:
         working-directory: apps/pc-ui
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -67,6 +75,8 @@ jobs:
         working-directory: apps/tablet-rn
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -82,6 +92,8 @@ jobs:
         working-directory: apps/tablet
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.8'
