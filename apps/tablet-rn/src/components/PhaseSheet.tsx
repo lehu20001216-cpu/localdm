@@ -105,6 +105,23 @@ export function PhaseSheet({
         buildFlowItem('PauseResume', 'pause', '暂停 / 继续', {
           confirmDesc: '确认切换本局暂停/继续状态？',
         }),
+        ...([
+          ['opening', '开场白'],
+          ['ask-status', '问进度'],
+          ['ask-rules', '问规则'],
+          ['replay', '重播上一句'],
+          ['confirm-correction', '确认 AI 纠错'],
+          ['dismiss-correction', '忽略 AI 纠错'],
+        ] as const).map(([action, label]): AdminActionItem => ({
+          key: action,
+          icon: 'next',
+          label,
+          enabled: app.api != null && app.online,
+          confirmTitle: label + '？',
+          confirmDesc: '由电脑主持台执行此操作。没有可执行的操作时会提示。',
+          confirmActionText: '确认',
+          onConfirm: () => app.adminAction(action, undefined, adminContext),
+        })),
         {
           key: 'end',
           icon: 'back',

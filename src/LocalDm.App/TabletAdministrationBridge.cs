@@ -14,6 +14,40 @@ public sealed class TabletAdministrationBridge(
     private readonly SemaphoreSlim _gate = new(1, 1);
     public Func<Task>? EndSession { get; init; }
     public HostViewModel? Host { get; init; }
+    private readonly HashSet<string> _hostOperations = new(StringComparer.Ordinal);
+    private int _hostGeneration = -1;
+
+    private TabletFlowActionResult ExecuteHostAction(string action, TabletActionContext context)
+    {
+        var host = Host;
+        if (host is null || host.IsBusy)
+            return new(false, "BUSY", "主持暂不可操作。", 409);
+        var last = host.Messages.LastOrDefault(m => m.CanReplay && m.ReplayCommand is not null);
+        var command = action switch
+        {
+            "opening" when host.ShowOpeningSpeech => host.OpeningSpeechCommand,
+            "ask-status" when host.ShowSuggestions => host.AskStatusCommand,
+            "ask-rules" when host.ShowSuggestions => host.AskRulesCommand,
+            "replay" => last?.ReplayCommand,
+            "confirm-correction" when host.HasPendingCorrection => host.ConfirmCorrectionCommand,
+            "dismiss-correction" when host.HasPendingCorrection => host.DismissCorrectionCommand,
+            _ => null
+        };
+        if (_hostGeneration != context.ContentGeneration)
+        {
+            _hostGeneration = context.ContentGeneration;
+            _hostOperations.Clear();
+        }
+        if (_hostOperations.Contains(context.OperationId))
+            return new(true, "COMMITTED", "操作已提交。", 200);
+        if (command is null || !command.CanExecute(null))
+            return new(false, "UNAVAILABLE", "当前没有可执行的主持操作。", 409);
+        if (_hostOperations.Count >= 4096)
+            return new(false, "LIMIT", "本局主持操作次数达到上限。", 409);
+        _hostOperations.Add(context.OperationId);
+        command.Execute(null);
+        return new(true, "COMMITTED", "主持操作已提交。", 200);
+    }
 
     public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
         await dispatcher.InvokeAsync<IReadOnlyList<TabletPackageOption>>(
@@ -37,6 +71,8 @@ public sealed class TabletAdministrationBridge(
                     return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态或管理员权限已变化，请刷新后重试。", 409);
                 if (session.Busy)
                     return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
+                if (action is "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction")
+                    return ExecuteHostAction(action, context);
                 if (action == "end")
                 {
                     if (EndSession is null) return new TabletFlowActionResult(false, "UNAVAILABLE", "当前不能结束本局。", 409);
