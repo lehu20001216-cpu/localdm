@@ -19,6 +19,7 @@ import Animated, {
   interpolate,
   runOnJS,
   type SharedValue,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -65,6 +66,7 @@ const CARD_GAP = 28;
 const THUMB_H = 56;
 const WALL_SPRING = { damping: 20, stiffness: 180, mass: 1 };
 const STAMP_FG = '#0F1F0E';
+let cachedCardLayout: 'grid' | 'wall' | null = null;
 
 /** 第 j 张卡中心相对舞台中心的 x：在「以 c 为中心」的静止布局之间随 p 线性插值 */
 function cardX(p: number, j: number, w: number[], P: number[], slot: number) {
@@ -101,7 +103,8 @@ export function CardsScreen() {
   const landscape = window.width >= window.height;
   const minColumns = 4;
   const maxColumns = 8;
-  const [grid, setGrid] = useState(false);
+  const [grid, setGrid] = useState(() => cachedCardLayout === 'grid');
+  const [cardLayoutReady, setCardLayoutReady] = useState(cachedCardLayout !== null);
   const [density, setDensity] = useState<number | null>(null);
   const columns = Math.max(minColumns, Math.min(maxColumns, density ?? (landscape ? 6 : 4)));
   const [query, setQuery] = useState('');
@@ -118,7 +121,11 @@ export function CardsScreen() {
   useEffect(() => {
     let mounted = true;
     void getPref('localdm.cardLayout').then((layout) => {
-      if (mounted && layout === 'grid') setGrid(true);
+      if (mounted) {
+        cachedCardLayout = layout === 'grid' ? 'grid' : 'wall';
+        setGrid(cachedCardLayout === 'grid');
+        setCardLayoutReady(true);
+      }
     });
     return () => { mounted = false; };
   }, []);
@@ -196,6 +203,13 @@ export function CardsScreen() {
   }, [activeGroup, columns, grid, query]);
 
   const position = useSharedValue(0);
+  const [renderCenter, setRenderCenter] = useState(0);
+  useAnimatedReaction(
+    () => Math.round(position.value),
+    (value, previous) => {
+      if (value !== previous) runOnJS(setRenderCenter)(value);
+    },
+  );
   const cardH = Math.max(160, Math.min(320, stageSize.h - 24));
   const wallLayout = useMemo(() => {
     const w = visibleCards.map((c) => cardH * (cardFrontAspectRatio(c) ?? 1.5));
@@ -219,6 +233,16 @@ export function CardsScreen() {
     }
   }, [selectedIndex, grid, position]);
   useEffect(() => {
+    if (selectedIndex < 0) return;
+    const sources = visibleCards
+      .slice(Math.max(0, selectedIndex - 4), Math.min(visibleCards.length, selectedIndex + 5))
+      .map((card) => app.cardImageSource(card.cardId, 'front'))
+      .filter((source) => source.kind === 'uri' && source.uri);
+    const uris = sources.map((source) => source.uri!);
+    const headers = sources.find((source) => source.headers)?.headers;
+    if (uris.length) void Image.prefetch(uris, { cachePolicy: 'memory-disk', ...(headers ? { headers } : {}) });
+  }, [selectedIndex, visibleCards, app]);
+  useEffect(() => {
     const c = visibleCards[selectedIndex];
     if (!c || grid) return;
     const w = THUMB_H * (cardFrontAspectRatio(c) ?? 1.5);
@@ -236,7 +260,9 @@ export function CardsScreen() {
     if (toGrid === grid) return;
     if (selectedCard) setSelectedId(selectedCard.cardId);
     setGrid(toGrid);
-    void setPref('localdm.cardLayout', toGrid ? 'grid' : 'wall');
+    cachedCardLayout = toGrid ? 'grid' : 'wall';
+    setCardLayoutReady(true);
+    void setPref('localdm.cardLayout', cachedCardLayout);
   };
   const closeSearch = () => {
     setSearchOpen(false);
@@ -289,9 +315,8 @@ export function CardsScreen() {
       const moved = startPos.value - e.translationX / slot - from;
       const dir = e.velocityX < -500 ? 1 : e.velocityX > 500 ? -1 : moved > 0.3 ? 1 : moved < -0.3 ? -1 : 0;
       const target = Math.max(0, Math.min(lastIdx, from + dir));
-      position.value = withSpring(target, WALL_SPRING, (finished) => {
-        if (finished) runOnJS(commitIndex)(target);
-      });
+      runOnJS(commitIndex)(target);
+      position.value = withSpring(target, WALL_SPRING);
     });
 
   const handleOpenZoom = (card: ClueCard) => {
@@ -469,7 +494,7 @@ export function CardsScreen() {
           setStageSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
         }
       >
-        {grid ? (
+        {!cardLayoutReady ? null : grid ? (
           <View style={[styles.gridHost, { borderColor: palette.line }]}>
             <GestureDetector gesture={gridPinch}>
               <ScrollView
@@ -559,7 +584,7 @@ export function CardsScreen() {
           <GestureDetector gesture={swipeWall}>
             <Animated.View style={StyleSheet.absoluteFill}>
               {visibleCards.map((card, idx) => {
-                if (Math.abs(idx - selectedIndex) > 3) return null;
+                if (Math.abs(idx - renderCenter) > 4 && Math.abs(idx - selectedIndex) > 4) return null;
                 const viewState = app.cardView(card.cardId);
                 const isCenter = idx === selectedIndex;
                 return (

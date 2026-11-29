@@ -14,13 +14,16 @@ export interface ReaderCacheStorage {
 
 let customSha256: ((data: Uint8Array | string) => Promise<string>) | null = null;
 let customReaderCacheStorageFactory: ((dir: string) => ReaderCacheStorage) | null = null;
+let customExpoFileSystem: typeof import('expo-file-system') | null = null;
 
 export function setReaderCacheTestAdapters(opts: {
   sha256?: (data: Uint8Array | string) => Promise<string>;
   storageFactory?: (dir: string) => ReaderCacheStorage;
+  expoFileSystem?: typeof import('expo-file-system');
 } | null): void {
   customSha256 = opts?.sha256 ?? null;
   customReaderCacheStorageFactory = opts?.storageFactory ?? null;
+  customExpoFileSystem = opts?.expoFileSystem ?? null;
 }
 
 export async function sha256Hex(data: Uint8Array | string): Promise<string> {
@@ -133,13 +136,14 @@ export class MemoryReaderCacheStorage implements ReaderCacheStorage {
   }
 }
 
-class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
+export class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
   private dirUri: string | null = null;
   private opening: Promise<string> | null = null;
 
   constructor(private readonly fixedDirectory: string | null = null) {}
 
   private get fsMod() {
+    if (customExpoFileSystem) return customExpoFileSystem;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('expo-file-system') as typeof import('expo-file-system');
   }
@@ -180,6 +184,8 @@ class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
     const stamp = `${key}.${Date.now()}.part`;
     const partBin = new File(uri, stamp);
     const partSha = new File(uri, `${stamp}.sha`);
+    let binMoved = false;
+    let shaMoved = false;
     try {
       partBin.create({ overwrite: true });
       await partBin.write(bytes);
@@ -187,17 +193,19 @@ class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
       await partSha.write(digest);
       if (binFile.exists) binFile.delete();
       await partBin.move(binFile);
+      binMoved = true;
       if (shaFile.exists) shaFile.delete();
       await partSha.move(shaFile);
+      shaMoved = true;
     } finally {
-      if (partBin.exists) {
+      if (!binMoved && partBin.exists) {
         try {
           partBin.delete();
         } catch {
           // ignore
         }
       }
-      if (partSha.exists) {
+      if (!shaMoved && partSha.exists) {
         try {
           partSha.delete();
         } catch {

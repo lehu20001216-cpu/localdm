@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { AppState } from '../src/data/appState';
 import { TabletApi, type HttpResponseLike } from '../src/data/api';
 import { createCardStore, setCardStoreFactoryForTest } from '../src/data/cardStore';
-import { OfflineReaderCache, ReaderCacheScope, setReaderCacheTestAdapters } from '../src/data/offlineReaderCache';
+import { ExpoFileReaderCacheStorage, OfflineReaderCache, ReaderCacheScope, setReaderCacheTestAdapters } from '../src/data/offlineReaderCache';
 import { NodeFsCardStore, NodeFsReaderCacheStorage, nodeSha256Hex } from './helpers/nodeStorage';
 
 function res(body: unknown, status = 200, contentType = 'application/json'): HttpResponseLike {
@@ -41,6 +41,37 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     setCardStoreFactoryForTest(null);
     setReaderCacheTestAdapters(null);
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('Expo 阅读缓存 move 后仍可读回刚写入的原始字节', async () => {
+    const files = new Map<string, Uint8Array | string>();
+    class FakeFile {
+      uri: string;
+      constructor(...parts: string[]) { this.uri = parts.join('/'); }
+      get exists() { return files.has(this.uri); }
+      create() { files.set(this.uri, new Uint8Array()); }
+      async write(data: Uint8Array | string) { files.set(this.uri, typeof data === 'string' ? data : new Uint8Array(data)); }
+      async bytes() { return files.get(this.uri) as Uint8Array; }
+      async text() { return files.get(this.uri) as string; }
+      delete() { files.delete(this.uri); }
+      async move(destination: FakeFile) {
+        files.set(destination.uri, files.get(this.uri)!);
+        files.delete(this.uri);
+        this.uri = destination.uri;
+      }
+    }
+    const storage = new ExpoFileReaderCacheStorage(tmpDir);
+    setReaderCacheTestAdapters({
+      expoFileSystem: {
+        Directory: class { uri = tmpDir; exists = true; create() {} },
+        Paths: { document: tmpDir },
+        File: FakeFile,
+      } as unknown as typeof import('expo-file-system'),
+    });
+    const expected = new Uint8Array([0, 1, 2, 127, 255]);
+    await storage.write('fixture', expected, 'digest');
+    const actual = await storage.read('fixture');
+    expect(actual?.bytes).toEqual(expected);
   });
 
   test('CardStore 存已放出卡面，不存未放出卡，哈希变更重下并清旧文件', async () => {

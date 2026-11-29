@@ -118,9 +118,10 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     penBarX.value = withSpring(penBarOpen && !app.immersive ? 0 : -120, MOTION.bounceSpring);
   }, [penBarOpen, app.immersive, penBarX]);
 
+  const penBarShown = penBarOpen && !app.immersive;
   const penBarStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: penBarX.value }],
-    opacity: penBarOpen && !app.immersive ? 1 : 0,
+    opacity: penBarShown ? 1 : 0,
   }));
 
   // 三页尺寸自适应窗口高度
