@@ -40,6 +40,8 @@ import { openImageViewerTask } from '../data/imageViewerTask';
 import type { InkTool, PenWidthPreset } from '../data/readerNotes';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
+import { BookView } from './BookView';
+import { BookTransition } from './BookTransition';
 
 export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
   const app = useAppState();
@@ -55,6 +57,12 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     void getMeteorPage(app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount).then(page => { if (active) setMeteorPage(page); });
     return () => { active = false; };
   }, [app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount]);
+  const [bookView, setBookView] = useState(false);
+  const [bookTransition, setBookTransition] = useState<'enter' | 'exit' | null>(null);
+  const finishBookTransition = useCallback(() => {
+    setBookView(bookTransition === 'enter');
+    setBookTransition(null);
+  }, [bookTransition]);
   const [penBarOpen, setPenBarOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -247,7 +255,8 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       ) : null}
 
       {/* 三页并排舞台 */}
-      <GestureDetector gesture={swipeGesture}>
+      {bookTransition ? <BookTransition entering={bookTransition === 'enter'} page={currentPage} count={pageCount} opened={openedPages} isRole={isRole} kind={pageKind} width={effectiveW} height={winH} centerWidth={centerW} centerHeight={centerH} sideOffset={sideOffset} onDone={finishBookTransition} /> : bookView ? <BookView page={currentPage} pageCount={pageCount} opened={openedPages} isRole={isRole} pageKind={pageKind} width={effectiveW} height={winH} setPage={setCurrentPage} onExit={() => setBookTransition('exit')} /> :
+      <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, Gesture.Pinch().onEnd(e => { if (e.scale < 0.85) runOnJS(setBookTransition)('enter'); }))}>
         <View style={styles.stage}>
           {pagesToShow.map((p) => {
             const delta = p - currentPage;
@@ -317,7 +326,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
             );
           })}
         </View>
-      </GestureDetector>
+      </GestureDetector>}
 
       {/* 底部页码 */}
       {!app.immersive ? (
