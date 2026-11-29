@@ -1,4 +1,4 @@
-import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import type { UnsealKind } from './kinds';
 
 // 由 scripts/gen-unseal-sfx.mjs 离线合成；iOS 默认遵循静音开关
@@ -41,5 +41,5 @@ function play(name: keyof typeof SRC) {
   }
 }
 
-export const playOpenSfx = () => play('open');
+export const playOpenSfx = () => { void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).then(() => play('open')).catch(() => {}); };
 export const playUnsealSfx = (kind: UnsealKind) => play(kind);

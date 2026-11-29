@@ -10,6 +10,7 @@ export function bookLayers(page: number, pageCount: number): { left: number; rig
 }
 
 export function pageAtPosition(x: number, width: number, pageCount: number): number {
+  'worklet';
   if (pageCount <= 1 || width <= 0) return 1;
   return Math.max(1, Math.min(pageCount, 1 + Math.round(x / width * (pageCount - 1))));
 }

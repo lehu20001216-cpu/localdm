@@ -172,6 +172,34 @@ describe('轮询容错与加载不卡死', () => {
     expect(AppState.normalizeAddress('   ')).toBe('');
   });
 
+  test('断网重连复用已下载页面，只下载缺失页面', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const requests: string[] = [];
+    const original = pc.handle;
+    let failThird = true;
+    pc.handle = async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path.startsWith('/tablet/role/source/')) {
+        requests.push(path);
+        const bytes = new Uint8Array([1, 2, Number(path.split('/').pop())]);
+        return { status: path.endsWith('/3') && failThird ? 404 : 200, headers: { get: () => 'image/png' }, arrayBuffer: async () => bytes.buffer, text: async () => '' };
+      }
+      return original(url, init);
+    };
+    const state = await connectFake(pc);
+    for (let i = 0; i < 100 && (state.readerCacheBusy || requests.length < 3); i++) await new Promise(r => setTimeout(r, 10));
+    expect(state.readerCache.ready).toBe(2);
+    requests.length = 0;
+    failThird = false;
+    state.setOnline(false);
+    await state.poll();
+    for (let i = 0; i < 100 && (state.readerCacheBusy || requests.length < 1); i++) await new Promise(r => setTimeout(r, 10));
+    expect(requests).toEqual(['/tablet/role/source/3']);
+    expect(state.readerCache.ready).toBe(3);
+    state.dispose();
+  });
+
   test('连续 3 次失败才离线，恢复后同步公开消息与 UI', async () => {
     const pc = new FakePc();
     pc.mine = 'role-1';

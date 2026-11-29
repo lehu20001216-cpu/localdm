@@ -139,6 +139,15 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(requests).toEqual(['/tablet/cards/a/front']);
     expect(fs.readdirSync(tmpDir)).toHaveLength(3);
+    await s2.clearReaderCache();
+    expect(fs.existsSync(tmpDir)).toBe(false);
+    requests.length = 0;
+    await s2.poll();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(requests).toHaveLength(0);
+    await s2.restartReaderDownload();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(requests.length).toBeGreaterThan(0);
     s2.dispose();
   });
 

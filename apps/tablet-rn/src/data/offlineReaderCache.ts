@@ -439,6 +439,14 @@ export class OfflineReaderCache {
     }
   }
 
+  async removePaths(scope: ReaderCacheScope, paths: Iterable<string>): Promise<void> {
+    const operation = this.resourceOperations.then(async () => {
+      for (const path of paths) await this.store.remove(await scope.key(path));
+    });
+    this.resourceOperations = operation.then(() => {}, () => {});
+    await operation;
+  }
+
   async recheck(): Promise<void> {
     const scope = this.scope;
     if (!scope || this.busy) return;

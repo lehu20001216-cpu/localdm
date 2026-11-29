@@ -284,7 +284,6 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
                 sealed={sealed}
                 isNextToOpen={isNextToOpen}
                 meteor={p === meteorPage}
-                nextToOpenNum={openedPages + 1}
                 source={src}
                 nightMode={app.night}
                 pageKey={`${pageKind}_${p}`}
@@ -442,7 +441,6 @@ function TrioPageSlot({
   sealed,
   isNextToOpen,
   meteor,
-  nextToOpenNum,
   source,
   nightMode,
   pageKey,
@@ -467,7 +465,6 @@ function TrioPageSlot({
   sealed: boolean;
   isNextToOpen: boolean;
   meteor: boolean;
-  nextToOpenNum: number;
   source: ReturnType<typeof resolveImageSource>;
   nightMode: 'off' | 'dim' | 'invert';
   pageKey: string;
@@ -552,9 +549,11 @@ function TrioPageSlot({
     holdTimer.current = setTimeout(() => {
       holdTimer.current = null;
       holdFired.current = true;
-      playOpenSfx();
       setRevealing(true);
-      reveal.value = withTiming(1, { duration: 700 });
+      if (!meteor) {
+        playOpenSfx();
+        reveal.value = withTiming(1, { duration: 700 });
+      }
       revealTimer.current = setTimeout(() => {
         revealTimer.current = null;
         if (fxOn && meteor) setUnseal(kindRef.current);
@@ -570,7 +569,7 @@ function TrioPageSlot({
           reveal.value = withTiming(0, { duration: 200 });
           holdProgress.value = withTiming(0, { duration: 450 });
         }
-      }, 700);
+      }, meteor ? 0 : 700);
     }, remaining);
   };
 
@@ -928,28 +927,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  sealedOverlay: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-  },
-  ringWrap: {
-    width: 108,
-    height: 108,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ringSvg: {
-    position: 'absolute',
-    transform: [{ rotate: '-90deg' }],
-  },
-  sealedText: {
-    color: '#FFF6EC',
-    fontSize: 15,
-    fontWeight: '500',
-    textAlign: 'center',
   },
   pnoWrap: {
     position: 'absolute',

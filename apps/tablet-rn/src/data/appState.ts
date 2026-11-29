@@ -185,6 +185,11 @@ export class AppState {
     this.downloadDisabled = false;
     if (this.readerCacheIdentity) await setPref(`localdm.downloadDisabled.${this.readerCacheIdentity}`, 'false');
     this.notify();
+    if (this.api && !this.cardPreparation) {
+      const task = this.prepareCards(this.api);
+      this.cardPreparation = task;
+      void task.finally(() => { if (this.cardPreparation === task) this.cardPreparation = null; });
+    }
     await this.prepareReaderCache();
   }
   private catalogConfirmedSinceConnect = false;
@@ -193,6 +198,7 @@ export class AppState {
   cardsPrepared = 0;
   cardsToPrepare = 0;
   private preparingCards = false;
+  private cardPreparation: Promise<void> | null = null;
   private keptCardKeys = new Set<string>();
   unreadTalk = 0;
   hasNewCards = false;
@@ -818,7 +824,6 @@ export class AppState {
       }
       if (token !== this.connectToken || api !== this.api) return;
 
-      void this.prepareCards(api);
       this.linkFailure = null;
       this.reconnectAttempt = 0;
       this.debugLastPollError = null;
@@ -832,6 +837,11 @@ export class AppState {
       if (token !== this.connectToken || api !== this.api) return;
       this.readerSnapshotRestored = false;
       this._readerAuthorizationPending = false;
+      if (!this.downloadDisabled && !this.cardPreparation) {
+        const task = this.prepareCards(api);
+        this.cardPreparation = task;
+        void task.finally(() => { if (this.cardPreparation === task) this.cardPreparation = null; });
+      }
       if (!this.downloadDisabled && this.readerCacheAvailable && !this.readerCache.complete &&
           this.autoDownloadEpoch !== this.readerCacheEpoch) {
         this.autoDownloadEpoch = this.readerCacheEpoch;
@@ -1081,11 +1091,11 @@ export class AppState {
   }
 
   private async prepareCards(api: TabletApi): Promise<void> {
-    if (this.preparingCards || !this.cardStore.supported) return;
+    if (this.downloadDisabled || this.preparingCards || !this.cardStore.supported) return;
     const identity = captureTaskIdentity(this);
     if (!identity || identity.api !== api) return;
     const catalog = this.catalog;
-    const current = () => isTaskIdentityCurrent(this, identity) && this.catalog === catalog;
+    const current = () => !this.downloadDisabled && isTaskIdentityCurrent(this, identity) && this.catalog === catalog;
     this.preparingCards = true;
     try {
       await this.cardStore.open();
@@ -2066,19 +2076,15 @@ export class AppState {
     if (sameIdentity && sameVersions && !forceRefresh && setsEqual(paths, this.readerCachePaths)) {
       return;
     }
-    const prevAllInNew = Array.from(this.readerCachePaths).every((p) => paths.has(p));
     const reuse =
-      sameIdentity &&
-      sameVersions &&
-      !forceRefresh &&
-      this.readerCacheRevision !== null &&
-      prevAllInNew;
+      sameIdentity && this.readerCacheRevision !== null;
     const revision = reuse ? this.readerCacheRevision! : newRandomHex32();
     const scope = authority.withRevision(revision);
     const epoch = ++this.readerCacheEpoch;
     this.readerCacheIdentity = authority.authorityIdentity;
     this.readerCacheRevision = revision;
     this.readerCardVersions = versions;
+    const previousPaths = this.readerCachePaths;
     this.readerCachePaths = paths;
     const current = () =>
       this.api === client &&
@@ -2088,6 +2094,10 @@ export class AppState {
       this._generation === scope.generation;
     this.checkingReaderCache = true;
     try {
+      if (reuse && !sameVersions) {
+        await this.readerCache.removePaths(scope, new Set([...previousPaths, ...paths].filter(p => p.startsWith('/tablet/cards/'))));
+        if (!current()) return;
+      }
       await this.readerCache.activate(scope, paths, { reuse });
     } finally {
       if (epoch === this.readerCacheEpoch) this.checkingReaderCache = false;
@@ -2219,7 +2229,10 @@ export class AppState {
     this.downloadSkipped = true;
     if (this.readerCacheIdentity) await setPref(`localdm.downloadDisabled.${this.readerCacheIdentity}`, 'true');
     const epoch = this.readerCacheEpoch;
-    await this.readerCache.clear();
+    await this.cardPreparation;
+    await Promise.all([this.readerCache.clear(), this.cardStore.clear()]);
+    this.keptCardKeys.clear();
+    this.cardsPrepared = 0;
     if (epoch === this.readerCacheEpoch) this.notify();
   }
 }
