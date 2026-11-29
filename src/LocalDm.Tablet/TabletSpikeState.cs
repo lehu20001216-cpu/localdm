@@ -703,7 +703,11 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             var session = Session(key);
-            if (session.RoleId is null || page != session.OpenedPages + 1)
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null ||
+                session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book) ||
+                page < 1 || page > book.SourcePageAssetIds.Count ||
+                page != session.OpenedPages + 1)
             {
                 return false;
             }
