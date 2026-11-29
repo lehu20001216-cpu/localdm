@@ -12,6 +12,7 @@ export interface PencilKitNativeModule {
 
 export interface RolePdfNativeModule {
   exportRolePdf(fileName: string, base64Pages: string[]): Promise<string>;
+  prepareRolePdf?(fileName: string, base64Pages: string[]): Promise<string>;
 }
 
 export interface NativeImageViewerItem {

@@ -255,6 +255,91 @@ public sealed class TabletSecurityAndConcurrencyTests
         }
     }
 
+    [Theory]
+    [InlineData("restart")]
+    [InlineData("reclaim")]
+    public async Task Role_export_rejects_inflight_page_and_old_identity_after_session_change(string mode)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        var oldContent = new ExportContent(1, blockSecond: true);
+        content.Set(oldContent);
+        var source = new BlockingGenerationFeed();
+        var app = TabletWebHost.Create(content, source, ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "exportdevice123456789");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            const string baseQuery = "sessionId=same-session&generation=0&roleId=r1";
+            using var meta = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/export?" + baseQuery, ct));
+            Assert.Equal(2, meta.RootElement.GetProperty("pageCount").GetInt32());
+            var query = baseQuery +
+                $"&claimEpoch={meta.RootElement.GetProperty("claimEpoch").GetInt64()}" +
+                $"&transitionEpoch={meta.RootElement.GetProperty("transitionEpoch").GetInt64()}" +
+                $"&instanceId={meta.RootElement.GetProperty("instanceId").GetString()}";
+            // 未拆封也能导出，正常第一页不受影响。
+            using var first = await client.GetAsync("/tablet/role/export/1?" + query, ct);
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            Assert.Equal(new byte[] { 1, 1 }, await first.Content.ReadAsByteArrayAsync(ct));
+            Assert.Equal("no-store", first.Headers.CacheControl?.ToString());
+
+            var pending = client.GetAsync("/tablet/role/export/2?" + query, ct);
+            await oldContent.ReadStarted.Task.WaitAsync(ct);
+            if (mode == "restart")
+                content.Set(new ExportContent(2, blockSecond: false));
+            else
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/release", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            oldContent.Release.TrySetResult();
+
+            using var stale = await pending;
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            using var repeated = await client.GetAsync("/tablet/role/export/1?" + query, ct);
+            Assert.Equal(HttpStatusCode.Conflict, repeated.StatusCode);
+            using var finalCheck = await client.GetAsync("/tablet/role/export?" + query, ct);
+            Assert.Equal(HttpStatusCode.Conflict, finalCheck.StatusCode);
+            using var newMeta = JsonDocument.Parse(await client.GetStringAsync(
+                $"/tablet/role/export?sessionId=same-session&generation={(mode == "restart" ? 1 : 0)}&roleId=r1", ct));
+            Assert.Equal(2, newMeta.RootElement.GetProperty("pageCount").GetInt32());
+        }
+        finally
+        {
+            oldContent.Release.TrySetResult();
+            source.Release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class ExportContent(byte marker, bool blockSecond) : ITabletContent
+    {
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string StoryTitle => "合成导出测试";
+        public IReadOnlyList<TabletRole> Roles { get; } = [new TabletRole("r1", "合成角色")];
+        public IReadOnlyList<TabletCatalogItem> Cards => [];
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } =
+            new Dictionary<string, RoleBookText> { ["r1"] = new RoleBookText { RoleId = "r1", Chapters = [], SourcePageAssetIds = ["p1", "p2"] } };
+        public bool TryGetCardImage(string cardId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure)
+        {
+            bytes = []; contentType = ""; failure = TabletQueryFailure.NotFound; return false;
+        }
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType)
+        {
+            if (pageNumber == 2 && blockSecond)
+            {
+                ReadStarted.TrySetResult();
+                Release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            }
+            bytes = [marker, (byte)pageNumber]; contentType = "image/png";
+            return roleId == "r1" && pageNumber is >= 1 and <= 2;
+        }
+    }
+
     [Fact]
     public async Task CurrentSessionPublicFeedSource_reads_session_on_dispatcher_thread()
     {

@@ -103,6 +103,7 @@ public static partial class TabletWebHost
                 {
                     if (context.Request.Method == "GET"
                         && context.Response.StatusCode == StatusCodes.Status200OK
+                        && !context.Request.Path.StartsWithSegments("/tablet/role/export")
                         && context.Response.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
                     {
                         context.Response.Headers.CacheControl = "private, max-age=3600";
@@ -495,6 +496,49 @@ public static partial class TabletWebHost
                 : Results.NotFound();
         }
 
+        // PDF 导出是独立的全页访问能力。普通阅读接口及逐页拆封规则保持不变。
+        // 首次请求固定任务身份与页数，后续每页及最终校验必须携带完整身份。
+        app.MapGet("/tablet/role/export", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            return await InvokeWithAuthoritativeSessionAsync<IResult>(source, liveId =>
+            {
+                var snapshot = CaptureRoleExport(state, context, key, liveId);
+                if (snapshot.Content is null || !MatchesRoleExport(context, snapshot.Identity, requireFull: false))
+                    return RoleExportStale();
+                return Results.Json(new
+                {
+                    sessionId = snapshot.Identity.SessionId,
+                    generation = snapshot.Identity.Generation,
+                    roleId = snapshot.Identity.RoleId,
+                    claimEpoch = snapshot.Identity.ClaimEpoch,
+                    transitionEpoch = snapshot.Identity.TransitionEpoch,
+                    instanceId = snapshot.Identity.InstanceId,
+                    pageCount = snapshot.Count,
+                });
+            }, context.RequestAborted);
+        });
+
+        app.MapGet("/tablet/role/export/{page:int}", async (int page, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            var snapshot = await InvokeWithAuthoritativeSessionAsync(source,
+                liveId => CaptureRoleExport(state, context, key, liveId), context.RequestAborted);
+            if (snapshot.Content is null || !MatchesRoleExport(context, snapshot.Identity, requireFull: true))
+                return RoleExportStale();
+            if (page < 1 || page > snapshot.Count) return Results.NotFound();
+
+            // 原稿读取和哈希校验走既有实现，且不持有全局状态锁或 UI Dispatcher。
+            var found = snapshot.Content.TryGetRoleSourcePage(snapshot.Identity.RoleId!, page, out var bytes, out var contentType);
+            var current = await InvokeWithAuthoritativeSessionAsync(source,
+                liveId => CaptureRoleExport(state, context, key, liveId), context.RequestAborted);
+            if (snapshot.Identity != current.Identity || !ReferenceEquals(snapshot.Content, current.Content))
+                return RoleExportStale();
+            return found ? Results.File(bytes, contentType) : Results.NotFound();
+        });
+
         MapHandbookAndTruthEndpoints(app);
         MapActionAndVoteEndpoints(app);
         MapFloorEndpoints(app);
@@ -685,6 +729,37 @@ public static partial class TabletWebHost
                 ? activeContent.Roles.FirstOrDefault(r => r.RoleId == roleId)
                 : null;
     }
+
+    private static (TabletTaskIdentity Identity, ITabletContent? Content, int Count) CaptureRoleExport(
+        TabletSpikeState state, HttpContext context, string key, string liveId)
+    {
+        var identity = state.CaptureTaskIdentity(liveId, key);
+        var role = SessionRoleWithContent(state, context, out var content);
+        if (role is null || role.RoleId != identity.RoleId ||
+            !state.IsTaskIdentityCurrent(identity, key, liveId, requireLiveSession: true))
+            return (identity, null, 0);
+        return (identity, content, content.RoleBooks[role.RoleId].SourcePageAssetIds.Count);
+    }
+
+    private static bool MatchesRoleExport(HttpContext context, TabletTaskIdentity identity, bool requireFull)
+    {
+        var q = context.Request.Query;
+        if (q["sessionId"].ToString() != identity.SessionId ||
+            !int.TryParse(q["generation"], out var generation) || generation != identity.Generation ||
+            q["roleId"].ToString() != identity.RoleId)
+            return false;
+
+        // 元数据首次读取可不携带服务器生命周期；最后一次元数据复核及所有页必须完全匹配。
+        if (!requireFull && !q.ContainsKey("claimEpoch") && !q.ContainsKey("transitionEpoch") && !q.ContainsKey("instanceId"))
+            return true;
+        return long.TryParse(q["claimEpoch"], out var claimEpoch) && claimEpoch == identity.ClaimEpoch &&
+            long.TryParse(q["transitionEpoch"], out var transitionEpoch) && transitionEpoch == identity.TransitionEpoch &&
+            q["instanceId"].ToString() == identity.InstanceId;
+    }
+
+    private static IResult RoleExportStale() => Results.Json(
+        new { ok = false, code = "STALE_SESSION", message = "对局或角色本材料已变化，请重新同步后导出。" },
+        statusCode: 409);
 
     private static string? FindFlutterWebBuild(string contentRoot)
     {

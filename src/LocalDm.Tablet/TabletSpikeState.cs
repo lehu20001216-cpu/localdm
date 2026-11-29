@@ -66,6 +66,8 @@ public sealed class TabletSpikeState
     }
 
     private int _contentGeneration;
+    // 即使电脑进程重启后代次及认领序号碰巧重复，导出任务也不能复活。
+    private readonly string _taskInstanceId = Guid.NewGuid().ToString("N");
 
     /// <summary>
     /// 换剧本或重新开始一局时加一。重新开始沿用同一个存档 id，公开消息序号又从头数，
@@ -98,7 +100,8 @@ public sealed class TabletSpikeState
             }
             return new TabletTaskIdentity(_activeSessionId ?? string.Empty, ContentGeneration, roleId,
                 session?.ClaimEpoch ?? 0,
-                sessionKey is not null && Content is SwitchableTabletContent switching ? switching.TransitionEpoch : 0);
+                sessionKey is not null && Content is SwitchableTabletContent switching ? switching.TransitionEpoch : 0,
+                sessionKey is not null ? _taskInstanceId : string.Empty);
         }
     }
 
