@@ -6,13 +6,20 @@ namespace LocalDm.Tablet;
 
 public static partial class TabletWebHost
 {
-    private static void MapActionAndVoteEndpoints(WebApplication app)
+    private static void MapActionAndVoteEndpoints(
+        WebApplication app,
+        Func<IPublicFeedSource, Func<string, TabletTaskIdentity>, CancellationToken, Task<TabletTaskIdentity>> invokeWithAuthoritativeSessionAsync)
     {
         // 平板发言：支持管理员切换「全体」身份（非管理员伪造 speakerMode=all 一律 403）。
-        app.MapPost("/tablet/say", async (TabletSpeechService service, TabletSpikeState state, TabletFloorQueue floor, HttpContext context) =>
+        app.MapPost("/tablet/say", async (TabletSpeechService service, TabletSpikeState state, TabletFloorQueue floor, IPublicFeedSource source, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
-            var identity = state.CaptureCurrentTaskIdentity(key);
+            // 认领后可能还没有轮询目录或公开消息，不能把尚未同步的空会话 ID 当作请求身份。
+            // 与公开消息入口一样，真实宿主在权威会话边界内捕获；静态探针保持原有方式。
+            var identity = key is not null && source is IAuthoritativeSessionSource
+                ? await invokeWithAuthoritativeSessionAsync(source,
+                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
+                : state.CaptureCurrentTaskIdentity(key);
             SayRequest? request = null;
             try
             {

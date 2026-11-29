@@ -540,7 +540,7 @@ public static partial class TabletWebHost
         });
 
         MapHandbookAndTruthEndpoints(app);
-        MapActionAndVoteEndpoints(app);
+        MapActionAndVoteEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);
         app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));
