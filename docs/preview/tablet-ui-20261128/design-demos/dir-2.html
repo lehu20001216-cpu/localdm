@@ -1,0 +1,153 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>方向二 · 手牌</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=ZCOOL+XiaoWei&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="ph.css"><style>
+.i{flex:none}
+.cap{position:absolute;left:0;top:0;z-index:50;background:#000;color:#D9B26F;font:500 12px "Noto Sans SC";padding:4px 10px;border-bottom-right-radius:8px}
+.orig{filter:var(--orig)}
+
+.top{position:absolute;inset:0 0 auto 0;height:62px;display:flex;align-items:center;padding:0 20px;gap:10px;z-index:5}
+.chip{height:40px;padding:0 14px 0 6px;border-radius:20px;border:1px solid var(--line);background:color-mix(in oklch,var(--panel) 85%,transparent);display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink)}
+.chip b{width:30px;height:30px;border-radius:50%;background:var(--brass);color:var(--on);display:grid;place-items:center;font-size:15px}
+.chip small{color:var(--ink3);font-size:12px}
+.chip.ph{padding:0 14px}.chip.ph i{width:46px;height:3px;border-radius:2px;background:linear-gradient(90deg,var(--brass) 43%,var(--line) 43%)}
+.sub{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:10px;font-family:"ZCOOL XiaoWei",serif;font-size:19px;letter-spacing:.06em}
+.sub span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wave{display:flex;gap:2px;align-items:center;height:16px}.wave i{width:3px;border-radius:2px;background:var(--brass)}
+.mini{height:30px;padding:0 10px;border-radius:15px;border:1px solid var(--line);display:flex;align-items:center;gap:5px;font:12px "Noto Sans SC";letter-spacing:0;color:var(--ink2)}
+.ibtn{width:40px;height:40px;border-radius:20px;border:1px solid var(--line);display:grid;place-items:center;color:var(--ink2);background:color-mix(in oklch,var(--panel) 85%,transparent)}
+.dock{position:absolute;left:20px;right:20px;bottom:16px;height:66px;display:grid;grid-template-columns:1fr 1fr 104px 1fr 1fr;gap:8px;z-index:5}
+.cell{border:1px solid var(--line);border-radius:12px;background:color-mix(in oklch,var(--panel) 90%,transparent);backdrop-filter:blur(10px);display:flex;align-items:center;gap:10px;padding:0 16px;font-size:15px;font-weight:500;position:relative;color:var(--ink2)}
+.cell.on{border-color:var(--brass);background:var(--high);color:var(--ink)}.cell.on:after{content:"";position:absolute;left:16px;right:16px;bottom:-1px;height:3px;background:var(--brass);border-radius:2px}
+.badge{margin-left:auto;height:20px;border-radius:10px;background:var(--brass);color:var(--on);font-size:12px;display:grid;place-items:center;padding:0 7px}
+.mic{place-self:center;width:90px;height:90px;margin-top:-28px;border-radius:50%;background:var(--brass);color:var(--on);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;box-shadow:0 0 0 9px color-mix(in oklch,var(--brass) 18%,transparent),0 12px 30px rgb(0 0 0/.45);font-size:12px;font-weight:700}
+.reader{position:absolute;top:62px;bottom:0;left:50%;width:600px;margin-left:-300px;overflow:hidden}
+.reader img{display:block;width:600px;margin-top:12px;box-shadow:0 14px 34px rgb(0 0 0/.35)}
+.sealed{position:relative;margin-top:12px;height:500px;overflow:hidden}
+.sealed img{margin:0;filter:blur(14px) brightness(.55)}
+.seal{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#fff}
+.seal .ring{width:96px;height:96px;border-radius:50%;border:3px solid var(--brass);display:grid;place-items:center;background:rgb(0 0 0/.35);background-image:conic-gradient(var(--brass) 0 35%,transparent 35%);-webkit-mask:radial-gradient(circle,transparent 42px,#000 43px)}
+.seal b{font-size:17px}.seal small{font-size:13px;opacity:.8}
+.fade{position:absolute;left:0;right:0;bottom:0;height:140px;background:linear-gradient(transparent,var(--bg) 78%);z-index:4}
+.tools{position:absolute;left:20px;top:84px;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:16px;border:1px solid var(--line);background:var(--panel);z-index:4}
+.tools i{width:44px;height:44px;border-radius:11px;display:grid;place-items:center;color:var(--ink2)}
+.tools i.on{background:var(--high);color:var(--brass)}
+.tools hr{border:0;border-top:1px solid var(--line);margin:2px 6px}
+.dots{display:flex;flex-direction:column;align-items:center;gap:8px;padding:6px 0}.dots u{border-radius:50%;background:var(--ink2)}.dots u.on{background:var(--brass);box-shadow:0 0 0 3px color-mix(in oklch,var(--brass) 30%,transparent)}
+.rail{position:absolute;right:20px;top:84px;bottom:100px;width:52px;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:4}
+.rail .n{font-size:13px;color:var(--ink3);text-align:center;line-height:1.3}.rail .n b{display:block;font-size:18px;color:var(--ink)}
+.rail .trk{flex:1;width:4px;border-radius:2px;background:var(--line);position:relative}
+.rail .trk:before{content:"";position:absolute;inset:0 0 87% 0;background:var(--brass);border-radius:2px}
+.rail .trk:after{content:"";position:absolute;left:-5px;right:-5px;top:12%;height:5%;border-radius:7px;background:var(--brass)}
+.rail .ibtn{width:48px;height:48px;border-radius:14px}
+.lbl{font-size:12px;color:var(--ink3)}
+/* 线索 */
+.groups{position:absolute;top:74px;left:20px;right:20px;display:flex;gap:8px;font-size:14px;z-index:4}
+.groups i{font-style:normal;height:34px;padding:0 14px;border-radius:17px;border:1px solid var(--line);display:flex;align-items:center;gap:6px;color:var(--ink2);background:var(--panel)}
+.groups i.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}.groups i em{font-style:normal;font-size:12px;opacity:.7}
+.groups i.pause{border-style:dashed;color:var(--ink3)}
+.cstage{position:absolute;top:126px;left:20px;right:20px;height:440px;display:flex;align-items:center;justify-content:center;gap:28px}
+.cstage>img{height:350px;border-radius:6px;outline:2px solid var(--brass);outline-offset:6px;box-shadow:0 14px 34px rgb(0 0 0/.3)}
+.cmeta{width:230px;display:flex;flex-direction:column;gap:10px}
+.cmeta h2{font-family:"ZCOOL XiaoWei",serif;font-weight:400;font-size:28px;letter-spacing:.08em}.cmeta small{font-size:13px;color:var(--ink3)}
+.btn{height:44px;padding:0 18px;border-radius:22px;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:500;background:var(--panel);color:var(--ink)}
+.btn.p{background:var(--brass);color:var(--on);border-color:var(--brass)}.btn.s{height:36px;font-size:13px;padding:0 12px}
+.strip{position:absolute;left:20px;right:20px;bottom:104px;height:84px;display:flex;gap:8px;align-items:flex-end;overflow:hidden}
+.strip span.t{position:relative;flex:none}.strip span.t img{height:74px;border-radius:5px;border:1px solid var(--line);display:block}
+.strip span.on img{height:84px;outline:2px solid var(--brass)}
+.strip span.new:after{content:"";position:absolute;top:5px;right:5px;width:10px;height:10px;border-radius:50%;background:var(--brass);box-shadow:0 0 0 2px var(--bg)}
+.strip span.seen img{opacity:.55}.strip span.seen:before{content:"✓";position:absolute;z-index:1;left:6px;top:4px;font-size:12px;color:#fff;background:rgb(0 0 0/.55);border-radius:8px;padding:0 5px}
+.strip .gap{flex:none;width:1px;align-self:stretch;background:var(--line);margin:0 6px}
+.pop{position:absolute;z-index:8;border-radius:16px;border:1px solid var(--line);background:var(--panel);box-shadow:0 24px 50px rgb(0 0 0/.3);padding:16px}
+.pop h4{font-size:16px;margin-bottom:2px}.pop .k{font-size:13px;color:var(--ink3);margin-bottom:12px;line-height:1.6}
+.pop .row{display:flex;align-items:center;gap:10px;height:44px;border-top:1px solid var(--line);font-size:14px}
+.pop .row.danger{color:var(--brass)}
+/* 对话 */
+.feed{position:absolute;top:74px;left:40px;width:640px;bottom:190px;display:flex;flex-direction:column;justify-content:flex-end;gap:16px}
+.msg{display:flex;gap:12px;align-items:flex-start}.msg .av{width:34px;height:34px;border-radius:50%;background:var(--high);display:grid;place-items:center;font-size:14px;flex:none}
+.msg .bd small{font-size:12px;color:var(--ink3)}.msg .bd p{font-size:16px;line-height:1.7}
+.msg.host .av{background:var(--brass);color:var(--on)}.msg.host p{font-family:"ZCOOL XiaoWei",serif;font-size:19px;letter-spacing:.04em}
+.msg.me{flex-direction:row-reverse;text-align:right}.msg.me .av{background:var(--ink);color:var(--bg)}
+.divd{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--brass)}.divd:before,.divd:after{content:"";flex:1;height:1px;background:var(--line)}
+.compose{position:absolute;left:40px;width:640px;bottom:104px;display:flex;gap:10px;align-items:center}
+.compose .f{flex:1;height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);display:flex;align-items:center;padding:0 8px 0 20px;font-size:15px;color:var(--ink);gap:8px}
+.compose .f .ph2{flex:1}.compose .f .btn{height:38px}
+.queue{position:absolute;top:74px;right:20px;width:420px;border-radius:18px;border:1px solid var(--line);background:var(--panel);padding:16px}
+.queue h5{font-size:13px;color:var(--ink3);font-weight:500;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.q{display:flex;align-items:center;gap:10px;height:46px;border-top:1px solid var(--line);font-size:15px}.q em{margin-left:auto;font-style:normal;font-size:12px;color:var(--ink3)}
+.q.now em{color:var(--brass)}
+.seg{display:flex;border:1px solid var(--line);border-radius:18px;overflow:hidden;font-size:13px}.seg i{font-style:normal;padding:7px 12px;color:var(--ink2);display:flex;gap:5px;align-items:center}.seg i.on{background:var(--ink);color:var(--bg)}
+/* 环节面板 */
+.sheet{position:absolute;left:20px;right:20px;top:74px;bottom:100px;border-radius:20px;border:1px solid var(--line);background:var(--panel);box-shadow:0 30px 60px rgb(0 0 0/.25);display:grid;grid-template-columns:300px 1fr;overflow:hidden;z-index:6}
+.phases{background:var(--deep);padding:20px;display:flex;flex-direction:column;gap:4px}
+.phases h5{font-size:12px;color:var(--ink3);font-weight:500;margin-bottom:8px}
+.ph3{display:flex;align-items:center;gap:12px;height:46px;padding:0 12px;border-radius:10px;font-size:15px;color:var(--ink3)}
+.ph3 u{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font-size:12px;text-decoration:none}
+.ph3.done{color:var(--ink2)}.ph3.done u{background:var(--line);border-color:var(--line)}
+.ph3.now{background:var(--panel);color:var(--ink);font-weight:500;box-shadow:inset 3px 0 0 var(--brass)}.ph3.now u{border-color:var(--brass);color:var(--brass)}
+.pmain{padding:24px 28px;display:flex;flex-direction:column;gap:16px}
+.pmain h2{font-family:"ZCOOL XiaoWei",serif;font-weight:400;font-size:32px;letter-spacing:.1em}
+.stat{display:flex;gap:12px}.stat div{flex:1;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--ink3)}.stat b{display:block;font-size:20px;color:var(--ink);margin-top:2px}
+.admin{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.admin .btn{height:52px;justify-content:flex-start;padding:0 16px}
+.danger{display:flex;gap:10px;margin-top:auto;padding-top:14px;border-top:1px dashed var(--line);align-items:center;font-size:13px;color:var(--ink3)}
+.danger .btn{color:var(--brass)}
+.vote{border:1px solid var(--brass);border-radius:12px;padding:12px 16px;display:flex;align-items:center;gap:14px;font-size:14px}
+.vote .bar{flex:1;height:6px;border-radius:3px;background:var(--line);position:relative}.vote .bar:before{content:"";position:absolute;inset:0 33% 0 0;background:var(--brass);border-radius:3px}
+.scrim{position:absolute;inset:0;background:rgb(0 0 0/.35);z-index:5}
+/* 设置 + 草稿 */
+.setpop{right:84px;top:250px;width:330px}
+.opt{display:flex;gap:6px;margin:6px 0 12px}.opt i{font-style:normal;flex:1;height:36px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;font-size:13px;color:var(--ink2)}.opt i.on{border-color:var(--brass);color:var(--brass);background:var(--high)}
+.prog{height:6px;border-radius:3px;background:var(--line);position:relative;margin:8px 0}.prog:before{content:"";position:absolute;inset:0 8% 0 0;background:var(--brass);border-radius:3px}
+.draft{position:absolute;top:62px;bottom:0;right:0;width:380px;border-left:1px solid var(--line);background:#F4EEE3;z-index:6;display:flex;flex-direction:column}
+.draft .h{height:52px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #DCCBBB;color:#5E4740;font-size:14px}
+.draft .pad{flex:1;background:repeating-linear-gradient(#F4EEE3 0 31px,#DCCBBB 31px 32px);position:relative}
+.draft .grip{position:absolute;left:-7px;top:50%;width:6px;height:60px;border-radius:3px;background:var(--line)}
+.banner{position:absolute;top:62px;left:50%;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:12px;padding:8px 10px 8px 16px;border-radius:22px;background:#5A2A1C;color:#FBE3D6;font-size:14px;box-shadow:0 10px 24px rgb(0 0 0/.35)}
+.banner .btn{height:32px;font-size:13px;background:transparent;color:#FBE3D6;border-color:rgb(251 227 214/.4)}
+
+.coin{position:absolute;top:16px;left:20px;display:flex;align-items:center;gap:10px;z-index:6}
+.coin b{width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 35% 30%,color-mix(in oklch,var(--brass) 70%,white),var(--brass) 60%);color:var(--on);display:grid;place-items:center;font-size:20px;box-shadow:0 4px 12px rgb(0 0 0/.35)}
+.coin span{font-size:15px;font-weight:500}.coin small{display:block;font-size:12px;color:var(--ink3)}
+.tabs2{position:absolute;top:20px;left:190px;display:flex;gap:4px;padding:4px;border-radius:22px;background:var(--panel);border:1px solid var(--line);z-index:6}
+.tabs2 i{font-style:normal;height:32px;padding:0 14px;border-radius:16px;display:flex;align-items:center;gap:6px;font-size:14px;color:var(--ink2)}.tabs2 i.on{background:var(--brass);color:var(--on);font-weight:500}
+.r2{position:absolute;top:20px;right:440px;display:flex;gap:8px;z-index:6}
+.book2{position:absolute;top:76px;left:20px;width:700px;bottom:0;overflow:hidden;display:flex;gap:10px;justify-content:center}
+.book2 img{height:540px;box-shadow:0 18px 36px rgb(0 0 0/.4)}
+.book2 .sl{position:relative;height:540px;width:356px;overflow:hidden}.book2 .sl img{filter:blur(12px) brightness(.5);height:540px}
+.penbar{position:absolute;top:76px;left:50%;margin-left:-340px;display:flex;gap:4px;padding:5px;border-radius:14px;border:1px solid var(--line);background:var(--panel);z-index:6;align-items:center}
+.penbar i{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;color:var(--ink2)}.penbar i.on{background:var(--high);color:var(--brass)}
+.penbar hr{width:1px;height:24px;border:0;background:var(--line);margin:0 4px}
+.talk2{position:absolute;top:16px;right:20px;width:410px;bottom:190px;border-radius:18px;background:var(--panel);border:1px solid var(--line);padding:14px 16px;display:flex;flex-direction:column;gap:12px;z-index:6}
+.talk2 h5{font-size:13px;color:var(--ink3);font-weight:500;display:flex;justify-content:space-between;align-items:center}
+.talk2 .l{font-size:15px;line-height:1.65}.talk2 .l small{display:block;font-size:12px;color:var(--ink3)}
+.talk2 .l.h{font-family:"ZCOOL XiaoWei",serif;font-size:18px}.talk2 .l.h small{font-family:"Noto Sans SC";color:var(--brass)}
+.talk2 .in{margin-top:auto;display:flex;gap:8px;align-items:center}
+.talk2 .in .f{flex:1;height:44px;border-radius:22px;border:1px solid var(--line);display:flex;align-items:center;padding:0 14px;font-size:14px;color:var(--ink3)}
+.talk2 .in .m{width:54px;height:54px;border-radius:50%;background:var(--brass);color:var(--on);display:grid;place-items:center}
+.hand{position:absolute;left:0;right:430px;bottom:-80px;height:250px;z-index:7}
+.hand img{position:absolute;bottom:0;left:50%;width:210px;margin-left:-105px;border-radius:8px;box-shadow:-4px 8px 18px rgb(0 0 0/.45);transform-origin:50% 220%}
+.hand .new{outline:2px solid var(--brass);outline-offset:3px}
+.cnt{position:absolute;bottom:14px;right:24px;width:400px;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--ink3);z-index:7}
+.veil{position:absolute;inset:0;background:color-mix(in oklch,var(--deep) 80%,transparent);backdrop-filter:blur(6px);z-index:6}
+.big{position:absolute;top:70px;left:50%;width:700px;margin-left:-350px;border-radius:10px;z-index:7;box-shadow:0 30px 60px rgb(0 0 0/.35);outline:2px solid var(--brass);outline-offset:6px}
+.acts{position:absolute;top:572px;left:0;right:0;display:flex;justify-content:center;gap:10px;z-index:7}
+</style></head><body><section class="ipad night"><span class="cap">A · 角色本 + 手写（夜场）</span><div class="coin"><b>3</b><div><span>角色三 ▾</span><small>雨停之前</small></div></div><div class="tabs2"><i class="on"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 19V5"/></svg>角色本</i><i class=""><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M12 6c-2-2-6-2-8-1v14c2-1 6-1 8 1 2-2 6-2 8-1V5c-2-1-6-1-8 1zM12 6v14"/></svg>手册</i><i class=""><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>草稿</i></div><div class="book2"><img class="orig" src="real/page2.jpg"><div class="sl"><img class="orig" src="real/handbook1.jpg"><div class="seal"><div class="ring"></div><b>按住拆封</b><small>第 3 页</small></div></div></div><div class="penbar"><i class="on"><svg class="i" width="20" height="20" viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16z"/></svg></i><i><svg class="i" width="20" height="20" viewBox="0 0 24 24"><path d="M9 11l-4 4v4h4l4-4M9 11l6-6 4 4-6 6M9 11l4 4"/></svg></i><i><svg class="i" width="20" height="20" viewBox="0 0 24 24"><path d="M7 21h10M5 15l9-9 5 5-7 7H8z"/></svg></i><hr><i>细</i><i class="on">中</i><i>粗</i><hr><i><svg class="i" width="20" height="20" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></i><i><svg class="i" width="20" height="20" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></i><i><svg class="i" width="20" height="20" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></i><hr><i><svg class="i" width="20" height="20" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg></i><i><svg class="i" width="20" height="20" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></i></div><div class="talk2"><h5><span>桌上 · 主持人正在说</span><span style="display:flex;gap:6px"><span class="btn s"><svg class="i" width="13" height="13" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>停止朗读</span><span class="btn s"><svg class="i" width="13" height="13" viewBox="0 0 24 24"><path d="M7 11V6a1.5 1.5 0 0 1 3 0v4M10 10V4.5a1.5 1.5 0 0 1 3 0V10M13 10V5.5a1.5 1.5 0 0 1 3 0V12M16 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L4.5 14a1.5 1.5 0 0 1 2.5-1.7L7 12"/></svg>举手</span></span></h5>
+<div class="l"><small>2 号 · 19:00</small>我想先搜前院。</div>
+<div class="l h"><small>主持人 · 19:01</small>可以，前院的线索卡已经发到你们手里。下一位想去哪里？</div>
+<div class="in"><div class="f">对主持人说…</div><div class="m"><svg class="i" width="24" height="24" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div></div></div><div class="hand"><img class="orig " src="real/card1.jpg" style="transform:translateX(-330px) rotate(-17deg)"><img class="orig " src="real/card4.jpg" style="transform:translateX(-200px) rotate(-10deg)"><img class="orig " src="real/card6.jpg" style="transform:translateX(-70px) rotate(-3deg)"><img class="orig " src="real/card13.jpg" style="transform:translateX(60px) rotate(4deg)"><img class="orig new" src="real/card10.jpg" style="transform:translateX(190px) translateY(-56px) rotate(10deg)"><img class="orig new" src="real/card11.jpg" style="transform:translateX(320px) rotate(17deg)"></div><div class="cnt"><span>手里 14 张 · 新到 2 · 上滑看全部</span><span>已看过 6</span></div></section><section class="ipad day"><span class="cap">B · 抽出一张线索（日场）</span><div class="coin"><b>3</b><div><span>角色三 ▾</span><small>雨停之前</small></div></div><div class="veil"></div><img class="big orig" src="real/card10.jpg">
+<div class="acts"><div class="btn p"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M12 3v18M8 7H4v10h4M16 7h4v10h-4"/></svg>翻到背面</div><div class="btn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></svg>放大查看</div><div class="btn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>标记已看过</div><div class="btn">放回手里</div></div><div class="hand"><img class="orig " src="real/card1.jpg" style="transform:translateX(-330px) rotate(-17deg)"><img class="orig " src="real/card4.jpg" style="transform:translateX(-200px) rotate(-10deg)"><img class="orig " src="real/card6.jpg" style="transform:translateX(-70px) rotate(-3deg)"><img class="orig " src="real/card13.jpg" style="transform:translateX(60px) rotate(4deg)"><img class="orig new" src="real/card10.jpg" style="transform:translateX(190px) rotate(10deg)"><img class="orig new" src="real/card11.jpg" style="transform:translateX(320px) rotate(17deg)"></div><div class="cnt"><span>手里 14 张 · 新到 2 · 上滑看全部</span><span>已看过 6</span></div></section><section class="ipad night"><span class="cap">C · 对话展开（夜场 · 管理员 · 语音已填入）</span><div class="coin"><b>3</b><div><span>角色三 ▾</span><small>雨停之前</small></div></div><div class="tabs2"><i class="on"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 19V5"/></svg>角色本</i><i class=""><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M12 6c-2-2-6-2-8-1v14c2-1 6-1 8 1 2-2 6-2 8-1V5c-2-1-6-1-8 1zM12 6v14"/></svg>手册</i><i class=""><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>草稿</i></div><div class="r2"><div class="chip ph">第三环 / 7 · 第一轮搜证 <i></i></div><div class="ibtn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></div><div class="ibtn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 21 12a14 14 0 0 1-2.2 3M6.6 6.6A14 14 0 0 0 3 12s3.5 7 9 7a9 9 0 0 0 4.4-1.1"/></svg></div></div><div class="book2"><img class="orig" src="real/page2.jpg"><div class="sl"><img class="orig" src="real/handbook1.jpg"><div class="seal"><div class="ring"></div><b>按住拆封</b><small>第 3 页</small></div></div></div><div class="talk2"><h5><span>桌上 · 主持人正在说</span><span style="display:flex;gap:6px"><span class="btn s"><svg class="i" width="13" height="13" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>停止朗读</span><span class="btn s"><svg class="i" width="13" height="13" viewBox="0 0 24 24"><path d="M7 11V6a1.5 1.5 0 0 1 3 0v4M10 10V4.5a1.5 1.5 0 0 1 3 0V10M13 10V5.5a1.5 1.5 0 0 1 3 0V12M16 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L4.5 14a1.5 1.5 0 0 1 2.5-1.7L7 12"/></svg>举手</span></span></h5>
+<div class="l"><small>2 号 · 19:00</small>我想先搜前院。</div>
+<div class="l h"><small>主持人 · 19:01</small>可以，前院的线索卡已经发到你们手里。下一位想去哪里？</div><div style="border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:6px"><h5><span>发言队列 · 3 人</span><span style="display:flex;gap:6px"><span class="btn s"><svg class="i" width="13" height="13" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM18 5v14"/></svg>跳过</span><span class="btn s"><svg class="i" width="13" height="13" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>清空</span></span></h5>
+<div class="q now" style="height:38px"><b style="width:24px;height:24px;border-radius:50%;background:var(--brass);color:var(--on);display:grid;place-items:center;font-size:12px">2</b>角色二<em>正在说</em></div>
+<div class="q" style="height:38px"><b style="width:24px;height:24px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-size:12px">3</b>我<em>下一个</em></div></div>
+<div class="in"><div class="seg"><i class="on">本人</i><i>全体</i></div><div class="f">我想去后院看看水井。</div><span class="btn s"><svg class="i" width="13" height="13" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>撤回</span><div class="m"><svg class="i" width="24" height="24" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div></div></div><div class="hand"><img class="orig " src="real/card1.jpg" style="transform:translateX(-330px) rotate(-17deg)"><img class="orig " src="real/card4.jpg" style="transform:translateX(-200px) rotate(-10deg)"><img class="orig " src="real/card6.jpg" style="transform:translateX(-70px) rotate(-3deg)"><img class="orig " src="real/card13.jpg" style="transform:translateX(60px) rotate(4deg)"><img class="orig new" src="real/card10.jpg" style="transform:translateX(190px) rotate(10deg)"><img class="orig new" src="real/card11.jpg" style="transform:translateX(320px) rotate(17deg)"></div><div class="cnt"><span>手里 14 张 · 新到 2 · 上滑看全部</span><span>已看过 6</span></div></section><section class="ipad day"><span class="cap">D · 点环节芯片 → 环节面板（日场 · 管理员）</span><div class="coin"><b>3</b><div><span>角色三 ▾</span><small>雨停之前</small></div></div><div class="r2"><div class="chip ph">第三环 / 7 · 第一轮搜证 <i></i></div><div class="ibtn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></div><div class="ibtn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 21 12a14 14 0 0 1-2.2 3M6.6 6.6A14 14 0 0 0 3 12s3.5 7 9 7a9 9 0 0 0 4.4-1.1"/></svg></div></div><div class="scrim"></div>
+<div class="sheet"><div class="phases"><h5>本局 7 环 · 已发 6 份材料</h5>
+<div class="ph3 done"><u>✓</u>开场</div><div class="ph3 done"><u>✓</u>阅读剧本</div><div class="ph3 now"><u>3</u>第一轮搜证</div><div class="ph3"><u>4</u>公开讨论</div><div class="ph3"><u>5</u>第二轮搜证</div><div class="ph3"><u>6</u>投票</div><div class="ph3"><u>7</u>复盘</div></div>
+<div class="pmain"><div class="lbl">进行中</div><h2>第一轮搜证</h2>
+<div class="stat"><div>本环材料<b>2 / 3 已发</b></div><div>线索卡<b>14 张在手</b></div><div>平板在线<b>6 / 6</b></div></div>
+<div class="vote"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M4 12l3 3 6-7M14 15h6M14 9h6"/></svg>匿名投票 · 已投 4 / 6<div class="bar"></div><div class="btn p s">提交我的投票</div></div>
+<div class="lbl">管理员</div>
+<div class="admin"><div class="btn p"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M5 4l10 8-10 8zM19 5v14"/></svg>进入下一环节</div><div class="btn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="14" rx="2"/><path d="M8 3h11a2 2 0 0 1 2 2v11"/></svg>发本环材料</div><div class="btn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>暂停本局</div>
+<div class="btn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M19 4L9 12l10 8zM5 5v14"/></svg>退回上一环节</div><div class="btn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>公开全部真相</div><div class="btn"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M7 4l12 8-12 8z"/></svg>结束推进进入复盘</div></div>
+<div class="danger">每一项都会先弹出确认<div style="margin-left:auto;display:flex;gap:8px"><div class="btn s"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="M4 4v6h6M20 12a8 8 0 1 1-2.3-5.7L4 10"/></svg>重新开始</div><div class="btn s"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg>切换剧本</div></div></div></div></div>
+</section></body></html>

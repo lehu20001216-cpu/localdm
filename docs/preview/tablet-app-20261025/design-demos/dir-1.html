@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>书卷 · 单页 — 平板原生 App 方向一</title>
+<style>
+  :root{
+    --paper:#fbfaf7; --paper-deep:#efede7; --ink:#292823; --ink-soft:#5b564c;
+    --rule:#dedbd2; --seal:#943f32; --muted:#6c685e;
+    --serif:"Noto Serif SC","Songti SC","Source Han Serif SC","SimSun",serif;
+    --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:#241d16;
+    color:#e8dfd0;
+    font:14px/1.6 var(--sans);
+    background-image:
+      repeating-linear-gradient(92deg,rgba(255,255,255,.016) 0 2px,transparent 2px 9px),
+      radial-gradient(120% 90% at 50% 0%,#3a2f24 0%,#241d16 62%,#1a1510 100%);
+    min-height:100vh;
+  }
+  /* ============ 板面排版 ============ */
+  .board{max-width:1680px;margin:0 auto;padding:44px 40px 72px}
+  .board-head{display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap;
+    border-bottom:1px solid rgba(232,223,208,.16);padding-bottom:20px;margin-bottom:38px}
+  .board-head .n{font:400 13px/1 var(--sans);letter-spacing:.42em;color:#b39a7c}
+  .board-head h1{font:500 30px/1.25 var(--serif);margin:0;color:#f2e9da;letter-spacing:.06em}
+    .board-head .sub{font:400 14px/1.75 var(--sans);color:#b9a68d;max-width:640px;margin:0}
+  .board-head .meta{margin-left:auto;text-align:right;font:400 12px/1.9 var(--sans);color:#a2907a}
+
+  .stage{display:flex;flex-direction:column;align-items:center;gap:34px}
+  .hero{display:flex;flex-direction:column;align-items:center}
+  .devbox{position:relative;overflow:hidden}
+  .below{display:flex;gap:34px;align-items:flex-start;justify-content:center;width:100%;flex-wrap:wrap}
+  .col{display:flex;flex-direction:column}
+  .below .card-note{flex:1 1 340px;max-width:520px}
+
+  .caption{font:400 12px/1.7 var(--sans);color:#b5a48e;margin:12px 0 0;letter-spacing:.02em}
+  .caption b{color:#d8c8b0;font-weight:500}
+  .card-note{background:rgba(255,255,255,.035);border:1px solid rgba(232,223,208,.13);
+    padding:18px 20px 16px;border-radius:2px}
+  .card-note h3{font:500 15px/1.5 var(--serif);margin:0 0 9px;color:#eee2cf;letter-spacing:.05em}
+  .card-note p{font:400 14px/1.85 var(--sans);color:#c3b49f;margin:0 0 9px}
+  .card-note p:last-child{margin-bottom:0}
+  .card-note em{font-style:normal;color:#d9b98c}
+
+  /* ============ 平板设备 ============ */
+  .device{background:#0e0c0a;border-radius:26px;padding:14px;
+    box-shadow:0 26px 60px rgba(0,0,0,.62),0 2px 0 rgba(255,255,255,.05) inset}
+  .device .screen{position:relative;overflow:hidden;border-radius:12px;background:var(--paper)}
+  .device.android{border-radius:20px;padding:12px}
+  .device.android .screen{border-radius:8px}
+  .device-label{font:400 14px/1.6 var(--sans);color:#c2b39a;margin-top:10px;letter-spacing:.06em}
+
+  /* ============ App 内部通用 ============ */
+  .app{position:absolute;inset:0;display:flex;flex-direction:column;
+    background:var(--paper);color:var(--ink);font-family:var(--sans);
+    transform-origin:top left;overflow:hidden}
+  .app *{box-sizing:border-box}
+  .serif{font-family:var(--serif)}
+  .hair{height:1px;background:var(--rule)}
+
+  /* 顶部书眉 */
+  .head{height:52px;flex:none;display:flex;align-items:center;gap:14px;
+    padding:0 18px;border-bottom:1px solid var(--rule);background:var(--paper)}
+  .head .story{font:500 14px/1 var(--serif);letter-spacing:.05em}
+  .head .chapter{font:400 12px/1 var(--sans);color:var(--muted);flex:1;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .head .mark{width:26px;height:26px;flex:none}
+
+  /* 印章 */
+  .seal{background:var(--seal);color:#fbf3ea;border-radius:3px;
+    writing-mode:vertical-rl;text-orientation:upright;
+    font:500 13px/1.15 var(--serif);letter-spacing:.14em;
+    padding:7px 5px;display:inline-flex;align-items:center;justify-content:center;
+    box-shadow:0 1px 0 rgba(0,0,0,.14)}
+  .seal.small{font-size:12px;padding:5px 4px;letter-spacing:.1em}
+  .seal.ghost{background:transparent;color:var(--muted);box-shadow:none;
+    border:1px dashed var(--rule)}
+
+  /* 旁注栏 */
+  .margin{width:76px;flex:none;border-left:1px solid var(--rule);background:var(--paper);
+    padding:16px 10px;display:flex;flex-direction:column;gap:14px;align-items:center}
+  .margin .vert{writing-mode:vertical-rl;text-orientation:mixed;
+    font:400 12px/1.9 var(--sans);color:var(--muted);letter-spacing:.16em;height:150px}
+  .margin .vert .pg{color:var(--ink);font:500 12px/1.9 var(--sans);letter-spacing:.06em}
+  .margin .rule{width:1px;flex:1;background:var(--rule);min-height:12px}
+  .margin .tool{width:100%;display:flex;flex-direction:column;align-items:center;gap:9px}
+  .mbtn{width:100%;height:44px;border:1px solid var(--rule);background:var(--paper);
+    color:var(--ink-soft);font:400 12px/1 var(--sans);border-radius:2px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center}
+  .mbtn:hover{background:var(--paper-deep);color:var(--ink)}
+  .mbtn.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+  .mbtn svg{width:16px;height:16px}
+
+  /* 阅读主体 */
+  .reader{flex:1;display:flex;min-height:0}
+  .edge{width:60px;flex:none;border-right:1px solid var(--rule);background:var(--paper);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+  .edge.right{border-right:0;border-left:1px solid var(--rule)}
+  .edge .arrow{font:400 22px/1 var(--serif);color:var(--muted);cursor:pointer;
+    width:44px;height:44px;display:flex;align-items:center;justify-content:center}
+  .edge .arrow:hover{color:var(--seal)}
+  .edge .spine{writing-mode:vertical-rl;text-orientation:upright;
+    font:400 12px/1 var(--sans);color:var(--muted);letter-spacing:.3em}
+  .stage-area{flex:1;position:relative;background:var(--paper-deep);
+    display:flex;align-items:center;justify-content:center;padding:20px;min-width:0}
+  .page{height:100%;aspect-ratio:821/1259;max-width:100%;background:#fff;
+    box-shadow:0 2px 14px rgba(40,32,24,.20),0 0 0 1px rgba(40,32,24,.10);
+    position:relative;overflow:hidden;display:flex;flex-direction:column}
+  .page svg{width:100%;height:100%;display:block}
+  .page .fader{position:absolute;inset:0;background:rgba(24,18,12,.42);opacity:0;
+    transition:opacity .2s;pointer-events:none}
+  .page.dim .fader{opacity:1}
+  .page .flipcover{position:absolute;inset:0;background:#fbfaf7;color:#5b564c;opacity:0;
+    transition:opacity .18s;display:flex;align-items:center;justify-content:center}
+  .page.flip .flipcover{opacity:1}
+
+  /* 底部页脚 */
+  .foot{height:44px;flex:none;display:flex;align-items:center;gap:16px;
+    padding:0 18px;border-top:1px solid var(--rule);background:var(--paper);
+    font:400 12px/1 var(--sans);color:var(--muted)}
+  .foot .pg{font:500 13px/1 var(--sans);color:var(--ink);letter-spacing:.04em}
+  .foot .bar{flex:1;height:2px;background:var(--rule);position:relative;max-width:260px}
+  .foot .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--seal);display:block}
+  .foot .grow{flex:1}
+
+  /* 选角色 */
+  .join{flex:1;display:flex;flex-direction:column;padding:34px 40px;gap:6px;min-height:0}
+  .join h2{font:500 26px/1.35 var(--serif);margin:0;letter-spacing:.05em}
+  .join .lead{font:400 14px/1.9 var(--sans);color:var(--muted);margin:0 0 22px}
+  .roles{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;align-content:start}
+  .role{border:1px solid var(--rule);background:var(--paper);padding:18px 16px;
+    display:flex;flex-direction:column;gap:12px;cursor:pointer;min-height:132px}
+  .role:hover{border-color:var(--ink-soft)}
+  .role.taken{opacity:.55;cursor:not-allowed;background:var(--paper-deep)}
+  .role .nm{font:500 17px/1.3 var(--serif);letter-spacing:.04em}
+  .role .sub{font:400 12px/1.6 var(--sans);color:var(--muted);margin-top:auto}
+  .role .tag{font:400 12px/1 var(--sans);color:var(--seal);border:1px solid var(--seal);
+    padding:4px 8px;border-radius:2px;align-self:flex-start}
+
+  /* 扉页 */
+  .leaf{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+    background:var(--paper);position:relative}
+  .leaf .big{font:500 76px/1 var(--serif);letter-spacing:.2em;color:var(--ink)}
+  .leaf .sub{font:400 12px/1 var(--sans);color:var(--muted);letter-spacing:.3em}
+  .leaf .mark{position:absolute;right:56px;bottom:56px}
+  .leaf .flipcue{position:absolute;bottom:30px;font:400 12px/1 var(--sans);color:var(--muted);
+    letter-spacing:.14em}
+
+  /* 线索卡 */
+  .cardscreen{flex:1;display:flex;min-height:0}
+  .cardlist{width:280px;flex:none;border-right:1px solid var(--rule);overflow:hidden;
+    display:flex;flex-direction:column}
+  .cardlist .hd{height:44px;flex:none;display:flex;align-items:center;padding:0 16px;
+    border-bottom:1px solid var(--rule);font:500 13px/1 var(--serif);letter-spacing:.06em}
+  .cardlist ul{list-style:none;margin:0;padding:0;overflow:hidden}
+  .cardlist li{border-bottom:1px solid var(--rule);padding:0}
+  .cardlist button{width:100%;border:0;background:none;text-align:left;padding:12px 16px;
+    cursor:pointer;font:400 14px/1.4 var(--sans);color:var(--ink);display:flex;gap:10px;align-items:baseline}
+  .cardlist button:hover{background:var(--paper-deep)}
+  .cardlist button.on{background:var(--paper-deep);box-shadow:inset 2px 0 0 var(--seal)}
+  .cardlist .grp{font:400 12px/1 var(--sans);color:var(--muted);letter-spacing:.16em}
+  .cardview{flex:1;display:flex;align-items:center;justify-content:center;padding:26px;
+    background:var(--paper-deep);position:relative}
+  .cardimg{background:#fff;padding:14px;box-shadow:0 6px 26px rgba(40,32,24,.26);
+    width:320px;aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;
+    transition:transform .42s cubic-bezier(.2,.7,.3,1);transform-style:preserve-3d;position:relative}
+  .cardimg.back{transform:rotateY(180deg)}
+  .cardimg img{width:100%;height:100%;object-fit:cover;display:block;backface-visibility:hidden}
+  .cardimg .rear{position:absolute;inset:0;backface-visibility:hidden;transform:rotateY(180deg);
+    background:#fff;display:flex;align-items:center;justify-content:center;
+    font:400 12px/1.7 var(--sans);color:var(--muted);text-align:center;padding:20px}
+  .cardview .flipbtn{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);
+    border:1px solid var(--rule);background:var(--paper);color:var(--ink);
+    padding:11px 20px;border-radius:2px;font:400 14px/1 var(--sans);cursor:pointer;min-height:44px}
+  .cardview .flipbtn:hover{background:var(--ink);color:var(--paper)}
+
+  /* 公开对话 */
+  .talk{flex:1;display:flex;min-height:0}
+  .talkmain{flex:1;display:flex;flex-direction:column;min-width:0}
+  .phaserow{height:46px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;
+    border-bottom:1px solid var(--rule);font:400 12px/1 var(--sans);color:var(--muted)}
+  .phaserow .now{font:500 13px/1 var(--serif);color:var(--ink);letter-spacing:.08em}
+  .phaserow .dot{width:6px;height:6px;border-radius:50%;background:var(--seal)}
+  .feed{flex:1;overflow:hidden;padding:22px 26px;display:flex;flex-direction:column;gap:14px}
+  .bubble{max-width:640px;padding:13px 16px;border-radius:2px;font:400 14px/1.85 var(--serif);
+    border:1px solid var(--rule);background:var(--paper)}
+  .bubble.host{background:var(--paper-deep);border-color:transparent}
+  .bubble.sys{background:transparent;border:0;padding:2px 0;color:var(--muted);
+    font:400 12px/1.7 var(--sans);letter-spacing:.04em}
+  .bubble .who{font:400 12px/1 var(--sans);color:var(--muted);letter-spacing:.16em;
+    display:block;margin-bottom:7px}
+
+  /* 状态层 */
+  .cover{position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;text-align:center;padding:36px;
+    background:var(--paper);z-index:5}
+  .cover.dark{background:#241d16;color:#e8dfd0}
+  .cover h3{font:500 22px/1.5 var(--serif);margin:0;letter-spacing:.06em}
+  .cover p{font:400 14px/1.9 var(--sans);color:var(--muted);margin:0;max-width:380px}
+  .cover.dark p{color:#b9a68d}
+  .cover .btn{border:1px solid var(--ink);background:var(--ink);color:var(--paper);
+    padding:12px 22px;border-radius:2px;font:400 14px/1 var(--sans);cursor:pointer;min-height:44px}
+  .cover.dark .btn{border-color:#e8dfd0;background:#e8dfd0;color:#241d16}
+  .cover .quiet{border:1px solid var(--rule);background:transparent;color:var(--ink-soft);
+    padding:12px 22px;border-radius:2px;font:400 14px/1 var(--sans);cursor:pointer;min-height:44px}
+  .pulse{width:34px;height:34px;border:1px solid var(--seal);border-radius:50%;
+    animation:pl 1.9s ease-out infinite}
+  @keyframes pl{0%{transform:scale(.6);opacity:.9}100%{transform:scale(1.5);opacity:0}}
+  .banner{position:absolute;left:0;right:0;top:0;z-index:8;background:var(--ink);
+    color:var(--paper);padding:12px 20px;display:flex;align-items:center;gap:12px;
+    font:400 12px/1.5 var(--sans)}
+  .banner .sp{width:7px;height:7px;border-radius:50%;background:#e0a24a;flex:none;
+    animation:bl 1.1s ease-in-out infinite}
+  @keyframes bl{50%{opacity:.25}}
+  .banner .grow{flex:1}
+  .banner button{background:none;border:1px solid rgba(251,250,247,.5);color:var(--paper);
+    padding:7px 13px;border-radius:2px;font:400 12px/1 var(--sans);cursor:pointer}
+
+  /* 连接页 */
+  .conn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;
+    padding:40px;text-align:center}
+  .conn h2{font:500 25px/1.4 var(--serif);margin:0;letter-spacing:.05em}
+  .conn p{font:400 14px/1.9 var(--sans);color:var(--muted);margin:0;max-width:400px}
+  .qr{width:150px;height:150px;border:1px solid var(--rule);background:#fff;padding:9px}
+  .qr svg{width:100%;height:100%;display:block}
+  .conn .row{display:flex;gap:8px;margin-top:4px;width:340px}
+  .conn input{flex:1;border:1px solid var(--rule);background:var(--paper);color:var(--ink);
+    padding:12px;font:400 14px/1 var(--sans);min-height:46px}
+  .conn .go{border:1px solid var(--ink);background:var(--ink);color:var(--paper);
+    padding:12px 20px;font:400 14px/1 var(--sans);cursor:pointer;min-height:46px}
+
+  /* 控制条 */
+  .ctrl{position:fixed;top:0;left:0;right:0;z-index:99;background:rgba(20,15,10,.93);
+    border-bottom:1px solid rgba(232,223,208,.14);padding:9px 20px;display:flex;gap:8px;
+    align-items:center;flex-wrap:wrap;backdrop-filter:blur(8px)}
+  .ctrl .lbl{font:400 12px/1 var(--sans);color:#c2b39a;letter-spacing:.14em;margin-right:6px}
+  .ctrl button{background:rgba(255,255,255,.06);border:1px solid rgba(232,223,208,.2);
+    color:#ded2be;padding:7px 12px;border-radius:2px;font:400 12px/1 var(--sans);cursor:pointer}
+  .ctrl button:hover{background:rgba(255,255,255,.13)}
+  .ctrl button.on{background:#e8dfd0;color:#241d16;border-color:#e8dfd0}
+  .board{padding-top:74px}
+</style>
+</head>
+<body>
+
+<div class="ctrl">
+  <span class="lbl">方向一：书卷 单页</span>
+  <span class="lbl">屏</span>
+  <button class="sc on" data-s="join">选角色</button>
+  <button class="sc" data-s="read">角色本</button>
+  <button class="sc" data-s="leaf">章节扉页</button>
+  <button class="sc" data-s="card">线索卡</button>
+  <button class="sc" data-s="talk">公开对话</button>
+  <button class="sc" data-s="wait">等待页</button>
+  <button class="sc" data-s="conn">连接页</button>
+  <button class="sc" data-s="cut">断线</button>
+  <span class="lbl" style="margin-left:16px">朝向</span>
+  <button class="ori on" data-o="land">横 1194×834</button>
+  <button class="ori" data-o="port">竖 834×1194</button>
+  <button class="ori" data-o="android">安卓竖 800×1280</button>
+</div>
+
+<div class="board">
+  <div class="board-head">
+    <div>
+      <div class="n">方向一</div>
+      <h1>书卷　单页</h1>
+    </div>
+    <p class="sub">借吕敬人的书籍装帧思维：版心呼吸、切口旁注栏、章节扉页一个大字。<br>
+      全屏一页原稿，左右两条窄翻页边，右侧一条只够自己用的旁注栏。</p>
+    <div class="meta">
+      骨架：沉浸单页 + 右侧旁注栏<br>
+      气质：安静、低密度<br>
+      form 来自：角色本就是一本书
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="hero">
+      <div class="devbox" id="heroBox" style="width:1002px;height:707px">
+        <div class="device" id="heroDevice" style="transform:scale(.82);transform-origin:top left">
+          <div class="screen" id="heroScreen"></div>
+        </div>
+      </div>
+      <div class="device-label" id="heroLabel">iPad Air 11″（2024）横屏 1194×834 逻辑像素</div>
+    </div>
+
+    <div class="below">
+      <div class="col">
+        <div class="devbox" style="width:293px;height:415px">
+          <div class="device" style="transform:scale(.34);transform-origin:top left">
+            <div class="screen" id="sideScreen" style="width:834px;height:1194px"></div>
+          </div>
+        </div>
+        <div class="device-label">iPad 竖 834×1194</div>
+      </div>
+      <div class="col">
+        <div class="devbox" style="width:264px;height:417px">
+          <div class="device android" style="transform:scale(.32);transform-origin:top left">
+            <div class="screen" id="sideScreen2" style="width:800px;height:1280px"></div>
+          </div>
+        </div>
+        <div class="device-label">安卓 竖 800×1280</div>
+      </div>
+
+      <div class="card-note">
+        <h3>这个方向解决什么</h3>
+        <p><em>防偷看</em>：旁注栏只有 72px 宽，装不下第二个人能读的字；「遮罩」一键把整页换成中性纸面与印章，不留半屏残影。翻页边做成窄窄的切口，不做滑动列表——滑到哪里一眼就看见了。</p>
+        <p><em>暗光</em>：扫描页可切「原色 / 压暗 / 反色」三档，压暗用一层 42% 的暖黑罩，不改图、不丢印刷细节；「亮度」在旁注栏第一格。</p>
+        <p><em>不搬的网页功能</em>：发言条与 /tablet/say 全部删除；网页的顶部页签改成竖屏下的底部抽屉（见另两版）；桌面滚轮缩放改成双指捏合。</p>
+      </div>
+
+      <div class="card-note">
+        <h3>代价</h3>
+        <p>旁注栏只在横屏成立，竖屏要么收起要么压到 56px；本方向的舒适区是「横屏摊在桌上」，竖屏只够应急。信息密度低，搜证阶段要在卡片和对话之间来回翻。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ===== 探针实测返回的真实图片（base64 内嵌） ===== */
+const IMG_card_1_front = 'iVBORw0KGgoAAAANSUhEUgAAASwAAADICAIAAADdvUsCAAAE00lEQVR4nO3aMZFCURQE0ReuBCKCjdYBLlCHGAQQoWotkFAdzKFaQc/t+i/gnA9+t98LGGDgSwY+aVCE7o+BLxoQofNiIDYgQifIgAhrBWDAl9ARMDBtwHO03wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg34C9p/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLiB83d9gAEGQgMidH8MxAZE6AQZEGGtAAz4EjoCBqYNeI72G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDZzn/QUGGAgNiND9MRAbEKETZECEtQIw4EvoCBiYNuA52m+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDdw3o8fMMBAaECE7o+B2IAInSADIqwVgAFfQkfAwLQBz9F+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8B7W8I/fNhW0/XqdFgAAAAASUVORK5CYII=';
+const IMG_card_5_front = 'iVBORw0KGgoAAAANSUhEUgAAASwAAADICAIAAADdvUsCAAAE00lEQVR4nO3asW1CURQE0Re6CEToxGWQUx3FUAARVbkFEjTBHjQVzN7RfwHnfPC7/V7AAANfMvBJgyJ0fwx80YAInRcDsQEROkEGRFgrAAO+hI6AgWkDnqP9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBf0nrN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2cv+sDDDAQGhCh+2MgNiBCJ8iACGsFYMCX0BEwMG3Ac7TfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBu4DzvLzDAQGhAhO6PgdiACJ0gAyKsFYABX0JHwMC0Ac/RfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuIHzfvyAAQZCAyJ0fwzEBkToBBkQYa0ADPgSOgIGpg14jvYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/Ad7bEv4BINyPhnX+EfkAAAAASUVORK5CYII=';
+const IMG_role_1_source_1 = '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NQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3gfPj8VwgQIHCFgMHqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6EAAGD5QgIEFgT8MPqOxACBAyWIyBAYE3AD6vvQAgQMFiOgACBNQE/rL4DIUDAYDkCAgTWBPyw+g6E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';
+const IMG_handbook_1 = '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';
+
+const SEAL_SVG = `<svg class="mark" viewBox="0 0 40 40"><rect x="2" y="2" width="36" height="36" rx="3" fill="#943f32"/><text x="20" y="27" text-anchor="middle" font-family="Noto Serif SC,serif" font-size="19" fill="#fbf3ea">卷</text></svg>`;
+
+/* 扫描页占位：程序化生成，标注为占位（真实内容在 stories/，本轮不读） */
+function scanPage(seed, opts){
+  opts = opts || {};
+  const W = 821, H = 1259;
+  let lines = '', y = 150;
+  let s = seed * 9301 + 49297;
+  const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  const colX = opts.column ? 232 : 0;
+  const width = opts.column ? 600 : 620;
+  while (y < H - 190){
+    const n = 2 + Math.floor(rnd()*3);
+    for (let i=0;i<n;i++){
+      const w = Math.round(width * (0.55 + rnd()*0.45));
+      const h = 11;
+      lines += `<rect x="${colX + 40 + Math.round(rnd()*14)}" y="${y}" width="${w}" height="${h}" rx="2" fill="#3a352d" opacity="${0.72 + rnd()*0.22}"/>`;
+      y += 26;
+    }
+    y += 20;
+    if (opts.column && rnd() > .72){ y += 6; }
+  }
+  const title = `<rect x="${colX+40}" y="86" width="270" height="26" rx="2" fill="#241f19" opacity=".88"/>`;
+  const shadow = `<rect x="0" y="0" width="46" height="${H}" fill="url(#s)"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+    <defs>
+      <filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3"/>
+        <feColorMatrix type="saturate" values="0"/></filter>
+      <linearGradient id="s" x1="0" x2="1"><stop offset="0" stop-color="#6b5f4d" stop-opacity=".30"/>
+        <stop offset="1" stop-color="#6b5f4d" stop-opacity="0"/></linearGradient>
+      <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#fdfbf6"/><stop offset=".55" stop-color="#f6f1e6"/>
+        <stop offset="1" stop-color="#ece4d5"/></linearGradient>
+    </defs>
+    <rect width="${W}" height="${H}" fill="url(#g)"/>
+    <g opacity=".5"><rect width="${W}" height="${H}" filter="url(#n)" opacity=".07"/></g>
+    ${shadow}${title}${lines}
+  </svg>`;
+}
+
+const PAGE_SCAN = scanPage(3);
+const PAGE_SCAN2 = scanPage(11);
+const PAGE_TEXT = scanPage(7, {column:true});
+
+/* ===== 各屏 ===== */
+function screenJoin(){
+  return `<div class="app">
+    <div class="head">${SEAL_SVG}<span class="story">雨停之前</span>
+      <span class="chapter">合成剧本，5 人</span></div>
+    <div class="join">
+      <h2>选择一个角色</h2>
+      <p class="lead">已经被别人认领的角色不能再选。随时可以在下面释放角色。</p>
+      <div class="roles">
+        <div class="role"><div class="nm">守山人</div><div class="sub">角色本 12 页｜线索卡 9 张</div></div>
+        <div class="role taken"><div class="nm">灯塔守</div><span class="tag">已被认领</span><div class="sub">角色本 12 页｜线索卡 8 张</div></div>
+        <div class="role"><div class="nm">记账人</div><div class="sub">角色本 11 页｜线索卡 10 张</div></div>
+        <div class="role"><div class="nm">铁路调度</div><div class="sub">角色本 12 页｜线索卡 9 张</div></div>
+        <div class="role"><div class="nm">修表匠</div><div class="sub">角色本 10 页｜线索卡 11 张</div></div>
+        <div class="role taken"><div class="nm">女记者</div><span class="tag">已被认领</span><div class="sub">角色本 12 页｜线索卡 8 张</div></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function screenRead(dim){
+  return `<div class="app">
+    <div class="head">${SEAL_SVG}<span class="story">雨停之前</span>
+      <span class="chapter">第一章｜抵达</span>
+      <span class="seal small">守山人</span></div>
+    <div class="reader">
+      <div class="edge"><div class="arrow">‹</div><div class="spine">守山人</div></div>
+      <div class="stage-area">
+        <div class="page ${dim?'dim':''}">
+          ${PAGE_SCAN}
+          <div class="fader"></div>
+          <div class="flipcover"></div>
+        </div>
+      </div>
+      <div class="margin">
+        <div class="tool">
+          <button class="mbtn" title="亮度"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></button>
+          <button class="mbtn" title="遮罩"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></button>
+        </div>
+        <div class="rule"></div>
+        <div class="vert">第一章｜抵达<span class="pg">3 / 12</span></div>
+        <div class="rule"></div>
+        <div class="tool">
+          <button class="mbtn" title="文字重排">Aa</button>
+          <button class="mbtn" title="释放角色">释</button>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <span class="pg">第 3 页 / 共 12 页</span>
+      <span class="bar"><i style="width:25%"></i></span>
+      <span>第 1 章｜抵达</span>
+      <span class="grow"></span>
+      <span>原稿 821×1259　已缓存</span>
+    </div>
+  </div>`;
+}
+
+function screenLeaf(){
+  return `<div class="app">
+    <div class="head">${SEAL_SVG}<span class="story">雨停之前</span>
+      <span class="chapter">第二章</span>
+      <span class="seal small">守山人</span></div>
+    <div class="leaf">
+      <div class="big">旧书与午后</div>
+      <div class="sub">第 二 章</div>
+      <div class="mark">${SEAL_SVG.replace('class="mark"','')}</div>
+      <div class="flipcue">轻点任意处继续</div>
+    </div>
+  </div>`;
+}
+
+function screenCard(){
+  return `<div class="app">
+    <div class="head">${SEAL_SVG}<span class="story">雨停之前</span>
+      <span class="chapter">线索卡（54 张）</span>
+      <span class="seal small">守山人</span></div>
+    <div class="cardscreen">
+      <div class="cardlist">
+        <div class="hd">线索卡</div>
+        <ul>
+          <li><button class="on">书房<span class="grp">地点</span></button></li>
+          <li><button>旧照片<span class="grp">回忆</span></button></li>
+          <li><button>钥匙<span class="grp">回忆</span></button></li>
+          <li><button>信箱<span class="grp">地点</span></button></li>
+          <li><button>走廊<span class="grp">地点</span></button></li>
+        </ul>
+      </div>
+      <div class="cardview">
+        <div class="cardimg" id="cardImg">
+          <img src="${IMG_card_1_front}" alt="卡面">
+          <div class="rear">这一组暂停分发<br>换一张卡看看</div>
+        </div>
+        <button class="flipbtn" id="flipBtn">翻到背面</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function screenTalk(){
+  return `<div class="app">
+    <div class="head">${SEAL_SVG}<span class="story">雨停之前</span>
+      <span class="chapter">公开对话（只读）</span>
+      <span class="seal small">守山人</span></div>
+    <div class="talk">
+      <div class="talkmain">
+        <div class="phaserow"><span class="dot"></span><span class="now">搜证</span>
+          <span>第 3 环节 / 共 4</span></div>
+        <div class="feed">
+          <div class="bubble sys">进入搜证</div>
+          <div class="bubble"><span class="who">玩家</span>我们去检查一下码头。</div>
+          <div class="bubble host"><span class="who">主持</span>好的，翻牌的时候把线索卡摆开。</div>
+          <div class="bubble"><span class="who">玩家</span>旧照片背面有一行小字，我念一下。</div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span>只读　平板不能发言</span><span class="grow"></span><span>主持空闲</span></div>
+  </div>`;
+}
+
+function screenWait(){
+  return `<div class="app">
+    <div class="cover">
+      <div class="pulse"></div>
+      <h3>等待主持人开始这一局</h3>
+      <p>电脑打开剧本后，这里会自动变成选角色页，不用刷新。</p>
+    </div>
+  </div>`;
+}
+
+function screenConn(){
+  return `<div class="app">
+    <div class="head">${SEAL_SVG}<span class="story">连接电脑</span></div>
+    <div class="conn">
+      <h2>连上你的电脑</h2>
+      <p>扫电脑上的二维码，或手动输入地址。地址会记在这台平板上，下次直接连。</p>
+      <div class="qr"><svg viewBox="0 0 33 33" shape-rendering="crispEdges">
+        <rect width="33" height="33" fill="#fff"/>
+        <g fill="#292823">
+          <path d="M0 0h7v7H0zM2 2h3v3H2zM26 0h7v7h-7zM28 2h3v3h-3zM0 26h7v7H0zM2 28h3v3H2z"/>
+          <path d="M9 0h2v2H9zM13 0h2v2h-2zM17 0h2v3h-2zM21 1h2v2h-2zM24 3h2v2h-2zM9 4h2v2H9zM12 3h3v2h-3zM16 4h2v2h-2zM20 4h2v3h-2zM23 6h3v2h-3zM10 7h3v2h-3zM14 6h2v3h-2zM17 7h3v2h-3zM22 9h2v2h-2z"/>
+          <path d="M9 10h3v2H9zM14 10h2v3h-2zM18 11h3v2h-3zM25 11h3v3h-3zM9 14h2v3H9zM12 13h3v2h-3zM16 14h2v2h-2zM20 13h3v3h-3zM10 18h3v2h-3zM14 18h2v2h-2zM18 18h3v2h-3zM23 16h2v2h-2zM25 19h3v2h-3zM9 21h2v3H9zM12 22h3v2h-3zM16 21h2v3h-2zM20 22h3v2h-3zM24 23h2v3h-2zM12 25h2v3h-2zM15 26h3v2h-3zM19 25h2v2h-2zM22 27h3v2h-3z"/>
+        </g></svg></div>
+      <div class="row"><input value="192.168.1.23:5188" aria-label="电脑地址"><button class="go">连接</button></div>
+      <p style="font-size:12px">连不上？确认电脑上的软件已经打开，平板和电脑在同一个 Wi-Fi。</p>
+    </div>
+  </div>`;
+}
+
+function screenCut(){
+  return `<div class="app">
+    <div class="banner"><span class="sp"></span><span>和电脑断开了，正在重连…</span>
+      <span class="grow"></span><button>重连</button></div>
+    <div class="head">${SEAL_SVG}<span class="story">雨停之前</span>
+      <span class="chapter">第一章｜抵达</span>
+      <span class="seal small">守山人</span></div>
+    <div class="reader">
+      <div class="edge"><div class="arrow">‹</div><div class="spine">守山人</div></div>
+      <div class="stage-area"><div class="page">${PAGE_SCAN2}</div></div>
+      <div class="margin">
+        <div class="tool"><button class="mbtn">☀</button><button class="mbtn">▨</button></div>
+        <div class="rule"></div>
+        <div class="vert">第一章｜抵达<span class="pg">3 / 12</span></div>
+        <div class="rule"></div>
+        <div class="tool"><button class="mbtn">Aa</button><button class="mbtn">释</button></div>
+      </div>
+    </div>
+    <div class="foot"><span class="pg">第 3 页 / 共 12 页</span>
+      <span class="bar"><i style="width:25%"></i></span><span class="grow"></span>
+      <span>离线：已缓存的这一页还能看</span></div>
+  </div>`;
+}
+
+const SCREENS = {join:screenJoin, read:screenRead, leaf:screenLeaf, card:screenCard,
+                 talk:screenTalk, wait:screenWait, conn:screenConn, cut:screenCut};
+
+let current = 'read';
+let orientation = 'land';
+
+function render(){
+  const hero = document.getElementById('heroScreen');
+  const dims = {land:[1194,834], port:[834,1194], android:[800,1280]};
+  const [w,h] = dims[orientation];
+  hero.style.width = w+'px'; hero.style.height = h+'px';
+  hero.innerHTML = SCREENS[current]();
+  document.getElementById('heroDevice').classList.toggle('android', orientation==='android');
+
+  const outerW = w + 28, outerH = h + 28;
+  const s = Math.min(1002/outerW, 760/outerH);
+  document.getElementById('heroDevice').style.transform = `scale(${s})`;
+  const box = document.getElementById('heroBox');
+  box.style.width = Math.round(outerW*s)+'px';
+  box.style.height = Math.round(outerH*s)+'px';
+
+  document.getElementById('sideScreen').innerHTML = SCREENS[current]();
+  document.getElementById('sideScreen2').innerHTML = SCREENS[current]();
+
+  const labels = {land:'iPad Air 11″（2024）横屏 1194×834 逻辑像素',
+    port:'iPad Air 11″（2024）竖屏 834×1194 逻辑像素',
+    android:'安卓平板 竖屏 800×1280 逻辑像素'};
+  document.getElementById('heroLabel').textContent = labels[orientation];
+
+  document.querySelectorAll('.sc').forEach(b=>b.classList.toggle('on', b.dataset.s===current));
+  document.querySelectorAll('.ori').forEach(b=>b.classList.toggle('on', b.dataset.o===orientation));
+}
+
+document.querySelectorAll('.sc').forEach(b=>b.addEventListener('click',()=>{current=b.dataset.s;render();}));
+document.querySelectorAll('.ori').forEach(b=>b.addEventListener('click',()=>{orientation=b.dataset.o;render();}));
+
+document.addEventListener('click', e=>{
+  const fb = e.target.closest('#flipBtn');
+  if (fb){ const c=document.getElementById('cardImg');
+    c.classList.toggle('back'); fb.textContent = c.classList.contains('back')?'翻回正面':'翻到背面'; }
+  const mb = e.target.closest('.mbtn');
+  if (mb && mb.title==='遮罩'){ mb.classList.toggle('on');
+    document.querySelectorAll('.page').forEach(p=>p.classList.toggle('dim', mb.classList.contains('on'))); }
+});
+render();
+</script>
+</body>
+</html>

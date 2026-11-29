@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>方向二 · 手牌</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@400;600&family=ZCOOL+XiaoWei&display=swap" rel="stylesheet">
+<style>
+.night{--bg:#1B0A0E;--deep:#12060A;--glow:#3A121B;--panel:#2A1016;--high:#3A1820;--ink:#F6EBDD;--ink2:#CDB9A8;--ink3:#9A8274;--line:#4A2229;--brass:#D9B26F;--on:#2A1405;--paper:#E9DCC4;--paperInk:#3A2A20;--cardEdge:#C9B48F}
+.day{--bg:#F3ECE2;--deep:#E9DFD2;--glow:#FBF6EE;--panel:#FFFBF5;--high:#EADCCB;--ink:#2A1517;--ink2:#5E4740;--ink3:#8A7366;--line:#DCCBBB;--brass:#8E2B33;--on:#FFF6EC;--paper:#FFFDF8;--paperInk:#3A2A20;--cardEdge:#DCCBBB}
+*{box-sizing:border-box;margin:0}
+body{background:#000;font-family:"Noto Sans SC",sans-serif;display:grid;gap:24px}
+.ipad{width:1180px;height:820px;position:relative;overflow:hidden;color:var(--ink);background:radial-gradient(ellipse 60% 60% at 40% 40%,var(--glow),transparent 75%),var(--bg)}
+.coin{position:absolute;top:22px;left:24px;display:flex;align-items:center;gap:12px}
+.coin b{width:48px;height:48px;border-radius:50%;background:radial-gradient(circle at 35% 30%,color-mix(in oklch,var(--brass) 70%,white),var(--brass) 60%);color:var(--on);display:grid;place-items:center;font-size:22px;box-shadow:0 4px 12px rgb(0 0 0/.35),inset 0 -3px 0 rgb(0 0 0/.18)}
+.coin span{font-size:16px;font-weight:500}.coin small{display:block;font-size:12px;color:var(--ink3)}
+.tabs{position:absolute;top:28px;left:250px;display:flex;gap:4px;padding:4px;border-radius:22px;background:color-mix(in oklch,var(--panel) 80%,transparent);border:1px solid var(--line)}
+.tabs i{font-style:normal;height:34px;padding:0 16px;border-radius:17px;display:grid;place-items:center;font-size:14px;color:var(--ink2)}.tabs i.on{background:var(--brass);color:var(--on);font-weight:500}
+.phase{position:absolute;top:30px;right:430px;font-size:13px;color:var(--ink2);text-align:right}.phase b{display:block;font-size:16px;color:var(--ink);font-weight:500}
+.page{position:absolute;top:96px;left:40px;width:640px;height:520px;background:var(--paper);color:var(--paperInk);border-radius:6px;padding:40px 52px;font-family:"Noto Serif SC",serif;font-size:15px;line-height:2;box-shadow:0 20px 40px rgb(0 0 0/.35);transform:rotate(-1.2deg)}
+.page h4{font-size:21px;font-weight:600;margin-bottom:12px}.page p{text-indent:2em;margin-bottom:8px}
+.page .folio{position:absolute;bottom:16px;right:28px;font-size:12px;font-family:"Noto Sans SC";color:#8a7766}
+.talk{position:absolute;top:22px;right:24px;width:380px;bottom:200px;border-radius:18px;background:color-mix(in oklch,var(--panel) 85%,transparent);border:1px solid var(--line);padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.talk h5{font-size:13px;color:var(--ink3);font-weight:500;display:flex;justify-content:space-between}
+.line{font-size:15px;line-height:1.7}.line small{display:block;font-size:12px;color:var(--ink3);margin-bottom:2px}
+.line.host{font-family:"ZCOOL XiaoWei",serif;font-size:19px;letter-spacing:.06em;color:var(--ink)}
+.line.host small{font-family:"Noto Sans SC";letter-spacing:0;color:var(--brass)}
+.input{margin-top:auto;display:flex;gap:10px;align-items:center}
+.input .f{flex:1;height:44px;border-radius:22px;border:1px solid var(--line);display:flex;align-items:center;padding:0 16px;font-size:14px;color:var(--ink3)}
+.input .m{width:56px;height:56px;border-radius:50%;background:var(--brass);color:var(--on);display:grid;place-items:center;box-shadow:0 6px 16px rgb(0 0 0/.3)}
+.hand{position:absolute;left:0;right:0;bottom:-104px;height:300px}
+.c{position:absolute;bottom:0;left:50%;width:150px;height:210px;margin-left:-75px;border-radius:10px;background:var(--paper);border:1px solid var(--cardEdge);color:var(--paperInk);padding:14px 14px;font-family:"Noto Serif SC",serif;box-shadow:-4px 8px 18px rgb(0 0 0/.35);transform-origin:50% 160%}
+.c small{font-family:"Noto Sans SC";font-size:12px;color:#8a7766}.c h6{font-size:24px;font-weight:400;margin-top:4px}
+.c.new:after{content:"新";position:absolute;top:-8px;right:-8px;width:26px;height:26px;border-radius:50%;background:var(--brass);color:var(--on);font:500 12px "Noto Sans SC";display:grid;place-items:center}
+.count{position:absolute;bottom:176px;right:40px;font-size:13px;color:var(--ink3)}
+/* 屏二 */
+.veil{position:absolute;inset:0;background:color-mix(in oklch,var(--deep) 75%,transparent);backdrop-filter:blur(6px)}
+.big{position:absolute;top:70px;left:50%;margin-left:-190px;width:380px;height:520px;border-radius:14px;background:var(--paper);border:1px solid var(--cardEdge);padding:34px 34px;color:var(--paperInk);font-family:"Noto Serif SC",serif;box-shadow:0 30px 60px rgb(60 30 20/.3);outline:2px solid var(--brass);outline-offset:6px}
+.big small{font-family:"Noto Sans SC";font-size:13px;color:#8a7766}.big h3{font-size:52px;font-weight:400;margin:16px 0 20px}.big p{font-size:15px;line-height:1.95}
+.acts{position:absolute;top:620px;left:0;right:0;display:flex;justify-content:center;gap:12px}
+.btn{height:46px;padding:0 22px;border-radius:23px;border:1px solid var(--line);background:var(--panel);display:flex;align-items:center;font-size:15px;font-weight:500}.btn.p{background:var(--brass);color:var(--on);border-color:var(--brass)}
+.side{position:absolute;top:90px;left:60px;width:220px;font-size:14px;color:var(--ink2);line-height:2}
+.side b{display:block;font-size:13px;color:var(--brass);font-weight:500;margin-top:10px}
+</style></head><body>
+
+<section class="ipad night">
+ <div class="coin"><b>3</b><div><span>沈砚</span><small>雨停之前</small></div></div>
+ <div class="tabs"><i class="on">角色本</i><i>手册</i><i>草稿</i></div>
+ <div class="phase">第三环<b>搜证</b></div>
+ <div class="page"><h4>抵达</h4><p>图书室就在大树后面。推门进去，首先看见的是一张很长的木桌，桌面擦得干净，靠窗的一侧放着几只陶瓷杯。窗外的树叶挡住了一半阳光，光落在纸页上，缓慢地移动。</p><p>你在书架之间走了一圈。这里的书没有按崭新的标准排列，有些封面已经磨损，有些书脊上的字需要凑近才能看清。</p><p>管理图书室的人递给你一张空白的借阅卡，说如果愿意，可以先在这里读一会儿。</p><span class="folio">5 / 12</span></div>
+ <div class="talk">
+  <h5><span>桌上</span><span>举手 · 2 人在等</span></h5>
+  <div class="line"><small>2 号 · 19:00</small>我想先搜书房和走廊。</div>
+  <div class="line host"><small>主持人</small>可以，书房的线索卡已经发到你们手里。下一位想去哪里？</div>
+  <div class="input"><div class="f">对主持人说…</div><div class="m"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div></div>
+ </div>
+ <div class="hand">
+  <div class="c" style="transform:translateX(-300px) rotate(-18deg)"><small>回忆 · 06</small><h6>钥匙</h6></div>
+  <div class="c" style="transform:translateX(-180px) rotate(-11deg)"><small>回忆 · 05</small><h6>旧照片</h6></div>
+  <div class="c" style="transform:translateX(-60px) rotate(-4deg)"><small>地点 · 04</small><h6>信箱</h6></div>
+  <div class="c" style="transform:translateX(60px) rotate(3deg)"><small>地点 · 03</small><h6>走廊</h6></div>
+  <div class="c new" style="transform:translateX(180px) translateY(-70px) rotate(9deg)"><small>地点 · 02</small><h6>书房</h6></div>
+  <div class="c new" style="transform:translateX(300px) rotate(16deg)"><small>地点 · 01</small><h6>书房</h6></div>
+ </div>
+ <div class="count">手牌 6 张 · 上滑展开</div>
+</section>
+
+<section class="ipad day">
+ <div class="coin"><b>3</b><div><span>沈砚</span><small>雨停之前</small></div></div>
+ <div class="veil"></div>
+ <div class="side"><b>地点 4</b>书房 · 书房 · 走廊 · 信箱<b>回忆 2</b>旧照片 · 钥匙</div>
+ <div class="big"><small>地点 · 02 · 刚发到</small><h3>书房</h3><p>你在书架之间走了一圈。这里的书没有按崭新的标准排列，有些封面已经磨损，有些书脊上的字需要凑近才能看清。每一本书似乎都被人认真读过，又被安静地放回原处。</p></div>
+ <div class="acts"><div class="btn p">翻到背面</div><div class="btn">放大</div><div class="btn">放回手里</div></div>
+ <div class="hand" style="bottom:-170px">
+  <div class="c" style="transform:translateX(-240px) rotate(-14deg)"><small>回忆 · 06</small><h6>钥匙</h6></div>
+  <div class="c" style="transform:translateX(-140px) rotate(-8deg)"><small>回忆 · 05</small><h6>旧照片</h6></div>
+  <div class="c" style="transform:translateX(-40px) rotate(-2deg)"><small>地点 · 04</small><h6>信箱</h6></div>
+  <div class="c" style="transform:translateX(60px) rotate(4deg)"><small>地点 · 03</small><h6>走廊</h6></div>
+  <div class="c" style="transform:translateX(160px) rotate(10deg)"><small>地点 · 01</small><h6>书房</h6></div>
+ </div>
+</section>
+</body></html>

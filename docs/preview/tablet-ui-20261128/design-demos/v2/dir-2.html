@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>方向二 · 手牌</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=ZCOOL+XiaoWei&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="ph.css">
+<style>
+.coin{position:absolute;top:20px;left:24px;display:flex;align-items:center;gap:12px;z-index:3}
+.coin b{width:46px;height:46px;border-radius:50%;background:radial-gradient(circle at 35% 30%,color-mix(in oklch,var(--brass) 70%,white),var(--brass) 60%);color:var(--on);display:grid;place-items:center;font-size:21px;box-shadow:0 4px 12px rgb(0 0 0/.35)}
+.coin span{font-size:15px;font-weight:500}.coin small{display:block;font-size:12px;color:var(--ink3)}
+.tabs{position:absolute;top:26px;left:210px;display:flex;gap:4px;padding:4px;border-radius:22px;background:var(--panel);border:1px solid var(--line);z-index:3}
+.tabs i{font-style:normal;height:32px;padding:0 15px;border-radius:16px;display:grid;place-items:center;font-size:14px;color:var(--ink2)}.tabs i.on{background:var(--brass);color:var(--on);font-weight:500}
+.book{position:absolute;top:84px;left:24px;width:700px;bottom:0;overflow:hidden;display:flex;gap:12px;justify-content:center}
+.book img{height:540px;filter:var(--orig);box-shadow:0 18px 36px rgb(0 0 0/.4)}
+.talk{position:absolute;top:20px;right:24px;width:400px;bottom:200px;border-radius:18px;background:var(--panel);border:1px solid var(--line);padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.talk h5{font-size:13px;color:var(--ink3);font-weight:500;display:flex;justify-content:space-between}
+.line{font-size:15px;line-height:1.7}.line small{display:block;font-size:12px;color:var(--ink3)}
+.line.host{font-family:"ZCOOL XiaoWei",serif;font-size:19px;letter-spacing:.05em}.line.host small{font-family:"Noto Sans SC";color:var(--brass);letter-spacing:0}
+.input{margin-top:auto;display:flex;gap:10px;align-items:center}
+.input .f{flex:1;height:44px;border-radius:22px;border:1px solid var(--line);display:flex;align-items:center;padding:0 16px;font-size:14px;color:var(--ink3)}
+.input .m{width:56px;height:56px;border-radius:50%;background:var(--brass);color:var(--on);display:grid;place-items:center}
+.hand{position:absolute;left:0;right:0;bottom:-70px;height:260px;z-index:4}
+.hand img{position:absolute;bottom:0;left:50%;width:230px;margin-left:-115px;border-radius:8px;box-shadow:-4px 8px 18px rgb(0 0 0/.45);transform-origin:50% 220%;filter:var(--orig)}
+.hand .new{outline:2px solid var(--brass);outline-offset:3px}
+.count{position:absolute;bottom:196px;right:32px;font-size:13px;color:var(--ink3);z-index:4}
+.veil{position:absolute;inset:0;background:color-mix(in oklch,var(--deep) 78%,transparent);backdrop-filter:blur(6px);z-index:1}
+.big{position:absolute;top:60px;left:50%;width:720px;margin-left:-360px;border-radius:10px;z-index:2;box-shadow:0 30px 60px rgb(60 30 20/.35);outline:2px solid var(--brass);outline-offset:6px}
+.acts{position:absolute;top:578px;left:0;right:0;display:flex;justify-content:center;gap:12px;z-index:2}
+.btn{height:46px;padding:0 22px;border-radius:23px;border:1px solid var(--line);background:var(--panel);display:flex;align-items:center;font-size:15px;font-weight:500}.btn.p{background:var(--brass);color:var(--on);border-color:var(--brass)}
+</style></head><body>
+
+<section class="ipad night">
+ <div class="coin"><b>3</b><div><span>角色三</span><small>第三环 · 搜证</small></div></div>
+ <div class="tabs"><i class="on">角色本</i><i>手册</i><i>草稿</i></div>
+ <div class="book"><img src="real/page1.jpg"><img src="real/page2.jpg"></div>
+ <div class="talk">
+  <h5><span>桌上</span><span>举手 · 2 人在等</span></h5>
+  <div class="line"><small>2 号 · 19:00</small>我想先搜前院。</div>
+  <div class="line host"><small>主持人</small>可以，前院的线索卡已经发到你们手里。下一位想去哪里？</div>
+  <div class="input"><div class="f">对主持人说…</div><div class="m"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div></div>
+ </div>
+ <div class="hand">
+  <img src="real/card1.jpg" style="transform:translateX(-330px) rotate(-17deg)">
+  <img src="real/card4.jpg" style="transform:translateX(-200px) rotate(-10deg)">
+  <img src="real/card6.jpg" style="transform:translateX(-70px) rotate(-3deg)">
+  <img src="real/card13.jpg" style="transform:translateX(60px) rotate(4deg)">
+  <img class="new" src="real/card10.jpg" style="transform:translateX(190px) translateY(-60px) rotate(10deg)">
+  <img class="new" src="real/card11.jpg" style="transform:translateX(320px) rotate(17deg)">
+ </div>
+ <div class="count">手里 14 张 · 上滑看全部</div>
+</section>
+
+<section class="ipad day">
+ <div class="coin" style="z-index:0"><b>3</b><div><span>角色三</span><small>第三环 · 搜证</small></div></div>
+ <div class="veil"></div>
+ <img class="big" src="real/card10.jpg">
+ <div class="acts"><div class="btn p">翻到背面</div><div class="btn">双指放大</div><div class="btn">放回手里</div></div>
+ <div class="hand" style="bottom:-120px">
+  <img src="real/card1.jpg" style="transform:translateX(-260px) rotate(-14deg)">
+  <img src="real/card4.jpg" style="transform:translateX(-130px) rotate(-7deg)">
+  <img src="real/card6.jpg" style="transform:translateX(0) rotate(0deg)">
+  <img src="real/card13.jpg" style="transform:translateX(130px) rotate(7deg)">
+  <img src="real/card11.jpg" style="transform:translateX(260px) rotate(14deg)">
+ </div>
+</section>
+</body></html>

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>方向二 提词本</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#EDEDEA;--paper:#FFFFFF;--ink:#111110;--ink2:#55554F;--ink3:#8A8A83;--line:#D8D8D2;--cue:#D42A1F;--cueSoft:#FBE7E4}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#888;font-family:"Noto Sans SC",sans-serif;color:var(--ink);font-size:15px}
+.mono{font-family:"IBM Plex Mono",monospace}
+.frame{width:1440px;height:900px;background:var(--bg);overflow:hidden;display:flex;flex-direction:column;margin-bottom:24px}
+.top{height:60px;display:flex;align-items:center;padding:0 28px;gap:28px;background:var(--paper);border-bottom:1px solid var(--line)}
+.logo{font-weight:900;font-size:16px;letter-spacing:.02em}
+.logo b{color:var(--cue)}
+.tabs{display:flex;gap:22px;font-size:15px;color:var(--ink3)}
+.tabs .on{color:var(--ink);font-weight:700;box-shadow:inset 0 -3px 0 var(--ink);padding-bottom:18px;margin-bottom:-20px}
+.top .sp{flex:1}
+.top .r{font-size:14px;color:var(--ink2);display:flex;gap:18px;align-items:center}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#1E9E52;margin-right:6px}
+/* cue track */
+.track{display:grid;grid-template-columns:repeat(7,1fr);background:var(--paper);border-bottom:1px solid var(--line)}
+.q{padding:14px 18px 16px;border-right:1px solid var(--line);color:var(--ink3)}
+.q:last-child{border-right:0}
+.q .n{font-size:13px;margin-bottom:4px}
+.q .t{font-size:16px;font-weight:500}
+.q.done{color:var(--ink3);background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(0,0,0,.025) 6px 12px)}
+.q.done .t{text-decoration:line-through;text-decoration-thickness:1px}
+.q.now{background:var(--ink);color:#fff}
+.q.now .n{color:#ff8a80}
+.q.next{box-shadow:inset 0 -4px 0 var(--cue);color:var(--ink)}
+.q.next .n{color:var(--cue)}
+.body{flex:1;display:grid;grid-template-columns:1fr 400px;min-height:0}
+.log{padding:34px 56px 0;display:flex;flex-direction:column;min-height:0}
+.now-h{display:flex;align-items:baseline;gap:18px;margin-bottom:26px}
+.now-h .big{font-size:64px;font-weight:600;line-height:1;color:var(--ink)}
+.now-h h1{font-size:34px;font-weight:900}
+.now-h span:last-child{color:var(--ink3);font-size:14px;margin-left:auto}
+.lines{flex:1;overflow:hidden}
+.ln{display:grid;grid-template-columns:72px 1fr;gap:16px;padding:14px 0;border-top:1px solid var(--line)}
+.ln .who{font-size:13px;color:var(--ink3);padding-top:4px}
+.ln .who.dm{color:var(--cue);font-weight:600}
+.ln p{font-size:17px;line-height:1.8;max-width:760px}
+.ln.old p{color:var(--ink2)}
+.ln mark{background:var(--cueSoft);color:var(--ink)}
+.ln .rest{color:var(--ink3)}
+.ln.ev{grid-template-columns:72px 1fr;color:var(--ink3);font-size:13px}
+.compose{display:flex;gap:12px;align-items:center;padding:16px 0 24px}
+.field{flex:1;height:56px;background:var(--paper);border:1.5px solid var(--ink);display:flex;align-items:center;padding:0 18px;color:var(--ink3);font-size:15px;gap:12px}
+.field .k{margin-left:auto;color:var(--ink2);font-size:13px;border:1px solid var(--line);padding:4px 8px}
+.talk{height:56px;padding:0 22px;background:var(--ink);color:#fff;display:flex;align-items:center;gap:10px;font-weight:700}
+.talk svg{width:20px;height:20px}
+.go{background:var(--paper);border-left:1px solid var(--line);display:flex;flex-direction:column}
+.go .sect{padding:24px 28px;border-bottom:1px solid var(--line)}
+.lbl{font-size:13px;color:var(--ink3);margin-bottom:12px;display:flex;justify-content:space-between}
+.todo{font-size:16px;line-height:1.7}
+.todo li{list-style:none;display:flex;gap:10px;padding:5px 0}
+.todo i{flex:none;width:18px;height:18px;border:1.5px solid var(--ink);margin-top:4px}
+.todo li.ok i{background:var(--ink)}
+.todo li.ok{color:var(--ink3)}
+.seats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.seat{border:1px solid var(--line);padding:10px 12px;font-size:15px}
+.seat small{display:block;font-size:12px;color:#1E9E52}
+.seat.off{border-style:dashed;color:var(--ink3)} .seat.off small{color:var(--cue)}
+.gobtn{margin-top:auto;background:var(--cue);color:#fff;padding:22px 28px 24px;cursor:pointer}
+.gobtn .s{font-size:13px;opacity:.85;margin-bottom:6px;display:flex;justify-content:space-between}
+.gobtn .b{font-size:30px;font-weight:900;display:flex;align-items:center;justify-content:space-between}
+.minor{display:flex;justify-content:space-between;padding:12px 28px;font-size:13px;color:var(--ink3)}
+/* library */
+.libbody{flex:1;display:grid;grid-template-columns:1fr 440px;min-height:0}
+.idx{padding:40px 56px;background:var(--bg)}
+.idx-h{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:24px}
+.idx-h h1{font-size:44px;font-weight:900;line-height:1}
+.btn{height:46px;padding:0 22px;display:inline-flex;align-items:center;font-weight:700;font-size:15px}
+.btn.k{background:var(--ink);color:#fff}
+.btn.o{border:1.5px solid var(--ink)}
+table{width:100%;border-collapse:collapse}
+th{font-size:13px;color:var(--ink3);text-align:left;font-weight:500;padding:0 0 10px;border-bottom:1.5px solid var(--ink)}
+td{padding:20px 0;border-bottom:1px solid var(--line);font-size:15px;vertical-align:baseline}
+td.n{font-size:28px;width:84px;color:var(--ink3)}
+td.t{font-size:24px;font-weight:700}
+tr.sel{background:var(--paper)} tr.sel td.n{color:var(--cue)}
+tr.sel td:first-child{box-shadow:inset 4px 0 0 var(--cue)}
+.warn{color:var(--cue);font-weight:500}
+.pv{background:var(--paper);border-left:1px solid var(--line);padding:40px 36px;display:flex;flex-direction:column}
+.pv h2{font-size:36px;font-weight:900;margin:6px 0 18px}
+.pv p{color:var(--ink2);line-height:1.85;font-size:15px}
+.nums{display:grid;grid-template-columns:repeat(4,1fr);border-top:1.5px solid var(--ink);border-bottom:1px solid var(--line);margin:28px 0}
+.nums div{padding:14px 0;font-size:13px;color:var(--ink3)}
+.nums b{display:block;font-size:30px;color:var(--ink);font-weight:600}
+.flow{font-size:15px;line-height:2.1}
+.flow span{color:var(--ink3);margin-right:10px}
+.pv .acts{margin-top:auto;display:flex;gap:10px}
+.pv .acts .btn.k{flex:1;justify-content:center;background:var(--cue);font-size:18px;height:56px}
+</style></head><body>
+
+<section class="frame">
+  <header class="top">
+    <div class="logo">绘合<b>.</b></div>
+    <nav class="tabs"><span>剧本库</span><span class="on">主持</span><span>设置</span></nav>
+    <div class="sp"></div>
+    <div class="r"><span>雾港旧事</span><span class="mono">01:12:40</span><span>Sonnet 5.5</span></div>
+  </header>
+  <div class="track">
+    <div class="q done"><div class="n mono">Q1</div><div class="t">开场</div></div>
+    <div class="q done"><div class="n mono">Q2</div><div class="t">阅读剧本</div></div>
+    <div class="q now"><div class="n mono">Q3 · 进行中</div><div class="t">第一轮搜证</div></div>
+    <div class="q next"><div class="n mono">Q4 · 下一个</div><div class="t">公开讨论</div></div>
+    <div class="q"><div class="n mono">Q5</div><div class="t">第二轮搜证</div></div>
+    <div class="q"><div class="n mono">Q6</div><div class="t">投票</div></div>
+    <div class="q"><div class="n mono">Q7</div><div class="t">揭秘</div></div>
+  </div>
+  <div class="body">
+    <main class="log">
+      <div class="now-h"><span class="big mono">Q3</span><h1>第一轮搜证</h1><span class="mono">已进行 08:31</span></div>
+      <div class="lines">
+        <div class="ln old"><div class="who dm">主持</div><p>好，阅读时间到。请大家把角色本翻到最后一页，确认自己的人物关系。</p></div>
+        <div class="ln ev"><div class="mono">→ Q3</div><div>进入第一轮搜证</div></div>
+        <div class="ln"><div class="who dm">主持</div><p>第一轮搜证开始。雾港这一夜潮水很高，可搜的地点有五处：码头、灯塔、旧仓库、客栈二楼、渔市。<mark>每人可以搜两处，</mark><span class="rest">搜到的线索卡会出现在你们各自的平板上。</span></p></div>
+        <div class="ln"><div class="who">玩家</div><p>我先搜码头和灯塔可以吗？</p></div>
+      </div>
+      <div class="compose">
+        <div class="field">问主持人，或替玩家打字<span class="k mono">Enter</span></div>
+        <div class="talk"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>按住说话</div>
+      </div>
+    </main>
+    <aside class="go">
+      <div class="sect"><div class="lbl"><span>这一环要做</span><span>1 / 3</span></div>
+        <ul class="todo"><li class="ok"><i></i>宣布可搜地点</li><li><i></i>发码头的 3 张卡</li><li><i></i>每人搜满两处</li></ul></div>
+      <div class="sect"><div class="lbl"><span>平板</span><span>5 / 6</span></div>
+        <div class="seats">
+          <div class="seat">船长<small>在线</small></div><div class="seat">医生<small>在线</small></div><div class="seat">账房<small>在线</small></div>
+          <div class="seat">歌女<small>在线</small></div><div class="seat off">巡警<small>未连</small></div><div class="seat">学生<small>在线</small></div>
+        </div></div>
+      <div class="gobtn"><div class="s"><span class="mono">GO · Q4</span><span>发材料 →</span></div><div class="b">进入公开讨论</div></div>
+      <div class="minor"><span>暂停</span><span>退回上一环</span><span>重新开始</span></div>
+    </aside>
+  </div>
+</section>
+
+<section class="frame">
+  <header class="top">
+    <div class="logo">绘合<b>.</b></div>
+    <nav class="tabs"><span class="on">剧本库</span><span>主持</span><span>设置</span></nav>
+    <div class="sp"></div>
+    <div class="r"><span><i class="dot"></i>平板服务已开</span></div>
+  </header>
+  <div class="libbody">
+    <main class="idx">
+      <div class="idx-h"><h1>剧本库</h1><span class="btn o">导入剧本</span></div>
+      <table>
+        <tr><th></th><th>剧本</th><th>人数</th><th>时长</th><th>环节</th><th>状态</th></tr>
+        <tr class="sel"><td class="n mono">01</td><td class="t">雾港旧事</td><td>6 人</td><td>约 4 小时</td><td>7</td><td>可以开局</td></tr>
+        <tr><td class="n mono">02</td><td class="t">山月客栈</td><td>5 人</td><td>约 3 小时</td><td>6</td><td>可以开局</td></tr>
+        <tr><td class="n mono">03</td><td class="t">第七封信</td><td>4 人</td><td>约 3 小时</td><td>5</td><td class="warn">还差 2 项准备</td></tr>
+        <tr><td class="n mono">04</td><td class="t">无人车站</td><td>6 人</td><td>约 5 小时</td><td>8</td><td>可以开局</td></tr>
+      </table>
+    </main>
+    <aside class="pv">
+      <div class="lbl"><span class="mono">01</span><span>导入于今天</span></div>
+      <h2>雾港旧事</h2>
+      <p>民国年间的江南港口，一场大雾封住了整座小镇。六个各怀心事的人被困在同一家客栈里。</p>
+      <div class="nums"><div><b class="mono">6</b>角色</div><div><b class="mono">7</b>环节</div><div><b class="mono">48</b>线索卡</div><div><b class="mono">212</b>页原稿</div></div>
+      <div class="flow"><span class="mono">Q1</span>开场　<span class="mono">Q2</span>阅读剧本　<span class="mono">Q3</span>第一轮搜证<br><span class="mono">Q4</span>公开讨论　<span class="mono">Q5</span>第二轮搜证<br><span class="mono">Q6</span>投票　<span class="mono">Q7</span>揭秘</div>
+      <div class="acts"><span class="btn o">看原件</span><span class="btn k">开局</span></div>
+    </aside>
+  </div>
+</section>
+</body></html>

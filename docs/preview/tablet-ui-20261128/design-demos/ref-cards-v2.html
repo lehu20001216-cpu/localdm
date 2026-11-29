@@ -1,0 +1,149 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>线索页第二版</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=ZCOOL+XiaoWei&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:"Noto Sans SC",sans-serif}
+.f{margin:0 0 28px}
+.f figcaption{font:600 14px "Noto Sans SC";margin:0 0 4px}
+.f p.d{font-size:12.5px;opacity:.7;margin:0 0 10px;line-height:1.6}
+.pad{zoom:.6;width:1180px;height:820px;position:relative;overflow:hidden;border-radius:30px;color:#F6EBDD;
+ background:radial-gradient(900px 600px at 15% 10%,rgba(140,40,55,.55),transparent 60%),radial-gradient(700px 500px at 90% 80%,rgba(90,30,60,.5),transparent 60%),radial-gradient(500px 400px at 70% 5%,rgba(217,178,111,.16),transparent 60%),#1B0A0E}
+.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.glass{background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 10px 30px rgba(0,0,0,.25)}
+.chip{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 16px;border-radius:19px;font-size:14px;color:#CDB9A8}
+.chip b{width:24px;height:24px;border-radius:12px;background:#D9B26F;color:#2A1405;display:grid;place-items:center;font-size:13px}
+.tl{position:absolute;left:24px;top:44px;display:flex;gap:10px}
+.tr{position:absolute;right:24px;top:44px;display:flex;gap:10px}
+.ib{width:38px;height:38px;border-radius:19px;display:grid;place-items:center;color:#CDB9A8}
+.cap{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:flex;gap:4px;padding:8px;border-radius:31px;z-index:20}
+.cap i{font-style:normal;display:flex;align-items:center;height:44px;padding:0 18px;border-radius:22px;font-size:14px;color:#CDB9A8}
+.cap i.on{background:linear-gradient(180deg,#E8CC99,#D9B26F);color:#2A1405}
+.ttl{position:absolute;top:96px;left:0;right:0;text-align:center}
+.ttl h1{font:400 30px "ZCOOL XiaoWei";letter-spacing:.3em}
+.ttl p{font-size:12.5px;color:#9A8274;margin-top:4px}
+.row{position:absolute;top:166px;left:44px;right:44px;display:flex;align-items:center;justify-content:space-between}
+.grp{display:flex;gap:6px}
+.grp i{font-style:normal;height:32px;padding:0 14px;border-radius:16px;display:flex;align-items:center;gap:6px;font-size:13px;color:#CDB9A8}
+.grp i s{text-decoration:none;color:#9A8274}
+.grp i.on{background:#F6EBDD;color:#2A1405}
+.seg{display:flex;padding:3px;border-radius:19px;gap:2px}
+.seg span{width:44px;height:32px;border-radius:16px;display:grid;place-items:center;color:#9A8274}
+.seg span.on{background:rgba(255,255,255,.16);color:#F6EBDD}
+.c{position:absolute;border-radius:10px;overflow:hidden;box-shadow:0 16px 40px rgba(0,0,0,.5)}
+.c img{width:100%;height:100%;object-fit:cover;display:block}
+.c.cur{outline:2px solid #D9B26F;outline-offset:2px}
+.bar{position:absolute;left:50%;transform:translateX(-50%);top:612px;width:700px;height:64px;border-radius:20px;display:flex;align-items:center;gap:10px;padding:0 14px 0 20px}
+.bar .d{flex:1}.bar b{font-weight:500;font-size:16px;display:block}.bar small{font-size:12px;color:#9A8274}
+.btn{display:flex;align-items:center;gap:7px;height:40px;padding:0 16px;border-radius:20px;font-size:14px;color:#F6EBDD}
+.btn.p{background:linear-gradient(180deg,#E8CC99,#D9B26F);color:#2A1405}
+.ghost{position:absolute;border:1.5px dashed rgba(217,178,111,.5);border-radius:10px}
+.arrow{position:absolute;height:2px;background:#D9B26F}
+.arrow::after{content:"";position:absolute;left:-2px;top:-5px;border:6px solid transparent;border-right:9px solid #D9B26F;transform:translateX(-12px)}
+.tag{position:absolute;font-size:13px;color:#D9B26F;background:rgba(0,0,0,.5);padding:3px 10px;border-radius:10px}
+.box{position:absolute;left:44px;right:44px;top:214px;height:380px;border-radius:22px;padding:14px;display:grid;grid-template-columns:repeat(6,1fr);gap:12px;align-content:start;overflow:hidden;
+ background:rgba(0,0,0,.16);border:1px solid rgba(255,255,255,.08)}
+.box .t{position:relative;aspect-ratio:3/2;border-radius:7px;overflow:hidden;box-shadow:0 6px 14px rgba(0,0,0,.4)}
+.box .t img{width:100%;height:100%;object-fit:cover}
+.box .t.seen img{filter:brightness(.6)}
+.box .t em{position:absolute;right:5px;top:5px;font-style:normal;font-size:10px;font-weight:700;background:#D9B26F;color:#2A1405;border-radius:7px;padding:0 5px}
+.box .t.cur{outline:2px solid #D9B26F;outline-offset:2px}
+.fade{position:absolute;left:44px;right:44px;top:554px;height:40px;border-radius:0 0 22px 22px;background:linear-gradient(180deg,transparent,rgba(27,10,14,.85))}
+.strip{position:absolute;left:50%;transform:translateX(-50%);top:612px;display:flex;gap:8px;padding:8px;border-radius:18px;max-width:1000px;overflow:hidden}
+.strip .t{width:84px;height:56px;border-radius:6px;overflow:hidden;flex:none;opacity:.6}
+.strip .t img{width:100%;height:100%;object-fit:cover}
+.strip .t.cur{opacity:1;outline:2px solid #D9B26F;outline-offset:1px}
+</style></head><body>
+
+<figure class="f"><figcaption>① 横滑 · 静止</figcaption>
+<p class="d">两侧卡从原来约一半放大到中间卡的 0.78，间距从约 100 收到 28，左右卡露出屏幕边缘一截，提示还能往两边滑。底部操作条不变。</p>
+<div class="pad">
+ <div class="tl"><span class="chip glass"><b>3</b>角色三</span><span class="chip glass">第三环 · 第一轮搜证 3 / 7</span></div>
+ <div class="tr"><span class="ib glass">⋯</span></div>
+ <div class="ttl"><h1>线索</h1><p>新到 2 · 已看过 6</p></div>
+ <div class="row"><div class="grp"><i class="on">全部 <s>14</s></i><i>人物回忆 <s>4</s></i><i>随身物品 <s>3</s></i><i>调查地点 <s>7</s></i></div>
+  <div class="seg glass"><span>⌕</span><span class="on">▭</span><span>▦</span></div></div>
+ <div class="c" style="left:-52px;top:279px;width:375px;height:250px;opacity:.55"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card4.jpg"></div>
+ <div class="c" style="left:857px;top:279px;width:375px;height:250px;opacity:.55"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card11.jpg"></div>
+ <div class="c cur" style="left:350px;top:244px;width:480px;height:320px"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg"></div>
+ <div class="bar glass"><div class="d"><b>调查地点 · 第 3 张</b><small>刚发到</small></div><span class="btn glass">✓ 已看过</span><span class="btn glass">放大</span><span class="btn p">翻到背面</span></div>
+ <div class="cap glass"><i>角色本</i><i class="on">线索</i><i>手册</i><i>对话</i></div>
+</div></figure>
+
+<figure class="f"><figcaption>② 横滑 · 手指往左拖到一半</figcaption>
+<p class="d">现在的问题：拖动时卡片只平移、大小不变，松手那一下才突然「中间变小、右边变大」，所以看不懂。新做法：大小、亮度、位置全部随手指连续变化。拖到一半时，原中间卡和右卡一样大（都是 0.89），各自往目标位置走了一半；松手后顺着走完，不会在松手瞬间跳一下。</p>
+<div class="pad">
+ <div class="tl"><span class="chip glass"><b>3</b>角色三</span><span class="chip glass">第三环 · 第一轮搜证 3 / 7</span></div>
+ <div class="ttl"><h1>线索</h1><p>新到 2 · 已看过 6</p></div>
+ <div class="row"><div class="grp"><i class="on">全部 <s>14</s></i><i>人物回忆 <s>4</s></i><i>随身物品 <s>3</s></i><i>调查地点 <s>7</s></i></div>
+  <div class="seg glass"><span>⌕</span><span class="on">▭</span><span>▦</span></div></div>
+ <div class="ghost" style="left:350px;top:244px;width:480px;height:320px"></div>
+ <div class="c" style="left:-280px;top:296px;width:340px;height:226px;opacity:.4"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card4.jpg"></div>
+ <div class="c" style="left:136px;top:262px;width:427px;height:285px;opacity:.8"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg"></div>
+ <div class="c" style="left:590px;top:262px;width:427px;height:285px;opacity:.8"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card11.jpg"></div>
+ <div class="c" style="left:1100px;top:296px;width:340px;height:226px;opacity:.4"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card12.jpg"></div>
+ <div class="arrow" style="left:700px;top:580px;width:180px"></div>
+ <span class="tag" style="left:720px;top:592px">跟手：位置 + 大小 + 亮度一起连续变</span>
+ <div class="cap glass"><i>角色本</i><i class="on">线索</i><i>手册</i><i>对话</i></div>
+</div></figure>
+
+<figure class="f"><figcaption>③ 网格 · 方案 A：网格装进横滑那块舞台</figcaption>
+<p class="d">网格只占横滑时卡片那一条区域（标题下到操作条上），切换前后页面骨架不跳。区域里放 6 列小缩略图、3 行可见，多出来的在框里上下滚，框底渐隐。下面的操作条照样在，显示当前选中的卡。点缩略图仍然进中央焦点层（上一轮定的）。</p>
+<div class="pad">
+ <div class="tl"><span class="chip glass"><b>3</b>角色三</span><span class="chip glass">第三环 · 第一轮搜证 3 / 7</span></div>
+ <div class="ttl"><h1>线索</h1><p>新到 2 · 已看过 6</p></div>
+ <div class="row"><div class="grp"><i class="on">全部 <s>14</s></i><i>人物回忆 <s>4</s></i><i>随身物品 <s>3</s></i><i>调查地点 <s>7</s></i></div>
+  <div class="seg glass"><span>⌕</span><span>▭</span><span class="on">▦</span></div></div>
+ <div class="box">
+  <div class="t seen"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card1.jpg"></div>
+  <div class="t seen"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card2.jpg"></div>
+  <div class="t cur"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg"><em>新</em></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card11.jpg"><em>新</em></div>
+  <div class="t seen"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card3.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card4.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card12.jpg"></div>
+  <div class="t seen"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card5.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card6.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card7.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card13.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card8.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card9.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card14.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card1.jpg"></div>
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card2.jpg"></div>
+ </div>
+ <div class="fade"></div>
+ <div class="bar glass"><div class="d"><b>调查地点 · 第 3 张</b><small>14 张 · 点缩略图细看</small></div><span class="btn glass">✓ 已看过</span><span class="btn p">翻到背面</span></div>
+ <div class="cap glass"><i>角色本</i><i class="on">线索</i><i>手册</i><i>对话</i></div>
+</div></figure>
+
+<figure class="f"><figcaption>④ 网格 · 方案 B：不要网格页，横滑下面加一条缩略图胶片</figcaption>
+<p class="d">不再有单独的网格模式。横滑大卡保持不动，操作条位置换成一条缩略图胶片（像相册底部那条）。点哪张，大卡就滑到哪张；胶片可以左右快速拨。操作按钮挪到大卡右下角，做成三个小圆钮。右上角只剩「搜索」一个图标。</p>
+<div class="pad">
+ <div class="tl"><span class="chip glass"><b>3</b>角色三</span><span class="chip glass">第三环 · 第一轮搜证 3 / 7</span></div>
+ <div class="ttl"><h1>线索</h1><p>新到 2 · 已看过 6</p></div>
+ <div class="row"><div class="grp"><i class="on">全部 <s>14</s></i><i>人物回忆 <s>4</s></i><i>随身物品 <s>3</s></i><i>调查地点 <s>7</s></i></div>
+  <div class="seg glass"><span class="on">⌕</span></div></div>
+ <div class="c" style="left:-52px;top:270px;width:375px;height:250px;opacity:.55"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card4.jpg"></div>
+ <div class="c" style="left:857px;top:270px;width:375px;height:250px;opacity:.55"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card11.jpg"></div>
+ <div class="c cur" style="left:350px;top:235px;width:480px;height:320px"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg"></div>
+ <div style="position:absolute;left:700px;top:500px;display:flex;gap:8px;z-index:5"><span class="ib glass" style="background:rgba(0,0,0,.45)">✓</span><span class="ib glass" style="background:rgba(0,0,0,.45)">⤢</span><span class="ib" style="background:#D9B26F;color:#2A1405">⟲</span></div>
+ <div class="strip glass">
+  <div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card1.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card2.jpg"></div><div class="t cur"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card11.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card3.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card4.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card12.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card5.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card6.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card7.jpg"></div><div class="t"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card13.jpg"></div>
+ </div>
+ <div class="cap glass"><i>角色本</i><i class="on">线索</i><i>手册</i><i>对话</i></div>
+</div></figure>
+<figure class="f"><figcaption>⑤ 已看过更显眼 + 卡片尺寸统一</figcaption>
+<p class="d">尺寸：所有卡放进同一个 3:2 的「卡位」里，原图完整显示（不裁切）；竖版卡居中，两侧补一块和卡位同色的深底，大小、圆角、阴影全部一致。已看过：卡左下角加一枚「已看过」印章签（不只是小对勾），整张卡压暗一些；操作条上的按钮变成实心绿底「✓ 已看过」，再点取消。</p>
+<div class="pad">
+ <div class="ttl" style="top:60px"><h1>线索</h1></div>
+ <div style="position:absolute;left:110px;top:200px;width:300px;height:200px;border-radius:10px;background:#2A1016;box-shadow:0 16px 40px rgba(0,0,0,.5);overflow:hidden;display:grid;place-items:center">
+  <img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/page1.jpg" style="height:100%;width:auto"></div>
+ <span class="tag" style="left:150px;top:412px">竖版卡：居中 + 补深底</span>
+ <div style="position:absolute;left:440px;top:200px;width:300px;height:200px;border-radius:10px;overflow:hidden;box-shadow:0 16px 40px rgba(0,0,0,.5)"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg" style="width:100%;height:100%;object-fit:contain;background:#2A1016"></div>
+ <span class="tag" style="left:510px;top:412px">横版卡：原样</span>
+ <div style="position:absolute;left:770px;top:200px;width:300px;height:200px;border-radius:10px;overflow:hidden;box-shadow:0 16px 40px rgba(0,0,0,.5)"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card1.jpg" style="width:100%;height:100%;object-fit:contain;background:#2A1016;filter:brightness(.55) saturate(.7)">
+  <span style="position:absolute;left:10px;bottom:10px;display:flex;align-items:center;gap:5px;background:#8FBF8A;color:#10240E;font-size:13px;font-weight:700;padding:4px 10px;border-radius:8px">✓ 已看过</span></div>
+ <span class="tag" style="left:860px;top:412px">已看过：印章签 + 压暗</span>
+ <div class="bar glass" style="top:520px"><div class="d"><b>人物回忆 · 第 1 张</b><small>已看过</small></div><span class="btn" style="background:#8FBF8A;color:#10240E;font-weight:600">✓ 已看过</span><span class="btn glass">放大</span><span class="btn p">翻到背面</span></div>
+</div></figure>
+</body></html>

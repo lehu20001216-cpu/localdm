@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>书卷 · 墨夜 — 平板原生 App 方向三</title>
+<style>
+  :root{
+    --night:#1a1815; --night-2:#24211c; --night-3:#2e2a24;
+    --ntext:#d8d2c6; --nsoft:#9c9488; --nline:#3a352d; --amber:#c9913f;
+    --paper:#fbfaf7; --ink:#292823; --seal:#943f32;
+    --serif:"Noto Serif SC","Songti SC","Source Han Serif SC","SimSun",serif;
+    --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:#0a0908;color:#d8d2c6;font:14px/1.6 var(--sans);min-height:100vh;
+    background-image:radial-gradient(120% 90% at 50% 0%,#1d1a16 0%,#0a0908 70%)}
+  .board{max-width:1660px;margin:0 auto;padding:44px 40px 72px}
+  .board-head{display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap;
+    border-bottom:1px solid rgba(216,210,198,.14);padding-bottom:20px;margin-bottom:38px}
+  .board-head .n{font:400 13px/1 var(--sans);letter-spacing:.42em;color:#8a7a5f}
+  .board-head h1{font:500 30px/1.25 var(--serif);margin:0;color:#ece5d6;letter-spacing:.06em}
+    .board-head .sub{font:400 14px/1.8 var(--sans);color:#9d9382;max-width:600px;margin:0}
+  .board-head .meta{margin-left:auto;text-align:right;font:400 12px/1.9 var(--sans);color:#958b7c}
+  .stage{display:flex;gap:46px;align-items:flex-start;justify-content:center}
+  .hero{display:flex;flex-direction:column;align-items:center}
+  .rightstack{display:flex;flex-direction:column;gap:26px;max-width:680px}
+  .notecols{display:flex;gap:22px}
+  .notecols .card-note{flex:1 1 300px}
+  .devbox{position:relative;overflow:hidden}
+  .col{display:flex;flex-direction:column}
+  .side{flex:1 1 420px;min-width:380px;display:flex;flex-direction:column;gap:26px}
+  .device{background:#000;border-radius:26px;padding:14px;
+    box-shadow:0 30px 70px rgba(0,0,0,.8),0 0 0 1px rgba(216,210,198,.10)}
+  .device .screen{position:relative;overflow:hidden;border-radius:12px;background:var(--night)}
+  .device-label{font:400 14px/1.6 var(--sans);color:#a89c8b;margin-top:10px;letter-spacing:.06em}
+  .cluster{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap}
+  .card-note{background:rgba(255,255,255,.035);border:1px solid rgba(216,210,198,.12);padding:18px 20px;border-radius:2px}
+  .card-note h3{font:500 15px/1.5 var(--serif);margin:0 0 9px;color:#e6ddcc;letter-spacing:.05em}
+  .card-note p{font:400 14px/1.85 var(--sans);color:#b3a897;margin:0 0 9px}
+  .card-note p:last-child{margin-bottom:0}
+  .card-note em{font-style:normal;color:#d0a86a}
+
+  /* ===== App ===== */
+  .app{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--night);
+    color:var(--ntext);font-family:var(--sans);overflow:hidden}
+  .app *{box-sizing:border-box}
+  .serif{font-family:var(--serif)}
+
+  /* 极简状态条 */
+  .bar{height:46px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px;
+    border-bottom:1px solid var(--nline)}
+  .bar .role{font:500 13px/1 var(--serif);letter-spacing:.1em;color:var(--ntext)}
+  .bar .phase{font:400 12px/1 var(--sans);color:var(--nsoft);letter-spacing:.14em}
+  .bar .grow{flex:1}
+  .bar .ic{width:38px;height:38px;border:1px solid var(--nline);background:transparent;
+    color:var(--nsoft);border-radius:2px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+  .bar .ic:hover{border-color:var(--amber);color:var(--amber)}
+  .bar .ic svg{width:17px;height:17px}
+
+  /* 页面区 */
+  .pagearea{flex:1;position:relative;display:flex;align-items:center;justify-content:center;
+    padding:14px;min-height:0;background:#131110}
+  .scan{height:100%;aspect-ratio:821/1259;max-width:100%;position:relative;overflow:hidden;
+    background:#fff;box-shadow:0 6px 34px rgba(0,0,0,.6)}
+  .scan svg{width:100%;height:100%;display:block}
+  .scan .lamp{position:absolute;inset:0;background:#3a2c18;opacity:0;mix-blend-mode:multiply;transition:opacity .25s}
+  .scan .lamp.on,.scan.dim .lamp{opacity:.42}
+  .scan .invert{position:absolute;inset:0;background:#e6ddcc;mix-blend-mode:difference;opacity:0;transition:opacity .25s}
+  .scan .invert.on{opacity:1}
+  .scan .veil{position:absolute;inset:0;background:#0d0c0b;opacity:0;transition:opacity .2s;z-index:3}
+  .scan .veil.on{opacity:1}
+
+  /* 前灯条 */
+  .lampbar{flex:none;display:flex;align-items:center;gap:12px;padding:9px 16px;
+    border-top:1px solid var(--nline);border-bottom:1px solid var(--nline);background:#161513}
+  .lampbar .lb{font:400 12px/1 var(--sans);color:var(--nsoft);letter-spacing:.16em;white-space:nowrap}
+  .lampbar input[type=range]{flex:1;-webkit-appearance:none;height:3px;background:var(--nline);border-radius:2px;outline:none}
+  .lampbar input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;
+    border-radius:50%;background:var(--amber);border:2px solid #161513;cursor:pointer}
+  .lampbar .ticks{display:flex;gap:3px}
+  .lampbar .ticks i{width:2px;height:9px;background:var(--nline)}
+  .lampbar .mode{display:flex;gap:0;border:1px solid var(--nline)}
+  .lampbar .mode button{background:transparent;border:0;border-right:1px solid var(--nline);color:var(--nsoft);
+    padding:9px 13px;font:400 12px/1 var(--sans);cursor:pointer}
+  .lampbar .mode button:last-child{border-right:0}
+  .lampbar .mode button.on{background:var(--amber);color:#161513}
+
+  /* 底部抽屉 */
+  .drawer{flex:none;background:#161513;border-top:1px solid var(--nline);
+    display:flex;flex-direction:column;max-height:300px}
+  .grip{height:26px;flex:none;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .grip i{width:40px;height:3px;border-radius:2px;background:var(--nline);display:block}
+  .tabsrow{display:flex;gap:2px;padding:0 10px 8px}
+  .tabsrow button{background:transparent;border:0;color:var(--nsoft);padding:10px 15px;
+    font:400 13px/1 var(--sans);cursor:pointer;border-radius:2px}
+  .tabsrow button.on{background:var(--night-3);color:var(--ntext)}
+  .drawer .content{flex:1;overflow:hidden;padding:0 14px 14px}
+  .chaplist{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  .chap{background:var(--night-2);border:1px solid var(--nline);padding:12px 14px;cursor:pointer;
+    display:flex;align-items:baseline;gap:10px}
+  .chap:hover{border-color:var(--amber)}
+  .chap .no{font:400 12px/1 var(--sans);color:var(--amber);letter-spacing:.12em}
+  .chap .t{font:400 14px/1.4 var(--serif)}
+  .chap .p{font:400 12px/1 var(--sans);color:var(--nsoft);margin-left:auto}
+  .cards2{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .c2{background:var(--night-2);border:1px solid var(--nline);padding:10px;cursor:pointer;text-align:center}
+  .c2:hover{border-color:var(--amber)}
+  .c2 .img{width:100%;aspect-ratio:3/2;background:#fff;overflow:hidden;margin-bottom:8px}
+  .c2 .img img{width:100%;height:100%;object-fit:cover;display:block}
+  .c2 .t{font:400 14px/1.3 var(--serif)}
+  .chat{display:flex;flex-direction:column;gap:9px}
+  .msg{padding:10px 13px;background:var(--night-2);font:400 13px/1.75 var(--serif)}
+  .msg.host{background:var(--night-3)}
+  .msg .who{display:block;font:400 12px/1 var(--sans);color:var(--amber);letter-spacing:.18em;margin-bottom:6px}
+
+  /* 卡面全屏 */
+  .cardfull{position:absolute;inset:0;z-index:8;background:#0a0908;display:flex;align-items:center;
+    justify-content:center;flex-direction:column;gap:16px;padding:24px}
+  .cardfull .frame{width:min(520px,86%);aspect-ratio:3/2;background:#fff;position:relative;
+    transform-style:preserve-3d;transition:transform .42s cubic-bezier(.2,.7,.3,1);
+    box-shadow:0 14px 60px rgba(0,0,0,.7)}
+  .cardfull .frame.back{transform:rotateY(180deg)}
+  .cardfull .frame img{width:100%;height:100%;object-fit:cover;display:block;backface-visibility:hidden}
+  .cardfull .frame .rear{position:absolute;inset:0;backface-visibility:hidden;transform:rotateY(180deg);
+    background:#f3efe6;color:#5b564c;display:flex;align-items:center;justify-content:center;text-align:center;
+    font:400 13px/1.8 var(--sans);padding:24px}
+  .cardfull .acts{display:flex;gap:10px}
+  .cardfull .acts button{border:1px solid var(--nline);background:transparent;color:var(--ntext);
+    padding:12px 20px;border-radius:2px;font:400 13px/1 var(--sans);cursor:pointer;min-height:46px}
+  .cardfull .acts button:hover{border-color:var(--amber);color:var(--amber)}
+
+  /* 熄屏 */
+  .blackout{position:absolute;inset:0;z-index:20;background:#000;display:flex;align-items:center;
+    justify-content:center;flex-direction:column;gap:10px;cursor:pointer}
+  .blackout .dot{width:9px;height:9px;border-radius:50%;background:#3a352d}
+  .blackout .t{font:400 12px/1 var(--sans);color:#8b8175;letter-spacing:.2em}
+
+  /* 遮罩（防偷看） */
+  .mask{position:absolute;inset:0;z-index:18;background:var(--night);display:flex;align-items:center;
+    justify-content:center;flex-direction:column;gap:14px}
+  .mask .seal{background:var(--seal);color:#fbf3ea;padding:12px 9px;writing-mode:vertical-rl;
+    text-orientation:upright;font:500 17px/1.15 var(--serif);letter-spacing:.14em}
+  .mask .t{font:500 18px/1.5 var(--serif);letter-spacing:.06em;color:var(--ntext)}
+  .mask .s{font:400 14px/1.8 var(--sans);color:var(--nsoft)}
+
+  .cover{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:14px;text-align:center;padding:36px;background:var(--night)}
+  .cover h3{font:500 22px/1.5 var(--serif);margin:0;letter-spacing:.06em}
+  .cover p{font:400 14px/1.9 var(--sans);color:var(--nsoft);margin:0;max-width:340px}
+  .pulse{width:30px;height:30px;border:1px solid var(--amber);border-radius:50%;animation:pl 1.9s ease-out infinite}
+  @keyframes pl{0%{transform:scale(.6);opacity:.9}100%{transform:scale(1.5);opacity:0}}
+  .banner{position:absolute;left:0;right:0;top:0;z-index:14;background:#3a2a12;color:#e8c68c;
+    padding:11px 18px;display:flex;align-items:center;gap:12px;font:400 12px/1.5 var(--sans)}
+  .banner .grow{flex:1}
+  .banner button{background:none;border:1px solid rgba(232,198,140,.55);color:#e8c68c;padding:7px 13px;
+    border-radius:2px;font:400 12px/1 var(--sans);cursor:pointer}
+  .ctrl{position:fixed;top:0;left:0;right:0;z-index:99;background:rgba(8,7,6,.95);
+    border-bottom:1px solid rgba(216,210,198,.12);padding:9px 20px;display:flex;gap:8px;align-items:center;
+    flex-wrap:wrap;backdrop-filter:blur(8px)}
+  .ctrl .lbl{font:400 12px/1 var(--sans);color:#a89c8b;letter-spacing:.14em;margin-right:6px}
+  .ctrl button{background:rgba(255,255,255,.06);border:1px solid rgba(216,210,198,.18);color:#cdc4b4;
+    padding:7px 12px;border-radius:2px;font:400 12px/1 var(--sans);cursor:pointer}
+  .ctrl button:hover{background:rgba(255,255,255,.13)}
+  .ctrl button.on{background:#d8d2c6;color:#0a0908;border-color:#d8d2c6}
+  .board{padding-top:74px}
+</style>
+</head>
+<body>
+
+<div class="ctrl">
+  <span class="lbl">方向三：书卷 墨夜</span>
+  <span class="lbl">屏</span>
+  <button class="sc on" data-s="read">暗光阅读</button>
+  <button class="sc" data-s="drawer">章节抽屉</button>
+  <button class="sc" data-s="card">线索卡</button>
+  <button class="sc" data-s="chat">公开对话</button>
+  <button class="sc" data-s="join">选角色</button>
+  <button class="sc" data-s="mask">遮罩</button>
+  <button class="sc" data-s="black">熄屏</button>
+  <button class="sc" data-s="cut">断线</button>
+  <span class="lbl" style="margin-left:14px">朝向</span>
+  <button class="ori on" data-o="port">竖 834×1194</button>
+  <button class="ori" data-o="land">横 1194×834</button>
+</div>
+
+<div class="board">
+  <div class="board-head">
+    <div><div class="n">方向三</div><h1>书卷　墨夜</h1></div>
+    <p class="sub">借 Kindle Paperwhite 的「前灯」思路与 Apple Books 的暗色。<br>
+      竖屏优先：极简状态条 + 全幅扫描页 + 底部章节抽屉。页面亮度与色温可调，一键熄屏。</p>
+    <div class="meta">骨架：竖屏单页 + 底部抽屉<br>气质：安静、暗色<br>form 来自：剧本杀常在暗包间里玩</div>
+  </div>
+
+  <div class="stage">
+    <div class="hero">
+      <div class="devbox" id="heroBox" style="width:535px;height:760px">
+        <div class="device" id="heroDevice" style="transform:scale(.62);transform-origin:top left">
+          <div class="screen" id="heroScreen"></div>
+        </div>
+      </div>
+      <div class="device-label" id="heroLabel">iPad Air 11″（2024）竖屏 834×1194 逻辑像素</div>
+    </div>
+
+    <div class="rightstack">
+      <div class="col">
+        <div class="devbox" style="width:611px;height:431px">
+          <div class="device" style="transform:scale(.5);transform-origin:top left">
+            <div class="screen" id="sideScreen" style="width:1194px;height:834px"></div>
+          </div>
+        </div>
+        <div class="device-label">iPad 横 1194×834（此方向以竖屏为主，横屏只是退让）</div>
+      </div>
+      <div class="notecols">
+        <div class="card-note">
+          <h3>这个方向解决什么</h3>
+          <p><em>暗光</em>：扫描页三档（<em>原色 / 压暗 / 反色</em>）。压暗是叠一层暖黑，不改原图，浅底纹不丢；反色是给真暗到几乎没光的时候。上面一条「前灯」滑杆同时调亮度与色温，从 2400K 到 5200K。</p>
+          <p><em>防偷看</em>：一键<b>熄屏</b>（屏幕全黑、App 仍在跑）；一键<b>遮罩</b>（换成中性页 + 印章）。两种都不留残影——这是网页版做不到的，因为浏览器不给你这两件事。</p>
+          <p><em>拇指区</em>：底部抽屉一拉就是章节 / 线索卡 / 对话，不用够到屏幕顶端。</p>
+        </div>
+        <div class="card-note">
+          <h3>代价</h3>
+          <p>暗色与「白纸」意象是背离的：扫描页是白底黑字的产品，压暗后不像纸，像一张照片。</p>
+          <p>竖屏优先意味着横屏要重新设计；横屏时本章的骨架优势减弱。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const IMG_card_1_front='iVBORw0KGgoAAAANSUhEUgAAASwAAADICAIAAADdvUsCAAAE00lEQVR4nO3aMZFCURQE0ReuBCKCjdYBLlCHGAQQoWotkFAdzKFaQc/t+i/gnA9+t98LGGDgSwY+aVCE7o+BLxoQofNiIDYgQifIgAhrBWDAl9ARMDBtwHO03wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg34C9p/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLiB83d9gAEGQgMidH8MxAZE6AQZEGGtAAz4EjoCBqYNeI72G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDZzn/QUGGAgNiND9MRAbEKETZECEtQIw4EvoCBiYNuA52m+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDdw3o8fMMBAaECE7o+B2IAInSADIqwVgAFfQkfAwLQBz9F+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8C4ARH2G2DcgAj7DTBuQIT9Bhg3IMJ+A4wbEGG/AcYNiLDfAOMGRNhvgHEDIuw3wLgBEfYbYNyACPsNMG5AhP0GGDcgwn4DjBsQYb8Bxg2IsN8A4wZE2G+AcQMi7DfAuAER9htg3IAI+w0wbkCE/QYYNyDCfgOMGxBhvwHGDYiw3wDjBkTYb4BxAyLsN8B7W8I/fNhW0/XqdFgAAAAASUVORK5CYII=';
+
+function scanPage(seed){
+  const W=821,H=1259; let s=seed*9301+49297;
+  const rnd=()=>(s=(s*9301+49297)%233280)/233280;
+  let lines='',y=150;
+  while(y<H-190){ const n=2+Math.floor(rnd()*3);
+    for(let i=0;i<n;i++){ const w=Math.round(620*(0.55+rnd()*0.45));
+      lines+=`<rect x="${40+Math.round(rnd()*14)}" y="${y}" width="${w}" height="11" rx="2" fill="#3a352d" opacity="${0.72+rnd()*0.22}"/>`; y+=26;}
+    y+=20; }
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+    <defs><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3"/><feColorMatrix type="saturate" values="0"/></filter>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdfbf6"/><stop offset=".55" stop-color="#f6f1e6"/><stop offset="1" stop-color="#ece4d5"/></linearGradient></defs>
+    <rect width="${W}" height="${H}" fill="url(#g)"/><g opacity=".5"><rect width="${W}" height="${H}" filter="url(#n)" opacity=".07"/></g>
+    <rect x="0" y="0" width="46" height="${H}" fill="#6b5f4d" opacity=".14"/>
+    <rect x="40" y="86" width="270" height="26" rx="2" fill="#241f19" opacity=".88"/>${lines}</svg>`;
+}
+const PAGE_A=scanPage(3), PAGE_B=scanPage(11);
+
+function topBar(){
+  return `<div class="bar">
+    <span class="role">守山人</span><span class="phase">搜证　第 3 环节</span>
+    <span class="grow"></span>
+    <button class="ic" id="maskBtn" title="遮罩"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></button>
+    <button class="ic" id="blackBtn" title="熄屏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/></svg></button>
+  </div>`;
+}
+
+function lampbar(mode){
+  return `<div class="lampbar">
+    <span class="lb">前灯</span>
+    <div class="ticks">${'<i></i>'.repeat(11)}</div>
+    <input type="range" min="0" max="100" value="55" aria-label="亮度与色温">
+    <span class="lb">暖</span>
+    <div class="mode">
+      <button class="${mode==='raw'?'':'on'}" data-mode="raw">原色</button>
+      <button class="${mode==='dim'?'on':''}" data-mode="dim">压暗</button>
+      <button class="${mode==='inv'?'on':''}" data-mode="inv">反色</button>
+    </div>
+  </div>`;
+}
+
+function screenRead(){
+  return `<div class="app">${topBar()}
+    <div class="pagearea">
+      <div class="scan dim">
+        ${PAGE_A}<div class="lamp"></div><div class="invert"></div><div class="veil"></div>
+      </div>
+    </div>
+    ${lampbar('dim')}
+    <div class="drawer">
+      <div class="grip"><i></i></div>
+      <div class="tabsrow"><button class="on">章节</button><button>线索卡</button><button>对话</button></div>
+    </div>
+  </div>`;
+}
+
+function screenDrawer(){
+  return `<div class="app">${topBar()}
+    <div class="pagearea">
+      <div class="scan dim">${PAGE_B}<div class="lamp"></div><div class="invert"></div><div class="veil"></div></div>
+    </div>
+    ${lampbar('dim')}
+    <div class="drawer">
+      <div class="grip"><i></i></div>
+      <div class="tabsrow"><button class="on">章节</button><button>线索卡</button><button>对话</button></div>
+      <div class="content">
+        <div class="chaplist">
+          <div class="chap"><span class="no">一</span><span class="t">抵达</span><span class="p">3 页</span></div>
+          <div class="chap"><span class="no">二</span><span class="t">旧书与午后</span><span class="p">2 页</span></div>
+          <div class="chap"><span class="no">三</span><span class="t">渡口</span><span class="p">4 页</span></div>
+          <div class="chap"><span class="no">四</span><span class="t">空屋</span><span class="p">3 页</span></div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function screenCard(){
+  return `<div class="app">${topBar()}
+    <div class="pagearea"></div>
+    ${lampbar('raw')}
+    <div class="drawer">
+      <div class="grip"><i></i></div>
+      <div class="tabsrow"><button>章节</button><button class="on">线索卡</button><button>对话</button></div>
+    </div>
+    <div class="cardfull">
+      <div class="frame" id="cardBox"><img src="${IMG_card_1_front}" alt="卡面">
+        <div class="rear">这一组暂停分发<br>换一张卡看看</div></div>
+      <div class="acts"><button id="flipBtn">翻面</button><button>合上</button></div>
+    </div>
+  </div>`;
+}
+
+function screenChat(){
+  return `<div class="app">${topBar()}
+    <div class="pagearea" style="align-items:stretch;padding:16px">
+      <div class="drawer" style="border:0;background:none;max-height:none;flex:1">
+        <div class="content" style="padding:0">
+          <div class="chat">
+            <div class="msg">进入搜证</div>
+            <div class="msg"><span class="who">玩家</span>我们去检查一下码头。</div>
+            <div class="msg host"><span class="who">主持</span>好的，翻牌的时候把线索卡摆开。</div>
+            <div class="msg"><span class="who">玩家</span>旧照片背面有一行小字。</div>
+            <div class="msg host"><span class="who">主持</span>把牌摆开一点，其他人能看见。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    ${lampbar('dim')}
+    <div class="drawer">
+      <div class="grip"><i></i></div>
+      <div class="tabsrow"><button>章节</button><button>线索卡</button><button class="on">对话</button></div>
+    </div>
+  </div>`;
+}
+
+function screenJoin(){
+  return `<div class="app">${topBar()}
+    <div class="cover">
+      <div class="seal" style="background:var(--seal);color:#fbf3ea;padding:12px 9px;writing-mode:vertical-rl;text-orientation:upright;font:500 17px/1.15 var(--serif);letter-spacing:.14em">选角</div>
+      <h3>选择一个角色</h3>
+      <p>已经被别人认领的角色不能再选。随时可以释放角色换人。</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;max-width:460px">
+        <div class="c2" style="width:120px"><div class="t">守山人</div></div>
+        <div class="c2" style="width:120px;opacity:.5"><div class="t">灯塔守<br><span style="font-size:10px;color:var(--nsoft)">已被认领</span></div></div>
+        <div class="c2" style="width:120px"><div class="t">记账人</div></div>
+        <div class="c2" style="width:120px"><div class="t">修表匠</div></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function screenMask(){
+  return `<div class="app">${topBar()}
+    <div class="pagearea" style="align-items:stretch;padding:16px">
+      <div class="scan dim">${PAGE_A}<div class="lamp"></div><div class="invert"></div></div>
+    </div>
+    ${lampbar('dim')}
+    <div class="drawer">
+      <div class="grip"><i></i></div>
+      <div class="tabsrow"><button class="on">章节</button><button>线索卡</button><button>对话</button></div>
+    </div>
+    <div class="mask">
+      <div class="seal">守山人</div>
+      <div class="t">已遮罩</div>
+      <div class="s">屏幕已挡住。轻点任意处回到阅读。</div>
+    </div>
+  </div>`;
+}
+
+function screenBlack(){
+  return `<div class="app">${topBar()}
+    <div class="pagearea"><div class="scan dim">${PAGE_A}<div class="lamp"></div><div class="invert"></div></div></div>
+    ${lampbar('dim')}
+    <div class="drawer"><div class="grip"><i></i></div>
+      <div class="tabsrow"><button class="on">章节</button><button>线索卡</button><button>对话</button></div></div>
+    <div class="blackout" id="blackCover"><span class="dot"></span><span class="t">熄屏，轻点恢复</span></div>
+  </div>`;
+}
+
+function screenCut(){
+  return `<div class="app">
+    <div class="banner"><span>和电脑断开了，正在重连…</span><span class="grow"></span><button>重连</button></div>
+    ${topBar()}
+    <div class="pagearea"><div class="scan dim">${PAGE_A}<div class="lamp"></div><div class="invert"></div></div></div>
+    ${lampbar('dim')}
+    <div class="drawer"><div class="grip"><i></i></div>
+      <div class="tabsrow"><button class="on">章节</button><button>线索卡</button><button>对话</button></div></div>
+  </div>`;
+}
+
+const SCREENS={read:screenRead, drawer:screenDrawer, card:screenCard, chat:screenChat,
+               join:screenJoin, mask:screenMask, black:screenBlack, cut:screenCut};
+let current='read', orientation='port';
+
+function render(){
+  const dims={port:[834,1194],land:[1194,834]}, [w,h]=dims[orientation];
+  const hero=document.getElementById('heroScreen');
+  hero.style.width=w+'px'; hero.style.height=h+'px';
+  hero.innerHTML=SCREENS[current]();
+  const outerW=w+28, outerH=h+28;
+  const s=Math.min(620/outerW, 760/outerH);
+  document.getElementById('heroDevice').style.transform=`scale(${s})`;
+  const box=document.getElementById('heroBox');
+  box.style.width=Math.round(outerW*s)+'px'; box.style.height=Math.round(outerH*s)+'px';
+  document.getElementById('sideScreen').innerHTML=SCREENS[current]();
+  document.getElementById('heroLabel').textContent = orientation==='port'
+    ? 'iPad Air 11″（2024）竖屏 834×1194 逻辑像素' : 'iPad Air 11″（2024）横屏 1194×834 逻辑像素';
+  document.querySelectorAll('.sc').forEach(b=>b.classList.toggle('on',b.dataset.s===current));
+  document.querySelectorAll('.ori').forEach(b=>b.classList.toggle('on',b.dataset.o===orientation));
+}
+document.querySelectorAll('.sc').forEach(b=>b.addEventListener('click',()=>{current=b.dataset.s;render();}));
+document.querySelectorAll('.ori').forEach(b=>b.addEventListener('click',()=>{orientation=b.dataset.o;render();}));
+document.addEventListener('click',e=>{
+  if(e.target.closest('#flipBtn')) document.getElementById('cardBox').classList.toggle('back');
+  if(e.target.closest('#blackCover')||e.target.closest('#blackBtn')){current='black';render();}
+  if(e.target.closest('#maskBtn')){current='mask';render();}
+  if(e.target.closest('.mask')){current='read';render();}
+  const mb=e.target.closest('[data-mode]');
+  if(mb){ const mode=mb.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b===mb));
+    document.querySelectorAll('.scan').forEach(s=>{
+      s.classList.toggle('dim',mode==='dim');
+      s.querySelector('.invert').classList.toggle('on',mode==='inv');
+    });
+  }
+});
+render();
+</script>
+</body>
+</html>

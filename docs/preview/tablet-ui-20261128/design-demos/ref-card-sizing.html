@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>卡片尺寸统一</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:"Noto Sans SC",sans-serif}
+.f{margin:0 0 22px}
+.f h3{font-size:14px;margin:0 0 4px}
+.f p{font-size:12.5px;opacity:.7;margin:0 0 10px;line-height:1.6}
+.stage{border-radius:18px;padding:22px;background:radial-gradient(500px 300px at 20% 0,rgba(140,40,55,.5),transparent 60%),#1B0A0E;display:flex;gap:16px;align-items:center;justify-content:center;min-height:200px}
+.k{border-radius:9px;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.5);position:relative;flex:none}
+.k img{display:block}
+.k .bg{position:absolute;inset:-20px;width:calc(100% + 40px);height:calc(100% + 40px);object-fit:cover;filter:blur(18px) brightness(.45) saturate(1.2)}
+.k .fg{position:relative;width:100%;height:100%;object-fit:contain}
+</style></head><body>
+<div class="f"><h3>现在：每张按自己比例，大小参差</h3><p>横版、方一点的、竖版的混在一起，高低宽窄都不一样。</p>
+<div class="stage">
+ <div class="k" style="width:210px"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg" style="width:100%"></div>
+ <div class="k" style="width:120px"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/page1.jpg" style="width:100%"></div>
+ <div class="k" style="width:170px"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card3.jpg" style="width:100%;aspect-ratio:1.15;object-fit:cover"></div>
+</div></div>
+
+<div class="f"><h3>方案 1 · 统一高度，宽度随原比例</h3><p>一行里所有卡一样高、底边对齐，宽度按原图来。不裁切、不补边，原图就是原图。适合横滑和胶片条。缺点：竖版卡会明显窄一截。</p>
+<div class="stage">
+ <div class="k" style="height:150px"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg" style="height:100%"></div>
+ <div class="k" style="height:150px"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/page1.jpg" style="height:100%"></div>
+ <div class="k" style="height:150px;aspect-ratio:1.15"><img src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card3.jpg" style="height:100%;width:100%;object-fit:cover"></div>
+</div></div>
+
+<div class="f"><h3>方案 2 · 统一卡位，空出的地方用「这张卡自己的模糊放大版」垫底</h3><p>每张卡占一样大的格子；原图完整居中、一个像素都不裁，两边空白不是死黑，而是这张卡自己的颜色模糊开来（iOS 相册、Apple Music 封面常用的做法）。格子整齐，竖版卡也不突兀。适合网格。</p>
+<div class="stage">
+ <div class="k" style="width:210px;height:140px"><img class="bg" src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg"><img class="fg" src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card10.jpg"></div>
+ <div class="k" style="width:210px;height:140px"><img class="bg" src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/page1.jpg"><img class="fg" src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/page1.jpg"></div>
+ <div class="k" style="width:210px;height:140px"><img class="bg" src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card3.jpg"><img class="fg" src="D:/2/dev/dm/docs/preview/tablet-ui-20261128/design-demos/real/card3.jpg" style="object-fit:contain;padding:0 22px"></div>
+</div></div>
+</body></html>

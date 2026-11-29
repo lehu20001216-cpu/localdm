@@ -68,3 +68,11 @@ __pycache__/
 /tools/overnight/agents.json
 /OVERNIGHT-QUESTION.md
 .tmp/
+
+# 工作流协作状态与日志、重型预览渲染产物（保留文本规范与 HTML 原型）
+/handoffs/
+/docs/preview/**/*.png
+/docs/preview/**/*.jpg
+/docs/preview/**/*.webp
+/docs/preview/**/*.mp4
+/logo.png
