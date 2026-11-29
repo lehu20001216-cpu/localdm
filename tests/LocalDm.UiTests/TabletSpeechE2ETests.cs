@@ -20,6 +20,81 @@ namespace LocalDm.UiTests;
 
 public sealed class TabletSpeechE2ETests
 {
+    [Theory]
+    [InlineData("release")]
+    [InlineData("reclaim")]
+    [InlineData("restart")]
+    [InlineData("transition")]
+    public async Task Speech_waiting_for_dispatcher_cannot_enter_new_claim_or_session(string mode)
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var (host, gateway, tts) = await CreateHostAsync(root.Path);
+            gateway.Gate.TrySetResult();
+            var content = new SwitchableTabletContent();
+            content.Set(new FakeContent());
+            var state = new TabletSpikeState(content);
+            state.SyncSession(host.Session.Session!.SessionId);
+            Assert.True(state.TryClaim("device", "role-1"));
+            var bridge = new ObservedSpeechBridge(new TabletSpeechBridge(host, Dispatcher.CurrentDispatcher));
+            var service = new TabletSpeechService(state, bridge, TimeProvider.System);
+            var pending = Task.Run(() => service.SayAsync("device", "合成旧任务"));
+
+            // UI 线程等待明确的入队通知，确保提交尚未在 Dispatcher 执行。
+            try
+            {
+                bridge.Queued.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                if (mode == "restart")
+                {
+                    content.Set(new FakeContent());
+                    state.SyncSession(host.Session.Session!.SessionId);
+                    Assert.True(state.TryClaim("device", "role-1"));
+                }
+                else if (mode == "transition")
+                {
+                    content.BeginSessionTransition();
+                }
+                else
+                {
+                    state.Release("device");
+                    if (mode == "reclaim") Assert.True(state.TryClaim("device", "role-1"));
+                }
+                var rejected = await pending;
+                Assert.Equal(TabletSayCode.StaleSession, rejected.Code);
+                Assert.Equal("STALE_SESSION", rejected.CodeText);
+                Assert.DoesNotContain(host.Messages, m => m.IsPlayer && m.Text.Contains("合成旧任务", StringComparison.Ordinal));
+                Assert.Equal(0, gateway.CompletionCount);
+
+                if (mode == "transition") content.EndSessionTransition();
+                if (mode == "release") Assert.True(state.TryClaim("device", "role-1"));
+                var fresh = await service.SayAsync("device", "进入下一环节");
+                Assert.Equal(TabletSayCode.Proposed, fresh.Code);
+            }
+            finally
+            {
+                if (content.IsTransitioning) content.EndSessionTransition();
+                gateway.Gate.TrySetResult();
+                tts.SpeakGate.TrySetResult();
+            }
+        });
+    }
+
+    private sealed class ObservedSpeechBridge(TabletSpeechBridge bridge) : ITabletSpeech
+    {
+        public TaskCompletionSource Queued { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool IsBusy => bridge.IsBusy;
+        public bool IsSpeaking => bridge.IsSpeaking;
+        public Task<TabletSpeechAck> SubmitAsync(string roleName, string text) => bridge.SubmitAsync(roleName, text);
+        public Task<TabletSpeechAck> SubmitAsync(string roleName, string text, Func<string?, bool> isCurrent)
+        {
+            var pending = bridge.SubmitAsync(roleName, text, isCurrent);
+            Queued.TrySetResult();
+            return pending;
+        }
+        public bool StopSpeaking() => bridge.StopSpeaking();
+    }
+
     [Fact]
     public async Task Two_tablets_post_at_once_only_one_is_accepted()
     {

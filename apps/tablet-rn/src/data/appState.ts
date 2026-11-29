@@ -40,6 +40,7 @@ import { PencilKitBridge } from './nativeBridge';
 import { OfflineReaderCache, ReaderCacheScope } from './offlineReaderCache';
 import { ReaderNotes } from './readerNotes';
 import { getPref, setPref } from './storage';
+import { captureTaskIdentity, isTaskIdentityCurrent } from './taskIdentity';
 
 export interface ImageSourceDesc {
   kind: 'uri' | 'fake' | 'unavailable';
@@ -121,7 +122,23 @@ export class AppState {
   scratchPanelFraction = 1 / 3;
 
   stage: Stage = 'connect';
-  myRoleId: string | null = null;
+  private _myRoleId: string | null = null;
+  private taskRoleEpoch = 0;
+
+  get myRoleId(): string | null {
+    return this._myRoleId;
+  }
+
+  set myRoleId(role: string | null) {
+    if (role !== this._myRoleId) this.taskRoleEpoch += 1;
+    this._myRoleId = role;
+  }
+
+  // 即使释放后重新认领同一角色，先前启动的任务也不得恢复有效。
+  get taskIdentityEpoch(): number {
+    return this.connectToken + this.taskRoleEpoch;
+  }
+
   section: Section = 'book';
   page = 1;
   handbookPage = 1;
@@ -602,10 +619,41 @@ export class AppState {
     const token = this.connectToken;
     if (!api || this.pollingForToken === token) return;
     this.pollingForToken = token;
+    const identity = captureTaskIdentity(this)!;
     try {
       const catJson = await api.json<Record<string, unknown>>('/tablet/catalog');
-      if (token !== this.connectToken || api !== this.api) return;
+      if (!isTaskIdentityCurrent(this, identity)) return;
       if (!catJson) throw new TabletApiError('notLocalDm', 'catalog');
+      if (catJson.resyncRequired === true) {
+        this.requestTableResync();
+        return;
+      }
+      const incoming = parseCatalog(catJson);
+      const incomingRole = incoming.mine || (incoming.mine === null &&
+        this.myRoleId && incoming.claimedRoles.has(this.myRoleId) ? this.myRoleId : null);
+      const needsTable = incoming.storyState === 'Ready' && incomingRole !== null;
+      // 先收齐同一轮目录、消息、UI 与发言队列，再修改本地目录或消息游标。
+      // 已换局时从零拉消息，不能把上一局游标传给新局。
+      const after = incoming.sessionId === identity.sessionId && incoming.generation === identity.generation
+        ? this.nextSequence : 0;
+      const tableBatch = needsTable ? await Promise.all([
+        api.json<Record<string, unknown>>(`/tablet/public?after=${after}`),
+        api.json<Record<string, unknown>>('/tablet/ui'),
+        api.json<Record<string, unknown>>('/tablet/floor').catch(() => null),
+      ]) : null;
+      if (!isTaskIdentityCurrent(this, identity)) return;
+      if (tableBatch) {
+        const [pub, table, floor] = tableBatch;
+        const matches = (data: Record<string, unknown>, generationKey: string) =>
+          data.resyncRequired !== true && data.sessionId === incoming.sessionId &&
+          data[generationKey] === incoming.generation;
+        if (!pub || !matches(pub, 'generation') ||
+            (table !== null && !matches(table, 'contentGeneration')) ||
+            (floor !== null && floor.generation !== incoming.generation)) {
+          this.requestTableResync();
+          return;
+        }
+      }
       this.catalogConfirmedSinceConnect = true;
 
       const wasOffline = !this.online;
@@ -622,7 +670,7 @@ export class AppState {
             this.checkingReaderCache = false;
           }
         }
-        if (token !== this.connectToken || api !== this.api) return;
+        if (!isTaskIdentityCurrent(this, identity)) return;
       }
 
       const previousTitle = this.catalog.storyTitle;
@@ -631,7 +679,7 @@ export class AppState {
         this.catalog.cards.filter((c) => c.isAvailable).map((c) => c.cardId),
       );
 
-      this.catalog = parseCatalog(catJson);
+      this.catalog = incoming;
       this.confirmedReaderCatalog = catJson;
       this._generation = this.catalog.generation;
 
@@ -648,6 +696,10 @@ export class AppState {
         this.resetReaderAuthorization(true);
         this.confirmedReaderCatalog = catJson;
         this.messages = [];
+        this.ui = waitingTableUi();
+        this.floorQueue = [];
+        this.hostBusy = false;
+        this.hostSpeaking = false;
         this.resetCardViews();
         this.nextSequence = 0;
         this.unreadTalk = 0;
@@ -658,8 +710,11 @@ export class AppState {
           this._sessionId = this.catalog.sessionId.length === 0 ? null : this.catalog.sessionId;
         }
         this.resetScratchpad();
-      } else {
-        this.syncSessionId(this.catalog.sessionId);
+      } else if (this.syncSessionId(this.catalog.sessionId)) {
+        this.ui = waitingTableUi();
+        this.floorQueue = [];
+        this.hostBusy = false;
+        this.hostSpeaking = false;
       }
 
       this.mergeCardViews(this.catalog.cardViews, this.catalog.hasCardViews);
@@ -700,8 +755,13 @@ export class AppState {
       if (!this.isAdmin) this.speakerAll = false;
 
       if (this.stage === 'inGame') {
-        await this.pollTable(api);
-        if (token !== this.connectToken || api !== this.api) return;
+        if (!tableBatch || this.myRoleId !== incomingRole ||
+            this._sessionId !== (incoming.sessionId || null) ||
+            this._generation !== incoming.generation) {
+          this.requestTableResync();
+          return;
+        }
+        this.applyTable(...tableBatch);
         await this.flushQueuedCardViews(api);
       }
       if (token !== this.connectToken || api !== this.api) return;
@@ -791,13 +851,30 @@ export class AppState {
     return false;
   }
 
-  private async pollTable(api: TabletApi): Promise<void> {
-    const [pub, table, floor] = await Promise.all([
-      api.json<Record<string, unknown>>(`/tablet/public?after=${this.nextSequence}`),
-      api.json<Record<string, unknown>>('/tablet/ui'),
-      api.json<Record<string, unknown>>('/tablet/floor').catch(() => null),
-    ]);
-    if (api !== this.api) return;
+  private requestTableResync(): void {
+    // 丢弃整轮，不采用任何一个不一致的响应。下次正常轮询重新请求目录、角色本及全部消息。
+    this.messages = [];
+    this.nextSequence = 0;
+    this.unreadTalk = 0;
+    this.ui = waitingTableUi();
+    this.floorQueue = [];
+    this.hostBusy = false;
+    this.hostSpeaking = false;
+    this.hasVotedThisPhase = false;
+    this.lastVotePhaseKey = null;
+    this.resetCardViews();
+    this.resetReaderAuthorization(true);
+    this._readerAuthorizationPending = true;
+    this.bookReloadPending = true;
+    this.pendingToast = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
+    this.notify();
+  }
+
+  private applyTable(
+    pub: Record<string, unknown> | null,
+    table: Record<string, unknown> | null,
+    floor: Record<string, unknown> | null,
+  ): void {
     if (floor && Array.isArray(floor.queue)) {
       const roleMap = new Map(this.catalog.roles.map((r) => [r.roleId, r]));
       const nextQueue: Role[] = [];
@@ -810,9 +887,9 @@ export class AppState {
       this.floorQueue = nextQueue;
     }
     if (pub) {
-      const resetNeeded = this.syncSessionId(typeof pub.sessionId === 'string' ? pub.sessionId : null);
+      // 目录与三份响应已在提交之前完成身份校验，不允许公开消息反向改变本地身份。
       this.mergeCardViews(parseCardViews(pub.cardViews), Boolean(pub.cardViews && typeof pub.cardViews === 'object'));
-      if (!resetNeeded) {
+      {
         const freshRaw = Array.isArray(pub.messages) ? pub.messages : [];
         const fresh = freshRaw.map((m) => parsePublicMessage(m as Record<string, unknown>));
         if (fresh.length > 0) {
@@ -854,8 +931,12 @@ export class AppState {
   }
 
   private async loadBook(api: TabletApi): Promise<boolean> {
+    const identity = captureTaskIdentity(this);
     const j = await api.json<Record<string, unknown>>('/tablet/role/book');
-    if (!j || api !== this.api || typeof j.roleId !== 'string' || j.roleId.length === 0) return false;
+    if (!j || !identity || identity.api !== api || !isTaskIdentityCurrent(this, identity) ||
+        typeof j.roleId !== 'string' || j.roleId.length === 0) return false;
+    const progress = await api.json<Record<string, unknown>>('/tablet/role/progress').catch(() => null);
+    if (!isTaskIdentityCurrent(this, identity)) return false;
     this.book = parseRoleBook(j);
     this.myRoleId = j.roleId;
     void this.bindReaderNotes();
@@ -872,8 +953,6 @@ export class AppState {
     if (this.handbookPageCount === 0 && this.truthPageCount === 0 && this.section === 'manual') {
       this.section = 'book';
     }
-    const progress = await api.json<Record<string, unknown>>('/tablet/role/progress').catch(() => null);
-    if (api !== this.api) return false;
     const settings = (progress?.settings as Record<string, unknown> | undefined) ?? null;
     if (settings) {
       const savedPage = Number(settings.sourcePageNumber ?? 1);
@@ -1058,12 +1137,22 @@ export class AppState {
       return { ok: true, message: '已发送' };
     }
     try {
+      const identity = captureTaskIdentity(this)!;
       const body: Record<string, unknown> = { text };
+      if (identity.sessionId && identity.generation !== null && identity.roleId) {
+        body.sessionId = identity.sessionId;
+        body.generation = identity.generation;
+        body.roleId = identity.roleId;
+      }
       if (options?.asAll && this.isAdmin) {
         body.speakerMode = 'all';
       }
       const response = await api.post('/tablet/say', body);
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
+      if (!isTaskIdentityCurrent(this, identity)) {
+        return { ok: false, message: '对局或角色已变化，请重新同步后再发言' };
+      }
+      if (j.code === 'STALE_SESSION') this.requestTableResync();
       const ok = j.ok === true;
       if (ok) {
         this.hostBusy = true;

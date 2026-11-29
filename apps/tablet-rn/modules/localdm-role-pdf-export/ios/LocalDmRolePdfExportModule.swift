@@ -7,37 +7,23 @@ public class LocalDmRolePdfExportModule: Module {
   public func definition() -> ModuleDefinition {
     Name("LocalDmRolePdfExport")
 
-    AsyncFunction("exportRolePdf") { (rawName: String, base64Pages: [String], promise: Promise) in
-      let pageDatas = base64Pages.compactMap { Data(base64Encoded: $0) }
-      guard !pageDatas.isEmpty else {
-        promise.reject("INVALID_ARGS", "缺少导出页面数据")
-        return
-      }
-      let fileName = Self.sanitizeFileName(rawName)
-
+    // 新 JS 只准备文件；身份最后一次校验通过后才由 JS 调起分享。
+    AsyncFunction("prepareRolePdf") { (rawName: String, base64Pages: [String], promise: Promise) in
       DispatchQueue.global(qos: .userInitiated).async {
-        let images = pageDatas.compactMap { UIImage(data: $0) }
-        guard !images.isEmpty else {
-          DispatchQueue.main.async { promise.reject("DECODE_FAILED", "无法解析原稿图片") }
-          return
-        }
-
-        let pdfURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-        try? FileManager.default.removeItem(at: pdfURL)
-
-        let firstSize = Self.normalizedPageSize(for: images[0])
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: firstSize))
         do {
-          try renderer.writePDF(to: pdfURL) { ctx in
-            for image in images {
-              let pageSize = Self.normalizedPageSize(for: image)
-              let bounds = CGRect(origin: .zero, size: pageSize)
-              ctx.beginPage(withBounds: bounds, pageInfo: [:])
-              UIColor.white.setFill()
-              ctx.fill(bounds)
-              image.draw(in: bounds)
-            }
-          }
+          let url = try Self.preparePDF(rawName, base64Pages)
+          DispatchQueue.main.async { promise.resolve(url.absoluteString) }
+        } catch {
+          DispatchQueue.main.async { promise.reject("PDF_WRITE_FAILED", error.localizedDescription) }
+        }
+      }
+    }
+
+    AsyncFunction("exportRolePdf") { (rawName: String, base64Pages: [String], promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        let pdfURL: URL
+        do {
+          pdfURL = try Self.preparePDF(rawName, base64Pages)
         } catch {
           DispatchQueue.main.async { promise.reject("PDF_WRITE_FAILED", error.localizedDescription) }
           return
@@ -59,6 +45,36 @@ public class LocalDmRolePdfExportModule: Module {
           }
         }
       }
+    }
+  }
+
+  private static func preparePDF(_ rawName: String, _ base64Pages: [String]) throws -> URL {
+    let images = base64Pages.compactMap { value -> UIImage? in
+      guard let data = Data(base64Encoded: value) else { return nil }
+      return UIImage(data: data)
+    }
+    // 禁止 compactMap 静默丢页后发布不完整 PDF。
+    guard !images.isEmpty, images.count == base64Pages.count else {
+      throw NSError(domain: "LocalDmRolePdfExport", code: 1, userInfo: [NSLocalizedDescriptionKey: "原稿图片不完整或无法解析"])
+    }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let pdfURL = directory.appendingPathComponent(Self.sanitizeFileName(rawName))
+    let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: Self.normalizedPageSize(for: images[0])))
+    do {
+      try renderer.writePDF(to: pdfURL) { ctx in
+        for image in images {
+          let bounds = CGRect(origin: .zero, size: Self.normalizedPageSize(for: image))
+          ctx.beginPage(withBounds: bounds, pageInfo: [:])
+          UIColor.white.setFill()
+          ctx.fill(bounds)
+          image.draw(in: bounds)
+        }
+      }
+      return pdfURL
+    } catch {
+      try? FileManager.default.removeItem(at: directory)
+      throw error
     }
   }
 

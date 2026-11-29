@@ -28,6 +28,9 @@ class FakePc {
   phaseCount = 3;
   messages: Array<Record<string, unknown>> = [];
   pendingCatalog: { promise: Promise<HttpResponseLike>; resolve: (r: HttpResponseLike) => void } | null = null;
+  pendingPublic: Promise<HttpResponseLike> | null = null;
+  pendingUi: Promise<HttpResponseLike> | null = null;
+  tableEntered: (() => void) | null = null;
   catalogCalls = 0;
   publicCalls = 0;
   uiCalls = 0;
@@ -85,10 +88,12 @@ class FakePc {
     }
     if (path === '/tablet/public') {
       this.publicCalls++;
+      if (this.pendingPublic) return this.pendingPublic;
       const after = Number.parseInt(u.searchParams.get('after') ?? '0', 10);
       const fresh = this.messages.filter((m) => Number(m.sequence) > after);
       return jsonRes({
         sessionId: this.sessionId,
+        generation: this.generation,
         messages: fresh,
         nextSequence: this.messages.length,
         host: { busy: this.hostBusy, speaking: this.hostSpeaking },
@@ -96,8 +101,11 @@ class FakePc {
     }
     if (path === '/tablet/ui') {
       this.uiCalls++;
+      this.tableEntered?.();
+      if (this.pendingUi) return this.pendingUi;
       return jsonRes({
         sessionId: this.sessionId,
+        contentGeneration: this.generation,
         phaseTitle: this.phaseTitle,
         phaseIndex: this.phaseIndex,
         phaseCount: this.phaseCount,
@@ -109,7 +117,7 @@ class FakePc {
       });
     }
     if (path === '/tablet/floor') {
-      return jsonRes({ version: 1, queue: [] });
+      return jsonRes({ generation: this.generation, version: 1, queue: [] });
     }
     return jsonRes({}, 404);
   };
@@ -226,6 +234,83 @@ describe('轮询容错与加载不卡死', () => {
     expect(pc.publicCalls).toBe(1);
     expect(pc.uiCalls).toBe(1);
     state.dispose();
+  });
+
+  test.each(['generation', 'session', 'resync'] as const)('F-002：%s 不一致时整轮丢弃，下一轮从零同步', async (mode) => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    pc.say('旧局');
+    await state.poll();
+    expect(state.messages.map(m => m.text)).toEqual(['旧局']);
+
+    const pub = makeDeferred<HttpResponseLike>();
+    const ui = makeDeferred<HttpResponseLike>();
+    const entered = makeDeferred<void>();
+    pc.title = '候选目录';
+    pc.pendingPublic = pub.promise;
+    pc.pendingUi = ui.promise;
+    pc.tableEntered = () => entered.resolve(undefined);
+    const pending = state.poll();
+    await entered.promise;
+    // UI 先返回，旧的公开消息最后返回；三份响应还未合并。
+    ui.resolve(jsonRes({
+      sessionId: mode === 'session' ? 's2' : 's1',
+      contentGeneration: mode === 'generation' ? 1 : 0,
+      phaseTitle: '错误阶段',
+    }));
+    pub.resolve(jsonRes({
+      sessionId: 's1', generation: 0, resyncRequired: mode === 'resync',
+      messages: [{ sequence: 99, text: '错误消息' }], nextSequence: 99,
+    }));
+    await pending;
+    expect(state.catalog.storyTitle).toBe('甲');
+    expect(state.messages).toEqual([]);
+    expect(state.ui.phaseTitle).not.toBe('错误阶段');
+    expect(state.pendingToast).toContain('重新同步');
+
+    pc.pendingPublic = null;
+    pc.pendingUi = null;
+    pc.tableEntered = null;
+    pc.generation = 1;
+    pc.title = '新目录';
+    pc.phaseTitle = '新阶段';
+    pc.messages = [];
+    pc.say('新局第一条');
+    await state.poll();
+    expect(state.catalog.storyTitle).toBe('新目录');
+    expect(state.messages.map(m => m.text)).toEqual(['新局第一条']);
+    expect(state.ui.phaseTitle).toBe('新阶段');
+    state.dispose();
+  });
+
+  test('F-005：旧发言响应晚到不锁定新局主持状态', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    const response = makeDeferred<HttpResponseLike>();
+    const entered = makeDeferred<void>();
+    let body: Record<string, unknown> = {};
+    const oldApi = state.api!;
+    state.api = new TabletApi(oldApi.base, oldApi.device, async (url, init) => {
+      if (new URL(url).pathname === '/tablet/say') {
+        body = JSON.parse(String(init?.body));
+        entered.resolve(undefined);
+        return response.promise;
+      }
+      return pc.handle(url, init);
+    }, oldApi.secret);
+    const pending = state.say('合成旧发言');
+    await entered.promise;
+    expect(body).toMatchObject({ sessionId: 's1', generation: 0, roleId: 'role-1' });
+    pc.generation = 1;
+    await state.poll();
+    expect(state.hostBusy).toBe(false);
+    response.resolve(jsonRes({ ok: true, message: '已发送' }, 202));
+    expect((await pending).ok).toBe(false);
+    expect(state.hostBusy).toBe(false);
+    state.dispose();
+    oldApi.close();
   });
 
   test('电脑未开剧本时等待，开了剧本后自动进入选角色', async () => {

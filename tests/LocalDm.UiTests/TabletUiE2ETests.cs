@@ -18,6 +18,7 @@ using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
 using LocalDm.Tablet;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Data.Sqlite;
 
 namespace LocalDm.UiTests;
@@ -108,6 +109,49 @@ public sealed class TabletUiE2ETests
                 var after2Json = await after2Resp.Content.ReadFromJsonAsync<JsonElement>();
                 Assert.Equal(0, after2Json.GetProperty("messages").GetArrayLength());
                 Assert.Equal(2, after2Json.GetProperty("nextSequence").GetInt64());
+            }
+            finally
+            {
+                gateway.Gate.TrySetResult();
+                tts.SpeakGate.TrySetResult();
+                try
+                {
+                    await TabletSpeechE2ETests.WaitUntilAsync(() => !host.IsBusy);
+                }
+                finally
+                {
+                    await app.StopAsync();
+                    await app.DisposeAsync();
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public async Task First_say_after_claim_succeeds_without_any_poll_or_session_sync()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TabletSpeechE2ETests.TempRoot();
+            var (app, port, host, gateway, tts) = await StartAsync(root.Path);
+            try
+            {
+                gateway.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var state = app.Services.GetRequiredService<TabletSpikeState>();
+                var liveSessionId = host.Session.Session!.SessionId;
+                Assert.False(string.IsNullOrEmpty(liveSessionId));
+
+                // NewTablet 只发送认领请求，不先读取目录、UI 或公开消息。
+                using var client = await TabletSpeechE2ETests.NewTablet(port, "role-1");
+                Assert.Equal(string.Empty, state.CaptureCurrentTaskIdentity().SessionId);
+
+                using var response = await client.PostAsJsonAsync("tablet/say", new { text = "合成首次发言" });
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.True(json.GetProperty("ok").GetBoolean());
+                Assert.Equal("ACCEPTED", json.GetProperty("code").GetString());
+                Assert.Equal(liveSessionId, state.CaptureCurrentTaskIdentity().SessionId);
+                Assert.Single(host.Messages, m => m.IsPlayer && m.Text.Contains("合成首次发言", StringComparison.Ordinal));
             }
             finally
             {

@@ -51,7 +51,6 @@ public sealed class TabletSpikeState
             // 换剧本：所有设备的认领与阅读状态一并清掉，页面自动回到选角色页或等待页。
             switchable.Changed += () =>
             {
-                Interlocked.Increment(ref _contentGeneration);
                 ResetAll();
                 RaiseChanged();
             };
@@ -67,12 +66,70 @@ public sealed class TabletSpikeState
     }
 
     private int _contentGeneration;
+    // 即使电脑进程重启后代次及认领序号碰巧重复，导出任务也不能复活。
+    private readonly string _taskInstanceId = Guid.NewGuid().ToString("N");
 
     /// <summary>
     /// 换剧本或重新开始一局时加一。重新开始沿用同一个存档 id，公开消息序号又从头数，
     /// 网页只比 id 会留着上一局的对话、漏掉新消息，所以还要比这个数。
     /// </summary>
     public int ContentGeneration => Volatile.Read(ref _contentGeneration);
+
+    /// <summary>在权威会话的串行边界内调用；把代次与会话、认领身份固定为一份快照。</summary>
+    public TabletTaskIdentity CaptureTaskIdentity(string? authoritativeSessionId, string? sessionKey = null)
+    {
+        lock (_claimGate)
+        {
+            SyncSessionLocked(authoritativeSessionId);
+            return CaptureCurrentTaskIdentity(sessionKey);
+        }
+    }
+
+    /// <summary>任务入口捕获设备当前认领，不通过后到的权威 ID 改写任务身份。</summary>
+    public TabletTaskIdentity CaptureCurrentTaskIdentity(string? sessionKey = null)
+    {
+        lock (_claimGate)
+        {
+            SessionEntry? session = null;
+            if (sessionKey is not null) _sessions.TryGetValue(sessionKey, out session);
+            var roleId = session?.RoleId;
+            if (StoryState != TabletStoryState.Ready ||
+                !Roles.Any(role => string.Equals(role.RoleId, roleId, StringComparison.Ordinal)))
+            {
+                roleId = null;
+            }
+            return new TabletTaskIdentity(_activeSessionId ?? string.Empty, ContentGeneration, roleId,
+                session?.ClaimEpoch ?? 0,
+                sessionKey is not null && Content is SwitchableTabletContent switching ? switching.TransitionEpoch : 0,
+                sessionKey is not null ? _taskInstanceId : string.Empty);
+        }
+    }
+
+    /// <summary>在最终提交边界线性化设备认领与对局检查；锁内不执行宿主模型或磁盘操作。</summary>
+    public bool IsTaskIdentityCurrent(TabletTaskIdentity identity, string? sessionKey,
+        string? liveSessionId = null, bool requireLiveSession = false, bool requiresAdmin = false)
+    {
+        lock (_claimGate)
+        {
+            if (Content is SwitchableTabletContent switching && switching.IsTransitioning) return false;
+            if (identity.RoleId is null || identity != CaptureCurrentTaskIdentity(sessionKey)) return false;
+            if (requireLiveSession && string.IsNullOrEmpty(identity.SessionId)) return false;
+            if ((requireLiveSession || (liveSessionId is not null && identity.SessionId.Length > 0)) &&
+                !string.Equals(identity.SessionId, liveSessionId, StringComparison.Ordinal)) return false;
+            return !requiresAdmin || IsAdmin(sessionKey);
+        }
+    }
+
+    /// <summary>公开消息响应的身份与卡片状态必须来自同一个锁内快照。</summary>
+    public (TabletTaskIdentity Identity, IReadOnlyDictionary<string, TabletCardViewState> CardViews)
+        CapturePublicTaskState(string? authoritativeSessionId)
+    {
+        lock (_claimGate)
+        {
+            var identity = CaptureTaskIdentity(authoritativeSessionId);
+            return (identity, new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal));
+        }
+    }
 
     /// <summary>当前剧本状态；合成探针与真实包始终是 Ready。</summary>
     public TabletStoryState StoryState => Content.StoryState;
@@ -81,6 +138,7 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
+            Interlocked.Increment(ref _contentGeneration);
             foreach (var session in _sessions.Values)
             {
                 session.RoleId = null;
@@ -867,7 +925,17 @@ public sealed class TabletSpikeState
 
     public sealed class SessionEntry
     {
-        public string? RoleId { get; set; }
+        private string? _roleId;
+        public long ClaimEpoch { get; private set; }
+        public string? RoleId
+        {
+            get => _roleId;
+            set
+            {
+                if (!string.Equals(_roleId, value, StringComparison.Ordinal)) ClaimEpoch++;
+                _roleId = value;
+            }
+        }
 
         public string? CredentialHash { get; set; }
 

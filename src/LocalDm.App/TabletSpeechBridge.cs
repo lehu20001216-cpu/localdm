@@ -21,6 +21,16 @@ public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher
         return dispatcher.InvokeAsync(() => host.SubmitTabletSpeech(roleName, text)).Task;
     }
 
+    public Task<TabletSpeechAck> SubmitAsync(string roleName, string text, Func<string?, bool> isCurrent)
+    {
+        return dispatcher.InvokeAsync(() =>
+        {
+            if (!isCurrent(host.Session.Session?.SessionId))
+                return TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession);
+            return host.SubmitTabletSpeech(roleName, text);
+        }).Task;
+    }
+
     public bool StopSpeaking()
     {
         return dispatcher.Invoke(host.StopSpeakingForTablet);

@@ -112,6 +112,235 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public async Task Public_read_started_before_same_session_restart_cannot_be_labelled_as_new_generation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        content.Set(new MinimalContent("r1"));
+        var source = new BlockingGenerationFeed();
+        var app = TabletWebHost.Create(content, source, ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "generationfeeddevice1234");
+
+            var pending = client.GetStringAsync("/tablet/public?after=0", ct);
+            await source.ReadStarted.Task.WaitAsync(ct);
+            // 模拟沿用同一存档 ID 重开：旧消息已经取到，尚未返回。
+            source.Advance();
+            content.Set(new MinimalContent("r1"));
+            source.Release.TrySetResult();
+
+            using var stale = JsonDocument.Parse(await pending);
+            Assert.Equal("same-session", stale.RootElement.GetProperty("sessionId").GetString());
+            Assert.True(stale.RootElement.GetProperty("resyncRequired").GetBoolean());
+            Assert.Equal(1, stale.RootElement.GetProperty("generation").GetInt32());
+            Assert.Equal(0, stale.RootElement.GetProperty("nextSequence").GetInt64());
+            Assert.Equal(0, stale.RootElement.GetProperty("messages").GetArrayLength());
+
+            using var fresh = JsonDocument.Parse(await client.GetStringAsync("/tablet/public?after=0", ct));
+            Assert.False(fresh.RootElement.GetProperty("resyncRequired").GetBoolean());
+            Assert.Equal(1, fresh.RootElement.GetProperty("generation").GetInt32());
+            Assert.Equal(1, fresh.RootElement.GetProperty("nextSequence").GetInt64());
+            Assert.Equal("new", fresh.RootElement.GetProperty("messages")[0].GetProperty("messageId").GetString());
+        }
+        finally
+        {
+            source.Release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class BlockingGenerationFeed : IPublicFeedSource, IAuthoritativeSessionSource
+    {
+        private int _readCount;
+        private int _generation;
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Advance() => Interlocked.Increment(ref _generation);
+
+        public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken) =>
+            Task.FromResult(action("same-session"));
+
+        public async Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken)
+        {
+            var messageId = Volatile.Read(ref _generation) == 0 ? "old" : "new";
+            // 后台事件采样使用 long.MaxValue，不占用本测试的等待闸门。
+            if (after == 0 && Interlocked.Increment(ref _readCount) == 1)
+            {
+                ReadStarted.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+
+            return new PublicFeedSnapshot
+            {
+                SessionId = "same-session",
+                Messages = after == 0 ? [new PublicMessage
+                {
+                    SessionId = "same-session",
+                    MessageId = messageId,
+                    Text = "合成测试消息",
+                    Author = PublicMessageAuthor.Host,
+                    Kind = PublicMessageKind.HostReply,
+                    Sequence = 1,
+                    CreatedAt = DateTimeOffset.UnixEpoch,
+                }] : [],
+                NextSequence = after == 0 ? 1 : after,
+            };
+        }
+    }
+
+    [Fact]
+    public async Task Ui_projection_read_before_restart_requires_resync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        content.Set(new MinimalContent("r1"));
+        var source = new BlockingGenerationFeed();
+        var ui = new BlockingGenerationUi();
+        var app = TabletWebHost.Create(content, source, ["--urls", TabletTestEndpoint.ListenUrl], root, ui: ui);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "generationuidevice12345");
+            // 用专用 after 区分后台事件采样，不依赖随机延迟。
+            var pending = client.GetStringAsync("/tablet/ui?after=42", ct);
+            await ui.Entered.Task.WaitAsync(ct);
+            content.Set(new MinimalContent("r1"));
+            ui.Release.TrySetResult();
+            using var stale = JsonDocument.Parse(await pending);
+            Assert.True(stale.RootElement.GetProperty("resyncRequired").GetBoolean());
+            Assert.False(stale.RootElement.TryGetProperty("phaseTitle", out _));
+            using var fresh = JsonDocument.Parse(await client.GetStringAsync("/tablet/ui", ct));
+            Assert.Equal(1, fresh.RootElement.GetProperty("contentGeneration").GetInt32());
+            Assert.Equal("same-session", fresh.RootElement.GetProperty("sessionId").GetString());
+        }
+        finally
+        {
+            ui.Release.TrySetResult();
+            source.Release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class BlockingGenerationUi : ITabletUiSource
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
+        {
+            if (after == 42)
+            {
+                Entered.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            return new TabletUiProjection
+            {
+                SessionId = "same-session", Title = "合成测试", State = "Playing", Revision = 0,
+                PhaseId = "p1", PhaseTitle = "合成阶段", PhaseIndex = 1, PhaseCount = 1,
+                Phases = [], Controls = [], ControlsNote = "", PendingMaterialCount = 0,
+                ReleasedMaterialCount = 0, Messages = [], NextSequence = 0,
+                HostBusy = hostBusy, HostSpeaking = hostSpeaking,
+            };
+        }
+    }
+
+    [Theory]
+    [InlineData("restart")]
+    [InlineData("reclaim")]
+    public async Task Role_export_rejects_inflight_page_and_old_identity_after_session_change(string mode)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        var oldContent = new ExportContent(1, blockSecond: true);
+        content.Set(oldContent);
+        var source = new BlockingGenerationFeed();
+        var app = TabletWebHost.Create(content, source, ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "exportdevice123456789");
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            const string baseQuery = "sessionId=same-session&generation=0&roleId=r1";
+            using var meta = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/export?" + baseQuery, ct));
+            Assert.Equal(2, meta.RootElement.GetProperty("pageCount").GetInt32());
+            var query = baseQuery +
+                $"&claimEpoch={meta.RootElement.GetProperty("claimEpoch").GetInt64()}" +
+                $"&transitionEpoch={meta.RootElement.GetProperty("transitionEpoch").GetInt64()}" +
+                $"&instanceId={meta.RootElement.GetProperty("instanceId").GetString()}";
+            // 未拆封也能导出，正常第一页不受影响。
+            using var first = await client.GetAsync("/tablet/role/export/1?" + query, ct);
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            Assert.Equal(new byte[] { 1, 1 }, await first.Content.ReadAsByteArrayAsync(ct));
+            Assert.Equal("no-store", first.Headers.CacheControl?.ToString());
+
+            var pending = client.GetAsync("/tablet/role/export/2?" + query, ct);
+            await oldContent.ReadStarted.Task.WaitAsync(ct);
+            if (mode == "restart")
+                content.Set(new ExportContent(2, blockSecond: false));
+            else
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/release", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            oldContent.Release.TrySetResult();
+
+            using var stale = await pending;
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            using var repeated = await client.GetAsync("/tablet/role/export/1?" + query, ct);
+            Assert.Equal(HttpStatusCode.Conflict, repeated.StatusCode);
+            using var finalCheck = await client.GetAsync("/tablet/role/export?" + query, ct);
+            Assert.Equal(HttpStatusCode.Conflict, finalCheck.StatusCode);
+            using var newMeta = JsonDocument.Parse(await client.GetStringAsync(
+                $"/tablet/role/export?sessionId=same-session&generation={(mode == "restart" ? 1 : 0)}&roleId=r1", ct));
+            Assert.Equal(2, newMeta.RootElement.GetProperty("pageCount").GetInt32());
+        }
+        finally
+        {
+            oldContent.Release.TrySetResult();
+            source.Release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class ExportContent(byte marker, bool blockSecond) : ITabletContent
+    {
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string StoryTitle => "合成导出测试";
+        public IReadOnlyList<TabletRole> Roles { get; } = [new TabletRole("r1", "合成角色")];
+        public IReadOnlyList<TabletCatalogItem> Cards => [];
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } =
+            new Dictionary<string, RoleBookText> { ["r1"] = new RoleBookText { RoleId = "r1", Chapters = [], SourcePageAssetIds = ["p1", "p2"] } };
+        public bool TryGetCardImage(string cardId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure)
+        {
+            bytes = []; contentType = ""; failure = TabletQueryFailure.NotFound; return false;
+        }
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType)
+        {
+            if (pageNumber == 2 && blockSecond)
+            {
+                ReadStarted.TrySetResult();
+                Release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            }
+            bytes = [marker, (byte)pageNumber]; contentType = "image/png";
+            return roleId == "r1" && pageNumber is >= 1 and <= 2;
+        }
+    }
+
+    [Fact]
     public async Task CurrentSessionPublicFeedSource_reads_session_on_dispatcher_thread()
     {
         Dispatcher? dispatcher = null;

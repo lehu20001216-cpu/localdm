@@ -34,6 +34,8 @@ import { SegmentedControl } from '../components/SegmentedControl';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { useAppState } from '../data/AppStateContext';
 import type { PublicMessage } from '../data/models';
+import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
+import { finishVoiceInputTask } from '../data/voiceInputTask';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
 
@@ -97,6 +99,7 @@ export function TalkScreen() {
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
   const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
+  const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
   const draftRef = useRef('');
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -143,9 +146,11 @@ export function TalkScreen() {
   const handleSend = async () => {
     const trimmed = draft.trim();
     if (!trimmed || locked || voiceActive || voiceBusy) return;
+    const identity = captureTaskIdentity(app);
     setSending(true);
     const res = await app.say(trimmed, { asAll: app.isAdmin && app.speakerAll });
     setSending(false);
+    if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
     if (res.ok) {
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       updateDraft('');
@@ -156,38 +161,50 @@ export function TalkScreen() {
   };
 
   const startHoldToTalk = async () => {
-    if (locked || recordingRef.current !== 'idle' || !app.api) {
-      if (!app.api) showTip('连上主持电脑后可使用按住说话');
+    if (locked || recordingRef.current !== 'idle') return;
+    const identity = captureTaskIdentity(app);
+    if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
+      showTip('连上主持电脑并认领角色后可使用按住说话');
       return;
     }
+    // 录音权限申请之前固定身份，绝不能在松手时重新取当前局。
+    recordingIdentityRef.current = identity;
+    const current = () => mountedRef.current && recordingIdentityRef.current === identity &&
+      isTaskIdentityCurrent(app, identity);
+    const finishPreparation = () => {
+      recordingRef.current = 'idle';
+      recordingIdentityRef.current = null;
+      if (mountedRef.current) setVoiceActive(false);
+    };
     recordingRef.current = 'preparing';
     setVoiceActive(true);
     try {
       const { granted } = await requestRecordingPermissionsAsync();
-      if (!granted) {
-        recordingRef.current = 'idle';
-        if (mountedRef.current) setVoiceActive(false);
-        showTip('请允许使用麦克风');
-        return;
-      }
-      if (!isPreparing()) {
-        recordingRef.current = 'idle';
+      if (!granted || !isPreparing() || !current()) {
+        if (!granted && current()) showTip('请允许使用麦克风');
+        finishPreparation();
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      if (!isPreparing() || !current()) {
+        finishPreparation();
+        return;
+      }
       await recorder.prepareToRecordAsync();
-      if (!isPreparing()) {
+      if (!isPreparing() || !current()) {
         await recorder.stop();
-        recordingRef.current = 'idle';
+        if (recorder.uri) {
+          try { new File(recorder.uri).delete(); } catch { /* 临时文件尽力清理。 */ }
+        }
+        finishPreparation();
         return;
       }
       recorder.record();
       recordingRef.current = 'recording';
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (e) {
-      const cancelled = wasCancelled();
-      recordingRef.current = 'idle';
-      if (mountedRef.current) setVoiceActive(false);
+      const cancelled = wasCancelled() || !current();
+      finishPreparation();
       if (!cancelled) showTip(`录音失败：${String(e)}`);
     }
   };
@@ -201,85 +218,104 @@ export function TalkScreen() {
     }
     if (recordingRef.current !== 'recording') return;
     recordingRef.current = 'stopping';
-    const api = app.api;
-    const session = app.sessionId;
-    const role = app.myRoleId;
+    const identity = recordingIdentityRef.current;
+    const current = () => mountedRef.current && identity !== null &&
+      recordingIdentityRef.current === identity && isTaskIdentityCurrent(app, identity);
     setVoiceActive(false);
     setVoiceBusy(true);
     try {
-      await recorder.stop();
-      const uri = recorder.uri;
-      if (!uri || !api) {
-        showTip('未录到声音，请按住后再说话');
-        return;
-      }
-      const file = new File(uri);
-      const wav = await file.bytes();
-      try {
-        file.delete();
-      } catch {
-        // Keep transcription working if deleting its temporary source fails.
-      }
-      const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
-        String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
-      if (Platform.OS === 'ios' && !isWav) {
-        showTip('没有收到有效的 WAV 录音，请重新按住说话');
-        return;
-      }
-      const resp = await api.postAudio(wav, isWav ? 'audio/wav' : undefined);
-      if (app.api !== api || app.sessionId !== session || app.myRoleId !== role) return;
-      if (resp.status !== 200) {
-        const message = resp.status === 503
-          ? '电脑语音模型未就绪，请检查主持端语音设置'
-          : resp.status === 403
-            ? '请先认领角色，再使用语音'
-            : resp.status === 400
-              ? '录音格式无效，请重新按住说话'
-              : resp.status === 413
-                ? '录音过长，请缩短后重试'
-                : `识别失败（${resp.status}），请重试`;
-        showTip(message);
-        return;
-      }
-      const payload: unknown = JSON.parse(await resp.text());
-      if (app.api !== api || app.sessionId !== session || app.myRoleId !== role) return;
-      const recognized =
-        typeof payload === 'object' &&
-        payload !== null &&
-        'text' in payload &&
-        typeof payload.text === 'string'
-          ? payload.text.trim()
-          : '';
-      if (!recognized) {
-        showTip('未识别到有效语音');
-        return;
-      }
-      const before = draftRef.current;
-      const separator = /[A-Za-z0-9]$/.test(before) &&
-        /^[A-Za-z0-9]/.test(recognized) ? ' ' : '';
-      const after = (before + separator + recognized).slice(0, 300);
-      if (after === before) {
-        showTip('输入框已满，先编辑或发送当前内容');
-        return;
-      }
-      if (!mountedRef.current) return;
-      await playReveal(before, after.slice(before.length));
-      if (!mountedRef.current) return;
-      setReveal(null);
-      setVoiceInsertion({ before, after });
-      updateDraft(after);
-      if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
+      await finishVoiceInputTask({
+        isCurrent: current,
+        stopAndRead: async () => {
+          // 过期也必须停录音、删临时文件；过期录音不再读入内存或上传。
+          await recorder.stop();
+          const uri = recorder.uri;
+          if (!uri) {
+            if (current()) showTip('未录到声音，请按住后再说话');
+            return null;
+          }
+          const file = new File(uri);
+          try {
+            return current() ? await file.bytes() : null;
+          } finally {
+            try { file.delete(); } catch { /* 临时文件尽力清理。 */ }
+          }
+        },
+        transcribe: async (wav) => {
+          if (!identity || !current()) return null;
+          const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
+            String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
+          if (Platform.OS === 'ios' && !isWav) {
+            showTip('没有收到有效的 WAV 录音，请重新按住说话');
+            return null;
+          }
+          const resp = await identity.api.postAudio(wav, isWav ? 'audio/wav' : undefined);
+          if (!current()) return null;
+          if (resp.status !== 200) {
+            const message = resp.status === 503
+              ? '电脑语音模型未就绪，请检查主持端语音设置'
+              : resp.status === 403
+                ? '请先认领角色，再使用语音'
+                : resp.status === 400
+                  ? '录音格式无效，请重新按住说话'
+                  : resp.status === 413
+                    ? '录音过长，请缩短后重试'
+                    : `识别失败（${resp.status}），请重试`;
+            showTip(message);
+            return null;
+          }
+          const payload: unknown = JSON.parse(await resp.text());
+          if (!current()) return null;
+          const recognized = typeof payload === 'object' && payload !== null &&
+            'text' in payload && typeof payload.text === 'string' ? payload.text.trim() : '';
+          if (!recognized) {
+            showTip('未识别到有效语音');
+            return null;
+          }
+          const before = draftRef.current;
+          const separator = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(recognized) ? ' ' : '';
+          const after = (before + separator + recognized).slice(0, 300);
+          if (after === before) {
+            showTip('输入框已满，先编辑或发送当前内容');
+            return null;
+          }
+          return { before, after };
+        },
+        reveal: ({ before, after }) => playReveal(before, after.slice(before.length), current),
+        commit: ({ before, after }) => {
+          setReveal(null);
+          setVoiceInsertion({ before, after });
+          updateDraft(after);
+          if (Platform.OS !== 'web') {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          }
+        },
+      });
     } catch (e) {
-      showTip(`语音识别失败：${String(e)}`);
+      if (current()) showTip(`语音识别失败：${String(e)}`);
     } finally {
       recordingRef.current = 'idle';
-      if (mountedRef.current) setVoiceBusy(false);
+      recordingIdentityRef.current = null;
+      if (mountedRef.current) {
+        setReveal(null);
+        setVoiceBusy(false);
+      }
     }
   };
 
   stopRef.current = stopHoldToTalk;
+
+  // 换局或解除认领时主动结束旧录音；正在识别的任务由统一身份校验丢弃结果。
+  useEffect(() => {
+    const identity = recordingIdentityRef.current;
+    if (!identity || isTaskIdentityCurrent(app, identity)) return;
+    if (recordingRef.current === 'preparing') {
+      recordingRef.current = 'cancelled';
+      setVoiceActive(false);
+    } else if (recordingRef.current === 'recording') {
+      void stopRef.current();
+    }
+  }, [app, app.api, app.sessionId, app.generation, app.myRoleId, app.taskIdentityEpoch]);
 
   // 点按模式：计秒，满 60 秒自动结束
   useEffect(() => {
@@ -300,13 +336,14 @@ export function TalkScreen() {
   }, [voiceActive, tapMode]);
 
   // 识别结果逐字淡入（约 20ms/字），播完再落进草稿
-  const playReveal = (before: string, added: string) =>
+  const playReveal = (before: string, added: string, current: () => boolean) =>
     new Promise<void>((resolve) => {
+      if (!current()) { resolve(); return; }
       let n = 0;
       setReveal({ before, added, count: 0 });
       const id = setInterval(() => {
         n += 1;
-        if (!mountedRef.current || n > added.length + 4) {
+        if (!current() || n > added.length + 4) {
           clearInterval(id);
           resolve();
           return;
