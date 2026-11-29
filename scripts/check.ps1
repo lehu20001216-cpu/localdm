@@ -1,7 +1,9 @@
 ﻿param(
     [switch]$StagedOnly,
-    [switch]$ForceCheck
+    [switch]$ForceCheck,
+    [string]$Since  # 复审：只按 <Since>..HEAD 改到的文件定向检查，规则同提交前检查
 )
+if ($Since) { $StagedOnly = [switch]$true }
 
 $ErrorActionPreference = "Stop"
 $env:NO_COLOR = '1'  # 输出给人和 agent 读，不要 ANSI 颜色码
@@ -65,7 +67,7 @@ try {
     Test-Step '说明文件里的 Magpie 残留'
 
     if ($StagedOnly) {
-        $staged = @(git diff --cached --name-only)
+        $staged = @(if ($Since) { git diff --name-only $Since HEAD } else { git diff --cached --name-only })
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $runTabletRn = [bool]($staged | Where-Object { $_ -match '^apps/tablet-rn/' })
         $runPcUi = [bool]($staged | Where-Object { $_ -match '^apps/pc-ui/|^design/tokens/|^apps/tablet/lib/generated/' })

@@ -43,9 +43,11 @@ try {
     & gh run view $runId --repo $MirrorRepo
     if ($exit -ne 0) {
         Write-Host '==> 失败项：'
+        # 日志里的颜色码夹在 failed 和测试名之间，先去掉再匹配
         & gh run view $runId --repo $MirrorRepo --log-failed |
+            ForEach-Object { $_ -replace '\x1b\[[0-9;]*m', '' } |
             Select-String -Pattern 'failed [A-Z]|error [A-Z]+\d+|error TS\d+|● |npm error' |
-            Select-Object -First 40 | ForEach-Object { ($_.Line -replace '\x1b\[[0-9;]*m', '') }
+            Select-Object -First 40 | ForEach-Object { $_.Line }
     }
     Write-Host "==> 云端全量检查退出码：$exit"
     exit $exit

@@ -2,11 +2,13 @@
 # 用法：pwsh -File scripts/review-branch.ps1 -Ref <分支或提交> [-Flaky <测试类名>] [-Times 3] [-Keep]
 #   -Flaky 例：ReleaseSmokeTests（在 LocalDm.UiTests 里连跑 -Times 次，判断是不是间歇性卡死/失败）
 #   -Keep  保留 worktree 方便继续排查；不加则结束后删除
+#   -Since <上次审过的提交>  复审修复：只按两次之间改到的文件定向检查，不跑全量（交回小修复时必用）
 param(
     [Parameter(Mandatory)][string]$Ref,
     [string]$Flaky,
     [int]$Times = 3,
-    [switch]$Keep
+    [switch]$Keep,
+    [string]$Since
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,7 +33,8 @@ try {
         Copy-Item (Join-Path $repoRoot 'scripts/check.ps1') scripts/check.ps1 -Force
         Write-Host "==> 检查脚本来自主仓库 $(git -C $repoRoot rev-parse --short HEAD)"
         # 新 worktree 没有旧编译产物，check.ps1 会完整编译，不会拿上一个提交的程序来测。
-        pwsh -NoProfile -File scripts/check.ps1 -ForceCheck
+        if ($Since) { pwsh -NoProfile -File scripts/check.ps1 -Since $Since }
+        else { pwsh -NoProfile -File scripts/check.ps1 -ForceCheck }
         $checkExit = $LASTEXITCODE
 
         if ($Flaky) {
@@ -50,7 +53,7 @@ try {
         git worktree prune
         Write-Host "==> 已删除 worktree"
     }
-    Write-Host "==> 全量检查退出码：$checkExit"
+    Write-Host "==> $(if ($Since) { "定向检查（自 $Since）" } else { '全量检查' })退出码：$checkExit"
     exit $checkExit
 }
 finally { Pop-Location }
