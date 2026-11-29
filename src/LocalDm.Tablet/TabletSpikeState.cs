@@ -120,6 +120,37 @@ public sealed class TabletSpikeState
         }
     }
 
+    // 加入当前局只记录内存身份，不改变角色认领或持久凭据。
+    public void JoinCurrentSession(string key, string liveId)
+    {
+        lock (_claimGate)
+        {
+            var identity = CaptureTaskIdentity(liveId, key);
+            if (StoryState != TabletStoryState.Ready ||
+                Content is SwitchableTabletContent switching && switching.IsTransitioning) return;
+            Session(key).JoinedIdentity = identity with { RoleId = null, ClaimEpoch = 0 };
+        }
+    }
+
+    public (TabletTaskIdentity Identity, ITabletContent? Content) CaptureJoinedContent(
+        string key, string liveId, bool allowStaticProbe)
+    {
+        lock (_claimGate)
+        {
+            var identity = CaptureTaskIdentity(liveId, key) with { RoleId = null, ClaimEpoch = 0 };
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null ||
+                Content is SwitchableTabletContent switching && switching.IsTransitioning ||
+                !_sessions.TryGetValue(key, out var entry)) return (identity, null);
+            // 独立探针没有桌面 SessionId；保留其旧的已认领访问契约。
+            if (identity.SessionId.Length == 0 && !allowStaticProbe) return (identity, null);
+            if (entry.JoinedIdentity != identity &&
+                !(allowStaticProbe && identity.SessionId.Length == 0 && entry.RoleId is not null))
+                return (identity, null);
+            return (identity, activeContent);
+        }
+    }
+
     /// <summary>公开消息响应的身份与卡片状态必须来自同一个锁内快照。</summary>
     public (TabletTaskIdentity Identity, IReadOnlyDictionary<string, TabletCardViewState> CardViews)
         CapturePublicTaskState(string? authoritativeSessionId)
@@ -940,6 +971,8 @@ public sealed class TabletSpikeState
                 _roleId = value;
             }
         }
+
+        public TabletTaskIdentity? JoinedIdentity { get; set; }
 
         public string? CredentialHash { get; set; }
 

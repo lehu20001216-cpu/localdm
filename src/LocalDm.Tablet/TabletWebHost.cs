@@ -104,6 +104,8 @@ public static partial class TabletWebHost
                     if (context.Request.Method == "GET"
                         && context.Response.StatusCode == StatusCodes.Status200OK
                         && !context.Request.Path.StartsWithSegments("/tablet/role/export")
+                        && !context.Request.Path.StartsWithSegments("/tablet/handbook")
+                        && !context.Request.Path.StartsWithSegments("/tablet/truth")
                         && context.Response.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
                     {
                         context.Response.Headers.CacheControl = "private, max-age=3600";
@@ -192,14 +194,21 @@ public static partial class TabletWebHost
 
         // 认领角色：同一角色被别的会话占用时返回 409。网页按钮与测试都走这一个入口，
         // 保证「界面能点到」和「接口能被验证」是同一套逻辑。
-        app.MapPost("/tablet/claim", (string? roleId, TabletSpikeState state, HttpContext context) =>
+        app.MapPost("/tablet/claim", async (string? roleId, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
         {
             // 没有会话 Cookie 的请求先发一个：认领必须落到某个具体会话上，
             // 否则「谁认领的」无从谈起。
             var key = TabletSessions.KeyFor(context) ?? TabletSessions.Issue(context);
             if (!state.AuthenticateDevice(key, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
                 return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据不匹配。" }, statusCode: 403);
-            var result = state.TryClaimDetailed(key, roleId);
+            var result = source is IAuthoritativeSessionSource
+                ? await InvokeWithAuthoritativeSessionAsync(source, liveId =>
+                {
+                    var claimed = state.TryClaimDetailed(key, roleId);
+                    if (claimed == TabletSpikeState.ClaimResult.Claimed) state.JoinCurrentSession(key, liveId);
+                    return claimed;
+                }, context.RequestAborted)
+                : state.TryClaimDetailed(key, roleId);
             if (result == TabletSpikeState.ClaimResult.NotFound)
             {
                 return Results.NotFound();
@@ -243,6 +252,7 @@ public static partial class TabletWebHost
                     {
                         return Results.Json(new { resyncRequired = true });
                     }
+                    state.JoinCurrentSession(key, liveId);
                     return Results.Json(new
                     {
                         storyTitle, publicSynopsis, storyState = storyState.ToString(),
@@ -539,7 +549,7 @@ public static partial class TabletWebHost
             return found ? Results.File(bytes, contentType) : Results.NotFound();
         });
 
-        MapHandbookAndTruthEndpoints(app);
+        MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>);
         MapActionAndVoteEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);

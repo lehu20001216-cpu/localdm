@@ -196,6 +196,50 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
+    public async Task Joined_authenticated_unclaimed_device_can_read_handbook_and_truth_but_old_session_cannot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDir();
+        var content = new SwitchableTabletContent();
+        content.Set(new ExportContent(1, false));
+        var source = new BlockingGenerationFeed();
+        var app = TabletWebHost.Create(content, source, ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var anonymous = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using var client = new HttpClient { BaseAddress = anonymous.BaseAddress };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "manualdevice123456789");
+            client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('a', 32));
+            foreach (var path in new[] { "/tablet/handbook/source/1", "/tablet/truth/source/1" })
+            {
+                Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync(path, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path, ct)).StatusCode);
+            }
+            using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            Assert.Equal("", catalog.RootElement.GetProperty("mine").GetString());
+            foreach (var path in new[] { "/tablet/handbook/source/1", "/tablet/truth/source/1" })
+                Assert.Equal(new byte[] { 1 }, await client.GetByteArrayAsync(path, ct));
+            using var impostor = new HttpClient { BaseAddress = anonymous.BaseAddress };
+            impostor.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "manualdevice123456789");
+            impostor.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string('b', 32));
+            Assert.Equal(HttpStatusCode.Forbidden, (await impostor.GetAsync("/tablet/truth/source/1", ct)).StatusCode);
+            content.Set(new ExportContent(2, false));
+            foreach (var path in new[] { "/tablet/handbook/source/1", "/tablet/truth/source/1" })
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path, ct)).StatusCode);
+            await client.GetStringAsync("/tablet/catalog", ct);
+            Assert.Equal(new byte[] { 2 }, await client.GetByteArrayAsync("/tablet/truth/source/1", ct));
+        }
+        finally
+        {
+            source.Release.TrySetResult();
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Ui_projection_read_before_restart_requires_resync()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -320,6 +364,14 @@ public sealed class TabletSecurityAndConcurrencyTests
         public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string StoryTitle => "合成导出测试";
+        public int HandbookPageCount => 1;
+        public int TruthPageCount => 1;
+        public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
+        {
+            bytes = [marker]; contentType = "image/png"; return pageNumber == 1;
+        }
+        public bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType) =>
+            TryGetHandbookPage(pageNumber, out bytes, out contentType);
         public IReadOnlyList<TabletRole> Roles { get; } = [new TabletRole("r1", "合成角色")];
         public IReadOnlyList<TabletCatalogItem> Cards => [];
         public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } =
