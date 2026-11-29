@@ -141,7 +141,7 @@ public sealed class TabletActionsAndVoteTests
             Assert.True(restored.IsAdmin(firstKey));
             Assert.True(restored.AuthenticateDevice(nextKey, nextSecret));
             Assert.False(restored.TryGrantFirstAdmin(nextKey));
-            var target = Assert.Single(state.ConnectedDevices(firstKey).Where(d => !d.IsSelf));
+            var target = Assert.Single(state.ConnectedDevices(firstKey), d => !d.IsSelf);
             Assert.True(state.TryTransferAdmin(firstKey, target.Id, state.CaptureCurrentTaskIdentity(firstKey)));
             Assert.False(state.IsAdmin(firstKey));
             Assert.True(state.IsAdmin(nextKey));
@@ -225,7 +225,7 @@ public sealed class TabletActionsAndVoteTests
             (await next.PostAsync("/tablet/join", null, ct)).EnsureSuccessStatusCode();
             using var currentCatalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
             var currentIdentity = currentCatalog.RootElement.GetProperty("taskIdentity");
-            var target = Assert.Single(currentCatalog.RootElement.GetProperty("devices").EnumerateArray().Where(d => !d.GetProperty("isSelf").GetBoolean()));
+            var target = Assert.Single(currentCatalog.RootElement.GetProperty("devices").EnumerateArray(), d => !d.GetProperty("isSelf").GetBoolean());
             (await client.PostAsJsonAsync("/tablet/administration", new
             {
                 action = "transfer", targetDeviceId = target.GetProperty("id").GetString(), sessionId = "",
