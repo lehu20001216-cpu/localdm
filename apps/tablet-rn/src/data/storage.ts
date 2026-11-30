@@ -40,10 +40,6 @@ let cachedSecureStore: {
   deleteItemAsync: (k: string) => Promise<void>;
 } | null | undefined;
 
-export function setKeyValueStoreForTest(store: KeyValueStore | null): void {
-  customStore = store;
-}
-
 export function resetMemoryKeyValueStore(): void {
   memoryFallback.clear();
 }

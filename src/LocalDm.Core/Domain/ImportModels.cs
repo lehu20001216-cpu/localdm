@@ -126,26 +126,6 @@ public enum ReadinessStatus
     Cancelled = 3,
 }
 
-/// <summary>
-/// 工具完整提取后的应用包：formatVersion=1。
-/// </summary>
-public sealed record PreparedEnvelope
-{
-    public const int CurrentFormatVersion = 1;
-
-    public required int FormatVersion { get; init; }
-
-    public required string ToolIdentity { get; init; }
-
-    public required IReadOnlyList<ExtractionBatch> Batches { get; init; }
-
-    public required EnvelopeCompletion Completion { get; init; }
-
-    public required IReadOnlyList<SourceFile> SourceFiles { get; init; }
-
-    public required IReadOnlyList<SourceSpan> Spans { get; init; }
-}
-
 public enum EnvelopeCompletion
 {
     /// <summary>仍有未处理的输入或未完成的续读请求。</summary>

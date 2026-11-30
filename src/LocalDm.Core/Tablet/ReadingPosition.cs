@@ -73,21 +73,6 @@ public sealed record ReadingSettings
 }
 
 /// <summary>
-/// 阅读进度的持久化形状。按角色与浏览器会话保存，
-/// 不同玩家、不同设备的进度互不影响。
-/// </summary>
-public sealed record ReadingProgress
-{
-    public required string SessionKey { get; init; }
-
-    public required string RoleId { get; init; }
-
-    public required ReadingPosition Position { get; init; }
-
-    public ReadingSettings Settings { get; init; } = new();
-}
-
-/// <summary>
 /// 把阅读进度映射回分页结果，供「恢复到读到的位置」使用。
 /// 分页由前端按 DOM 测量产生，这里只负责在给定页起点列表里找最近的一页。
 /// </summary>
