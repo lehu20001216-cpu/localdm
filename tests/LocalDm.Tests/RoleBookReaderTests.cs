@@ -5,7 +5,7 @@ namespace LocalDm.Tests;
 /// <summary>
 /// 阅读器领域模型的行为测试：逐字一致、章节顺序、阅读位置与设置边界。
 ///
-/// 分页本身在浏览器里按 DOM 测量完成（reader-pagination.js），
+/// 分页本身由平板 App 按实际尺寸测量完成（服务端只给块与字符流），
 /// 这些用例锁定它依赖的服务端契约：块顺序、字符流、位置映射、设置钳制。
 /// </summary>
 public sealed class RoleBookReaderTests

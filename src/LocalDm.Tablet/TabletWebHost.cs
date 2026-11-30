@@ -44,8 +44,6 @@ public static partial class TabletWebHost
             builder.WebHost.UseUrls("http://127.0.0.1:5099");
         }
 
-        builder.Services.AddRazorComponents()
-            .AddInteractiveServerComponents();
         builder.Services.AddSingleton(content);
         builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath));
         builder.Services.AddHttpContextAccessor();
@@ -126,9 +124,15 @@ public static partial class TabletWebHost
                 context.Response.Redirect("/app/" + context.Request.QueryString);
                 return;
             }
+            // 平板二维码指向 "/"：这里直接带上刚发好的会话 Cookie 跳到 App 页面，
+            // 不再经旧网页外壳的脚本跳转。
+            if (context.Request.Path.Equals("/", StringComparison.Ordinal))
+            {
+                context.Response.Redirect("/app/" + context.Request.QueryString);
+                return;
+            }
             await next(context);
         });
-        app.UseAntiforgery();
         app.MapGet("/tablet/identify", () => Results.Json(new
         {
             app = "localdm",
@@ -136,8 +140,6 @@ public static partial class TabletWebHost
         }));
 
         // Debug 下 wwwroot 留在源目录；内容根指到输出目录时把它作为静态文件源。
-        // blazor.web.js 在 Debug 输出里不存在（只在 publish 产物里），
-        // 所以测试与真实探针都用 publish 产物运行，见 TabletBlazorHost。
         var sharedFrameworkRoot = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "src", "LocalDm.Tablet", "wwwroot"));
         var staticFileOptions = new StaticFileOptions
@@ -750,9 +752,6 @@ public static partial class TabletWebHost
                 },
                 context.RequestAborted);
         });
-
-        app.MapRazorComponents<App>()
-            .AddInteractiveServerRenderMode();
 
         return app;
     }

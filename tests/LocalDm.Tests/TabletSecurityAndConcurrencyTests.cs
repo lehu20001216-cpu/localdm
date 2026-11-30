@@ -542,17 +542,6 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
-    public void Cookieless_home_sessions_do_not_share_empty_key()
-    {
-        var first = LocalDm.Tablet.Pages.Home.ResolveSessionKey(null);
-        var second = LocalDm.Tablet.Pages.Home.ResolveSessionKey(null);
-
-        Assert.False(string.IsNullOrEmpty(first));
-        Assert.False(string.IsNullOrEmpty(second));
-        Assert.NotEqual(first, second);
-    }
-
-    [Fact]
     public async Task Unrevealed_truth_source_page_is_denied()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -1144,54 +1133,6 @@ public sealed class TabletSecurityAndConcurrencyTests
 
     private static string Sha256Hex(ReadOnlySpan<byte> bytes) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
-
-    [Fact]
-    public async Task RoleReader_source_mode_toggle_focus_persists_across_poll_rerender()
-    {
-        ReadingSettings? persisted = null;
-        var book = new RoleBookText
-        {
-            RoleId = "r1",
-            Chapters = [],
-            SourcePageAssetIds = ["p1"],
-        };
-        var initial = new ReadingSettings { PreferText = false, FocusMode = false, SourcePageNumber = 1 };
-        var reader = new TestableRoleReader();
-        reader.ApplyParameters(
-            book,
-            initial,
-            Microsoft.AspNetCore.Components.EventCallback.Factory.Create<ReadingProgressUpdate>(
-                this,
-                update => persisted = update.Settings));
-
-        await reader.ToggleFocusAsync();
-
-        Assert.NotNull(persisted);
-        Assert.True(persisted!.FocusMode);
-
-        // 模拟 2 秒轮询重新传入已同步的 Settings，专注状态不应被覆盖回 false。
-        reader.ApplyParameters(book, persisted, default);
-        Assert.True(reader.CurrentFocusMode);
-    }
-
-    private sealed class TestableRoleReader : LocalDm.Tablet.Pages.RoleReader
-    {
-        public void ApplyParameters(
-            RoleBookText book,
-            ReadingSettings settings,
-            Microsoft.AspNetCore.Components.EventCallback<ReadingProgressUpdate> onProgress)
-        {
-            Book = book;
-            Settings = settings;
-            if (onProgress.HasDelegate)
-            {
-                OnProgress = onProgress;
-            }
-            OnParametersSet();
-        }
-
-        public bool CurrentFocusMode => IsFocusMode;
-    }
 
     private static string Project(string projectFileName)
     {

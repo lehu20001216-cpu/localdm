@@ -40,14 +40,6 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <Target Name="PublishTabletHostScript" AfterTargets="Publish">
-    <MSBuild Projects="..\LocalDm.Tablet\LocalDm.Tablet.csproj" Targets="GetBlazorHostScript"
-             Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier)">
-      <Output TaskParameter="TargetOutputs" ItemName="TabletHostScript" />
-    </MSBuild>
-    <Copy SourceFiles="@(TabletHostScript)" DestinationFolder="$(PublishDir)wwwroot\_framework" />
-  </Target>
-
   <Target Name="PublishFlutterWebApp" AfterTargets="Publish"
           Condition="Exists('..\..\apps\tablet\build\web\index.html')">
     <ItemGroup>

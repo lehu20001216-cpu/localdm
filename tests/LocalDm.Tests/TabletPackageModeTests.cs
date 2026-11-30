@@ -151,7 +151,7 @@ public sealed class TabletPackageModeTests : IDisposable
             Timeout = TimeSpan.FromSeconds(30),
         };
         var ct = TestContext.Current.CancellationToken;
-        await client.GetStringAsync("/", ct);
+        await client.GetAsync("/", ct);
 
         // 独立运行的服务看不到桌面那一局的对话存档：宁可空着，也不拿合成对话冒充真实本局。
         var feed = await client.GetStringAsync("/tablet/public", ct);
