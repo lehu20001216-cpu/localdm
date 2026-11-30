@@ -150,6 +150,7 @@ export class AppState {
   handbookPage = 1;
   openedPages = 0;
   immersive = false;
+  bookViewOpen = false;
 
   night: NightMode = 'dim';
   themePref: ThemeModePref = 'dark';
@@ -1303,7 +1304,18 @@ export class AppState {
   }
 
   async adminAction(
-    action: 'open' | 'restart' | 'end' | 'opening' | 'ask-status' | 'ask-rules' | 'replay' | 'confirm-correction' | 'dismiss-correction' | 'transfer',
+    action:
+      | 'open'
+      | 'restart'
+      | 'end'
+      | 'opening'
+      | 'ask-status'
+      | 'ask-rules'
+      | 'replay'
+      | 'confirm-correction'
+      | 'dismiss-correction'
+      | 'grant-admin'
+      | 'revoke-admin',
     packageId?: string,
     captured: AdminActionContext = this.adminActionContext(),
   ): Promise<{ ok: boolean; message: string }> {
@@ -1316,7 +1328,7 @@ export class AppState {
         operationId: `admin-${newRandomHex32()}`,
       };
       if (packageId) {
-        if (action === 'transfer') body.targetDeviceId = packageId;
+        if (action === 'grant-admin' || action === 'revoke-admin') body.targetDeviceId = packageId;
         else body.packageId = packageId;
       }
       const response = await api.post('/tablet/administration', body);
@@ -1371,6 +1383,7 @@ export class AppState {
     this.openedPages = 0;
     this.section = 'book';
     this.immersive = false;
+    this.bookViewOpen = false;
     this.roleSheetOpen = false;
     this.phaseSheetOpen = false;
     this.readingSheetOpen = false;
@@ -1391,6 +1404,7 @@ export class AppState {
   select(s: Section): void {
     this.section = s;
     this.immersive = false;
+    this.bookViewOpen = false;
     if (s === 'talk') this.unreadTalk = 0;
     if (s === 'cards') this.hasNewCards = false;
     this.notify();
@@ -1451,6 +1465,12 @@ export class AppState {
       void PencilKitBridge.setToolPickerVisible(!next);
     }
     this.immersive = next;
+    this.notify();
+  }
+
+  setBookViewOpen(open: boolean): void {
+    if (this.bookViewOpen === open) return;
+    this.bookViewOpen = open;
     this.notify();
   }
 

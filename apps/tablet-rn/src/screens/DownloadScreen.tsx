@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image } from 'expo-image';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, {
   runOnJS,
   useAnimatedReaction,
@@ -11,7 +11,7 @@ import Animated, {
 import { AppIcon } from '../components/AppIcon';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
-import { pageImageSource } from '../data/pageImages';
+import { pageImageSource, roleIntroImageSource } from '../data/pageImages';
 import {
   estimateReaderCacheSeconds,
   formatCoarseEta,
@@ -26,6 +26,13 @@ function formatMb(bytes: number): string {
 export function DownloadScreen() {
   const app = useAppState();
   const palette = useTheme();
+  const { width, height } = useWindowDimensions();
+  const scale = Math.min(1, Math.min(width / 1180, height / 820));
+  const coverW = Math.round(396 * scale);
+  const coverH = Math.round(600 * scale);
+  const gapW = Math.round(84 * scale);
+  const panelW = Math.round(470 * scale);
+
   const cache = app.readerCache;
   const categories = readerCacheProgress(cache.authorizedPaths, cache.readyPaths);
   const totalBytes = app.downloadTotalBytes;
@@ -73,7 +80,11 @@ export function DownloadScreen() {
     cache.total,
   );
   const etaText = formatCoarseEta(seconds);
-  const coverSrc = resolveImageSource(pageImageSource(app, 'role', 1));
+  const myRole = app.myRole;
+  const fallbackRole = myRole ?? app.catalog.roles[0] ?? null;
+  const coverSrc =
+    resolveImageSource(pageImageSource(app, 'role', 1)) ??
+    (fallbackRole ? resolveImageSource(roleIntroImageSource(app, fallbackRole.roleId, fallbackRole.publicImageUrl)) : null);
   const shortage = app.downloadSpaceShortage;
   const disconnected = !app.online || (!cache.busy && (app.downloadFailed || cache.lastError !== null));
 
@@ -84,17 +95,28 @@ export function DownloadScreen() {
   }, [app, cache.complete]);
 
   return (
-    <View style={[styles.root, { backgroundColor: palette.bg }]}>
-      <View style={styles.cover}>
+    <View style={[styles.root, { backgroundColor: palette.bg, gap: gapW }]}>
+      <View style={[styles.cover, { width: coverW, height: coverH, borderColor: palette.glassBorder }]}>
         {coverSrc ? (
           <Image source={coverSrc} style={StyleSheet.absoluteFill} contentFit="cover" />
-        ) : null}
+        ) : (
+          <View style={styles.coverFallback}>
+            <Text style={[styles.coverFallbackTitle, { color: palette.brassHi }]}>
+              《{app.catalog.storyTitle}》
+            </Text>
+            {myRole ? (
+              <Text style={[styles.coverFallbackRole, { color: palette.ink2 }]}>
+                {myRole.displayName}
+              </Text>
+            ) : null}
+          </View>
+        )}
         {!shortage && !cache.complete ? (
           <View style={[styles.shade, { height: `${Math.max(0, 100 - displayPct)}%` }]} />
         ) : null}
       </View>
 
-      <View style={styles.panel}>
+      <View style={[styles.panel, { width: panelW, maxWidth: panelW }]}>
         {shortage ? (
           <>
             <Text style={[styles.title, { color: palette.ink }]}>平板空间不够</Text>
@@ -237,15 +259,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 80,
-    gap: 56,
+    paddingHorizontal: 32,
   },
   cover: {
-    width: 396,
-    height: 600,
     borderRadius: 12,
+    borderWidth: 1,
     overflow: 'hidden',
     backgroundColor: '#211217',
+    shadowColor: '#000',
+    shadowOpacity: 0.5,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 14 },
+  },
+  coverFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+    gap: 10,
+  },
+  coverFallbackTitle: {
+    fontSize: 24,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  coverFallbackRole: {
+    fontSize: 15,
   },
   shade: {
     position: 'absolute',

@@ -105,15 +105,15 @@ export function PhaseSheet({
         buildFlowItem('PauseResume', 'pause', '暂停 / 继续', {
           confirmDesc: '确认切换本局暂停/继续状态？',
         }),
-        ...(app.catalog.devices ?? []).filter(d => !d.isSelf && !d.isAdmin).map((d): AdminActionItem => ({
-          key: 'transfer-' + d.id,
+        ...(app.catalog.devices ?? []).filter(d => !d.isSelf && d.online !== false).map((d): AdminActionItem => ({
+          key: (d.isAdmin ? 'revoke-' : 'grant-') + d.id,
           icon: 'swap',
-          label: '转让给 ' + d.label,
+          label: (d.isAdmin ? '撤销管理员 · ' : '设为管理员 · ') + d.label,
           enabled: app.api != null && app.online,
-          confirmTitle: '转让管理员？',
-          confirmDesc: '转让后本机不再是管理员。',
-          confirmActionText: '确认转让',
-          onConfirm: () => app.adminAction('transfer', d.id, adminContext),
+          confirmTitle: d.isAdmin ? '撤销管理员？' : '设为管理员？',
+          confirmDesc: d.isAdmin ? `${d.label} 将不再能控场。` : `${d.label} 将一起拥有控场权限。`,
+          confirmActionText: d.isAdmin ? '确认撤销' : '确认授权',
+          onConfirm: () => app.adminAction(d.isAdmin ? 'revoke-admin' : 'grant-admin', d.id, adminContext),
         })),
         ...([
           ['opening', '开场白'],

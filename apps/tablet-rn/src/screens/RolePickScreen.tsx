@@ -1,9 +1,10 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useMemo, useState } from 'react';
+import React, { useContext, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/AppIcon';
 import { GlassModal } from '../components/GlassModal';
 import { GlassSurface } from '../components/GlassSurface';
@@ -30,6 +31,8 @@ const POSTER_PALETTES: readonly [string, string][] = [
 export function RolePickScreen() {
   const app = useAppState();
   const palette = useTheme();
+  const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const topPad = insets.top > 0 ? insets.top : 24;
   const roles = app.catalog.roles;
 
   const firstFree = useMemo(
@@ -69,7 +72,7 @@ export function RolePickScreen() {
   };
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { paddingTop: topPad + 16 }]}>
       {/* 顶部栏：剧本标题 + 换电脑 */}
       <View style={styles.topRow}>
         <GlassSurface borderRadius={18} style={styles.storyChip}>
@@ -344,14 +347,13 @@ function PosterCard({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    paddingTop: 18,
     paddingBottom: 24,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
   },
   storyChip: {
     height: 36,

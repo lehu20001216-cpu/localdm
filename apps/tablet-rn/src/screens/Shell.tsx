@@ -187,23 +187,24 @@ export function Shell() {
     }
   };
 
-  // 顶栏/底栏全屏退场动画（motion.html lines 18-19）
+  // 顶栏/底栏全屏退场动画（motion.html lines 18-19；桌面摊开书本时全数隐去）
+  const chromeHidden = app.immersive || app.bookViewOpen;
   const chromeProgress = useSharedValue(1);
   useEffect(() => {
-    chromeProgress.value = withTiming(app.immersive ? 0 : 1, {
+    chromeProgress.value = withTiming(chromeHidden ? 0 : 1, {
       duration: 360,
       easing: MOTION.easeIos,
     });
-  }, [app.immersive, chromeProgress]);
+  }, [chromeHidden, chromeProgress]);
 
   const topChromeStyle = useAnimatedStyle(() => ({
     opacity: chromeProgress.value,
     transform: [{ translateY: (1 - chromeProgress.value) * -28 }],
   }));
 
-  // 沉浸时笔记/草稿保留半透明，设置键随 chrome 退场
+  // 沉浸时笔记/草稿保留半透明，书本视图时全隐藏，设置键随 chrome 退场
   const trStyle = useAnimatedStyle(() => ({
-    opacity: 0.5 + 0.5 * chromeProgress.value,
+    opacity: app.bookViewOpen ? chromeProgress.value : 0.5 + 0.5 * chromeProgress.value,
     right: 20 + (drawerReserve.value > 0 ? drawerReserve.value + 12 : 0),
   }));
 
@@ -283,7 +284,7 @@ export function Shell() {
       {/* 左上：座位 + 环节 */}
       <Animated.View
         style={[styles.tl, { top: topPad + 16 }, topChromeStyle]}
-        pointerEvents={app.immersive ? 'none' : 'box-none'}
+        pointerEvents={chromeHidden ? 'none' : 'box-none'}
       >
         <Pressable onPress={() => { app.roleSheetOpen = true; app.notify(); }}>
           <GlassSurface borderRadius={18} style={styles.chip}>
@@ -374,7 +375,7 @@ export function Shell() {
       {/* 右上：笔记 / 草稿 / 设置 */}
       <Animated.View
         style={[styles.tr, { top: topPad + 16 }, trStyle]}
-        pointerEvents="box-none"
+        pointerEvents={app.bookViewOpen ? 'none' : 'box-none'}
       >
         <ToolButton
           icon="note"
@@ -388,7 +389,7 @@ export function Shell() {
         />
         <Animated.View
           style={settingsBtnStyle}
-          pointerEvents={app.immersive ? 'none' : 'auto'}
+          pointerEvents={chromeHidden ? 'none' : 'auto'}
         >
           <ToolButton
             icon="set"
@@ -403,7 +404,7 @@ export function Shell() {
       {/* 底部液态玻璃胶囊导航 */}
       <Animated.View
         style={[styles.capWrap, bottomChromeStyle]}
-        pointerEvents={app.immersive ? 'none' : 'box-none'}
+        pointerEvents={chromeHidden ? 'none' : 'box-none'}
       >
         <BottomCapsule
           tabs={tabs}

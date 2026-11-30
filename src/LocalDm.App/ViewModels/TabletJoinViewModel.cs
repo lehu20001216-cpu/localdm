@@ -117,10 +117,10 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _package = updatedPackage;
         try
         {
-            var assetsRoot = TabletMaterials.AssetsDirectory(packagePath);
             var ensured = TabletMaterials.Ensure(updatedPackage, packagePath);
             if (ensured.Tablet is not null)
             {
+                var assetsRoot = TabletAssetRoot.Resolve(packagePath, ensured.Tablet);
                 _content.Set(new PackageTabletContent(ensured, assetsRoot));
             }
         }

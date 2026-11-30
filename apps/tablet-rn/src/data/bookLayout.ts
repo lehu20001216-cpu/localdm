@@ -18,3 +18,74 @@ export function pageAtPosition(x: number, width: number, pageCount: number): num
 export function limitBookPage(page: number, opened: number, isRole: boolean): number {
   return isRole ? Math.max(1, Math.min(page, opened)) : page;
 }
+
+export interface BookStageMetrics {
+  scale: number;
+  originX: number;
+  originY: number;
+  pageWidth: number;
+  pageHeight: number;
+  top: number;
+  leftX: number;
+  rightX: number;
+  spineX: number;
+  spineWidth: number;
+  barX: number;
+  barTop: number;
+  barWidth: number;
+  barHeight: number;
+  dotCenterX: (pageNum: number, pageCount: number) => number;
+}
+
+/**
+ * 严格按 reader-book-anim.html 1180x820 基准几何比例缩放：
+ * PW=340, PH=480, TOP=120, LX=250, RX=590, SPINE=550/80, BAR=290/650/600x52。
+ */
+export function computeBookStage(width: number, height: number): BookStageMetrics {
+  const safeW = Math.max(320, width);
+  const safeH = Math.max(240, height);
+  const s = Math.min(safeW / 1180, safeH / 820);
+  const originX = (safeW - 1180 * s) / 2;
+  const originY = (safeH - 820 * s) / 2;
+  const pageWidth = 340 * s;
+  const pageHeight = 480 * s;
+  const top = originY + 120 * s;
+  const leftX = originX + 250 * s;
+  const rightX = originX + 590 * s;
+  const spineX = originX + 550 * s;
+  const spineWidth = 80 * s;
+  const barX = originX + 290 * s;
+  const barTop = originY + 650 * s;
+  const barWidth = 600 * s;
+  const barHeight = 52 * s;
+  return {
+    scale: s,
+    originX,
+    originY,
+    pageWidth,
+    pageHeight,
+    top,
+    leftX,
+    rightX,
+    spineX,
+    spineWidth,
+    barX,
+    barTop,
+    barWidth,
+    barHeight,
+    dotCenterX: (pageNum: number, pageCount: number) => {
+      if (pageCount <= 1) return barWidth / 2;
+      return 30 * s + (Math.max(1, Math.min(pageCount, pageNum)) - 1) * ((540 * s) / (pageCount - 1));
+    },
+  };
+}
+
+export function darkenHex(hex: string, factor: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const f = Math.max(0, Math.min(1, factor));
+  const r = Math.round(parseInt(clean.slice(0, 2), 16) * f);
+  const g = Math.round(parseInt(clean.slice(2, 4), 16) * f);
+  const b = Math.round(parseInt(clean.slice(4, 6), 16) * f);
+  return `rgb(${r},${g},${b})`;
+}

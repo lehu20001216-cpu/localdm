@@ -1,64 +1,258 @@
-import React, { useEffect } from 'react';
-import { Image } from 'expo-image';
-import { StyleSheet, View } from 'react-native';
-import Animated, { interpolate, runOnJS, type SharedValue, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import React, { useContext, useEffect } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  interpolate,
+  runOnJS,
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { GlassSurface } from '../components/GlassSurface';
-import { bookLayers, bookPair } from '../data/bookLayout';
-import { resolveImageSource } from '../data/fakeAssets';
-import { pageImageSource } from '../data/pageImages';
 import { useAppState } from '../data/AppStateContext';
+import { bookPair, type BookStageMetrics, computeBookStage } from '../data/bookLayout';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
+import { BookDotBarVisual, BookPageFace, BookStacksAndSpine } from './BookView';
 
-function MovingPage({ page, current, count, opened, isRole, kind, width, height, centerWidth, centerHeight, sideOffset, progress }: {
-  page: number; current: number; count: number; opened: number; isRole: boolean; kind: 'role' | 'handbook' | 'truth';
-  width: number; height: number; centerWidth: number; centerHeight: number; sideOffset: number; progress: SharedValue<number>;
+function MorphPage({
+  pageNum,
+  current,
+  pair,
+  opened,
+  isRole,
+  kind,
+  width,
+  height,
+  centerWidth,
+  centerHeight,
+  sideOffset,
+  metrics,
+  progress,
+}: {
+  pageNum: number;
+  current: number;
+  pair: { left: number | null; right: number | null };
+  opened: number;
+  isRole: boolean;
+  kind: 'role' | 'handbook' | 'truth';
+  width: number;
+  height: number;
+  centerWidth: number;
+  centerHeight: number;
+  sideOffset: number;
+  metrics: BookStageMetrics;
+  progress: SharedValue<number>;
 }) {
   const app = useAppState();
   const palette = useTheme();
-  const delta = page - current;
-  const pair = bookPair(current, count);
-  const inPair = page === pair.left || page === pair.right;
-  const left = page < (pair.right ?? count + 1);
-  const bookWidth = width * 0.36;
+  const delta = pageNum - current;
   const wallScale = delta === 0 ? 1 : 0.78;
-  const targetX = left ? -bookWidth : 0;
-  const style = useAnimatedStyle(() => {
-    const w = interpolate(progress.value, [0, 1], [centerWidth * wallScale, bookWidth]);
-    const h = interpolate(progress.value, [0, 1], [centerHeight * wallScale, height * 0.75]);
-    const wallLeft = delta * sideOffset - centerWidth * wallScale / 2;
-    return {
-      width: w, height: h,
-      left: width / 2 + interpolate(progress.value, [0, 1], [wallLeft, targetX]),
-      top: height / 2 + interpolate(progress.value, [0, 1], [-14 - centerHeight * wallScale / 2, -41 - height * 0.75 / 2]),
-      opacity: interpolate(progress.value, [0, 1], [delta === 0 ? 1 : 0.5, inPair ? 1 : 0]),
-    };
-  });
-  const source = resolveImageSource(pageImageSource(app, kind, page));
-  return <Animated.View style={[styles.page, { backgroundColor: palette.deep }, style]}>
-    {isRole && page > opened ? <View style={StyleSheet.absoluteFill} /> : <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" />}
-  </Animated.View>;
+  const wallW = centerWidth * wallScale;
+  const wallH = centerHeight * wallScale;
+  const wallLeft = width / 2 + delta * sideOffset - wallW / 2;
+  const wallTop = height / 2 - 14 - wallH / 2;
+
+  const isLeft = pageNum === pair.left;
+  const isRight = pageNum === pair.right;
+  const inPair = isLeft || isRight;
+
+  const targetLeft = isLeft
+    ? metrics.leftX
+    : isRight
+      ? metrics.rightX
+      : delta < 0
+        ? metrics.leftX - 80 * metrics.scale
+        : metrics.rightX + 80 * metrics.scale;
+  const targetTop = metrics.top;
+  const targetW = metrics.pageWidth;
+  const targetH = metrics.pageHeight;
+
+  const boxStyle = useAnimatedStyle(() => ({
+    left: interpolate(progress.value, [0, 1], [wallLeft, targetLeft]),
+    top: interpolate(progress.value, [0, 1], [wallTop, targetTop]),
+    width: interpolate(progress.value, [0, 1], [wallW, targetW]),
+    height: interpolate(progress.value, [0, 1], [wallH, targetH]),
+    opacity: inPair
+      ? delta === 0
+        ? 1
+        : interpolate(progress.value, [0, 1], [0.85, 1])
+      : interpolate(progress.value, [0, 0.7, 1], [0.85, 0, 0]),
+    zIndex: delta === 0 ? 30 : inPair ? 25 : 10,
+  }));
+
+  const sideDimStyle = useAnimatedStyle(() => ({
+    opacity: delta === 0 ? 0 : interpolate(progress.value, [0, 0.85], [0.58, 0]),
+  }));
+
+  return (
+    <Animated.View style={[styles.morphPage, boxStyle]}>
+      <BookPageFace
+        pageNum={pageNum}
+        pageKind={kind}
+        opened={opened}
+        isRole={isRole}
+        focused={false}
+        side={isLeft ? 'left' : 'right'}
+        scale={metrics.scale}
+        app={app}
+        palette={palette}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, styles.wallSideDim, sideDimStyle]}
+      />
+    </Animated.View>
+  );
 }
 
-export function BookTransition({ entering, page, count, opened, isRole, kind, width, height, centerWidth, centerHeight, sideOffset, onDone }: {
-  entering: boolean; page: number; count: number; opened: number; isRole: boolean; kind: 'role' | 'handbook' | 'truth';
-  width: number; height: number; centerWidth: number; centerHeight: number; sideOffset: number; onDone: () => void;
+/**
+ * 墙面三页 <-> 桌面摊开书本的 700ms 无缝形变过渡（stacks/spine/dots 500ms 渐显/渐隐）。
+ */
+export function BookTransition({
+  entering,
+  page,
+  count,
+  opened,
+  isRole,
+  kind,
+  width,
+  height,
+  centerWidth,
+  centerHeight,
+  sideOffset,
+  onDone,
+}: {
+  entering: boolean;
+  page: number;
+  count: number;
+  opened: number;
+  isRole: boolean;
+  kind: 'role' | 'handbook' | 'truth';
+  width: number;
+  height: number;
+  centerWidth: number;
+  centerHeight: number;
+  sideOffset: number;
+  onDone: () => void;
 }) {
   const palette = useTheme();
+  const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const topPad = insets.top > 0 ? insets.top : 24;
+  const metrics = computeBookStage(width, height);
+  const pair = bookPair(page, count);
+
   const progress = useSharedValue(entering ? 0 : 1);
-  useEffect(() => { progress.value = withTiming(entering ? 1 : 0, { duration: 700, easing: MOTION.easeIos }, done => { if (done) runOnJS(onDone)(); }); }, [entering, onDone, progress]);
-  const chrome = useAnimatedStyle(() => ({ opacity: progress.value }));
-  const layers = bookLayers(page, count);
-  const sheetW = width * 0.36;
-  return <View style={[styles.stage, { width }]} pointerEvents="none">
-    <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 20 }, chrome]}>
-      {(['left', 'right'] as const).map(side => Array.from({ length: layers[side] }, (_, i) => <View key={`${side}${i}`} style={{ position: 'absolute', top: height / 2 - 41 - height * 0.375 + i * 0.5, height: height * 0.75 - i, width: 4, left: width / 2 + (side === 'left' ? -sheetW - 4 * (i + 1) : sheetW + 4 * i), backgroundColor: side === 'right' && isRole && page + i >= opened ? '#28151a' : palette.ink3 }} />))}
-      <View style={{ position: 'absolute', left: width / 2 - sheetW * 0.04, top: height / 2 - 41 - height * 0.375, width: sheetW * 0.08, height: height * 0.75, backgroundColor: 'rgba(0,0,0,0.35)' }} />
-      <View style={{ position: 'absolute', width: Math.min(width * 0.75, 600), alignSelf: 'center', top: height / 2 - 41 + height * 0.375 + 30 }}>
-        <GlassSurface borderRadius={26} style={styles.bar}>{Array.from({ length: count }, (_, i) => <View key={i} style={{ width: i + 1 === page ? 20 : 10, height: i + 1 === page ? 20 : 10, borderRadius: 10, backgroundColor: isRole && i + 1 > opened ? 'transparent' : palette.brass, borderWidth: isRole && i + 1 > opened ? 1 : 0, borderColor: palette.ink3 }} />)}</GlassSurface>
-      </View>
-    </Animated.View>
-    {[page - 1, page, page + 1].filter(n => n >= 1 && n <= count).map(n => <MovingPage key={n} page={n} current={page} count={count} opened={opened} isRole={isRole} kind={kind} width={width} height={height} centerWidth={centerWidth} centerHeight={centerHeight} sideOffset={sideOffset} progress={progress} />)}
-  </View>;
+  const chromeFade = useSharedValue(entering ? 0 : 1);
+
+  useEffect(() => {
+    chromeFade.value = withTiming(entering ? 1 : 0, {
+      duration: 500,
+      easing: MOTION.easeIos,
+    });
+    progress.value = withTiming(
+      entering ? 1 : 0,
+      { duration: 700, easing: MOTION.easeIos },
+      (done) => {
+        if (done) runOnJS(onDone)();
+      },
+    );
+  }, [entering, onDone, progress, chromeFade]);
+
+  const chromeStyle = useAnimatedStyle(() => ({
+    opacity: chromeFade.value,
+  }));
+
+  const pagesToMorph = [page - 1, page, page + 1].filter((n) => n >= 1 && n <= count);
+
+  return (
+    <View style={[styles.stage, { width, height }]} pointerEvents="none">
+      {/* 余页堆、中缝、底部页点条、右上「× 合上」随 500ms 淡入/淡出 */}
+      <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 15 }, chromeStyle]}>
+        <BookStacksAndSpine
+          metrics={metrics}
+          pair={pair}
+          pageCount={count}
+          opened={opened}
+          isRole={isRole}
+        />
+
+        <View
+          style={{
+            position: 'absolute',
+            left: metrics.barX,
+            top: metrics.barTop,
+            width: metrics.barWidth,
+            height: metrics.barHeight,
+            zIndex: 45,
+          }}
+        >
+          <BookDotBarVisual
+            metrics={metrics}
+            page={page}
+            pageCount={count}
+            opened={opened}
+            isRole={isRole}
+            palette={palette}
+          />
+        </View>
+
+        <View style={[styles.closeBtnWrap, { top: topPad + 16 }]}>
+          <GlassSurface borderRadius={18} style={styles.closeBtnPill}>
+            <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>× 合上</Text>
+          </GlassSurface>
+        </View>
+      </Animated.View>
+
+      {/* 各页从墙面位形变落入对开位 */}
+      {pagesToMorph.map((n) => (
+        <MorphPage
+          key={n}
+          pageNum={n}
+          current={page}
+          pair={pair}
+          opened={opened}
+          isRole={isRole}
+          kind={kind}
+          width={width}
+          height={height}
+          centerWidth={centerWidth}
+          centerHeight={centerHeight}
+          sideOffset={sideOffset}
+          metrics={metrics}
+          progress={progress}
+        />
+      ))}
+    </View>
+  );
 }
-const styles = StyleSheet.create({ stage: { flex: 1, position: 'relative' }, page: { position: 'absolute', borderRadius: 4, overflow: 'hidden' }, bar: { height: 52, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' } });
+
+const styles = StyleSheet.create({
+  stage: {
+    flex: 1,
+    position: 'relative',
+  },
+  morphPage: {
+    position: 'absolute',
+  },
+  wallSideDim: {
+    backgroundColor: '#000',
+    borderRadius: 4,
+  },
+  closeBtnWrap: {
+    position: 'absolute',
+    right: 20,
+    zIndex: 50,
+  },
+  closeBtnPill: {
+    height: 36,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeBtnText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+});
