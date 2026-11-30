@@ -1,7 +1,7 @@
 # HANDOFF · 2026-11-30 夜 · 仓库减法两轮已合入 main，待 iPad 真机验
 
 ## 现在
-- main = origin/main = `b83e4ba`（已推送）。平板第二轮修复 `7e19398`、验证技能 `6269961` 都在里面。
+- main = origin/main = `d2b8304`（已推送）。平板第二轮修复 `7e19398`、验证技能 `6269961` 都在里面。
 - 已验证（电脑上）：
   - 开本对照 `.local/design/reader-book-anim.html` 逐帧核过；大厅、下载、管理员、PC 设备列表与 `docs/preview/tablet-ui-20261128/design-demos/` 的 v7、v9 一致。并排图在 `.local/compare-1130/`。
   - 全量 `scripts/check.ps1` 通过。
