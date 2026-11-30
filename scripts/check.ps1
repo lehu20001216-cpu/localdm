@@ -87,7 +87,8 @@ try {
                 $global:LASTEXITCODE = 0
                 $behind = [int](git rev-list "$recorded..HEAD" --count)
                 $handoffStaged = @(git diff --cached --name-only -- HANDOFF.md).Count -gt 0
-                if ($behind -gt 0 -and -not $handoffStaged -and -not $StagedOnly) {
+                if ($behind -gt 1 -and -not $handoffStaged -and -not $StagedOnly) {
+                    # 落后 1 个不算：交接自己那个提交就落在被它记下的 sha 之后。
                     Write-Host "提示：HANDOFF.md 写的是 $recorded，HEAD 已前进 $behind 个提交，做完回填交接。"
                 }
             }

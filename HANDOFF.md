@@ -1,7 +1,7 @@
 # HANDOFF · 2026-11-30 夜 · 仓库减法两轮已合入 main，待 iPad 真机验
 
 ## 现在
-- main = origin/main = `6c786b6`（已推送）。平板第二轮修复 `7e19398`、验证技能 `6269961` 都在里面。
+- main = origin/main = `b83e4ba`（已推送）。平板第二轮修复 `7e19398`、验证技能 `6269961` 都在里面。
 - 已验证（电脑上）：
   - 开本对照 `.local/design/reader-book-anim.html` 逐帧核过；大厅、下载、管理员、PC 设备列表与 `docs/preview/tablet-ui-20261128/design-demos/` 的 v7、v9 一致。并排图在 `.local/compare-1130/`。
   - 全量 `scripts/check.ps1` 通过。
@@ -17,6 +17,15 @@
   - 旧 WPF 界面（**没删**）：正式启动不经过它，但和正式路径共用输入控制器、主题配色、等宽网格控件；UI 测试约 6,400 行借它测，其中听写按钮 8 个用例只能经旧界面触发。拆干净估计 11～13 小时。
   - `LocalDm.Probe` 留在 `tools/`（有测试引用）；`scripts/mark-tasks-status.ps1`、`scripts/validate-planning.ps1` 已删。
 - Flutter 平板端要等安卓和网页备用版都换成 RN 之后才能删。
+
+## 本轮工具与门禁（`b83e4ba`）
+- 提交前检查改为按「暂存树」认通过记录：手动跑过 `check.ps1 -StagedOnly` 后，钩子直接沿用，不再重跑一遍全套（之前只在干净工作区生效，提交时永远用不上）。
+- 新增 `pwsh -File scripts/worktree-status.ps1`：列出每个 worktree 的脏文件数、相对 main 多出的提交与增删行。接手第一件事就跑它——这次 3,268 行待合并工作就靠这个才没丢。
+- `check.ps1` 新增交接一致性检查：HANDOFF 里的 `main` 指向不存在的提交算失败，落后 HEAD 两个以上提交起提示。
+- `PcRebuildScopeContractTests` 修掉一个真问题：合并点之后的比对没开改名识别，一次文件改名被当成「删除测试文件」，合入后全量检查变红（提交时的钩子看不见，它比的是提交前的 HEAD）。现按 `R` 处理，直删测试仍拦。
+
+## ⚠ 本机全量检查跑不通
+- `.tools/flutter` 只有 107M、没有 `bin/`（engine 在，SDK 不完整）→ `scripts/check.ps1` 全量模式跑到 Flutter 那段会 `throw 缺少 Flutter SDK`。要用全量检查得先把 Flutter SDK 补齐；只用 `-StagedOnly` 不受影响。
 
 ## 已知发现（未修，用户没说修）
 - `SaveAdmins`、`SaveGrants` 写盘失败只记日志、仍返回成功，重启后已撤销的权限会复活；
@@ -36,4 +45,5 @@
 
 ## 等用户回答
 - 两个「写盘失败仍报成功」要不要修？
-- 主目录外 4 个 `dm-review-*` 临时副本要不要清？
+- 主目录外 4 个 `dm-review-*` 临时副本要不要清？（`scripts/worktree-status.ps1` 会一并列出来）
+- `.tools/flutter` 补齐还是直接不再跑 Flutter 检查？（Flutter 平板端还在 `apps/tablet/`，没到能删的时候）
