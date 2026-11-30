@@ -24,6 +24,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { AppIcon, type IconName } from '../components/AppIcon';
+import { DevicesPopover } from '../components/DevicesPopover';
 import { GlassSurface } from '../components/GlassSurface';
 import { PhaseSheet } from '../components/PhaseSheet';
 import { ReadingSheet } from '../components/ReadingSheet';
@@ -66,6 +67,7 @@ export function Shell() {
   const [wallpaperUri, setWallpaperUri] = useState<string | null>(null);
   const [wallpaperBusy, setWallpaperBusy] = useState(false);
   const [wallpaperError, setWallpaperError] = useState<string | null>(null);
+  const [devicesOpen, setDevicesOpen] = useState(false);
   const wallpaperOperation = useRef(false);
   const insets = useSafeAreaInsets();
   // 状态栏图标高度；设备没给安全区时也留 24
@@ -297,6 +299,30 @@ export function Shell() {
           </GlassSurface>
         </Pressable>
 
+        {app.isAdmin ? (
+          <Pressable
+            onPress={() => setDevicesOpen((v) => !v)}
+            accessibilityLabel="管理平板权限"
+          >
+            <GlassSurface
+              borderRadius={18}
+              style={[
+                styles.chip,
+                {
+                  borderColor:
+                    app.night === 'off'
+                      ? 'rgba(142, 43, 51, 0.55)'
+                      : 'rgba(217, 178, 111, 0.55)',
+                },
+              ]}
+            >
+              <View style={styles.chipInnerAdmin}>
+                <Text style={[styles.chipAdminText, { color: palette.brass }]}>管理员</Text>
+              </View>
+            </GlassSurface>
+          </Pressable>
+        ) : null}
+
         <Pressable onPress={() => { app.phaseSheetOpen = true; app.notify(); }}>
           <GlassSurface borderRadius={18} style={styles.chip}>
             <View style={styles.chipInnerPhase}>
@@ -447,6 +473,12 @@ export function Shell() {
           app.roleSheetOpen = false;
           app.notify();
         }}
+      />
+      <DevicesPopover
+        visible={devicesOpen && app.isAdmin && !chromeHidden}
+        onClose={() => setDevicesOpen(false)}
+        anchor="left"
+        topOffset={topPad + 60}
       />
 
     </View>
@@ -622,6 +654,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 14,
+  },
+  chipInnerAdmin: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+  },
+  chipAdminText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   chipText: {
     fontSize: 13,

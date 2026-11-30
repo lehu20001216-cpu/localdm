@@ -89,8 +89,8 @@ public sealed class TabletActionsAndVoteTests
     private sealed class RecordingAdministration : ITabletAdministration
     {
         public int Calls { get; private set; }
-        public Task<TabletFlowActionResult> TransferAsync(TabletActionContext context, Func<bool> transfer, CancellationToken cancellationToken) =>
-            Task.FromResult(transfer() ? new TabletFlowActionResult(true, "COMMITTED", "完成", 200) : new TabletFlowActionResult(false, "STALE_SESSION", "状态已变", 409));
+        public Task<TabletFlowActionResult> SetDeviceAdminAsync(TabletActionContext context, Func<bool> apply, CancellationToken cancellationToken) =>
+            Task.FromResult(apply() ? new TabletFlowActionResult(true, "COMMITTED", "完成", 200) : new TabletFlowActionResult(false, "STALE_SESSION", "设备不在线或状态已变", 409));
         public Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<TabletPackageOption>>([new("pkg", "测试剧本", 3)]);
         public Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,
@@ -142,15 +142,19 @@ public sealed class TabletActionsAndVoteTests
             Assert.True(restored.AuthenticateDevice(nextKey, nextSecret));
             Assert.False(restored.TryGrantFirstAdmin(nextKey));
             var target = Assert.Single(state.ConnectedDevices(firstKey), d => !d.IsSelf);
-            Assert.True(state.TryTransferAdmin(firstKey, target.Id, state.CaptureCurrentTaskIdentity(firstKey)));
-            Assert.False(state.IsAdmin(firstKey));
+            Assert.Equal("还没选角色", target.RoleName);
+            Assert.True(target.Online);
+            Assert.True(state.SetDeviceAdmin(target.Id, true, firstKey, state.CaptureCurrentTaskIdentity(firstKey)));
+            Assert.True(state.IsAdmin(firstKey));
             Assert.True(state.IsAdmin(nextKey));
-            Assert.False(state.TryTransferAdmin(firstKey, target.Id, state.CaptureCurrentTaskIdentity(firstKey)));
-            var transferred = new TabletSpikeState(new FakeTabletContent(), grantPath);
-            Assert.True(transferred.AuthenticateDevice(firstKey, firstSecret));
-            Assert.True(transferred.AuthenticateDevice(nextKey, nextSecret));
-            Assert.False(transferred.IsAdmin(firstKey));
-            Assert.True(transferred.IsAdmin(nextKey));
+            var granted = new TabletSpikeState(new FakeTabletContent(), grantPath);
+            Assert.True(granted.AuthenticateDevice(firstKey, firstSecret));
+            Assert.True(granted.AuthenticateDevice(nextKey, nextSecret));
+            Assert.True(granted.IsAdmin(firstKey));
+            Assert.True(granted.IsAdmin(nextKey));
+            Assert.True(state.SetDeviceAdmin(target.Id, false, firstKey, state.CaptureCurrentTaskIdentity(firstKey)));
+            Assert.True(state.IsAdmin(firstKey));
+            Assert.False(state.IsAdmin(nextKey));
             Assert.True(state.ClearAdmins());
             await first.GetAsync("/tablet/catalog", ct);
             Assert.Equal(0, state.AdminCount);
@@ -226,19 +230,36 @@ public sealed class TabletActionsAndVoteTests
             using var currentCatalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
             var currentIdentity = currentCatalog.RootElement.GetProperty("taskIdentity");
             var target = Assert.Single(currentCatalog.RootElement.GetProperty("devices").EnumerateArray(), d => !d.GetProperty("isSelf").GetBoolean());
-            (await client.PostAsJsonAsync("/tablet/administration", new
+            Assert.Equal("还没选角色", target.GetProperty("roleName").GetString());
+            Assert.True(target.GetProperty("online").GetBoolean());
+            var grantResp = await client.PostAsJsonAsync("/tablet/administration", new
             {
-                action = "transfer", targetDeviceId = target.GetProperty("id").GetString(), sessionId = "",
+                action = "grant-admin", targetDeviceId = target.GetProperty("id").GetString(), sessionId = "",
                 contentGeneration = currentIdentity.GetProperty("generation").GetInt32(), phaseId = "", expectedRevision = 0,
-                operationId = "transfer-lobby", roleId = currentIdentity.GetProperty("roleId").GetString(),
+                operationId = "grant-lobby", roleId = currentIdentity.GetProperty("roleId").GetString(),
                 claimEpoch = currentIdentity.GetProperty("claimEpoch").GetInt64(),
                 transitionEpoch = currentIdentity.GetProperty("transitionEpoch").GetInt64(),
                 instanceId = currentIdentity.GetProperty("instanceId").GetString()
-            }, ct)).EnsureSuccessStatusCode();
-            using var former = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
-            using var successor = JsonDocument.Parse(await next.GetStringAsync("/tablet/catalog", ct));
-            Assert.False(former.RootElement.GetProperty("isAdmin").GetBoolean());
-            Assert.True(successor.RootElement.GetProperty("isAdmin").GetBoolean());
+            }, ct);
+            grantResp.EnsureSuccessStatusCode();
+            using var firstCatalogAfterGrant = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            using var secondCatalogAfterGrant = JsonDocument.Parse(await next.GetStringAsync("/tablet/catalog", ct));
+            Assert.True(firstCatalogAfterGrant.RootElement.GetProperty("isAdmin").GetBoolean());
+            Assert.True(secondCatalogAfterGrant.RootElement.GetProperty("isAdmin").GetBoolean());
+            var revokeResp = await client.PostAsJsonAsync("/tablet/administration", new
+            {
+                action = "revoke-admin", targetDeviceId = target.GetProperty("id").GetString(), sessionId = "",
+                contentGeneration = currentIdentity.GetProperty("generation").GetInt32(), phaseId = "", expectedRevision = 0,
+                operationId = "revoke-lobby", roleId = currentIdentity.GetProperty("roleId").GetString(),
+                claimEpoch = currentIdentity.GetProperty("claimEpoch").GetInt64(),
+                transitionEpoch = currentIdentity.GetProperty("transitionEpoch").GetInt64(),
+                instanceId = currentIdentity.GetProperty("instanceId").GetString()
+            }, ct);
+            revokeResp.EnsureSuccessStatusCode();
+            using var stillAdmin = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            using var revoked = JsonDocument.Parse(await next.GetStringAsync("/tablet/catalog", ct));
+            Assert.True(stillAdmin.RootElement.GetProperty("isAdmin").GetBoolean());
+            Assert.False(revoked.RootElement.GetProperty("isAdmin").GetBoolean());
         }
         finally
         {
@@ -276,7 +297,7 @@ public sealed class TabletActionsAndVoteTests
                 phaseId = "p", expectedRevision = 1, operationId = "unauthorized"
             }, ct);
             Assert.Equal(HttpStatusCode.Forbidden, rejected.StatusCode);
-            foreach (var action in new[] { "end", "opening", "ask-status", "ask-rules", "replay", "confirm-correction", "dismiss-correction", "transfer" })
+            foreach (var action in new[] { "end", "opening", "ask-status", "ask-rules", "replay", "confirm-correction", "dismiss-correction", "grant-admin", "revoke-admin" })
             {
                 var forbidden = await client.PostAsJsonAsync("/tablet/administration", new
                 {
@@ -914,6 +935,61 @@ public sealed class TabletActionsAndVoteTests
     {
         public Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken) =>
             Task.FromResult<TabletUiProjection?>(factory() with { HostBusy = hostBusy, HostSpeaking = hostSpeaking });
+    }
+
+    private sealed class ManualTimeProvider(DateTimeOffset initial) : TimeProvider
+    {
+        private DateTimeOffset _now = initial;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    [Fact]
+    public void Multi_admin_allows_zero_admins_keeps_offline_flag_and_rejects_offline_toggle()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.Zero));
+        var state = new TabletSpikeState(new FakeTabletContent(), null, (_, _) => { }, clock);
+
+        const string key1 = "app-devdevice0001";
+        const string sec1 = "secretone0123456789abcdef0123456789abcdef";
+        const string key2 = "app-devdevice0002";
+        const string sec2 = "secrettwo0123456789abcdef0123456789abcdef";
+
+        Assert.True(state.AuthenticateDevice(key1, sec1));
+        Assert.True(state.AuthenticateDevice(key2, sec2));
+        state.TouchDevice(key1);
+        state.TouchDevice(key2);
+        Assert.True(state.TryGrantFirstAdmin(key1));
+        Assert.True(state.TryClaim(key1, "r1"));
+
+        var dev2 = Assert.Single(state.ConnectedDevices(key1), d => !d.IsSelf);
+        Assert.Equal("还没选角色", dev2.RoleName);
+        Assert.True(dev2.Online);
+
+        Assert.True(state.SetDeviceAdmin(dev2.Id, true));
+        Assert.True(state.IsAdmin(key1));
+        Assert.True(state.IsAdmin(key2));
+        Assert.Equal(2, state.AdminCount);
+
+        var dev1 = Assert.Single(state.ConnectedDevices(key2), d => !d.IsSelf);
+        Assert.Equal("角色一", dev1.RoleName);
+
+        clock.Advance(TimeSpan.FromSeconds(60));
+        state.TouchDevice(key1);
+
+        var devices = state.ConnectedDevices(key1);
+        var onlineSelf = Assert.Single(devices, d => d.IsSelf);
+        var offlinePeer = Assert.Single(devices, d => !d.IsSelf);
+        Assert.True(onlineSelf.Online);
+        Assert.False(offlinePeer.Online);
+        Assert.True(offlinePeer.IsAdmin);
+
+        // 离线设备不能设/撤管理员；在线自己可以被 PC 撤销到 0 管理员
+        Assert.False(state.SetDeviceAdmin(offlinePeer.Id, false));
+        Assert.True(offlinePeer.IsAdmin);
+        Assert.True(state.SetDeviceAdmin(onlineSelf.Id, false));
+        Assert.False(state.IsAdmin(key1));
+        Assert.Equal(1, state.AdminCount);
     }
 
 }

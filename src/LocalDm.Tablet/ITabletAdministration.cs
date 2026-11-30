@@ -12,7 +12,7 @@ public interface ITabletAdministration
     Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken);
     Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,
         Func<bool> authorized, CancellationToken cancellationToken);
-    Task<TabletFlowActionResult> TransferAsync(TabletActionContext context, Func<bool> transfer,
+    Task<TabletFlowActionResult> SetDeviceAdminAsync(TabletActionContext context, Func<bool> apply,
         CancellationToken cancellationToken) =>
-        Task.FromResult(new TabletFlowActionResult(false, "UNAVAILABLE", "当前不支持转让管理员。", 409));
+        Task.FromResult(new TabletFlowActionResult(false, "UNAVAILABLE", "当前不支持调整平板管理员。", 409));
 }
