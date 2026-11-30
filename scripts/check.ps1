@@ -34,13 +34,18 @@ function Invoke-TimedTest([string]$name, [int]$minutes, [string[]]$arguments) {
 }
 Push-Location $repoRoot
 try {
-    # 同一份代码全套通过过就不重跑：按树哈希认，记号放在各 worktree 共用的 .git 下；有未提交改动不复用
+    # 同一份代码通过过就不重跑。记号按「这份代码的树哈希」认：全量查 HEAD 树，暂存检查查
+    # git write-tree 出来的暂存树——这样提交前手动跑过 -StagedOnly，钩子认账不再重跑一遍。
+    # 构建和测试读的是磁盘，所以有未暂存改动或未跟踪文件时不复用；-Since 复审是查历史范围，不认记号。
     $passFile = $null
-    if (-not $StagedOnly -and -not (git status --porcelain)) {
-        $passFile = Join-Path (git rev-parse --path-format=absolute --git-common-dir) "check-pass/$(git rev-parse 'HEAD^{tree}')"
-        if (-not $ForceCheck -and (Test-Path $passFile)) {
-            Write-Host "沿用全套检查通过记录：$((Get-Content $passFile -Raw).Trim())（加 -ForceCheck 强制重跑）"
-            exit 0
+    if (-not $Since -and -not (@(git diff --name-only) + @(git ls-files --others --exclude-standard)).Count) {
+        $treeish = if ($StagedOnly) { git write-tree } else { git rev-parse 'HEAD^{tree}' }
+        if ($LASTEXITCODE -eq 0 -and $treeish) {
+            $passFile = Join-Path (git rev-parse --path-format=absolute --git-common-dir) "check-pass/$($treeish.Trim())"
+            if (-not $ForceCheck -and (Test-Path $passFile)) {
+                Write-Host "沿用检查通过记录：$((Get-Content $passFile -Raw).Trim())（加 -ForceCheck 强制重跑）"
+                exit 0
+            }
         }
     }
     $runDotnetFull = -not $StagedOnly
@@ -65,6 +70,29 @@ try {
     $staleMagpie | ForEach-Object { Write-Host "过时说明：$($_.Path):$($_.LineNumber) $($_.Line.Trim())" }
     $global:LASTEXITCODE = [int]($staleMagpie.Count -gt 0)
     Test-Step '说明文件里的 Magpie 残留'
+
+    # 交接文件里的 main 指向必须是个真提交；落后 HEAD 只提示不拦，交接本来就是事后回填的。
+    $handoffFile = Join-Path $repoRoot 'HANDOFF.md'
+    if (Test-Path $handoffFile) {
+        $shaMatch = Select-String -Path $handoffFile -Pattern 'main\s*=\s*[^`]*`([0-9a-f]{7,40})`' | Select-Object -First 1
+        if ($shaMatch) {
+            $recorded = $shaMatch.Matches[0].Groups[1].Value
+            git cat-file -e "$recorded^{commit}" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "过时交接：HANDOFF.md 写的 $recorded 不是已知提交"
+                $global:LASTEXITCODE = 1
+                Test-Step 'HANDOFF.md 指向的提交存在'
+            }
+            else {
+                $global:LASTEXITCODE = 0
+                $behind = [int](git rev-list "$recorded..HEAD" --count)
+                $handoffStaged = @(git diff --cached --name-only -- HANDOFF.md).Count -gt 0
+                if ($behind -gt 0 -and -not $handoffStaged -and -not $StagedOnly) {
+                    Write-Host "提示：HANDOFF.md 写的是 $recorded，HEAD 已前进 $behind 个提交，做完回填交接。"
+                }
+            }
+        }
+    }
 
     if ($StagedOnly) {
         $staged = @(if ($Since) { git diff --name-only $Since HEAD } else { git diff --cached --name-only })
@@ -326,8 +354,9 @@ try {
 
     if ($passFile) {
         New-Item -ItemType Directory -Force (Split-Path $passFile) | Out-Null
-        "$(Get-Date -Format 'yyyy-MM-dd HH:mm') 于 $repoRoot 通过" | Set-Content $passFile
+        "$(Get-Date -Format 'yyyy-MM-dd HH:mm') 于 $repoRoot 通过（$(if ($StagedOnly) { '暂存检查' } else { '全量' })）" | Set-Content $passFile
     }
+    Write-Host $(if ($StagedOnly) { '提交前检查通过，可以提交' } else { '全套检查通过' })
 }
 finally {
     Pop-Location

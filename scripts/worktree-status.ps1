@@ -1,0 +1,50 @@
+# 每个 worktree 里还有没有没合并的工作：脏文件数、相对基准分支多出的提交、未提交改动规模。
+# 用途：接手时先跑一条，别只看 git worktree list —— 它不显示脏不脏，派活的执行者常把改动留在那里没提交。
+# 用法：pwsh -File scripts/worktree-status.ps1 [-Base main]
+param([string]$Base = 'main')
+
+$env:NO_COLOR = '1'  # 输出给人和 agent 读，不要 ANSI 颜色码
+$PSStyle.OutputRendering = 'PlainText'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$baseSha = (git -C $repoRoot rev-parse --verify $Base 2>$null)
+if ($LASTEXITCODE -ne 0 -or -not $baseSha) { throw "找不到基准分支 $Base" }
+
+$rows = foreach ($line in (git -C $repoRoot worktree list --porcelain | Select-String -Pattern '^worktree ')) {
+    $path = $line.Line.Substring(9).Trim()
+    if (-not (Test-Path $path)) { continue }
+    $branch = (git -C $path rev-parse --abbrev-ref HEAD 2>$null)
+    if ($branch -eq 'HEAD') { $branch = '(分离)' }
+    $dirty = @(git -C $path status --porcelain 2>$null).Count
+    $ahead = 0
+    $stat = ''
+    if ($branch -ne '(分离)') {
+        $ahead = [int](git -C $path rev-list --count "$baseSha..HEAD" 2>$null)
+        if ($ahead -gt 0) {
+            $nums = @(git -C $path diff --numstat "$baseSha...HEAD" 2>$null)
+            $ins = 0
+            $del = 0
+            foreach ($n in $nums) {
+                $parts = $n -split "`t"
+                if ($parts.Count -ge 2 -and $parts[0] -match '^\d+$') { $ins += [int]$parts[0]; $del += [int]$parts[1] }
+            }
+            $stat = "$($nums.Count) 文件 +$ins/-$del"
+        }
+    }
+    [pscustomobject]@{ 未提交 = $dirty; 未合并提交 = $ahead; 分支 = $branch; 路径 = $path; 未合并改动 = $stat }
+}
+
+# 一个 worktree 一行，不折行：宽度不受终端影响，agent 读起来也好判。
+foreach ($row in ($rows | Sort-Object -Property @{ Expression = '未提交'; Descending = $true }, @{ Expression = '未合并提交'; Descending = $true })) {
+    $mark = if ($row.未提交 -gt 0 -or $row.未合并提交 -gt 0) { '*' } else { ' ' }
+    $detail = if ($row.未合并改动) { "  $($row.未合并改动)" } else { '' }
+    Write-Host ("{0} 未提交 {1,-3} 未合并 {2,-3} {3,-34} {4}{5}" -f $mark, $row.未提交, $row.未合并提交, $row.分支, $row.路径, $detail)
+}
+
+$pending = @($rows | Where-Object { $_.未提交 -gt 0 -or $_.未合并提交 -gt 0 })
+if ($pending.Count -eq 0) {
+    Write-Host "没有待合并的工作；基准 $Base = $($baseSha.Trim())"
+}
+else {
+    Write-Host "有 $($pending.Count) 个 worktree 还有工作：$(($pending | ForEach-Object { $_.路径 }) -join '、')"
+    Write-Host '合并前先看 diff；确认已合入的用 git worktree remove <路径> + git branch -d <分支>，删前问用户。'
+}

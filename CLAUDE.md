@@ -2,7 +2,7 @@
 
 Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机已安装的 Claude CLI 或 Codex CLI 调用模型（`src/LocalDm.Infrastructure/NativeCli/`），已不再依赖 Magpie。
 
-**接手前先读根目录 `HANDOFF.md` 与 `git worktree list`**（查项目进度与未合并分支以仓库文档和 worktree 为准，Hindsight 仅作补充）；用户已确认的需求和旧记录在 `docs/handoff-archive.md`，踩过的坑在 `LESSONS.md`。
+**接手前先读根目录 `HANDOFF.md`，再跑 `pwsh -File scripts/worktree-status.ps1`**查未合并分支与待合并改动（它比 `git worktree list` 多两样关键信息：worktree 脏不脏、相对 main 多出多少行——派活执行者常把改动留在 worktree 里没提交）；用户已确认的需求和旧记录在 `docs/handoff-archive.md`，踩过的坑在 `LESSONS.md`。
 
 - 查构建产物直接看 `artifacts/` 与 `%LOCALAPPDATA%\Programs\LocalDm\`，查源码用 `rg --files`（自动跳过忽略目录），不在仓库根做无过滤递归扫描。
 
@@ -22,7 +22,7 @@ Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机已�
 
 - `stories/`、`.appdata/`、`.local/` 下是剧本原文、含真相的剧本包和验收对话记录：**准备和核对剧本时可以读全部原件**（用户 11-21 授权，按 `docs/prepare/script-preparation-workflow.md` 做），但不打印到给用户的汇报里、不提交。汇报只写页码、通过或不通过、数字。仓库里的文档不写剧本正文、卡面或真相。
 - 不删除、不跳过测试来让测试通过。唯一例外：`EdgeTtsTests` 里会真的出声的语音用例，用户授权在本机有中文系统音色时跳过。
-- 提交前检查由 `.githooks/pre-commit` 调 `scripts/check.ps1 -StagedOnly` 自动跑：构建，加上和改动有关的测试（改到的测试文件 + 引用改动类型的测试文件），不过就挡住提交；全套在 `packaging/windows/Publish.ps1` 出包前跑。新克隆先跑 `git config core.hooksPath .githooks`。新 worktree 先跑 `scripts/sync-local-fixtures.ps1`。提交前先给用户看改动、等用户批准；一串改动做完只提交一次。提交信息用中文。
+- 提交前检查由 `.githooks/pre-commit` 调 `scripts/check.ps1 -StagedOnly` 自动跑：构建，加上和改动有关的测试（改到的测试文件 + 引用改动类型的测试文件），不过就挡住提交；全套在 `packaging/windows/Publish.ps1` 出包前跑。新克隆先跑 `git config core.hooksPath .githooks`。新 worktree 先跑 `scripts/sync-local-fixtures.ps1`。提交前先给用户看改动、等用户批准；一串改动做完只提交一次。提交信息用中文。**钩子一次 5～10 分钟**（碰 `src/LocalDm.App/` 时还会带上 pc-ui 全套），所以 `git commit` 超时给 ≥900s；用 `-q` 时被打断不会报错、改动还留在暂存区，提交后一律 `git log --oneline -1` 确认。刚手动跑过 `-StagedOnly` 的话钩子会沿用记录，不再重跑。
 - 不为某一本剧本写专属规则或专属提示词措辞：软件要对任何剧本通用。
 - 用户可能是这局的玩家：汇报还没玩过的剧本时，不出现任何剧情。
 - **组织者手册（完整）、真相、全部线索卡（含专属卡），所有平板、所有玩家、任何时候都能打开**，看不看由玩家自己决定。不加审核门槛、揭秘前锁定或开关。用户原话：「看不看我们玩家自己决定 你的任务是把真相 线索 组织者手册 角色本什么的分清楚了 准备好了」。软件的职责是导入时把这几类分对、准备好，不是替玩家藏。（这只管平板上能不能看到；AI 主持的提示词照旧按剧本分层。）**角色本不在全开范围**：仍按长按逐页翻开（只能翻下一页）；导出 PDF 导出全部页。11-20 曾自作主张取消翻开门槛，11-21 用户纠正。

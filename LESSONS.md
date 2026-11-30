@@ -11,6 +11,7 @@
 - Blazor 探针用 Production 启动 → 脚本没映射，页面空白；从仓库根目录启动 → 内容根不对，静态文件 404 → 在 `src/LocalDm.Tablet` 目录里用 `ASPNETCORE_ENVIRONMENT=Development dotnet run --no-build -- --urls http://127.0.0.1:5099`；每次探针重启服务以释放已认领角色。
 - 发布带 `-r win-x64` 会弄脏 `packages.lock.json` → `--isolation worktree` 被拒 → `Publish.ps1` 现已在发布后还原；它也先显式 `restore -r win-x64`，否则普通构建之后发布会报 `NETSDK1047`。
 - `make_icons.py` 出的 ico 是 24 位 → WPF 窗口一加载就 `XamlParseException`（指向 `Icon=`）→ 存成 RGBA。UiTests 里 `new MainWindow` 的用例会拦住（已实测）：换图标后先跑 UiTests 再打包。
+- 契约测试 `PcRebuildScopeContractTests` 用 `--no-renames` 比对历史 → 一次文件改名（`TabletBlazorSpikeTests`→`TabletShellTests`）被算成「删除测试文件」，合入后主分支全量检查变红，而提交时的钩子看不见（它比的是提交前的 HEAD）→ 改名类的提交合入前跑一次 `Git("diff", MergedIntoMainPoint, HEAD)` 那段；该段现已开 `-M` 并接受 `R` 三列。
 - 旧 worktree/分支 `orch/tablet-speech-wiring`、`orch/tablet-speech-ui` 留在 `~/.claude/agent-live/orch-runner/wt/` → 内容已合入，删分支需用户确认。
 - Python 替换脚本里写 Windows 路径，`\a` 会变成控制字符 0x07（`Assets\app.ico` → `Assets<BEL>pp.ico`），构建报 MSB4025 才发现：路径里的反斜杠一律用 `chr(92)`，改完 `grep -c $'\a'` 查一遍。
 - 写卡时只 grep 了 `HostNarration*` 测试找「角色本不进 DM」断言 → 合入后全套测试 `PhaseFlowTests` 红了两条 → 改断言前对整个 `tests/` grep 断言里的常量和原句（`RoleBookText`、`合成角色的秘密`）。
@@ -49,4 +50,7 @@
 - 审查别人的分支时切了提交但用 `dotnet test --no-build` → 跑的是上一个提交编出来的程序，结论全错 → 每次切换提交先 `dotnet build` 再测。
 - 新加的看图界面各写各的取图（开本 `BookView` 直接 `app.imageSource` 走网络、线索连网时只认 `cardStore`），把已下载到平板的本地图绕过去，平板又变慢 → 认法：`rg "imageSource\("` 出现在统一取图入口以外，或提交时 `apps/tablet-rn/__tests__/imageSourceEntry.test.ts` 变红（列出每一处 file:line）→ 绕法：所有剧本图片走 `src/data/pageImages.ts` 的 `pageImageSource` / `pageImageUri` / `cardImageSource` / `roleIntroImageSource`，顺序固定「先本地再网络」。（2026-11-29；2026-11-30 加守卫测试，不许再各写各的）
 - 用户认可了一份动画演示，派活单却把它改写成几条文字，验收只查 bug → 开本做出来和动画完全不一样（2026-11-29）→ 有演示稿的界面，派活单直接写演示里的数值，验收时把真机截图和演示同一时刻的帧并排给用户看。
-- `scripts/check.ps1` 在某个测试项目失败后就停，后面的 UiTests 和 Flutter 没跑 → 看日志里有没有 `总计: 2xx`（UiTests）和 `All tests passed!`（Flutter）→ 缺的单独补跑；疑似卡死的测试连跑 3 次判断是不是间歇性的。
+- 全量模式 `scripts/check.ps1` 跑完所有步骤再汇总（`Test-Step` 只在 `-StagedOnly`/`-Since` 时 `exit`）→ 日志末尾有「检查未通过，共 N 项失败」或「全套检查通过」就是完整的 → 别照旧以为某个测试项目失败就停、白重跑一遍；疑似卡死的测试连跑 3 次判断间歇性。
+- `git commit` 会触发钩子跑全套，5～10 分钟（碰 `src/LocalDm.App/` 还带 pc-ui 全套）→ 超时只给 300s 会被切掉，加 `-q` 时还不报错，改动留在暂存区、日志看着像成功 → 提交超时一律 ≥900s，提交后 `git log --oneline -1` 确认；手动预跑过 `-StagedOnly` 钩子会沿用记录不再跑。
+- 派活 worktree 里可能躺着大片未提交改动（2026-11-30：3,268 行待合并删除藏在 `~/.t3/worktrees/dm/t3-*`）→ `git worktree list` 不显示脏不脏，容易当成已合并 → 接手先 `pwsh -File scripts/worktree-status.ps1`，合并前 `git -C <wt> status` 和 `diff --shortstat` 看一遍。
+- 两个会话同时在 main 上改（HANDOFF.md 有别的会话未提交的改动）=「同时开两个会话各用各的 worktree」没落地 → 提交前 `git status` 分清哪些不是自己改的 → 只 `git add` 自己的路径，不用 `git add -A`。

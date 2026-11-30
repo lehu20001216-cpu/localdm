@@ -35,15 +35,20 @@ public sealed class PcRebuildScopeContractTests
             Assert.DoesNotMatch(@"(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)", path);
             if (path.StartsWith("tests/", StringComparison.Ordinal)) Assert.NotEqual("D", fields[0]);
         }
-        var laterDiff = Git("diff", "--name-status", "--no-renames", MergedIntoMainPoint, "HEAD");
+        // 合并点之后不再限制路径，只守着三条：不碰剧本/数据目录、不碰构建产物、不删测试。
+        // 开启改名识别（-M）：纯改名出 `R<相似度> 旧路径 新路径` 三列，文件本身还在，
+        // 不该被当成「删测试」（2026-11-30 TabletBlazorSpikeTests 改名为 TabletShellTests 就被误报过）。
+        var laterDiff = Git("diff", "--name-status", "-M", MergedIntoMainPoint, "HEAD");
         foreach (var line in laterDiff.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var fields = line.TrimEnd('\r').Split('\t');
-            Assert.Equal(2, fields.Length);
-            var path = fields[1];
+            var renamed = fields.Length == 3 && fields[0].StartsWith("R", StringComparison.Ordinal);
+            Assert.True(fields.Length == 2 || renamed, $"看不懂的改动行：{line}");
+            var status = fields[0];
+            var path = renamed ? fields[2] : fields[1];
             Assert.DoesNotMatch(@"(?i)(^|/)(stories|\.appdata|\.local)(/|$)", path);
             Assert.DoesNotMatch(@"(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)", path);
-            if (path.StartsWith("tests/", StringComparison.Ordinal)) Assert.NotEqual("D", fields[0]);
+            if (path.StartsWith("tests/", StringComparison.Ordinal)) Assert.NotEqual("D", status);
         }
     }
 }
