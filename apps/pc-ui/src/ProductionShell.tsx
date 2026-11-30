@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, Copy, Info, Maximize2,
-  Mic, Minus, Moon, MoreHorizontal, Plus, QrCode, RotateCw, SlidersHorizontal, Square, Sun, X
+  Mic, Minus, Moon, MoreHorizontal, Plus, QrCode, RotateCw, SlidersHorizontal, Square, Sun, Tablet, X
 } from 'lucide-react'
 import { Button, Choice, Hint, Status, Toggle } from './components/ui'
 import { Input } from './components/primitives/input'
@@ -249,17 +249,52 @@ function TabletQrCard({ tablet, size }: { tablet: NonNullable<PcShellSnapshot['t
 function TabletGrants({ state, run }: { state: PcShellSnapshot; run: Run }) {
   const t = state.tablet
   const hasRoles = (t?.roles?.length ?? 0) > 0
+  const devices = t?.devices ?? []
   const adminCount = t?.adminCount ?? 0
-  if (!t?.running || (!hasRoles && adminCount === 0)) return null
-  const edit = (operation: 'address' | 'release-role' | 'admin' | 'grant' | 'clear-admins', row: number, column = 0, desired = true) =>
+  if (!t?.running || (!hasRoles && devices.length === 0 && adminCount === 0)) return null
+  const edit = (operation: 'address' | 'release-role' | 'grant' | 'clear-admins' | 'device-admin', row: number, column = 0, desired = true) =>
     void run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
   return (
     <div className="tablet-grants">
+      {devices.length > 0 && (
+        <section className="tablet-device-box" aria-label="已连接平板列表">
+          <div className="tablet-device-head">
+            <strong>平板设备（{devices.length}）</strong>
+          </div>
+          <div className="tablet-device-list">
+            {devices.map((d, i) => (
+              <div key={d.id} className={'tablet-device-row' + (d.online ? '' : ' is-offline')}>
+                <Tablet size={16} className="tablet-device-icon" aria-hidden="true" />
+                <div className="tablet-device-main">
+                  <span className="tablet-device-label">{d.label}</span>
+                  <span className="tablet-device-role">{d.roleName || '还没选角色'}</span>
+                </div>
+                <span className="tablet-device-presence">
+                  <i className={'tablet-presence-dot' + (d.online ? ' is-online' : '')} aria-hidden="true" />
+                  {d.online ? '在线' : '离线'}
+                </span>
+                {d.admin && <span className="tablet-admin-badge">管理员</span>}
+                {d.online && (
+                  <Button
+                    size="sm"
+                    variant={d.admin ? 'outline' : 'secondary'}
+                    onClick={() => edit('device-admin', i, 0, !d.admin)}
+                  >
+                    {d.admin ? '撤销' : '设为管理员'}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+          <p className="muted tablet-device-note">
+            有「管理员」标记的平板可在平板端切换环节、选剧本并控制重播；点「设为管理员」或「撤销」即时生效。
+          </p>
+        </section>
+      )}
       {(t.roles ?? []).map((role, i) => (
         <section key={i} className="production-wizard-row">
           <div className="production-action-strip">
             <strong>{role.label}</strong>
-            <Toggle label="管理员" checked={role.admin} onChange={v => edit('admin', i, 0, v)} />
             <Button size="sm" variant="outline" onClick={() => edit('release-role', i)}>释放角色</Button>
           </div>
           {role.cards.map((c, j) => (

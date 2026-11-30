@@ -45,6 +45,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private bool _hasPrivateCards;
     private int _adminCount;
     private IReadOnlyList<JoinedRole> _joinedRoles = [];
+    private IReadOnlyList<JoinedDevice> _connectedDevices = [];
     private string? _selectedAddress;
     private BitmapImage? _qrCode;
     private string? _qrCodeDataUrl;
@@ -170,6 +171,15 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>已认领的角色，每个带「释放」：平板丢了 Cookie 认不回角色时，在电脑上放开它重新认领。</summary>
     public IReadOnlyList<JoinedRole> JoinedRoles { get => _joinedRoles; private set => SetProperty(ref _joinedRoles, value); }
+
+    /// <summary>所有已连过（含离线）平板设备列表，用于在电脑端按设备设/撤管理员。</summary>
+    public IReadOnlyList<JoinedDevice> ConnectedDevices { get => _connectedDevices; private set => SetProperty(ref _connectedDevices, value); }
+
+    public bool SetDeviceAdmin(string deviceId, bool isAdmin)
+    {
+        if (_server is not { } server) return false;
+        return server.Services.GetRequiredService<TabletSpikeState>().SetDeviceAdmin(deviceId, isAdmin);
+    }
     public BitmapImage? QrCode { get => _qrCode; private set => SetProperty(ref _qrCode, value); }
     public string? QrCodeDataUrl { get => _qrCodeDataUrl; private set => SetProperty(ref _qrCodeDataUrl, value); }
     public string? SelectedAddress
@@ -333,6 +343,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         {
             JoinedSummary = string.Empty;
             JoinedRoles = [];
+            ConnectedDevices = [];
             HasPrivateCards = false;
             AdminCount = 0;
             PrivateGrantStatus = string.Empty;
@@ -341,6 +352,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
         var state = server.Services.GetRequiredService<TabletSpikeState>();
         AdminCount = state.AdminCount;
+        ConnectedDevices = state.ConnectedDevices()
+            .Select(d => new JoinedDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online))
+            .ToArray();
         var privateCards = _content.Cards
             .Where(card => card.IsAvailable && _content.RequiresCardGrant(card.CardId))
             .Select(card => (card.CardId, Label: card.Label, RecipientRoleId: _content.GetCardRecipientRoleId(card.CardId)))
@@ -449,6 +463,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         LocalUrl = string.Empty;
         JoinedSummary = string.Empty;
         JoinedRoles = [];
+        ConnectedDevices = [];
         OnPropertyChanged(nameof(FloorQueue));
         AdminCount = 0;
         NotifyRunning();
@@ -539,3 +554,11 @@ public sealed record JoinedRole(
 {
     public string AdminLabel => IsAdmin ? "取消管理员" : "设为管理员";
 }
+
+/// <summary>电脑端显示的单个平板连接及管理员状态。</summary>
+public sealed record JoinedDevice(
+    string Id,
+    string Label,
+    string RoleName,
+    bool IsAdmin,
+    bool Online);
