@@ -40,7 +40,7 @@ export function resolveFakeAsset(key: string): ExpoImageSource | null {
     const idx = ((Number.parseInt(roleMatch[1]!, 10) - 1) % 12) + 1;
     return FAKE_ASSETS[`role_${idx}`] ?? FAKE_ASSETS.role_1!;
   }
-  const hbMatch = /^handbook_(\d+)$/.exec(key);
+  const hbMatch = /^(?:handbook|truth)_(\d+)$/.exec(key);
   if (hbMatch) {
     const idx = ((Number.parseInt(hbMatch[1]!, 10) - 1) % 4) + 1;
     return FAKE_ASSETS[`handbook_${idx}`] ?? FAKE_ASSETS.handbook_1!;

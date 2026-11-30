@@ -32,6 +32,7 @@ import { GlassSurface } from '../components/GlassSurface';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
+import { cardImageSource } from '../data/pageImages';
 import { cardFrontAspectRatio, type ClueCard } from '../data/models';
 import { getPref, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
@@ -239,7 +240,7 @@ export function CardsScreen() {
     if (selectedIndex < 0) return;
     const sources = visibleCards
       .slice(Math.max(0, selectedIndex - 4), Math.min(visibleCards.length, selectedIndex + 5))
-      .map((card) => app.cardImageSource(card.cardId, 'front'))
+      .map((card) => cardImageSource(app, card.cardId, 'front'))
       .filter((source) => source.kind === 'uri' && source.uri);
     const uris = sources.map((source) => source.uri!);
     const headers = sources.find((source) => source.headers)?.headers;
@@ -526,7 +527,7 @@ export function CardsScreen() {
                       {rowCards.map((item) => {
                         const view = app.cardView(item.cardId);
                         const side = item.hasBack && view.showBack ? 'back' : 'front';
-                        const src = resolveImageSource(app.cardImageSource(item.cardId, side));
+                        const src = resolveImageSource(cardImageSource(app, item.cardId, side));
                         return (
                           <Pressable
                             key={item.cardId}
@@ -727,7 +728,7 @@ export function CardsScreen() {
                       ]}
                     >
                       <NightFilterImage
-                        source={resolveImageSource(app.cardImageSource(c.cardId, 'front'))}
+                        source={resolveImageSource(cardImageSource(app, c.cardId, 'front'))}
                         nightMode={app.night}
                         contentFit="contain"
                         style={StyleSheet.absoluteFill}
@@ -800,8 +801,8 @@ function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
     };
   });
 
-  const frontSrc = resolveImageSource(app.cardImageSource(card.cardId, 'front'));
-  const backSrc = card.hasBack ? resolveImageSource(app.cardImageSource(card.cardId, 'back')) : null;
+  const frontSrc = resolveImageSource(cardImageSource(app, card.cardId, 'front'));
+  const backSrc = card.hasBack ? resolveImageSource(cardImageSource(app, card.cardId, 'back')) : null;
 
   return (
     <>
@@ -1251,7 +1252,7 @@ function FullscreenCardViewer({
   const app = useAppState();
   const palette = useTheme();
   const showBack = card.hasBack && app.cardView(card.cardId).showBack;
-  const src = resolveImageSource(app.cardImageSource(card.cardId, showBack ? 'back' : 'front'));
+  const src = resolveImageSource(cardImageSource(app, card.cardId, showBack ? 'back' : 'front'));
 
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);

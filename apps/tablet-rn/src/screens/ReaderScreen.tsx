@@ -28,6 +28,7 @@ import { GlassSurface } from '../components/GlassSurface';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { pageImageSource, pageImageUri } from '../data/pageImages';
 import { KINDS, shakeAt, type UnsealKind } from '../components/unseal/kinds';
 import { preloadUnsealSfx, playOpenSfx } from '../components/unseal/sfx';
 import { NumeralFill } from '../components/unseal/NumeralFill';
@@ -231,7 +232,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     const mod = getNativeImageViewerModule();
     const items = mod ? Array.from({ length: maxReadable }, (_, idx) => {
       const n = idx + 1;
-      const src = app.imageSource(`/tablet/${pageKind}/source/${n}?full=1`, `${pageKind}_${n}`);
+      const src = pageImageSource(app, pageKind, n, { full: true });
       return { uri: src.uri ?? '', headers: src.headers, aspectRatio: 0.68 };
     }) : [];
     viewerPending.current = true;
@@ -247,13 +248,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     ).finally(() => { viewerPending.current = false; });
   };
 
-  const pageUrlOf = (p: number) => {
-    const apiPath = `/tablet/${pageKind}/source/${p}`;
-    const local = app.localReaderUrl(apiPath);
-    if (local) return local;
-    const src = app.imageSource(apiPath, `${pageKind}_${p}`);
-    return src.uri ?? null;
-  };
+  const pageUrlOf = (p: number) => pageImageUri(app, pageKind, p);
 
   const fakeKeyOf = (p: number) => (pageKind === 'role' ? `role_${p}` : `handbook_${p}`);
 
@@ -287,7 +282,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
             const translateX = delta * sideOffset;
             const baseOpacity = penBarOpen ? 0.12 : 0.5;
             const src = resolveImageSource(
-              app.imageSource(`/tablet/${pageKind}/source/${p}`, fakeKeyOf(p)),
+              pageImageSource(app, pageKind, p),
             );
 
             return (
@@ -894,7 +889,7 @@ function FullscreenReaderOverlay({
   }));
 
   const fakeKey = pageKind === 'role' ? `role_${page}` : `handbook_${page}`;
-  const src = resolveImageSource(app.imageSource(`/tablet/${pageKind}/source/${page}?full=1`, fakeKey));
+  const src = resolveImageSource(pageImageSource(app, pageKind, page, { full: true }));
 
   return (
     <View style={styles.fsRoot}>

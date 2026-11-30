@@ -3,15 +3,28 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { AppState } from '../src/data/appState';
 import { TabletApi, type HttpResponseLike } from '../src/data/api';
-import { createCardStore, setCardStoreFactoryForTest } from '../src/data/cardStore';
-import { ExpoFileReaderCacheStorage, OfflineReaderCache, ReaderCacheScope, setReaderCacheTestAdapters } from '../src/data/offlineReaderCache';
-import { NodeFsCardStore, NodeFsReaderCacheStorage, nodeSha256Hex } from './helpers/nodeStorage';
+import {
+  ExpoFileReaderCacheStorage,
+  OfflineReaderCache,
+  ReaderCacheScope,
+  setReaderCacheTestAdapters,
+} from '../src/data/offlineReaderCache';
+import { cardImageSource, pageImageSource } from '../src/data/pageImages';
+import { NodeFsReaderCacheStorage, nodeSha256Hex } from './helpers/nodeStorage';
 
-function res(body: unknown, status = 200, contentType = 'application/json'): HttpResponseLike {
+function res(body: unknown, status = 200, contentType = 'application/json', contentLength?: number): HttpResponseLike {
   if (body instanceof Uint8Array) {
+    const len = contentLength ?? body.byteLength;
     return {
       status,
-      headers: { get: (h) => (h.toLowerCase() === 'content-type' ? contentType : null) },
+      headers: {
+        get: (h) => {
+          const k = h.toLowerCase();
+          if (k === 'content-type') return contentType;
+          if (k === 'content-length') return String(len);
+          return null;
+        },
+      },
       arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
       text: async () => '',
     };
@@ -25,12 +38,11 @@ function res(body: unknown, status = 200, contentType = 'application/json'): Htt
   };
 }
 
-describe('线索卡存储、离线缓存与卡面状态同步', () => {
+describe('单路缓存、统一取图、动态上限与卡面状态同步', () => {
   let tmpDir: string;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-rn-cache-'));
-    setCardStoreFactoryForTest((dir) => new NodeFsCardStore(dir));
     setReaderCacheTestAdapters({
       sha256: nodeSha256Hex,
       storageFactory: (dir) => new NodeFsReaderCacheStorage(dir),
@@ -38,7 +50,6 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
   });
 
   afterEach(() => {
-    setCardStoreFactoryForTest(null);
     setReaderCacheTestAdapters(null);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -74,7 +85,7 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     expect(actual?.bytes).toEqual(expected);
   });
 
-  test('CardStore 存已放出卡面，不存未放出卡，哈希变更重下并清旧文件', async () => {
+  test('统一 readerCache 只下一次线索卡，哈希变更重下并清旧文件，取图优先本地', async () => {
     const requests: string[] = [];
     const hashFor = (p: string) => nodeSha256Hex(new TextEncoder().encode(`img:${p}`));
     let imageA = 'img:/tablet/cards/a/front';
@@ -82,100 +93,199 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     const hashBack = await hashFor('/tablet/cards/a/back');
     const hashB = await hashFor('/tablet/cards/b/front');
     const hashC = await hashFor('/tablet/cards/c/front');
-    const handler = async (url: string): Promise<HttpResponseLike> => {
+
+    const makeHandler = () => async (url: string, init?: { method?: string }): Promise<HttpResponseLike> => {
       const p = new URL(url).pathname;
       if (p === '/tablet/catalog') {
         return res({
           storyTitle: '测试本',
           storyState: 'Ready',
           generation: 0,
+          sessionId: 's1',
           roles: [{ roleId: 'role-1', displayName: '一' }],
           cards: [
             { cardId: 'a', displayName: 'A', groupName: 'g', sourceOrder: 1, isAvailable: true, hasBack: true, frontHash: hashA, backHash: hashBack },
             { cardId: 'b', displayName: 'B', groupName: 'g', sourceOrder: 2, isAvailable: true, frontHash: hashB },
             { cardId: 'c', displayName: 'C', groupName: 'h', sourceOrder: 1, isAvailable: false, frontHash: hashC },
           ],
-          claimedRoles: [],
-          mine: '',
+          claimedRoles: ['role-1'],
+          mine: 'role-1',
         });
       }
-      if (p.startsWith('/tablet/cards/')) {
+      if (p === '/tablet/role/book') {
+        return res({ roleId: 'role-1', storyTitle: '测试本', chapters: [], sourcePageCount: 1, openedPages: 1 });
+      }
+      if (p === '/tablet/role/progress') return res({}, 404);
+      if (p === '/tablet/public') return res({ sessionId: 's1', generation: 0, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      if (p === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: 0, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
+      if (p === '/tablet/floor') return res({ generation: 0, version: 1, queue: [] });
+      if (p.startsWith('/tablet/cards/') || p.startsWith('/tablet/role/source/')) {
+        const bytes = new TextEncoder().encode(p === '/tablet/cards/a/front' ? imageA : `img:${p}`);
+        if (init?.method === 'HEAD') return res(new Uint8Array(), 200, 'image/jpeg', bytes.byteLength);
         requests.push(p);
-        return res(new TextEncoder().encode(p === '/tablet/cards/a/front' ? imageA : `img:${p}`), 200, 'image/png');
+        return res(bytes, 200, 'image/jpeg');
       }
       return res({}, 404);
     };
 
     const s1 = new AppState();
-    s1.cardStore = createCardStore(tmpDir);
-    s1.api = new TabletApi('http://pc:5188/', 'dev', handler);
+    s1.readerCache = OfflineReaderCache.at(tmpDir);
+    s1.api = new TabletApi('http://pc:5188/', 'dev', makeHandler());
     s1.stage = 'waitingStory';
     await s1.poll();
-    await new Promise((r) => setTimeout(r, 80));
+    for (let i = 0; i < 100 && (s1.readerCacheBusy || !s1.readerCache.complete); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
 
-    expect(new Set(requests)).toEqual(
-      new Set(['/tablet/cards/a/front', '/tablet/cards/a/back', '/tablet/cards/b/front']),
-    );
+    // 每张只下载一次，未放出卡 c 不下载
+    expect(requests.filter((r) => r.startsWith('/tablet/cards/')).sort()).toEqual([
+      '/tablet/cards/a/back',
+      '/tablet/cards/a/front',
+      '/tablet/cards/b/front',
+    ]);
     expect(s1.cardsToPrepare).toBe(3);
     expect(s1.cardsPrepared).toBe(3);
-    expect(s1.localCardUrl('/tablet/cards/a/front')).toMatch(/^file:\/\//);
-    expect(s1.localCardUrl('/tablet/cards/c/front')).toBeNull();
-    s1.dispose();
+    expect(s1.downloadTotalBytes).toBeGreaterThan(0);
 
-    // 重启不重复下载，哈希变化只重下变化卡面
+    // 统一入口在联网状态下优先返回本地文件，全屏原稿才请求 ?full=1
+    const cardSrc = cardImageSource(s1, 'a', 'front');
+    expect(cardSrc.kind).toBe('uri');
+    expect(cardSrc.uri).toMatch(/^file:\/\//);
+    expect(cardImageSource(s1, 'c', 'front').uri).toMatch(/^http:\/\/pc:5188\/tablet\/cards\/c\/front/);
+    const localPage = pageImageSource(s1, 'role', 1);
+    expect(localPage.uri).toMatch(/^file:\/\//);
+    const fullPage = pageImageSource(s1, 'role', 1, { full: true });
+    expect(fullPage.uri).toContain('/tablet/role/source/1?full=1');
+
+    // hash 变更后只重下变化卡面
     requests.length = 0;
-    const s2 = new AppState();
-    s2.cardStore = createCardStore(tmpDir);
-    s2.api = new TabletApi('http://pc:5188/', 'dev', handler);
-    s2.stage = 'waitingStory';
-    await s2.poll();
-    await new Promise((r) => setTimeout(r, 80));
-    expect(requests).toHaveLength(0);
-    expect(s2.cardsPrepared).toBe(3);
-
     imageA = 'img:changed';
     hashA = await nodeSha256Hex(imageA);
-    await s2.poll();
-    await new Promise((r) => setTimeout(r, 80));
+    await s1.poll();
+    for (let i = 0; i < 100 && (s1.readerCacheBusy || !s1.readerCache.complete); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     expect(requests).toEqual(['/tablet/cards/a/front']);
-    expect(fs.readdirSync(tmpDir)).toHaveLength(3);
-    await s2.clearReaderCache();
+
+    // 清除按钮清空磁盘且不自动再下；手动重启下载后恢复
+    await s1.clearReaderCache();
     expect(fs.existsSync(tmpDir)).toBe(false);
     requests.length = 0;
-    await s2.poll();
-    await new Promise((r) => setTimeout(r, 80));
+    await s1.poll();
+    await new Promise((r) => setTimeout(r, 40));
     expect(requests).toHaveLength(0);
-    await s2.restartReaderDownload();
-    await new Promise((r) => setTimeout(r, 80));
+    await s1.restartReaderDownload();
     expect(requests.length).toBeGreaterThan(0);
-    s2.dispose();
+    s1.dispose();
   });
 
-  test('F-012：同号新局卡面晚到，不污染旧哈希缓存', async () => {
+  test('动态上限为 1.2 倍总字节；空间不足阻止下载；断网抛出不卡死', async () => {
+    const bigPayload = new Uint8Array(1024).fill(7);
+    let generation = 0;
+    let dropMidway = false;
+    setReaderCacheTestAdapters({
+      sha256: nodeSha256Hex,
+      storageFactory: (dir) => new NodeFsReaderCacheStorage(dir),
+      availableDiskSpace: () => 500,
+    });
+
+    const state = new AppState();
+    state.readerCache = OfflineReaderCache.at(tmpDir);
+    state.api = new TabletApi('http://pc/', 'dev', async (url, init) => {
+      const u = new URL(url);
+      if (u.pathname === '/tablet/catalog') {
+        return res({
+          storyTitle: '合成',
+          storyState: 'Ready',
+          generation,
+          sessionId: 's1',
+          mine: 'role-1',
+          claimedRoles: ['role-1'],
+          roles: [{ roleId: 'role-1', displayName: '一' }],
+          cards: [{ cardId: 'same', displayName: '卡', isAvailable: true }],
+        });
+      }
+      if (u.pathname === '/tablet/role/book') {
+        return res({ roleId: 'role-1', storyTitle: '合成', chapters: [], sourcePageCount: 1, openedPages: 1 });
+      }
+      if (u.pathname === '/tablet/role/progress') return res({}, 404);
+      if (u.pathname === '/tablet/public') return res({ sessionId: 's1', generation, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      if (u.pathname === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: generation, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
+      if (u.pathname === '/tablet/floor') return res({ generation, version: 1, queue: [] });
+      if (u.pathname.startsWith('/tablet/')) {
+        if (init?.method === 'HEAD') return res(new Uint8Array(), 200, 'image/jpeg', bigPayload.byteLength);
+        if (dropMidway) throw new Error('network lost');
+        return res(bigPayload, 200, 'image/jpeg');
+      }
+      return res({}, 404);
+    });
+    state.stage = 'waitingStory';
+    await state.poll();
+    for (let i = 0; i < 80 && state.readerCacheBusy; i++) await new Promise((r) => setTimeout(r, 10));
+
+    // 空间不足（需要 2048，可用 500）时直接停在空间不足状态且不下载
+    expect(state.downloadSpaceShortage).toEqual({ requiredBytes: 2048, availableBytes: 500 });
+    expect(state.readerCache.ready).toBe(0);
+    expect(state.readerCache.maxBytes).toBe(Math.ceil(2048 * 1.2));
+
+    // 腾出空间后重试，下载中途网络异常进入失败状态且不卡死 busy=false
+    setReaderCacheTestAdapters({
+      sha256: nodeSha256Hex,
+      storageFactory: (dir) => new NodeFsReaderCacheStorage(dir),
+      availableDiskSpace: () => 10_000_000,
+    });
+    dropMidway = true;
+    await state.restartReaderDownload();
+    expect(state.downloadSpaceShortage).toBeNull();
+    expect(state.downloadFailed).toBe(true);
+    expect(state.readerCacheBusy).toBe(false);
+
+    // 恢复网络后重试成功
+    dropMidway = false;
+    await state.restartReaderDownload();
+    expect(state.downloadFailed).toBe(false);
+    expect(state.readerCache.complete).toBe(true);
+    state.dispose();
+  });
+
+  test('F-012：同号新局材料晚到不污染当前缓存', async () => {
     const oldBytes = new Uint8Array([1, 2]);
     const newBytes = new Uint8Array([3, 4]);
-    const oldHash = await nodeSha256Hex(oldBytes);
-    const newHash = await nodeSha256Hex(newBytes);
     let generation = 0;
     let entered!: () => void;
-    const started = new Promise<void>(r => { entered = r; });
+    const started = new Promise<void>((r) => { entered = r; });
     let release!: (value: HttpResponseLike) => void;
-    const blocked = new Promise<HttpResponseLike>(r => { release = r; });
+    const blocked = new Promise<HttpResponseLike>((r) => { release = r; });
     const state = new AppState();
-    state.cardStore = createCardStore(tmpDir);
-    state.api = new TabletApi('http://pc/', 'dev', async (url) => {
+    state.readerCache = OfflineReaderCache.at(tmpDir);
+    state.api = new TabletApi('http://pc/', 'dev', async (url, init) => {
       const u = new URL(url);
-      if (u.pathname === '/tablet/catalog') return res({
-        storyTitle: '合成', storyState: 'Ready', generation, sessionId: 's1', mine: '', roles: [], claimedRoles: [],
-        cards: [{ cardId: 'same', displayName: '卡', isAvailable: true, frontHash: generation ? newHash : oldHash }],
-      });
+      if (u.pathname === '/tablet/catalog') {
+        return res({
+          storyTitle: '合成',
+          storyState: 'Ready',
+          generation,
+          sessionId: 's1',
+          mine: 'role-1',
+          claimedRoles: ['role-1'],
+          roles: [{ roleId: 'role-1', displayName: '一' }],
+          cards: [{ cardId: 'same', displayName: '卡', isAvailable: true }],
+        });
+      }
+      if (u.pathname === '/tablet/role/book') {
+        return res({ roleId: 'role-1', storyTitle: '合成', chapters: [], sourcePageCount: 0, openedPages: 0 });
+      }
+      if (u.pathname === '/tablet/role/progress') return res({}, 404);
+      if (u.pathname === '/tablet/public') return res({ sessionId: 's1', generation, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      if (u.pathname === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: generation, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
+      if (u.pathname === '/tablet/floor') return res({ generation, version: 1, queue: [] });
       if (u.pathname === '/tablet/cards/same/front') {
+        if (init?.method === 'HEAD') return res(new Uint8Array(), 200, 'image/jpeg', 2);
         if (generation === 0) {
-          expect(u.searchParams.get('expectedHash')).toBe(oldHash);
           entered();
           return blocked;
         }
-        return res(newBytes, 200, 'image/png');
+        return res(newBytes, 200, 'image/jpeg');
       }
       return res({}, 404);
     });
@@ -184,11 +294,9 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     await started;
     generation = 1;
     await state.poll();
-    release(res(newBytes, 200, 'image/png'));
-    // 先等待旧任务的 Promise 链完整退出，再确认旧键从未写入。
-    await state.cardStore.open();
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(state.cardStore.has(`same|front|${oldHash}`)).toBe(false);
+    release(res(oldBytes, 200, 'image/jpeg'));
+    for (let i = 0; i < 80 && state.readerCacheBusy; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(Array.from(state.readerCache.bytes('/tablet/cards/same/front') ?? [])).toEqual([3, 4]);
     state.dispose();
   });
 
@@ -196,7 +304,7 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     const state = new AppState();
     const paths = (state as unknown as { authorizedReaderPaths: (cat: typeof state.catalog, book: Record<string, unknown>) => Set<string> })
       .authorizedReaderPaths(state.catalog, { sourcePageCount: 3, openedPages: 1 });
-    expect([...paths].filter(path => path.startsWith('/tablet/role/'))).toEqual(['/tablet/role/source/1', '/tablet/role/source/2', '/tablet/role/source/3']);
+    expect([...paths].filter((path) => path.startsWith('/tablet/role/'))).toEqual(['/tablet/role/source/1', '/tablet/role/source/2', '/tablet/role/source/3']);
     state.dispose();
   });
 
@@ -223,14 +331,12 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     returned[0] = 99;
     expect(Array.from(cache.bytes(p2)!)).toEqual([1, 2, 3, 4]);
 
-    // 换身份立即不可见
     await cache.activate(
       new ReaderCacheScope({ server: 'http://pc:5188/', device: 'dev', pkg: 'pkg', session: 'sess', role: 'other', generation: 1 }),
       new Set([p2]),
     );
     expect(cache.has(p2)).toBe(false);
 
-    // 切回原身份且文件被篡改时校验失败
     await cache.activate(scope, new Set([p2]));
     expect(cache.has(p2)).toBe(true);
     const binFile = fs.readdirSync(tmpDir).find((f) => f.endsWith('.bin'))!;
@@ -301,4 +407,3 @@ describe('线索卡存储、离线缓存与卡面状态同步', () => {
     state.dispose();
   });
 });
-

@@ -227,6 +227,15 @@ export class TabletApi {
     return new Uint8Array(buf);
   }
 
+  async contentLength(path: string): Promise<number | null> {
+    const response = await this.request('HEAD', path, { timeoutMs: 8000 });
+    if (response.status !== 200) return null;
+    const raw = response.headers.get('content-length');
+    if (!raw) return null;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+
   imageSource(path: string): { uri: string; headers: Record<string, string> } {
     return {
       uri: this.resolve(path),

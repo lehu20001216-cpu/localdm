@@ -5,6 +5,7 @@ import Animated, { interpolate, runOnJS, type SharedValue, useAnimatedStyle, use
 import { GlassSurface } from '../components/GlassSurface';
 import { bookLayers, bookPair } from '../data/bookLayout';
 import { resolveImageSource } from '../data/fakeAssets';
+import { pageImageSource } from '../data/pageImages';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
@@ -33,7 +34,7 @@ function MovingPage({ page, current, count, opened, isRole, kind, width, height,
       opacity: interpolate(progress.value, [0, 1], [delta === 0 ? 1 : 0.5, inPair ? 1 : 0]),
     };
   });
-  const source = resolveImageSource(app.imageSource(`/tablet/${kind}/source/${page}`, `${kind}_${page}`));
+  const source = resolveImageSource(pageImageSource(app, kind, page));
   return <Animated.View style={[styles.page, { backgroundColor: palette.deep }, style]}>
     {isRole && page > opened ? <View style={StyleSheet.absoluteFill} /> : <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" />}
   </Animated.View>;

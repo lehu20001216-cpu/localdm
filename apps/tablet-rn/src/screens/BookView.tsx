@@ -6,6 +6,7 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSequence, with
 import { GlassSurface } from '../components/GlassSurface';
 import { bookLayers, bookPair, limitBookPage, pageAtPosition } from '../data/bookLayout';
 import { resolveImageSource } from '../data/fakeAssets';
+import { pageImageSource } from '../data/pageImages';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
@@ -43,7 +44,7 @@ export function BookView({ page, pageCount, opened, isRole, pageKind, width, hei
     if (Math.abs(e.translationX) > 50) runOnJS(select)(Math.max(1, Math.min(pageCount, page + (e.translationX < 0 ? 2 : -2))));
   });
   const dots = Gesture.Pan().minDistance(0).onBegin(e => { runOnJS(setDragging)(true); runOnJS(select)(pageAtPosition(e.x - 18, barWidth - 36, pageCount)); }).onUpdate(e => runOnJS(select)(pageAtPosition(e.x - 18, barWidth - 36, pageCount))).onFinalize(() => runOnJS(setDragging)(false));
-  const showPage = (n: number | null) => n === null ? null : n > opened && isRole ? <View style={[StyleSheet.absoluteFill, { backgroundColor: palette.deep }]} /> : <Image source={resolveImageSource(app.imageSource(`/tablet/${pageKind}/source/${n}`, `${pageKind}_${n}`))} style={StyleSheet.absoluteFill} contentFit="cover" />;
+  const showPage = (n: number | null) => n === null ? null : n > opened && isRole ? <View style={[StyleSheet.absoluteFill, { backgroundColor: palette.deep }]} /> : <Image source={resolveImageSource(pageImageSource(app, pageKind, n))} style={StyleSheet.absoluteFill} contentFit="cover" />;
   const sheetW = width * 0.36;
   return <GestureDetector gesture={Gesture.Simultaneous(pinch, swipe)}><Animated.View style={styles.root}>
     <View style={{ flexDirection: 'row', height: height * 0.75 }}>

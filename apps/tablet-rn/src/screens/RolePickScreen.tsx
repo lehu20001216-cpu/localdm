@@ -9,6 +9,7 @@ import { GlassModal } from '../components/GlassModal';
 import { GlassSurface } from '../components/GlassSurface';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
+import { roleIntroImageSource } from '../data/pageImages';
 import type { Role } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
@@ -47,7 +48,7 @@ export function RolePickScreen() {
     roles[0] ??
     null;
   const introImageSource = introRole?.publicImageUrl
-    ? resolveImageSource(app.imageSource(introRole.publicImageUrl, ''))
+    ? resolveImageSource(roleIntroImageSource(app, introRole.roleId, introRole.publicImageUrl))
     : null;
 
   const selectedTaken = selectedRole ? !app.ownsOrFree(selectedRole.roleId) : true;
@@ -273,7 +274,7 @@ function PosterCard({
 
   const imageUrl = role.publicImageUrl ?? null;
   const imgSrc = imageUrl && failedPortraitUrl !== imageUrl
-    ? resolveImageSource(app.imageSource(imageUrl, ''))
+    ? resolveImageSource(roleIntroImageSource(app, role.roleId, imageUrl))
     : null;
 
   return (

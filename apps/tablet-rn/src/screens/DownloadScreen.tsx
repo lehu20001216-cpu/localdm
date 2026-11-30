@@ -1,20 +1,81 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { GlassSurface } from '../components/GlassSurface';
+import Animated, {
+  runOnJS,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { AppIcon } from '../components/AppIcon';
 import { useAppState } from '../data/AppStateContext';
-import { estimateReaderCacheSeconds, readerCacheProgress } from '../data/readerCacheProgress';
+import { resolveImageSource } from '../data/fakeAssets';
+import { pageImageSource } from '../data/pageImages';
+import {
+  estimateReaderCacheSeconds,
+  formatCoarseEta,
+  readerCacheProgress,
+} from '../data/readerCacheProgress';
 import { useTheme } from '../theme/ThemeContext';
+
+function formatMb(bytes: number): string {
+  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+}
 
 export function DownloadScreen() {
   const app = useAppState();
   const palette = useTheme();
   const cache = app.readerCache;
-  const progress = cache.total ? cache.ready / cache.total : 0;
   const categories = readerCacheProgress(cache.authorizedPaths, cache.readyPaths);
-  const seconds = estimateReaderCacheSeconds(Date.now() - app.downloadStartedAt, cache.usedBytes, 0, cache.ready, cache.total);
-  const estimatedBytes = cache.ready ? cache.usedBytes * cache.total / cache.ready : 0;
-  const cover = app.imageSource('/tablet/role/source/1', 'role_1');
+  const totalBytes = app.downloadTotalBytes;
+  const downloadedBytes = cache.usedBytes;
+  const rawFraction =
+    totalBytes > 0
+      ? Math.min(1, downloadedBytes / totalBytes)
+      : cache.total > 0
+        ? cache.ready / cache.total
+        : 0;
+
+  // 单调递增，避免下载过程中数字来回跳
+  const highWaterRef = useRef(0);
+  if (downloadedBytes === 0 && cache.ready === 0) {
+    highWaterRef.current = 0;
+  }
+  const targetPct = Math.max(highWaterRef.current, Math.min(100, Math.round(rawFraction * 100)));
+  highWaterRef.current = targetPct;
+
+  const animPct = useSharedValue(targetPct);
+  const [displayPct, setDisplayPct] = useState(targetPct);
+
+  useEffect(() => {
+    animPct.value = withTiming(targetPct, { duration: 300 });
+  }, [targetPct, animPct]);
+
+  useAnimatedReaction(
+    () => Math.round(animPct.value),
+    (next, prev) => {
+      if (next !== prev) {
+        runOnJS(setDisplayPct)(next);
+      }
+    },
+  );
+
+  const barFillStyle = useAnimatedStyle(() => ({
+    width: `${Math.max(0, Math.min(100, animPct.value))}%`,
+  }));
+
+  const seconds = estimateReaderCacheSeconds(
+    Date.now() - app.downloadStartedAt,
+    downloadedBytes,
+    totalBytes,
+    cache.ready,
+    cache.total,
+  );
+  const etaText = formatCoarseEta(seconds);
+  const coverSrc = resolveImageSource(pageImageSource(app, 'role', 1));
+  const shortage = app.downloadSpaceShortage;
+  const disconnected = !app.online || (!cache.busy && (app.downloadFailed || cache.lastError !== null));
 
   useEffect(() => {
     if (!cache.complete) return;
@@ -22,31 +83,280 @@ export function DownloadScreen() {
     return () => clearTimeout(timer);
   }, [app, cache.complete]);
 
-  return <View style={[styles.root, { backgroundColor: palette.bg }]}>
-    <View style={styles.cover}>
-      {cover.kind === 'uri' && <Image source={{ uri: cover.uri, headers: cover.headers }} style={StyleSheet.absoluteFill} contentFit="contain" />}
-      <View style={[styles.shade, { height: `${(1 - progress) * 100}%` }]} />
+  return (
+    <View style={[styles.root, { backgroundColor: palette.bg }]}>
+      <View style={styles.cover}>
+        {coverSrc ? (
+          <Image source={coverSrc} style={StyleSheet.absoluteFill} contentFit="cover" />
+        ) : null}
+        {!shortage && !cache.complete ? (
+          <View style={[styles.shade, { height: `${Math.max(0, 100 - displayPct)}%` }]} />
+        ) : null}
+      </View>
+
+      <View style={styles.panel}>
+        {shortage ? (
+          <>
+            <Text style={[styles.title, { color: palette.ink }]}>平板空间不够</Text>
+            <Text style={[styles.metaText, { color: palette.ink3 }]}>
+              这本剧本需要 <Text style={{ color: palette.ink, fontWeight: '600' }}>{formatMb(shortage.requiredBytes)}</Text>
+              ，平板只剩 <Text style={{ color: palette.ink, fontWeight: '600' }}>{formatMb(shortage.availableBytes)}</Text> 可用。
+            </Text>
+            <Text style={[styles.metaText, { color: palette.ink3, marginTop: 6 }]}>
+              到 iPad「设置 › 通用 › iPad 储存空间」清一点，或者先不存、连着电脑看。
+            </Text>
+            <View style={styles.actionRow}>
+              <Pressable
+                onPress={() => void app.restartReaderDownload()}
+                style={[styles.btn, { backgroundColor: palette.brass }]}
+              >
+                <Text style={[styles.btnText, { color: palette.on, fontWeight: '600' }]}>清理后重新检查</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => app.skipDownload()}
+                style={[styles.btn, { borderColor: palette.glassBorder, borderWidth: 1, backgroundColor: palette.panel }]}
+              >
+                <Text style={[styles.btnText, { color: palette.ink }]}>连着电脑看</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : cache.complete ? (
+          <>
+            <View style={[styles.okBig, { borderColor: palette.ok }]}>
+              <AppIcon name="check" size={26} color={palette.ok} />
+            </View>
+            <Text style={[styles.title, { color: palette.ink, marginTop: 12 }]}>都存好了</Text>
+            <Text style={[styles.metaText, { color: palette.ink3, marginBottom: 12 }]}>
+              断网也能看角色本、手册、真相和线索。
+            </Text>
+            {renderCategoryRows(categories, palette)}
+          </>
+        ) : disconnected ? (
+          <>
+            <Text style={[styles.title, { color: palette.ink }]}>和电脑断开了</Text>
+            <View style={styles.pctRow}>
+              <Text style={[styles.percent, { color: palette.ink2 }]}>{displayPct}</Text>
+              <Text style={[styles.percentUnit, { color: palette.ink2 }]}>%</Text>
+            </View>
+            <View style={[styles.bar, { backgroundColor: palette.line }]}>
+              <Animated.View style={[{ height: '100%', backgroundColor: palette.ink3 }, barFillStyle]} />
+            </View>
+            <View style={styles.metaSp}>
+              <Text style={{ color: palette.ink3, fontSize: 14 }}>
+                {formatMb(downloadedBytes)}{totalBytes > 0 ? ` / ${formatMb(totalBytes)}` : ''} 已存好
+              </Text>
+              <Text style={{ color: palette.warn, fontSize: 14 }}>连上后自动接着下</Text>
+            </View>
+            <View style={styles.catList}>{renderCategoryRows(categories, palette)}</View>
+            <View style={styles.actionRow}>
+              <Pressable
+                onPress={() => void app.restartReaderDownload()}
+                style={[styles.btn, { backgroundColor: palette.brass }]}
+              >
+                <Text style={[styles.btnText, { color: palette.on, fontWeight: '600' }]}>重试</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => app.skipDownload()}
+                style={[styles.btn, { borderColor: palette.glassBorder, borderWidth: 1, backgroundColor: palette.panel }]}
+              >
+                <Text style={[styles.btnText, { color: palette.ink }]}>先看已存的</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            <Text style={[styles.title, { color: palette.ink }]}>把剧本存到这台平板</Text>
+            <View style={styles.pctRow}>
+              <Text style={[styles.percent, { color: palette.brass }]}>{displayPct}</Text>
+              <Text style={[styles.percentUnit, { color: palette.brass }]}>%</Text>
+            </View>
+            <View style={[styles.bar, { backgroundColor: palette.line }]}>
+              <Animated.View style={[{ height: '100%', backgroundColor: palette.brass }, barFillStyle]} />
+            </View>
+            <View style={styles.metaSp}>
+              <Text style={{ color: palette.ink3, fontSize: 14 }}>
+                {formatMb(downloadedBytes)}{totalBytes > 0 ? ` / ${formatMb(totalBytes)}` : ''}
+              </Text>
+              {etaText ? <Text style={{ color: palette.ink3, fontSize: 14 }}>{etaText}</Text> : null}
+            </View>
+            <View style={styles.catList}>{renderCategoryRows(categories, palette)}</View>
+            <Pressable
+              onPress={() => app.skipDownload()}
+              style={[styles.wideBtn, { backgroundColor: palette.brass }]}
+            >
+              <Text style={[styles.wideBtnText, { color: palette.on }]}>先进去看，后台接着下</Text>
+            </Pressable>
+          </>
+        )}
+      </View>
     </View>
-    <GlassSurface style={styles.panel}>
-      <Text style={[styles.title, { color: palette.ink }]}>{!app.online ? '和电脑断开了' : cache.complete ? '✓ 都存好了' : '把剧本存到这台平板'}</Text>
-      {cache.complete ? <Text style={{ color: palette.ink2 }}>断网也能看角色本、手册、真相和线索。主持人之后发的新线索，连着网会自动存下来。</Text> : <>
-        <Text style={[styles.percent, { color: app.online ? palette.brass : palette.ink3 }]}>{Math.round(progress * 100)}%</Text>
-        <View style={[styles.bar, { backgroundColor: palette.line }]}><View style={{ width: `${progress * 100}%`, height: '100%', backgroundColor: app.online ? palette.brass : palette.ink3 }} /></View>
-        <Text style={{ color: palette.ink2 }}>{(cache.usedBytes / 1048576).toFixed(1)} MB / 约 {(estimatedBytes / 1048576).toFixed(1)} MB · {!app.online ? '连上后自动接着下' : seconds === null ? '正在估算' : `还要约 ${seconds} 秒`}</Text>
-        {([['role', '角色本'], ['handbook', '流程手册'], ['truth', '真相复盘'], ['cards', '线索卡']] as const).map(([key, label]) => <Text key={key} style={{ color: categories[key].ready === categories[key].total ? palette.ok : palette.ink2, marginTop: 10 }}>{label}　{categories[key].ready} / {categories[key].total}{categories[key].ready === categories[key].total ? ' ✓' : ''}</Text>)}
-        {cache.lastError && <Text style={{ color: palette.warn }}>{cache.lastError}</Text>}
-        {!cache.busy && app.online && <Pressable onPress={() => void app.restartReaderDownload()}><Text style={[styles.button, { color: palette.brass }]}>重试</Text></Pressable>}
-        <Pressable onPress={() => app.skipDownload()}><Text style={[styles.button, { color: palette.brass }]}>{app.online ? '先进去看，后台接着下' : '先看已存的'}</Text></Pressable>
-      </>}
-      <Text style={{ color: palette.ink3, marginTop: 18 }}>不需要时可以在「阅读设置」里一键清除。</Text>
-    </GlassSurface>
-  </View>;
+  );
+}
+
+function renderCategoryRows(
+  categories: ReturnType<typeof readerCacheProgress>,
+  palette: ReturnType<typeof useTheme>,
+) {
+  return (['role', 'handbook', 'truth', 'cards'] as const).map((key) => {
+    const label =
+      key === 'role'
+        ? '角色本'
+        : key === 'handbook'
+          ? '流程手册'
+          : key === 'truth'
+            ? '真相复盘'
+            : '线索卡';
+    const item = categories[key];
+    const done = item.ready === item.total;
+    const pct = item.total > 0 ? Math.min(100, (item.ready / item.total) * 100) : 100;
+    return (
+      <View key={key} style={styles.catRow}>
+        <Text style={[styles.catLabel, { color: palette.ink2 }]}>{label}</Text>
+        <View style={[styles.catTrack, { backgroundColor: palette.line }]}>
+          <View style={[styles.catFill, { width: `${pct}%`, backgroundColor: palette.ok }]} />
+        </View>
+        <View style={styles.catRight}>
+          {done ? (
+            <View style={[styles.okSmall, { borderColor: palette.ok }]}>
+              <AppIcon name="check" size={12} color={palette.ok} />
+            </View>
+          ) : (
+            <Text style={{ color: palette.ink3, fontSize: 14, fontVariant: ['tabular-nums'] }}>
+              {item.ready} / {item.total}
+            </Text>
+          )}
+        </View>
+      </View>
+    );
+  });
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 36, gap: 32 },
-  cover: { width: '38%', height: '85%', overflow: 'hidden', backgroundColor: '#211217' },
-  shade: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.65)' },
-  panel: { width: '50%', padding: 30 }, title: { fontSize: 26, marginBottom: 16 }, percent: { fontSize: 52 },
-  bar: { height: 6, borderRadius: 3, overflow: 'hidden', marginBottom: 12 }, button: { fontSize: 16, marginTop: 20 },
+  root: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 80,
+    gap: 56,
+  },
+  cover: {
+    width: 396,
+    height: 600,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#211217',
+  },
+  shade: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  panel: {
+    flex: 1,
+    maxWidth: 470,
+    gap: 12,
+  },
+  title: {
+    fontSize: 26,
+    fontWeight: '500',
+  },
+  pctRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+  },
+  percent: {
+    fontSize: 64,
+    fontWeight: '300',
+    lineHeight: 68,
+    fontVariant: ['tabular-nums'],
+  },
+  percentUnit: {
+    fontSize: 24,
+    marginLeft: 4,
+  },
+  bar: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  metaSp: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  metaText: {
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  catList: {
+    gap: 10,
+    marginTop: 4,
+  },
+  catRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  catLabel: {
+    width: 72,
+    fontSize: 14,
+  },
+  catTrack: {
+    flex: 1,
+    height: 2,
+    borderRadius: 1,
+    overflow: 'hidden',
+  },
+  catFill: {
+    height: '100%',
+  },
+  catRight: {
+    width: 60,
+    alignItems: 'flex-end',
+  },
+  okSmall: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  okBig: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wideBtn: {
+    height: 50,
+    borderRadius: 25,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 14,
+  },
+  wideBtnText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  btn: {
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnText: {
+    fontSize: 15,
+  },
 });

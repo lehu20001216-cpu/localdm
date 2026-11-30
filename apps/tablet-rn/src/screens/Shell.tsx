@@ -32,6 +32,7 @@ import { SideDrawer, toggleDrawerTab, setDrawerTab } from '../components/SideDra
 import { useAndroidBack } from '../components/androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
+import { cardImageSource, pageImageSource } from '../data/pageImages';
 import { getPref, removePref, setPref } from '../data/storage';
 import type { Section } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
@@ -106,13 +107,13 @@ export function Shell() {
     if (app.section === 'book') {
       if (app.page > app.openedPages) return null;
       return resolveImageSource(
-        app.imageSource(`/tablet/role/source/${app.page}`, `role_${app.page}`),
+        pageImageSource(app, 'role', app.page),
       );
     }
     if (app.section === 'cards') {
       const firstCard = app.catalog.cards.find((c) => c.isAvailable);
       if (firstCard) {
-        return resolveImageSource(app.cardImageSource(firstCard.cardId, 'front'));
+        return resolveImageSource(cardImageSource(app, firstCard.cardId, 'front'));
       }
     }
     return null;
