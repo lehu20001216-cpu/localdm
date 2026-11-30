@@ -11,6 +11,12 @@ if ($Stop) {
     exit
 }
 New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
+# 令牌写入前开的终端（含 AI 会话）不带 EXPO_TOKEN，Expo Go 会报 CLI 未登录：从用户环境变量补上，并先核对身份
+if (-not $env:EXPO_TOKEN) { $env:EXPO_TOKEN = [Environment]::GetEnvironmentVariable('EXPO_TOKEN', 'User') }
+if (-not $env:EXPO_TOKEN) { throw '没有 EXPO_TOKEN：先把 Expo 令牌写进用户环境变量 EXPO_TOKEN' }
+$who = (& npx expo whoami 2>&1 | Select-Object -Last 1)
+if ("$who" -notmatch 'xburner') { throw "Expo CLI 登录身份不对（whoami：$who），令牌可能失效" }
+"Expo CLI 已登录：$who"
 $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "npx expo start --lan > `"$log`" 2>&1" -WorkingDirectory $root -WindowStyle Hidden -PassThru
 $p.Id | Set-Content $pidFile
 

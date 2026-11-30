@@ -47,4 +47,6 @@
 - 提交钩子按「引用改动类型的测试文件」挑测试，只认名字直接引用 → 间接用到的测试漏掉，由 `Publish.ps1` 出包前的全套兜底。
 - 文档和代码里还写着 Magpie（如接口名 `IMagpieGateway`）→ 以为模型走 Magpie 的 HTTP 端点 → 实际已改为本机 Claude CLI / Codex CLI（`src/LocalDm.Infrastructure/NativeCli/`），接口只是沿用旧名；排查模型问题看 CLI 是否安装、能否运行，不查 Magpie。
 - 审查别人的分支时切了提交但用 `dotnet test --no-build` → 跑的是上一个提交编出来的程序，结论全错 → 每次切换提交先 `dotnet build` 再测。
+- 新加的看图界面各写各的取图（开本 `BookView` 直接 `app.imageSource` 走网络、线索连网时只认 `cardStore`），把已下载到平板的本地图绕过去，平板又变慢 → 认法：`rg "imageSource\("` 出现在统一取图入口以外 → 绕法：所有剧本图片走同一个「先本地再网络」的入口。（2026-11-29）
+- 用户认可了一份动画演示，派活单却把它改写成几条文字，验收只查 bug → 开本做出来和动画完全不一样（2026-11-29）→ 有演示稿的界面，派活单直接写演示里的数值，验收时把真机截图和演示同一时刻的帧并排给用户看。
 - `scripts/check.ps1` 在某个测试项目失败后就停，后面的 UiTests 和 Flutter 没跑 → 看日志里有没有 `总计: 2xx`（UiTests）和 `All tests passed!`（Flutter）→ 缺的单独补跑；疑似卡死的测试连跑 3 次判断是不是间歇性的。

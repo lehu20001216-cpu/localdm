@@ -1,49 +1,34 @@
-# HANDOFF · 2026-11-29 深夜 · iPad 实测 10 条问题的根因调查
-
-分工：GPT 在远端写（不能编译），Claude 在本机构建、测试、审查，用户批准后合并。派活提示词存 `docs/briefs/`，末尾拼 `docs/agent-brief-template.md`。复审小修复用 `review-branch.ps1 -Since <上次审过的提交>`，不跑全量。
+# HANDOFF · 2026-11-29 深夜 · iPad 第二轮实测问题：设计已选定，待派 terra 修
 
 ## 现在
-- 本地 main `54ee669` 已合入大厅分支（**未推送**）；PC 版已 `dev-deploy`（含大厅后端）。安卓分支远端 `7a0a186`（lock 已补，检查通过，APK 未出、未合并）。
-- iPad：Expo Go 扫 `pwsh -File apps/tablet-rn/scripts/dev-ipad.ps1` 起的 Metro（开发模式 `expo start --lan`）。Expo 令牌在 Windows 用户环境变量 `EXPO_TOKEN`（xburner）。
-- 这一轮只调查、没改代码。下表「已确认」都有代码行或官方文档作证据；「推测」附验证办法。
+- 本地 main 含 `1ea02dd`（iPad 修复）和 `65742e3`（安卓），**未推送**；PC 已 `dev-deploy`。
+- Metro：`pwsh -File apps/tablet-rn/scripts/dev-ipad.ps1`（自动补 `EXPO_TOKEN`，**改动未提交**）。
+- 设计已选（`docs/preview/tablet-ui-20261128/direction-approved.md` 末尾记了原话）：
+  - 大厅 = 方向一·台前 `design-demos/v7/01.png`，共用状态（设备弹层/转让、无剧本）`v7/04.png`。包里没有封面字段，稿里用前 4 个角色图拼封面。
+  - 开本 = A 沉浸 `v7/05.png`：进入开本收起顶栏和导航，只剩圆点条和「合上」；无页码数字。
+  - 下载页沿用旧定稿 `.local/design/download.png`，按 `v7/07.png` 补：开始前查 iPad 剩余空间不够就提示；「先进去看，后台接着下」做主按钮；剩余时间只说粗档。
+  - 稿子源 `design-demos/gen7.py`（`node shoot.mjs v7.html v7` 出图）。
+- 用户实测问题（原话见上一会话 `0799c43f…jsonl`，截图已导出到本会话 scratchpad，已失效可重导）：
+  1. 大厅丑 → 按台前重做。
+  2. 选角页：剧本名和「换电脑」整体下移；瑾园角色没图（`RolePickScreen.tsx` 用 `publicImageUrl`，assets 有 `public-role-intros`，查数据）。
+  3. 下载报「配额不足」卡死：**已核实**是 `offlineReaderCache.ts:279` 写死 256 MB（截图停在 255.9 MB，报错在 :497），不是 iPad 空间。数字乱跳；后台按钮只是一行字没人注意。
+  4. 线索网格要好几秒；手册点开要等。
+  5. 开本：出图慢；右侧黑条（推测 `BookView.tsx` 的 `layers` 4px 深色叠层，未在 iPad 证实）；书被顶部 chip 挡；圆点拖动延迟（每次 `runOnJS`）；页码数字和圆点重叠。
+- 已核实根因（读代码）：`BookView.tsx:46`/`BookTransition.tsx:36` 取图走网络不读本地；`appState.ts:1046–1061` 连网时线索只认 `cardStore`；`prepareCards`（`appState.ts:840`）和 `prepareReaderCache` 各下一遍线索卡（推测是「又变慢」主因，未用日志证实）。
+- 已量：K16 原图每页约 4 MB；瑾园线索卡 125 个 850 MB。缩到长边 1600、JPEG q80 估计单玩家 K16 约 17 MB、瑾园约 55 MB。
 
-- **11-29 夜已派活**：计划 `docs/briefs/2026-11-29-tablet-ipad-fixes.md`（五部分：bug 5/6①/10/12 → 全量下载+进度页+清除按钮 → 数字灌光拆封+删特效留流星彩蛋+提示音 → 角色本/手册跟手缩放 → 开本+圆点滑条），经 T3 `delegate_task` 派给 codex **gpt-6-luna**（worktree，分支 `feat/tablet-ipad-1129-luna`，每部分一个提交，不推不合）。terra 第一次已取消（没留分支）。luna 每轮只做一点就停：第 1 部分提交 `f946196`（已验收，全量 jest 56 项过），之后用户改派 **gpt-6.1-terra** 在同一 worktree `C:\Users\ASUS\.t3\worktrees\dm\t3-7f1f756a-a1f59c63a75375e1` 续做第 2–5 部分。**11-29 已合入本地 main（`1ea02dd`），同时合入安卓分支 `feat/tablet-rn-android`（`65742e3`，package.json 两边新增依赖都保留、锁文件重生成），均未推送**；合并后平板 jest 152 项（iOS+安卓两套）过，其中 `cardStoreAndCache`「哈希变更重下并清旧文件」首次全量偶发失败一次、重跑通过，待观察。用户决定旧 Flutter 平板 `apps/tablet` 暂不删（网页备用入口 `/app/`、安卓 APK、.NET 契约测试仍依赖它）。分支信息：提交 f946196 / ae1282d / 89e19d5 / 498ba9a / b8fe125 / 27c469d（修 sol 审查的 5 个 P1 + 1 个 P2），共 38 文件 +726 −1093。`review-branch.ps1` 全量（b8fe125）退出码 0；27c469d 后平板 jest 66 项过。deferred P2：流星动画命中前仍画旧纸面底图 `core.ts:238`。未在 iPad 真机验：手势、灌光动画、提示音守静音键、断网续传。带真图的演示稿在 `.local/design/`（git 忽略）。交回后：`review-branch.ps1 -Ref feat/tablet-ipad-1129-luna` 审，给用户看 diff 批准后再合。第 9 条管理员要先画界面图给用户，未派。派活不走 Magpie（用户 11-29 定）。
-
-## 10 条问题
-| # | 问题 | 根因 | 建议修法 |
-|---|---|---|---|
-| 1 | 打开显示「本局主持 · 平板端」+ 白底 | 推测：Expo Go 加载 JS 时的默认启动页。`app.json` 没有 `splash` 和 `backgroundColor`，这行字就是 `expo.name`；`src/` 里没有「平板端」这几个字。验证：看白底是否只在加载时出现、之后自己消失。 | `app.json` 加 `splash`（深色底 + 图标）和 `backgroundColor`。 |
-| 2 | 大厅没出现 | 大厅只在「已连上、电脑还没开剧本」时显示（`App.tsx:72`）。没看到要么是没连上，要么是电脑已经开着剧本，要用下面「请用户做」第 1 步确认。 | 视结果而定。 |
-| 3 | 自动识别电脑看不出变化 | 启动时会自动连（`App.tsx:100` → `appState.ts:514`）：先试存过的地址，再扫同网段 5188 端口。推测：第一次启动还没存过地址，扫描又需要 iOS「本地网络」权限（在 Expo Go 里是给 Expo Go 授权），或者电脑没在 5188 端口上（被占用时会回落到随机端口，这时只能扫码）。 | 同第 2 条，按日志定。 |
-| 4 | 跟手滑动时页面大小不变 | 线索横滑**有**跟手缩放（`CardsScreen.tsx:856–860`，两侧缩到 0.78）。角色本和手册**没有**，当初设计只要求「位置跟手」（`docs/preview/tablet-ui-20261128/spec-features.md:52`），「大小跟手」只写在线索那条（第 55 行）。线索上也没感觉到，推测是开发模式或下面第 6 条的问题。 | 问用户：角色本和手册要不要也加「滑走变小、到中间变大」？ |
-| 5 | 线索切网格 → 去角色本 → 回线索，先横滑再变网格 | 已确认：`CardsScreen.tsx:104` 的模式初值固定是横滑（`useState(false)`），第 119–123 行要等异步读完本机设置才改成网格；切页签时线索页会被重新创建（`Shell.tsx:270`），所以每次都先闪一下横滑。 | 把模式放进 `AppState`（启动时读一次），或者在读完设置之前先不渲染。 |
-| 6 | 网格放大缩小、页签切换、角色本左右滑都卡 | ① 已确认：`ReaderScreen.tsx:121–124` 的 `useAnimatedStyle` 在 UI 线程上直接读 `app.immersive`，把整个 `AppState` 拉进了 UI 线程；Metro 日志里 `[Worklets] Cannot copy value of type AppState` 刷了几十遍。角色本和手册都用这个页。② 推测：开发模式（JS 不压缩、带调试检查）本身就会放大卡顿。整个 RN 平板里没有跑在 JS 线程上的旧式 `Animated` 动画，全部是 Reanimated。 | 先改 ①：在组件里把 `app.immersive` 算成普通布尔值或共享值再传进去。再用 `--no-dev --minify` 重测，见「请用户做」第 3 步。 |
-| 7 | 「长按拆开第 N 页」纯黑半透明不好看 | 提示层在 `ReaderScreen.tsx:~630–670`（圆环加封印图标加奶油色文字），样式在第 959–985 行，盖在一层深色遮罩上。 | 3 个方案让用户选：A. 纸面压印（页面保持原色，中间一枚火漆印加细圆环进度，文字用墨色）；B. 毛玻璃（`expo-blur` 磨砂盖住正文，进度环做成金属边）；C. 信封封口（页面上半折起像信封盖，长按时封口慢慢裂开，和拆封特效连成一体）。 |
-| 8 | 闪电特效占满全屏再拆开 | 已确认：所有特效画布一样大（页面加四周各 160，`UnsealFx.tsx:25,53`）。只有闪电先用 66% 深色压暗**整块画布**（`bolt.ts:141`），再用接近白色的闪光盖满整块（`bolt.ts:162`）；其他特效只在页面范围内画（如 `ice.ts:173` 用 `c.r.page`）。 | `bolt.ts:141,162` 的矩形改成页面范围（`c.r.page`），或者把边距外的部分渐隐。 |
-| 9 | PC 看不到管理员按钮；平板看不出谁是管理员 | 已确认：**PC** 只有旧的「按角色设管理员」开关（`ProductionShell.tsx:262`）和「撤销全部管理员」（第 272 行），藏在「专属卡授权」折叠区里，只在已有角色或已有管理员时才显示（第 470 行）。PC 快照里只有管理员数量（`PcShellCommandRouter.cs:52`），没有设备列表，大厅新增的按设备管理员在 PC 上完全看不到。**平板**：大厅页会写「你是管理员 / · 管理员」（`LobbyScreen.tsx:48,57`），但用户没进过大厅；进入游戏后只有环节面板里有管理员操作（`PhaseSheet.tsx:83`），顶栏没有任何标识。 | PC：快照加已连接设备（名称、是否管理员），设置页平板区显示设备列表，提供「设为管理员 / 撤销」。平板：顶栏给管理员加个小标识。 |
-| 10 | 离线阅读报「资源写入后校验失败」 | 已确认：`offlineReaderCache.ts:189` 用 `partBin.move(binFile)` 把临时文件移成正式文件。`expo-file-system` 的类型说明写着 move「Updates the uri property that now points to the new location」，移完之后 `partBin` 指向的就是正式文件。`finally` 里（第 193–195 行）又判断「`partBin` 还在就删掉」，于是把刚写好的文件删了。`.sha256` 文件（第 191、200 行）同样被删。读回来是空的（第 486 行），于是报错（第 492 行）。单元测试用的是内存假存储（第 117–124 行），没有模拟这种 move 行为，所以一直没测出来。 | `finally` 里改成只在没移成功时删临时文件（用一个 moved 标记）。补一个测试：用模拟 move 会改 uri 的假文件系统，走一遍「写入 → 读回」。 |
-| 11 | 角色本一屏只有三页，跳到最前或最后只能一页页滑 | 已确认：阅读页只有三页并排舞台加底部页码（`ReaderScreen.tsx` 舞台与 `pnoWrap`），没有任何跳页入口。 | 设计稿 `docs/preview/tablet-ui-20261128/design-demos/reader-jump.html`：A 刻度尺 / B 捏合铺开网格 / C 右缘书口索引，等用户选。未拆封的页都不能跳。 |
-| 12 | 线索横滑一直往右滑，右半截是空的，过一会才出来 | 已确认（代码）：舞台只挂载 `selectedIndex` 前后 3 张（`CardsScreen.tsx:562`），而 `selectedIndex` 只在回弹动画**播完**后才更新（第 292–293 行 `if (finished) runOnJS(commitIndex)`）。连续快滑时下一次手势打断回弹，`finished` 为 false，索引不更新，`position` 却一路往前，很快超出 ±3 → 右边没挂卡片；停手后才挂载并现拉图片（附近卡片没有 `Image.prefetch`）。 | 松手立刻 `commitIndex(target)`（不等动画）；挂载窗口按 `Math.round(position)` 算并放宽；预取前后几张图片。补测试：连续两次快滑后索引等于目标。 |
-| 13 | 新需求：选完角色后先把剧本资源全部下载到平板，带进度条，彻底避免断网 | 已确认：现在的离线缓存只收已拆的角色本页（`appState.ts:1994`）、真相要 `truthUnlocked` 才收（第 1990 行，和「真相永远开放」矛盾）、线索只收已发的卡；而电脑端角色本页接口不限制拆封（`TabletWebHost.cs:527` 只判页数上限）。K16 单个角色约 15 页角色本 + 10 页手册 + 99 张卡图，原图合计约 170 MB。第 10 条（写入后被删）不修，这个功能做不起来。 | 设计稿：选角后进「把剧本存到这台平板」页（进行中 / 完成自动进入 / 断网可重试）。第 11 条角色本已定「开本」：双指捏合进入摊开的书，书下一排圆点可拖动快速翻页（动画稿已给用户看过并认可）。 |
-
-**11-29 用户已定**：13 选角后一开始就下载剧本全部内容（含没拆的角色本页、真相），一局玩完自动删除；下载时可以「先进去看，后台接着下」。9 选 A（PC 列设备可设/撤管理员 + 平板顶栏标识）。4 角色本和手册滑动要和线索横滑一样的跟手缩放。下载页设计通过（加了「这局结束后自动删除」提示）。7 拆封样式第一轮 A/B/C 全否，第二轮 D 交叉封条 / E 档案袋 / F 卷角也否（「有点土、廉价感」）；第三轮去掉实物道具后用户选 **K 数字灌光**（页面重度模糊 + 大号细体页码，按住光从下往上灌满，松手退回，满了揭开接拆封特效），改进版动画用户已确认（演示稿在会话临时目录，实现时按 `unseal-k.html` 的参数：按满 1.1 秒、松手 0.45 秒退回、液面线性、灌满后 0.7 秒揭开）。**拆封特效删掉火/冰/雷/蜡/墨**（`apps/tablet-rn/src/components/unseal/` 的 fire/ice/bolt/wax/ink 及对应音效），**只留流星做彩蛋，偶尔出现**；第 8 条（闪电铺满全屏）随之作废。
-
-## 请用户做（拿到结果再定第 2、3、6、9 条）
-1. **大厅和自动连接**：电脑上打开 LocalDm，**不要打开任何剧本**；iPad 上彻底关掉 Expo Go（上滑划掉），再扫码打开。预期：先出现启动页（第 1 条），然后自动连上并进入大厅，显示「你是管理员」。拍下每一步看到的画面，同时我看 Metro 日志和电脑运行日志。
-2. **PC 管理员**：iPad 连上之后，截一张 PC 设置页的平板区域。
-3. **卡顿基线**：在 iPad 上摇一摇，或者三指长按，打开 Expo Go 开发菜单，选「Toggle performance monitor」。分别做「网格点大再缩小」「角色本 → 线索 → 手册切换」「角色本左右滑」，记下 UI 和 JS 两个帧率。Claude 再用 `npx expo start --lan --no-dev --minify` 重起 Metro，重测一遍。先拿到这两组数字，再定验收标准。
-4. **录屏**：第 1、5、6、7、8、10 条各录几秒。
-5. **决定**：第 4 条角色本和手册要不要加缩放；第 7 条选 A、B 还是 C。
-
-## 下一步（用户回复后）
-- 先修已确认的 5、6①、8、10（都是小改动，各补一个测试），用定向检查验证。
-- 9：PC 快照加设备列表、PC 和平板界面各补显示，要先给用户看界面草图。
-- 第 2、3 条按第 1 步的日志定。
+## 下一步
+1. 写派活单派 terra（T3 `delegate_task`，Codex provider，不走 Magpie），末尾拼 `docs/agent-brief-template.md` 三段：
+   - 电脑端发平板尺寸图（长边 1600–2048 JPEG，缓存进 assets），原图只给全屏看原稿；先出缩图前后表（K16、瑾园：整本、单页、iPad 单页耗时）给用户确认。
+   - 统一「先本地再网络」取图入口；线索卡只留一路下载（cardStore 与 readerCache 合一）。
+   - 上限按实际大小定，下载前查 iPad 剩余空间；进度平滑；圆点用 `useAnimatedReaction` 只在页码变时回 JS。
+   - 界面按上面选定稿改大厅、开本 A、下载页、选角页下移和角色图。
+   - **开本整体重做，以 `.local/design/reader-book-anim.html` 为准**（11-30 用户定「按照那个动画就行」）：现 `BookView.tsx` 与动画不符——书口画成外侧 4px 深色竖条（即右侧黑条）、翻页叶片单面且只从右翻、未拆页纯深色而非模糊压暗、当前页用内边框、书脊是平涂黑带。派活单里直接抄动画的数值（纸色 `#cfc2ab`、书口整页错开 4px+阴影、正反两面叶片 `backface-visibility`、未拆页 `blur(6px) brightness(.32)`、外描边 3px offset 3px、渐变书脊），再叠 A 沉浸收起顶栏。验收：真机截图和动画同一时刻的帧并排给用户看。
+2. 验收：iPad 录屏「下载完关电脑端，角色本/开本/手册/线索网格秒开，日志全来自本地」；`rg "imageSource\("` 除统一入口外无直接调用；瑾园完整下完不报配额。
 
 ## 先读
-- `docs/decisions/0017-tablet-lobby-autonomy.md`、`docs/briefs/2026-11-29-tablet-lobby.md`（大厅承诺了什么）
-- `docs/preview/tablet-ui-20261128/spec-features.md` 第 47–55 行（跟手滑动的设计说明）
+- 记忆：`tablet-no-skeuomorphic-props`、`unseal-fx-own-design`、`dispatch-via-t3-not-magpie`、`expo-token-saved`。
 
 ## 等用户回答
-- `kyrieove` 账号被风控标记，申诉工单 #5075670。
-- 审查工具 `ocr` 仍配 Magpie 而 Magpie 已停，要换哪个 provider（见记忆 no-sol-for-ocr）。
+- 提交 `apps/tablet-rn/scripts/dev-ipad.ps1` 的令牌修复？
+- 第 9 条管理员界面图尚未画；旧 Flutter `apps/tablet` 暂不删。
