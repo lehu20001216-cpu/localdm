@@ -1,7 +1,7 @@
 # HANDOFF · 2026-11-30 夜 · 仓库减法两轮已合入 main，待 iPad 真机验
 
 ## 现在
-- main = origin/main = `d2b8304`（已推送）。平板第二轮修复 `7e19398`、验证技能 `6269961` 都在里面。
+- main = origin/main = `ba47c97`（已推送）。平板第二轮修复 `7e19398`、验证技能 `6269961` 都在里面。
 - 已验证（电脑上）：
   - 开本对照 `.local/design/reader-book-anim.html` 逐帧核过；大厅、下载、管理员、PC 设备列表与 `docs/preview/tablet-ui-20261128/design-demos/` 的 v7、v9 一致。并排图在 `.local/compare-1130/`。
   - 全量 `scripts/check.ps1` 通过。
@@ -35,7 +35,11 @@
 - `ResetAll` 不删授权文件。
 
 ## 其他
-- 仓库已清理：分支只剩 4 个，副本只剩 8 个，删前的补丁在 `.local/patches/2026-11-30/`（看 README.txt）。钩子改为 `.githooks/pre-commit`。
+- 仓库已清理（11-30 夜第二轮，用户同意后执行）：删掉 6 个 worktree（cindy 后端、4 个 `dm-review-*`、chatgpt-review 副本）和 `cindy/backend-deferred` 分支，副本目录也一并删了。剩 2 个 worktree：主工作区 + `t3/ios-device-speech-transcription`。
+- 删掉的 `cindy/backend-deferred`（`735ee2c`，10-29）是个过时方案：它要删 `PublicMessagePublisher.DiscardAsync`，而那方法现在 `HostViewModel.cs:788/841` 在用、`PcAuditRegressionTests` 在守，合进来会编译不过；同类问题 main 已用「代数 + 排干在途写盘」解完。需要找回看 reflog。
+- 留着的 `t3/ios-device-speech-transcription`（`9a6315e`，11-28，9 文件 +636/-8）：Flutter 备份端的 iOS 系统语音插件（`AppleSpeechPlugin.swift` 292 行），Swift 从未编译过，也没在真机验过。要么抽成 RN 端参考文档后删，要么直接删，等用户定。
+- 本地还剩两个非 main 分支：`materials/k16`（跟远端，审查用不合并）、`agent/minimax-backup-2026-10-22`（旧备份，要不要清待定）。
+- 钩子改为 `.githooks/pre-commit`；删前的历史补丁在 `.local/patches/2026-11-30/`（看 README.txt）。
 - Pi（DeepSeek）不汇报进度：两台电脑都加了 `~/.pi/agent/APPEND_SYSTEM.md`（中文进度句 + bash 必带 timeout），T3 的 Pi launchArgs 都设了 `--approve`。本机一次性子线程实测有效；改动前开的老线程读不到（自报规则里没有这条），用户新开的学院电脑线程有中文汇报。已解决。
 
 ## 下一步
@@ -48,4 +52,5 @@
 
 ## 等用户回答
 - 两个「写盘失败仍报成功」要不要修？
-- 主目录外 4 个 `dm-review-*` 临时副本要不要清？（`scripts/worktree-status.ps1` 会一并列出来）
+- `t3/ios-device-speech-transcription` 是抽成参考文档后删，还是直接删？
+- 旧备份分支 `agent/minimax-backup-2026-10-22` 要不要也删？
