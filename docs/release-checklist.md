@@ -43,6 +43,6 @@
 
 1. 为目标 Windows 配置 MinerU 本地解析引擎，重新跑 `docs/evidence/us2/tool-parse.md` 里的命令；
 2. 准备真实剧本并逐项核对来源；
-3. 找 4–6 名真人完成一次整局，记录到 `docs/evidence/us5/real-tabletop.md`；
+3. 在真人局里走完复盘环节并记录到 `docs/playtest/`；
 4. 在 125% / 150% 缩放下复核界面；
 5. 如需正式分发，考虑代码签名。
