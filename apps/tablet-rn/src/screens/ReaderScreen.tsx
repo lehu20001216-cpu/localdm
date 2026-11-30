@@ -78,6 +78,13 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     exitBookView();
     return true;
   });
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !app.showDemoMode || typeof window === 'undefined') return;
+    (window as unknown as { __tabletBookDebug?: { enter: () => void; exit: () => void } }).__tabletBookDebug = {
+      enter: enterBookView,
+      exit: exitBookView,
+    };
+  }, [app.showDemoMode, enterBookView, exitBookView]);
   const [penBarOpen, setPenBarOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -668,12 +675,21 @@ function TrioPageSlot({
               style={StyleSheet.absoluteFill}
             />
           )}
-          <Animated.View
-            pointerEvents={sealed ? 'auto' : 'none'}
-            style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: palette.deep }, sealedCoverStyle]}
-          >
+          {(sealed || opening) && Platform.OS !== 'web' ? (
+            <Animated.View
+              pointerEvents={sealed ? 'auto' : 'none'}
+              style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: palette.deep }, sealedCoverStyle]}
+            >
               <NumeralFill page={pageNum} width={width} height={height} source={source} progress={holdProgress} reveal={reveal} canOpen={isNextToOpen} />
-          </Animated.View>
+            </Animated.View>
+          ) : sealed ? (
+            <View
+              pointerEvents="auto"
+              style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: 'rgba(20, 10, 12, 0.85)' }]}
+            >
+              <Text style={{ color: palette.brassHi, fontSize: 42, fontWeight: '300' }}>{pageNum}</Text>
+            </View>
+          ) : null}
         </View>
       </Pressable>
       {fxOn && !sealed && unseal && (

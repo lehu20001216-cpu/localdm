@@ -304,6 +304,23 @@ export class OfflineReaderCache {
     this._maxBytes = Number.isFinite(limit) && limit > 0 ? limit : Number.POSITIVE_INFINITY;
   }
 
+  /** 仅用于网页排版演示注入各类缓存进度状态，不写入本地磁盘。 */
+  seedShowcase(
+    allowedPaths: string[],
+    readyCount: number,
+    bytesPerItem: number,
+    options?: { busy?: boolean; error?: string | null },
+  ): void {
+    this.allowed = new Set(allowedPaths);
+    this.verified.clear();
+    const dummy = new Uint8Array(Math.max(1, bytesPerItem));
+    allowedPaths.slice(0, Math.max(0, readyCount)).forEach((p) => {
+      this.verified.set(p, dummy);
+    });
+    this._busy = options?.busy ?? false;
+    this.lastError = options?.error ?? null;
+  }
+
   static at(directory: string, maxBytes = Number.POSITIVE_INFINITY): OfflineReaderCache {
     return new OfflineReaderCache({ directory, maxBytes });
   }

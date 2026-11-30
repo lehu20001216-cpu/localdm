@@ -796,6 +796,8 @@ export function BookView({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    width: '100%',
+    height: '100%',
     position: 'relative',
   },
   spreadShadow: {
@@ -866,12 +868,14 @@ const styles = StyleSheet.create({
   closeBtnPill: {
     height: 36,
     paddingHorizontal: 16,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeBtnText: {
     fontSize: 14,
     fontWeight: '500',
+    flexShrink: 0,
   },
   tipWrap: {
     position: 'absolute',

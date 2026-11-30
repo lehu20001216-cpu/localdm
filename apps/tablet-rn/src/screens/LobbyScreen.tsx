@@ -32,54 +32,64 @@ function resolveRoleImageUri(imageUrl: string | null | undefined, serverAddress:
 
 function CoverCollage({
   pkg,
-  size,
+  width,
+  height,
   serverAddress,
   palette,
 }: {
   pkg: PackageSummary;
-  size: number;
+  width: number;
+  height: number;
   serverAddress: string;
   palette: ReturnType<typeof useTheme>;
 }) {
   const roles = pkg.roles ?? [];
   const tiles = [0, 1, 2, 3].map((idx) => roles[idx] ?? null);
-  const half = (size - 4) / 2;
+
+  const renderTile = (role: (typeof tiles)[number], idx: number) => {
+    const uri = resolveRoleImageUri(role?.imageUrl, serverAddress);
+    const char = role?.name?.trim().slice(-1) || pkg.title.slice(idx, idx + 1) || '剧';
+    const bg = NOIMG_TINTS[idx % NOIMG_TINTS.length];
+    return (
+      <View
+        key={idx}
+        style={[
+          styles.collageTile,
+          { backgroundColor: bg },
+        ]}
+      >
+        {uri ? (
+          <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+        ) : (
+          <Text style={[styles.collageFallbackChar, { color: palette.brassHi }]}>
+            {char}
+          </Text>
+        )}
+      </View>
+    );
+  };
 
   return (
     <View
       style={[
         styles.collageFrame,
         {
-          width: size,
-          height: size,
+          width,
+          height,
           borderColor: palette.glassBorder,
           backgroundColor: palette.panel,
         },
       ]}
     >
       <View style={styles.collageGrid}>
-        {tiles.map((role, idx) => {
-          const uri = resolveRoleImageUri(role?.imageUrl, serverAddress);
-          const char = role?.name?.trim().slice(-1) || pkg.title.slice(idx, idx + 1) || '剧';
-          const bg = NOIMG_TINTS[idx % NOIMG_TINTS.length];
-          return (
-            <View
-              key={idx}
-              style={[
-                styles.collageTile,
-                { width: half, height: half, backgroundColor: bg },
-              ]}
-            >
-              {uri ? (
-                <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
-              ) : (
-                <Text style={[styles.collageFallbackChar, { color: palette.brassHi }]}>
-                  {char}
-                </Text>
-              )}
-            </View>
-          );
-        })}
+        <View style={styles.collageRow}>
+          {renderTile(tiles[0] ?? null, 0)}
+          {renderTile(tiles[1] ?? null, 1)}
+        </View>
+        <View style={styles.collageRow}>
+          {renderTile(tiles[2] ?? null, 2)}
+          {renderTile(tiles[3] ?? null, 3)}
+        </View>
       </View>
     </View>
   );
@@ -187,8 +197,9 @@ export function LobbyScreen() {
   const effectiveRightIndex =
     packages.length === 2 && activeIndex === 1 ? -1 : rightNeighborIndex;
 
-  const showSideNeighbors = width >= 920 && packages.length > 1;
-  const coverSize = width >= 1060 ? 228 : 196;
+  const showSideNeighbors = width >= 980 && packages.length > 1;
+  const coverW = width >= 1060 ? 336 : 268;
+  const coverH = Math.round(coverW * 1.28);
 
   return (
     <View style={[styles.root, { paddingTop: topPad + 16 }]}>
@@ -251,24 +262,19 @@ export function LobbyScreen() {
       {/* 主舞台：空态或台前剧本轮播 */}
       {packages.length === 0 ? (
         <View style={styles.emptyStage}>
-          <GlassSurface borderRadius={24} style={styles.emptyCard}>
-            <View style={[styles.emptyIconCircle, { borderColor: palette.line }]}>
-              <AppIcon name="book" size={32} color={palette.ink3} />
-            </View>
-            <Text style={[styles.emptyTitle, { color: palette.ink }]}>电脑里还没放剧本</Text>
+          <View style={styles.emptyContent}>
+            <Text style={[styles.emptyTitle, { color: palette.ink }]}>电脑上还没有导入剧本</Text>
             <Text style={[styles.emptySub, { color: palette.ink3 }]}>
-              先在电脑端导入并准备好一本剧本，点刷新这里就会列出来
+              在电脑端「剧本库」导入并准备好后，这里会自动列出来
             </Text>
-            <Pressable
-              onPress={() => void load()}
-              style={[
-                styles.emptyBtn,
-                { borderColor: palette.brass, backgroundColor: palette.glassFillTop },
-              ]}
-            >
-              <Text style={[styles.emptyBtnText, { color: palette.brass }]}>刷新剧本</Text>
+            <Pressable onPress={() => void load()}>
+              <GlassSurface borderRadius={20} style={styles.emptyBtnPill}>
+                <View style={styles.emptyBtnInner}>
+                  <Text style={[styles.emptyBtnText, { color: palette.ink2 }]}>刷新剧本</Text>
+                </View>
+              </GlassSurface>
             </Pressable>
-          </GlassSurface>
+          </View>
         </View>
       ) : (
         <View style={styles.stageWrap} {...panResponder.panHandlers}>
@@ -284,7 +290,8 @@ export function LobbyScreen() {
                   >
                     <CoverCollage
                       pkg={packages[effectiveLeftIndex]}
-                      size={150}
+                      width={136}
+                      height={174}
                       serverAddress={app.serverAddress}
                       palette={palette}
                     />
@@ -299,107 +306,110 @@ export function LobbyScreen() {
               </View>
             ) : null}
 
-            {/* 中央主选剧本卡 */}
+            {/* 中央主选剧本卡（左 2x2 拼图封面 + 右剧本信息与角色条，对照 v7/01.png） */}
             {activePkg ? (
               <View style={styles.centerSlot}>
                 <CoverCollage
                   pkg={activePkg}
-                  size={coverSize}
+                  width={coverW}
+                  height={coverH}
                   serverAddress={app.serverAddress}
                   palette={palette}
                 />
 
-                <View style={styles.centerInfo}>
-                  <Text style={[styles.scriptTitle, { color: palette.ink }]} numberOfLines={1}>
-                    《{activePkg.title}》
-                  </Text>
-                  <Text style={[styles.scriptMeta, { color: palette.ink3 }]}>
-                    {activePkg.playerCount} 人 ·{' '}
-                    {activePkg.durationMinutes == null
-                      ? '时长未提供'
-                      : `约 ${activePkg.durationMinutes} 分钟`}
-                  </Text>
-                  <Text
-                    style={[styles.scriptSynopsis, { color: palette.ink2 }]}
-                    numberOfLines={2}
-                  >
-                    {activePkg.synopsis || '暂无公开简介，选角后可直接打开角色本'}
-                  </Text>
-                </View>
-
-                {/* 角色小头像条 */}
-                {(activePkg.roles ?? []).length > 0 ? (
-                  <View style={styles.roleStrip}>
-                    {(activePkg.roles ?? []).slice(0, 7).map((role, idx) => {
-                      const uri = resolveRoleImageUri(role.imageUrl, app.serverAddress);
-                      const lastChar = role.name.trim().slice(-1) || '角';
-                      const fallbackBg = NOIMG_TINTS[idx % NOIMG_TINTS.length];
-                      return (
-                        <View key={`${role.name}-${idx}`} style={styles.roleChip}>
-                          <View
-                            style={[
-                              styles.roleThumb,
-                              {
-                                backgroundColor: fallbackBg,
-                                borderColor: palette.glassBorder,
-                              },
-                            ]}
-                          >
-                            {uri ? (
-                              <Image
-                                source={{ uri }}
-                                style={StyleSheet.absoluteFill}
-                                contentFit="cover"
-                              />
-                            ) : (
-                              <Text style={[styles.roleThumbChar, { color: palette.brassHi }]}>
-                                {lastChar}
-                              </Text>
-                            )}
-                          </View>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.roleChipName, { color: palette.ink3 }]}
-                          >
-                            {role.name}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                ) : null}
-
-                {/* 管理员主按钮 / 非管理员静候文案 */}
-                <View style={styles.ctaArea}>
-                  {app.isAdmin ? (
-                    <Pressable
-                      disabled={busy || !app.online || !instanceId}
-                      onPress={() =>
-                        setConfirmation({
-                          packageId: activePkg.id,
-                          title: activePkg.title,
-                          context: app.adminActionContext(),
-                        })
-                      }
-                      style={[
-                        styles.primaryBtn,
-                        {
-                          backgroundColor: palette.brass,
-                          opacity: busy || !app.online || !instanceId ? 0.5 : 1,
-                        },
-                      ]}
+                <View style={styles.centerRightCol}>
+                  <View style={styles.centerInfo}>
+                    <Text style={[styles.scriptTitle, { color: palette.ink }]} numberOfLines={1}>
+                      {activePkg.title}
+                    </Text>
+                    <Text style={[styles.scriptMeta, { color: palette.ink3 }]}>
+                      {activePkg.playerCount} 人 ·{' '}
+                      {activePkg.durationMinutes == null
+                        ? '时长未提供'
+                        : `约 ${activePkg.durationMinutes} 分钟`}
+                    </Text>
+                    <Text
+                      style={[styles.scriptSynopsis, { color: palette.ink2 }]}
+                      numberOfLines={3}
                     >
-                      <Text style={[styles.primaryBtnText, { color: palette.on }]}>
-                        选这本开局
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <View style={[styles.waitPill, { borderColor: palette.line }]}>
-                      <Text style={[styles.waitText, { color: palette.ink3 }]}>
-                        等管理员选剧本
-                      </Text>
+                      {activePkg.synopsis || '暂无公开简介，选角后可直接打开角色本'}
+                    </Text>
+                  </View>
+
+                  {/* 角色小海报条 */}
+                  {(activePkg.roles ?? []).length > 0 ? (
+                    <View style={styles.roleStrip}>
+                      {(activePkg.roles ?? []).slice(0, 6).map((role, idx) => {
+                        const uri = resolveRoleImageUri(role.imageUrl, app.serverAddress);
+                        const lastChar = role.name.trim().slice(-1) || '角';
+                        const fallbackBg = NOIMG_TINTS[idx % NOIMG_TINTS.length];
+                        return (
+                          <View key={`${role.name}-${idx}`} style={styles.roleChip}>
+                            <View
+                              style={[
+                                styles.roleThumb,
+                                {
+                                  backgroundColor: fallbackBg,
+                                  borderColor: palette.glassBorder,
+                                },
+                              ]}
+                            >
+                              {uri ? (
+                                <Image
+                                  source={{ uri }}
+                                  style={StyleSheet.absoluteFill}
+                                  contentFit="cover"
+                                />
+                              ) : (
+                                <Text style={[styles.roleThumbChar, { color: palette.brassHi }]}>
+                                  {lastChar}
+                                </Text>
+                              )}
+                            </View>
+                            <Text
+                              numberOfLines={1}
+                              style={[styles.roleChipName, { color: palette.ink3 }]}
+                            >
+                              {role.name}
+                            </Text>
+                          </View>
+                        );
+                      })}
                     </View>
-                  )}
+                  ) : null}
+
+                  {/* 管理员主按钮 / 非管理员静候文案 */}
+                  <View style={styles.ctaArea}>
+                    {app.isAdmin ? (
+                      <Pressable
+                        disabled={busy || !app.online || !instanceId}
+                        onPress={() =>
+                          setConfirmation({
+                            packageId: activePkg.id,
+                            title: activePkg.title,
+                            context: app.adminActionContext(),
+                          })
+                        }
+                        style={[
+                          styles.primaryBtn,
+                          {
+                            backgroundColor: palette.brass,
+                            opacity: busy || !app.online || !instanceId ? 0.5 : 1,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.primaryBtnText, { color: palette.on }]}>
+                          选定这本，开始选角
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <View style={[styles.waitPill, { borderColor: palette.line }]}>
+                        <Text style={[styles.waitText, { color: palette.ink3 }]}>
+                          等管理员选剧本
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                 </View>
               </View>
             ) : null}
@@ -415,7 +425,8 @@ export function LobbyScreen() {
                   >
                     <CoverCollage
                       pkg={packages[effectiveRightIndex]}
-                      size={150}
+                      width={136}
+                      height={174}
                       serverAddress={app.serverAddress}
                       palette={palette}
                     />
@@ -541,25 +552,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyCard: {
-    width: 440,
-    maxWidth: '90%',
-    paddingVertical: 36,
-    paddingHorizontal: 32,
+  emptyContent: {
     alignItems: 'center',
     gap: 12,
-  },
-  emptyIconCircle: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
+    maxWidth: 440,
   },
   emptyTitle: {
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: '500',
   },
   emptySub: {
@@ -567,12 +566,13 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: 'center',
   },
-  emptyBtn: {
-    marginTop: 8,
+  emptyBtnPill: {
+    marginTop: 10,
     height: 40,
+    justifyContent: 'center',
+  },
+  emptyBtnInner: {
     paddingHorizontal: 22,
-    borderRadius: 20,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -584,71 +584,75 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 20,
+    gap: 24,
   },
   carouselRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     width: '100%',
-    gap: 28,
+    gap: 24,
   },
   sideSlot: {
-    width: 190,
+    width: 148,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sideCard: {
     alignItems: 'center',
-    gap: 10,
-    opacity: 0.48,
-    transform: [{ scale: 0.9 }],
+    gap: 8,
+    opacity: 0.45,
   },
   sideTitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '500',
-    maxWidth: 170,
+    maxWidth: 136,
   },
   centerSlot: {
-    flex: 1,
-    maxWidth: 560,
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    maxWidth: 780,
+    gap: 36,
+  },
+  centerRightCol: {
+    flex: 1,
+    alignItems: 'flex-start',
+    gap: 16,
   },
   collageFrame: {
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
     overflow: 'hidden',
-    padding: 2,
     shadowColor: '#000',
-    shadowOpacity: 0.45,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.5,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 14 },
   },
   collageGrid: {
     flex: 1,
+    flexDirection: 'column',
+  },
+  collageRow: {
+    flex: 1,
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 0,
-    borderRadius: 12,
-    overflow: 'hidden',
   },
   collageTile: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   collageFallbackChar: {
-    fontSize: 34,
+    fontSize: 38,
     fontWeight: '600',
-    opacity: 0.8,
+    opacity: 0.78,
   },
   centerInfo: {
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 6,
   },
   scriptTitle: {
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: '600',
     letterSpacing: 0.5,
   },
@@ -657,46 +661,46 @@ const styles = StyleSheet.create({
   },
   scriptSynopsis: {
     fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-    maxWidth: 480,
+    lineHeight: 22,
+    textAlign: 'left',
+    maxWidth: 400,
     marginTop: 2,
   },
   roleStrip: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     gap: 10,
-    marginTop: 2,
   },
   roleChip: {
     alignItems: 'center',
-    gap: 4,
-    width: 52,
+    gap: 5,
+    width: 50,
   },
   roleThumb: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 48,
+    height: 62,
+    borderRadius: 8,
     borderWidth: 1,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
   roleThumbChar: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '600',
   },
   roleChipName: {
     fontSize: 11,
   },
   ctaArea: {
-    marginTop: 4,
-    alignItems: 'center',
+    marginTop: 6,
+    width: '100%',
+    alignItems: 'flex-start',
   },
   primaryBtn: {
+    width: 280,
     height: 46,
-    paddingHorizontal: 32,
     borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',

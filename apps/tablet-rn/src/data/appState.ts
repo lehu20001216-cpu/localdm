@@ -198,6 +198,42 @@ export class AppState {
     this.notify();
     await this.prepareReaderCache();
   }
+
+  /** 仅用于网页截图/录屏对比，填充 4 种下载页演示状态。 */
+  applyDownloadShowcase(mode: 'running' | 'space' | 'done' | 'offline'): void {
+    this.readerCacheIdentity = 'demo-download';
+    this.downloadSkipped = false;
+    this.downloadDisabled = false;
+    this.downloadSpaceShortage = null;
+    this.downloadFailed = false;
+    this.downloadStartedAt = Date.now() - 8000;
+    const paths = [
+      ...Array.from({ length: 15 }, (_, i) => `/tablet/role/role-3/page/${i + 1}`),
+      ...Array.from({ length: 10 }, (_, i) => `/tablet/handbook/page/${i + 1}`),
+      ...Array.from({ length: 8 }, (_, i) => `/tablet/truth/page/${i + 1}`),
+      ...Array.from({ length: 24 }, (_, i) => `/tablet/card/card-${i + 1}/front`),
+    ];
+    const perItem = 512 * 1024;
+    this.downloadTotalBytes = paths.length * perItem;
+    if (mode === 'done') {
+      this.online = true;
+      this.readerCache.seedShowcase(paths, paths.length, perItem, { busy: false, error: null });
+    } else if (mode === 'space') {
+      this.online = true;
+      this.readerCache.seedShowcase(paths, 0, perItem, { busy: false, error: null });
+      this.downloadSpaceShortage = {
+        requiredBytes: 84 * 1024 * 1024,
+        availableBytes: 38 * 1024 * 1024,
+      };
+    } else if (mode === 'offline') {
+      this.online = false;
+      this.downloadFailed = true;
+      this.readerCache.seedShowcase(paths, 20, perItem, { busy: false, error: '和电脑断开了，请重试。' });
+    } else {
+      this.online = true;
+      this.readerCache.seedShowcase(paths, 26, perItem, { busy: true, error: null });
+    }
+  }
   private catalogConfirmedSinceConnect = false;
   private readerSnapshotRestored = false;
 

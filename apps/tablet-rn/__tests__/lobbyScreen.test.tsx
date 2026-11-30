@@ -124,7 +124,7 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     const buttonsBeforePopover = Array.from(
       container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
     ).map((b) => b.textContent);
-    expect(buttonsBeforePopover.includes('选这本开局')).toBe(isAdmin);
+    expect(buttonsBeforePopover.includes('选定这本，开始选角')).toBe(isAdmin);
     if (!isAdmin) expect(container.textContent).toContain('等管理员选剧本');
 
     const devicesBtn = Array.from(
