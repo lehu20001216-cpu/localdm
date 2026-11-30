@@ -402,7 +402,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                                 }
                                 else
                                 {
-                                    PrivateGrantStatus = "未能更新专属材料授权，请检查连接状态后重试。";
+                                    PrivateGrantStatus = "未能更新专属材料授权（可能是电脑磁盘写入失败），请重试。";
                                 }
 
                                 return Task.CompletedTask;

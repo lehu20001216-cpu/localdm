@@ -30,8 +30,12 @@
 - `.tools/flutter` 之前只有 107M、没有 `bin/`（解压半途中断）→ 已按 CI 钉的版本重装 **Flutter 3.47.8 / Dart 3.13.7**（`full-check.yml:100`），现在 `pwsh -File scripts/check.ps1` 全量能跑通。
 - 全量检查的实测耗时：约 10 分钟（单测 716、UI 214、flutter analyze/145 测试/build web、RN 162、pc-ui 38）。
 
+## 已修：授权写盘失败不再报成功
+- 问题：`SaveAdmins`、`SaveGrants` 写盘失败只记日志、仍返回成功，重启后已撤销的权限会复活（用户 11-30 同意修）。
+- 现在：两个保存方法返回布尔值，写盘失败就把内存改动回退，对外报失败；`SetDeviceAdmin` 还多带一个原因，平板收到 `STORAGE_FAILED`「保存失败，本次改动没有生效：电脑磁盘写不进去」，不再错报成「设备不在线」。
+- 测试：`TabletCardViewStateTests` 两条（授权写不进、管理员写不进后回退），各自验证返回值、内存状态和授权数不变。
+
 ## 已知发现（未修，用户没说修）
-- `SaveAdmins`、`SaveGrants` 写盘失败只记日志、仍返回成功，重启后已撤销的权限会复活；
 - `ResetAll` 不删授权文件。
 
 ## 其他
@@ -51,6 +55,4 @@
 - LESSONS 最后一条：有 demo 时派活单抄数值、用并排截图验收。
 
 ## 等用户回答
-- 两个「写盘失败仍报成功」要不要修？
 - `t3/ios-device-speech-transcription` 是抽成参考文档后删，还是直接删？
-- 旧备份分支 `agent/minimax-backup-2026-10-22` 要不要也删？

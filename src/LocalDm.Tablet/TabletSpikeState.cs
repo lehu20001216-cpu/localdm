@@ -6,6 +6,18 @@ using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
+
+/// <summary>平板发起的授权操作没能生效的原因。</summary>
+public enum AdminChangeFailure
+{
+    /// <summary>成功，权限已写进盘。</summary>
+    None = 0,
+    /// <summary>设备不在线、身份过期或没有可操作对象。</summary>
+    Rejected = 1,
+    /// <summary>权限算出后写盘失败，内存已回退到改动前。</summary>
+    NotPersisted = 2,
+}
+
 /// <summary>
 /// 合成材料探针用的会话状态。
 ///
@@ -224,9 +236,11 @@ public sealed class TabletSpikeState
             return false;
         }
 
+        bool persisted;
         lock (_grantPersistenceGate)
         {
-            SavedGrants? saved = null;
+            SavedGrants saved;
+            (string CardId, string RoleId)[] previous;
             lock (_claimGate)
             {
             var (storyState, activeContent) = ResolveActiveContent();
@@ -247,16 +261,26 @@ public sealed class TabletSpikeState
             }
 
             var key = (cardId, roleId);
+            previous = _cardGrants.ToArray();
             var changed = granted ? _cardGrants.Add(key) : _cardGrants.Remove(key);
 
             if (!changed) return false;
             saved = new SavedGrants(_activeSessionId,
                 _cardGrants.Select(g => new SavedGrant(g.CardId, g.RoleId)).ToArray());
             }
-            SaveGrants(saved);
+            persisted = SaveGrants(saved);
+            if (!persisted)
+            {
+                // 没写进盘就当没授权：回退内存，免得界面显示已授权、重启后却没了。
+                lock (_claimGate)
+                {
+                    _cardGrants.Clear();
+                    foreach (var grant in previous) _cardGrants.Add(grant);
+                }
+            }
         }
         RaiseChanged();
-        return true;
+        return persisted;
     }
 
     public bool HasCardGrant(string cardId, string roleId)
@@ -344,18 +368,21 @@ public sealed class TabletSpikeState
         }
     }
 
-    private void SaveGrants(SavedGrants saved)
+    /// <summary>写入成功返回 true；失败由调用方把内存改动回退，并对外报失败。</summary>
+    private bool SaveGrants(SavedGrants saved)
     {
-        if (_grantStorePath is null) return;
+        if (_grantStorePath is null) return true;
         try
         {
             var temp = _grantStorePath + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(saved));
             File.Move(temp, _grantStorePath, overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            RunLog.Write("Tablet", "保存专属卡授权失败，重启后需重新授权：" + ex.GetType().Name);
+            RunLog.Write("Tablet", "保存专属卡授权失败，本次授权未生效：" + ex.GetType().Name);
+            return false;
         }
     }
 
@@ -574,21 +601,24 @@ public sealed class TabletSpikeState
     /// <summary>Explicit device join, not a polling request. First authenticated device wins atomically.</summary>
     public bool TryGrantFirstAdmin(string key)
     {
+        bool persisted;
         lock (_adminPersistenceGate)
         {
             Dictionary<string, string> snapshot;
+            Dictionary<string, string> previous;
             lock (_claimGate)
             {
                 if (_adminCredentials.Count != 0 ||
                     !_sessions.TryGetValue(key, out var session) || session.CredentialHash is null)
                     return false;
+                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
                 _adminCredentials[HashCredential(key)] = session.CredentialHash;
                 snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
-            SaveAdmins(snapshot);
+            persisted = CommitAdmins(snapshot, previous);
         }
         RaiseChanged();
-        return true;
+        return persisted;
     }
 
     public sealed record ConnectedDevice(
@@ -640,24 +670,40 @@ public sealed class TabletSpikeState
     }
 
     /// <summary>设置或撤销指定在线设备的管理员权限；支持多管理员并允许撤销至 0 人，离线设备拒绝授权切换。</summary>
-    public bool SetDeviceAdmin(string targetId, bool isAdmin, string? callerKey = null, TabletTaskIdentity? identity = null)
+    public bool SetDeviceAdmin(string targetId, bool isAdmin, string? callerKey = null, TabletTaskIdentity? identity = null) =>
+        SetDeviceAdmin(targetId, isAdmin, callerKey, identity, out _);
+
+    /// <summary>同上，并告知调用方失败是因为被拒绝还是写盘失败。</summary>
+    public bool SetDeviceAdmin(string targetId, bool isAdmin, string? callerKey, TabletTaskIdentity? identity,
+        out AdminChangeFailure failure)
     {
+        failure = AdminChangeFailure.Rejected;
         if (string.IsNullOrWhiteSpace(targetId)) return false;
+        bool persisted;
         lock (_adminPersistenceGate)
         {
             Dictionary<string, string> snapshot;
+            Dictionary<string, string> previous;
             lock (_claimGate)
             {
                 if (identity is not null && (callerKey is null || !IsAdministrativeIdentityCurrent(identity, callerKey))) return false;
                 var target = _sessions.FirstOrDefault(pair => HashCredential(pair.Key) == targetId);
                 if (target.Key is null || target.Value.CredentialHash is null ||
                     _timeProvider.GetUtcNow() - target.Value.LastSeen > PresenceTimeout) return false;
+                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
                 if (isAdmin) _adminCredentials[targetId] = target.Value.CredentialHash;
                 else _adminCredentials.Remove(targetId);
                 snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
-            SaveAdmins(snapshot);
+            persisted = CommitAdmins(snapshot, previous);
         }
+        if (!persisted)
+        {
+            failure = AdminChangeFailure.NotPersisted;
+            RaiseChanged();
+            return false;
+        }
+        failure = AdminChangeFailure.None;
         RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{targetId}" : $"撤销平板管理员：{targetId}");
         RaiseChanged();
         return true;
@@ -666,25 +712,37 @@ public sealed class TabletSpikeState
     public bool SetRoleAdmin(string roleId, bool isAdmin)
     {
         if (string.IsNullOrWhiteSpace(roleId)) return false;
+        bool persisted;
         lock (_adminPersistenceGate)
         {
             Dictionary<string, string> snapshot;
+            Dictionary<string, string> previous;
             lock (_claimGate)
             {
                 var matched = false;
                 foreach (var (key, session) in _sessions)
                 {
                     if (!string.Equals(session.RoleId, roleId, StringComparison.Ordinal)) continue;
-                    var identity = HashCredential(key);
-                    if (isAdmin && session.CredentialHash is null) return false;
-                    if (isAdmin) _adminCredentials[identity] = session.CredentialHash!;
-                    else _adminCredentials.Remove(identity);
                     matched = true;
+                    if (isAdmin && session.CredentialHash is null) return false;
                 }
                 if (!matched) return false;
+                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+                foreach (var (key, session) in _sessions)
+                {
+                    if (!string.Equals(session.RoleId, roleId, StringComparison.Ordinal)) continue;
+                    var identity = HashCredential(key);
+                    if (isAdmin) _adminCredentials[identity] = session.CredentialHash!;
+                    else _adminCredentials.Remove(identity);
+                }
                 snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
-            SaveAdmins(snapshot);
+            persisted = CommitAdmins(snapshot, previous);
+        }
+        if (!persisted)
+        {
+            RaiseChanged();
+            return false;
         }
         RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{roleId}" : $"撤销平板管理员：{roleId}");
         RaiseChanged();
@@ -693,16 +751,24 @@ public sealed class TabletSpikeState
 
     public bool ClearAdmins()
     {
+        bool persisted;
         lock (_adminPersistenceGate)
         {
             Dictionary<string, string> snapshot;
+            Dictionary<string, string> previous;
             lock (_claimGate)
             {
                 if (_adminCredentials.Count == 0) return false;
+                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
                 _adminCredentials.Clear();
                 snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
-            SaveAdmins(snapshot);
+            persisted = CommitAdmins(snapshot, previous);
+        }
+        if (!persisted)
+        {
+            RaiseChanged();
+            return false;
         }
         RunLog.Write("Tablet", "撤销全部平板管理员");
         RaiseChanged();
@@ -743,9 +809,10 @@ public sealed class TabletSpikeState
         }
     }
 
-    private void SaveAdmins(Dictionary<string, string> snapshot)
+    /// <summary>写入成功返回 true；失败由调用方把管理员表回退，并对外报失败。</summary>
+    private bool SaveAdmins(Dictionary<string, string> snapshot)
     {
-        if (_adminStorePath is null) return;
+        if (_adminStorePath is null) return true;
         try
         {
             var directory = Path.GetDirectoryName(_adminStorePath);
@@ -759,11 +826,25 @@ public sealed class TabletSpikeState
                 $".{Path.GetFileName(_adminStorePath)}.{Path.GetRandomFileName()}.tmp");
             _writeAdminFile(temporary, JsonSerializer.Serialize(snapshot));
             File.Move(temporary, _adminStorePath, overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            RunLog.Write("Tablet", "保存平板管理员授权失败：" + ex.GetType().Name);
+            RunLog.Write("Tablet", "保存平板管理员授权失败，本次操作未生效：" + ex.GetType().Name);
+            return false;
         }
+    }
+
+    /// <summary>落盘失败就把管理员表恢复成 previous，让「返回成功」等价于「已写进盘」。</summary>
+    private bool CommitAdmins(Dictionary<string, string> snapshot, Dictionary<string, string> previous)
+    {
+        if (SaveAdmins(snapshot)) return true;
+        lock (_claimGate)
+        {
+            _adminCredentials.Clear();
+            foreach (var pair in previous) _adminCredentials[pair.Key] = pair.Value;
+        }
+        return false;
     }
 
     public bool AuthenticateDevice(string key, string? secret)

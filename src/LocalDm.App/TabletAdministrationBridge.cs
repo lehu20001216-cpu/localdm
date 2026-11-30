@@ -67,7 +67,7 @@ public sealed class TabletAdministrationBridge(
                 .Select(LibraryPreviewProjection.CreateTabletOption).ToArray(),
             DispatcherPriority.Normal, cancellationToken);
 
-    public async Task<TabletFlowActionResult> SetDeviceAdminAsync(TabletActionContext context, Func<bool> apply,
+    public async Task<TabletFlowActionResult> SetDeviceAdminAsync(TabletActionContext context, Func<AdminChangeFailure> apply,
         CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
@@ -80,9 +80,14 @@ public sealed class TabletAdministrationBridge(
                 var current = lobby
                     ? (p?.SessionId ?? string.Empty) == context.SessionId
                     : p is not null && p.SessionId == context.SessionId && p.CurrentPhase.PhaseId == context.PhaseId && p.Revision == context.ExpectedRevision;
-                return current && apply()
-                    ? new TabletFlowActionResult(true, "COMMITTED", "管理员权限已更新。", 200)
-                    : new TabletFlowActionResult(false, "STALE_SESSION", "设备不在线或对局状态已变化。", 409);
+                if (!current) return new TabletFlowActionResult(false, "STALE_SESSION", "设备不在线或对局状态已变化。", 409);
+                // 写盘失败要说清楚是存不进去，不能与「设备不在线」混成一个提示。
+                return apply() switch
+                {
+                    AdminChangeFailure.None => new TabletFlowActionResult(true, "COMMITTED", "管理员权限已更新。", 200),
+                    AdminChangeFailure.NotPersisted => new TabletFlowActionResult(false, "STORAGE_FAILED", "保存失败，本次改动没有生效：电脑磁盘写不进去。", 500),
+                    _ => new TabletFlowActionResult(false, "STALE_SESSION", "设备不在线或对局状态已变化。", 409),
+                };
             }, DispatcherPriority.Normal, cancellationToken);
         }
         finally { _gate.Release(); }

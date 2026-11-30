@@ -89,8 +89,13 @@ public sealed class TabletActionsAndVoteTests
     private sealed class RecordingAdministration : ITabletAdministration
     {
         public int Calls { get; private set; }
-        public Task<TabletFlowActionResult> SetDeviceAdminAsync(TabletActionContext context, Func<bool> apply, CancellationToken cancellationToken) =>
-            Task.FromResult(apply() ? new TabletFlowActionResult(true, "COMMITTED", "完成", 200) : new TabletFlowActionResult(false, "STALE_SESSION", "设备不在线或状态已变", 409));
+        public Task<TabletFlowActionResult> SetDeviceAdminAsync(TabletActionContext context, Func<AdminChangeFailure> apply, CancellationToken cancellationToken) =>
+            Task.FromResult(apply() switch
+            {
+                AdminChangeFailure.None => new TabletFlowActionResult(true, "COMMITTED", "完成", 200),
+                AdminChangeFailure.NotPersisted => new TabletFlowActionResult(false, "STORAGE_FAILED", "保存失败", 500),
+                _ => new TabletFlowActionResult(false, "STALE_SESSION", "设备不在线或状态已变", 409),
+            });
         public Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<TabletPackageOption>>([new("pkg", "测试剧本", 3)]);
         public Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,

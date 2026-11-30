@@ -64,6 +64,71 @@ public sealed class TabletCardViewStateTests : IDisposable
     }
 
     [Fact]
+    public void Card_grant_reports_failure_and_keeps_the_previous_state_when_the_store_cannot_be_written()
+    {
+        var root = TempDir();
+        try
+        {
+            // 父目录不存在：写盘必然失败（DirectoryNotFoundException 属于 IOException）。
+            var store = Path.Combine(root, "无此目录", "tablet-card-grants.json");
+            var state = new TabletSpikeState(new PrivateCardContent(), store);
+            Assert.True(state.TryClaim("devicePersistA0123456", "role-1"));
+            Assert.True(state.SetSessionStarted("session-private", true, "session-private"));
+
+            Assert.False(state.SetCardGrant("private-card", "role-1", true));
+            Assert.False(state.HasCardGrant("private-card", "role-1"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Admin_changes_report_failure_and_roll_back_when_the_store_cannot_be_written()
+    {
+        var root = TempDir();
+        try
+        {
+            var store = Path.Combine(root, "tablet-card-grants.json");
+            var broken = false;
+            var state = new TabletSpikeState(new PrivateCardContent(), store, (path, json) =>
+            {
+                if (broken) throw new IOException("磁盘满");
+                File.WriteAllText(path, json);
+            });
+            const string firstKey = "app-admin-write-fail-0123456789";
+            const string secondKey = "app-admin-write-fail-9876543210";
+            const string secret = "abcdef0123456789abcdef0123456789";
+            Assert.True(state.AuthenticateDevice(firstKey, secret));
+            Assert.True(state.AuthenticateDevice(secondKey, secret));
+            Assert.True(state.TryClaim(firstKey, "role-1"));
+            Assert.True(state.TryClaim(secondKey, "role-2"));
+            Assert.True(state.TryGrantFirstAdmin(firstKey));
+            Assert.True(state.IsAdmin(firstKey));
+
+            // 之后每一次写盘都失败：内存改动必须回退，对外报失败。
+            broken = true;
+            Assert.False(state.ClearAdmins());
+            Assert.Equal(1, state.AdminCount);
+            Assert.True(state.IsAdmin(firstKey));
+
+            Assert.False(state.SetRoleAdmin("role-1", false));
+            Assert.True(state.IsAdmin(firstKey));
+
+            var target = Assert.Single(state.ConnectedDevices(firstKey), device => !device.IsSelf);
+            state.TouchDevice(secondKey); // 离线设备会被拒绝（Rejected），这里要的是写盘失败那条路径
+            Assert.False(state.SetDeviceAdmin(target.Id, true, null, null, out var failure));
+            Assert.Equal(AdminChangeFailure.NotPersisted, failure);
+            Assert.Equal(1, state.AdminCount);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Private_cards_require_a_role_grant_and_keep_flip_state_private()
     {
         var ct = TestContext.Current.CancellationToken;

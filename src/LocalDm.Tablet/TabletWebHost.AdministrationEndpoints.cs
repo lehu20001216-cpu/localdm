@@ -77,7 +77,12 @@ public static partial class TabletWebHost
                 request.PhaseId, request.ExpectedRevision.Value, request.OperationId);
             var result = request.Action is "grant-admin" or "revoke-admin"
                 ? await admin.SetDeviceAdminAsync(actionContext,
-                    () => request.TargetDeviceId is not null && state.SetDeviceAdmin(request.TargetDeviceId, request.Action == "grant-admin", key, identity), context.RequestAborted)
+                    () =>
+                    {
+                        if (request.TargetDeviceId is null) return AdminChangeFailure.Rejected;
+                        state.SetDeviceAdmin(request.TargetDeviceId, request.Action == "grant-admin", key, identity, out var failure);
+                        return failure;
+                    }, context.RequestAborted)
                 : await admin.ExecuteAsync(request.Action,
                     request.Action is "confirm-correction" or "dismiss-correction" ? request.CorrectionId : request.PackageId, actionContext,
                     () => state.IsAdministrativeIdentityCurrent(identity, key), context.RequestAborted);
