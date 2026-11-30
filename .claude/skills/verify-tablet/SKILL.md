@@ -43,15 +43,21 @@ node .claude/skills/verify-tablet/scripts/verify-tablet.mjs doctor
 ```powershell
 node .claude/skills/verify-tablet/scripts/verify-tablet.mjs drive-e2e --feature all
 node .claude/skills/verify-tablet/scripts/verify-tablet.mjs drive-showcase --case book
+node .claude/skills/verify-tablet/scripts/verify-tablet.mjs drive-showcase --case admin
 ```
 
+- `drive-e2e --feature` 可选 `all | connect | cards | manual | talk`；`drive-showcase --case` 可选 `lobby | download | book | admin`。
 - 常用真实句柄：
   - 连接页地址框：`input[placeholder="192.168.1.101:5188"]`，按钮：`getByRole('button', { name: '连接' })`
-  - 选角页：`今晚你坐哪一座`、`就选这一座`、`就是我`、`人物介绍 ›`
-  - 下载页：`先进去看，后台接着下`、`清理后重新检查`、`连着电脑看`
+  - 选角页：`今晚你坐哪一座`、`就选这一座`、`就是我`、`人物介绍 ›`（默认已选中第一个空闲角色，不必先点海报）
+  - 大厅：`选定这本，开始选角` → 确认弹窗 `确认选定` / `取消`；右上 `getByText(/\d+\s*台平板/)`；空态 `电脑上还没有导入剧本`；非管理员 `等管理员选剧本`
+  - 下载页：`先进去看，后台接着下`、`清理后重新检查`、`连着电脑看`、`都存好了`、`和电脑断开了`
   - 底栏导航：`角色本`、`线索`、`手册`、`对话`
   - 线索工具栏：`getByRole('button', { name: '网格总览' })`、`getByRole('button', { name: '横滑浏览' })`、`getByRole('button', { name: '搜索' })`
+  - 对话输入框：`getByPlaceholder('对大家说…')`，回车发送（发送键/麦克风是无 aria 名称的图标按钮）
+  - 管理员设备气泡：`getByLabel('管理平板权限')`（游戏顶栏）、`getByLabel('关闭平板列表')`、条目 `设为管理员` / `撤销`
   - 桌面摊开书本：`× 合上`（`accessibilityLabel="合上书本"`）
+- **`getByLabel` vs `getByRole`**：RN Web 有些入口只渲染 `aria-label`、不带 `role="button"`（`管理平板权限`、`关闭平板列表`），用 `getByRole('button', { name })` 一定超时。
 - 详见 [`features/README.md`](./features/README.md) 及各功能文档。
 
 ## Evidence（证据）
@@ -59,7 +65,7 @@ node .claude/skills/verify-tablet/scripts/verify-tablet.mjs drive-showcase --cas
 - 证据固定保存于 `.local/verify/evidence/`（已被 `.gitignore` 忽略，禁止提交 PNG/WEBM/MP4）：
   - `e2e/`：真实服务端路径的动作前/后 `.png` 截图 + `.txt`（`innerText` 与 `ariaSnapshot`）+ `summary.json`（`/tablet/*` 请求状态码统计与 `pageErrors`）。
   - `showcase-<case>/`：演示态页面的 `.png` 与 `.txt`。
-- 证明标准：每条路径必须同时记录动作触发与结果状态，不可只截静态终态；所有真实服务端断言需核对无 `pageErrors`。
+- 证明标准：每条路径必须同时记录动作触发与结果状态，不可只截静态终态；所有真实服务端断言需核对无 `pageErrors`。`summary.json` 的 `consoleErrors` 已保留文本：探针模式下 `/tablet/join`、`/tablet/role/book`（未认领时）的 404 与取消的 HEAD 预取属预期噪声，不算回归。
 
 ## Cleanup（收尾）
 
@@ -77,7 +83,7 @@ node .claude/skills/verify-tablet/scripts/verify-tablet.mjs cleanup
 ## Limitations & iPad-only paths（限制与仅真机路径）
 
 1. **跨域与代理限制**：`LocalDm.Tablet` 服务端未开启 CORS（无 `Access-Control-Allow-Origin`），且内置静态 `/app/` 挂载的是旧 Flutter 版而非 `tablet-rn`。直接从独立静态端口连接会被浏览器拦截 preflight 请求，因此本技能通过同源 HTTP 反向代理 `/tablet/*` 到 `LocalDm.Tablet` 来跑通真实接口；生产环境原生 iPad App 无跨域限制。
-2. **选本大厅（`LobbyScreen`）不可连独立服务端**：独立启动 `LocalDm.Tablet.dll` 时 `administration` 为 `null`（`/tablet/packages` 返回 404）且 `storyState` 恒为 `Ready`，不会停留在 `waitingStory`。电脑上只能通过 `?stage=waitingStory&lobby=1&admin=1` 假数据驱动大厅与「查看已连平板」弹层；真实选本切局需配合桌面端 `LocalDm.App` 或在 iPad 上验证。
-3. **离线下载缓存（`DownloadScreen`）Web 退化**：网页端 `Platform.OS === 'web'` 时 `getAvailableDiskSpace()` 固定返回 `null`、`createReaderCacheStorage()` 使用 `MemoryReaderCacheStorage`（不落盘），且合成探针图极小（瞬间完成）。真实磁盘配额校验、断点续传与断网持久化只能在 iPad 真机验证；网页端用 `?stage=inGame&download=running|space|done|offline` 验证 4 种界面态。
+2. **选本大厅（`LobbyScreen`）与授权动作不可连独立服务端**：独立启动 `LocalDm.Tablet.dll` 时 `administration` 为 `null`（`TabletWebHost.cs:602` 只在 `administration != null` 时映射），`/tablet/packages`、`/tablet/join`、`/tablet/administration` 返回 404，且 `storyState` 恒为 `Ready`，不会停留在 `waitingStory`。电脑上只能通过 `?stage=waitingStory&lobby=1&admin=1` 假数据驱动大厅、「选定这本→确认选定」弹层与设备气泡；真实选本切局、多管理员授权/撤销需配合桌面端 `LocalDm.App` 或在 iPad 上验证（授权状态机另有 `verify-tablet-admins` 的 TLA+ 检查）。
+3. **离线下载缓存（`DownloadScreen`）Web 退化与一跳即过**：网页端 `Platform.OS === 'web'` 时 `getAvailableDiskSpace()` 固定返回 `null`、`createReaderCacheStorage()` 使用 `MemoryReaderCacheStorage`（不落盘），且合成探针图极小（瞬间完成）；`cache.complete` 后 `DownloadScreen.tsx:91-95` 还有 1 秒自动跳过。所以真实路径要抢拍（脚本已用 2.5 秒窗口），四态展示页也要在 250ms 内截，别用 `networkidle` 后固定等待。真实磁盘配额校验、断点续传与断网持久化只能在 iPad 真机验证。
 4. **桌面摊开书本（`BookView`）入口**：`ReaderScreen` 进入 `BookView` 仅绑定双指捏合手势（`Gesture.Pinch` `scale < 0.85`），无鼠标点击按钮，且合成角色本共 3 页（默认已拆封 0 页时不可直接翻跨）。桌面端用 `?stage=inGame&section=book&book=1&opened=5&page=4` 或 `__tabletBookDebug.enter()` 测翻页/合上；真实捏合进出、圆点拖动震动反馈只在 iPad 真机验证。
 5. **仅 iPad 真机可验证的能力**：相机扫二维码、Apple Pencil `PKCanvasView` 与工具盘、`T3NativeImageViewer` 渐进解码全屏看图、iOS 26 原生液态玻璃 `GlassView`、按住说话麦克风真实录音上传、Expo 导出角色本 PDF 分享。

@@ -17,9 +17,15 @@ description: 改平板专属卡授权（TabletSpikeState 里的 SetCardGrant、H
 
 模型：[`verification/tablet-card-grants/TabletCardGrants.tla`](../../../verification/tablet-card-grants/TabletCardGrants.tla)。一个动作对应代码里同一把锁内连续执行的一段（或无锁磁盘 I/O 段）。
 
-## 覆盖范围（同步提交：`fb0cd6d`）
+## 覆盖范围（同步提交：`8b574f9`）
 
-在 `fb0cd6d` 确认过：模型描述的就是这些代码。
+在 `8b574f9` 复核过：模型描述的就是这些代码。复核办法是 `git diff --stat fb0cd6d..8b574f9 -- src/` 为空——从上一个同步点 `fb0cd6d` 到当前 HEAD，`src/` 一行没改（最后一个改 `TabletSpikeState.cs` 的提交是 `77607b4`，早于 `fb0cd6d`），所以这一次不需要改模型，只是把同步提交前移了。下面引用的行号已逐个对过当前文件。
+
+下次复核先用这条把范围缩小：
+
+```powershell
+git log --oneline 8b574f9..HEAD -- src/LocalDm.Tablet/ src/LocalDm.App/ViewModels/TabletJoinViewModel.cs
+```
 
 - `src/LocalDm.Tablet/TabletSpikeState.cs`
   - 字段 `_cardGrants`、`_grantPersistenceGate`、`_claimGate`、`_activeSessionId`、`_startedSessionId`、`_contentGeneration`
@@ -43,8 +49,8 @@ description: 改平板专属卡授权（TabletSpikeState 里的 SetCardGrant、H
 先看这次改动碰没碰覆盖范围：
 
 ```powershell
-git diff --stat fb0cd6d -- src/LocalDm.Tablet/TabletSpikeState.cs
-git diff fb0cd6d -- src/LocalDm.Tablet/TabletSpikeState.cs | Select-String '_cardGrants|_grantPersistenceGate|_claimGate|SetCardGrant|HasCardGrant|SetSessionStarted|SaveGrants|ReadGrants|ForgetGrants|ContentGeneration|ResetAll|SyncSession'
+git diff --stat 8b574f9 -- src/LocalDm.Tablet/TabletSpikeState.cs
+git diff 8b574f9 -- src/LocalDm.Tablet/TabletSpikeState.cs | Select-String '_cardGrants|_grantPersistenceGate|_claimGate|SetCardGrant|HasCardGrant|SetSessionStarted|SaveGrants|ReadGrants|ForgetGrants|ContentGeneration|ResetAll|SyncSession'
 ```
 
 有命中就逐段读 diff，对照下面「代码形状 → 模型」。只改了日志文字或无关方法，就不用跑。
@@ -56,7 +62,8 @@ git diff fb0cd6d -- src/LocalDm.Tablet/TabletSpikeState.cs | Select-String '_car
 ```powershell
 pwsh -File verification/tablet-card-grants/run.ps1                     # 正常模型（含已知发现 NoStaleGenerationGrants；其余 4 条须全量通过）
 pwsh -File verification/tablet-card-grants/run.ps1 -Broken all         # 四个改坏变体逐个跑，每个都必须「违反」
-pwsh -File verification/tablet-card-grants/run.ps1 -Broken WriteCanFail # 已知发现：写盘/删盘失败
+pwsh -File verification/tablet-card-grants/run.ps1 -Broken WriteCanFail # 已知发现：必须「违反」
+pwsh -File verification/tablet-card-grants/run.ps1 -FixPreview         # 评估还没落地的修法能不能满足全部 5 条
 ```
 
 - 工具：TLC 1.8.0（`tla2tools-1.8.0.jar`，sha256 `DF7CEF5D37BCCA879817424C001696E07FD094D68A72690449AF3045FD972469`，放在主仓库 `.tools/tla/`，Java 17）。
@@ -77,7 +84,8 @@ pwsh -File verification/tablet-card-grants/run.ps1 -Broken WriteCanFail # 已知
 | `ReadGrants(sessionId)`（L315, L332-345）与回锁校验 `generation == ContentGeneration && _activeSessionId == sessionId && _startedSessionId == sessionId`（L316-322） | `DiskRead` → `ReadCommitC` |
 | `ForgetGrants(sessionId)`（L324, L362-381） | `DiskForget` |
 | `SaveGrants` / `ForgetGrants` 吞掉 IO 异常只记日志 | 常量 `WriteCanFail` |
-| `SwitchableTabletContent.Changed` 触发 `ResetAll()`（L192-211，仅持 `_claimGate`） | `ResetAll`（`gen` 加一、清 `_cardGrants`、`activeSess`/`startedSess` 置空） |
+| `SwitchableTabletContent.Changed` 触发 `ResetAll()`（L192-211，仅持 `_claimGate`） | `ResetAll`（`gen` 加一、清 `_cardGrants`、`activeSess`/`startedSess` 置空；不动磁盘） |
+| 修法候选：换代时清盘、并持 `_grantPersistenceGate` | 常量 `ResetAllClearsDisk` / `ResetAllTakesGrantGate`（默认 FALSE = 当前代码，只给 `-FixPreview` 用） |
 | 外部轮询调用 `SyncSession` / `SyncSessionLocked`（L853-886，仅持 `_claimGate`） | `SyncSessionExt` |
 | 电脑端重启，内存清空、重开后靠 `SetSessionStarted` 读盘 | `Restart` |
 
@@ -92,11 +100,13 @@ pwsh -File verification/tablet-card-grants/run.ps1 -Broken WriteCanFail # 已知
    - 若跑出违反，先用 `/statechart` 把最短反例翻译成代码步骤，逐行对照真实代码。
    - 真实代码能走出这条路径就是真 bug；走不出来说明模型放行了代码里不存在的交错（建模错误），修正模型约束。
    - 严禁通过删除不变式或收紧前置条件来让模型强行通过。
-3. 确认模型与新代码一致后，将本文件「同步提交」更新为新提交号，并重跑 `run.ps1` 与 `run.ps1 -Broken all`。
+3. 确认模型与新代码一致后，将本文件「同步提交」更新为新提交号（本次从 `fb0cd6d` 前移到 `8b574f9`），并重跑 `run.ps1`、`run.ps1 -Broken all`、`run.ps1 -Broken WriteCanFail`。
 
 ## 已知发现（未修）
 
-### 发现 1：当前正常代码违反 `NoStaleGenerationGrants`（第 20 步）
+两个模式都会断言「必须报违反」：报不出来就说明代码已修或模型被改松，脚本退非零并提示更新技能。
+
+### 发现 1：当前正常代码违反 `NoStaleGenerationGrants`（反例深度 20，48,665 个状态生成 / 7,988 去重）
 
 `SavedGrants` 记录（L330）只保存了 `SessionId` 与 `Grants`，未保存 `ContentGeneration`；同时 `ResetAll`（L192-211）只清除了内存 `_cardGrants` 并递增 `_contentGeneration`，既没有调用 `ForgetGrants`，也没有持有 `_grantPersistenceGate`。最短反例步骤：
 
@@ -107,13 +117,27 @@ pwsh -File verification/tablet-card-grants/run.ps1 -Broken WriteCanFail # 已知
 
 （此外，若步骤 2 的 `SetCardGrant` 在刚释放 `_claimGate`、尚未执行 L256 `SaveGrants` 时并发插入步骤 3 的 `ResetAll()`，旧代次快照也会在换代后覆写磁盘。）
 
-### 发现 2：`-Broken WriteCanFail` 报 `RevocationSurvivesRestart` 违反（第 19 步）
+### 发现 2：`-Broken WriteCanFail` 报 `RevocationSurvivesRestart` 违反（反例 19 个状态、49,128 个状态生成 / 8,598 去重）
 
 1. 对局 `s1` 已授权并落盘 `g1`；
 2. 电脑端调用 `SetCardGrant(card, role, false)` 撤销，内存移除 `g1`，但 `SaveGrants` 写盘触发 `IOException` 或 `UnauthorizedAccessException`（L356-359 仅记日志），方法仍返回 `true`；
 3. 电脑端重启后重新 `SetSessionStarted("s1", true, "s1")`，`ReadGrants` 读回旧文件，已撤销的专属卡在重启后复活。
 
 （同类问题也发生在 `ForgetGrants` 删盘失败时。）要修复两处问题，需在 `SavedGrants` 纳入代次或 `ResetAll` 串行清盘，并让磁盘写入失败外显或回滚内存；修好后应重新运行确认 `NoStaleGenerationGrants` 与 `WriteCanFail` 均转绿。
+
+## 已知局限
+
+- **`BugSkipGenCheckOnRead` 抓不到**（实测：置 TRUE 后 5 条承诺全部通过，5,219,384 个状态生成 / 732,160 去重）。也就是说模型守不了 `SetSessionStarted` 里 `generation == ContentGeneration` 这句复查。原因：读盘整段都在 `_grantPersistenceGate` 内，唯一能把它变成旧代次数据的 `ResetAll` 本身违反 `NoStaleGenerationGrants`，反例已先撞在那条上，这句复查的贡献被掩盖；把线程加到 3 个（`Grants={g1}, Sessions={s1}, Threads={t1,t2,t3}`）并同时开启修法（`-FixPreview`）后重跑，去掉复查仍然全绿——说明在「ResetAll 与授权锁串行」的修法下这句是冗余防御，只能靠 code review 守。这个开关留在模型里只为记录意图，**不能**当作「删掉这句会被抓到」的证据。
+- 写盘失败的两个已知发现都只用一个常量 `WriteCanFail` 描述「可能失败」，不区分「被占用一下」与「永远写不进去」（例如 `_grantStorePath` 为 null 时 `SaveGrants` 直接返回）：两种在模型里都是 file 不变，结果等价。
+
+## 修法预览（`-FixPreview`，未落地）
+
+在模型里加了两个常量描述一种候选修法：`ResetAllClearsDisk`（换代时清掉授权文件）与 `ResetAllTakesGrantGate`（`ResetAll` 也持 `_grantPersistenceGate`，与 `SaveGrants` / `ForgetGrants` 串行）。两个都关 = 当前代码。实测：
+
+- 只开「清盘」不够——写盘与换代并发仍会让旧代次快照在换代后覆写磁盘，`NoStaleGenerationGrants` 仍违反（反例 19 个状态、49,133 个状态生成 / 8,037 去重）；
+- 两个都开：5 条承诺全部通过（3,184,261 个状态生成 / 475,899 去重）。
+
+所以真正落地时应同时做「换代清盘 + 与授权锁串行」（或把 `ContentGeneration` 写进 `SavedGrants` 一起比对）。修好代码后把 `-FixPreview` 的配置并进正常模型，并把发现 1 从「已知发现」移出。
 
 ## 不覆盖的
 

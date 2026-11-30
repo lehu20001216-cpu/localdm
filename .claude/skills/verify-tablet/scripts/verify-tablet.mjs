@@ -7,7 +7,7 @@
  *   node .claude/skills/verify-tablet/scripts/verify-tablet.mjs launch [--rebuild]
  *   node .claude/skills/verify-tablet/scripts/verify-tablet.mjs doctor
  *   node .claude/skills/verify-tablet/scripts/verify-tablet.mjs drive-e2e [--feature all|connect|book|cards|manual]
- *   node .claude/skills/verify-tablet/scripts/verify-tablet.mjs drive-showcase [--case lobby|download|book]
+ *   node .claude/skills/verify-tablet/scripts/verify-tablet.mjs drive-showcase [--case lobby|download|book|admin]
  *   node .claude/skills/verify-tablet/scripts/verify-tablet.mjs cleanup
  */
 import { createRequire } from 'node:module';
@@ -345,11 +345,24 @@ async function cmdDriveE2e(args) {
     // 2. 选角并进入角色本
     await page.getByText('就选这一座').click();
     await page.getByText('就是我').click();
-    await page.waitForTimeout(1200);
-    if (await page.getByText('先进去看，后台接着下').isVisible().catch(() => false)) {
+
+    // 下载页只有在缓存未完成时才渲染；MemoryReaderCacheStorage + 合成小图会瞬间下完，
+    // 完成后 DownloadScreen 还有 1 秒自动跳过（DownloadScreen.tsx 的 complete effect），
+    // 所以必须在认领后立刻抢拍，不能先等 1 秒再查可见性（那样基本必然错过）。
+    const downloadSeen = await page
+      .getByText('把剧本存到这台平板')
+      .or(page.getByText('先进去看，后台接着下'))
+      .first()
+      .waitFor({ state: 'visible', timeout: 2500 })
+      .then(() => true)
+      .catch(() => false);
+    if (downloadSeen) {
       await saveProof(page, out, '03-download');
+    } else {
+      console.log('[drive-e2e] 未捕捉到下载页（缓存已在挂载前完成），记录为 verified-unreachable：网页端下载页真实路径');
+    }
+    if (await page.getByText('先进去看，后台接着下').isVisible().catch(() => false)) {
       await page.getByText('先进去看，后台接着下').click();
-      await page.waitForTimeout(500);
     }
     await page.getByText('1 / 3').waitFor();
     await saveProof(page, out, '04-reader-role');
@@ -388,6 +401,9 @@ async function cmdDriveE2e(args) {
           ok: pageErrors.length === 0,
           pageErrors,
           consoleErrorCount: consoleErrors.length,
+          // 探针模式下 /tablet/join、/tablet/administration、/tablet/packages 走 404（未挂管理接口），
+          // 未认领角色时的 /tablet/role/book 也会先 404，这些是预期噪声，留文本好区分真回归。
+          consoleErrors,
           tabletResponses: Object.fromEntries([...networkLog.entries()].sort()),
         },
         null,
@@ -419,13 +435,35 @@ async function cmdDriveShowcase(args) {
       await page.goto(`${rt.webBase}/?stage=waitingStory&lobby=1&admin=1&theme=dark`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(700);
       await saveProof(page, out, 'lobby-dark');
+      // 右上「N 台平板」与游戏内「管理员」按钮打开的是同一个 DevicesPopover。
       await page.getByText(/\d+\s*台平板/).first().click();
       await page.waitForTimeout(250);
       await saveProof(page, out, 'lobby-devices');
+      await page.getByLabel('关闭平板列表').click();
+      await page.waitForTimeout(200);
+      // 管理员开本要过一次确认弹窗（取消，避免真去开本）。
+      await page.getByText('选定这本，开始选角').click();
+      await page.waitForTimeout(300);
+      await saveProof(page, out, 'lobby-confirm');
+      await page.getByText('取消').click();
+      await page.waitForTimeout(250);
+      await saveProof(page, out, 'lobby-confirm-cancelled');
+    } else if (which === 'admin') {
+      // 游戏内顶栏「管理员」→ 设备气泡（含「设为管理员 / 撤销」，离线设备置灰无按钮）。
+      // 注意：RN Web 把 accessibilityLabel 渲染成 aria-label，没有 role=button，
+      // 必须用 getByLabel，不能用 getByRole('button', { name: '管理平板权限' })。
+      await page.goto(`${rt.webBase}/?stage=inGame&section=cards&admin=1&theme=dark`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(600);
+      await saveProof(page, out, 'shell-admin-button');
+      await page.getByLabel('管理平板权限').click();
+      await page.waitForTimeout(400);
+      await saveProof(page, out, 'shell-admin-devices');
     } else if (which === 'download') {
+      // done 态在 cache.complete 后 1 秒自动跳走，必须 domcontentloaded + 立刻截图；
+      // networkidle + 400ms 会拍成跳走后的主壳（旧脚本就是这样漏掉 done 的）。
       for (const mode of ['running', 'space', 'done', 'offline']) {
-        await page.goto(`${rt.webBase}/?stage=inGame&download=${mode}&theme=dark`, { waitUntil: 'networkidle' });
-        await page.waitForTimeout(400);
+        await page.goto(`${rt.webBase}/?stage=inGame&download=${mode}&theme=dark`, { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(250);
         await saveProof(page, out, `download-${mode}`);
       }
     } else if (which === 'book') {

@@ -21,7 +21,13 @@ CONSTANTS
     BugSaveUnderClaim,      \* SetCardGrant 把 SaveGrants 挪进 _claimGate 内
     BugReadIgnoresSession,  \* ReadGrants 去掉 saved?.SessionId == sessionId 校验
     BugSkipForgetOnStop,    \* SetSessionStarted(false) 去掉 ForgetGrants(sessionId)
-    BugSkipGenCheckOnRead   \* SetSessionStarted(true) 去掉 generation == ContentGeneration 校验
+    BugSkipGenCheckOnRead,  \* SetSessionStarted(true) 去掉 generation == ContentGeneration 校验。
+                            \* 注意：当前界限下 TLC 抓不到这个变体（见 SKILL.md「已知局限」），
+                            \* 它只是记录意图，不能当作「删掉代次复查会被抓到」的证据。
+    \* 下面两个不是改坏变体，而是「已论证过的修法」开关，默认 FALSE = 描述当前代码。
+    \* run.ps1 -FixPreview 会把两个都置 TRUE，用来验证修法本身站得住。
+    ResetAllClearsDisk,     \* 修法：ResetAll 换代时一并清掉授权文件
+    ResetAllTakesGrantGate  \* 修法：ResetAll 也持 _grantPersistenceGate，与 SaveGrants / ForgetGrants 串行
 
 VARIABLES
     mem,              \* _cardGrants（内存 HashSet）
@@ -306,12 +312,15 @@ SyncSessionExt ==
 \* 换剧本/重新开局触发 SwitchableTabletContent.Changed -> ResetAll()（只持 _claimGate，L192-211）
 ResetAll ==
     /\ gateC = None /\ gen < MaxGen
+    /\ (ResetAllTakesGrantGate => gateP = None)
     /\ gen' = gen + 1
     /\ mem' = {}
     /\ activeSess' = None
     /\ startedSess' = None
     /\ curGenGrants' = {}
-    /\ UNCHANGED <<fileSess, fileGrants, gateP, gateC, pc, op, argGrant, argSess,
+    /\ fileSess' = IF ResetAllClearsDisk THEN None ELSE fileSess
+    /\ fileGrants' = IF ResetAllClearsDisk THEN {} ELSE fileGrants
+    /\ UNCHANGED <<gateP, gateC, pc, op, argGrant, argSess,
                    snapSess, snapGrants, localGen, localRead, ok, revokedInSess, sessGrants>>
 
 \* 电脑端重启：在途请求全丢，内存清空（新进程随后会走 SetSessionStarted 重新 ReadGrants）

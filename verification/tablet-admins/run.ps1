@@ -2,6 +2,7 @@
 #   pwsh -File verification/tablet-admins/run.ps1                 # 检查正常模型，应全部通过
 #   pwsh -File verification/tablet-admins/run.ps1 -Broken all     # 三个改坏变体逐个跑，每个都必须报违反
 #   pwsh -File verification/tablet-admins/run.ps1 -Broken BugSaveAfterGate
+#   pwsh -File verification/tablet-admins/run.ps1 -Broken WriteCanFail   # 已知发现，两条后果都必须报违反
 param([string]$Broken = '')
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -39,9 +40,25 @@ if ($Broken -eq '') {
     exit 0
 }
 if ($Broken -eq 'WriteCanFail') {
-    # 已知发现：写盘失败时 SaveAdmins 只记日志，撤销照样返回成功。预期「违反」，修好代码后应变成「通过」。
-    $r = Invoke-Tlc ($base -replace 'WriteCanFail = FALSE', 'WriteCanFail = TRUE') '写盘可能失败'
-    Write-Host $r.Output
+    # 已知发现（HANDOFF）：SaveAdmins 写盘失败只记日志，方法仍返回 true。两个后果分开检查——
+    # cfg 里 FileMatchesMemoryWhenIdle 排在前面，会先把「授权丢失」那个反例撞出来，
+    # 把 HANDOFF 记的「撤销重启后复活」挡住，所以给它单独一份不带该不变式的配置。
+    $noFileInv = ($base -replace '(?m)^\s*FileMatchesMemoryWhenIdle\r?\n?', '')
+    $rRevoke = Invoke-Tlc ($noFileInv -replace 'WriteCanFail = FALSE', 'WriteCanFail = TRUE') '写盘可能失败 → 撤销重启后复活'
+    $rFile = Invoke-Tlc ($base -replace 'WriteCanFail = FALSE', 'WriteCanFail = TRUE') '写盘可能失败 → 文件与内存不一致'
+    $okRevoke = $rRevoke.Output -match 'Invariant RevocationSurvivesRestart is violated'
+    $okFile = $rFile.Output -match 'Invariant FileMatchesMemoryWhenIdle is violated'
+    if (-not $okRevoke) {
+        Write-Host "写盘失败不再让撤销复活：代码可能已修好。把 WriteCanFail 并入正常配置、更新技能与本脚本，再重跑 -Broken all。"
+        Write-Host $rRevoke.Output
+        exit 1
+    }
+    if (-not $okFile) {
+        Write-Host "写盘失败不再造成文件与内存不一致：代码可能改了写盘路径。先查模型是不是被改松了，再更新技能。"
+        Write-Host $rFile.Output
+        exit 1
+    }
+    Write-Host "说明：两条后果都找到了反例，与 HANDOFF 的已知发现一致（代码未修）。修好后本模式应报「不通过」并提示更新模型。"
     exit 0
 }
 $targets = if ($Broken -eq 'all') { $bugs } else { @($Broken) }

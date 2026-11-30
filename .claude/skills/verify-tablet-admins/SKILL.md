@@ -16,9 +16,15 @@ description: 改平板管理员授权（TabletSpikeState 里的 TryGrantFirstAdm
 
 模型：`verification/tablet-admins/TabletAdmins.tla`。一个动作对应代码里同一把锁内连续执行的一段。
 
-## 覆盖范围（同步提交：`fb0cd6d`）
+## 覆盖范围（同步提交：`8b574f9`）
 
-在 `fb0cd6d` 确认过：模型描述的就是这些代码。
+在 `8b574f9` 复核过：模型描述的就是这些代码。复核办法是 `git diff --stat fb0cd6d..8b574f9 -- src/` 为空——从上一个同步点 `fb0cd6d` 到当前 HEAD，`src/` 一行没改（最后一个改 `TabletSpikeState.cs` 的提交是 `77607b4`，早于 `fb0cd6d`），所以这一次不需要改模型，只是把同步提交前移了。
+
+下次复核先用这条把范围缩小：
+
+```powershell
+git log --oneline 8b574f9..HEAD -- src/LocalDm.Tablet/ src/LocalDm.App/PcUi/PcShellCommandRouter.cs src/LocalDm.App/ViewModels/TabletJoinViewModel.cs src/LocalDm.App/TabletAdministrationBridge.cs
+```
 
 - `src/LocalDm.Tablet/TabletSpikeState.cs`
   - 字段 `_adminCredentials`、`_adminPersistenceGate`、`_claimGate`
@@ -40,8 +46,8 @@ description: 改平板管理员授权（TabletSpikeState 里的 TryGrantFirstAdm
 先看这次改动碰没碰覆盖范围：
 
 ```powershell
-git diff --stat fb0cd6d -- src/LocalDm.Tablet/TabletSpikeState.cs
-git diff fb0cd6d -- src/LocalDm.Tablet/TabletSpikeState.cs | Select-String '_adminCredentials|_adminPersistenceGate|SaveAdmins|LoadAdmins|AdminCount|TryGrantFirstAdmin|SetDeviceAdmin|SetRoleAdmin|ClearAdmins|IsAdmin'
+git diff --stat 8b574f9 -- src/LocalDm.Tablet/TabletSpikeState.cs
+git diff 8b574f9 -- src/LocalDm.Tablet/TabletSpikeState.cs | Select-String '_adminCredentials|_adminPersistenceGate|SaveAdmins|LoadAdmins|AdminCount|TryGrantFirstAdmin|SetDeviceAdmin|SetRoleAdmin|ClearAdmins|IsAdmin'
 ```
 
 有命中就逐段读 diff，对照下面「代码形状 → 模型」。只改了日志文字、改了别的方法，就不用跑。
@@ -53,7 +59,7 @@ git diff fb0cd6d -- src/LocalDm.Tablet/TabletSpikeState.cs | Select-String '_adm
 ```powershell
 pwsh -File verification/tablet-admins/run.ps1                     # 正常模型，必须「通过」
 pwsh -File verification/tablet-admins/run.ps1 -Broken all         # 三个改坏变体，每个都必须「违反」
-pwsh -File verification/tablet-admins/run.ps1 -Broken WriteCanFail # 已知发现，见下
+pwsh -File verification/tablet-admins/run.ps1 -Broken WriteCanFail # 已知发现：两条后果都必须「违反」
 ```
 
 - 工具：TLC 1.8.0（`tla2tools.jar`，sha256 写在 `run.ps1` 里）。放在主仓库 `.tools/tla/`，缺了会自动下载，要 Java 17（本机 `C:\Program Files\Zulu\zulu-17`）。
@@ -83,16 +89,16 @@ pwsh -File verification/tablet-admins/run.ps1 -Broken WriteCanFail # 已知发�
    - 跑出违反时，先用 `/statechart` 把反例翻成代码步骤，到真实代码里逐步对一遍。
    - 代码确实能走出这条路径，就是真 bug。走不出来，是模型多放了一种代码里不存在的交错，这才是建模错误，修模型。
    - 不许为了通过而删不变式或收紧前提。
-3. 确认模型描述的就是新代码后，再把上面的同步提交改成新的提交号，`-Broken all` 也要重跑一遍。
+3. 确认模型描述的就是新代码后，再把上面的同步提交改成新的提交号（本次从 `fb0cd6d` 前移到 `8b574f9`），`-Broken all` 和 `-Broken WriteCanFail` 也要重跑一遍。
 
 ## 已知发现（未修）
 
-`-Broken WriteCanFail` 会报违反：
-1. 平板 d1 是管理员，文件里也有 d1；
-2. 电脑端点「撤销」，`SaveAdmins` 写盘失败（被占用、没权限），只记日志「保存平板管理员授权失败」，`SetDeviceAdmin` 仍返回 true，界面显示已撤销；
-3. 电脑端重启，`LoadAdmins` 读回旧文件，d1 又成了管理员。
+`-Broken WriteCanFail` 用两份配置分别找反例（`FileMatchesMemoryWhenIdle` 排在 cfg 前面，会把第一条挡住，所以撤销那条要用不带该不变式的配置跑），两条都必须报「违反」，报不出来就说明代码或模型变了、脚本会退非零并提示：
 
-反过来，授权时写盘失败，重启后授权会丢。要修，就让 `SaveAdmins` 把失败往外报（返回 false，或回滚内存），修好后 `-Broken WriteCanFail` 应变成通过，并把它并进正常配置。
+1. **撤销重启后复活**（`RevocationSurvivesRestart`，反例 13 个状态：Call→TakeP→Mutate→RelC→Write→RelP 跑两轮，授权那轮写盘成功、撤销那轮写盘失败；46,336 个状态生成 / 10,700 去重）：d1 是管理员，文件里也有 d1；电脑端点「撤销」，`SaveAdmins` 写盘失败（被占用、没权限），只记日志「保存平板管理员授权失败」，`SetDeviceAdmin` 仍返回 true，界面显示已撤销；电脑端重启，`LoadAdmins` 读回旧文件，d1 又成了管理员。
+2. **文件与内存不一致**（`FileMatchesMemoryWhenIdle`，反例 7 个状态：Call(`first`)→TakeP→Mutate→RelC→Write 写盘失败→RelP；3,891 个状态生成 / 948 去重）：授权时写盘失败，内存里多了管理员、文件里没有，重启后授权丢失。
+
+要修，就让 `SaveAdmins` 把失败往外报（返回 false，或回滚内存），修好后把 `WriteCanFail` 并进 `TabletAdmins.cfg` 正常配置，并把 `-Broken WriteCanFail` 这条模式改成「并入正常配置后仍应通过」。
 
 ## 不覆盖的
 
