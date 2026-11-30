@@ -44,3 +44,13 @@
 - 本机要装 Flutter SDK、Android SDK 和 JDK（目前都没有）。**都装在项目文件夹里（如 `.tools/`，不进 git），不放 C 盘**；pub 缓存、Gradle 缓存、Android 用户目录默认在 C 盘，要用 `PUB_CACHE`、`GRADLE_USER_HOME`、`ANDROID_HOME`、`ANDROID_USER_HOME` 指到项目里，由一个脚本统一设好；新增 GitHub Actions 工作流出 ipa；App 的测试用 `flutter test` 单独跑。项目 `CLAUDE.md` 的提交前检查要加上“改了 `apps/tablet/` 时跑 `flutter test`”。
 - 发言保留：`TabletSpeechTests`、`TabletSpeechE2ETests` 不动；`TabletAppTests` 补 App 设备头发言的契约。宪章原则 IV（平板可发言）不用改。
 - 重新验证：自动测试之外，用真实 iPad 和安卓平板逐项实测：扫码连接、全屏、常亮不熄、杀掉 App 再打开仍是原角色、隔天仍是原角色、电脑重启软件后能重连、原稿翻页与缩放流畅、iloader 安装和 7 天后重签。记录设备型号、系统版本和结果；通过前不能说功能完成。
+
+## 2026-11-30 修订：主力端已换成 React Native（Expo），Flutter 退为备份
+
+本文写于 2026-10-25，当时定的「一套 Flutter 出 apk 和 ipa」已经不是现状。2026-11-28 起平板主力端是 `apps/tablet-rn/`（Expo SDK 58 / React Native），Flutter 的 `apps/tablet/` 保留作两类备份：安卓与网页备用版（`/app/`）。详见 [ADR 0018](0018-tablet-rn-app.md)。
+
+本文第 1、4、6 条按现状重述：
+
+1. **原生界面，用 React Native（Expo）**：主力端在 `apps/tablet-rn/`，不进 `LocalDm.slnx`；原生能力走 `apps/tablet-rn/modules/` 下的自写模块（图片查看器、PencilKit 画布、角色本 PDF 导出）。
+2. **发言与语音**：文字发言仍走 `/tablet/say`、`/tablet/say/stop`，ADR 0007 的规则（先认领、忙时不排队、300 字、2 秒间隔、推进只到提案）不变。语音有两条并存的路：系统键盘自带听写（本文原定方案）、App 内录音上行到电脑本地离线模型（2026-11-28 起，见 [ADR 0007 修订](0007-tablet-live-chat.md)）。**没有**做 iOS 26 的 App 内本机识别。
+3. **网页端**：`/app/` 仍是 Flutter 网页版，浏览器访问 `/` 由服务端直接 302 到 `/app/`（旧 Blazor 外壳已删）。

@@ -54,3 +54,5 @@
 - `git commit` 会触发钩子跑全套，5～10 分钟（碰 `src/LocalDm.App/` 还带 pc-ui 全套）→ 超时只给 300s 会被切掉，加 `-q` 时还不报错，改动留在暂存区、日志看着像成功 → 提交超时一律 ≥900s，提交后 `git log --oneline -1` 确认；手动预跑过 `-StagedOnly` 钩子会沿用记录不再跑。
 - 派活 worktree 里可能躺着大片未提交改动（2026-11-30：3,268 行待合并删除藏在 `~/.t3/worktrees/dm/t3-*`）→ `git worktree list` 不显示脏不脏，容易当成已合并 → 接手先 `pwsh -File scripts/worktree-status.ps1`，合并前 `git -C <wt> status` 和 `diff --shortstat` 看一遍。
 - 两个会话同时在 main 上改（HANDOFF.md 有别的会话未提交的改动）=「同时开两个会话各用各的 worktree」没落地 → 提交前 `git status` 分清哪些不是自己改的 → 只 `git add` 自己的路径，不用 `git add -A`。
+- 只改代码没改口径文档（2026-11-28 `4cc4b37` 给平板加了录音上行，ADR 0007/0012 与 `docs/user-guide.md` 仍写「平板不录音、只用系统键盘」）→ 隔两天用户问起才发现手册和软件对不上 → 改交互口径的同一个提交里改 ADR + user-guide + HANDOFF；接手时用 `rg "不录音|键盘听写|镜像" docs/` 对一遍代码。
+- 平板语音有两条路（系统键盘听写 / App 内录音上行），排查「平板说不了话」时先分清是哪条：录音路看 `/tablet/say/audio` 返回码（503 模型没备好、429 并发满、413 超 60 秒），键盘听写路不经软件，只受系统键盘影响。
