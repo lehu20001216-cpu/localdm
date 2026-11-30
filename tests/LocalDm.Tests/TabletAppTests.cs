@@ -20,22 +20,31 @@ public sealed class TabletAppTests : IDisposable
 {
     private readonly List<HttpClient> _clients = [];
 
+    /// <summary>
+    /// 平板二维码指向根路径：必须先把会话 Cookie 发下来，再跳到 App 页面，参数不能丢。
+    /// </summary>
     [Fact]
-    public async Task Css_and_javascript_assets_are_revalidated_after_changes()
+    public async Task Root_issues_the_session_cookie_and_redirects_to_the_app_page()
     {
         using var host = TabletBlazorHost.Start(RepoRoot("LocalDm.Tablet.csproj"));
-        using var client = new HttpClient
-        {
-            BaseAddress = new Uri($"http://127.0.0.1:{host.Port}"),
-        };
+        var baseAddress = new Uri($"http://127.0.0.1:{host.Port}");
+        var ct = TestContext.Current.CancellationToken;
 
-        foreach (var path in new[] { "/reader.css", "/reader-pagination.js" })
-        {
-            using var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
+        using var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false };
+        using var client = new HttpClient(handler) { BaseAddress = baseAddress };
 
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Equal("no-cache", response.Headers.CacheControl?.ToString());
-        }
+        using var response = await client.GetAsync("/?stage=inGame", ct);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/app/?stage=inGame", response.Headers.Location?.ToString());
+        var cookie = response.Headers.GetValues("Set-Cookie")
+            .Single(c => c.StartsWith(TabletSessions.CookieName + "=", StringComparison.Ordinal));
+        Assert.False(cookie.EndsWith(TabletSessions.CookieName + "=;", StringComparison.Ordinal));
+
+        // 两次无 Cookie 的访问不能拿到同一个空键：否则两台设备会共享一个会话。
+        using var second = await client.GetAsync("/", ct);
+        var secondCookie = second.Headers.GetValues("Set-Cookie")
+            .Single(c => c.StartsWith(TabletSessions.CookieName + "=", StringComparison.Ordinal));
+        Assert.NotEqual(cookie.Split(';')[0], secondCookie.Split(';')[0]);
     }
 
     public void Dispose()
@@ -192,18 +201,25 @@ public sealed class TabletAppTests : IDisposable
     }
 
     [Fact]
-    public async Task Interactive_page_and_blazor_script_are_reachable()
+    public async Task Interactive_page_and_app_redirect_are_reachable()
     {
         using var host = TabletBlazorHost.Start(RepoRoot("LocalDm.Tablet.csproj"));
         var baseAddress = new Uri($"http://127.0.0.1:{PortOf(host)}");
         var ct = TestContext.Current.CancellationToken;
         var client = NewClient(baseAddress);
 
-        var html = await client.GetStringAsync("/", ct);
-        Assert.Contains("blazor.web.js", html, StringComparison.Ordinal);
-        Assert.Contains("/app/", html, StringComparison.Ordinal);
+        // 根路径只做带 Cookie 的跳转，真正的页面在 /app/。
+        using var noRedirect = new HttpClient(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false })
+        {
+            BaseAddress = baseAddress,
+        };
+        using var root = await noRedirect.GetAsync("/", ct);
+        Assert.Equal(HttpStatusCode.Redirect, root.StatusCode);
+        Assert.Equal("/app/", root.Headers.Location?.ToString());
+
+        // 旧网页外壳的脚本不再提供；/app/ 静态托管与 /tablet/* 接口照常。
         Assert.Equal(
-            HttpStatusCode.OK,
+            HttpStatusCode.NotFound,
             (await client.GetAsync("/_framework/blazor.web.js", ct)).StatusCode);
     }
 
@@ -247,6 +263,8 @@ public sealed class TabletAppTests : IDisposable
                 using var indexResponse = await client.GetAsync("/app/", ct);
                 Assert.Equal(HttpStatusCode.OK, indexResponse.StatusCode);
                 Assert.Contains("flutter_bootstrap.js", await indexResponse.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+                // 页面与脚本必须每次回源校验：平板上刷了新版却拿旧脚本会出怪行为。
+                Assert.Equal("no-cache", indexResponse.Headers.CacheControl?.ToString());
                 Assert.Contains(
                     indexResponse.Headers.GetValues("Set-Cookie"),
                     c => c.StartsWith(TabletSessions.CookieName + "=", StringComparison.Ordinal));

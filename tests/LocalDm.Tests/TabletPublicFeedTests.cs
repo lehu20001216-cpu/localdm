@@ -315,7 +315,7 @@ public sealed class TabletPublicFeedTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
 
         // 首页会发会话 Cookie，之后就能读公开消息
-        await client.GetStringAsync("/", ct);
+        await client.GetAsync("/", ct);
 
         var payload = await client.GetStringAsync("/tablet/public", ct);
         using var document = System.Text.Json.JsonDocument.Parse(payload);

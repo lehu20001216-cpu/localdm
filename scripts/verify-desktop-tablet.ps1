@@ -66,7 +66,8 @@ $localUrl = "http://127.0.0.1:$($Matches[1])/"
 $null = Invoke-WebRequest $localUrl -SessionVariable tabletSession -NoProxy -UseBasicParsing -TimeoutSec 10
 $catalog = (Invoke-WebRequest ($localUrl + 'tablet/catalog') -WebSession $tabletSession -NoProxy -UseBasicParsing -TimeoutSec 10).Content | ConvertFrom-Json
 if ($catalog.storyTitle -ne $ExpectedTitle) { throw '网页没有提供指定的真实剧本。' }
-$framework = Invoke-WebRequest ($localUrl + '_framework/blazor.web.js') -NoProxy -UseBasicParsing -TimeoutSec 10
+$appPage = Invoke-WebRequest ($localUrl + 'app/') -WebSession $tabletSession -NoProxy -UseBasicParsing -TimeoutSec 10
+if ($appPage.StatusCode -ne 200) { throw '平板 App 页面在局域网上打不开。' }
 $role = $catalog.roles[0].roleId
 $null = Invoke-WebRequest ($localUrl + 'tablet/claim?roleId=' + [uri]::EscapeDataString($role)) -Method Post -WebSession $tabletSession -NoProxy -UseBasicParsing -TimeoutSec 10
 $book = (Invoke-WebRequest ($localUrl + 'tablet/role/book') -WebSession $tabletSession -NoProxy -UseBasicParsing -TimeoutSec 10).Content | ConvertFrom-Json

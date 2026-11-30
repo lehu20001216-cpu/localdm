@@ -136,8 +136,14 @@ public sealed class TabletJoinTests
             await join.SetPackageAsync(DemoPackage.Create(), "unused.json");
             Assert.Contains("平板材料", join.Status, StringComparison.Ordinal);
             Assert.Contains("演示剧本", join.Status, StringComparison.Ordinal);
-            using var client = new HttpClient { BaseAddress = new Uri(join.LocalUrl) };
-            (await client.GetAsync("/")).EnsureSuccessStatusCode();
+            // 根路径是带 Cookie 的跳转：不自动跟随，才能断言跳转本身。
+            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            {
+                BaseAddress = new Uri(join.LocalUrl),
+            };
+            using var home = await client.GetAsync("/");
+            Assert.Equal(HttpStatusCode.Redirect, home.StatusCode);
+            Assert.Equal("/app/", home.Headers.Location?.ToString());
             using var catalog = JsonDocument.Parse(await client.GetStringAsync("tablet/catalog"));
             Assert.Equal(0, catalog.RootElement.GetProperty("roles").GetArrayLength());
         });
@@ -177,9 +183,13 @@ public sealed class TabletJoinTests
                 Assert.True(join.IsRunning, join.Status);
                 Assert.NotNull(join.QrCode);
                 Assert.True(join.QrCode.PixelWidth > 200);
-                using var client = new HttpClient { BaseAddress = new Uri(join.LocalUrl) };
+                using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                {
+                    BaseAddress = new Uri(join.LocalUrl),
+                };
                 using var joined = await client.GetAsync("/", TestContext.Current.CancellationToken);
-                joined.EnsureSuccessStatusCode();
+                Assert.Equal(HttpStatusCode.Redirect, joined.StatusCode);
+                Assert.Equal("/app/", joined.Headers.Location?.ToString());
                 using var catalog = JsonDocument.Parse(await client.GetStringAsync("tablet/catalog"));
                 Assert.Equal("当前测试包", catalog.RootElement.GetProperty("storyTitle").GetString());
                 using var feed = JsonDocument.Parse(await client.GetStringAsync("tablet/public?after=0"));
@@ -192,8 +202,13 @@ public sealed class TabletJoinTests
                 var oldUrl = join.LocalUrl;
                 await join.SetPackageAsync(DemoPackage.Create(), null);
                 Assert.True(join.IsRunning);
-                using var clientAfter = new HttpClient { BaseAddress = new Uri(oldUrl) };
-                (await clientAfter.GetAsync("/")).EnsureSuccessStatusCode();
+                using var clientAfter = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                {
+                    BaseAddress = new Uri(oldUrl),
+                };
+                using var reopened = await clientAfter.GetAsync("/");
+                Assert.Equal(HttpStatusCode.Redirect, reopened.StatusCode);
+                Assert.Equal("/app/", reopened.Headers.Location?.ToString());
                 using var clearedCatalog = JsonDocument.Parse(await clientAfter.GetStringAsync("tablet/catalog"));
                 Assert.Equal(0, clearedCatalog.RootElement.GetProperty("roles").GetArrayLength());
             }
@@ -247,8 +262,13 @@ public sealed class TabletJoinTests
                 await join.SetPackageAsync(package, Path.Combine(root, "packages", "current.json"));
                 Assert.Equal("原剧本", join.StoryTitle);
 
-                using var client = new HttpClient { BaseAddress = new Uri(join.LocalUrl) };
-                (await client.GetAsync("/")).EnsureSuccessStatusCode();
+                using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                {
+                    BaseAddress = new Uri(join.LocalUrl),
+                };
+                using var home = await client.GetAsync("/");
+                Assert.Equal(HttpStatusCode.Redirect, home.StatusCode);
+                Assert.Equal("/app/", home.Headers.Location?.ToString());
                 using var before = JsonDocument.Parse(await client.GetStringAsync("tablet/catalog"));
                 Assert.Equal("原剧本", before.RootElement.GetProperty("storyTitle").GetString());
 
