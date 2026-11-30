@@ -24,8 +24,11 @@
 - `check.ps1` 新增交接一致性检查：HANDOFF 里的 `main` 指向不存在的提交算失败，落后 HEAD 两个以上提交起提示。
 - `PcRebuildScopeContractTests` 修掉一个真问题：合并点之后的比对没开改名识别，一次文件改名被当成「删除测试文件」，合入后全量检查变红（提交时的钩子看不见，它比的是提交前的 HEAD）。现按 `R` 处理，直删测试仍拦。
 
-## ⚠ 本机全量检查跑不通
-- `.tools/flutter` 只有 107M、没有 `bin/`（engine 在，SDK 不完整）→ `scripts/check.ps1` 全量模式跑到 Flutter 那段会 `throw 缺少 Flutter SDK`。要用全量检查得先把 Flutter SDK 补齐；只用 `-StagedOnly` 不受影响。
+- `PcRebuildScopeContractTests` 与 `scripts/test-pc-ui-scope.ps1` 修掉同一个真问题：合并点之后的比对没开改名识别，一次文件改名被当成「删除测试文件」。两处现都按 `R` 处理（`git diff -M`），直删测试仍拦。提交时的钩子看不见这类历史范围检查（它比的是提交前的 HEAD），只有合入后的全量才会报。
+
+## 本机环境
+- `.tools/flutter` 之前只有 107M、没有 `bin/`（解压半途中断）→ 已按 CI 钉的版本重装 **Flutter 3.47.8 / Dart 3.13.7**（`full-check.yml:100`），现在 `pwsh -File scripts/check.ps1` 全量能跑通。
+- 全量检查的实测耗时：约 10 分钟（单测 716、UI 214、flutter analyze/145 测试/build web、RN 162、pc-ui 38）。
 
 ## 已知发现（未修，用户没说修）
 - `SaveAdmins`、`SaveGrants` 写盘失败只记日志、仍返回成功，重启后已撤销的权限会复活；
@@ -46,4 +49,3 @@
 ## 等用户回答
 - 两个「写盘失败仍报成功」要不要修？
 - 主目录外 4 个 `dm-review-*` 临时副本要不要清？（`scripts/worktree-status.ps1` 会一并列出来）
-- `.tools/flutter` 补齐还是直接不再跑 Flutter 检查？（Flutter 平板端还在 `apps/tablet/`，没到能删的时候）

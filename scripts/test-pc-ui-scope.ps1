@@ -26,7 +26,8 @@ function Assert-AllowedPaths {
 function Assert-TestChanges {
     param([string[]]$Range)
     $testPaths = @('tests','apps/tablet/test','apps/tablet/integration_test','apps/pc-ui/e2e','apps/pc-ui/src')
-    $removed = @(Invoke-GitChecked -GitArgs (@('diff','--name-status','--no-renames') + $Range + @('--') + $testPaths) | Where-Object { $_ -match '^D\s' })
+    # -M 开启改名识别：纯改名出 R 行，不再被当成删测试（2026-11-30 TabletBlazorSpikeTests→TabletShellTests 被误报）。
+    $removed = @(Invoke-GitChecked -GitArgs (@('diff','--name-status','-M') + $Range + @('--') + $testPaths) | Where-Object { $_ -match '^D\s' })
     if ($removed.Count -gt 0) { throw "不允许删除测试: $($removed -join ', ')" }
     $diff = @(Invoke-GitChecked -GitArgs (@('diff','--no-ext-diff','--no-textconv','--unified=0') + $Range + @('--') + $testPaths))
     $skips = @($diff | Where-Object {
@@ -54,7 +55,7 @@ function Test-Scope {
     param([string]$From, [string]$To, [string]$Allowed)
     $changed = @(Invoke-GitChecked -GitArgs @('diff','--name-only','--no-renames',$From,$To))
     Assert-AllowedPaths -Paths $changed -Allowed $Allowed
-    $removedTests = @(Invoke-GitChecked -GitArgs @('diff','--name-status','--no-renames',$From,$To,'--','tests','apps/tablet/test') | Where-Object { $_ -match '^D\s' })
+    $removedTests = @(Invoke-GitChecked -GitArgs @('diff','--name-status','-M',$From,$To,'--','tests','apps/tablet/test') | Where-Object { $_ -match '^D\s' })
     if ($removedTests.Count -gt 0) { throw "不允许删除测试: $($removedTests -join ', ')" }
     $diff = @(Invoke-GitChecked -GitArgs @('diff','--unified=0',$From,$To,'--','tests','apps/tablet/test'))
     $skips = @($diff | Where-Object {
