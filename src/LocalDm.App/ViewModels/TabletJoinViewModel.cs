@@ -50,6 +50,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private string? _qrCodeDataUrl;
     private volatile bool _disposed;
     private readonly string? _grantStorePath;
+    private readonly ITabletImageScaler _imageScaler;
     private readonly object _dictationGate = new();
     private DictationRecognizer? _dictationRecognizer;
     private TabletFloorQueue? _floorQueue;
@@ -60,10 +61,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         ITabletSpeech? speech = null,
         ITabletUiSource? ui = null,
         ITabletFlow? flow = null,
-        string? grantStorePath = null)
+        string? grantStorePath = null,
+        ITabletImageScaler? imageScaler = null)
     {
         _feed = feed;
         _grantStorePath = grantStorePath;
+        _imageScaler = imageScaler ?? new WicTabletImageScaler();
         _webRoot = contentRoot ?? AppContext.BaseDirectory;
         _speech = speech;
         _ui = ui;
@@ -260,7 +263,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 try
                 {
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
-                        transcribe: TranscribeAudio, administration: Administration);
+                        transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;

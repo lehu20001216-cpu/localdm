@@ -231,7 +231,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     const mod = getNativeImageViewerModule();
     const items = mod ? Array.from({ length: maxReadable }, (_, idx) => {
       const n = idx + 1;
-      const src = app.imageSource(`/tablet/${pageKind}/source/${n}`, `${pageKind}_${n}`);
+      const src = app.imageSource(`/tablet/${pageKind}/source/${n}?full=1`, `${pageKind}_${n}`);
       return { uri: src.uri ?? '', headers: src.headers, aspectRatio: 0.68 };
     }) : [];
     viewerPending.current = true;
@@ -894,7 +894,7 @@ function FullscreenReaderOverlay({
   }));
 
   const fakeKey = pageKind === 'role' ? `role_${page}` : `handbook_${page}`;
-  const src = resolveImageSource(app.imageSource(`/tablet/${pageKind}/source/${page}`, fakeKey));
+  const src = resolveImageSource(app.imageSource(`/tablet/${pageKind}/source/${page}?full=1`, fakeKey));
 
   return (
     <View style={styles.fsRoot}>

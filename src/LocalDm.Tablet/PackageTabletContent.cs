@@ -43,6 +43,23 @@ public sealed class PackageTabletContent : ITabletContent
 
     public string? PublicSynopsis { get; }
 
+    public string? TabletSizedCacheDirectory
+    {
+        get
+        {
+            var dirName = Path.GetFileName(_assetRoot);
+            var parent = Path.GetDirectoryName(_assetRoot);
+            if (parent is not null
+                && dirName.Length == 64
+                && string.Equals(Path.GetFileName(parent), "assets", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.Combine(parent, "tablet-sized");
+            }
+
+            return Path.Combine(_assetRoot, "tablet-sized");
+        }
+    }
+
     private TabletRole PublicRole(string roleId)
     {
         if (_manifest.PublicRoleIntroductions is null

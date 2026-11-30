@@ -1083,9 +1083,10 @@ export class AppState {
     const ver = encodeURIComponent(
       `${this.catalog.storyTitle}|${this.catalog.generation}|${this.catalog.sessionId ?? this._sessionId}|${this.myRoleId}`,
     );
+    const sep = apiPath.includes('?') ? '&' : '?';
     return {
       kind: 'uri',
-      uri: client.resolve(`${apiPath}?v=${ver}`),
+      uri: client.resolve(`${apiPath}${sep}v=${ver}`),
       headers: client.headers,
     };
   }
