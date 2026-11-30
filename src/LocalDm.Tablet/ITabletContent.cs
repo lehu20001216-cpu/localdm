@@ -60,6 +60,9 @@ public interface ITabletContent
     /// <summary>真相/复盘原稿页数。</summary>
     int TruthPageCount => 0;
 
+    /// <summary>平板缩图缓存目录；null 表示不落盘缓存。</summary>
+    string? TabletSizedCacheDirectory => null;
+
     /// <summary>取经审核可公开的组织者流程页（1 起）。调用方负责设备认证及当前会话隔离。</summary>
     bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {

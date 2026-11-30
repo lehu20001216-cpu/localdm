@@ -3,6 +3,7 @@ import { AppState as RNAppState, Platform, StyleSheet, View } from 'react-native
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from './src/components/AmbientBackdrop';
+import type { TabletApi } from './src/data/api';
 import { AppState } from './src/data/appState';
 import { AppStateProvider, useAppState } from './src/data/AppStateContext';
 import type { Section, Stage } from './src/data/models';
@@ -36,6 +37,7 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   if (params.get('offline') === '1') app.setOnline(false);
   if (params.get('speaking') === '1') app.hostSpeaking = true;
   if (params.get('admin') === '1') app.isAdmin = true;
+  if (params.get('admin') === '0') app.isAdmin = false;
   if (params.get('scratch') === '1') app.scratchPanelOpen = true;
   if (params.get('notebook') === '1') {
     void app.bindReaderNotes().then(() => {
@@ -55,9 +57,125 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   if (sheet === 'role') app.roleSheetOpen = true;
   if (params.get('immersive') === '1') app.immersive = true;
 
+  app.catalog = {
+    ...app.catalog,
+    devices: [
+      { id: 'd1', label: '1号 · 林夕的 iPad', isAdmin: app.isAdmin, isSelf: true, roleName: '沈知微', online: true },
+      { id: 'd2', label: '2号 · 陈默的 iPad', isAdmin: false, isSelf: false, roleName: '顾言', online: true },
+      { id: 'd3', label: '3号 · 阿木的 iPad', isAdmin: true, isSelf: false, roleName: '陆明', online: true },
+      { id: 'd4', label: '4号 · 朵拉的 iPad', isAdmin: true, isSelf: false, roleName: '还没选角色', online: false },
+    ],
+  };
+
+  if (params.get('lobby') === '1') {
+    app.stage = 'waitingStory';
+    app.online = true;
+    if (params.get('admin') !== '0') app.isAdmin = true;
+    const isLobbyEmpty = params.get('empty') === '1';
+    app.catalog = {
+      ...app.catalog,
+      storyState: 'None',
+      taskIdentity: {
+        sessionId: '',
+        generation: 1,
+        roleId: null,
+        claimEpoch: 0,
+        transitionEpoch: 0,
+        instanceId: 'demo-lobby',
+      },
+      devices: [
+        { id: 'd1', label: '1号 · 林夕的 iPad', isAdmin: app.isAdmin, isSelf: true, roleName: null, online: true },
+        { id: 'd2', label: '2号 · 陈默的 iPad', isAdmin: false, isSelf: false, roleName: null, online: true },
+        { id: 'd3', label: '3号 · 阿木的 iPad', isAdmin: true, isSelf: false, roleName: null, online: true },
+        { id: 'd4', label: '4号 · 朵拉的 iPad', isAdmin: false, isSelf: false, roleName: null, online: false },
+      ],
+    };
+    const demoPackages = isLobbyEmpty
+      ? []
+      : [
+          {
+            id: 'pkg-rain',
+            title: '雨停之前',
+            playerCount: 6,
+            durationMinutes: 240,
+            synopsis: '暴雨封山的老宅里，每个人都有一句不能在天亮前说出口的话。',
+            roles: [
+              { name: '沈知微', description: '茶庄大小姐', imageUrl: null },
+              { name: '顾言', description: '住店画师', imageUrl: null },
+              { name: '陆明', description: '老宅管家', imageUrl: null },
+              { name: '苏晚', description: '远房表妹', imageUrl: null },
+              { name: '周泊', description: '镇上医生', imageUrl: null },
+              { name: '温岚', description: '剧社女伶', imageUrl: null },
+            ],
+          },
+          {
+            id: 'pkg-night',
+            title: '白夜行馆',
+            playerCount: 7,
+            durationMinutes: 270,
+            synopsis: '钟楼停在十一点三刻的那晚，七位客人各自藏起了半封信。',
+            roles: [
+              { name: '江淮', description: '', imageUrl: null },
+              { name: '叶青', description: '', imageUrl: null },
+              { name: '程远', description: '', imageUrl: null },
+              { name: '何念', description: '', imageUrl: null },
+            ],
+          },
+          {
+            id: 'pkg-fog',
+            title: '雾港钟声',
+            playerCount: 5,
+            durationMinutes: 180,
+            synopsis: '雾散之后的码头，最后一班渡轮只在汽笛响三声时靠岸。',
+            roles: [
+              { name: '唐宁', description: '', imageUrl: null },
+              { name: '林栖', description: '', imageUrl: null },
+              { name: '宋越', description: '', imageUrl: null },
+              { name: '许诺', description: '', imageUrl: null },
+            ],
+          },
+        ];
+    app.api = {
+      base: 'http://192.168.1.20:5188',
+      device: 'demo-device',
+      secret: 'demo-secret',
+      json: async () => ({ ok: true, packages: demoPackages }),
+      post: async () => new Response(JSON.stringify({ ok: true, message: '演示操作已执行' }), { status: 200 }),
+    } as unknown as TabletApi;
+  }
+
+  const downloadMode = params.get('download');
+  if (downloadMode === 'running' || downloadMode === 'space' || downloadMode === 'done' || downloadMode === 'offline') {
+    app.stage = 'inGame';
+    app.myRoleId = 'role-3';
+    app.catalog.claimedRoles.add('role-3');
+    app.applyDownloadShowcase(downloadMode);
+  }
+
+  if (params.get('book') === '1') {
+    app.stage = 'inGame';
+    app.section = 'book';
+    app.downloadSkipped = true;
+    app.openedPages = Math.max(1, Number(params.get('opened') ?? 5));
+    app.page = Math.max(1, Number(params.get('page') ?? 4));
+    app.bookViewOpen = true;
+  }
+
+  const pageParam = params.get('page');
+  if (pageParam && params.get('book') !== '1') {
+    app.page = Math.max(1, Number(pageParam));
+  }
+  const openedParam = params.get('opened');
+  if (openedParam) {
+    app.openedPages = Math.max(1, Number(openedParam));
+  }
+
   if (app.stage === 'inGame') {
     app.myRoleId = 'role-3';
     app.catalog.claimedRoles.add('role-3');
+  }
+  if (typeof window !== 'undefined') {
+    (window as unknown as { __tabletShowcase?: AppState }).__tabletShowcase = app;
   }
   return { forceCameraUnavailable: params.get('camoff') === '1' };
 }

@@ -34,6 +34,7 @@ public sealed class TabletSpikeState
     private readonly object _grantPersistenceGate = new();
     private readonly object _adminPersistenceGate = new();
     private readonly Action<string, string> _writeAdminFile;
+    private readonly TimeProvider _timeProvider;
     private string? _activeSessionId;
     private string? _startedSessionId;
 
@@ -43,13 +44,14 @@ public sealed class TabletSpikeState
 
     /// <param name="grantStorePath">专属卡授权的保存位置；为空时只存在内存里，软件重启后要重新授权。</param>
     public TabletSpikeState(ITabletContent content, string? grantStorePath = null)
-        : this(content, grantStorePath, File.WriteAllText) { }
+        : this(content, grantStorePath, File.WriteAllText, TimeProvider.System) { }
 
-    // 可注入文件写入用于确定性慢 I/O 测试；原有构造及文件格式保持不变。
-    public TabletSpikeState(ITabletContent content, string? grantStorePath, Action<string, string> writeAdminFile)
+    // 可注入文件写入与时间提供器用于确定性慢 I/O 及离线超时测试；原有构造及文件格式保持不变。
+    public TabletSpikeState(ITabletContent content, string? grantStorePath, Action<string, string> writeAdminFile, TimeProvider? timeProvider = null)
     {
         Content = content;
         _writeAdminFile = writeAdminFile;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _grantStorePath = grantStorePath;
         _adminStorePath = grantStorePath is null
             ? null
@@ -589,7 +591,13 @@ public sealed class TabletSpikeState
         return true;
     }
 
-    public sealed record ConnectedDevice(string Id, string Label, bool IsAdmin, bool IsSelf);
+    public sealed record ConnectedDevice(
+        string Id,
+        string Label,
+        bool IsAdmin,
+        bool IsSelf,
+        string RoleName = "还没选角色",
+        bool Online = true);
     private static readonly TimeSpan PresenceTimeout = TimeSpan.FromSeconds(45);
 
     public void TouchDevice(string key)
@@ -598,7 +606,7 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             if (!_sessions.TryGetValue(key, out var entry) || entry.CredentialHash is null) return;
-            var now = DateTimeOffset.UtcNow;
+            var now = _timeProvider.GetUtcNow();
             changed = now - entry.LastSeen > PresenceTimeout;
             entry.LastSeen = now;
         }
@@ -609,32 +617,48 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            var now = DateTimeOffset.UtcNow;
-            return _sessions.Where(pair => pair.Value.CredentialHash is not null &&
-                    now - pair.Value.LastSeen <= PresenceTimeout)
+            var now = _timeProvider.GetUtcNow();
+            var roles = Content.Roles.ToDictionary(r => r.RoleId, r => r.DisplayName, StringComparer.Ordinal);
+            return _sessions.Where(pair => pair.Value.CredentialHash is not null)
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                .Select(pair => new ConnectedDevice(HashCredential(pair.Key), "平板 " + Short(pair.Key),
-                    IsAdmin(pair.Key), pair.Key == self)).ToArray();
+                .Select(pair =>
+                {
+                    var roleName = pair.Value.RoleId is { Length: > 0 } rid && roles.TryGetValue(rid, out var name)
+                        ? name
+                        : "还没选角色";
+                    var online = now - pair.Value.LastSeen <= PresenceTimeout;
+                    return new ConnectedDevice(
+                        HashCredential(pair.Key),
+                        "平板 " + Short(pair.Key),
+                        IsAdmin(pair.Key),
+                        pair.Key == self,
+                        roleName,
+                        online);
+                })
+                .ToArray();
         }
     }
 
-    public bool TryTransferAdmin(string key, string targetId, TabletTaskIdentity identity)
+    /// <summary>设置或撤销指定在线设备的管理员权限；支持多管理员并允许撤销至 0 人，离线设备拒绝授权切换。</summary>
+    public bool SetDeviceAdmin(string targetId, bool isAdmin, string? callerKey = null, TabletTaskIdentity? identity = null)
     {
+        if (string.IsNullOrWhiteSpace(targetId)) return false;
         lock (_adminPersistenceGate)
         {
             Dictionary<string, string> snapshot;
             lock (_claimGate)
             {
-                if (!IsAdministrativeIdentityCurrent(identity, key)) return false;
+                if (identity is not null && (callerKey is null || !IsAdministrativeIdentityCurrent(identity, callerKey))) return false;
                 var target = _sessions.FirstOrDefault(pair => HashCredential(pair.Key) == targetId);
-                if (target.Key is null || target.Key == key || target.Value.CredentialHash is null ||
-                    DateTimeOffset.UtcNow - target.Value.LastSeen > PresenceTimeout) return false;
-                _adminCredentials.Remove(HashCredential(key));
-                _adminCredentials[targetId] = target.Value.CredentialHash;
+                if (target.Key is null || target.Value.CredentialHash is null ||
+                    _timeProvider.GetUtcNow() - target.Value.LastSeen > PresenceTimeout) return false;
+                if (isAdmin) _adminCredentials[targetId] = target.Value.CredentialHash;
+                else _adminCredentials.Remove(targetId);
                 snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
             SaveAdmins(snapshot);
         }
+        RunLog.Write("Tablet", isAdmin ? $"授权平板管理员：{targetId}" : $"撤销平板管理员：{targetId}");
         RaiseChanged();
         return true;
     }

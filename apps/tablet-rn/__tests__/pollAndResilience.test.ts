@@ -181,6 +181,9 @@ describe('轮询容错与加载不卡死', () => {
     pc.handle = async (url, init) => {
       const path = new URL(url).pathname;
       if (path.startsWith('/tablet/role/source/')) {
+        if (init?.method === 'HEAD') {
+          return { status: 404, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => '' };
+        }
         requests.push(path);
         const bytes = new Uint8Array([1, 2, Number(path.split('/').pop())]);
         return { status: path.endsWith('/3') && failThird ? 404 : 200, headers: { get: () => 'image/png' }, arrayBuffer: async () => bytes.buffer, text: async () => '' };

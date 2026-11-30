@@ -16,15 +16,32 @@ export interface ReaderCacheStorage {
 let customSha256: ((data: Uint8Array | string) => Promise<string>) | null = null;
 let customReaderCacheStorageFactory: ((dir: string) => ReaderCacheStorage) | null = null;
 let customExpoFileSystem: typeof import('expo-file-system') | null = null;
+let customAvailableDiskSpace: (() => number | null) | null = null;
 
 export function setReaderCacheTestAdapters(opts: {
   sha256?: (data: Uint8Array | string) => Promise<string>;
   storageFactory?: (dir: string) => ReaderCacheStorage;
   expoFileSystem?: typeof import('expo-file-system');
+  availableDiskSpace?: () => number | null;
 } | null): void {
   customSha256 = opts?.sha256 ?? null;
   customReaderCacheStorageFactory = opts?.storageFactory ?? null;
   customExpoFileSystem = opts?.expoFileSystem ?? null;
+  customAvailableDiskSpace = opts?.availableDiskSpace ?? null;
+}
+
+export function getAvailableDiskSpace(): number | null {
+  if (customAvailableDiskSpace) return customAvailableDiskSpace();
+  if (Platform.OS === 'web') return null;
+  try {
+    const fs = customExpoFileSystem
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      ?? (require('expo-file-system') as typeof import('expo-file-system'));
+    const free = fs.Paths?.availableDiskSpace;
+    return typeof free === 'number' && Number.isFinite(free) && free >= 0 ? free : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function sha256Hex(data: Uint8Array | string): Promise<string> {
@@ -263,7 +280,7 @@ export function createReaderCacheStorage(fixedDirectory?: string | null): Reader
  */
 export class OfflineReaderCache {
   private readonly store: ReaderCacheStorage;
-  readonly maxBytes: number;
+  private _maxBytes: number;
   private scope: ReaderCacheScope | null = null;
   private allowed = new Set<string>();
   private readonly verified = new Map<string, Uint8Array>();
@@ -276,10 +293,35 @@ export class OfflineReaderCache {
 
   constructor(options?: { storage?: ReaderCacheStorage; directory?: string | null; maxBytes?: number }) {
     this.store = options?.storage ?? createReaderCacheStorage(options?.directory);
-    this.maxBytes = options?.maxBytes ?? 256 * 1024 * 1024;
+    this._maxBytes = options?.maxBytes ?? Number.POSITIVE_INFINITY;
   }
 
-  static at(directory: string, maxBytes = 256 * 1024 * 1024): OfflineReaderCache {
+  get maxBytes(): number {
+    return this._maxBytes;
+  }
+
+  setMaxBytes(limit: number): void {
+    this._maxBytes = Number.isFinite(limit) && limit > 0 ? limit : Number.POSITIVE_INFINITY;
+  }
+
+  /** 仅用于网页排版演示注入各类缓存进度状态，不写入本地磁盘。 */
+  seedShowcase(
+    allowedPaths: string[],
+    readyCount: number,
+    bytesPerItem: number,
+    options?: { busy?: boolean; error?: string | null },
+  ): void {
+    this.allowed = new Set(allowedPaths);
+    this.verified.clear();
+    const dummy = new Uint8Array(Math.max(1, bytesPerItem));
+    allowedPaths.slice(0, Math.max(0, readyCount)).forEach((p) => {
+      this.verified.set(p, dummy);
+    });
+    this._busy = options?.busy ?? false;
+    this.lastError = options?.error ?? null;
+  }
+
+  static at(directory: string, maxBytes = Number.POSITIVE_INFINITY): OfflineReaderCache {
     return new OfflineReaderCache({ directory, maxBytes });
   }
 
@@ -486,16 +528,23 @@ export class OfflineReaderCache {
       for (const path of paths) {
         if (epoch !== this.epoch) return;
         if (this.has(path)) continue;
+        let data: Uint8Array | null;
         try {
-          const data = await fetchBytes(path);
+          data = await fetchBytes(path);
+        } catch {
+          if (epoch !== this.epoch) return;
+          this.lastError = '和电脑断开了，请重试。';
+          break;
+        }
+        try {
           if (epoch !== this.epoch) return;
           if (!data || data.length === 0) {
             this.lastError = '部分资源未下载成功，可以重试。';
             continue;
           }
-          if (this.usedBytes + data.length > this.maxBytes) {
+          if (this.usedBytes + data.length > this._maxBytes) {
             this.lastError = '当前离线缓存配额不足，请清理后重试。';
-            continue;
+            break;
           }
           const digest = await sha256Hex(data);
           const hashedKey = await scope.key(path);

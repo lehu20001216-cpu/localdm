@@ -95,6 +95,8 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public int TruthPageCount => _snapshot.Inner?.TruthPageCount ?? 0;
 
+    public string? TabletSizedCacheDirectory => _snapshot.Inner?.TabletSizedCacheDirectory;
+
     public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {
         if (_snapshot.Inner is { } inner)

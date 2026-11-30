@@ -24,6 +24,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { AppIcon, type IconName } from '../components/AppIcon';
+import { DevicesPopover } from '../components/DevicesPopover';
 import { GlassSurface } from '../components/GlassSurface';
 import { PhaseSheet } from '../components/PhaseSheet';
 import { ReadingSheet } from '../components/ReadingSheet';
@@ -32,6 +33,7 @@ import { SideDrawer, toggleDrawerTab, setDrawerTab } from '../components/SideDra
 import { useAndroidBack } from '../components/androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
+import { cardImageSource, pageImageSource } from '../data/pageImages';
 import { getPref, removePref, setPref } from '../data/storage';
 import type { Section } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
@@ -65,6 +67,7 @@ export function Shell() {
   const [wallpaperUri, setWallpaperUri] = useState<string | null>(null);
   const [wallpaperBusy, setWallpaperBusy] = useState(false);
   const [wallpaperError, setWallpaperError] = useState<string | null>(null);
+  const [devicesOpen, setDevicesOpen] = useState(false);
   const wallpaperOperation = useRef(false);
   const insets = useSafeAreaInsets();
   // 状态栏图标高度；设备没给安全区时也留 24
@@ -106,13 +109,13 @@ export function Shell() {
     if (app.section === 'book') {
       if (app.page > app.openedPages) return null;
       return resolveImageSource(
-        app.imageSource(`/tablet/role/source/${app.page}`, `role_${app.page}`),
+        pageImageSource(app, 'role', app.page),
       );
     }
     if (app.section === 'cards') {
       const firstCard = app.catalog.cards.find((c) => c.isAvailable);
       if (firstCard) {
-        return resolveImageSource(app.cardImageSource(firstCard.cardId, 'front'));
+        return resolveImageSource(cardImageSource(app, firstCard.cardId, 'front'));
       }
     }
     return null;
@@ -186,23 +189,24 @@ export function Shell() {
     }
   };
 
-  // 顶栏/底栏全屏退场动画（motion.html lines 18-19）
+  // 顶栏/底栏全屏退场动画（motion.html lines 18-19；桌面摊开书本时全数隐去）
+  const chromeHidden = app.immersive || app.bookViewOpen;
   const chromeProgress = useSharedValue(1);
   useEffect(() => {
-    chromeProgress.value = withTiming(app.immersive ? 0 : 1, {
+    chromeProgress.value = withTiming(chromeHidden ? 0 : 1, {
       duration: 360,
       easing: MOTION.easeIos,
     });
-  }, [app.immersive, chromeProgress]);
+  }, [chromeHidden, chromeProgress]);
 
   const topChromeStyle = useAnimatedStyle(() => ({
     opacity: chromeProgress.value,
     transform: [{ translateY: (1 - chromeProgress.value) * -28 }],
   }));
 
-  // 沉浸时笔记/草稿保留半透明，设置键随 chrome 退场
+  // 沉浸时笔记/草稿保留半透明，书本视图时全隐藏，设置键随 chrome 退场
   const trStyle = useAnimatedStyle(() => ({
-    opacity: 0.5 + 0.5 * chromeProgress.value,
+    opacity: app.bookViewOpen ? chromeProgress.value : 0.5 + 0.5 * chromeProgress.value,
     right: 20 + (drawerReserve.value > 0 ? drawerReserve.value + 12 : 0),
   }));
 
@@ -282,7 +286,7 @@ export function Shell() {
       {/* 左上：座位 + 环节 */}
       <Animated.View
         style={[styles.tl, { top: topPad + 16 }, topChromeStyle]}
-        pointerEvents={app.immersive ? 'none' : 'box-none'}
+        pointerEvents={chromeHidden ? 'none' : 'box-none'}
       >
         <Pressable onPress={() => { app.roleSheetOpen = true; app.notify(); }}>
           <GlassSurface borderRadius={18} style={styles.chip}>
@@ -294,6 +298,30 @@ export function Shell() {
             </View>
           </GlassSurface>
         </Pressable>
+
+        {app.isAdmin ? (
+          <Pressable
+            onPress={() => setDevicesOpen((v) => !v)}
+            accessibilityLabel="管理平板权限"
+          >
+            <GlassSurface
+              borderRadius={18}
+              style={[
+                styles.chip,
+                {
+                  borderColor:
+                    app.night === 'off'
+                      ? 'rgba(142, 43, 51, 0.55)'
+                      : 'rgba(217, 178, 111, 0.55)',
+                },
+              ]}
+            >
+              <View style={styles.chipInnerAdmin}>
+                <Text style={[styles.chipAdminText, { color: palette.brass }]}>管理员</Text>
+              </View>
+            </GlassSurface>
+          </Pressable>
+        ) : null}
 
         <Pressable onPress={() => { app.phaseSheetOpen = true; app.notify(); }}>
           <GlassSurface borderRadius={18} style={styles.chip}>
@@ -373,7 +401,7 @@ export function Shell() {
       {/* 右上：笔记 / 草稿 / 设置 */}
       <Animated.View
         style={[styles.tr, { top: topPad + 16 }, trStyle]}
-        pointerEvents="box-none"
+        pointerEvents={app.bookViewOpen ? 'none' : 'box-none'}
       >
         <ToolButton
           icon="note"
@@ -387,7 +415,7 @@ export function Shell() {
         />
         <Animated.View
           style={settingsBtnStyle}
-          pointerEvents={app.immersive ? 'none' : 'auto'}
+          pointerEvents={chromeHidden ? 'none' : 'auto'}
         >
           <ToolButton
             icon="set"
@@ -402,7 +430,7 @@ export function Shell() {
       {/* 底部液态玻璃胶囊导航 */}
       <Animated.View
         style={[styles.capWrap, bottomChromeStyle]}
-        pointerEvents={app.immersive ? 'none' : 'box-none'}
+        pointerEvents={chromeHidden ? 'none' : 'box-none'}
       >
         <BottomCapsule
           tabs={tabs}
@@ -445,6 +473,12 @@ export function Shell() {
           app.roleSheetOpen = false;
           app.notify();
         }}
+      />
+      <DevicesPopover
+        visible={devicesOpen && app.isAdmin && !chromeHidden}
+        onClose={() => setDevicesOpen(false)}
+        anchor="left"
+        topOffset={topPad + 60}
       />
 
     </View>
@@ -620,6 +654,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 14,
+  },
+  chipInnerAdmin: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+  },
+  chipAdminText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   chipText: {
     fontSize: 13,

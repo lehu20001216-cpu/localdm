@@ -52,16 +52,16 @@ public static partial class TabletWebHost
             AdministrationRequest? request;
             try { request = await context.Request.ReadFromJsonAsync<AdministrationRequest>(UiJson, context.RequestAborted); }
             catch { request = null; }
-            if (request is null || request.Action is not ("open" or "restart" or "end" or "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction" or "transfer") ||
+            if (request is null || request.Action is not ("open" or "restart" or "end" or "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction" or "grant-admin" or "revoke-admin") ||
                 request.SessionId is null || request.ContentGeneration is null ||
                 request.PhaseId is null || request.ExpectedRevision is null ||
                 string.IsNullOrWhiteSpace(request.OperationId) || (request.Action == "open" && string.IsNullOrWhiteSpace(request.PackageId)) ||
-                (request.Action == "transfer" && string.IsNullOrWhiteSpace(request.TargetDeviceId)) ||
+                ((request.Action is "grant-admin" or "revoke-admin") && string.IsNullOrWhiteSpace(request.TargetDeviceId)) ||
                 ((request.Action is "confirm-correction" or "dismiss-correction") && string.IsNullOrWhiteSpace(request.CorrectionId)))
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作参数不完整。" }, statusCode: 400);
             var lobby = request.PhaseId.Length == 0 && request.ExpectedRevision == 0;
             if ((!lobby && (string.IsNullOrWhiteSpace(request.SessionId) || string.IsNullOrWhiteSpace(request.PhaseId))) ||
-                (lobby && request.Action is not ("open" or "transfer")))
+                (lobby && request.Action is not ("open" or "grant-admin" or "revoke-admin")))
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作上下文不完整。" }, statusCode: 400);
             var identity = state.CaptureCurrentTaskIdentity(key);
             var hasFullIdentity = request.InstanceId is not null || request.ClaimEpoch is not null || request.TransitionEpoch is not null;
@@ -75,9 +75,9 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局身份已变化，请重新同步。" }, statusCode: 409);
             var actionContext = new TabletActionContext(request.SessionId, request.ContentGeneration.Value,
                 request.PhaseId, request.ExpectedRevision.Value, request.OperationId);
-            var result = request.Action == "transfer"
-                ? await admin.TransferAsync(actionContext,
-                    () => request.TargetDeviceId is not null && state.TryTransferAdmin(key, request.TargetDeviceId, identity), context.RequestAborted)
+            var result = request.Action is "grant-admin" or "revoke-admin"
+                ? await admin.SetDeviceAdminAsync(actionContext,
+                    () => request.TargetDeviceId is not null && state.SetDeviceAdmin(request.TargetDeviceId, request.Action == "grant-admin", key, identity), context.RequestAborted)
                 : await admin.ExecuteAsync(request.Action,
                     request.Action is "confirm-correction" or "dismiss-correction" ? request.CorrectionId : request.PackageId, actionContext,
                     () => state.IsAdministrativeIdentityCurrent(identity, key), context.RequestAborted);

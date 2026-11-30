@@ -29,7 +29,8 @@ public static partial class TabletWebHost
         ITabletFlow? flow = null,
         string? grantStorePath = null,
         Func<float[], string>? transcribe = null,
-        ITabletAdministration? administration = null)
+        ITabletAdministration? administration = null,
+        ITabletImageScaler? imageScaler = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -54,6 +55,7 @@ public static partial class TabletWebHost
         builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
         builder.Services.AddSingleton<ITabletFlow>(flow ?? new NoTabletFlow());
         if (administration is not null) builder.Services.AddSingleton(administration);
+        if (imageScaler is not null) builder.Services.AddSingleton(imageScaler);
         builder.Services.AddSingleton<TabletVoteCoordinator>();
         builder.Services.AddSingleton<TabletSpeechService>();
         builder.Services.AddSingleton<TabletFloorQueue>();
@@ -101,7 +103,7 @@ public static partial class TabletWebHost
                 // 图片鉴权由端点完成后才允许私有缓存，动态接口始终 no-store。
                 context.Response.OnStarting(() =>
                 {
-                    if (context.Request.Method == "GET"
+                    if ((context.Request.Method == "GET" || context.Request.Method == "HEAD")
                         && context.Response.StatusCode == StatusCodes.Status200OK
                         && !context.Request.Query.ContainsKey("expectedHash")
                         && !context.Request.Path.StartsWithSegments("/tablet/role/export")
@@ -320,18 +322,19 @@ public static partial class TabletWebHost
         });
 
         // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
-        app.MapGet("/tablet/cards/{cardId}/front", (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
-            CardImage(cardId, TabletCardSide.Front, content, state, context));
+        app.MapMethods("/tablet/cards/{cardId}/front", ["GET", "HEAD"], (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
+            CardImage(cardId, TabletCardSide.Front, content, state, context, imageScaler));
 
-        app.MapGet("/tablet/cards/{cardId}/back", (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
-            CardImage(cardId, TabletCardSide.Back, content, state, context));
+        app.MapMethods("/tablet/cards/{cardId}/back", ["GET", "HEAD"], (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
+            CardImage(cardId, TabletCardSide.Back, content, state, context, imageScaler));
 
         static IResult CardImage(
             string cardId,
             TabletCardSide side,
             ITabletContent content,
             TabletSpikeState state,
-            HttpContext context)
+            HttpContext context,
+            ITabletImageScaler? imageScaler)
         {
             var sessionKey = TabletSessions.KeyFor(context);
             if (sessionKey is null)
@@ -370,25 +373,33 @@ public static partial class TabletWebHost
                     : Results.NotFound();
             }
 
+            var originalHash = bound ? Convert.ToHexString(SHA256.HashData(bytes)) : null;
+            (bytes, contentType) = MaybeScaleImage(bytes, contentType, content, imageScaler, context);
+
             if (bound)
             {
-                if (!MatchesIdentity() || !string.Equals(expectedHash,
-                    Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+                var responseHash = Convert.ToHexString(SHA256.HashData(bytes));
+                if (!MatchesIdentity() || (!string.Equals(expectedHash, responseHash, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(expectedHash, originalHash, StringComparison.OrdinalIgnoreCase)))
                     return Results.Conflict(new { reason = "StaleMaterial" });
+                context.Response.ContentLength = bytes.Length;
                 return Results.File(bytes, contentType);
             }
             return CacheImage(bytes, contentType, context);
         }
 
         // 公开人物图片：仅从审核通过且类型匹配的清单资产读取，不返回本地路径。
-        app.MapGet("/tablet/roles/{roleId}/introduction/image", (string roleId, TabletSpikeState state, HttpContext context) =>
+        app.MapMethods("/tablet/roles/{roleId}/introduction/image", ["GET", "HEAD"], (string roleId, TabletSpikeState state, HttpContext context) =>
         {
             if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
             var active = state.Content is SwitchableTabletContent sw ? sw.Snapshot.Inner : state.Content;
-            return active is PackageTabletContent content
-                   && content.TryGetPublicRoleImage(roleId, out var bytes, out var type)
-                ? CacheImage(bytes, type, context)
-                : Results.NotFound();
+            if (active is PackageTabletContent content && content.TryGetPublicRoleImage(roleId, out var bytes, out var type))
+            {
+                (bytes, type) = MaybeScaleImage(bytes, type, content, imageScaler, context);
+                return CacheImage(bytes, type, context);
+            }
+
+            return Results.NotFound();
         });
 
         // 角色本：按认领角色返回已翻开页的章节与块的纯文本（翻开进度由平板长按拆封推进）。
@@ -513,16 +524,17 @@ public static partial class TabletWebHost
         });
 
         // 原稿页核对入口：返回本人角色的原稿图，不给别人的，也不给物理路径。
-        app.MapGet("/tablet/role/source", (TabletSpikeState state, HttpContext context) =>
-            RoleSourcePage(state, context, 1));
+        app.MapMethods("/tablet/role/source", ["GET", "HEAD"], (TabletSpikeState state, HttpContext context) =>
+            RoleSourcePage(state, context, 1, imageScaler));
 
-        app.MapGet("/tablet/role/source/{page:int}", (int page, TabletSpikeState state, HttpContext context) =>
-            RoleSourcePage(state, context, page));
+        app.MapMethods("/tablet/role/source/{page:int}", ["GET", "HEAD"], (int page, TabletSpikeState state, HttpContext context) =>
+            RoleSourcePage(state, context, page, imageScaler));
 
         static IResult RoleSourcePage(
             TabletSpikeState state,
             HttpContext context,
-            int page)
+            int page,
+            ITabletImageScaler? imageScaler)
         {
             var role = SessionRoleWithContent(state, context, out var activeContent);
             if (role is null || page < 1 || page > activeContent.RoleBooks[role.RoleId].SourcePageAssetIds.Count)
@@ -530,9 +542,13 @@ public static partial class TabletWebHost
                 return Results.NotFound();
             }
 
-            return activeContent.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType)
-                ? CacheImage(bytes, contentType, context)
-                : Results.NotFound();
+            if (!activeContent.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType))
+            {
+                return Results.NotFound();
+            }
+
+            (bytes, contentType) = MaybeScaleImage(bytes, contentType, activeContent, imageScaler, context);
+            return CacheImage(bytes, contentType, context);
         }
 
         // PDF 导出是独立的全页访问能力。普通阅读接口及逐页拆封规则保持不变。
@@ -578,7 +594,7 @@ public static partial class TabletWebHost
             return found ? Results.File(bytes, contentType) : Results.NotFound();
         });
 
-        MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>);
+        MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>, imageScaler);
         MapActionAndVoteEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);
@@ -834,10 +850,27 @@ public static partial class TabletWebHost
         return null;
     }
 
+    internal static (byte[] Bytes, string ContentType) MaybeScaleImage(
+        byte[] bytes,
+        string contentType,
+        ITabletContent? content,
+        ITabletImageScaler? scaler,
+        HttpContext context)
+    {
+        if (scaler is null || string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal))
+        {
+            return (bytes, contentType);
+        }
+
+        var scaled = scaler.ScaleToTabletJpeg(bytes, contentType, content?.TabletSizedCacheDirectory);
+        return (scaled.Bytes, scaled.ContentType);
+    }
+
     private static IResult CacheImage(byte[] bytes, string contentType, HttpContext context)
     {
         // 鉴权已在端点完成。FileHttpResult 内建 If-None-Match 处理，只有授权后才有 304。
         context.Response.Headers.CacheControl = "private, max-age=3600";
+        context.Response.ContentLength = bytes.Length;
         var tag = new EntityTagHeaderValue($"\"{Convert.ToHexString(SHA256.HashData(bytes))}\"");
         return Results.File(bytes, contentType, entityTag: tag);
     }

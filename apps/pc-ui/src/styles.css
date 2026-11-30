@@ -1676,6 +1676,20 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
 .production-wizard-row { padding: var(--s3); border: 1px solid var(--line); border-radius: var(--radius-md); display: grid; gap: var(--s2); }
 .tablet-grants { display: grid; gap: var(--s2); }
 .tablet-grants section { display: grid; gap: var(--s1); min-width: 0; }
+.tablet-device-box { padding: var(--s3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); }
+.tablet-device-head { font-size: 13px; color: var(--ink2); padding-bottom: 4px; }
+.tablet-device-list { display: grid; gap: 6px; }
+.tablet-device-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.tablet-device-row.is-offline { opacity: 0.5; }
+.tablet-device-icon { color: var(--ink2); flex-shrink: 0; }
+.tablet-device-main { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; }
+.tablet-device-label { font-size: 14px; font-weight: 600; color: var(--ink); }
+.tablet-device-role { font-size: 13px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tablet-device-presence { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink2); }
+.tablet-presence-dot { width: 7px; height: 7px; border-radius: 9999px; background: var(--ink3); display: inline-block; }
+.tablet-presence-dot.is-online { background: var(--ok); }
+.tablet-admin-badge { font-size: 12px; font-weight: 600; color: var(--brass); border: 1px solid color-mix(in srgb, var(--brass) 55%, transparent); background: color-mix(in srgb, var(--brass) 12%, transparent); padding: 2px 8px; border-radius: 9999px; }
+.tablet-device-note { font-size: 12px; margin: 4px 0 0; }
 .detail-meta { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); border-top: 1px solid var(--line); padding-top: var(--s3); font-size: 12px; }
 .detail-meta span { color: var(--ink3); }
 .detail-meta strong { font-weight: 500; text-align: right; }

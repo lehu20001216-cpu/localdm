@@ -20,7 +20,7 @@ export type PcActionRequest=
   |{command:'wizard.edit';payload:PcWizardEdit}
   |{command:'settings.preview-selected-voice';payload:{text:string}}
   |{command:'settings.toggle-mic-test';payload:{device:string}}
-  |{command:'tablet.edit';payload:{operation:'address'|'release-role'|'admin'|'grant'|'clear-admins';row:number;column:number;desired:boolean}}
+  |{command:'tablet.edit';payload:{operation:'address'|'release-role'|'admin'|'grant'|'clear-admins'|'device-admin';row:number;column:number;desired:boolean}}
 export type PcAction={command:string;label:string;enabled:boolean}
 export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
 export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[]}
@@ -35,7 +35,8 @@ type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]
 type PcWizardFlow={title:string;kind:string;hint:string;editable:boolean;conditions?:string;conditionsRemoved?:boolean;canDelete?:boolean;options?:PcChoice[];materials?:PcCheckedRow[]}
 type PcCardGroup={name:string;requiresGrant:boolean;flipped:boolean;roles:string[];sheets:{name:string;rows:number;columns:number;mirrored:boolean;hasFace:boolean;cells:{label:string;present:boolean;recipient:string}[]}[]}
 export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:PcWizardGroup[];flow:PcWizardFlow[];actions:PcAction[];layers?:{label:string;value:string;options:string[]}[];draftPages?:PcCheckedRow[];cards?:PcCardGroup[];hasBlankFiles?:boolean;blankFilesConfirmed?:boolean;publicLayerReviewConfirmed?:boolean}
-export type PcTabletState={running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;floorQueue?:string[];adminCount?:number;qrCodeDataUrl?:string|null}
+export type PcTabletDevice={id:string;label:string;roleName:string;admin:boolean;online:boolean}
+export type PcTabletState={running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;floorQueue?:string[];adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
 export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
 export type PcCommandReceipt={accepted:true;command:string}
 type Validator=(value:unknown)=>boolean
@@ -76,7 +77,8 @@ const strictObject=(required:Record<string,Validator>,optional:Record<string,Val
 const qrDataUrl:Validator=v=>typeof v==='string'&&v.startsWith('data:image/png;base64,')
 const tabletFields={running:bool,summary:str,status:str,error:nullable(str),localUrl:str,joinedRoles:array(str)}
 const tabletExtendedFields={...tabletFields,addresses:array(str),selectedAddress:nullable(str),roles:array(object({label:str,admin:bool,cards:array(object({label:str,granted:bool}))})),grantStatus:str}
-const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{floorQueue:nullable(array(str)),adminCount:int,qrCodeDataUrl:nullable(qrDataUrl)})(v)
+const tabletDevice=object({id:str,label:str,roleName:str,admin:bool,online:bool})
+const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{floorQueue:nullable(array(str)),adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice)})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
 export function isShellSnapshot(v:unknown):v is PcShellSnapshot{return snapshot(v)}
 export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accepted:x=>x===true,command:str})(v)}

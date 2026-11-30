@@ -5,6 +5,11 @@
     "version": "1.0.0",
     "orientation": "landscape",
     "userInterfaceStyle": "automatic",
+    "backgroundColor": "#1B0A0E",
+    "splash": {
+      "backgroundColor": "#1B0A0E",
+      "resizeMode": "contain"
+    },
     "ios": {
       "supportsTablet": true,
       "requireFullScreen": true,

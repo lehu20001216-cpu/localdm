@@ -1,0 +1,180 @@
+import React, { act } from 'react';
+import { Shell } from '../src/screens/Shell';
+
+let mockApp: unknown;
+jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
+
+jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(), notificationAsync: jest.fn() }));
+jest.mock('expo-crypto', () => ({}));
+jest.mock('expo-keep-awake', () => ({ useKeepAwake: () => {} }));
+jest.mock('expo-file-system', () => ({ File: class { exists = false; } }));
+jest.mock('expo-image-picker', () => ({}));
+jest.mock('expo-linear-gradient', () => ({
+  LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('react-native-gesture-handler', () => ({
+  GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  Gesture: { Pan: () => ({ onUpdate: () => ({ onEnd: () => ({}) }) }) },
+}));
+jest.mock('react-native-reanimated', () => {
+  const React = require('react');
+  const AnimatedView = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
+  return {
+    __esModule: true,
+    default: { View: AnimatedView },
+    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    useSharedValue: (v: number) => ({ value: v }),
+    useAnimatedStyle: () => ({}),
+    withTiming: (v: number) => v,
+    withSpring: (v: number) => v,
+    withRepeat: (v: number) => v,
+    withSequence: (v: number) => v,
+  };
+});
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+jest.mock('react-native', () => {
+  const React = require('react');
+  return {
+    Platform: { OS: 'ios' },
+    StyleSheet: {
+      create: (styles: unknown) => styles,
+      absoluteFill: {},
+      hairlineWidth: 1,
+    },
+    View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
+    ScrollView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    Image: () => null,
+    useWindowDimensions: () => ({ width: 1180, height: 820 }),
+    Pressable: ({
+      children,
+      onPress,
+      disabled,
+      accessibilityLabel,
+    }: {
+      children: React.ReactNode;
+      onPress?: () => void;
+      disabled?: boolean;
+      accessibilityLabel?: string;
+    }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel }, children),
+  };
+});
+jest.mock('../src/data/storage', () => ({
+  getPref: jest.fn(async () => null),
+  removePref: jest.fn(async () => {}),
+  setPref: jest.fn(async () => {}),
+}));
+jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
+jest.mock('../src/components/AmbientBackdrop', () => ({ AmbientBackdrop: () => null }));
+jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: () => null }));
+jest.mock('../src/data/pageImages', () => ({
+  cardImageSource: () => ({ uri: null }),
+  pageImageSource: () => ({ uri: null }),
+}));
+jest.mock('../src/components/AppIcon', () => ({ AppIcon: () => null }));
+jest.mock('../src/components/GlassSurface', () => ({
+  GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('../src/components/SideDrawer', () => ({ SideDrawer: () => null }));
+jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
+jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
+jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
+jest.mock('../src/screens/ReaderScreen', () => ({ ReaderScreen: () => null }));
+jest.mock('../src/screens/CardsScreen', () => ({ CardsScreen: () => null }));
+jest.mock('../src/screens/TalkScreen', () => ({ TalkScreen: () => null }));
+jest.mock('../src/theme/ThemeContext', () => ({
+  useTheme: () => ({
+    bg: '#1B0A0E',
+    panel: '#2A1016',
+    ink: '#fff',
+    ink2: '#eee',
+    ink3: '#ddd',
+    brass: '#D9B26F',
+    brassHi: '#E8CC99',
+    glassFillTop: '#333',
+    glassBorder: '#555',
+    line: '#444',
+    on: '#000',
+    ok: '#0a0',
+    warn: '#fa0',
+    high: '#a00',
+  }),
+}));
+
+const { JSDOM } = require('jsdom');
+const { createRoot } = require('react-dom/client');
+
+test.each([true, false])('桌面对局顶栏仅对管理员显示「管理员」按钮并可展开设备列表：%s', async (isAdmin) => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const actGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previousAct = actGlobal.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  actGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+
+  mockApp = {
+    isAdmin,
+    night: 'dim',
+    immersive: false,
+    bookViewOpen: false,
+    section: 'book',
+    online: true,
+    scratchPanelOpen: false,
+    readerNotes: { notebookVisible: false },
+    cardsToPrepare: 0,
+    cardsPrepared: 0,
+    hostSpeaking: false,
+    hostBusy: false,
+    hasNewCards: false,
+    unreadTalk: 0,
+    readingSheetOpen: false,
+    phaseSheetOpen: false,
+    roleSheetOpen: false,
+    truthUnlocked: false,
+    truthPageCount: 0,
+    myRoleId: 'r1',
+    myRole: { roleId: 'r1', displayName: '沈知微' },
+    ui: { phaseTitle: '第一幕 · 相逢', phaseIndex: 1, phaseCount: 5 },
+    catalog: {
+      storyState: 'Running',
+      roles: [{ roleId: 'r1', displayName: '沈知微' }, { roleId: 'r2', displayName: '顾言' }],
+      devices: [
+        { id: 'd1', label: '平板 A', isAdmin: true, isSelf: true, roleName: '沈知微', online: true },
+        { id: 'd2', label: '平板 B', isAdmin: false, isSelf: false, roleName: '顾言', online: true },
+      ],
+    },
+    adminActionContext: () => ({ sessionId: 's', contentGeneration: 1, phaseId: 'p1', expectedRevision: 1 }),
+    adminAction: jest.fn(async () => ({ ok: true, message: 'ok' })),
+    notify: () => {},
+  };
+
+  const container = dom.window.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(<Shell />);
+    });
+
+    const buttons = Array.from(container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>);
+    const adminBtn = buttons.find((b) => b.getAttribute('aria-label') === '管理平板权限');
+    expect(adminBtn !== undefined).toBe(isAdmin);
+
+    if (isAdmin && adminBtn) {
+      await act(async () => {
+        adminBtn.click();
+      });
+      expect(container.textContent).toContain('顾言');
+      expect(container.textContent).toContain('设为管理员');
+    }
+  } finally {
+    await act(async () => root.unmount());
+    mockApp = undefined;
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  }
+});

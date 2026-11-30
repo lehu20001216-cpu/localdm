@@ -6,7 +6,12 @@ import {
   TabletApi,
   TabletApiError,
 } from './api';
-import { type CardStore, createCardStore } from './cardStore';
+import {
+  getAvailableDiskSpace,
+  OfflineReaderCache,
+  ReaderCacheScope,
+} from './offlineReaderCache';
+import { readerCacheProgress } from './readerCacheProgress';
 import {
   FIXTURE_CATALOG,
   FIXTURE_PUBLIC,
@@ -38,7 +43,6 @@ import {
   waitingTableUi,
 } from './models';
 import { PencilKitBridge } from './nativeBridge';
-import { OfflineReaderCache, ReaderCacheScope, sha256Hex } from './offlineReaderCache';
 import { ReaderNotes } from './readerNotes';
 import { getPref, setPref } from './storage';
 import { captureTaskIdentity, isTaskIdentityCurrent } from './taskIdentity';
@@ -146,6 +150,7 @@ export class AppState {
   handbookPage = 1;
   openedPages = 0;
   immersive = false;
+  bookViewOpen = false;
 
   night: NightMode = 'dim';
   themePref: ThemeModePref = 'dark';
@@ -159,13 +164,13 @@ export class AppState {
   hostBusy = false;
   linkFailure: LinkFailure | null = null;
 
-  cardStore: CardStore = createCardStore();
   readerCache: OfflineReaderCache = new OfflineReaderCache();
   private confirmedReaderBook: Record<string, unknown> | null = null;
   private confirmedReaderCatalog: Record<string, unknown> | null = null;
   private readerCacheIdentity: string | null = null;
   private readerCacheRevision: string | null = null;
   private readerCardVersions: string | null = null;
+  private readerCardHashes = new Map<string, string>();
   private checkingReaderCache = false;
   private _readerAuthorizationPending = false;
   private readerCachePaths = new Set<string>();
@@ -174,6 +179,10 @@ export class AppState {
   downloadSkipped = false;
   downloadDisabled = false;
   downloadStartedAt = 0;
+  downloadTotalBytes = 0;
+  downloadSpaceShortage: { requiredBytes: number; availableBytes: number } | null = null;
+  downloadFailed = false;
+  private downloadPathSizes = new Map<string, number>();
   private downloadPreferenceIdentity: string | null = null;
 
   skipDownload(): void {
@@ -183,23 +192,73 @@ export class AppState {
 
   async restartReaderDownload(): Promise<void> {
     this.downloadDisabled = false;
+    this.downloadSpaceShortage = null;
+    this.downloadFailed = false;
     if (this.readerCacheIdentity) await setPref(`localdm.downloadDisabled.${this.readerCacheIdentity}`, 'false');
     this.notify();
-    if (this.api && !this.cardPreparation) {
-      const task = this.prepareCards(this.api);
-      this.cardPreparation = task;
-      void task.finally(() => { if (this.cardPreparation === task) this.cardPreparation = null; });
-    }
     await this.prepareReaderCache();
+  }
+
+  /** 仅用于网页截图/录屏对比，填充 4 种下载页演示状态。 */
+  applyDownloadShowcase(mode: 'running' | 'space' | 'done' | 'offline'): void {
+    this.readerCacheIdentity = 'demo-download';
+    this.downloadSkipped = false;
+    this.downloadDisabled = false;
+    this.downloadSpaceShortage = null;
+    this.downloadFailed = false;
+    this.downloadStartedAt = Date.now() - 8000;
+    const paths = [
+      ...Array.from({ length: 15 }, (_, i) => `/tablet/role/role-3/page/${i + 1}`),
+      ...Array.from({ length: 10 }, (_, i) => `/tablet/handbook/page/${i + 1}`),
+      ...Array.from({ length: 8 }, (_, i) => `/tablet/truth/page/${i + 1}`),
+      ...Array.from({ length: 24 }, (_, i) => `/tablet/card/card-${i + 1}/front`),
+    ];
+    const perItem = 512 * 1024;
+    this.downloadTotalBytes = paths.length * perItem;
+    if (mode === 'done') {
+      this.online = true;
+      this.readerCache.seedShowcase(paths, paths.length, perItem, { busy: false, error: null });
+    } else if (mode === 'space') {
+      this.online = true;
+      this.readerCache.seedShowcase(paths, 0, perItem, { busy: false, error: null });
+      this.downloadSpaceShortage = {
+        requiredBytes: 84 * 1024 * 1024,
+        availableBytes: 38 * 1024 * 1024,
+      };
+    } else if (mode === 'offline') {
+      this.online = false;
+      this.downloadFailed = true;
+      this.readerCache.seedShowcase(paths, 20, perItem, { busy: false, error: '和电脑断开了，请重试。' });
+    } else {
+      this.online = true;
+      this.readerCache.seedShowcase(paths, 26, perItem, { busy: true, error: null });
+    }
   }
   private catalogConfirmedSinceConnect = false;
   private readerSnapshotRestored = false;
 
-  cardsPrepared = 0;
-  cardsToPrepare = 0;
-  private preparingCards = false;
-  private cardPreparation: Promise<void> | null = null;
-  private keptCardKeys = new Set<string>();
+  private _demoCardsPrepared: number | null = null;
+  private _demoCardsToPrepare: number | null = null;
+
+  get networkImageVersion(): string {
+    return `${this.catalog.storyTitle}|${this.catalog.generation}|${this.catalog.sessionId ?? this._sessionId}|${this.myRoleId}`;
+  }
+
+  get cardsPrepared(): number {
+    return this._demoCardsPrepared ?? readerCacheProgress(this.readerCache.authorizedPaths, this.readerCache.readyPaths).cards.ready;
+  }
+
+  set cardsPrepared(v: number) {
+    this._demoCardsPrepared = v;
+  }
+
+  get cardsToPrepare(): number {
+    return this._demoCardsToPrepare ?? readerCacheProgress(this.readerCache.authorizedPaths, this.readerCache.readyPaths).cards.total;
+  }
+
+  set cardsToPrepare(v: number) {
+    this._demoCardsToPrepare = v;
+  }
   unreadTalk = 0;
   hasNewCards = false;
   nextClaimTaken = false;
@@ -837,11 +896,6 @@ export class AppState {
       if (token !== this.connectToken || api !== this.api) return;
       this.readerSnapshotRestored = false;
       this._readerAuthorizationPending = false;
-      if (!this.downloadDisabled && !this.cardPreparation) {
-        const task = this.prepareCards(api);
-        this.cardPreparation = task;
-        void task.finally(() => { if (this.cardPreparation === task) this.cardPreparation = null; });
-      }
       if (!this.downloadDisabled && this.readerCacheAvailable && !this.readerCache.complete &&
           this.autoDownloadEpoch !== this.readerCacheEpoch) {
         this.autoDownloadEpoch = this.readerCacheEpoch;
@@ -1041,118 +1095,6 @@ export class AppState {
 
   private cardDownloadPath(path: string, hash: string): string {
     return `${path}?sessionId=${encodeURIComponent(this._sessionId ?? '')}&generation=${this._generation ?? this.catalog.generation}&expectedHash=${encodeURIComponent(hash)}`;
-  }
-
-  cardImageSource(cardId: string, side: 'front' | 'back'): ImageSourceDesc {
-    if (this._readerAuthorizationPending) return { kind: 'unavailable' };
-    const apiPath = `/tablet/cards/${encodeURIComponent(cardId)}/${side}`;
-    if (this.api && !this.online) {
-      const url = this.readerCache.fileUrl(apiPath) ?? this.readerCache.dataUri(apiPath);
-      return url ? { kind: 'uri', uri: url } : { kind: 'unavailable' };
-    }
-    const key = this.cardKey(cardId, side);
-    if (key) {
-      const localUrl = this.cardStore.fileUrl(key);
-      if (localUrl) return { kind: 'uri', uri: localUrl };
-    }
-    if (key && this.api) {
-      const hash = key.slice(key.lastIndexOf('|') + 1);
-      return { kind: 'uri', uri: this.api.resolve(this.cardDownloadPath(apiPath, hash)), headers: this.api.headers };
-    }
-    return this.imageSource(apiPath, `${cardId}_${side}`);
-  }
-
-  localCardUrl(apiPath: string): string | null {
-    if (this._readerAuthorizationPending) return null;
-    if (this.api && !this.online) return this.readerCache.fileUrl(apiPath);
-    const m = /^\/tablet\/cards\/([^/]+)\/(front|back)$/.exec(apiPath);
-    if (!m) return null;
-    const key = this.cardKey(decodeURIComponent(m[1]!), m[2]!);
-    return key ? this.cardStore.fileUrl(key) : null;
-  }
-
-  imageSource(apiPath: string, fakeKey: string): ImageSourceDesc {
-    const client = this.api;
-    if (!client) {
-      return { kind: 'fake', fakeKey };
-    }
-    if (!this.online) {
-      const url = this.readerCache.fileUrl(apiPath) ?? this.readerCache.dataUri(apiPath);
-      return url ? { kind: 'uri', uri: url } : { kind: 'unavailable' };
-    }
-    const ver = encodeURIComponent(
-      `${this.catalog.storyTitle}|${this.catalog.generation}|${this.catalog.sessionId ?? this._sessionId}|${this.myRoleId}`,
-    );
-    return {
-      kind: 'uri',
-      uri: client.resolve(`${apiPath}?v=${ver}`),
-      headers: client.headers,
-    };
-  }
-
-  private async prepareCards(api: TabletApi): Promise<void> {
-    if (this.downloadDisabled || this.preparingCards || !this.cardStore.supported) return;
-    const identity = captureTaskIdentity(this);
-    if (!identity || identity.api !== api) return;
-    const catalog = this.catalog;
-    const current = () => !this.downloadDisabled && isTaskIdentityCurrent(this, identity) && this.catalog === catalog;
-    this.preparingCards = true;
-    try {
-      await this.cardStore.open();
-      if (!current()) return;
-      const all = new Set<string>();
-      const missing: Array<{ key: string; path: string; hash: string }> = [];
-      let total = 0;
-      for (const card of this.catalog.cards) {
-        const sides = card.hasBack ? (['front', 'back'] as const) : (['front'] as const);
-        for (const side of sides) {
-          const key = this.cardKey(card.cardId, side);
-          if (!key) continue;
-          all.add(key);
-          if (!card.isAvailable) continue;
-          total++;
-          if (!this.cardStore.has(key)) {
-            const hash = key.slice(key.lastIndexOf('|') + 1);
-            missing.push({ key, hash, path: this.cardDownloadPath(`/tablet/cards/${encodeURIComponent(card.cardId)}/${side}`, hash) });
-          }
-        }
-      }
-      if (all.size > 0 && !setsEqual(all, this.keptCardKeys)) {
-        await this.cardStore.keepOnly(all);
-        if (!current()) return;
-        this.keptCardKeys = all;
-      }
-      this.cardsToPrepare = total;
-      this.cardsPrepared = total - missing.length;
-      this.notify();
-      for (let i = 0; i < missing.length; i += 3) {
-        const batch = missing.slice(i, i + 3);
-        await Promise.all(
-          batch.map(async (item) => {
-            try {
-              if (!current()) return;
-              const bytes = await api.imageBytes(item.path);
-              if (!current()) return;
-              if (!bytes || await sha256Hex(bytes) !== item.hash) {
-                if (current()) this.liveRefreshPending = true;
-                return;
-              }
-              if (!current()) return;
-              await this.cardStore.save(item.key, bytes);
-              if (current()) this.cardsPrepared += 1;
-            } catch {
-              // ignore
-            }
-          }),
-        );
-        if (!current()) return;
-        this.notify();
-      }
-    } catch {
-      // ignore
-    } finally {
-      this.preparingCards = false;
-    }
   }
 
   ownsOrFree(roleId: string): boolean {
@@ -1398,7 +1340,18 @@ export class AppState {
   }
 
   async adminAction(
-    action: 'open' | 'restart' | 'end' | 'opening' | 'ask-status' | 'ask-rules' | 'replay' | 'confirm-correction' | 'dismiss-correction' | 'transfer',
+    action:
+      | 'open'
+      | 'restart'
+      | 'end'
+      | 'opening'
+      | 'ask-status'
+      | 'ask-rules'
+      | 'replay'
+      | 'confirm-correction'
+      | 'dismiss-correction'
+      | 'grant-admin'
+      | 'revoke-admin',
     packageId?: string,
     captured: AdminActionContext = this.adminActionContext(),
   ): Promise<{ ok: boolean; message: string }> {
@@ -1411,7 +1364,7 @@ export class AppState {
         operationId: `admin-${newRandomHex32()}`,
       };
       if (packageId) {
-        if (action === 'transfer') body.targetDeviceId = packageId;
+        if (action === 'grant-admin' || action === 'revoke-admin') body.targetDeviceId = packageId;
         else body.packageId = packageId;
       }
       const response = await api.post('/tablet/administration', body);
@@ -1466,6 +1419,7 @@ export class AppState {
     this.openedPages = 0;
     this.section = 'book';
     this.immersive = false;
+    this.bookViewOpen = false;
     this.roleSheetOpen = false;
     this.phaseSheetOpen = false;
     this.readingSheetOpen = false;
@@ -1486,6 +1440,7 @@ export class AppState {
   select(s: Section): void {
     this.section = s;
     this.immersive = false;
+    this.bookViewOpen = false;
     if (s === 'talk') this.unreadTalk = 0;
     if (s === 'cards') this.hasNewCards = false;
     this.notify();
@@ -1546,6 +1501,12 @@ export class AppState {
       void PencilKitBridge.setToolPickerVisible(!next);
     }
     this.immersive = next;
+    this.notify();
+  }
+
+  setBookViewOpen(open: boolean): void {
+    if (this.bookViewOpen === open) return;
+    this.bookViewOpen = open;
     this.notify();
   }
 
@@ -1964,16 +1925,13 @@ export class AppState {
     return p > 0 && !this._readerAuthorizationPending && (this.api === null || this.online || this.pageCached(p, kind));
   }
 
-  localReaderUrl(path: string): string | null {
-    return this.online || this._readerAuthorizationPending ? null : this.readerCache.fileUrl(path);
-  }
-
   private resetReaderAuthorization(forget: boolean): void {
     ++this.readerCacheEpoch;
     this.readerCache.invalidate();
     this.readerCacheIdentity = null;
     this.readerCacheRevision = null;
     this.readerCardVersions = null;
+    this.readerCardHashes.clear();
     this.checkingReaderCache = false;
     this.readerCachePaths = new Set();
     this.confirmedReaderBook = null;
@@ -1982,6 +1940,10 @@ export class AppState {
     this.downloadPreferenceIdentity = null;
     this.downloadSkipped = false;
     this.downloadDisabled = false;
+    this.downloadTotalBytes = 0;
+    this.downloadPathSizes.clear();
+    this.downloadSpaceShortage = null;
+    this.downloadFailed = false;
     const current = this.api;
     if (forget && current) {
       void this.readerCache.forgetSnapshot(current.base, current.device).catch(() => {});
@@ -2047,6 +2009,18 @@ export class AppState {
     return JSON.stringify(cards.map((c) => [c.cardId, c.frontHash ?? null, c.backHash ?? null, c.hasBack]));
   }
 
+  private cardHashMap(cat: Catalog): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const c of cat.cards) {
+      if (!c.isAvailable) continue;
+      map.set(`/tablet/cards/${encodeURIComponent(c.cardId)}/front`, c.frontHash ?? '');
+      if (c.hasBack) {
+        map.set(`/tablet/cards/${encodeURIComponent(c.cardId)}/back`, c.backHash ?? '');
+      }
+    }
+    return map;
+  }
+
   private async syncReaderCache(client: TabletApi, forceRefresh: boolean): Promise<void> {
     const roleBook = this.confirmedReaderBook;
     const catJson = this.confirmedReaderCatalog;
@@ -2071,6 +2045,8 @@ export class AppState {
     }
     const paths = this.authorizedReaderPaths(cat, roleBook);
     const versions = this.cardVersions(cat);
+    const nextCardHashes = this.cardHashMap(cat);
+    const prevCardHashes = this.readerCardHashes;
     const sameIdentity = this.readerCacheIdentity === authority.authorityIdentity;
     const sameVersions = this.readerCardVersions === versions;
     if (sameIdentity && sameVersions && !forceRefresh && setsEqual(paths, this.readerCachePaths)) {
@@ -2084,6 +2060,7 @@ export class AppState {
     this.readerCacheIdentity = authority.authorityIdentity;
     this.readerCacheRevision = revision;
     this.readerCardVersions = versions;
+    this.readerCardHashes = nextCardHashes;
     const previousPaths = this.readerCachePaths;
     this.readerCachePaths = paths;
     const current = () =>
@@ -2095,8 +2072,18 @@ export class AppState {
     this.checkingReaderCache = true;
     try {
       if (reuse && !sameVersions) {
-        await this.readerCache.removePaths(scope, new Set([...previousPaths, ...paths].filter(p => p.startsWith('/tablet/cards/'))));
-        if (!current()) return;
+        const changedCards = new Set<string>();
+        for (const p of new Set([...previousPaths, ...paths])) {
+          if (!p.startsWith('/tablet/cards/')) continue;
+          if (!paths.has(p) || prevCardHashes.get(p) !== nextCardHashes.get(p)) {
+            changedCards.add(p);
+          }
+        }
+        if (changedCards.size > 0) {
+          for (const p of changedCards) this.downloadPathSizes.delete(p);
+          await this.readerCache.removePaths(scope, changedCards);
+          if (!current()) return;
+        }
       }
       await this.readerCache.activate(scope, paths, { reuse });
     } finally {
@@ -2185,14 +2172,86 @@ export class AppState {
     if (!client || !this.readerCacheCanPrepare || this.readerCacheBusy) return;
     const epoch = this.readerCacheEpoch;
     this.downloadStartedAt = Date.now();
+    this.downloadSpaceShortage = null;
+    this.downloadFailed = false;
     const current = () =>
       this.api === client && epoch === this.readerCacheEpoch && this.online;
     this.checkingReaderCache = true;
     this.notify();
     try {
       await this.readerCache.recheck();
+      if (!current()) return;
+
+      // 开始下载前先用 HEAD 累加各资源 Content-Length，按实际总量设 1.2 倍上限并校验平板剩余空间。
+      const allPaths = Array.from(this.readerCachePaths);
+      const pendingSizePaths: string[] = [];
+      let totalBytes = 0;
+      let unknownCount = 0;
+      let networkErrors = 0;
+
+      for (const path of allPaths) {
+        if (this.readerCache.has(path)) {
+          const cachedBytes = this.readerCache.bytes(path);
+          if (cachedBytes) {
+            this.downloadPathSizes.set(path, cachedBytes.length);
+            totalBytes += cachedBytes.length;
+            continue;
+          }
+        }
+        const known = this.downloadPathSizes.get(path);
+        if (known !== undefined) {
+          totalBytes += known;
+        } else {
+          pendingSizePaths.push(path);
+        }
+      }
+
+      for (let i = 0; i < pendingSizePaths.length; i += 6) {
+        if (!current()) return;
+        const batch = pendingSizePaths.slice(i, i + 6);
+        await Promise.all(
+          batch.map(async (path) => {
+            try {
+              const size = await client.contentLength(path);
+              if (!current()) return;
+              if (size !== null) {
+                this.downloadPathSizes.set(path, size);
+                totalBytes += size;
+              } else {
+                unknownCount += 1;
+              }
+            } catch {
+              networkErrors += 1;
+              unknownCount += 1;
+            }
+          }),
+        );
+      }
+
+      if (!current()) return;
+      if (pendingSizePaths.length > 0 && networkErrors === pendingSizePaths.length) {
+        this.downloadFailed = true;
+        return;
+      }
+
+      if (unknownCount === 0 && totalBytes > 0) {
+        this.downloadTotalBytes = totalBytes;
+        this.readerCache.setMaxBytes(Math.ceil(totalBytes * 1.2));
+        const available = getAvailableDiskSpace();
+        const needed = Math.max(0, totalBytes - this.readerCache.usedBytes);
+        if (available !== null && available < needed) {
+          this.downloadSpaceShortage = { requiredBytes: needed, availableBytes: available };
+          return;
+        }
+      } else {
+        this.downloadTotalBytes = totalBytes > 0 && unknownCount === 0 ? totalBytes : 0;
+        this.readerCache.setMaxBytes(Number.POSITIVE_INFINITY);
+      }
     } finally {
-      if (epoch === this.readerCacheEpoch) this.checkingReaderCache = false;
+      if (epoch === this.readerCacheEpoch) {
+        this.checkingReaderCache = false;
+        this.notify();
+      }
     }
     if (!current()) return;
     await this.readerCache.prepare(
@@ -2200,12 +2259,9 @@ export class AppState {
         if (!current() || !this.readerCachePaths.has(path)) return null;
         const cardPath = /^\/tablet\/cards\/([^/]+)\/(front|back)$/.exec(path);
         const key = cardPath ? this.cardKey(decodeURIComponent(cardPath[1]!), cardPath[2]!) : null;
-        // 旧探针没有内容哈希，可在线查看，但不能写入未经校验的卡面缓存。
-        if (cardPath && !key) return null;
         const hash = key?.slice(key.lastIndexOf('|') + 1);
         const bytes = await client.imageBytes(hash ? this.cardDownloadPath(path, hash) : path);
         if (!bytes || !current() || !this.readerCachePaths.has(path)) return null;
-        if (hash && await sha256Hex(bytes) !== hash) return null;
         return current() ? bytes : null;
       },
       {
@@ -2214,7 +2270,12 @@ export class AppState {
         },
       },
     );
-    if (current()) this.notify();
+    if (current()) {
+      if (this.readerCache.lastError !== null) {
+        this.downloadFailed = true;
+      }
+      this.notify();
+    }
   }
 
   cancelReaderCache(): void {
@@ -2229,10 +2290,11 @@ export class AppState {
     this.downloadSkipped = true;
     if (this.readerCacheIdentity) await setPref(`localdm.downloadDisabled.${this.readerCacheIdentity}`, 'true');
     const epoch = this.readerCacheEpoch;
-    await this.cardPreparation;
-    await Promise.all([this.readerCache.clear(), this.cardStore.clear()]);
-    this.keptCardKeys.clear();
-    this.cardsPrepared = 0;
+    await this.readerCache.clear();
+    this.downloadTotalBytes = 0;
+    this.downloadPathSizes.clear();
+    this.downloadSpaceShortage = null;
+    this.downloadFailed = false;
     if (epoch === this.readerCacheEpoch) this.notify();
   }
 }

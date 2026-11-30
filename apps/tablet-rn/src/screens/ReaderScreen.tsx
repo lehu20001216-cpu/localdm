@@ -28,6 +28,7 @@ import { GlassSurface } from '../components/GlassSurface';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { pageImageSource, pageImageUri } from '../data/pageImages';
 import { KINDS, shakeAt, type UnsealKind } from '../components/unseal/kinds';
 import { preloadUnsealSfx, playOpenSfx } from '../components/unseal/sfx';
 import { NumeralFill } from '../components/unseal/NumeralFill';
@@ -58,12 +59,32 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     void getMeteorPage(app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount).then(page => { if (active) setMeteorPage(page); });
     return () => { active = false; };
   }, [app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount]);
-  const [bookView, setBookView] = useState(false);
+  const [bookView, setBookView] = useState(app.bookViewOpen);
   const [bookTransition, setBookTransition] = useState<'enter' | 'exit' | null>(null);
+  const enterBookView = useCallback(() => {
+    app.setBookViewOpen(true);
+    setBookTransition('enter');
+  }, [app]);
+  const exitBookView = useCallback(() => {
+    setBookTransition('exit');
+  }, []);
   const finishBookTransition = useCallback(() => {
-    setBookView(bookTransition === 'enter');
+    const entered = bookTransition === 'enter';
+    setBookView(entered);
+    app.setBookViewOpen(entered);
     setBookTransition(null);
-  }, [bookTransition]);
+  }, [app, bookTransition]);
+  useAndroidBack(80, bookView && bookTransition === null, () => {
+    exitBookView();
+    return true;
+  });
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !app.showDemoMode || typeof window === 'undefined') return;
+    (window as unknown as { __tabletBookDebug?: { enter: () => void; exit: () => void } }).__tabletBookDebug = {
+      enter: enterBookView,
+      exit: exitBookView,
+    };
+  }, [app.showDemoMode, enterBookView, exitBookView]);
   const [penBarOpen, setPenBarOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -231,7 +252,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     const mod = getNativeImageViewerModule();
     const items = mod ? Array.from({ length: maxReadable }, (_, idx) => {
       const n = idx + 1;
-      const src = app.imageSource(`/tablet/${pageKind}/source/${n}`, `${pageKind}_${n}`);
+      const src = pageImageSource(app, pageKind, n, { full: true });
       return { uri: src.uri ?? '', headers: src.headers, aspectRatio: 0.68 };
     }) : [];
     viewerPending.current = true;
@@ -247,20 +268,16 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     ).finally(() => { viewerPending.current = false; });
   };
 
-  const pageUrlOf = (p: number) => {
-    const apiPath = `/tablet/${pageKind}/source/${p}`;
-    const local = app.localReaderUrl(apiPath);
-    if (local) return local;
-    const src = app.imageSource(apiPath, `${pageKind}_${p}`);
-    return src.uri ?? null;
-  };
+  const pageUrlOf = (p: number) => pageImageUri(app, pageKind, p);
 
   const fakeKeyOf = (p: number) => (pageKind === 'role' ? `role_${p}` : `handbook_${p}`);
+
+  const hideChrome = app.immersive || bookView || bookTransition !== null;
 
   return (
     <View style={styles.root}>
       {/* 手册顶部分段切换：流程手册 / 真相复盘 */}
-      {!isRole && hasTruth && !app.immersive ? (
+      {!isRole && hasTruth && !hideChrome ? (
         <View style={[styles.handbookSwitch, { top: topPad + 16 }]}>
           <GlassSurface borderRadius={22} style={{ padding: 2 }}>
             <SegmentedControl
@@ -275,9 +292,9 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
         </View>
       ) : null}
 
-      {/* 三页并排舞台 */}
-      {bookTransition ? <BookTransition entering={bookTransition === 'enter'} page={currentPage} count={pageCount} opened={openedPages} isRole={isRole} kind={pageKind} width={effectiveW} height={winH} centerWidth={centerW} centerHeight={centerH} sideOffset={sideOffset} onDone={finishBookTransition} /> : bookView ? <BookView page={currentPage} pageCount={pageCount} opened={openedPages} isRole={isRole} pageKind={pageKind} width={effectiveW} height={winH} setPage={setCurrentPage} onExit={() => setBookTransition('exit')} /> :
-      <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, Gesture.Pinch().onEnd(e => { if (e.scale < 0.85) runOnJS(setBookTransition)('enter'); }))}>
+      {/* 三页并排舞台 / 桌面摊开书本舞台 */}
+      {bookTransition ? <BookTransition entering={bookTransition === 'enter'} page={currentPage} count={pageCount} opened={openedPages} isRole={isRole} kind={pageKind} width={effectiveW} height={winH} centerWidth={centerW} centerHeight={centerH} sideOffset={sideOffset} onDone={finishBookTransition} /> : bookView ? <BookView page={currentPage} pageCount={pageCount} opened={openedPages} isRole={isRole} pageKind={pageKind} width={effectiveW} height={winH} setPage={setCurrentPage} onExit={exitBookView} /> :
+      <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, Gesture.Pinch().onEnd(e => { if (e.scale < 0.85) runOnJS(enterBookView)(); }))}>
         <View style={styles.stage}>
           {pagesToShow.map((p) => {
             const delta = p - currentPage;
@@ -287,7 +304,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
             const translateX = delta * sideOffset;
             const baseOpacity = penBarOpen ? 0.12 : 0.5;
             const src = resolveImageSource(
-              app.imageSource(`/tablet/${pageKind}/source/${p}`, fakeKeyOf(p)),
+              pageImageSource(app, pageKind, p),
             );
 
             return (
@@ -349,7 +366,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       </GestureDetector>}
 
       {/* 底部页码 */}
-      {!app.immersive ? (
+      {!hideChrome ? (
         <View style={styles.pnoWrap} pointerEvents="none">
           <Text style={[styles.pnoText, { color: palette.ink3 }]}>
             {currentPage} / {pageCount}
@@ -359,7 +376,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
 
       {/* 左侧笔工具条（角色本模式可用） */}
       {isRole ? (
-        <Animated.View style={[styles.pensWrap, penBarStyle]} pointerEvents={penBarOpen && !app.immersive ? 'auto' : 'none'}>
+        <Animated.View style={[styles.pensWrap, penBarStyle]} pointerEvents={penBarOpen && !hideChrome ? 'auto' : 'none'}>
           <GlassSurface borderRadius={26} style={styles.pensGlass}>
             <PensBar
               pageNum={currentPage}
@@ -375,7 +392,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       ) : null}
 
       {/* 右下笔工具唤出小按钮（非全屏、角色本时方便没有笔的设备也能唤出） */}
-      {isRole && !app.immersive && !penBarOpen ? (
+      {isRole && !hideChrome && !penBarOpen ? (
         <Pressable
           onPress={() => {
             if (isNativePencilKitAvailable()) {
@@ -658,12 +675,21 @@ function TrioPageSlot({
               style={StyleSheet.absoluteFill}
             />
           )}
-          <Animated.View
-            pointerEvents={sealed ? 'auto' : 'none'}
-            style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: palette.deep }, sealedCoverStyle]}
-          >
+          {(sealed || opening) && Platform.OS !== 'web' ? (
+            <Animated.View
+              pointerEvents={sealed ? 'auto' : 'none'}
+              style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: palette.deep }, sealedCoverStyle]}
+            >
               <NumeralFill page={pageNum} width={width} height={height} source={source} progress={holdProgress} reveal={reveal} canOpen={isNextToOpen} />
-          </Animated.View>
+            </Animated.View>
+          ) : sealed ? (
+            <View
+              pointerEvents="auto"
+              style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: 'rgba(20, 10, 12, 0.85)' }]}
+            >
+              <Text style={{ color: palette.brassHi, fontSize: 42, fontWeight: '300' }}>{pageNum}</Text>
+            </View>
+          ) : null}
         </View>
       </Pressable>
       {fxOn && !sealed && unseal && (
@@ -894,7 +920,7 @@ function FullscreenReaderOverlay({
   }));
 
   const fakeKey = pageKind === 'role' ? `role_${page}` : `handbook_${page}`;
-  const src = resolveImageSource(app.imageSource(`/tablet/${pageKind}/source/${page}`, fakeKey));
+  const src = resolveImageSource(pageImageSource(app, pageKind, page, { full: true }));
 
   return (
     <View style={styles.fsRoot}>

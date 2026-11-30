@@ -46,10 +46,12 @@ public sealed record PcWizardState(string Step, string Label, bool FolderSelecte
     bool PublicLayerReviewConfirmed = false);
 public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
+public sealed record PcTabletDevice(string Id, string Label, string RoleName, bool Admin, bool Online);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
-    IReadOnlyList<string>? FloorQueue = null, int AdminCount = 0, string? QrCodeDataUrl = null);
+    IReadOnlyList<string>? FloorQueue = null, int AdminCount = 0, string? QrCodeDataUrl = null,
+    IReadOnlyList<PcTabletDevice>? Devices = null);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -142,7 +144,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
                 tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
                     new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
-                tablet.PrivateGrantStatus, tablet.FloorQueue, tablet.AdminCount, tablet.QrCodeDataUrl));
+                tablet.PrivateGrantStatus, tablet.FloorQueue, tablet.AdminCount, tablet.QrCodeDataUrl,
+                tablet.ConnectedDevices.Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online)).ToArray()));
     }
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
@@ -383,6 +386,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             tablet.SelectedAddress = tablet.Addresses[row]; return true;
         }
         if (op == "clear-admins") return Run(tablet.ClearAdminsCommand, tablet.AdminCount > 0);
+        if (op == "device-admin")
+        {
+            if (row < 0 || row >= tablet.ConnectedDevices.Count) return false;
+            var device = tablet.ConnectedDevices[row];
+            return device.IsAdmin == desired || tablet.SetDeviceAdmin(device.Id, desired);
+        }
         if (row < 0 || row >= tablet.JoinedRoles.Count) return false;
         var role = tablet.JoinedRoles[row];
         if (op == "release-role") return Run(role.ReleaseCommand);

@@ -137,4 +137,61 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(screen.getByRole('alert').textContent).toContain('300 至 3000')
     expect(sent.some(r => r.command === 'settings.save')).toBe(false)
   })
+
+  it('按设备展示在线、离线与多管理员授权列表，不渲染旧角色管理员开关', () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
+    const snapshot = createSnapshot()
+    snapshot.tablet = {
+      running: true,
+      summary: '已加入 1 / 5',
+      status: '已开启',
+      error: null,
+      localUrl: 'http://127.0.0.1:5188/',
+      joinedRoles: ['沈知微'],
+      addresses: ['http://192.168.1.101:5188/'],
+      selectedAddress: 'http://192.168.1.101:5188/',
+      roles: [{ label: '沈知微', admin: true, cards: [] }],
+      grantStatus: '',
+      floorQueue: [],
+      adminCount: 2,
+      qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      devices: [
+        { id: 'd1', label: '平板 A', roleName: '沈知微', admin: true, online: true },
+        { id: 'd2', label: '平板 B', roleName: '还没选角色', admin: false, online: true },
+        { id: 'd3', label: '平板 C', roleName: '顾言', admin: true, online: false },
+      ],
+    }
+
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>
+    )
+
+    expect(screen.getByText('平板 A')).toBeTruthy()
+    expect(screen.getByText('平板 B')).toBeTruthy()
+    expect(screen.getByText('还没选角色')).toBeTruthy()
+    expect(screen.getByText('平板 C')).toBeTruthy()
+    expect(screen.getByText('离线')).toBeTruthy()
+
+    // 旧角色管理员 Toggle 不再渲染
+    expect(screen.queryByRole('switch', { name: '管理员' })).toBeNull()
+
+    // 在线非管理员有「设为管理员」，在线管理员有「撤销」，离线管理员没有操作按钮（只剩 2 个操作按钮 + 1 个撤销全部）
+    fireEvent.click(screen.getByRole('button', { name: '设为管理员' }))
+    expect(sent).toContainEqual({
+      command: 'tablet.edit',
+      payload: { operation: 'device-admin', row: 1, column: 0, desired: true },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }))
+    expect(sent).toContainEqual({
+      command: 'tablet.edit',
+      payload: { operation: 'device-admin', row: 0, column: 0, desired: false },
+    })
+  })
 })

@@ -59,7 +59,15 @@ export interface Catalog {
   mine: string | null;
   isAdmin: boolean;
   taskIdentity?: TabletAdministrativeIdentity;
-  devices?: { id: string; label: string; isAdmin: boolean; isSelf: boolean }[];
+  /** 同局在线与离线设备列表。 */
+  devices?: {
+    id: string;
+    label: string;
+    isAdmin: boolean;
+    isSelf: boolean;
+    roleName?: string | null;
+    online?: boolean;
+  }[];
   hasCardViews: boolean;
   cardViews: Record<string, CardViewState>;
 }

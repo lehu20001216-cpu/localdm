@@ -67,7 +67,7 @@ public sealed class TabletAdministrationBridge(
                 .Select(LibraryPreviewProjection.CreateTabletOption).ToArray(),
             DispatcherPriority.Normal, cancellationToken);
 
-    public async Task<TabletFlowActionResult> TransferAsync(TabletActionContext context, Func<bool> transfer,
+    public async Task<TabletFlowActionResult> SetDeviceAdminAsync(TabletActionContext context, Func<bool> apply,
         CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
@@ -80,9 +80,9 @@ public sealed class TabletAdministrationBridge(
                 var current = lobby
                     ? (p?.SessionId ?? string.Empty) == context.SessionId
                     : p is not null && p.SessionId == context.SessionId && p.CurrentPhase.PhaseId == context.PhaseId && p.Revision == context.ExpectedRevision;
-                return current && transfer()
-                    ? new TabletFlowActionResult(true, "COMMITTED", "管理员已转让。", 200)
-                    : new TabletFlowActionResult(false, "STALE_SESSION", "设备或对局状态已变化。", 409);
+                return current && apply()
+                    ? new TabletFlowActionResult(true, "COMMITTED", "管理员权限已更新。", 200)
+                    : new TabletFlowActionResult(false, "STALE_SESSION", "设备不在线或对局状态已变化。", 409);
             }, DispatcherPriority.Normal, cancellationToken);
         }
         finally { _gate.Release(); }
