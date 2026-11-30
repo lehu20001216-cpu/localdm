@@ -103,7 +103,7 @@ export function LobbyScreen() {
   const palette = useTheme();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const topPad = insets.top > 0 ? insets.top : 24;
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
 
   const [packages, setPackages] = useState<PackageSummary[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -198,8 +198,9 @@ export function LobbyScreen() {
     packages.length === 2 && activeIndex === 1 ? -1 : rightNeighborIndex;
 
   const showSideNeighbors = width >= 980 && packages.length > 1;
-  const coverW = width >= 1060 ? 336 : 268;
-  const coverH = Math.round(coverW * 1.28);
+  // v7 .l1c：上 92、下 70，封面占满这段高度，宽高比 0.72
+  const coverH = Math.max(320, height - 162);
+  const coverW = Math.round(coverH * 0.72);
 
   return (
     <View style={[styles.root, { paddingTop: topPad + 16 }]}>
@@ -281,7 +282,7 @@ export function LobbyScreen() {
           <View style={styles.carouselRow}>
             {/* 左侧缩略剧本 */}
             {showSideNeighbors ? (
-              <View style={styles.sideSlot}>
+              <View style={[styles.sideSlot, styles.sideL]}>
                 {effectiveLeftIndex >= 0 && packages[effectiveLeftIndex] ? (
                   <Pressable
                     onPress={() => setActiveIndex(effectiveLeftIndex)}
@@ -290,8 +291,8 @@ export function LobbyScreen() {
                   >
                     <CoverCollage
                       pkg={packages[effectiveLeftIndex]}
-                      width={136}
-                      height={174}
+                      width={143}
+                      height={198}
                       serverAddress={app.serverAddress}
                       palette={palette}
                     />
@@ -416,7 +417,7 @@ export function LobbyScreen() {
 
             {/* 右侧缩略剧本 */}
             {showSideNeighbors ? (
-              <View style={styles.sideSlot}>
+              <View style={[styles.sideSlot, styles.sideR]}>
                 {effectiveRightIndex >= 0 && packages[effectiveRightIndex] ? (
                   <Pressable
                     onPress={() => setActiveIndex(effectiveRightIndex)}
@@ -425,8 +426,8 @@ export function LobbyScreen() {
                   >
                     <CoverCollage
                       pkg={packages[effectiveRightIndex]}
-                      width={136}
-                      height={174}
+                      width={143}
+                      height={198}
                       serverAddress={app.serverAddress}
                       palette={palette}
                     />
@@ -593,15 +594,21 @@ const styles = StyleSheet.create({
     width: '100%',
     gap: 24,
   },
+  // v7 .l1s：两侧剧本缩到 .62、贴屏边只露一截、透明 .38
   sideSlot: {
-    width: 148,
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 143,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  sideL: { left: -88 },
+  sideR: { right: -88 },
   sideCard: {
     alignItems: 'center',
     gap: 8,
-    opacity: 0.45,
+    opacity: 0.38,
   },
   sideTitle: {
     fontSize: 13,
@@ -611,8 +618,8 @@ const styles = StyleSheet.create({
   centerSlot: {
     flexDirection: 'row',
     alignItems: 'center',
-    maxWidth: 780,
-    gap: 36,
+    maxWidth: 880,
+    gap: 40,
   },
   centerRightCol: {
     flex: 1,
@@ -652,9 +659,10 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   scriptTitle: {
-    fontSize: 30,
-    fontWeight: '600',
-    letterSpacing: 0.5,
+    fontSize: 46,
+    lineHeight: 51,
+    fontWeight: '400',
+    letterSpacing: 4.6,
   },
   scriptMeta: {
     fontSize: 14,
