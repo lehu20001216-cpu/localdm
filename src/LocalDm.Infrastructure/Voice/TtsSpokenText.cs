@@ -34,9 +34,14 @@ public static partial class TtsSpokenText
     [GeneratedRegex(@"(\d+(?:\.\d+)?)\s*[~～]\s*(\d+(?:\.\d+)?)")]
     private static partial Regex NumericRangeRegex();
 
+    // 在 Markdown、时间及编号转换之前删除原始控制标签，保留指定的长度边界。
+    [GeneratedRegex(@"〔(?:提议：|cue:)[^〕]{0,120}〕")]
+    private static partial Regex ControlTagRegex();
+
     public static string Normalize(string? text)
     {
-        var plain = MarkdownText.ToPlainText(text);
+        var withoutControlTags = ControlTagRegex().Replace(text ?? string.Empty, string.Empty);
+        var plain = MarkdownText.ToPlainText(withoutControlTags);
         if (string.IsNullOrEmpty(plain))
         {
             return string.Empty;
