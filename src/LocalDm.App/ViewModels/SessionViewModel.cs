@@ -25,6 +25,34 @@ public sealed class SessionViewModel : ObservableObject
     private bool _narrationBusy;
     private bool _correctingVote;
     private EpistemicLedger _epistemicLedger = EpistemicLedger.Empty;
+    private volatile SessionReadSnapshot _readSnapshot = SessionReadSnapshot.Empty;
+
+    /// <summary>供平板后台/HTTP 线程无锁读取的不可变对局快照，切局与推进时原子替换，绝不与 WPF Dispatcher 互相阻塞。</summary>
+    public sealed record SessionReadSnapshot(
+        ScriptPackage? Package,
+        PublicSessionProjection? Projection,
+        Session? Session,
+        string PhaseTitle,
+        EpistemicLedger EpistemicLedger)
+    {
+        public static readonly SessionReadSnapshot Empty = new(null, null, null, "（未开始）", EpistemicLedger.Empty);
+    }
+
+    public SessionReadSnapshot ReadSnapshot() => _readSnapshot;
+
+    private void PublishReadSnapshot()
+    {
+        var package = _package;
+        var projection = _projection;
+        var ledger = _epistemicLedger;
+        var session = BuildSession(package, projection, ledger);
+        _readSnapshot = new SessionReadSnapshot(
+            package,
+            projection,
+            session,
+            projection?.CurrentPhase.Title ?? "（未开始）",
+            ledger);
+    }
 
     public SessionViewModel(CommandDispatcher dispatcher)
     {
@@ -177,48 +205,54 @@ public sealed class SessionViewModel : ObservableObject
     /// 由公共投影还原出的会话视图，只用于构造提示词与核对依据。
     /// 不含真相与私有段，确保主持台拿不到未公开内容。
     /// </summary>
-    public Session? Session => _package is null || _projection is null
-        ? null
-        : new Session
-        {
-            SessionId = _projection.SessionId,
-            PackageId = _package.PackageId,
-            PackageVersion = _package.Version,
-            ManifestHash = _package.ManifestHash,
-            State = Enum.TryParse<SessionState>(_projection.State, out var state) ? state : SessionState.Prepared,
-            CurrentPhaseId = _projection.CurrentPhase.PhaseId,
-            Revision = _projection.Revision,
-            VoteRoundSequence = _projection.VoteRoundSequence,
-            ReleasedMaterialIds = _projection.ReleasedMaterialIds,
-            VoteSummaryPhaseId = _projection.VoteSummaryPhaseId,
-            VoteSummary = _projection.VoteSummary is { } summary
-                ? new VoteSummary
-                {
-                    Counts = summary.Counts.Select(c => new VoteCount
-                    {
-                        Option = c.Option, Count = c.Count,
-                    }).ToArray(),
-                }
-                : null,
-            VoteHistory = _projection.VoteHistory.Select(record => new PhaseVoteRecord
+    public Session? Session => BuildSession(_package, _projection, _epistemicLedger);
+
+    private static Session? BuildSession(
+        ScriptPackage? package,
+        PublicSessionProjection? projection,
+        EpistemicLedger epistemicLedger) =>
+        package is null || projection is null
+            ? null
+            : new Session
             {
-                PhaseId = record.PhaseId,
-                Summary = new VoteSummary
-                {
-                    Counts = record.Summary.Counts.Select(c => new VoteCount
+                SessionId = projection.SessionId,
+                PackageId = package.PackageId,
+                PackageVersion = package.Version,
+                ManifestHash = package.ManifestHash,
+                State = Enum.TryParse<SessionState>(projection.State, out var state) ? state : SessionState.Prepared,
+                CurrentPhaseId = projection.CurrentPhase.PhaseId,
+                Revision = projection.Revision,
+                VoteRoundSequence = projection.VoteRoundSequence,
+                ReleasedMaterialIds = projection.ReleasedMaterialIds,
+                VoteSummaryPhaseId = projection.VoteSummaryPhaseId,
+                VoteSummary = projection.VoteSummary is { } summary
+                    ? new VoteSummary
                     {
-                        Option = c.Option, Count = c.Count,
-                    }).ToArray(),
-                },
-            }).ToArray(),
-            EpistemicLedger = _epistemicLedger,
-            // 投影里没有 ResumeState，但「投影里有真相」就等价于「已解锁」。
-            // 暂停态下必须把这件事带回去：否则真相会从提示词里消失，
-            // 而屏幕上还明明白白显示着真相 —— 那是模型与界面各说各话。
-            ResumeState = state == SessionState.Paused && _projection.RevealedTexts is { Count: > 0 }
-                ? SessionState.Revealed
-                : null,
-        };
+                        Counts = summary.Counts.Select(c => new VoteCount
+                        {
+                            Option = c.Option, Count = c.Count,
+                        }).ToArray(),
+                    }
+                    : null,
+                VoteHistory = projection.VoteHistory.Select(record => new PhaseVoteRecord
+                {
+                    PhaseId = record.PhaseId,
+                    Summary = new VoteSummary
+                    {
+                        Counts = record.Summary.Counts.Select(c => new VoteCount
+                        {
+                            Option = c.Option, Count = c.Count,
+                        }).ToArray(),
+                    },
+                }).ToArray(),
+                EpistemicLedger = epistemicLedger,
+                // 投影里没有 ResumeState，但「投影里有真相」就等价于「已解锁」。
+                // 暂停态下必须把这件事带回去：否则真相会从提示词里消失，
+                // 而屏幕上还明明白白显示着真相 —— 那是模型与界面各说各话。
+                ResumeState = state == SessionState.Paused && projection.RevealedTexts is { Count: > 0 }
+                    ? SessionState.Revealed
+                    : null,
+            };
 
     /// <summary>
     /// 忙碌闸：命令派发中或播报中都不接受新的阶段命令。
@@ -541,6 +575,7 @@ public sealed class SessionViewModel : ObservableObject
         _projection = null;
         _epistemicLedger = EpistemicLedger.Empty;
         _correctingVote = false;
+        PublishReadSnapshot();
         PhaseRail.Clear();
         PhaseConditions.Clear();
         PendingMaterials.Clear();
@@ -562,6 +597,7 @@ public sealed class SessionViewModel : ObservableObject
         _package = package;
         _epistemicLedger = session.EpistemicLedger;
         _projection = PublicSessionProjector.Project(package, session);
+        PublishReadSnapshot();
         RefreshView(package, _projection);
     }
 
@@ -573,6 +609,7 @@ public sealed class SessionViewModel : ObservableObject
         }
 
         _epistemicLedger = ledger;
+        PublishReadSnapshot();
         OnPropertyChanged(nameof(Session));
     }
 
@@ -619,6 +656,7 @@ public sealed class SessionViewModel : ObservableObject
                 case DispatchOutcome.Committed when result.Projection is not null:
                     _projection = result.Projection;
                     if (type != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
+                    PublishReadSnapshot();
                     RefreshView(_package, _projection);
                     Status = CommandStatus(type, _projection);
                     StatusIsSuccess = true;
@@ -731,6 +769,7 @@ public sealed class SessionViewModel : ObservableObject
                 case DispatchOutcome.Committed when result.Projection is not null:
                     _projection = result.Projection;
                     if (commandType != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
+                    PublishReadSnapshot();
                     RefreshView(_package, _projection);
                     Status = CommandStatus(commandType.Value, _projection);
                     StatusIsSuccess = true;

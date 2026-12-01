@@ -388,6 +388,14 @@ public static partial class TabletWebHost
                 !MatchesIdentity()))
                 return Results.Conflict(new { reason = "StaleMaterial" });
 
+            if (!bound
+                && imageScaler is not null
+                && state.TryGetVerifiedCardAssetHash(sessionKey, cardId, side, out var verifiedHash, out var cachedContent)
+                && TryServeCachedScaledImage(verifiedHash, cachedContent, imageScaler, context, allowPrivateCache: true) is { } fastResult)
+            {
+                return fastResult;
+            }
+
             if (!state.TryGetCardImage(sessionKey, cardId, side, out var bytes, out var contentType, out var failure))
             {
                 // 「这一组暂停分发」与「没有这张卡」是两回事：
@@ -403,7 +411,8 @@ public static partial class TabletWebHost
             }
 
             var originalHash = bound ? Convert.ToHexString(SHA256.HashData(bytes)) : null;
-            (bytes, contentType) = MaybeScaleImage(bytes, contentType, content, imageScaler, context);
+            var knownHash = originalHash ?? (state.TryGetVerifiedCardAssetHash(sessionKey, cardId, side, out var cardHash, out _) ? cardHash : null);
+            (bytes, contentType) = MaybeScaleImage(bytes, contentType, content, imageScaler, context, knownHash);
 
             if (bound)
             {
@@ -422,10 +431,21 @@ public static partial class TabletWebHost
         {
             if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
             var active = state.Content is SwitchableTabletContent sw ? sw.Snapshot.Inner : state.Content;
-            if (active is PackageTabletContent content && content.TryGetPublicRoleImage(roleId, out var bytes, out var type))
+            if (active is PackageTabletContent content)
             {
-                (bytes, type) = MaybeScaleImage(bytes, type, content, imageScaler, context);
-                return CacheImage(bytes, type, context);
+                if (imageScaler is not null
+                    && content.TryGetVerifiedPublicRoleImageHash(roleId, out var verifiedHash)
+                    && TryServeCachedScaledImage(verifiedHash, content, imageScaler, context, allowPrivateCache: true) is { } fastResult)
+                {
+                    return fastResult;
+                }
+
+                if (content.TryGetPublicRoleImage(roleId, out var bytes, out var type))
+                {
+                    var knownHash = content.TryGetVerifiedPublicRoleImageHash(roleId, out var introHash) ? introHash : null;
+                    (bytes, type) = MaybeScaleImage(bytes, type, content, imageScaler, context, knownHash);
+                    return CacheImage(bytes, type, context);
+                }
             }
 
             return Results.NotFound();
@@ -611,12 +631,20 @@ public static partial class TabletWebHost
                 return Results.NotFound();
             }
 
+            if (imageScaler is not null
+                && activeContent.TryGetVerifiedRoleSourcePageHash(role.RoleId, page, out var verifiedHash)
+                && TryServeCachedScaledImage(verifiedHash, activeContent, imageScaler, context, allowPrivateCache: true) is { } fastResult)
+            {
+                return fastResult;
+            }
+
             if (!activeContent.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType))
             {
                 return Results.NotFound();
             }
 
-            (bytes, contentType) = MaybeScaleImage(bytes, contentType, activeContent, imageScaler, context);
+            var knownHash = activeContent.TryGetVerifiedRoleSourcePageHash(role.RoleId, page, out var pageHash) ? pageHash : null;
+            (bytes, contentType) = MaybeScaleImage(bytes, contentType, activeContent, imageScaler, context, knownHash);
             return CacheImage(bytes, contentType, context);
         }
 
@@ -917,19 +945,67 @@ public static partial class TabletWebHost
         return null;
     }
 
+    internal static IResult? TryServeCachedScaledImage(
+        string verifiedSourceHash,
+        ITabletContent? content,
+        ITabletImageScaler? scaler,
+        HttpContext context,
+        bool allowPrivateCache)
+    {
+        if (scaler is null
+            || string.IsNullOrWhiteSpace(verifiedSourceHash)
+            || string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var cacheDir = content?.TabletSizedCacheDirectory;
+        if (string.IsNullOrWhiteSpace(cacheDir))
+        {
+            return null;
+        }
+
+        if (HttpMethods.IsHead(context.Request.Method))
+        {
+            if (!scaler.TryGetCachedTabletJpegLength(verifiedSourceHash, cacheDir, out var length))
+            {
+                return null;
+            }
+
+            context.Response.Headers.CacheControl = allowPrivateCache ? "private, max-age=3600" : "no-store";
+            context.Response.ContentType = "image/jpeg";
+            context.Response.ContentLength = length;
+            return Results.StatusCode(StatusCodes.Status200OK);
+        }
+
+        if (!scaler.TryReadCachedTabletJpeg(verifiedSourceHash, cacheDir, out var cached))
+        {
+            return null;
+        }
+
+        if (allowPrivateCache)
+        {
+            return CacheImage(cached.Bytes, cached.ContentType, context);
+        }
+
+        context.Response.ContentLength = cached.Bytes.Length;
+        return Results.File(cached.Bytes, cached.ContentType);
+    }
+
     internal static (byte[] Bytes, string ContentType) MaybeScaleImage(
         byte[] bytes,
         string contentType,
         ITabletContent? content,
         ITabletImageScaler? scaler,
-        HttpContext context)
+        HttpContext context,
+        string? knownSourceHash = null)
     {
         if (scaler is null || string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal))
         {
             return (bytes, contentType);
         }
 
-        var scaled = scaler.ScaleToTabletJpeg(bytes, contentType, content?.TabletSizedCacheDirectory);
+        var scaled = scaler.ScaleToTabletJpeg(bytes, contentType, content?.TabletSizedCacheDirectory, knownSourceHash);
         return (scaled.Bytes, scaled.ContentType);
     }
 

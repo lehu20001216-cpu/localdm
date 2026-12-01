@@ -6,21 +6,57 @@ using LocalDm.Core.Tablet;
 namespace LocalDm.App;
 
 /// <summary>
-/// 网页线程读公开消息、UI 线程做投影；消息和会话对不上就当还没装载，平板下一次轮询会拿到新的。
+/// 网页线程读公开消息并生成平板投影。
+/// 绑定固定 <see cref="SessionViewModel"/> 时直接读取无锁原子快照，不再经过 WPF Dispatcher 排队；
+/// 仅旧式委托构造保留 Dispatcher 兜底兼容。
 /// </summary>
-public sealed class CurrentSessionTabletUiSource(IPublicFeedSource feed, Func<SessionViewModel> session, Dispatcher dispatcher) : ITabletUiSource
+public sealed class CurrentSessionTabletUiSource : ITabletUiSource
 {
+    private readonly IPublicFeedSource _feed;
+    private readonly Func<SessionViewModel> _session;
+    private readonly SessionViewModel? _directSession;
+    private readonly Dispatcher? _dispatcher;
+
+    public CurrentSessionTabletUiSource(IPublicFeedSource feed, SessionViewModel session, Dispatcher? dispatcher = null)
+    {
+        _feed = feed ?? throw new ArgumentNullException(nameof(feed));
+        ArgumentNullException.ThrowIfNull(session);
+        _directSession = session;
+        _session = () => session;
+        _dispatcher = dispatcher;
+    }
+
+    public CurrentSessionTabletUiSource(IPublicFeedSource feed, Func<SessionViewModel> session, Dispatcher dispatcher)
+    {
+        _feed = feed ?? throw new ArgumentNullException(nameof(feed));
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+        _dispatcher = dispatcher;
+    }
+
     public HostViewModel? Host { get; init; }
 
     public async Task<TabletUiProjection?> ReadAsync(long after, bool hostBusy, bool hostSpeaking, CancellationToken cancellationToken)
     {
-        var snapshot = await feed.ReadAsync(after, cancellationToken);
+        var snapshot = await _feed.ReadAsync(after, cancellationToken);
         if (string.IsNullOrEmpty(snapshot.SessionId)) return null;
 
-        // 包与会话要在 UI 线程上一起读：换局发生在 UI 线程，网页线程上分开读会读到新会话配旧包。
-        return await dispatcher.InvokeAsync<TabletUiProjection?>(() =>
+        if (_directSession is not null)
         {
-            var view = session();
+            var read = _directSession.ReadSnapshot();
+            if (read.Package is not { } package || read.Session is not { } current
+                || !string.Equals(current.SessionId, snapshot.SessionId, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
+            return result with { HostActions = Host?.ReadTabletHostActionsSnapshot() };
+        }
+
+        // 旧式委托兼容路径：包与会话在 UI 线程上一起读。
+        return await _dispatcher!.InvokeAsync<TabletUiProjection?>(() =>
+        {
+            var view = _session();
             if (view.Package is not { } package || view.Session is not { } current
                 || !string.Equals(current.SessionId, snapshot.SessionId, StringComparison.Ordinal))
             {

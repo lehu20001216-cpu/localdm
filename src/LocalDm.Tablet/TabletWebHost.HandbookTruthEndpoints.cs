@@ -20,6 +20,19 @@ public static partial class TabletWebHost
             var snapshot = await invoke(source, liveId => state.CaptureJoinedContent(key, liveId, staticProbe),
                 context.RequestAborted);
             if (snapshot.Content is null) return Results.NotFound();
+            var verifiedHash = string.Empty;
+            var hasVerifiedHash = imageScaler is not null && (truth
+                ? snapshot.Content.TryGetVerifiedTruthPageHash(page, out verifiedHash)
+                : snapshot.Content.TryGetVerifiedHandbookPageHash(page, out verifiedHash));
+            if (hasVerifiedHash && verifiedHash.Length > 0)
+            {
+                var currentFast = await invoke(source, liveId => state.CaptureJoinedContent(key, liveId, staticProbe),
+                    context.RequestAborted);
+                if (currentFast.Identity != snapshot.Identity || !ReferenceEquals(currentFast.Content, snapshot.Content))
+                    return Results.NotFound();
+                if (TryServeCachedScaledImage(verifiedHash, snapshot.Content, imageScaler, context, allowPrivateCache: false) is { } fastResult)
+                    return fastResult;
+            }
             byte[] bytes;
             string contentType;
             var found = truth
@@ -30,7 +43,10 @@ public static partial class TabletWebHost
                 context.RequestAborted);
             if (current.Identity != snapshot.Identity || !ReferenceEquals(current.Content, snapshot.Content))
                 return Results.NotFound();
-            (bytes, contentType) = MaybeScaleImage(bytes, contentType, snapshot.Content, imageScaler, context);
+            var knownHash = truth
+                ? (snapshot.Content.TryGetVerifiedTruthPageHash(page, out var th) ? th : null)
+                : (snapshot.Content.TryGetVerifiedHandbookPageHash(page, out var hh) ? hh : null);
+            (bytes, contentType) = MaybeScaleImage(bytes, contentType, snapshot.Content, imageScaler, context, knownHash);
             context.Response.ContentLength = bytes.Length;
             return Results.File(bytes, contentType);
         }

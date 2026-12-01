@@ -78,6 +78,9 @@ public sealed class TabletImageScalingTests : IDisposable
         var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
             Task.Run(() => scaler.ScaleToTabletJpeg(largePng, "image/png", cacheDir, maxLongEdge: 2048, quality: 80), ct)));
 
+        // single-flight 并发去重：8 个并发冷请求只执行 1 次 WIC 解码缩放编码。
+        Assert.Equal(1, scaler.EncodeCount);
+
         Assert.All(results, res =>
         {
             Assert.Equal("image/jpeg", res.ContentType);
@@ -235,12 +238,13 @@ public sealed class TabletImageScalingTests : IDisposable
         var content = new PackageTabletContent(package, assetRoot);
         var hostRoot = Path.Combine(_root, "host");
         Directory.CreateDirectory(hostRoot);
+        var scaler = new WicTabletImageScaler();
         var app = TabletWebHost.Create(
             content,
             new EmptyPublicFeedSource(),
             ["--urls", TabletTestEndpoint.ListenUrl],
             hostRoot,
-            imageScaler: new WicTabletImageScaler());
+            imageScaler: scaler);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
         try
         {
@@ -277,12 +281,26 @@ public sealed class TabletImageScalingTests : IDisposable
                 Assert.Equal(expectedW, w);
                 Assert.Equal(expectedH, h);
 
+                // 二次 HEAD 与 GET 命中热缩图缓存直查，不增加 WIC 编码次数且长度一致。
+                var encodesBeforeWarm = scaler.EncodeCount;
+                using var warmHeadReq = new HttpRequestMessage(HttpMethod.Head, path);
+                using var warmHeadResp = await client.SendAsync(warmHeadReq, ct);
+                Assert.Equal(HttpStatusCode.OK, warmHeadResp.StatusCode);
+                Assert.Equal(headLength, warmHeadResp.Content.Headers.ContentLength);
+                using var warmGetResp = await client.GetAsync(path, ct);
+                Assert.Equal(HttpStatusCode.OK, warmGetResp.StatusCode);
+                Assert.Equal(scaledBytes, await warmGetResp.Content.ReadAsByteArrayAsync(ct));
+                Assert.Equal(encodesBeforeWarm, scaler.EncodeCount);
+
                 using var fullResp = await client.GetAsync($"{path}?full=1", ct);
                 Assert.Equal(HttpStatusCode.OK, fullResp.StatusCode);
                 Assert.Equal("image/png", fullResp.Content.Headers.ContentType?.MediaType);
                 var fullBytes = await fullResp.Content.ReadAsByteArrayAsync(ct);
                 Assert.Equal(original, fullBytes);
             }
+
+            // 6 类资源各只编码 1 次。
+            Assert.Equal(6, scaler.EncodeCount);
 
             // 确认缩图缓存写到了 assets/tablet-sized 下。
             var expectedCacheDir = Path.Combine(_root, "assets", "tablet-sized");

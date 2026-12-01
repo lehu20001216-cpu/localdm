@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -5,13 +6,28 @@ using LocalDm.Core.Tablet;
 
 namespace LocalDm.Infrastructure.Import;
 
-/// <summary>基于 Windows WIC 的平板缩图实现：按长边等比缩放并编码为 JPEG，按源文件 SHA-256 落盘缓存。</summary>
+/// <summary>基于 Windows WIC 的平板缩图实现：按长边等比缩放并编码为 JPEG，按源文件 SHA-256 落盘缓存并做并发去重。</summary>
 public sealed class WicTabletImageScaler : ITabletImageScaler
 {
+    private readonly ConcurrentDictionary<string, Lazy<TabletScaledImage>> _inFlight = new(StringComparer.Ordinal);
+    private int _encodeCount;
+
+    /// <summary>本实例累计执行的 WIC 缩放编码次数（供并发去重测试断言）。</summary>
+    public int EncodeCount => Volatile.Read(ref _encodeCount);
+
     public TabletScaledImage ScaleToTabletJpeg(
         byte[] sourceBytes,
         string originalContentType,
         string? cacheDirectory = null,
+        int maxLongEdge = TabletImageDefaults.MaxLongEdge,
+        int quality = TabletImageDefaults.JpegQuality) =>
+        ScaleToTabletJpeg(sourceBytes, originalContentType, cacheDirectory, knownSourceHash: null, maxLongEdge, quality);
+
+    public TabletScaledImage ScaleToTabletJpeg(
+        byte[] sourceBytes,
+        string originalContentType,
+        string? cacheDirectory,
+        string? knownSourceHash,
         int maxLongEdge = TabletImageDefaults.MaxLongEdge,
         int quality = TabletImageDefaults.JpegQuality)
     {
@@ -23,18 +39,106 @@ public sealed class WicTabletImageScaler : ITabletImageScaler
 
         var clampedEdge = Math.Max(1, maxLongEdge);
         var clampedQuality = Math.Clamp(quality, 1, 100);
-        var sourceHash = Convert.ToHexStringLower(SHA256.HashData(sourceBytes));
+        var sourceHash = string.IsNullOrWhiteSpace(knownSourceHash)
+            ? Convert.ToHexStringLower(SHA256.HashData(sourceBytes))
+            : knownSourceHash.ToLowerInvariant();
         string? cachePath = null;
 
         if (!string.IsNullOrWhiteSpace(cacheDirectory))
         {
-            cachePath = Path.Combine(cacheDirectory, $"{sourceHash}-{clampedEdge}.jpg");
+            cachePath = BuildCachePath(cacheDirectory, sourceHash, clampedEdge);
             if (TryReadCached(cachePath, out var cached))
             {
                 return new TabletScaledImage(cached, "image/jpeg");
             }
         }
 
+        // 同图同规格并发请求只解码缩放一次（single-flight），避免 6 台平板同时开局把 CPU/内存打满。
+        var flightKey = $"{cacheDirectory ?? string.Empty}|{sourceHash}|{clampedEdge}|{clampedQuality}";
+        var lazy = _inFlight.GetOrAdd(
+            flightKey,
+            _ => new Lazy<TabletScaledImage>(
+                () => EncodeAndCache(sourceBytes, cacheDirectory, cachePath, sourceHash, clampedEdge, clampedQuality),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+        try
+        {
+            return lazy.Value;
+        }
+        finally
+        {
+            _inFlight.TryRemove(new KeyValuePair<string, Lazy<TabletScaledImage>>(flightKey, lazy));
+        }
+    }
+
+    public bool TryGetCachedTabletJpegLength(
+        string sourceContentHash,
+        string? cacheDirectory,
+        out long length,
+        int maxLongEdge = TabletImageDefaults.MaxLongEdge)
+    {
+        length = 0;
+        if (string.IsNullOrWhiteSpace(sourceContentHash) || string.IsNullOrWhiteSpace(cacheDirectory))
+        {
+            return false;
+        }
+
+        var cachePath = BuildCachePath(cacheDirectory, sourceContentHash.ToLowerInvariant(), Math.Max(1, maxLongEdge));
+        try
+        {
+            var info = new FileInfo(cachePath);
+            if (!info.Exists || info.Length <= 0)
+            {
+                return false;
+            }
+
+            length = info.Length;
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    public bool TryReadCachedTabletJpeg(
+        string sourceContentHash,
+        string? cacheDirectory,
+        out TabletScaledImage scaled,
+        int maxLongEdge = TabletImageDefaults.MaxLongEdge)
+    {
+        scaled = default;
+        if (string.IsNullOrWhiteSpace(sourceContentHash) || string.IsNullOrWhiteSpace(cacheDirectory))
+        {
+            return false;
+        }
+
+        var cachePath = BuildCachePath(cacheDirectory, sourceContentHash.ToLowerInvariant(), Math.Max(1, maxLongEdge));
+        if (!TryReadCached(cachePath, out var cached))
+        {
+            return false;
+        }
+
+        scaled = new TabletScaledImage(cached, "image/jpeg");
+        return true;
+    }
+
+    private static string BuildCachePath(string cacheDirectory, string normalizedHash, int clampedEdge) =>
+        Path.Combine(cacheDirectory, $"{normalizedHash}-{clampedEdge}.jpg");
+
+    private TabletScaledImage EncodeAndCache(
+        byte[] sourceBytes,
+        string? cacheDirectory,
+        string? cachePath,
+        string sourceHash,
+        int clampedEdge,
+        int clampedQuality)
+    {
+        if (cachePath is not null && TryReadCached(cachePath, out var cached))
+        {
+            return new TabletScaledImage(cached, "image/jpeg");
+        }
+
+        Interlocked.Increment(ref _encodeCount);
         var jpegBytes = EncodeJpeg(sourceBytes, clampedEdge, clampedQuality);
 
         if (cachePath is not null && cacheDirectory is not null)

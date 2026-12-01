@@ -1,5 +1,10 @@
 using System.IO;
+using System.Windows.Threading;
+using LocalDm.App;
+using LocalDm.App.ViewModels;
+using LocalDm.Core.Game;
 using LocalDm.Core.Tablet;
+using LocalDm.Infrastructure.Storage;
 using LocalDm.Tablet;
 
 namespace LocalDm.Tests;
@@ -74,6 +79,77 @@ public sealed class TabletCardReadLockTests
         content.Release.Set();
         Assert.Same(heartbeat, finished);
         Assert.True(await read);
+    }
+
+    [Fact]
+    public async Task Direct_session_feed_and_ui_source_do_not_block_when_wpf_dispatcher_is_frozen()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Dispatcher? dispatcher = null;
+        var ready = new ManualResetEventSlim();
+        var uiThread = new Thread(() =>
+        {
+            dispatcher = Dispatcher.CurrentDispatcher;
+            ready.Set();
+            Dispatcher.Run();
+        });
+        uiThread.SetApartmentState(ApartmentState.STA);
+        uiThread.IsBackground = true;
+        uiThread.Start();
+        ready.Wait(ct);
+
+        var root = Path.Combine(Path.GetTempPath(), "localdm-dispatcher-freeze-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var uiBlocked = new ManualResetEventSlim();
+        var releaseUi = new ManualResetEventSlim();
+        try
+        {
+            using var store = new SessionStore(Path.Combine(root, "sessions"));
+            var pkg = SyntheticPackage.Create();
+            var session = SyntheticPackage.NewSession("session-freeze");
+            var sessionView = await dispatcher!.InvokeAsync(() =>
+            {
+                var vm = new SessionViewModel(new CommandDispatcher(store));
+                vm.Attach(pkg, session);
+                return vm;
+            });
+
+            var feedSource = new CurrentSessionPublicFeedSource(store, sessionView, dispatcher);
+            var uiSource = new CurrentSessionTabletUiSource(feedSource, sessionView, dispatcher);
+
+            // 把 WPF UI 线程彻底卡住，模拟桌面主窗口弹窗或同步重活。
+            _ = dispatcher.BeginInvoke(() =>
+            {
+                uiBlocked.Set();
+                releaseUi.Wait(TimeSpan.FromSeconds(10));
+            });
+            Assert.True(uiBlocked.Wait(TimeSpan.FromSeconds(5), ct));
+
+            var reads = Task.Run(async () =>
+            {
+                var snap = await feedSource.ReadAsync(0, ct);
+                var sid = await feedSource.InvokeWithCurrentSessionAsync(id => id, ct);
+                var live = await feedSource.InvokeWithLiveSessionAsync((id, unlocked) => (id, unlocked), ct);
+                var proj = await uiSource.ReadAsync(0, hostBusy: false, hostSpeaking: false, ct);
+                return (snap, sid, live, proj);
+            }, ct);
+
+            var done = await Task.WhenAny(reads, Task.Delay(TimeSpan.FromSeconds(2), ct));
+            Assert.Same(reads, done);
+            var (snap, sid, live, proj) = await reads;
+            Assert.Equal("session-freeze", snap.SessionId);
+            Assert.Equal("session-freeze", sid);
+            Assert.Equal("session-freeze", live.id);
+            Assert.NotNull(proj);
+            Assert.Equal("session-freeze", proj!.SessionId);
+        }
+        finally
+        {
+            releaseUi.Set();
+            dispatcher!.InvokeShutdown();
+            uiThread.Join(TimeSpan.FromSeconds(5));
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
     }
 
     private sealed class BlockingCardContent : ITabletContent

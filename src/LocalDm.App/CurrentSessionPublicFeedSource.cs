@@ -21,9 +21,24 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
 
     private readonly IPublicMessageFeed _feed;
     private readonly Func<SessionViewModel> _session;
+    private readonly SessionViewModel? _directSession;
     private readonly Dispatcher? _dispatcher;
     private readonly SessionStore? _store;
     private readonly SemaphoreSlim _ledgerUpdateGate = new(1, 1);
+
+    /// <summary>
+    /// 生产环境推荐构造：直接绑定固定 <see cref="SessionViewModel"/> 实例，
+    /// 全部平板读路径直接读取其无锁原子快照，不再经 WPF Dispatcher 排队。
+    /// </summary>
+    public CurrentSessionPublicFeedSource(
+        IPublicMessageFeed feed,
+        SessionViewModel session,
+        Dispatcher? dispatcher = null)
+        : this(feed, () => session, dispatcher)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        _directSession = session;
+    }
 
     public CurrentSessionPublicFeedSource(
         IPublicMessageFeed feed,
@@ -69,6 +84,12 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
     {
         ArgumentNullException.ThrowIfNull(action);
 
+        if (_directSession is not null)
+        {
+            var snap = _directSession.ReadSnapshot();
+            return Task.FromResult(action(snap.Session?.SessionId ?? string.Empty));
+        }
+
         T Run() => action(_session().Session?.SessionId ?? string.Empty);
 
         if (_dispatcher is null || _dispatcher.CheckAccess())
@@ -81,7 +102,7 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
 
     public EpistemicLedger? ReadCurrentEpistemicLedger(string sessionId)
     {
-        var session = _session().Session;
+        var session = _directSession is not null ? _directSession.ReadSnapshot().Session : _session().Session;
         return session is not null && string.Equals(session.SessionId, sessionId, StringComparison.Ordinal)
             ? session.EpistemicLedger
             : null;
@@ -137,7 +158,9 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
         await _ledgerUpdateGate.WaitAsync(cancellationToken);
         try
         {
-            var session = await InvokeOnDispatcherAsync(() => _session().Session, cancellationToken);
+            var session = _directSession is not null
+                ? _directSession.ReadSnapshot().Session
+                : await InvokeOnDispatcherAsync(() => _session().Session, cancellationToken);
             if (session is null || !string.Equals(session.SessionId, sessionId, StringComparison.Ordinal))
             {
                 return false;
@@ -156,7 +179,7 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
 
             await InvokeOnDispatcherAsync(() =>
             {
-                _session().SetEpistemicLedger(sessionId, next);
+                (_directSession ?? _session()).SetEpistemicLedger(sessionId, next);
                 return true;
             }, cancellationToken);
             return true;
@@ -176,6 +199,12 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
     {
         ArgumentNullException.ThrowIfNull(action);
 
+        if (_directSession is not null)
+        {
+            var session = _directSession.ReadSnapshot().Session;
+            return Task.FromResult(action(session?.SessionId ?? string.Empty, session is not null && TruthAccess.IsUnlocked(session)));
+        }
+
         T Run()
         {
             var session = _session().Session;
@@ -192,6 +221,15 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
 
     private Task<(string SessionId, string PhaseId, string PhaseTitle)> ReadSessionSnapshotAsync(CancellationToken cancellationToken)
     {
+        if (_directSession is not null)
+        {
+            var snap = _directSession.ReadSnapshot();
+            return Task.FromResult((
+                snap.Session?.SessionId ?? string.Empty,
+                snap.Session?.CurrentPhaseId ?? string.Empty,
+                snap.PhaseTitle));
+        }
+
         (string, string, string) Read()
         {
             var view = _session();

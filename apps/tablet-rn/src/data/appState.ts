@@ -792,7 +792,17 @@ export class AppState {
       this.catalogConfirmedSinceConnect = true;
 
       const wasOffline = !this.online;
-      if (wasOffline && this.readerCacheIdentity !== null) {
+      // 仅在冷启动离线快照待核验、或断线期间剧本/对局/代数/角色发生变化时，才清空内存校验状态并重验；
+      // 同一局同一角色的短暂断线抖动直接复用已校验的本地文件，避免页面闪断与全盘双倍重算 SHA-256。
+      const sameLiveGame =
+        !this.readerSnapshotRestored &&
+        this.stage === 'inGame' &&
+        incoming.storyState === 'Ready' &&
+        incoming.storyTitle === this.catalog.storyTitle &&
+        incoming.generation === this._generation &&
+        (incoming.sessionId || null) === this._sessionId &&
+        incomingRole === this.myRoleId;
+      if (wasOffline && this.readerCacheIdentity !== null && !sameLiveGame) {
         this._readerAuthorizationPending = true;
         ++this.readerCacheEpoch;
         this.readerCache.invalidate();
@@ -866,7 +876,7 @@ export class AppState {
         genChanged ||
         this.bookReloadPending ||
         this.readerSnapshotRestored ||
-        (wasOffline && this.confirmedReaderBook !== null)
+        (!sameLiveGame && wasOffline && this.confirmedReaderBook !== null)
       ) {
         this.bookReloadPending = true;
         const loaded = await this.loadBook(api);
@@ -911,11 +921,15 @@ export class AppState {
         void TabletApi.saveAddress(this.serverAddress);
       }
       if (this.stage === 'inGame') {
-        await this.syncReaderCache(api, wasOffline || this.readerSnapshotRestored);
+        await this.syncReaderCache(api, !sameLiveGame && (wasOffline || this.readerSnapshotRestored));
       }
       if (token !== this.connectToken || api !== this.api) return;
       this.readerSnapshotRestored = false;
       this._readerAuthorizationPending = false;
+      if (wasOffline && !this.readerCache.complete) {
+        // 断线时可能取消了在途下载，重连恢复后重新允许自动续传未下完的资源。
+        this.autoDownloadEpoch = -1;
+      }
       if (!this.downloadDisabled && this.readerCacheAvailable && !this.readerCache.complete &&
           this.autoDownloadEpoch !== this.readerCacheEpoch) {
         this.autoDownloadEpoch = this.readerCacheEpoch;
@@ -2267,8 +2281,10 @@ export class AppState {
     this.checkingReaderCache = true;
     this.notify();
     try {
-      await this.readerCache.recheck();
-      if (!current()) return;
+      if (this.readerCache.lastError !== null) {
+        await this.readerCache.recheck();
+        if (!current()) return;
+      }
 
       // 开始下载前先用 HEAD 累加各资源 Content-Length，按实际总量设 1.2 倍上限并校验平板剩余空间。
       const allPaths = Array.from(this.readerCachePaths);
@@ -2279,10 +2295,10 @@ export class AppState {
 
       for (const path of allPaths) {
         if (this.readerCache.has(path)) {
-          const cachedBytes = this.readerCache.bytes(path);
-          if (cachedBytes) {
-            this.downloadPathSizes.set(path, cachedBytes.length);
-            totalBytes += cachedBytes.length;
+          const cachedSize = this.readerCache.byteSize(path);
+          if (cachedSize !== null) {
+            this.downloadPathSizes.set(path, cachedSize);
+            totalBytes += cachedSize;
             continue;
           }
         }

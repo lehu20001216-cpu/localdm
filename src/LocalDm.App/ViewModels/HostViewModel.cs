@@ -225,6 +225,54 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             ToggleDictationAsync,
             () => _dictation is not null,
             allowReentry: true);
+
+        PropertyChanged += (_, _) => RefreshTabletHostActionsSnapshot();
+        _session.PropertyChanged += (_, _) => RefreshTabletHostActionsSnapshot();
+        Messages.CollectionChanged += OnMessagesCollectionChangedForTabletActions;
+        RefreshTabletHostActionsSnapshot();
+    }
+
+    private volatile TabletHostActions _tabletHostActionsSnapshot = new(false, false, false, false, false, false, null, null);
+
+    /// <summary>供平板投影线程无锁读取的主持操作快照，避免心跳排队等待 WPF UI 线程。</summary>
+    public TabletHostActions ReadTabletHostActionsSnapshot() => _tabletHostActionsSnapshot;
+
+    private void RefreshTabletHostActionsSnapshot() =>
+        _tabletHostActionsSnapshot = TabletAdministrationBridge.ReadHostActions(this);
+
+    private void OnMessagePropertyChangedForTabletActions(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(ChatMessage.CanReplay))
+        {
+            RefreshTabletHostActionsSnapshot();
+        }
+    }
+
+    private void OnMessagesCollectionChangedForTabletActions(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        if (e.OldItems is not null)
+        {
+            foreach (var item in e.OldItems)
+            {
+                if (item is ChatMessage oldMessage)
+                {
+                    oldMessage.PropertyChanged -= OnMessagePropertyChangedForTabletActions;
+                }
+            }
+        }
+
+        if (e.NewItems is not null)
+        {
+            foreach (var item in e.NewItems)
+            {
+                if (item is ChatMessage newMessage)
+                {
+                    newMessage.PropertyChanged += OnMessagePropertyChangedForTabletActions;
+                }
+            }
+        }
+
+        RefreshTabletHostActionsSnapshot();
     }
 
     public ObservableCollection<VoiceOption> AvailableVoices { get; } = [];
@@ -1855,6 +1903,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     () => ReplayMessageAsync(streamingMessage),
                     () => !IsBusy && streamingMessage.CanReplay,
                     allowReentry: true);
+                RefreshTabletHostActionsSnapshot();
                 PublishPublicMessage(streamingMessage);
                 MessageAppended?.Invoke(this, streamingMessage);
                 message = streamingMessage;

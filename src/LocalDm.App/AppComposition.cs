@@ -140,12 +140,12 @@ public sealed class AppComposition : IDisposable
         _host = host;
         var feedSource = new CurrentSessionPublicFeedSource(
             (LocalDm.Core.Ports.IPublicMessageFeed)_context.Store,
-            () => host.Session,
+            host.Session,
             System.Windows.Application.Current.Dispatcher);
         var tablet = new TabletJoinViewModel(
             feedSource,
             speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
-            ui: new CurrentSessionTabletUiSource(feedSource, () => host.Session, System.Windows.Application.Current.Dispatcher) { Host = host },
+            ui: new CurrentSessionTabletUiSource(feedSource, host.Session, System.Windows.Application.Current.Dispatcher) { Host = host },
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"),
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher));

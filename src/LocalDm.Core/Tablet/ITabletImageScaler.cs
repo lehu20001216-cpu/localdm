@@ -20,4 +20,36 @@ public interface ITabletImageScaler
         string? cacheDirectory = null,
         int maxLongEdge = TabletImageDefaults.MaxLongEdge,
         int quality = TabletImageDefaults.JpegQuality);
+
+    /// <summary>已知源文件 SHA-256（小写十六进制）时的缩放重载，避免重复计算哈希。</summary>
+    TabletScaledImage ScaleToTabletJpeg(
+        byte[] sourceBytes,
+        string originalContentType,
+        string? cacheDirectory,
+        string? knownSourceHash,
+        int maxLongEdge = TabletImageDefaults.MaxLongEdge,
+        int quality = TabletImageDefaults.JpegQuality) =>
+        ScaleToTabletJpeg(sourceBytes, originalContentType, cacheDirectory, maxLongEdge, quality);
+
+    /// <summary>热缓存直查：仅凭已核验的源文件哈希获取缩图字节长度（供 HEAD 快速返回）。</summary>
+    bool TryGetCachedTabletJpegLength(
+        string sourceContentHash,
+        string? cacheDirectory,
+        out long length,
+        int maxLongEdge = TabletImageDefaults.MaxLongEdge)
+    {
+        length = 0;
+        return false;
+    }
+
+    /// <summary>热缓存直查：仅凭已核验的源文件哈希直接读取已落盘的缩图字节。</summary>
+    bool TryReadCachedTabletJpeg(
+        string sourceContentHash,
+        string? cacheDirectory,
+        out TabletScaledImage scaled,
+        int maxLongEdge = TabletImageDefaults.MaxLongEdge)
+    {
+        scaled = default;
+        return false;
+    }
 }

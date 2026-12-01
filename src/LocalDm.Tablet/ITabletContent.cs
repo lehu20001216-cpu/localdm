@@ -63,6 +63,41 @@ public interface ITabletContent
     /// <summary>平板缩图缓存目录；null 表示不落盘缓存。</summary>
     string? TabletSizedCacheDirectory => null;
 
+    /// <summary>已在本进程核验且原文件未变动时，返回线索卡原图内容哈希（供缩图热缓存与 HEAD 直查）。</summary>
+    bool TryGetVerifiedCardAssetHash(string cardId, TabletCardSide side, out string contentHash)
+    {
+        contentHash = string.Empty;
+        return false;
+    }
+
+    /// <summary>已在本进程核验且原文件未变动时，返回角色本原稿页哈希。</summary>
+    bool TryGetVerifiedRoleSourcePageHash(string roleId, int pageNumber, out string contentHash)
+    {
+        contentHash = string.Empty;
+        return false;
+    }
+
+    /// <summary>已在本进程核验且原文件未变动时，返回组织者手册页哈希。</summary>
+    bool TryGetVerifiedHandbookPageHash(int pageNumber, out string contentHash)
+    {
+        contentHash = string.Empty;
+        return false;
+    }
+
+    /// <summary>已在本进程核验且原文件未变动时，返回真相复盘页哈希。</summary>
+    bool TryGetVerifiedTruthPageHash(int pageNumber, out string contentHash)
+    {
+        contentHash = string.Empty;
+        return false;
+    }
+
+    /// <summary>已在本进程核验且原文件未变动时，返回角色公开人物图哈希。</summary>
+    bool TryGetVerifiedPublicRoleImageHash(string roleId, out string contentHash)
+    {
+        contentHash = string.Empty;
+        return false;
+    }
+
     /// <summary>取经审核可公开的组织者流程页（1 起）。调用方负责设备认证及当前会话隔离。</summary>
     bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {

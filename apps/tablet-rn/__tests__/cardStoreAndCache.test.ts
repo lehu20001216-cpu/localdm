@@ -83,6 +83,99 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
     await storage.write('fixture', expected, 'digest');
     const actual = await storage.read('fixture');
     expect(actual?.bytes).toEqual(expected);
+
+    // 原生 ExpoFileReaderCacheStorage 走 fileUrl 直读：校验通过后不在 JS 堆常驻图片原始字节。
+    const cache = new OfflineReaderCache({ storage });
+    const scope = new ReaderCacheScope({ server: 'http://pc/', device: 'd', pkg: 'p', session: 's', role: 'r', generation: 1 });
+    const page = '/tablet/role/source/1';
+    await cache.activate(scope, new Set([page]));
+    await cache.prepare(async () => expected);
+    expect(cache.has(page)).toBe(true);
+    expect(cache.byteSize(page)).toBe(expected.length);
+    expect(cache.usedBytes).toBe(expected.length);
+    expect(cache.fileUrl(page)).not.toBeNull();
+    expect(cache.bytes(page)).toBeNull();
+  });
+
+  test('同一局短暂断线重连不清空本地缓存也不触发多余全盘重扫，并自动续传未下完资源', async () => {
+    let readCount = 0;
+    const inner = new NodeFsReaderCacheStorage(tmpDir);
+    const countingStorage = {
+      preferFileUrlOnly: true,
+      async read(key: string) {
+        readCount += 1;
+        return inner.read(key);
+      },
+      write: (key: string, bytes: Uint8Array, digest: string) => inner.write(key, bytes, digest),
+      remove: (key: string) => inner.remove(key),
+      clearAll: () => inner.clearAll(),
+      fileUrl: (key: string) => inner.fileUrl(key),
+    };
+
+    let offline = false;
+    let failSecondImage = true;
+    const state = new AppState();
+    state.readerCache = new OfflineReaderCache({ storage: countingStorage });
+    state.api = new TabletApi('http://pc/', 'dev', async (url, init) => {
+      if (offline) throw new Error('network request failed');
+      const u = new URL(url);
+      if (u.pathname === '/tablet/catalog') {
+        return res({
+          storyTitle: '合成',
+          storyState: 'Ready',
+          generation: 1,
+          sessionId: 's1',
+          mine: 'role-1',
+          claimedRoles: ['role-1'],
+          roles: [{ roleId: 'role-1', displayName: '一' }],
+          cards: [],
+        });
+      }
+      if (u.pathname === '/tablet/role/book') {
+        return res({ roleId: 'role-1', storyTitle: '合成', chapters: [], sourcePageCount: 2, openedPages: 1 });
+      }
+      if (u.pathname === '/tablet/role/progress') return res({}, 404);
+      if (u.pathname === '/tablet/public') return res({ sessionId: 's1', generation: 1, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      if (u.pathname === '/tablet/ui') return res({ sessionId: 's1', contentGeneration: 1, phaseTitle: '一', phaseIndex: 1, phaseCount: 1, phases: [], controlsNote: '', pendingMaterialCount: 0, releasedMaterialCount: 0 });
+      if (u.pathname === '/tablet/floor') return res({ generation: 1, version: 1, queue: [] });
+      if (u.pathname === '/tablet/role/source/1') {
+        return res(new Uint8Array([10, 20, 30]), 200, 'image/jpeg', 3);
+      }
+      if (u.pathname === '/tablet/role/source/2') {
+        if (init?.method === 'HEAD') return res(new Uint8Array(), 200, 'image/jpeg', 4);
+        if (failSecondImage) throw new Error('network request failed');
+        return res(new Uint8Array([40, 50, 60, 70]), 200, 'image/jpeg', 4);
+      }
+      return res({}, 404);
+    });
+
+    state.stage = 'waitingStory';
+    await state.poll();
+    for (let i = 0; i < 60 && state.readerCacheBusy; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(state.readerCache.has('/tablet/role/source/1')).toBe(true);
+    expect(state.readerCache.has('/tablet/role/source/2')).toBe(false);
+
+    // 模拟 3 次心跳失败进入离线态（不换局不换角色）
+    offline = true;
+    await state.poll();
+    await state.poll();
+    await state.poll();
+    expect(state.online).toBe(false);
+    // 清除此前错误标记后验证纯粹重连不再全盘重扫：保留第 1 页校验态
+    state.readerCache.lastError = null;
+    const readsBeforeReconnect = readCount;
+
+    offline = false;
+    failSecondImage = false;
+    await state.poll();
+    for (let i = 0; i < 60 && state.readerCacheBusy; i++) await new Promise((r) => setTimeout(r, 10));
+
+    expect(state.online).toBe(true);
+    expect(state.readerCache.has('/tablet/role/source/1')).toBe(true);
+    expect(state.readerCache.has('/tablet/role/source/2')).toBe(true);
+    // 重连只写并读回新下载的第 2 页（readCount +1），绝没有对第 1 页重复全盘重扫。
+    expect(readCount - readsBeforeReconnect).toBe(1);
+    state.dispose();
   });
 
   test('统一 readerCache 只下一次线索卡，哈希变更重下并清旧文件，取图优先本地', async () => {

@@ -97,6 +97,41 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public string? TabletSizedCacheDirectory => _snapshot.Inner?.TabletSizedCacheDirectory;
 
+    public bool TryGetVerifiedCardAssetHash(string cardId, TabletCardSide side, out string contentHash)
+    {
+        if (_snapshot.Inner is { } inner) return inner.TryGetVerifiedCardAssetHash(cardId, side, out contentHash);
+        contentHash = string.Empty;
+        return false;
+    }
+
+    public bool TryGetVerifiedRoleSourcePageHash(string roleId, int pageNumber, out string contentHash)
+    {
+        if (_snapshot.Inner is { } inner) return inner.TryGetVerifiedRoleSourcePageHash(roleId, pageNumber, out contentHash);
+        contentHash = string.Empty;
+        return false;
+    }
+
+    public bool TryGetVerifiedHandbookPageHash(int pageNumber, out string contentHash)
+    {
+        if (_snapshot.Inner is { } inner) return inner.TryGetVerifiedHandbookPageHash(pageNumber, out contentHash);
+        contentHash = string.Empty;
+        return false;
+    }
+
+    public bool TryGetVerifiedTruthPageHash(int pageNumber, out string contentHash)
+    {
+        if (_snapshot.Inner is { } inner) return inner.TryGetVerifiedTruthPageHash(pageNumber, out contentHash);
+        contentHash = string.Empty;
+        return false;
+    }
+
+    public bool TryGetVerifiedPublicRoleImageHash(string roleId, out string contentHash)
+    {
+        if (_snapshot.Inner is { } inner) return inner.TryGetVerifiedPublicRoleImageHash(roleId, out contentHash);
+        contentHash = string.Empty;
+        return false;
+    }
+
     public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
     {
         if (_snapshot.Inner is { } inner)

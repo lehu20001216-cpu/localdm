@@ -6,6 +6,8 @@ export interface ReaderCacheRecord {
 }
 
 export interface ReaderCacheStorage {
+  /** 为 true 时仅以 fileUrl 供原生图片组件直读，不在 JS 堆里常驻整包原始字节。 */
+  readonly preferFileUrlOnly?: boolean;
   read(key: string): Promise<ReaderCacheRecord | null>;
   write(key: string, bytes: Uint8Array, digest: string): Promise<void>;
   remove(key: string): Promise<void>;
@@ -157,6 +159,7 @@ export class MemoryReaderCacheStorage implements ReaderCacheStorage {
 }
 
 export class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
+  readonly preferFileUrlOnly = true;
   private dirUri: string | null = null;
   private opening: Promise<string> | null = null;
 
@@ -283,13 +286,23 @@ export class OfflineReaderCache {
   private _maxBytes: number;
   private scope: ReaderCacheScope | null = null;
   private allowed = new Set<string>();
-  private readonly verified = new Map<string, Uint8Array>();
+  private readonly verifiedSizes = new Map<string, number>();
+  private readonly verifiedBytes = new Map<string, Uint8Array>();
   private readonly resolvedKeys = new Map<string, string>();
   private epoch = 0;
   private _busy = false;
   lastError: string | null = null;
   private snapshotOperations: Promise<void> = Promise.resolve();
   private resourceOperations: Promise<void> = Promise.resolve();
+
+  private recordVerified(path: string, bytes: Uint8Array): void {
+    this.verifiedSizes.set(path, bytes.length);
+    if (this.store.preferFileUrlOnly) {
+      this.verifiedBytes.delete(path);
+    } else {
+      this.verifiedBytes.set(path, bytes);
+    }
+  }
 
   constructor(options?: { storage?: ReaderCacheStorage; directory?: string | null; maxBytes?: number }) {
     this.store = options?.storage ?? createReaderCacheStorage(options?.directory);
@@ -312,10 +325,13 @@ export class OfflineReaderCache {
     options?: { busy?: boolean; error?: string | null },
   ): void {
     this.allowed = new Set(allowedPaths);
-    this.verified.clear();
-    const dummy = new Uint8Array(Math.max(1, bytesPerItem));
+    this.verifiedSizes.clear();
+    this.verifiedBytes.clear();
+    const size = Math.max(1, bytesPerItem);
+    const dummy = this.store.preferFileUrlOnly ? null : new Uint8Array(size);
     allowedPaths.slice(0, Math.max(0, readyCount)).forEach((p) => {
-      this.verified.set(p, dummy);
+      this.verifiedSizes.set(p, size);
+      if (dummy) this.verifiedBytes.set(p, dummy);
     });
     this._busy = options?.busy ?? false;
     this.lastError = options?.error ?? null;
@@ -385,7 +401,7 @@ export class OfflineReaderCache {
   }
 
   get ready(): number {
-    return this.verified.size;
+    return this.verifiedSizes.size;
   }
 
   get missing(): number {
@@ -398,23 +414,28 @@ export class OfflineReaderCache {
 
   get usedBytes(): number {
     let sum = 0;
-    for (const b of this.verified.values()) {
-      sum += b.length;
+    for (const size of this.verifiedSizes.values()) {
+      sum += size;
     }
     return sum;
   }
 
   get authorizedPaths(): ReadonlySet<string> { return this.allowed; }
-  get readyPaths(): ReadonlySet<string> { return new Set(this.verified.keys()); }
+  get readyPaths(): ReadonlySet<string> { return new Set(this.verifiedSizes.keys()); }
 
   has(path: string): boolean {
-    return this.allowed.has(path) && this.verified.has(path);
+    return this.allowed.has(path) && this.verifiedSizes.has(path);
+  }
+
+  byteSize(path: string): number | null {
+    if (!this.has(path)) return null;
+    return this.verifiedSizes.get(path) ?? null;
   }
 
   bytes(path: string): Uint8Array | null {
     if (!this.has(path)) return null;
-    const b = this.verified.get(path)!;
-    return new Uint8Array(b);
+    const b = this.verifiedBytes.get(path);
+    return b ? new Uint8Array(b) : null;
   }
 
   dataUri(path: string): string | null {
@@ -444,7 +465,8 @@ export class OfflineReaderCache {
     const epoch = ++this.epoch;
     this.scope = scope;
     this.allowed = new Set(allowed);
-    this.verified.clear();
+    this.verifiedSizes.clear();
+    this.verifiedBytes.clear();
     this.resolvedKeys.clear();
     this._busy = false;
     this.lastError = null;
@@ -467,7 +489,7 @@ export class OfflineReaderCache {
             this.usedBytes + record.bytes.length <= this.maxBytes
           ) {
             if (epoch !== this.epoch) return;
-            this.verified.set(path, record.bytes);
+            this.recordVerified(path, record.bytes);
           }
         } catch {
           if (epoch !== this.epoch) return;
@@ -503,7 +525,8 @@ export class OfflineReaderCache {
     ++this.epoch;
     this.scope = null;
     this.allowed = new Set();
-    this.verified.clear();
+    this.verifiedSizes.clear();
+    this.verifiedBytes.clear();
     this.resolvedKeys.clear();
     this._busy = false;
     this.lastError = null;
@@ -572,7 +595,7 @@ export class OfflineReaderCache {
             continue;
           }
           if (epoch !== this.epoch) return;
-          this.verified.set(path, persisted.bytes);
+          this.recordVerified(path, persisted.bytes);
         } catch {
           if (epoch !== this.epoch) return;
           this.lastError = '离线资源写入失败，请检查存储空间或重试。';
@@ -592,7 +615,8 @@ export class OfflineReaderCache {
 
   async clear(): Promise<void> {
     this.cancel();
-    this.verified.clear();
+    this.verifiedSizes.clear();
+    this.verifiedBytes.clear();
     this.resolvedKeys.clear();
     this.lastError = null;
     const cleanup = Promise.all([this.resourceOperations, this.snapshotOperations]).then(() => this.store.clearAll());

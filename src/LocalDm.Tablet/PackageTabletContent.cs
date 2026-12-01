@@ -18,6 +18,10 @@ public sealed class PackageTabletContent : ITabletContent
     private readonly string _storyTitle;
     private readonly IReadOnlyDictionary<string, IReadOnlyList<RoleSourcePage>> _roleSourcePages;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _verifiedGroups = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _groupVerifyLocks = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, VerifiedAssetStamp> _verifiedAssets = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly record struct VerifiedAssetStamp(long Length, long LastWriteTicksUtc, string ContentHash);
 
     public PackageTabletContent(ScriptPackage package, string assetRoot)
     {
@@ -184,6 +188,78 @@ public sealed class PackageTabletContent : ITabletContent
         return true;
     }
 
+    public bool TryGetVerifiedCardAssetHash(string cardId, TabletCardSide side, out string contentHash)
+    {
+        contentHash = string.Empty;
+        var lookup = TabletQueries.TryResolve(_manifest, cardId, side);
+        if (!lookup.IsAvailable || lookup.Card is null || lookup.AssetId is null
+            || !_verifiedGroups.ContainsKey(lookup.Card.GroupName)
+            || !_manifest.Assets.TryGetValue(lookup.AssetId, out var asset))
+        {
+            return false;
+        }
+
+        return TryGetVerifiedAssetHash(asset.RelativePath, asset.ContentHash, out contentHash);
+    }
+
+    public bool TryGetVerifiedRoleSourcePageHash(string roleId, int pageNumber, out string contentHash)
+    {
+        contentHash = string.Empty;
+        if (pageNumber < 1
+            || !_roleSourcePages.TryGetValue(roleId, out var pages)
+            || pageNumber > pages.Count
+            || pages[pageNumber - 1].Asset is not { } asset)
+        {
+            return false;
+        }
+
+        return TryGetVerifiedAssetHash(asset.RelativePath, asset.ContentHash, out contentHash);
+    }
+
+    public bool TryGetVerifiedHandbookPageHash(int pageNumber, out string contentHash)
+    {
+        contentHash = string.Empty;
+        if (pageNumber < 1
+            || pageNumber > PublicHandbookPageCount
+            || !_manifest.Assets.TryGetValue(_manifest.PublicHandbookPageAssetIds[pageNumber - 1], out var asset)
+            || asset.Kind != TabletAssetKind.HandbookPage)
+        {
+            return false;
+        }
+
+        return TryGetVerifiedAssetHash(asset.RelativePath, asset.ContentHash, out contentHash);
+    }
+
+    public bool TryGetVerifiedTruthPageHash(int pageNumber, out string contentHash)
+    {
+        contentHash = string.Empty;
+        if (pageNumber < 1
+            || pageNumber > TruthPageCount
+            || !_manifest.Assets.TryGetValue(_manifest.TruthPageAssetIds[pageNumber - 1], out var asset)
+            || asset.Kind != TabletAssetKind.TruthPage)
+        {
+            return false;
+        }
+
+        return TryGetVerifiedAssetHash(asset.RelativePath, asset.ContentHash, out contentHash);
+    }
+
+    public bool TryGetVerifiedPublicRoleImageHash(string roleId, out string contentHash)
+    {
+        contentHash = string.Empty;
+        if (!Roles.Any(r => r.RoleId == roleId && r.PublicImageUrl is not null)
+            || _manifest.PublicRoleIntroductions is null
+            || !_manifest.PublicRoleIntroductions.TryGetValue(roleId, out var info)
+            || info.ImageAssetId is not { Length: > 0 } assetId
+            || !_manifest.Assets.TryGetValue(assetId, out var asset)
+            || asset.Kind != TabletAssetKind.PublicRoleIntroduction)
+        {
+            return false;
+        }
+
+        return TryGetVerifiedAssetHash(asset.RelativePath, asset.ContentHash, out contentHash);
+    }
+
     private bool TryReadGroupAssets(TabletCard requestedCard, string requestedAssetId, out byte[] requestedBytes, out string requestedPath)
     {
         requestedBytes = [];
@@ -195,52 +271,63 @@ public sealed class PackageTabletContent : ITabletContent
                 && TryReadAsset(known.RelativePath, known.ContentHash, out requestedBytes, out requestedPath);
         }
 
-        var readAssets = new Dictionary<string, (byte[] Bytes, string Path)>(StringComparer.Ordinal);
-
-        foreach (var card in _manifest.Cards.Values.Where(card => string.Equals(
-                     card.GroupName,
-                     requestedCard.GroupName,
-                     StringComparison.Ordinal)))
+        // 按组 single-flight：6 台平板同时首次请求同一组卡时，整组磁盘校验只执行一次。
+        var groupGate = _groupVerifyLocks.GetOrAdd(requestedCard.GroupName, static _ => new object());
+        lock (groupGate)
         {
-            var backAssetId = card.BackAssetId;
-            if (!ReadDeclaredAsset(card.FrontAssetId, TabletAssetKind.CardFront)
-                || (backAssetId is not null && !ReadDeclaredAsset(backAssetId, TabletAssetKind.CardBack)))
+            if (_verifiedGroups.ContainsKey(requestedCard.GroupName))
             {
-                return false;
-            }
-        }
-
-        if (!readAssets.TryGetValue(requestedAssetId, out var requested))
-        {
-            return false;
-        }
-
-        _verifiedGroups.TryAdd(requestedCard.GroupName, true);
-        requestedBytes = requested.Bytes;
-        requestedPath = requested.Path;
-        return true;
-
-        bool ReadDeclaredAsset(string assetId, TabletAssetKind expectedKind)
-        {
-            if (string.IsNullOrWhiteSpace(assetId))
-            {
-                return false;
+                return _manifest.Assets.TryGetValue(requestedAssetId, out var known)
+                    && TryReadAsset(known.RelativePath, known.ContentHash, out requestedBytes, out requestedPath);
             }
 
-            if (readAssets.ContainsKey(assetId))
+            var readAssets = new Dictionary<string, (byte[] Bytes, string Path)>(StringComparer.Ordinal);
+
+            foreach (var card in _manifest.Cards.Values.Where(card => string.Equals(
+                         card.GroupName,
+                         requestedCard.GroupName,
+                         StringComparison.Ordinal)))
             {
-                return _manifest.Assets.TryGetValue(assetId, out var existing) && existing.Kind == expectedKind;
+                var backAssetId = card.BackAssetId;
+                if (!ReadDeclaredAsset(card.FrontAssetId, TabletAssetKind.CardFront)
+                    || (backAssetId is not null && !ReadDeclaredAsset(backAssetId, TabletAssetKind.CardBack)))
+                {
+                    return false;
+                }
             }
 
-            if (!_manifest.Assets.TryGetValue(assetId, out var asset)
-                || asset.Kind != expectedKind
-                || !TryReadAsset(asset.RelativePath, asset.ContentHash, out var assetBytes, out var assetPath))
+            if (!readAssets.TryGetValue(requestedAssetId, out var requested))
             {
                 return false;
             }
 
-            readAssets.Add(assetId, (assetBytes, assetPath));
+            _verifiedGroups.TryAdd(requestedCard.GroupName, true);
+            requestedBytes = requested.Bytes;
+            requestedPath = requested.Path;
             return true;
+
+            bool ReadDeclaredAsset(string assetId, TabletAssetKind expectedKind)
+            {
+                if (string.IsNullOrWhiteSpace(assetId))
+                {
+                    return false;
+                }
+
+                if (readAssets.ContainsKey(assetId))
+                {
+                    return _manifest.Assets.TryGetValue(assetId, out var existing) && existing.Kind == expectedKind;
+                }
+
+                if (!_manifest.Assets.TryGetValue(assetId, out var asset)
+                    || asset.Kind != expectedKind
+                    || !TryReadAsset(asset.RelativePath, asset.ContentHash, out var assetBytes, out var assetPath))
+                {
+                    return false;
+                }
+
+                readAssets.Add(assetId, (assetBytes, assetPath));
+                return true;
+            }
         }
     }
 
@@ -289,12 +376,54 @@ public sealed class PackageTabletContent : ITabletContent
         var actualHash = Convert.ToHexStringLower(SHA256.HashData(content));
         if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
         {
+            _verifiedAssets.TryRemove(resolved, out _);
             return false;
+        }
+
+        try
+        {
+            var info = new FileInfo(resolved);
+            if (info.Exists && info.Length == content.Length)
+            {
+                _verifiedAssets[resolved] = new VerifiedAssetStamp(info.Length, info.LastWriteTimeUtc.Ticks, actualHash);
+            }
+        }
+        catch (IOException)
+        {
+            // ignore stat error; fallback stays full hash check
         }
 
         bytes = content;
         path = resolved;
         return true;
+    }
+
+    private bool TryGetVerifiedAssetHash(string relativePath, string expectedHash, out string contentHash)
+    {
+        contentHash = string.Empty;
+        if (!TryResolveAssetPath(relativePath, out var resolved)
+            || !_verifiedAssets.TryGetValue(resolved, out var stamp)
+            || !string.Equals(stamp.ContentHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        try
+        {
+            var info = new FileInfo(resolved);
+            if (!info.Exists || info.Length != stamp.Length || info.LastWriteTimeUtc.Ticks != stamp.LastWriteTicksUtc)
+            {
+                _verifiedAssets.TryRemove(resolved, out _);
+                return false;
+            }
+
+            contentHash = stamp.ContentHash;
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     private bool TryResolveAssetPath(string relativePath, out string path)

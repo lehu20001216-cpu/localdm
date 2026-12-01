@@ -1368,6 +1368,32 @@ public sealed class TabletSpikeState
         return activeContent.TryGetCardImage(cardId, side, out bytes, out contentType, out failure);
     }
 
+    /// <summary>锁内只做权限判断，锁外检查是否可走热缩图缓存直查（不重读原始大图）。</summary>
+    public bool TryGetVerifiedCardAssetHash(
+        string? sessionKey,
+        string cardId,
+        TabletCardSide side,
+        out string contentHash,
+        out ITabletContent? activeContent)
+    {
+        contentHash = string.Empty;
+        lock (_claimGate)
+        {
+            (var storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready
+                || activeContent is null
+                || (activeContent.RequiresCardGrant(cardId)
+                    && (!TryGetClaimedRoleLocked(sessionKey, out var roleId)
+                        || !_cardGrants.Contains((cardId, roleId)))))
+            {
+                activeContent = null;
+            }
+        }
+
+        return activeContent is not null
+            && activeContent.TryGetVerifiedCardAssetHash(cardId, side, out contentHash);
+    }
+
     private bool TryGetClaimedRoleLocked(string? sessionKey, out string roleId)
     {
         roleId = string.Empty;
