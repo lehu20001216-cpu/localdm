@@ -219,6 +219,10 @@ export class TabletApi {
     return this.post('/tablet/say/started', identity);
   }
 
+  async notifySpeechEnded(): Promise<HttpResponseLike> {
+    return this.post('/tablet/say/ended');
+  }
+
   async json<T = Record<string, unknown>>(path: string): Promise<T | null> {
     const response = await this.get(path);
     if (response.status !== 200) return null;

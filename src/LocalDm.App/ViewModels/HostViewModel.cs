@@ -45,6 +45,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private DateTimeOffset? _proactiveRetryAfter;
     private TabletRole? _pendingPrioritySpeaker;
     private Func<TabletRole?>? _prioritySpeakerSource;
+    private Func<bool>? _tabletRecordingSource;
     private bool _proactiveSpeaking;
 
     /// <summary>
@@ -1205,6 +1206,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>平板举手队首变更时优先邀请该角色发言。</summary>
     public void SetPrioritySpeakerSource(Func<TabletRole?> source) => _prioritySpeakerSource = source;
 
+    public void SetTabletRecordingSource(Func<bool> source) => _tabletRecordingSource = source;
+
+    private bool IsTabletRecording => _tabletRecordingSource?.Invoke() == true;
+
     public void OnPrioritySpeakerChanged(TabletRole? speaker) => DispatchToUi(() => UpdatePrioritySpeaker(speaker));
 
     private void UpdatePrioritySpeaker(TabletRole? speaker)
@@ -1228,6 +1233,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private Task RunProactiveCheckAsync()
     {
+        if (IsTabletRecording)
+        {
+            return Task.CompletedTask;
+        }
+
         if (_prioritySpeakerSource is { } source)
         {
             var currentSpeaker = source();
@@ -1261,7 +1271,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var package = _session.Package;
         var session = _session.Session;
         if (proactiveDirector is null || package is null || session is null
-            || _session.Busy || IsBusy || IsListening || _dictationBusy || HasPendingCorrection
+            || IsTabletRecording || _session.Busy || IsBusy || IsListening || _dictationBusy || HasPendingCorrection
             || !proactiveDirector.CanForecast(DateTimeOffset.UtcNow, urgent))
         {
             return;
@@ -1277,7 +1287,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         CancellationTokenSource run;
         lock (_proactiveGate)
         {
-            if ((_proactiveRetryAfter is { } retryAfter && DateTimeOffset.UtcNow < retryAfter)
+            if (IsTabletRecording
+                || (_proactiveRetryAfter is { } retryAfter && DateTimeOffset.UtcNow < retryAfter)
                 || _proactiveRunCts is not null
                 || (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId != prioritySpeaker.RoleId))
             {
@@ -1329,6 +1340,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 if (!ReferenceEquals(_proactiveRunCts, run) || run.IsCancellationRequested
                     || !ReferenceEquals(package, _session.Package) || currentSession is null
                     || session.SessionId != currentSession.SessionId || currentSession.Revision != revision
+                    || IsTabletRecording
                     || _session.Busy || IsBusy || IsListening || _dictationBusy
                     || HasPendingCorrection || !string.IsNullOrWhiteSpace(InputText)
                     || (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId != prioritySpeaker.RoleId))

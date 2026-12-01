@@ -151,6 +151,7 @@ public sealed class AppComposition : IDisposable
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"));
         tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
         host.SetPrioritySpeakerSource(() => tablet.CurrentPrioritySpeaker);
+        host.SetTabletRecordingSource(() => tablet.IsTabletRecording);
         setup.Tablet = tablet;
         setup.Store = _context.Store as SessionStore;
         _tablet = tablet;

@@ -14,6 +14,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
 using System.Windows.Threading;
 
 namespace LocalDm.Tests;
@@ -467,6 +468,77 @@ public sealed class ProactiveDirectorTests : IDisposable
             async () => (await store.LoadDmConversationAsync(DemoPackage.SessionId, cancellationToken))?.Turns
                 .Any(turn => turn.Content.StartsWith("甲，", StringComparison.Ordinal)) == true,
             cancellationToken);
+    }
+
+    [Fact]
+    public async Task Tablet_recording_suppresses_periodic_queue_invites_until_ended()
+    {
+        Directory.CreateDirectory(_root);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var gateway = new BlockingProactiveGateway();
+        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
+        await store.InitializeAsync(cancellationToken);
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        using var host = new HostViewModel(
+            new HostDirector(gateway, new SilentTts()),
+            () => settings,
+            new HostIntentRouter(),
+            new CommandDispatcher(store),
+            store,
+            new SilentTts(),
+            proactiveOptions: new ProactiveOptions
+            {
+                CheckInterval = TimeSpan.FromMilliseconds(20),
+                SilenceTimeout = TimeSpan.FromDays(1),
+                SelfCorrectionWindow = TimeSpan.Zero,
+            });
+        await host.LoadDemoAsync();
+        for (var turn = 0; turn < 4; turn++)
+        {
+            host.InputText = $"合成玩家发言 {turn + 1}";
+            await host.SendAsync();
+        }
+
+        var tabletRoot = Path.Combine(_root, "tablet");
+        Directory.CreateDirectory(tabletRoot);
+        await using var app = TabletWebHost.Create(
+            new TabletContent(),
+            new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            tabletRoot,
+            new TabletSpeechBridge(host, Dispatcher.CurrentDispatcher));
+        var port = await TabletTestEndpoint.StartAsync(app, cancellationToken);
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-recording-device-123456");
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
+
+        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var state = app.Services.GetRequiredService<TabletSpikeState>();
+        var generation = state.ContentGeneration;
+        host.SetPrioritySpeakerSource(() => floor.Read(generation).Roles.FirstOrDefault());
+        host.SetTabletRecordingSource(() => floor.IsTabletRecording(generation));
+
+        using (var started = await client.PostAsJsonAsync(
+            "/tablet/say/started",
+            new { sessionId = "", generation, roleId = "r1" },
+            cancellationToken))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        }
+        Assert.True(floor.IsTabletRecording(generation));
+        floor.Change(generation, "raise", new TabletRole("r1", "甲"));
+
+        await Task.Delay(TimeSpan.FromMilliseconds(1200), cancellationToken);
+        Assert.Empty(gateway.ProactivePrompts);
+
+        using (var ended = await client.PostAsync("/tablet/say/ended", null, cancellationToken))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, ended.StatusCode);
+        }
+        Assert.False(floor.IsTabletRecording(generation));
+        await gateway.ProactiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        Assert.Contains(gateway.ProactivePrompts, prompt => prompt.Contains("举手队列当前队首是「甲」", StringComparison.Ordinal));
+        await app.StopAsync(cancellationToken);
     }
 
     [Fact]

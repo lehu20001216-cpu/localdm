@@ -38,6 +38,11 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步后再发言。" }, statusCode: 409);
             }
 
+            if (key is not null && state.IsTaskIdentityCurrent(identity, key))
+            {
+                floor.EndTabletRecording(key, identity.Generation);
+            }
+
             var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity);
             if ((result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed) &&
                 state.IsTaskIdentityCurrent(identity, key))
@@ -57,6 +62,7 @@ public static partial class TabletWebHost
 
         app.MapPost("/tablet/say/started", async (
             ITabletSpeech speech,
+            TabletFloorQueue floor,
             TabletSpikeState state,
             IPublicFeedSource source,
             HttpContext context) =>
@@ -92,7 +98,16 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步。" }, statusCode: 409);
             }
 
+            floor.StartTabletRecording(key, identity.Generation);
             speech.PlayerStartedSpeaking();
+            return Results.Accepted();
+        });
+
+        app.MapPost("/tablet/say/ended", (TabletFloorQueue floor, TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            floor.EndTabletRecording(key, state.ContentGeneration);
             return Results.Accepted();
         });
 

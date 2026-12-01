@@ -112,6 +112,7 @@ export function TalkScreen() {
   recorderRef.current = recorder;
   const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
   const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
+  const recordingStartSignalRef = useRef<Promise<unknown> | null>(null);
   const draftRef = useRef('');
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -121,12 +122,20 @@ export function TalkScreen() {
     draftRef.current = value;
     setDraft(value);
   };
+  const finishServerRecording = async (identity: TabletTaskIdentity | null) => {
+    if (!identity) return;
+    const started = recordingStartSignalRef.current;
+    if (started) await started;
+    try { await identity.api.notifySpeechEnded(); } catch { /* 录音租期会自动过期。 */ }
+    if (recordingStartSignalRef.current === started) recordingStartSignalRef.current = null;
+  };
   useEffect(() => () => {
     mountedRef.current = false;
     if (tipTimer.current) clearTimeout(tipTimer.current);
     if (recordingRef.current === 'preparing') recordingRef.current = 'cancelled';
     if (recordingRef.current === 'recording') {
       recordingRef.current = 'stopping';
+      void finishServerRecording(recordingIdentityRef.current);
       const activeRecorder = recorderRef.current;
       void activeRecorder.stop().then(() => {
         if (activeRecorder.uri) {
@@ -217,11 +226,11 @@ export function TalkScreen() {
       }
       recorder.record();
       recordingRef.current = 'recording';
-      void identity.api.notifySpeechStarted({
+      recordingStartSignalRef.current = identity.api.notifySpeechStarted({
         sessionId: identity.sessionId,
         generation: identity.generation,
         roleId: identity.roleId,
-      }).catch(() => {});
+      }).catch(() => undefined);
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (e) {
       const cancelled = wasCancelled() || !current();
@@ -264,6 +273,7 @@ export function TalkScreen() {
         },
         transcribe: async (wav) => {
           if (!identity || !current()) return null;
+          await recordingStartSignalRef.current;
           const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
             String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
           if (Platform.OS === 'ios' && !isWav) {
@@ -319,6 +329,7 @@ export function TalkScreen() {
     } catch (e) {
       if (current()) showTip(`语音识别失败：${String(e)}`);
     } finally {
+      await finishServerRecording(identity);
       recordingRef.current = 'idle';
       recordingIdentityRef.current = null;
       if (mountedRef.current) {

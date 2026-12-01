@@ -5,13 +5,53 @@ namespace LocalDm.Tablet;
 /// <summary>当前材料版本的发言顺序；队首为当前发言人。</summary>
 public sealed class TabletFloorQueue
 {
+    private static readonly TimeSpan RecordingLease = TimeSpan.FromSeconds(45);
     private readonly object _gate = new();
     private readonly List<TabletRole> _roles = [];
+    private readonly Dictionary<string, (int Generation, DateTimeOffset ExpiresAt)> _recordings = new(StringComparer.Ordinal);
+    private readonly TimeProvider _timeProvider;
     private int _generation = -1;
     private long _version;
 
+    public TabletFloorQueue(TimeProvider? timeProvider = null) => _timeProvider = timeProvider ?? TimeProvider.System;
+
     public event Action? Changed;
     public event Action<TabletRole?>? PrioritySpeakerChanged;
+
+    public void StartTabletRecording(string device, int generation)
+    {
+        lock (_gate)
+        {
+            _recordings[device] = (generation, _timeProvider.GetUtcNow() + RecordingLease);
+        }
+    }
+
+    public void EndTabletRecording(string device, int generation)
+    {
+        lock (_gate)
+        {
+            if (_recordings.TryGetValue(device, out var recording) && recording.Generation == generation)
+            {
+                _recordings.Remove(device);
+            }
+        }
+    }
+
+    public bool IsTabletRecording(int generation)
+    {
+        lock (_gate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            foreach (var device in _recordings
+                .Where(entry => entry.Value.Generation != generation || entry.Value.ExpiresAt <= now)
+                .Select(entry => entry.Key)
+                .ToArray())
+            {
+                _recordings.Remove(device);
+            }
+            return _recordings.Count > 0;
+        }
+    }
 
     public (long Version, TabletRole[] Roles) Read(int generation)
     {

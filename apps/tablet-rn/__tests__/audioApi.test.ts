@@ -54,4 +54,19 @@ describe('音频上传协议', () => {
     expect(request?.headers?.['content-type']).toBe('application/json');
     expect(request?.body).toBe(JSON.stringify({ sessionId: 'session-1', generation: 3, roleId: 'r1' }));
   });
+
+  test('录音取消或结束时通知电脑清除录音标记', async () => {
+    let url = '';
+    let request: Parameters<FetchLike>[1] | undefined;
+    const api = new TabletApi('http://pc/', 'device', async (input, init) => {
+      url = input;
+      request = init;
+      return response();
+    });
+
+    await api.notifySpeechEnded();
+
+    expect(url).toBe('http://pc/tablet/say/ended');
+    expect(request?.method).toBe('POST');
+  });
 });
