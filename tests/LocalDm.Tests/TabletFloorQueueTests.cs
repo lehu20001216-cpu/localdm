@@ -149,6 +149,23 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
+    public void Priority_speaker_event_follows_the_fifo_queue_head()
+    {
+        var floor = new TabletFloorQueue();
+        var a = new TabletRole("a", "甲");
+        var b = new TabletRole("b", "乙");
+        var heads = new List<string?>();
+        floor.PrioritySpeakerChanged += role => heads.Add(role?.DisplayName);
+
+        floor.Change(1, "raise", a);
+        floor.Change(1, "raise", b);
+        floor.Change(1, "done", a);
+
+        Assert.Equal(new[] { "甲", "乙" }, heads);
+        Assert.Equal("乙", floor.Read(1).Roles[0].DisplayName);
+    }
+
+    [Fact]
     public async Task Sse_pushes_state_speech_and_floor_in_order_and_never_blocks_on_slow_card_read()
     {
         var ct = TestContext.Current.CancellationToken;

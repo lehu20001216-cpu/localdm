@@ -36,6 +36,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly SessionViewModel _session;
     private readonly ITtsService? _tts;
     private readonly SemaphoreSlim _conversationSaveGate = new(1, 1);
+    private readonly ProactiveDirector? _proactiveDirector;
+    private readonly ProactiveOptions? _proactiveOptions;
+    private readonly ThoughtReservoir _thoughtReservoir = new();
+    private readonly object _proactiveGate = new();
+    private readonly System.Threading.Timer? _proactiveTimer;
+    private CancellationTokenSource? _proactiveRunCts;
+    private DateTimeOffset? _proactiveRetryAfter;
+    private TabletRole? _pendingPrioritySpeaker;
+    private bool _proactiveSpeaking;
 
     /// <summary>
     /// 音色变更回调：把选择落盘。返回 null 表示成功，返回文案表示失败原因。
@@ -55,7 +64,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>初始化或外部同步时抑制「已切换音色」提示与落盘回调。</summary>
     private bool _suppressVoiceFeedback;
     private string _inputText = string.Empty;
-    private string _status = "等待开始。界面不会主动请求模型。";
+    private string _status = "等待开始。玩家可以随时提问，主持台会在合适的停顿时补充提示。";
     private SpeechState _speechState = SpeechState.Idle;
     private bool _isGenerating;
     private bool _isSpeaking;
@@ -91,7 +100,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         ISessionStore? store = null,
         ITtsService? tts = null,
         Func<string, string?>? onVoiceChanged = null,
-        IDictationService? dictation = null)
+        IDictationService? dictation = null,
+        ProactiveOptions? proactiveOptions = null)
     {
         _director = director;
         _settingsProvider = settingsProvider;
@@ -101,6 +111,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _tts = tts;
         _onVoiceChanged = onVoiceChanged;
         _dictation = dictation;
+        _proactiveOptions = proactiveOptions;
+        if (proactiveOptions is not null)
+        {
+            _proactiveDirector = new ProactiveDirector(proactiveOptions);
+        }
 
         if (_dictation is not null)
         {
@@ -212,6 +227,18 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             ToggleDictationAsync,
             () => _dictation is not null,
             allowReentry: true);
+
+        if (proactiveOptions is not null)
+        {
+            var interval = proactiveOptions.CheckInterval > TimeSpan.Zero
+                ? proactiveOptions.CheckInterval
+                : TimeSpan.FromSeconds(1);
+            _proactiveTimer = new System.Threading.Timer(
+                _ => DispatchToUi(() => _ = RunProactiveCheckAsync()),
+                null,
+                interval,
+                interval);
+        }
     }
 
     public ObservableCollection<VoiceOption> AvailableVoices { get; } = [];
@@ -926,6 +953,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        CancelProactiveAndYield();
+        _proactiveDirector?.Reset();
+
         if (IsBusy)
         {
             StopCommand.Execute(null);
@@ -1036,6 +1066,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        CancelProactiveAndYield();
+
         // 整句输入「压缩上下文」等同点那个按钮：这句话不进对话记忆，也不发给模型。
         if (_router.Route(text).Kind == HostIntentKind.Compact)
         {
@@ -1052,8 +1084,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// The same immutable settings and effort are used for prompt budgeting, compaction and reply.</summary>
     public async Task SendWithModelAsync(string text, string modelId, string? effort)
     {
-        if (IsBusy || IsListening || _dictationBusy || _session.Session is null ||
-            string.IsNullOrWhiteSpace(text)) return;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        CancelProactiveAndYield();
+        if (IsBusy || IsListening || _dictationBusy || _session.Session is null) return;
         if (!ModelCatalog.TryResolveSelection(modelId, null, out var provider))
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "所选模型无效。");
         ModelCatalog.ValidateReasoningEffort(modelId, effort);
@@ -1070,6 +1103,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private async Task AskCoreAsync(string text, ToolSettings? selectedSettings = null, string? reasoningEffort = null)
     {
         AppendPlayer(text);
+        _proactiveDirector?.RecordHumanTurn(DateTimeOffset.UtcNow);
 
         var settings = selectedSettings ?? _settingsProvider();
         if (string.IsNullOrWhiteSpace(settings.ModelId))
@@ -1131,6 +1165,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return TabletSpeechAck.Rejected(TabletSpeechOutcome.Empty);
         }
 
+        CancelProactiveAndYield();
+
         if (IsBusy)
         {
             return TabletSpeechAck.Rejected(TabletSpeechOutcome.Busy);
@@ -1163,6 +1199,260 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         return new TabletSpeechAck(TabletSpeechOutcome.Accepted, AskCoreAsync(signed));
+    }
+
+    /// <summary>平板举手队首变更时优先邀请该角色发言。</summary>
+    public void OnPrioritySpeakerChanged(TabletRole? speaker)
+    {
+        DispatchToUi(() =>
+        {
+            if (_pendingPrioritySpeaker?.RoleId == speaker?.RoleId)
+            {
+                return;
+            }
+
+            CancelProactiveAndYield(clearPrioritySpeaker: false);
+            lock (_proactiveGate)
+            {
+                _pendingPrioritySpeaker = speaker;
+                _proactiveRetryAfter = null;
+            }
+            if (speaker is not null)
+            {
+                _ = RunProactiveTurnAsync(urgent: true, speaker);
+            }
+        });
+    }
+
+    private Task RunProactiveCheckAsync()
+    {
+        TabletRole? speaker;
+        lock (_proactiveGate) speaker = _pendingPrioritySpeaker;
+        return RunProactiveTurnAsync(speaker is not null, speaker);
+    }
+
+    private async Task RunProactiveTurnAsync(bool urgent, TabletRole? prioritySpeaker)
+    {
+        var proactiveDirector = _proactiveDirector;
+        var package = _session.Package;
+        var session = _session.Session;
+        if (proactiveDirector is null || package is null || session is null
+            || _session.Busy || IsBusy || IsListening || _dictationBusy || HasPendingCorrection
+            || (!urgent && !proactiveDirector.CanForecast(DateTimeOffset.UtcNow)))
+        {
+            return;
+        }
+
+        var settings = _settingsProvider();
+        if (string.IsNullOrWhiteSpace(settings.ModelId))
+        {
+            lock (_proactiveGate) _proactiveRetryAfter = DateTimeOffset.UtcNow + ForecastRetryDelay;
+            return;
+        }
+
+        CancellationTokenSource run;
+        lock (_proactiveGate)
+        {
+            if ((_proactiveRetryAfter is { } retryAfter && DateTimeOffset.UtcNow < retryAfter)
+                || _proactiveRunCts is not null
+                || (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId != prioritySpeaker.RoleId))
+            {
+                return;
+            }
+
+            run = new CancellationTokenSource();
+            _proactiveRunCts = run;
+        }
+
+        var revision = session.Revision;
+        var released = false;
+        var prompt = prioritySpeaker is null
+            ? "【主动控场预判】结合完整主持资料、当前环节和本局对话，判断是否适合轻轻带节奏。适合时只写一句不超过60字的自然提示；无需插话时只输出「无需提示」。不要推进环节、判断玩家对错或提议修正。"
+            : $"【主动控场预判】举手队列当前队首是「{prioritySpeaker.DisplayName}」。请先点名并邀请该角色发言，只写一句不超过60字的话；不要推进环节或判断玩家对错。";
+        MagpieCompletion? completion = null;
+        try
+        {
+            var messages = HostNarration.BuildAskMessages(package, session, prompt, _conversation, settings.ModelId);
+            completion = await _thoughtReservoir.ForecastAsync(
+                token => _director.GenerateProactiveAsync(
+                    settings.ModelId,
+                    messages,
+                    token,
+                    settings.ModelProvider,
+                    "low"),
+                run.Token);
+            if (completion is null || run.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (prioritySpeaker is null && string.Equals(completion.Content.Trim(), "无需提示", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var (candidate, correction) = CorrectionProposal.Extract(completion.Content);
+            if (correction is not null)
+            {
+                return;
+            }
+
+            ProactiveRelease release;
+            ChatMessage message;
+            lock (_proactiveGate)
+            {
+                var currentSession = _session.Session;
+                if (!ReferenceEquals(_proactiveRunCts, run) || run.IsCancellationRequested
+                    || !ReferenceEquals(package, _session.Package) || currentSession is null
+                    || session.SessionId != currentSession.SessionId || currentSession.Revision != revision
+                    || _session.Busy || IsBusy || IsListening || _dictationBusy
+                    || HasPendingCorrection || !string.IsNullOrWhiteSpace(InputText)
+                    || (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId != prioritySpeaker.RoleId))
+                {
+                    return;
+                }
+
+                release = proactiveDirector.TryRelease(
+                    candidate,
+                    DateTimeOffset.UtcNow,
+                    urgent,
+                    prioritySpeaker?.DisplayName);
+                if (!release.Allowed || string.IsNullOrWhiteSpace(release.Text))
+                {
+                    return;
+                }
+
+                _conversation.AppendAssistant(release.Text, completion.Usage);
+                message = AppendHost(release.Text);
+                if (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId == prioritySpeaker.RoleId)
+                {
+                    _pendingPrioritySpeaker = null;
+                }
+                released = true;
+            }
+
+            _thoughtReservoir.ClearDraft(completion);
+            RefreshContextUsage();
+            await SaveConversationAsync(_generation);
+
+            if (settings.AutoRead && _tts is not null)
+            {
+                var speechId = Guid.NewGuid().ToString("N");
+                var item = new SpeechItem
+                {
+                    SpeechId = speechId,
+                    RequestId = "proactive-" + speechId,
+                    GenerationId = "proactive-" + speechId,
+                    SafeText = release.Text,
+                };
+                lock (_proactiveGate)
+                {
+                    if (!ReferenceEquals(_proactiveRunCts, run) || run.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    _proactiveSpeaking = true;
+                }
+
+                message.SetSpeech(ChatSpeechState.Speaking, "正在朗读主动提示…");
+                try
+                {
+                    await _tts.SpeakAsync(item, EffectiveVoice(settings), run.Token);
+                    if (!run.IsCancellationRequested)
+                    {
+                        message.SetSpeech(ChatSpeechState.Spoken, "已朗读");
+                    }
+                }
+                catch (OperationCanceledException) when (run.IsCancellationRequested)
+                {
+                    message.SetSpeech(ChatSpeechState.Stopped, "已让位给玩家发言");
+                }
+                catch (DomainRuleException ex)
+                {
+                    message.SetSpeech(ChatSpeechState.Failed, ex.PublicReason);
+                }
+                finally
+                {
+                    lock (_proactiveGate)
+                    {
+                        if (ReferenceEquals(_proactiveRunCts, run))
+                        {
+                            _proactiveSpeaking = false;
+                        }
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Host",
+                "主动控场预判失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.Message)));
+        }
+        finally
+        {
+            lock (_proactiveGate)
+            {
+                if (ReferenceEquals(_proactiveRunCts, run))
+                {
+                    _proactiveRunCts = null;
+                    _proactiveSpeaking = false;
+                }
+
+                if (!released && !run.IsCancellationRequested)
+                {
+                    _proactiveRetryAfter = DateTimeOffset.UtcNow + ForecastRetryDelay;
+                }
+            }
+
+            if (completion is not null)
+            {
+                _thoughtReservoir.ClearDraft(completion);
+            }
+            run.Dispose();
+        }
+    }
+
+    private void CancelProactiveAndYield(bool clearPrioritySpeaker = true)
+    {
+        CancellationTokenSource? run;
+        bool stopSpeech;
+        lock (_proactiveGate)
+        {
+            run = _proactiveRunCts;
+            _proactiveRunCts = null;
+            stopSpeech = _proactiveSpeaking;
+            _proactiveSpeaking = false;
+            _proactiveRetryAfter = null;
+            if (clearPrioritySpeaker)
+            {
+                _pendingPrioritySpeaker = null;
+            }
+        }
+
+        _thoughtReservoir.Cancel();
+        if (run is not null)
+        {
+            _ = run.CancelAsync();
+        }
+
+        if (stopSpeech)
+        {
+            _tts?.Stop();
+        }
+    }
+
+    private TimeSpan ForecastRetryDelay
+    {
+        get
+        {
+            var delay = _proactiveOptions?.ForecastRetryDelay ?? TimeSpan.Zero;
+            return delay > TimeSpan.Zero ? delay : TimeSpan.FromSeconds(15);
+        }
     }
 
     /// <summary>
@@ -1967,6 +2257,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Memo));
         OnPropertyChanged(nameof(HasMemo));
         OnPropertyChanged(nameof(CompactionCountText));
+        _proactiveDirector?.RestoreHumanTurns(
+            _conversation.Turns.Count(turn => turn.Role == "user"),
+            DateTimeOffset.UtcNow);
         RefreshContextUsage();
         CompactCommand.RaiseCanExecuteChanged();
     }
@@ -2346,6 +2639,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         if (!IsListening)
         {
+            CancelProactiveAndYield();
             if (!StopReadingOnly()) _tts?.Stop();
             DictationHint = "";
             _dictationPartials.Clear();
@@ -2415,6 +2709,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// </summary>
     public void Dispose()
     {
+        _proactiveTimer?.Dispose();
+        CancelProactiveAndYield();
+        _thoughtReservoir.Dispose();
         _dictationTimer?.Stop();
         _dictationTimer = null;
         Activity.Dispose();

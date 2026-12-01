@@ -135,7 +135,8 @@ public sealed class AppComposition : IDisposable
                     return "设置文件写入失败";
                 }
             },
-            _dictation);
+            _dictation,
+            ProactiveOptions.Default);
         var library = new LibraryViewModel(Path.Combine(_context.DataRoot, "packages"));
         _host = host;
         var feedSource = new CurrentSessionPublicFeedSource(
@@ -148,6 +149,7 @@ public sealed class AppComposition : IDisposable
             ui: new CurrentSessionTabletUiSource(feedSource, () => host.Session, System.Windows.Application.Current.Dispatcher) { Host = host },
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"));
+        tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
         setup.Tablet = tablet;
         setup.Store = _context.Store as SessionStore;
         _tablet = tablet;
