@@ -432,14 +432,16 @@ public static partial class TabletWebHost
         // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
         app.MapGet("/tablet/role/book", (TabletSpikeState state, HttpContext context) =>
         {
-            var role = SessionRoleWithContent(state, context, out var activeContent);
-            if (role is null)
+            if (!state.TryGetRoleBookSnapshot(
+                    TabletSessions.KeyFor(context),
+                    out var role,
+                    out var activeContent,
+                    out var book,
+                    out var openedPages))
             {
                 return Results.NotFound();
             }
 
-            var book = activeContent.RoleBooks[role.RoleId];
-            var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
             var filterByOpened = book.SourcePageAssetIds.Count > 0;
 
             return Results.Json(new
@@ -492,7 +494,7 @@ public static partial class TabletWebHost
                     return Results.NotFound();
                 }
 
-                var (retryWithCurrentRole, response) = await state.WithRoleBookProgressLockAsync(role.RoleId, async () =>
+                var (retryWithCurrentRole, response) = await state.WithRoleBookProgressLockAsync<(bool, IResult?)>(role.RoleId, async () =>
                 {
                     var (liveId, preparation, claimEpoch) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
                     {
@@ -501,7 +503,7 @@ public static partial class TabletWebHost
                     }, context.RequestAborted);
                     if (preparation == TabletSpikeState.RoleBookPagePreparation.RoleChanged)
                     {
-                        return (true, (IResult?)null);
+                        return (true, null);
                     }
 
                     if (preparation != TabletSpikeState.RoleBookPagePreparation.Ready)
@@ -509,18 +511,23 @@ public static partial class TabletWebHost
                         return (false, Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages }));
                     }
 
-                    if (source is IEpistemicLedgerWriter ledgerWriter &&
-                        !await ledgerWriter.SetRoleBookPageProgressAsync(liveId, role.RoleId, page, CancellationToken.None))
-                    {
-                        return (false, Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
-                    }
+                    var commitResult = await state.CommitPreparedRoleBookPageAsync(
+                        key,
+                        page,
+                        role.RoleId,
+                        claimEpoch,
+                        async () => source is not IEpistemicLedgerWriter ledgerWriter
+                            || await ledgerWriter.SetRoleBookPageProgressAsync(liveId, role.RoleId, page, CancellationToken.None),
+                        context.RequestAborted);
 
-                    if (!state.CommitOpenedPage(key, page, role.RoleId, claimEpoch))
+                    return commitResult switch
                     {
-                        return (false, Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages }));
-                    }
-
-                    return (false, Results.Json(new { opened = true, openedPages = page }));
+                        TabletSpikeState.RoleBookPageCommitResult.RoleChanged =>
+                            (false, Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages })),
+                        TabletSpikeState.RoleBookPageCommitResult.PersistenceFailed =>
+                            (false, Results.StatusCode(StatusCodes.Status503ServiceUnavailable)),
+                        _ => (false, Results.Json(new { opened = true, openedPages = page })),
+                    };
                 }, context.RequestAborted);
 
                 if (!retryWithCurrentRole)

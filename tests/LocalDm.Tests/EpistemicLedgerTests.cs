@@ -519,13 +519,127 @@ public sealed class EpistemicLedgerTests
     }
 
     [Fact]
-    public async Task Role_change_before_dispatcher_reacquires_the_final_role_lock()
+    public async Task Role_book_get_keeps_role_and_opened_pages_from_one_claim_snapshot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-web-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var source = new BlockingRoleProgressSource();
+        source.CompleteWrite.TrySetResult(true);
+        var roleBookReadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continueRoleBookRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockNextRoleBookRead = 1;
+        var content = new LedgerTabletContent(() =>
+        {
+            if (Interlocked.Exchange(ref blockNextRoleBookRead, 0) != 1) return;
+            roleBookReadStarted.TrySetResult();
+            continueRoleBookRead.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        });
+        var app = TabletWebHost.Create(content, source,
+            ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            using var handler = new HttpClientHandler { CookieContainer = new CookieContainer() };
+            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            _ = await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+            var reading = client.GetAsync("/tablet/role/book", ct);
+            await roleBookReadStarted.Task.WaitAsync(ct);
+
+            var switching = Task.Run(async () =>
+            {
+                using var released = await client.PostAsync("/tablet/release", null, ct);
+                using var claimed = await client.PostAsync("/tablet/claim?roleId=role-2", null, ct);
+                using var opened = await client.PostAsync("/tablet/role/open/1", null, ct);
+                return (released.StatusCode, claimed.StatusCode, opened.StatusCode);
+            }, ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+            var switchedBeforeSnapshotCompleted = switching.IsCompleted;
+
+            continueRoleBookRead.TrySetResult();
+            using var response = await reading;
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var book = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            Assert.False(switchedBeforeSnapshotCompleted);
+            Assert.Equal("role-1", book.RootElement.GetProperty("roleId").GetString());
+            Assert.Equal(0, book.RootElement.GetProperty("openedPages").GetInt32());
+            Assert.DoesNotContain("角色甲的第 1 页正文", book.RootElement.GetRawText(), StringComparison.Ordinal);
+
+            var switchStatus = await switching.WaitAsync(ct);
+            Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK), switchStatus);
+        }
+        finally
+        {
+            continueRoleBookRead.TrySetResult();
+            source.CompleteWrite.TrySetResult(true);
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Role_book_open_rechecks_claim_after_preparation_before_persisting()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-web-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var source = new BlockingRoleProgressSource();
         var app = TabletWebHost.Create(new LedgerTabletContent(), source,
+            ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            using var handler = new HttpClientHandler { CookieContainer = new CookieContainer() };
+            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            _ = await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+            source.BlockNextInvokeAfterRoleBookPreparation();
+            var opening = client.PostAsync("/tablet/role/open/1", null, ct);
+            await source.InvokeActionCompleted.Task.WaitAsync(ct);
+
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/release", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+            source.ContinueAfterAction.TrySetResult();
+            source.CompleteWrite.TrySetResult(true);
+
+            using var response = await opening;
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Empty(source.Writes);
+            Assert.Equal(0, source.PersistedOpenedPages);
+
+            using var currentBook = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
+            Assert.Equal("role-2", currentBook.RootElement.GetProperty("roleId").GetString());
+            Assert.Equal(0, currentBook.RootElement.GetProperty("openedPages").GetInt32());
+            Assert.DoesNotContain("角色乙的第 1 页正文", currentBook.RootElement.GetRawText(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            source.ContinueAfterAction.TrySetResult();
+            source.CompleteWrite.TrySetResult(true);
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Role_change_before_dispatcher_reacquires_the_final_role_lock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-web-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var source = new BlockingRoleProgressSource();
+        var content = new LedgerTabletContent(() =>
+        {
+            if (source.WriteStarted.Task.IsCompleted) source.RetryReachedRole.TrySetResult();
+        });
+        var app = TabletWebHost.Create(content, source,
             ["--urls", TabletTestEndpoint.ListenUrl], root);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
 
@@ -546,6 +660,8 @@ public sealed class EpistemicLedgerTests
             await source.WriteStarted.Task.WaitAsync(ct);
 
             var openingRoleBPage2 = client.PostAsync("/tablet/role/open/2", null, ct);
+            await source.RetryReachedRole.Task.WaitAsync(ct);
+            Assert.False(source.SecondWriteStarted.Task.IsCompleted);
             var secondWriteStarted = await Task.WhenAny(source.SecondWriteStarted.Task, Task.Delay(100, ct))
                 == source.SecondWriteStarted.Task;
 
@@ -639,11 +755,14 @@ public sealed class EpistemicLedgerTests
         public TaskCompletionSource RetryReachedRole { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource InvokeBlocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ContinueInvoke { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource InvokeActionCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ContinueAfterAction { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource SecondWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> CompleteWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentQueue<(string RoleId, int OpenedPages)> Writes { get; } = new();
         public int PersistedOpenedPages { get; private set; }
         private int _blockNextInvoke;
+        private int _blockNextInvokeAfterAction;
         private int _writeCount;
 
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) => Task.FromResult(
@@ -657,10 +776,20 @@ public sealed class EpistemicLedgerTests
                 await ContinueInvoke.Task.WaitAsync(cancellationToken);
             }
 
-            return action(SessionId);
+            var result = action(SessionId);
+            if (typeof(T) == typeof((string, TabletSpikeState.RoleBookPagePreparation, long)) &&
+                Interlocked.Exchange(ref _blockNextInvokeAfterAction, 0) == 1)
+            {
+                InvokeActionCompleted.TrySetResult();
+                await ContinueAfterAction.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
         }
 
         public void BlockNextInvoke() => Interlocked.Exchange(ref _blockNextInvoke, 1);
+
+        public void BlockNextInvokeAfterRoleBookPreparation() => Interlocked.Exchange(ref _blockNextInvokeAfterAction, 1);
 
         public Task SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
             CancellationToken cancellationToken) => Task.CompletedTask;
