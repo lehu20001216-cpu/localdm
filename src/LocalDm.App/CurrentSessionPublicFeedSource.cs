@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
@@ -139,6 +140,41 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
                 ? ledger
                 : ledger with { RoleBookProgressByRole = ledger.RoleBookProgressByRole.SetItem(roleId, openedPages) },
             cancellationToken);
+
+    public Task<bool> RecordCardInspectedByRoleAsync(
+        string sessionId,
+        string roleId,
+        string cardId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(roleId)
+            || string.IsNullOrWhiteSpace(cardId))
+        {
+            return Task.FromResult(false);
+        }
+
+        return UpdateEpistemicLedgerAsync(
+            sessionId,
+            ledger =>
+            {
+                var inspected = ledger.CardInspectedByRole
+                    ?? ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.Ordinal);
+                if (inspected.TryGetValue(roleId, out var cards)
+                    && cards is not null
+                    && cards.Contains(cardId))
+                {
+                    return ledger;
+                }
+
+                var updatedCards = (cards ?? ImmutableHashSet.Create<string>(StringComparer.Ordinal)).Add(cardId);
+                return ledger with
+                {
+                    CardInspectedByRole = inspected.SetItem(roleId, updatedCards),
+                };
+            },
+            cancellationToken);
+    }
 
     private async Task<bool> UpdateEpistemicLedgerAsync(
         string sessionId,

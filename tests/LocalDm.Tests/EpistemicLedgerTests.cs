@@ -124,6 +124,7 @@ public sealed class EpistemicLedgerTests
             Assert.Equal(["M1"], loaded.ReleasedMaterialIds);
             Assert.Empty(loaded.EpistemicLedger.PubliclyOpenedCardIds);
             Assert.Empty(loaded.EpistemicLedger.RoleBookProgressByRole);
+            Assert.Empty(loaded.EpistemicLedger.CardInspectedByRole);
             Assert.Equal(0, loaded.EpistemicLedger.PhaseElapsedSeconds);
             Assert.Empty(loaded.EpistemicLedger.DeclaredFacts);
 
@@ -748,6 +749,208 @@ public sealed class EpistemicLedgerTests
         }
     }
 
+    [Fact]
+    public async Task Inspect_receipt_persists_per_role_is_idempotent_without_extra_writes_and_recovers_with_legacy_compat()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = TempDatabasePath();
+        var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-inspect-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var package = SyntheticPackage.Create() with
+        {
+            Roles =
+            [
+                new RoleIndex { RoleId = "role-1", PrivateMaterialRef = "1", SourceSpanIds = ["s6"] },
+                new RoleIndex { RoleId = "role-2", PrivateMaterialRef = "2", SourceSpanIds = ["s6"] },
+            ],
+        };
+        var session = SyntheticPackage.NewSession("inspect-persist-session") with
+        {
+            State = SessionState.Playing,
+            CurrentPhaseId = "phase-read",
+        };
+
+        try
+        {
+            using (var store = new SessionStore(dbPath))
+            {
+                await store.SaveSessionAsync(session, ct);
+                await InstallLedgerWriteCounterAsync(dbPath, ct);
+                var view = new SessionViewModel(new CommandDispatcher(store));
+                view.Attach(package, session);
+                var feed = new CurrentSessionPublicFeedSource(store, () => view);
+                var writerSpy = new CountingInspectFeed(feed);
+
+                var app = TabletWebHost.Create(new LedgerTabletContent(), writerSpy,
+                    ["--urls", TabletTestEndpoint.ListenUrl], root);
+                var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+                try
+                {
+                    using var clientA = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
+                    {
+                        BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                    };
+                    _ = await clientA.GetAsync("/", ct);
+                    Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+                    // 首次点开（省略 body 默认 cards）
+                    using var first = await clientA.PostAsync("/tablet/cards/public-card/inspect", null, ct);
+                    Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+                    Assert.Equal(1, writerSpy.StoreInspectCalls);
+                    Assert.Equal(1L, await ReadLedgerWriteCountAsync(dbPath, ct));
+
+                    // 同一角色重复查看：幂等返回 200，不产生多余写盘
+                    using var second = await clientA.PostAsJsonAsync(
+                        "/tablet/cards/public-card/inspect",
+                        new { source = "chat" },
+                        ct);
+                    Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+                    Assert.Equal(1L, await ReadLedgerWriteCountAsync(dbPath, ct));
+
+                    // 非法 source 拒绝
+                    using var badSource = await clientA.PostAsJsonAsync(
+                        "/tablet/cards/public-card/inspect",
+                        new { source = "invalid_channel" },
+                        ct);
+                    Assert.Equal(HttpStatusCode.BadRequest, badSource.StatusCode);
+
+                    // 单人看卡绝不污染 PubliclyOpenedCardIds，也不影响未查看的角色
+                    Assert.Contains("public-card", view.Session!.EpistemicLedger.CardInspectedByRole["role-1"]);
+                    Assert.False(view.Session.EpistemicLedger.CardInspectedByRole.ContainsKey("role-2"));
+                    Assert.Empty(view.Session.EpistemicLedger.PubliclyOpenedCardIds);
+                }
+                finally
+                {
+                    await app.StopAsync(ct);
+                    await app.DisposeAsync();
+                }
+            }
+
+            // 模拟进程重启：SessionRecovery 完整恢复 CardInspectedByRole，且并发更新其他字段不会擦除看卡记录
+            using var reopenedStore = new SessionStore(dbPath);
+            var recovery = new SessionRecovery(reopenedStore);
+            var recovered = await recovery.RecoverAsync(package, session.SessionId, ct);
+            Assert.True(recovered.Recovered);
+            Assert.NotNull(recovered.Session);
+            Assert.Contains("public-card", recovered.Session.EpistemicLedger.CardInspectedByRole["role-1"]);
+            Assert.Empty(recovered.Session.EpistemicLedger.PubliclyOpenedCardIds);
+
+            Assert.True(await reopenedStore.UpdateEpistemicLedgerAsync(
+                session.SessionId,
+                new EpistemicLedger
+                {
+                    PubliclyOpenedCardIds = ImmutableHashSet.Create(StringComparer.Ordinal, "other-public-card"),
+                    PublicCardVersionsById = ImmutableDictionary<string, long>.Empty.Add("other-public-card", 1),
+                },
+                ct));
+            var afterMerge = await reopenedStore.LoadSessionAsync(session.SessionId, ct);
+            Assert.NotNull(afterMerge);
+            Assert.Contains("public-card", afterMerge.EpistemicLedger.CardInspectedByRole["role-1"]);
+            Assert.Contains("other-public-card", afterMerge.EpistemicLedger.PubliclyOpenedCardIds);
+
+            // 旧 JSON 存档（有其它字段、无 CardInspectedByRole）无缝加载
+            await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                await conn.OpenAsync(ct);
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    UPDATE epistemic_ledger
+                    SET ledger_json = '{"PubliclyOpenedCardIds":["legacy-card"],"RoleBookProgressByRole":{"role-1":2},"PhaseElapsedSeconds":15}'
+                    WHERE session_id = $id
+                    """;
+                cmd.Parameters.AddWithValue("$id", session.SessionId);
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            var legacyLoaded = await reopenedStore.LoadSessionAsync(session.SessionId, ct);
+            Assert.NotNull(legacyLoaded);
+            Assert.Contains("legacy-card", legacyLoaded.EpistemicLedger.PubliclyOpenedCardIds);
+            Assert.Equal(2, legacyLoaded.EpistemicLedger.RoleBookProgressByRole["role-1"]);
+            Assert.Empty(legacyLoaded.EpistemicLedger.CardInspectedByRole);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            DeleteDatabaseFiles(dbPath);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Inspect_receipt_rejects_unclaimed_unauthorized_missing_and_stale_claim_epoch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-inspect-auth-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var source = new BlockingRoleProgressSource();
+        source.CompleteWrite.TrySetResult(true);
+        var app = TabletWebHost.Create(new LedgerTabletContentWithPrivate(), source,
+            ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            using var client = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+            };
+            _ = await client.GetAsync("/", ct);
+
+            // 1. 未认领设备被拒绝 (403)
+            Assert.Equal(
+                HttpStatusCode.Forbidden,
+                (await client.PostAsJsonAsync("/tablet/cards/public-card/inspect", new { source = "cards" }, ct)).StatusCode);
+
+            // 2. 认领 role-1 后：不存在或路径穿越卡返回 404，未授权专属卡返回 403
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+            Assert.Equal(
+                HttpStatusCode.NotFound,
+                (await client.PostAsJsonAsync("/tablet/cards/missing-card/inspect", new { source = "cards" }, ct)).StatusCode);
+            Assert.Equal(
+                HttpStatusCode.NotFound,
+                (await client.PostAsJsonAsync("/tablet/cards/..%2Fpublic-card/inspect", new { source = "cards" }, ct)).StatusCode);
+            Assert.Equal(
+                HttpStatusCode.Forbidden,
+                (await client.PostAsJsonAsync("/tablet/cards/exclusive-card/inspect", new { source = "whisper" }, ct)).StatusCode);
+
+            // 3. 捕获当前 claimEpoch，释放并换人认领后，携带旧 claimEpoch 的请求被拒绝 (409)
+            long initialEpoch;
+            using (var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct)))
+            {
+                initialEpoch = catalog.RootElement.GetProperty("taskIdentity").GetProperty("claimEpoch").GetInt64();
+            }
+
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/release", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+            Assert.Equal(
+                HttpStatusCode.Conflict,
+                (await client.PostAsJsonAsync("/tablet/cards/public-card/inspect", new { source = "chat", claimEpoch = initialEpoch }, ct)).StatusCode);
+            Assert.Empty(source.InspectWrites);
+
+            // 4. 在准备阶段与写入之间发生释放/换人认领：迟到回执在写入前复核 claimEpoch 被拒绝，不写入新认领者账本
+            source.BlockNextInvokeAfterCardInspectPreparation();
+            var lateInspect = client.PostAsJsonAsync("/tablet/cards/public-card/inspect", new { source = "chat" }, ct);
+            await source.InvokeActionCompleted.Task.WaitAsync(ct);
+
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/release", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+            source.ContinueAfterAction.TrySetResult();
+
+            using var lateResponse = await lateInspect;
+            Assert.Equal(HttpStatusCode.Conflict, lateResponse.StatusCode);
+            Assert.Empty(source.InspectWrites);
+        }
+        finally
+        {
+            source.ContinueAfterAction.TrySetResult();
+            source.CompleteWrite.TrySetResult(true);
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private sealed class BlockingRoleProgressSource : IPublicFeedSource, IAuthoritativeSessionSource, IEpistemicLedgerWriter
     {
         public const string SessionId = "tablet-blocking-session";
@@ -760,9 +963,11 @@ public sealed class EpistemicLedgerTests
         public TaskCompletionSource SecondWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> CompleteWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentQueue<(string RoleId, int OpenedPages)> Writes { get; } = new();
+        public ConcurrentQueue<(string RoleId, string CardId)> InspectWrites { get; } = new();
         public int PersistedOpenedPages { get; private set; }
         private int _blockNextInvoke;
         private int _blockNextInvokeAfterAction;
+        private int _blockNextInspectAfterAction;
         private int _writeCount;
 
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) => Task.FromResult(
@@ -777,8 +982,10 @@ public sealed class EpistemicLedgerTests
             }
 
             var result = action(SessionId);
-            if (typeof(T) == typeof((string, TabletSpikeState.RoleBookPagePreparation, long)) &&
-                Interlocked.Exchange(ref _blockNextInvokeAfterAction, 0) == 1)
+            if ((typeof(T) == typeof((string, TabletSpikeState.RoleBookPagePreparation, long))
+                    && Interlocked.Exchange(ref _blockNextInvokeAfterAction, 0) == 1)
+                || (typeof(T) == typeof((string, TabletSpikeState.CardInspectStatus, string, long, int, string?))
+                    && Interlocked.Exchange(ref _blockNextInspectAfterAction, 0) == 1))
             {
                 InvokeActionCompleted.TrySetResult();
                 await ContinueAfterAction.Task.WaitAsync(cancellationToken);
@@ -790,6 +997,8 @@ public sealed class EpistemicLedgerTests
         public void BlockNextInvoke() => Interlocked.Exchange(ref _blockNextInvoke, 1);
 
         public void BlockNextInvokeAfterRoleBookPreparation() => Interlocked.Exchange(ref _blockNextInvokeAfterAction, 1);
+
+        public void BlockNextInvokeAfterCardInspectPreparation() => Interlocked.Exchange(ref _blockNextInspectAfterAction, 1);
 
         public Task SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
             CancellationToken cancellationToken) => Task.CompletedTask;
@@ -804,6 +1013,109 @@ public sealed class EpistemicLedgerTests
             if (persisted) PersistedOpenedPages = openedPages;
             return persisted;
         }
+
+        public async Task<bool> RecordCardInspectedByRoleAsync(string sessionId, string roleId, string cardId,
+            CancellationToken cancellationToken)
+        {
+            var persisted = await CompleteWrite.Task.WaitAsync(cancellationToken);
+            if (persisted) InspectWrites.Enqueue((roleId, cardId));
+            return persisted;
+        }
+    }
+
+    private sealed class CountingInspectFeed(CurrentSessionPublicFeedSource inner)
+        : IPublicFeedSource, IAuthoritativeSessionSource, IEpistemicLedgerReader, IEpistemicLedgerWriter
+    {
+        public int StoreInspectCalls { get; private set; }
+
+        public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>
+            inner.ReadAsync(after, cancellationToken);
+
+        public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken) =>
+            inner.InvokeWithCurrentSessionAsync(action, cancellationToken);
+
+        public EpistemicLedger? ReadCurrentEpistemicLedger(string sessionId) =>
+            inner.ReadCurrentEpistemicLedger(sessionId);
+
+        public Task SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
+            CancellationToken cancellationToken) =>
+            inner.SetPublicCardOpenedAsync(sessionId, cardId, opened, version, cancellationToken);
+
+        public Task<bool> SetRoleBookPageProgressAsync(string sessionId, string roleId, int openedPages,
+            CancellationToken cancellationToken) =>
+            inner.SetRoleBookPageProgressAsync(sessionId, roleId, openedPages, cancellationToken);
+
+        public Task<bool> RecordCardInspectedByRoleAsync(string sessionId, string roleId, string cardId,
+            CancellationToken cancellationToken)
+        {
+            StoreInspectCalls++;
+            return inner.RecordCardInspectedByRoleAsync(sessionId, roleId, cardId, cancellationToken);
+        }
+    }
+
+    private sealed class LedgerTabletContentWithPrivate : ITabletContent
+    {
+        private readonly LedgerTabletContent _inner = new();
+
+        public string StoryTitle => _inner.StoryTitle;
+        public IReadOnlyList<TabletRole> Roles => _inner.Roles;
+        public IReadOnlyList<TabletCatalogItem> Cards { get; } =
+        [
+            new()
+            {
+                CardId = "public-card",
+                DisplayName = "公开卡",
+                Label = "公开卡",
+                GroupName = "线索",
+                SourceOrder = 1,
+                IsAvailable = true,
+            },
+            new()
+            {
+                CardId = "exclusive-card",
+                DisplayName = "专属卡",
+                Label = "专属卡",
+                GroupName = "线索",
+                SourceOrder = 2,
+                IsAvailable = true,
+            },
+        ];
+
+        public bool RequiresCardGrant(string cardId) => string.Equals(cardId, "exclusive-card", StringComparison.Ordinal);
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks => _inner.RoleBooks;
+        public bool TryGetCardImage(string cardId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure) =>
+            _inner.TryGetCardImage(cardId, side, out bytes, out contentType, out failure);
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType) =>
+            _inner.TryGetRoleSourcePage(roleId, pageNumber, out bytes, out contentType);
+    }
+
+    private static async Task InstallLedgerWriteCounterAsync(string dbPath, CancellationToken ct)
+    {
+        await using var conn = new SqliteConnection($"Data Source={dbPath}");
+        await conn.OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE test_ledger_writes (n INTEGER NOT NULL);
+            INSERT INTO test_ledger_writes (n) VALUES (0);
+            CREATE TRIGGER trg_test_ledger_insert AFTER INSERT ON epistemic_ledger
+            BEGIN
+                UPDATE test_ledger_writes SET n = n + 1;
+            END;
+            CREATE TRIGGER trg_test_ledger_update AFTER UPDATE ON epistemic_ledger
+            BEGIN
+                UPDATE test_ledger_writes SET n = n + 1;
+            END;
+            """;
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<long> ReadLedgerWriteCountAsync(string dbPath, CancellationToken ct)
+    {
+        await using var conn = new SqliteConnection($"Data Source={dbPath}");
+        await conn.OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT n FROM test_ledger_writes LIMIT 1";
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private sealed class LedgerTabletContent : ITabletContent

@@ -63,6 +63,94 @@ public sealed class WhisperIsolationTests : IDisposable
     }
 
     [Fact]
+    public void Card_inspected_ledger_is_visible_to_public_host_and_strictly_isolated_in_private_whisper()
+    {
+        var basePkg = SyntheticPackageWithTwoRoles();
+        var package = basePkg with
+        {
+            Tablet = new TabletManifest
+            {
+                ManifestVersion = TabletManifest.CurrentManifestVersion,
+                AssetRootFingerprint = new string('a', 64),
+                Cards = new Dictionary<string, TabletCard>(StringComparer.Ordinal)
+                {
+                    ["card-pub-1"] = new()
+                    {
+                        CardId = "card-pub-1",
+                        DisplayName = "公开码头公告",
+                        GroupName = "M1",
+                        SourceOrder = 1,
+                        FrontAssetId = "a-pub",
+                        PreparationState = TabletCardPreparationState.Ready,
+                    },
+                    ["card-a1"] = new()
+                    {
+                        CardId = "card-a1",
+                        DisplayName = "角色A秘密日记",
+                        GroupName = "M1",
+                        SourceOrder = 2,
+                        FrontAssetId = "a-a1",
+                        PreparationState = TabletCardPreparationState.Ready,
+                    },
+                    ["card-b1"] = new()
+                    {
+                        CardId = "card-b1",
+                        DisplayName = "角色B绝密船票",
+                        GroupName = "M1",
+                        SourceOrder = 3,
+                        FrontAssetId = "a-b1",
+                        PreparationState = TabletCardPreparationState.Ready,
+                    },
+                },
+                Groups = new Dictionary<string, TabletGroupPreparationState>(StringComparer.Ordinal),
+                Assets = new Dictionary<string, TabletAsset>(StringComparer.Ordinal),
+            },
+        };
+
+        var session = PhaseFlowTests.Started() with
+        {
+            EpistemicLedger = new EpistemicLedger
+            {
+                PubliclyOpenedCardIds = System.Collections.Immutable.ImmutableHashSet.Create(StringComparer.Ordinal, "card-pub-1"),
+                CardInspectedByRole = System.Collections.Immutable.ImmutableDictionary.CreateRange(
+                    StringComparer.Ordinal,
+                    [
+                        new KeyValuePair<string, System.Collections.Immutable.ImmutableHashSet<string>>(
+                            "role-a",
+                            System.Collections.Immutable.ImmutableHashSet.Create(StringComparer.Ordinal, "card-a1")),
+                        new KeyValuePair<string, System.Collections.Immutable.ImmutableHashSet<string>>(
+                            "role-b",
+                            System.Collections.Immutable.ImmutableHashSet.Create(StringComparer.Ordinal, "card-b1")),
+                    ]),
+            },
+        };
+
+        // 1. 公屏主持人上下文包含所有角色的看卡记录，且与已公开翻开线索区分表达
+        var publicMessages = HostNarration.BuildAskMessages(package, session, "谁看过了什么？", modelId: "synthetic-model");
+        var publicContext = publicMessages[^1].Content;
+        Assert.Contains("已翻开的公开线索卡 ID：card-pub-1", publicContext, StringComparison.Ordinal);
+        Assert.Contains("各角色已点开查看的线索卡：", publicContext, StringComparison.Ordinal);
+        Assert.Contains("role-a：角色A秘密日记（id=card-a1）", publicContext, StringComparison.Ordinal);
+        Assert.Contains("role-b：角色B绝密船票（id=card-b1）", publicContext, StringComparison.Ordinal);
+
+        // 2. 私聊 role-a 上下文只能看到 role-a 自己的看卡记录，绝不泄露 role-b 看过什么卡
+        var whisperA = BuildPrivateWhisperMessages(package, session, "role-a", [], "我刚才看了什么？");
+        var whisperABytes = JsonSerializer.SerializeToUtf8Bytes(whisperA, RelaxedJson);
+        AssertContains(whisperABytes, "你已点开查看的线索卡：角色A秘密日记（id=card-a1）");
+        AssertContains(whisperABytes, "card-pub-1");
+        AssertDoesNotContain(whisperABytes, "card-b1");
+        AssertDoesNotContain(whisperABytes, "角色B绝密船票");
+        AssertDoesNotContain(whisperABytes, "各角色已点开查看的线索卡");
+
+        // 3. 私聊 role-b 上下文只能看到 role-b 自己的看卡记录，绝不泄露 role-a 看过什么卡
+        var whisperB = BuildPrivateWhisperMessages(package, session, "role-b", [], "我刚才看了什么？");
+        var whisperBBytes = JsonSerializer.SerializeToUtf8Bytes(whisperB, RelaxedJson);
+        AssertContains(whisperBBytes, "你已点开查看的线索卡：角色B绝密船票（id=card-b1）");
+        AssertDoesNotContain(whisperBBytes, "card-a1");
+        AssertDoesNotContain(whisperBBytes, "角色A秘密日记");
+    }
+
+    [Fact]
     public async Task Legacy_sqlite_archive_gets_private_messages_table_without_losing_existing_tables()
     {
         var dbPath = Path.Combine(_root, "legacy.db");

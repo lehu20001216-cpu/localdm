@@ -351,6 +351,90 @@ public static partial class TabletWebHost
             };
         });
 
+        // 按角色记录单人实际点开查看线索卡的回执：只记入 CardInspectedByRole[roleId]，绝不升级写入 PubliclyOpenedCardIds。
+        app.MapPost("/tablet/cards/{cardId}/inspect", async (string cardId, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            if (string.IsNullOrWhiteSpace(cardId)
+                || cardId.Contains('/')
+                || cardId.Contains('\\')
+                || cardId.Contains(".."))
+            {
+                return Results.NotFound();
+            }
+
+            var (valid, body) = await TryReadCardInspectRequestAsync(context.Request, context.RequestAborted);
+            if (!valid || body is null)
+            {
+                return Results.BadRequest();
+            }
+
+            var inspectSource = string.IsNullOrEmpty(body.Source) ? "cards" : body.Source;
+            var (liveId, status, roleId, claimEpoch, generation, reason) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                currentSessionId =>
+                {
+                    var prepStatus = state.PrepareCardInspect(
+                        key,
+                        cardId,
+                        currentSessionId,
+                        requireLiveSession: source is IEpistemicLedgerWriter,
+                        body.ClaimEpoch,
+                        body.SessionId,
+                        body.Generation,
+                        out var preparedRoleId,
+                        out var preparedClaimEpoch,
+                        out var preparedGeneration,
+                        out var preparedLiveId,
+                        out var prepReason);
+                    return (preparedLiveId, prepStatus, preparedRoleId, preparedClaimEpoch, preparedGeneration, prepReason);
+                },
+                context.RequestAborted);
+
+            if (status != TabletSpikeState.CardInspectStatus.Ready)
+            {
+                return status switch
+                {
+                    TabletSpikeState.CardInspectStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                    TabletSpikeState.CardInspectStatus.Conflict => Results.Conflict(new { ok = false, reason }),
+                    _ => Results.NotFound(),
+                };
+            }
+
+            var commitResult = await state.CommitPreparedCardInspectAsync(
+                key,
+                cardId,
+                roleId,
+                claimEpoch,
+                generation,
+                liveId,
+                async () => source is not IEpistemicLedgerWriter ledgerWriter
+                    || await ledgerWriter.RecordCardInspectedByRoleAsync(liveId, roleId, cardId, CancellationToken.None),
+                context.RequestAborted);
+
+            return commitResult switch
+            {
+                TabletSpikeState.CardInspectCommitResult.RoleChanged =>
+                    Results.Conflict(new { ok = false, reason = "StaleClaimEpoch" }),
+                TabletSpikeState.CardInspectCommitResult.PersistenceFailed =>
+                    Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+                _ => Results.Json(new
+                {
+                    ok = true,
+                    cardId,
+                    roleId,
+                    source = inspectSource,
+                    inspected = true,
+                    claimEpoch,
+                }, options: UiJson),
+            };
+        });
+
         // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
         app.MapMethods("/tablet/cards/{cardId}/front", ["GET", "HEAD"], (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
             CardImage(cardId, TabletCardSide.Front, content, state, context, imageScaler));
@@ -987,6 +1071,56 @@ public static partial class TabletWebHost
         long? ExpectedVersion,
         string? SessionId,
         int? Generation);
+
+    private static readonly CardInspectRequest DefaultCardInspectRequest = new();
+
+    private static async Task<(bool Valid, CardInspectRequest? Request)> TryReadCardInspectRequestAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.ContentLength is 0)
+        {
+            return (true, DefaultCardInspectRequest);
+        }
+
+        using var reader = new StreamReader(request.Body, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        var raw = await reader.ReadToEndAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (true, DefaultCardInspectRequest);
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Deserialize<CardInspectRequest>(raw, UiJson);
+            if (payload is null)
+            {
+                return (true, DefaultCardInspectRequest);
+            }
+
+            if (payload.Source is not null && payload.Source is not ("chat" or "whisper" or "cards"))
+            {
+                return (false, null);
+            }
+
+            if (payload.ClaimEpoch is < 0 || payload.Generation is < 0)
+            {
+                return (false, null);
+            }
+
+            return (true, payload);
+        }
+        catch (JsonException)
+        {
+            return (false, null);
+        }
+    }
+
+    private sealed record CardInspectRequest(
+        string? Source = null,
+        long? ClaimEpoch = null,
+        string? SessionId = null,
+        int? Generation = null);
 
     internal static IReadOnlyList<string>? NormalizeAttachedCards(IReadOnlyList<string>? cardIds, string? cardId)
     {

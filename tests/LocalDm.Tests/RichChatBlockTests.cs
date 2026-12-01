@@ -488,6 +488,61 @@ public sealed class RichChatBlockTests : IDisposable
         Assert.Equal(1, Assert.IsType<EntityLinkChatBlock>(allPrivate[2].Blocks![0]).Page);
     }
 
+    [Fact]
+    public async Task Host_sending_clue_cards_to_chat_does_not_auto_record_ledger_until_role_inspects()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = await CreateRichHostAsync(autoRead: false, releasedMaterials: ["M1"]);
+        var host = fixture.Host;
+        var package = host.Session.Package!;
+        var content = new RichTestTabletContent(package);
+
+        // 1. 主持人在公屏和私聊中发卡，未点开前 CardInspectedByRole 与 PubliclyOpenedCardIds 均不得自动记入
+        fixture.Gateway.NextReply = "请看公屏卡。\n〔展示线索：id=pub-m1〕";
+        host.InputText = "看看第一轮公开线索";
+        await host.SendAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+
+        var sessionId = host.Session.Session!.SessionId;
+        fixture.Gateway.NextReply = "这是给你的线索。\n〔展示线索：id=priv-role-a-m1〕";
+        await host.ReplyWhisperAsync(sessionId, "role-a", "给我看线索", ct);
+
+        Assert.Empty(host.Session.Session.EpistemicLedger.CardInspectedByRole);
+        Assert.Empty(host.Session.Session.EpistemicLedger.PubliclyOpenedCardIds);
+
+        // 2. 仅 role-a 通过 inspect 点开放大后，只记入 role-a，不影响 role-b，也不污染 PubliclyOpenedCardIds
+        var feedSource = new CurrentSessionPublicFeedSource(fixture.Store, () => host.Session);
+        var webRoot = Path.Combine(_root, "web-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(webRoot);
+        var app = TabletWebHost.Create(content, feedSource, ["--urls", TabletTestEndpoint.ListenUrl], webRoot);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            using var clientA = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+            };
+            _ = await clientA.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+
+            using var inspectRes = await clientA.PostAsJsonAsync(
+                "/tablet/cards/pub-m1/inspect",
+                new { source = "chat" },
+                ct);
+            Assert.Equal(HttpStatusCode.OK, inspectRes.StatusCode);
+
+            var ledger = host.Session.Session.EpistemicLedger;
+            Assert.Equal(["pub-m1"], ledger.CardInspectedByRole["role-a"].OrderBy(id => id, StringComparer.Ordinal));
+            Assert.False(ledger.CardInspectedByRole.ContainsKey("role-b"));
+            Assert.Empty(ledger.PubliclyOpenedCardIds);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+        }
+    }
+
     private async Task<RichHostFixture> CreateRichHostAsync(bool autoRead, IReadOnlyList<string> releasedMaterials)
     {
         var store = new SessionStore(Path.Combine(_root, "host-" + Guid.NewGuid().ToString("N") + ".db"));

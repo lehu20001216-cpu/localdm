@@ -53,6 +53,21 @@ public sealed class TabletSpikeState
         PersistenceFailed = 2,
     }
 
+    public enum CardInspectStatus
+    {
+        Ready = 0,
+        UnauthorizedRole = 1,
+        NotFound = 2,
+        Conflict = 3,
+    }
+
+    public enum CardInspectCommitResult
+    {
+        Committed = 0,
+        RoleChanged = 1,
+        PersistenceFailed = 2,
+    }
+
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _roleBookProgressGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
@@ -1317,6 +1332,163 @@ public sealed class TabletSpikeState
                 _cardViews[cardId] = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
             }
         }
+    }
+
+    /// <summary>在权威会话与认领锁内校验看卡回执的角色、卡权限与认领代次，但不提前落盘。</summary>
+    public CardInspectStatus PrepareCardInspect(
+        string sessionKey,
+        string cardId,
+        string? authoritativeSessionId,
+        bool requireLiveSession,
+        long? expectedClaimEpoch,
+        string? expectedSessionId,
+        int? expectedGeneration,
+        out string roleId,
+        out long claimEpoch,
+        out int generation,
+        out string liveSessionId,
+        out string? reason)
+    {
+        roleId = string.Empty;
+        claimEpoch = 0;
+        generation = ContentGeneration;
+        liveSessionId = string.Empty;
+        reason = null;
+
+        if (string.IsNullOrWhiteSpace(cardId)
+            || cardId.Contains('/')
+            || cardId.Contains('\\')
+            || cardId.Contains(".."))
+        {
+            return CardInspectStatus.NotFound;
+        }
+
+        lock (_claimGate)
+        {
+            SyncSessionLocked(authoritativeSessionId);
+            generation = ContentGeneration;
+            liveSessionId = _activeSessionId ?? string.Empty;
+
+            var (storyState, activeContent) = ResolveActiveContent();
+            if ((Content is SwitchableTabletContent switching && switching.IsTransitioning)
+                || storyState != TabletStoryState.Ready
+                || activeContent is null)
+            {
+                reason = nameof(TabletQueryFailure.GroupNotReady);
+                return CardInspectStatus.Conflict;
+            }
+
+            if (!TryGetClaimedRoleLocked(sessionKey, out roleId)
+                || !_sessions.TryGetValue(sessionKey, out var session))
+            {
+                reason = "RoleRequired";
+                return CardInspectStatus.UnauthorizedRole;
+            }
+
+            claimEpoch = session.ClaimEpoch;
+
+            if (requireLiveSession && string.IsNullOrEmpty(liveSessionId))
+            {
+                reason = "SessionNotReady";
+                return CardInspectStatus.Conflict;
+            }
+
+            if (expectedClaimEpoch is not null && expectedClaimEpoch.Value != claimEpoch)
+            {
+                reason = "StaleClaimEpoch";
+                return CardInspectStatus.Conflict;
+            }
+
+            if (expectedGeneration is not null && expectedGeneration.Value != generation)
+            {
+                reason = "StaleGeneration";
+                return CardInspectStatus.Conflict;
+            }
+
+            if (expectedSessionId is not null && !string.Equals(expectedSessionId, liveSessionId, StringComparison.Ordinal))
+            {
+                reason = "StaleSession";
+                return CardInspectStatus.Conflict;
+            }
+
+            var card = activeContent.Cards.FirstOrDefault(c => string.Equals(c.CardId, cardId, StringComparison.Ordinal));
+            if (card is null)
+            {
+                return CardInspectStatus.NotFound;
+            }
+
+            if (!card.IsAvailable)
+            {
+                reason = nameof(TabletQueryFailure.GroupNotReady);
+                return CardInspectStatus.Conflict;
+            }
+
+            if (activeContent.RequiresCardGrant(cardId) && !_cardGrants.Contains((cardId, roleId)))
+            {
+                reason = "RoleGrantRequired";
+                return CardInspectStatus.UnauthorizedRole;
+            }
+
+            return CardInspectStatus.Ready;
+        }
+    }
+
+    /// <summary>在认领写门控内复核 claimEpoch、对局与卡权限后，再将看卡回执写入账本。</summary>
+    public async Task<CardInspectCommitResult> CommitPreparedCardInspectAsync(
+        string sessionKey,
+        string cardId,
+        string roleId,
+        long claimEpoch,
+        int generation,
+        string liveSessionId,
+        Func<Task<bool>> persist,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(persist);
+        await _claimMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            lock (_claimGate)
+            {
+                if (!IsPreparedCardInspectCurrentLocked(sessionKey, cardId, roleId, claimEpoch, generation, liveSessionId))
+                {
+                    return CardInspectCommitResult.RoleChanged;
+                }
+            }
+
+            if (!await persist().ConfigureAwait(false))
+            {
+                return CardInspectCommitResult.PersistenceFailed;
+            }
+
+            return CardInspectCommitResult.Committed;
+        }
+        finally
+        {
+            _claimMutationGate.Release();
+        }
+    }
+
+    private bool IsPreparedCardInspectCurrentLocked(
+        string sessionKey,
+        string cardId,
+        string roleId,
+        long claimEpoch,
+        int generation,
+        string liveSessionId)
+    {
+        var (storyState, activeContent) = ResolveActiveContent();
+        return !(Content is SwitchableTabletContent switching && switching.IsTransitioning)
+            && storyState == TabletStoryState.Ready
+            && activeContent is not null
+            && generation == ContentGeneration
+            && string.Equals(_activeSessionId ?? string.Empty, liveSessionId, StringComparison.Ordinal)
+            && _sessions.TryGetValue(sessionKey, out var session)
+            && TryGetClaimedRoleLocked(sessionKey, out var currentRoleId)
+            && string.Equals(currentRoleId, roleId, StringComparison.Ordinal)
+            && session.ClaimEpoch == claimEpoch
+            && activeContent.Cards.Any(card => string.Equals(card.CardId, cardId, StringComparison.Ordinal) && card.IsAvailable)
+            && (!activeContent.RequiresCardGrant(cardId) || _cardGrants.Contains((cardId, roleId)));
     }
 
     /// <summary>同一角色的页数必须完成账本写盘后，才允许下一请求读取推进状态。</summary>

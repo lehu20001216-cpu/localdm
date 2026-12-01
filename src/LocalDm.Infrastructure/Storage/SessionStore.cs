@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
@@ -105,7 +106,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
             ? session
             : session with
             {
-                EpistemicLedger = JsonSerializer.Deserialize<EpistemicLedger>(ledgerJson) ?? EpistemicLedger.Empty,
+                EpistemicLedger = NormalizeLedger(JsonSerializer.Deserialize<EpistemicLedger>(ledgerJson)),
             };
     }
 
@@ -319,17 +320,19 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
                 }
             }
 
-            var ledgerToPersist = ledger;
+            var ledgerToPersist = NormalizeLedger(ledger);
+            string? currentJson = null;
             await using (var current = connection.CreateCommand())
             {
                 current.Transaction = transaction;
                 current.CommandText = "SELECT ledger_json FROM epistemic_ledger WHERE session_id = $id";
                 current.Parameters.AddWithValue("$id", sessionId);
-                if (await current.ExecuteScalarAsync(cancellationToken) is string currentJson)
+                if (await current.ExecuteScalarAsync(cancellationToken) is string existingJson)
                 {
-                    var currentLedger = JsonSerializer.Deserialize<EpistemicLedger>(currentJson) ?? EpistemicLedger.Empty;
-                    var openedCards = ledger.PubliclyOpenedCardIds;
-                    var cardVersions = ledger.PublicCardVersionsById;
+                    currentJson = existingJson;
+                    var currentLedger = NormalizeLedger(JsonSerializer.Deserialize<EpistemicLedger>(existingJson));
+                    var openedCards = ledgerToPersist.PubliclyOpenedCardIds;
+                    var cardVersions = ledgerToPersist.PublicCardVersionsById;
                     foreach (var (cardId, currentVersion) in currentLedger.PublicCardVersionsById)
                     {
                         if (cardVersions.GetValueOrDefault(cardId) <= currentVersion)
@@ -341,12 +344,23 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
                         }
                     }
 
-                    ledgerToPersist = ledger with
+                    var inspectedByRole = MergeInspectedCards(
+                        currentLedger.CardInspectedByRole,
+                        ledgerToPersist.CardInspectedByRole);
+
+                    ledgerToPersist = ledgerToPersist with
                     {
                         PubliclyOpenedCardIds = openedCards,
                         PublicCardVersionsById = cardVersions,
+                        CardInspectedByRole = inspectedByRole,
                     };
                 }
+            }
+
+            var nextJson = JsonSerializer.Serialize(ledgerToPersist);
+            if (string.Equals(nextJson, currentJson, StringComparison.Ordinal))
+            {
+                return true;
             }
 
             await using var command = connection.CreateCommand();
@@ -355,7 +369,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
                 "INSERT INTO epistemic_ledger (session_id, ledger_json) VALUES ($id, $json) " +
                 "ON CONFLICT (session_id) DO UPDATE SET ledger_json = excluded.ledger_json";
             command.Parameters.AddWithValue("$id", sessionId);
-            command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(ledgerToPersist));
+            command.Parameters.AddWithValue("$json", nextJson);
             await command.ExecuteNonQueryAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return true;
@@ -1293,6 +1307,88 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         var connection = new SqliteConnection(builder.ToString());
         await connection.OpenAsync(cancellationToken);
         return connection;
+    }
+
+    private static EpistemicLedger NormalizeLedger(EpistemicLedger? raw)
+    {
+        if (raw is null)
+        {
+            return EpistemicLedger.Empty;
+        }
+
+        var inspected = NormalizeInspectedCards(raw.CardInspectedByRole);
+        return raw with
+        {
+            PubliclyOpenedCardIds = raw.PubliclyOpenedCardIds ?? ImmutableHashSet.Create<string>(StringComparer.Ordinal),
+            PublicCardVersionsById = raw.PublicCardVersionsById ?? ImmutableDictionary.Create<string, long>(StringComparer.Ordinal),
+            RoleBookProgressByRole = raw.RoleBookProgressByRole ?? ImmutableDictionary.Create<string, int>(StringComparer.Ordinal),
+            CardInspectedByRole = inspected,
+            DeclaredFacts = raw.DeclaredFacts.IsDefault ? ImmutableArray<string>.Empty : raw.DeclaredFacts,
+        };
+    }
+
+    private static ImmutableDictionary<string, ImmutableHashSet<string>> NormalizeInspectedCards(
+        ImmutableDictionary<string, ImmutableHashSet<string>>? source)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.Ordinal);
+        }
+
+        var builder = ImmutableDictionary.CreateBuilder<string, ImmutableHashSet<string>>(StringComparer.Ordinal);
+        foreach (var (roleId, cards) in source)
+        {
+            if (string.IsNullOrWhiteSpace(roleId) || cards is null || cards.Count == 0)
+            {
+                continue;
+            }
+
+            var normalizedCards = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+            foreach (var cardId in cards)
+            {
+                if (!string.IsNullOrWhiteSpace(cardId))
+                {
+                    normalizedCards.Add(cardId);
+                }
+            }
+
+            if (normalizedCards.Count > 0)
+            {
+                builder[roleId] = normalizedCards.ToImmutable();
+            }
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private static ImmutableDictionary<string, ImmutableHashSet<string>> MergeInspectedCards(
+        ImmutableDictionary<string, ImmutableHashSet<string>> existing,
+        ImmutableDictionary<string, ImmutableHashSet<string>> incoming)
+    {
+        if (existing.Count == 0)
+        {
+            return incoming;
+        }
+
+        if (incoming.Count == 0)
+        {
+            return existing;
+        }
+
+        var builder = existing.ToBuilder();
+        foreach (var (roleId, cards) in incoming)
+        {
+            if (cards.Count == 0)
+            {
+                continue;
+            }
+
+            builder[roleId] = builder.TryGetValue(roleId, out var current)
+                ? current.Union(cards)
+                : cards;
+        }
+
+        return builder.ToImmutable();
     }
 
     private static string LoadSchema() => SqliteSchemaSql.Text;
