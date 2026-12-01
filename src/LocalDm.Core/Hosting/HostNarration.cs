@@ -405,6 +405,13 @@ public static class HostNarration
             : "真相状态：未揭秘 —— 不得说出或暗示真相。");
         builder.AppendLine($"软件配置的模型：{(string.IsNullOrWhiteSpace(modelId) ? "未配置" : modelId.Trim())}");
 
+        var ledger = session.EpistemicLedger;
+        builder.AppendLine("【公开认知账本】");
+        builder.AppendLine($"已翻开的公开线索卡 ID：{(ledger.PubliclyOpenedCardIds.Count == 0 ? "无" : string.Join("、", ledger.PubliclyOpenedCardIds.OrderBy(id => id, StringComparer.Ordinal)))}");
+        builder.AppendLine($"角色本已拆封页数：{(ledger.RoleBookProgressByRole.Count == 0 ? "无" : string.Join("、", ledger.RoleBookProgressByRole.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => $"{item.Key}：{item.Value} 页")))}");
+        builder.AppendLine($"当前环节已进行：{ledger.PhaseElapsedSeconds.ToString(CultureInfo.InvariantCulture)} 秒");
+        builder.AppendLine($"桌上明确事实：{(ledger.DeclaredFacts.IsDefaultOrEmpty ? "无" : string.Join("；", ledger.DeclaredFacts))}");
+
         return builder.ToString();
     }
 

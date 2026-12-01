@@ -24,6 +24,7 @@ public sealed class SessionViewModel : ObservableObject
     private bool _busy;
     private bool _narrationBusy;
     private bool _correctingVote;
+    private EpistemicLedger _epistemicLedger = EpistemicLedger.Empty;
 
     public SessionViewModel(CommandDispatcher dispatcher)
     {
@@ -210,6 +211,7 @@ public sealed class SessionViewModel : ObservableObject
                     }).ToArray(),
                 },
             }).ToArray(),
+            EpistemicLedger = _epistemicLedger,
             // 投影里没有 ResumeState，但「投影里有真相」就等价于「已解锁」。
             // 暂停态下必须把这件事带回去：否则真相会从提示词里消失，
             // 而屏幕上还明明白白显示着真相 —— 那是模型与界面各说各话。
@@ -537,6 +539,7 @@ public sealed class SessionViewModel : ObservableObject
     {
         _package = null;
         _projection = null;
+        _epistemicLedger = EpistemicLedger.Empty;
         _correctingVote = false;
         PhaseRail.Clear();
         PhaseConditions.Clear();
@@ -557,8 +560,20 @@ public sealed class SessionViewModel : ObservableObject
     {
         _correctingVote = false;
         _package = package;
+        _epistemicLedger = session.EpistemicLedger;
         _projection = PublicSessionProjector.Project(package, session);
         RefreshView(package, _projection);
+    }
+
+    public void SetEpistemicLedger(string sessionId, EpistemicLedger ledger)
+    {
+        if (!string.Equals(_projection?.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _epistemicLedger = ledger;
+        OnPropertyChanged(nameof(Session));
     }
 
     /// <summary>

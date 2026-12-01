@@ -247,6 +247,12 @@ public static partial class TabletWebHost
                 liveId =>
                 {
                     var identity = state.CaptureTaskIdentity(liveId);
+                    if (source is IEpistemicLedgerReader ledgerReader &&
+                        ledgerReader.ReadCurrentEpistemicLedger(liveId) is { } ledger)
+                    {
+                        state.RestorePublicCardViews(liveId, ledger);
+                    }
+
                     var (storyState, storyTitle, publicSynopsis, roles) = content is SwitchableTabletContent switchable
                         ? switchable.Snapshot is var snap
                             ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.PublicSynopsis, snap.Inner?.Roles ?? [])
@@ -292,10 +298,16 @@ public static partial class TabletWebHost
                 return Results.BadRequest();
             }
 
-            var (status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
+            var (liveId, status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
                 source,
-                liveId =>
+                currentSessionId =>
                 {
+                    if (source is IEpistemicLedgerReader ledgerReader &&
+                        ledgerReader.ReadCurrentEpistemicLedger(currentSessionId) is { } ledger)
+                    {
+                        state.RestorePublicCardViews(currentSessionId, ledger);
+                    }
+
                     var result = state.TryUpdateCardView(
                         key,
                         cardId,
@@ -304,15 +316,27 @@ public static partial class TabletWebHost
                         body.ExpectedVersion!.Value,
                         body.SessionId!,
                         body.Generation!.Value,
-                        liveId,
+                        currentSessionId,
                         out var upd,
                         out var cur,
                         out var rsn);
-                    return (result, upd, cur, rsn);
+                    return (currentSessionId, result, upd, cur, rsn);
                 },
                 context.RequestAborted);
 
-            if (status == TabletSpikeState.CardViewUpdateStatus.Updated) state.RaiseChanged();
+            if (status == TabletSpikeState.CardViewUpdateStatus.Updated)
+            {
+                state.RaiseChanged();
+                if (source is IEpistemicLedgerWriter ledgerWriter && updated is not null)
+                {
+                    await ledgerWriter.SetPublicCardOpenedAsync(
+                        liveId,
+                        cardId,
+                        updated.Seen,
+                        updated.Version,
+                        CancellationToken.None);
+                }
+            }
             return status switch
             {
                 TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
@@ -408,14 +432,16 @@ public static partial class TabletWebHost
         // 客户端不能传别人的角色；没有会话或没认领就什么都不给。
         app.MapGet("/tablet/role/book", (TabletSpikeState state, HttpContext context) =>
         {
-            var role = SessionRoleWithContent(state, context, out var activeContent);
-            if (role is null)
+            if (!state.TryGetRoleBookSnapshot(
+                    TabletSessions.KeyFor(context),
+                    out var role,
+                    out var activeContent,
+                    out var book,
+                    out var openedPages))
             {
                 return Results.NotFound();
             }
 
-            var book = activeContent.RoleBooks[role.RoleId];
-            var openedPages = state.Session(TabletSessions.KeyFor(context)!).OpenedPages;
             var filterByOpened = book.SourcePageAssetIds.Count > 0;
 
             return Results.Json(new
@@ -457,20 +483,58 @@ public static partial class TabletWebHost
 
         // 翻开原稿第 page 页：只能翻紧接着的下一页，否则 409。
         // 原图接口不按翻开进度拦（导出 PDF 要全部页），盖页只在平板上做。
-        app.MapPost("/tablet/role/open/{page:int}", (int page, TabletSpikeState state, HttpContext context) =>
+        app.MapPost("/tablet/role/open/{page:int}", async (int page, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
         {
-            if (SessionRole(state, context) is null)
-            {
-                return Results.NotFound();
-            }
-
             var key = TabletSessions.KeyFor(context)!;
-            if (!state.OpenPage(key, page))
+            while (true)
             {
-                return Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages });
-            }
+                var role = SessionRole(state, context);
+                if (role is null)
+                {
+                    return Results.NotFound();
+                }
 
-            return Results.Json(new { opened = true, openedPages = page });
+                var (retryWithCurrentRole, response) = await state.WithRoleBookProgressLockAsync<(bool, IResult?)>(role.RoleId, async () =>
+                {
+                    var (liveId, preparation, claimEpoch) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
+                    {
+                        var result = state.PrepareRoleBookPage(key, role.RoleId, page, out var epoch);
+                        return (currentSessionId, result, epoch);
+                    }, context.RequestAborted);
+                    if (preparation == TabletSpikeState.RoleBookPagePreparation.RoleChanged)
+                    {
+                        return (true, null);
+                    }
+
+                    if (preparation != TabletSpikeState.RoleBookPagePreparation.Ready)
+                    {
+                        return (false, Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages }));
+                    }
+
+                    var commitResult = await state.CommitPreparedRoleBookPageAsync(
+                        key,
+                        page,
+                        role.RoleId,
+                        claimEpoch,
+                        async () => source is not IEpistemicLedgerWriter ledgerWriter
+                            || await ledgerWriter.SetRoleBookPageProgressAsync(liveId, role.RoleId, page, CancellationToken.None),
+                        context.RequestAborted);
+
+                    return commitResult switch
+                    {
+                        TabletSpikeState.RoleBookPageCommitResult.RoleChanged =>
+                            (false, Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages })),
+                        TabletSpikeState.RoleBookPageCommitResult.PersistenceFailed =>
+                            (false, Results.StatusCode(StatusCodes.Status503ServiceUnavailable)),
+                        _ => (false, Results.Json(new { opened = true, openedPages = page })),
+                    };
+                }, context.RequestAborted);
+
+                if (!retryWithCurrentRole)
+                {
+                    return response!;
+                }
+            }
         });
 
         // 阅读进度：按角色与会话保存，刷新、改字号、横竖屏切换后都能回到读到的位置。

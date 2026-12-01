@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
 using LocalDm.Core.Diagnostics;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -38,10 +39,26 @@ public sealed class TabletSpikeState
         InvalidRequest = 4,
     }
 
+    public enum RoleBookPagePreparation
+    {
+        Ready = 0,
+        RoleChanged = 1,
+        Rejected = 2,
+    }
+
+    public enum RoleBookPageCommitResult
+    {
+        Committed = 0,
+        RoleChanged = 1,
+        PersistenceFailed = 2,
+    }
+
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _roleBookProgressGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
+    private readonly SemaphoreSlim _claimMutationGate = new(1, 1);
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
     private readonly object _grantPersistenceGate = new();
     private readonly object _adminPersistenceGate = new();
@@ -72,11 +89,7 @@ public sealed class TabletSpikeState
         if (content is SwitchableTabletContent switchable)
         {
             // 换剧本：所有设备的认领与阅读状态一并清掉，页面自动回到选角色页或等待页。
-            switchable.Changed += () =>
-            {
-                ResetAll();
-                RaiseChanged();
-            };
+            switchable.Changed += () => _ = ResetAllAndRaiseChangedAsync();
         }
     }
 
@@ -201,25 +214,32 @@ public sealed class TabletSpikeState
     /// <summary>当前剧本状态；合成探针与真实包始终是 Ready。</summary>
     public TabletStoryState StoryState => Content.StoryState;
 
-    private void ResetAll()
+    private async Task ResetAllAndRaiseChangedAsync()
     {
-        lock (_claimGate)
+        await _claimMutationGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            Interlocked.Increment(ref _contentGeneration);
-            foreach (var session in _sessions.Values)
+            lock (_claimGate)
             {
-                session.RoleId = null;
-                session.SelectedCardId = null;
-                session.ReadingOffset = 0;
-                session.OpenedPages = 0;
-                session.Settings = session.Settings with { SourcePageNumber = 1 };
-            }
+                Interlocked.Increment(ref _contentGeneration);
+                foreach (var session in _sessions.Values)
+                {
+                    session.RoleId = null;
+                    session.SelectedCardId = null;
+                    session.ReadingOffset = 0;
+                    session.OpenedPages = 0;
+                    session.Settings = session.Settings with { SourcePageNumber = 1 };
+                }
 
-            _cardViews.Clear();
-            _cardGrants.Clear();
-            _activeSessionId = null;
-            _startedSessionId = null;
+                _cardViews.Clear();
+                _cardGrants.Clear();
+                _activeSessionId = null;
+                _startedSessionId = null;
+            }
         }
+        finally { _claimMutationGate.Release(); }
+
+        RaiseChanged();
     }
 
     /// <summary>内容来源：合成探针或真实剧本包。</summary>
@@ -308,6 +328,38 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             return TryGetClaimedRoleLocked(sessionKey, out var roleId) ? roleId : null;
+        }
+    }
+
+    /// <summary>角色本路由所需身份、内容、书本与翻页数的一次原子快照。</summary>
+    public bool TryGetRoleBookSnapshot(
+        string? sessionKey,
+        out TabletRole role,
+        out ITabletContent activeContent,
+        out RoleBookText book,
+        out int openedPages)
+    {
+        role = null!;
+        activeContent = null!;
+        book = null!;
+        openedPages = 0;
+        lock (_claimGate)
+        {
+            if (string.IsNullOrEmpty(sessionKey) || !_sessions.TryGetValue(sessionKey, out var session)) return false;
+            var (storyState, content) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || content is null ||
+                session.RoleId is not { } roleId ||
+                !content.RoleBooks.TryGetValue(roleId, out var claimedBook) ||
+                content.Roles.FirstOrDefault(candidate => string.Equals(candidate.RoleId, roleId, StringComparison.Ordinal)) is not { } claimedRole)
+            {
+                return false;
+            }
+
+            role = claimedRole;
+            activeContent = content;
+            book = claimedBook;
+            openedPages = session.OpenedPages;
+            return true;
         }
     }
 
@@ -489,40 +541,45 @@ public sealed class TabletSpikeState
 
     public ClaimResult TryClaimDetailed(string key, string? roleId)
     {
-        lock (_claimGate)
+        _claimMutationGate.Wait();
+        try
         {
-            var (storyState, activeContent) = ResolveActiveContent();
-            if (activeContent is null
-                || storyState != TabletStoryState.Ready
-                || string.IsNullOrEmpty(roleId)
-                || activeContent.Roles.All(r => r.RoleId != roleId))
+            lock (_claimGate)
             {
-                return ClaimResult.NotFound;
-            }
+                var (storyState, activeContent) = ResolveActiveContent();
+                if (activeContent is null
+                    || storyState != TabletStoryState.Ready
+                    || string.IsNullOrEmpty(roleId)
+                    || activeContent.Roles.All(r => r.RoleId != roleId))
+                {
+                    return ClaimResult.NotFound;
+                }
 
-            var current = Session(key).RoleId;
-            if (string.Equals(current, roleId, StringComparison.Ordinal))
-            {
+                var current = Session(key).RoleId;
+                if (string.Equals(current, roleId, StringComparison.Ordinal))
+                {
+                    return ClaimResult.Claimed;
+                }
+
+                var taken = _sessions.Values.Any(s => string.Equals(s.RoleId, roleId, StringComparison.Ordinal));
+                if (taken)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
+                    return ClaimResult.Taken;
+                }
+
+                var session = Session(key);
+                session.RoleId = roleId;
+                // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
+                session.SelectedCardId = null;
+                session.ReadingOffset = 0;
+                session.OpenedPages = 0;
+                session.Settings = session.Settings with { SourcePageNumber = 1 };
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
                 return ClaimResult.Claimed;
             }
-
-            var taken = _sessions.Values.Any(s => string.Equals(s.RoleId, roleId, StringComparison.Ordinal));
-            if (taken)
-            {
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
-                return ClaimResult.Taken;
-            }
-
-            var session = Session(key);
-            session.RoleId = roleId;
-            // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
-            session.SelectedCardId = null;
-            session.ReadingOffset = 0;
-            session.OpenedPages = 0;
-            session.Settings = session.Settings with { SourcePageNumber = 1 };
-            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
-            return ClaimResult.Claimed;
         }
+        finally { _claimMutationGate.Release(); }
     }
 
     /// <summary>认领角色：被别人抢先认领时返回 false，界面提示重选。</summary>
@@ -531,20 +588,29 @@ public sealed class TabletSpikeState
 
     public void Release(string key)
     {
-        lock (_claimGate)
+        _claimMutationGate.Wait();
+        try
         {
-            var session = Session(key);
-            if (session.RoleId is { } held)
+            lock (_claimGate)
             {
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 放开 {held}");
+                ReleaseLocked(key, Session(key));
             }
-
-            session.RoleId = null;
-            session.SelectedCardId = null;
-            session.ReadingOffset = 0;
-            session.OpenedPages = 0;
-            session.Settings = session.Settings with { SourcePageNumber = 1 };
         }
+        finally { _claimMutationGate.Release(); }
+    }
+
+    private static void ReleaseLocked(string key, SessionEntry session)
+    {
+        if (session.RoleId is { } held)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 放开 {held}");
+        }
+
+        session.RoleId = null;
+        session.SelectedCardId = null;
+        session.ReadingOffset = 0;
+        session.OpenedPages = 0;
+        session.Settings = session.Settings with { SourcePageNumber = 1 };
     }
 
     /// <summary>
@@ -898,21 +964,48 @@ public sealed class TabletSpikeState
     public void ReleaseRole(string roleId)
     {
         LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"电脑上释放 {roleId}");
+        _claimMutationGate.Wait();
+        try
+        {
+            ReleaseRoleLocked(roleId);
+        }
+        finally { _claimMutationGate.Release(); }
+    }
+
+    public async Task ReleaseRoleAsync(string roleId)
+    {
+        LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"电脑上释放 {roleId}");
+        await _claimMutationGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            ReleaseRoleLocked(roleId);
+        }
+        finally { _claimMutationGate.Release(); }
+    }
+
+    private void ReleaseRoleLocked(string roleId)
+    {
         lock (_claimGate)
         {
             foreach (var (key, session) in _sessions)
             {
                 if (string.Equals(session.RoleId, roleId, StringComparison.Ordinal))
                 {
-                    Release(key);
+                    ReleaseLocked(key, session);
                 }
             }
         }
     }
 
     /// <summary>翻开第 page 页：只有紧接着的下一页能翻，返回是否翻开。</summary>
-    public bool OpenPage(string key, int page)
+    public bool OpenPage(string key, int page) => OpenPage(key, page, out _);
+
+    public bool OpenPage(string key, int page, out string? roleId) => OpenPage(key, page, out roleId, out _);
+
+    public bool OpenPage(string key, int page, out string? roleId, out long claimEpoch)
     {
+        roleId = null;
+        claimEpoch = 0;
         lock (_claimGate)
         {
             var session = Session(key);
@@ -926,8 +1019,87 @@ public sealed class TabletSpikeState
             }
 
             session.OpenedPages = page;
+            roleId = session.RoleId;
+            claimEpoch = session.ClaimEpoch;
             return true;
         }
+    }
+
+    /// <summary>在角色页锁内校验下一页，但不提前暴露尚未写盘的进度。</summary>
+    public RoleBookPagePreparation PrepareRoleBookPage(
+        string key,
+        string expectedRoleId,
+        int page,
+        out long claimEpoch)
+    {
+        lock (_claimGate)
+        {
+            var session = Session(key);
+            claimEpoch = session.ClaimEpoch;
+            if (!string.Equals(session.RoleId, expectedRoleId, StringComparison.Ordinal))
+            {
+                return RoleBookPagePreparation.RoleChanged;
+            }
+
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null ||
+                session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book) ||
+                page < 1 || page > book.SourcePageAssetIds.Count ||
+                page != session.OpenedPages + 1)
+            {
+                return RoleBookPagePreparation.Rejected;
+            }
+
+            return RoleBookPagePreparation.Ready;
+        }
+    }
+
+    /// <summary>在账本写盘与内存翻页之间串行化认领变化，并在持久化前复核准备时捕获的认领代次。</summary>
+    public async Task<RoleBookPageCommitResult> CommitPreparedRoleBookPageAsync(
+        string key,
+        int page,
+        string roleId,
+        long claimEpoch,
+        Func<Task<bool>> persist,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(persist);
+        await _claimMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            lock (_claimGate)
+            {
+                if (!IsPreparedRoleBookPageCurrentLocked(key, page, roleId, claimEpoch))
+                {
+                    return RoleBookPageCommitResult.RoleChanged;
+                }
+            }
+
+            if (!await persist().ConfigureAwait(false)) return RoleBookPageCommitResult.PersistenceFailed;
+
+            lock (_claimGate)
+            {
+                _sessions[key].OpenedPages = page;
+            }
+
+            return RoleBookPageCommitResult.Committed;
+        }
+        finally { _claimMutationGate.Release(); }
+    }
+
+    private bool IsPreparedRoleBookPageCurrentLocked(string key, int page, string roleId, long claimEpoch)
+    {
+        var (storyState, activeContent) = ResolveActiveContent();
+        return (Content is not SwitchableTabletContent switching || !switching.IsTransitioning)
+            && storyState == TabletStoryState.Ready
+            && activeContent is not null
+            && _sessions.TryGetValue(key, out var session)
+            && string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
+            && session.ClaimEpoch == claimEpoch
+            && activeContent.RoleBooks.TryGetValue(roleId, out var book)
+            && page >= 1
+            && page <= book.SourcePageAssetIds.Count
+            && session.OpenedPages + 1 == page;
     }
 
     /// <summary>检测到新对局 sessionId 切换（或对局清空）时清掉上一局线索卡的共享状态。</summary>
@@ -1077,6 +1249,40 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             return new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>服务重建后用存档账本恢复平板卡片状态与版本基线。</summary>
+    public void RestorePublicCardViews(string sessionId, EpistemicLedger ledger)
+    {
+        lock (_claimGate)
+        {
+            SyncSessionLocked(sessionId);
+            foreach (var cardId in ledger.PubliclyOpenedCardIds.Union(ledger.PublicCardVersionsById.Keys))
+            {
+                var version = ledger.PublicCardVersionsById.GetValueOrDefault(cardId);
+                if (_cardViews.TryGetValue(cardId, out var current) && current.Version > version)
+                {
+                    continue;
+                }
+
+                _cardViews[cardId] = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
+            }
+        }
+    }
+
+    /// <summary>同一角色的页数必须完成账本写盘后，才允许下一请求读取推进状态。</summary>
+    public async Task<T> WithRoleBookProgressLockAsync<T>(string roleId, Func<Task<T>> action, CancellationToken cancellationToken)
+    {
+        var gate = _roleBookProgressGates.GetOrAdd(roleId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 

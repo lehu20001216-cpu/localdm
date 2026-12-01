@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace LocalDm.Core.Domain;
 
 /// <summary>
@@ -41,6 +43,9 @@ public sealed record Session
     /// <summary>每次真正进入投票环节（开局、推进、退回）递增，暂停/恢复等不改变该序号。</summary>
     public int VoteRoundSequence { get; init; }
 
+    /// <summary>公共事实与材料进度账本，不包含任何卡面或角色本文字。</summary>
+    public EpistemicLedger EpistemicLedger { get; init; } = EpistemicLedger.Empty;
+
     public void ValidateBindings(string packageId, string packageVersion, string manifestHash)
     {
         if (!string.Equals(PackageId, packageId, StringComparison.Ordinal)
@@ -52,6 +57,30 @@ public sealed record Session
                 "这份存档绑定的剧本内容与当前包不一致（来源或流程被改写过）。请用原来的冻结包继续这一局。");
         }
     }
+}
+
+/// <summary>供主持上下文使用的公共认知与进度记录。</summary>
+public sealed record EpistemicLedger
+{
+    public static EpistemicLedger Empty { get; } = new();
+
+    /// <summary>已公开翻开的线索卡 ID；不保存卡面正文。</summary>
+    public ImmutableHashSet<string> PubliclyOpenedCardIds { get; init; } =
+        ImmutableHashSet.Create<string>(StringComparer.Ordinal);
+
+    /// <summary>每张公开线索卡的状态版本；拒绝更早的锁外写入覆盖较新的卡片状态。</summary>
+    public ImmutableDictionary<string, long> PublicCardVersionsById { get; init; } =
+        ImmutableDictionary.Create<string, long>(StringComparer.Ordinal);
+
+    /// <summary>每个角色本已拆封的页数；不保存角色本正文。</summary>
+    public ImmutableDictionary<string, int> RoleBookProgressByRole { get; init; } =
+        ImmutableDictionary.Create<string, int>(StringComparer.Ordinal);
+
+    /// <summary>当前环节已进行秒数。</summary>
+    public long PhaseElapsedSeconds { get; init; }
+
+    /// <summary>玩家在桌上明确说出的公共事实。</summary>
+    public ImmutableArray<string> DeclaredFacts { get; init; } = ImmutableArray<string>.Empty;
 }
 
 /// <summary>某一轮投票的汇总结果：绑定到具体环节，不与其它轮次混用。</summary>
