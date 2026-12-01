@@ -211,6 +211,14 @@ export class TabletApi {
     });
   }
 
+  async notifySpeechStarted(identity: {
+    sessionId: string | null;
+    generation: number | null;
+    roleId: string | null;
+  }): Promise<HttpResponseLike> {
+    return this.post('/tablet/say/started', identity);
+  }
+
   async json<T = Record<string, unknown>>(path: string): Promise<T | null> {
     const response = await this.get(path);
     if (response.status !== 200) return null;

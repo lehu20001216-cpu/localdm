@@ -217,6 +217,11 @@ export function TalkScreen() {
       }
       recorder.record();
       recordingRef.current = 'recording';
+      void identity.api.notifySpeechStarted({
+        sessionId: identity.sessionId,
+        generation: identity.generation,
+        roleId: identity.roleId,
+      }).catch(() => {});
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (e) {
       const cancelled = wasCancelled() || !current();

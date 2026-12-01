@@ -55,6 +55,9 @@ public interface ITabletSpeech
         isCurrent(null) ? SubmitAsync(roleName, text) :
             Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession));
 
+    /// <summary>玩家开始开口时取消后台主动生成。</summary>
+    void PlayerStartedSpeaking() { }
+
     /// <summary>打断当前的朗读。若正在朗读则打断并返回 true；否则返回 false。</summary>
     bool StopSpeaking();
 }

@@ -55,6 +55,47 @@ public static partial class TabletWebHost
                 statusCode: result.HttpStatus);
         });
 
+        app.MapPost("/tablet/say/started", async (
+            ITabletSpeech speech,
+            TabletSpikeState state,
+            IPublicFeedSource source,
+            HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            var identity = source is IAuthoritativeSessionSource
+                ? await invokeWithAuthoritativeSessionAsync(source,
+                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
+                : state.CaptureCurrentTaskIdentity(key);
+            if (identity.RoleId is null)
+            {
+                return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色。" }, statusCode: 403);
+            }
+
+            SpeechStartedRequest? request;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<SpeechStartedRequest>(UiJson, context.RequestAborted);
+            }
+            catch
+            {
+                request = null;
+            }
+
+            if (request?.SessionId is null || request.Generation is null || string.IsNullOrWhiteSpace(request.RoleId))
+            {
+                return Results.BadRequest(new { ok = false, code = "INVALID_REQUEST" });
+            }
+            if (request.SessionId != identity.SessionId || request.Generation != identity.Generation || request.RoleId != identity.RoleId
+                || !state.IsTaskIdentityCurrent(identity, key))
+            {
+                return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步。" }, statusCode: 409);
+            }
+
+            speech.PlayerStartedSpeaking();
+            return Results.Accepted();
+        });
+
         // 平板流程控制：必须携带确认时的权威上下文（SessionId, ContentGeneration, PhaseId, ExpectedRevision, OperationId）。
         app.MapPost("/tablet/flow", async (
             TabletSpikeState state,
@@ -283,4 +324,6 @@ public static partial class TabletWebHost
         string? PhaseId,
         int? ExpectedRevision,
         string? VoteRoundId);
+
+    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId);
 }

@@ -105,6 +105,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public bool IsRunning => _server is not null;
     public IReadOnlyList<string> FloorQueue => _server is null ? [] : _server.Services.GetRequiredService<TabletFloorQueue>()
         .Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.Select(r => r.DisplayName).ToArray();
+    public TabletRole? CurrentPrioritySpeaker => _server is null || _floorQueue is null
+        ? null
+        : _floorQueue.Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.FirstOrDefault();
     public string LocalUrl { get; private set; } = string.Empty;
     public string StoryTitle => _package?.Title ?? "尚未打开剧本";
 

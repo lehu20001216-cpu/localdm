@@ -44,6 +44,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _proactiveRunCts;
     private DateTimeOffset? _proactiveRetryAfter;
     private TabletRole? _pendingPrioritySpeaker;
+    private Func<TabletRole?>? _prioritySpeakerSource;
     private bool _proactiveSpeaking;
 
     /// <summary>
@@ -1202,30 +1203,53 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>平板举手队首变更时优先邀请该角色发言。</summary>
-    public void OnPrioritySpeakerChanged(TabletRole? speaker)
-    {
-        DispatchToUi(() =>
-        {
-            if (_pendingPrioritySpeaker?.RoleId == speaker?.RoleId)
-            {
-                return;
-            }
+    public void SetPrioritySpeakerSource(Func<TabletRole?> source) => _prioritySpeakerSource = source;
 
-            CancelProactiveAndYield(clearPrioritySpeaker: false);
-            lock (_proactiveGate)
-            {
-                _pendingPrioritySpeaker = speaker;
-                _proactiveRetryAfter = null;
-            }
-            if (speaker is not null)
-            {
-                _ = RunProactiveTurnAsync(urgent: true, speaker);
-            }
-        });
+    public void OnPrioritySpeakerChanged(TabletRole? speaker) => DispatchToUi(() => UpdatePrioritySpeaker(speaker));
+
+    private void UpdatePrioritySpeaker(TabletRole? speaker)
+    {
+        if (_pendingPrioritySpeaker?.RoleId == speaker?.RoleId)
+        {
+            return;
+        }
+
+        CancelProactiveAndYield(clearPrioritySpeaker: false);
+        lock (_proactiveGate)
+        {
+            _pendingPrioritySpeaker = speaker;
+            _proactiveRetryAfter = null;
+        }
+        if (speaker is not null)
+        {
+            _ = RunProactiveTurnAsync(urgent: true, speaker);
+        }
     }
 
     private Task RunProactiveCheckAsync()
     {
+        if (_prioritySpeakerSource is { } source)
+        {
+            var currentSpeaker = source();
+            bool needsSync;
+            lock (_proactiveGate)
+            {
+                needsSync = _proactiveRunCts is null
+                    && _pendingPrioritySpeaker?.RoleId != currentSpeaker?.RoleId;
+            }
+
+            if (needsSync)
+            {
+                UpdatePrioritySpeaker(currentSpeaker);
+                return Task.CompletedTask;
+            }
+
+            if (currentSpeaker is not null)
+            {
+                return RunProactiveTurnAsync(urgent: true, currentSpeaker);
+            }
+        }
+
         TabletRole? speaker;
         lock (_proactiveGate) speaker = _pendingPrioritySpeaker;
         return RunProactiveTurnAsync(speaker is not null, speaker);
@@ -1238,7 +1262,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var session = _session.Session;
         if (proactiveDirector is null || package is null || session is null
             || _session.Busy || IsBusy || IsListening || _dictationBusy || HasPendingCorrection
-            || (!urgent && !proactiveDirector.CanForecast(DateTimeOffset.UtcNow)))
+            || !proactiveDirector.CanForecast(DateTimeOffset.UtcNow, urgent))
         {
             return;
         }
@@ -1445,6 +1469,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _tts?.Stop();
         }
     }
+
+    public void CancelProactiveForTabletSpeech() => CancelProactiveAndYield();
 
     private TimeSpan ForecastRetryDelay
     {

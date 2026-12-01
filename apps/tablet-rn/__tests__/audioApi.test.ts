@@ -37,4 +37,21 @@ describe('音频上传协议', () => {
 
     expect(contentType).toBe('audio/L16; rate=16000; channels=1');
   });
+
+  test('录音开始时先发送带当前身份的轻量开口信号', async () => {
+    let url = '';
+    let request: Parameters<FetchLike>[1] | undefined;
+    const api = new TabletApi('http://pc/', 'device', async (input, init) => {
+      url = input;
+      request = init;
+      return response();
+    });
+
+    await api.notifySpeechStarted({ sessionId: 'session-1', generation: 3, roleId: 'r1' });
+
+    expect(url).toBe('http://pc/tablet/say/started');
+    expect(request?.method).toBe('POST');
+    expect(request?.headers?.['content-type']).toBe('application/json');
+    expect(request?.body).toBe(JSON.stringify({ sessionId: 'session-1', generation: 3, roleId: 'r1' }));
+  });
 });

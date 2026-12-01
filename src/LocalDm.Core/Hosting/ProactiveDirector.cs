@@ -81,12 +81,7 @@ public sealed class ProactiveDirector(ProactiveOptions? options = null)
     {
         lock (_gate)
         {
-            if (urgent)
-            {
-                return true;
-            }
-
-            return LocalGateOpen(now, out _)
+            return (urgent || LocalGateOpen(now, out _))
                 && (_lastProactiveAt is not { } lastProactive || now - lastProactive >= _options.BoundedCooldown)
                 && _humanTurnCount - _humanTurnsAtLastProactive
                     >= Math.Max(4, _options.MinimumHumanTurnsBetweenProactive);
@@ -111,13 +106,13 @@ public sealed class ProactiveDirector(ProactiveOptions? options = null)
                 return Block(localReason);
             }
 
-            if (!urgent && _lastProactiveAt is { } lastProactive
+            if (_lastProactiveAt is { } lastProactive
                 && now - lastProactive < _options.BoundedCooldown)
             {
                 return Block(ProactiveBlockReason.Cooldown);
             }
 
-            if (!urgent && _humanTurnCount - _humanTurnsAtLastProactive
+            if (_humanTurnCount - _humanTurnsAtLastProactive
                 < Math.Max(4, _options.MinimumHumanTurnsBetweenProactive))
             {
                 return Block(ProactiveBlockReason.HumanTurnInterval);

@@ -150,6 +150,7 @@ public sealed class AppComposition : IDisposable
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"));
         tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
+        host.SetPrioritySpeakerSource(() => tablet.CurrentPrioritySpeaker);
         setup.Tablet = tablet;
         setup.Store = _context.Store as SessionStore;
         _tablet = tablet;

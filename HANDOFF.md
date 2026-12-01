@@ -37,7 +37,7 @@
 
 ## 语音/听写现状（2026-11-30 查证，文档已同步）
 - 电脑自己的听写：`AppComposition.cs:108` 在线引擎已配置就用 `OnlineDictationService`，否则用本地 `DictationService`（sherpa-onnx + Qwen3-ASR，ADR 0006）；生产界面里空格键/按钮触发（`apps/pc-ui/src/ProductionShell.tsx`），设置页选自动分段或手动按住。
-- 平板说话两条路：① 系统键盘自带听写（零代码）；② App 内录音 PCM16k → `POST /tablet/say/audio` → **电脑本地** `DictationRecognizer` 识别；60 秒上限、并发 6 台、模型没备好 503。RN 端 `talkMode` 有按住/点击两档。
+- 平板说话两条路：① 系统键盘自带听写（零代码）；② RN App 内录音 PCM16k：开始时先发 `POST /tablet/say/started` 取消后台主动预判，松手后上传到 `POST /tablet/say/audio` 由**电脑本地** `DictationRecognizer` 识别；60 秒上限、并发 6 台、模型没备好 503。RN 端 `talkMode` 有按住/点击两档。
 - **没有**做 iOS 26 App 内本机识别（SpeechAnalyzer）；`t3/ios-device-speech-transcription` 分支里的 Swift 从未编译，且挂在不主力的 Flutter 备份端。
 - 文档修订：ADR 0007 加 11-28 录音上行修订；ADR 0012 加「主力端已换 RN」修订；新增 [ADR 0018](../docs/decisions/0018-tablet-rn-app.md)（RN 主力 + 语音两条路，兼记 ADR 0008 镜像被 0017 推翻）；`docs/user-guide.md` 平板段改写（删「平板不录音」与「镜像开发中」）。
 

@@ -7,8 +7,8 @@ namespace LocalDm.App;
 /// <summary>
 /// 平板发言与桌面主持界面的桥接类。
 /// 
-/// 外部平板请求运行在 Kestrel 线程池上，而 <see cref="HostViewModel"/> 只允许在 WPF UI 线程被修改，
-/// 必须经由 <see cref="Dispatcher"/> 进行串行化调度，防止多线程写破坏界面状态。
+/// 外部平板请求运行在 Kestrel 线程池上；修改主持界面状态必须经由 <see cref="Dispatcher"/> 调度。
+/// 开始发言信号只执行线程安全的后台任务取消，因此不等待 UI 队列。
 /// </summary>
 public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher) : ITabletSpeech
 {
@@ -30,6 +30,8 @@ public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher
             return host.SubmitTabletSpeech(roleName, text);
         }).Task;
     }
+
+    public void PlayerStartedSpeaking() => host.CancelProactiveForTabletSpeech();
 
     public bool StopSpeaking()
     {
