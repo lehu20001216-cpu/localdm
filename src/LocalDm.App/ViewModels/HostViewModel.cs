@@ -1191,7 +1191,19 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string userText,
         CancellationToken cancellationToken)
     {
-        return await ReplyWhisperCoreAsync(sessionId, roleId, userText, static append => append(static () => true), cancellationToken)
+        return await ReplyWhisperCoreAsync(
+            sessionId,
+            roleId,
+            userText,
+            static append => append(
+                static () => true,
+                static (isCurrent, commit) =>
+                {
+                    if (!isCurrent()) return false;
+                    commit();
+                    return true;
+                }),
+            cancellationToken)
             ?? throw new DomainRuleException(DomainErrorCode.PACKAGE_MISMATCH, "对局已变化，请重新同步后再私聊。");
     }
 
@@ -1237,12 +1249,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             cancellationToken,
             settings.ModelProvider).ConfigureAwait(false);
 
-        return await commitIfCurrent(isCurrent => privateStore.TryAppendPrivateTurnAsync(
+        return await commitIfCurrent((isCurrent, commit) => privateStore.TryAppendPrivateTurnAsync(
             session.SessionId,
             roleId,
             userText.Trim(),
             completion.Content,
             () => whisperSessionGeneration == Volatile.Read(ref _whisperSessionGeneration) && isCurrent(),
+            commit,
             cancellationToken)).ConfigureAwait(false);
     }
 

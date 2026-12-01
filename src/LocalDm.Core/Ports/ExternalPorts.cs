@@ -310,13 +310,14 @@ public interface IPrivateMessageStore
         string assistantText,
         CancellationToken cancellationToken);
 
-    /// <summary>在 SQLite 写事务内核验请求局次，并在提交前再次核验；过期请求返回 null。</summary>
+    /// <summary>在 SQLite 写事务内核验请求局次，并在提交边界执行带身份校验的提交；过期请求返回 null。</summary>
     Task<PrivateMessage?> TryAppendPrivateTurnAsync(
         string sessionId,
         string roleId,
         string userText,
         string assistantText,
         Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
         CancellationToken cancellationToken);
 
     Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(

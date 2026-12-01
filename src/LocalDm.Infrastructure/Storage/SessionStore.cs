@@ -426,7 +426,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         string assistantText,
         CancellationToken cancellationToken)
     {
-        return await AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, null, cancellationToken)
+        return await AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, null, null, cancellationToken)
             ?? throw new InvalidOperationException("无条件私聊写入没有返回记录。");
     }
 
@@ -436,8 +436,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         string userText,
         string assistantText,
         Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
-        AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, isCurrent, cancellationToken);
+        AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, isCurrent, commitIfCurrent, cancellationToken);
 
     private async Task<PrivateMessage?> AppendPrivateTurnCoreAsync(
         string sessionId,
@@ -445,6 +446,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         string userText,
         string assistantText,
         Func<bool>? isCurrent,
+        ConditionalPrivateMessageCommit? commitIfCurrent,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId)
@@ -473,7 +475,19 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
             await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence, "user", userText.Trim(), createdAtText, cancellationToken);
             await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence + 1, "assistant", assistantText.Trim(), createdAtText, cancellationToken);
             if (isCurrent is not null && !isCurrent()) return null;
-            await transaction.CommitAsync(cancellationToken);
+            FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
+            if (commitIfCurrent is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+            else if (!commitIfCurrent(isCurrent!, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                transaction.Commit();
+            }))
+            {
+                return null;
+            }
 
             return new PrivateMessage
             {

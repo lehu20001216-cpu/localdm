@@ -266,6 +266,37 @@ public sealed class WhisperIsolationTests : IDisposable
     }
 
     [Fact]
+    public async Task Whisper_reply_rolls_back_when_claim_changes_after_final_check_before_commit()
+    {
+        using var store = new SessionStore(Path.Combine(_root, "claim-swap-before-commit.db"));
+        await store.InitializeAsync(TestContext.Current.CancellationToken);
+        var state = new TabletSpikeState(new SyntheticTabletContent());
+        Assert.True(state.TryClaim("device-a", "role-a"));
+        var identity = state.CaptureTaskIdentity("synthetic-session", "device-a");
+        store.FaultInjector = point =>
+        {
+            if (point != TransactionFaultPoint.BeforeCommit) return;
+            state.Release("device-a");
+            Assert.True(state.TryClaim("device-b", "role-a"));
+        };
+        var whisper = new DelayedSqliteTabletWhisper(store);
+        var speech = new TabletSpeechService(state, new NoTabletSpeech(), TimeProvider.System);
+        var events = new TabletEventStream(
+            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state, new TabletFloorQueue());
+        var service = new TabletWhisperService(state, whisper, events);
+
+        var pending = service.ReplyAsync("device-a", identity, "旧认领发出的私聊", TestContext.Current.CancellationToken);
+        await whisper.GenerationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        whisper.GenerationGate.TrySetResult();
+
+        var result = await pending;
+
+        Assert.Equal(409, result.HttpStatus);
+        Assert.Equal("STALE_SESSION", result.Code);
+        Assert.Empty(await store.ReadPrivateMessagesAsync("synthetic-session", "role-a", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Slow_whisper_sqlite_write_does_not_block_public_snapshot_or_claim()
     {
         using var store = new SessionStore(Path.Combine(_root, "slow-whisper.db"));
@@ -568,8 +599,8 @@ public sealed class WhisperIsolationTests : IDisposable
         {
             GenerationStarted.TrySetResult();
             await GenerationGate.Task.WaitAsync(cancellationToken);
-            return await commitIfCurrent(isCurrent => store.TryAppendPrivateTurnAsync(
-                sessionId, roleId, text, "合成私聊回复", isCurrent, cancellationToken));
+            return await commitIfCurrent((isCurrent, commit) => store.TryAppendPrivateTurnAsync(
+                sessionId, roleId, text, "合成私聊回复", isCurrent, commit, cancellationToken));
         }
     }
 
@@ -589,7 +620,7 @@ public sealed class WhisperIsolationTests : IDisposable
             string text,
             ConditionalWhisperCommit commitIfCurrent,
             CancellationToken cancellationToken) =>
-            commitIfCurrent(isCurrent => store.TryAppendPrivateTurnAsync(
+            commitIfCurrent((isCurrent, commit) => store.TryAppendPrivateTurnAsync(
                 sessionId,
                 roleId,
                 text,
@@ -604,6 +635,7 @@ public sealed class WhisperIsolationTests : IDisposable
 
                     return isCurrent();
                 },
+                commit,
                 cancellationToken));
     }
 
@@ -664,7 +696,7 @@ public sealed class WhisperIsolationTests : IDisposable
             CancellationToken cancellationToken)
         {
             Calls.Add((sessionId, roleId, text));
-            return commitIfCurrent(isCurrent => Task.FromResult<PrivateMessage?>(isCurrent() ? new PrivateMessage
+            return commitIfCurrent((isCurrent, _) => Task.FromResult<PrivateMessage?>(isCurrent() ? new PrivateMessage
             {
                 Sequence = 2,
                 Role = PrivateMessageRole.Assistant,

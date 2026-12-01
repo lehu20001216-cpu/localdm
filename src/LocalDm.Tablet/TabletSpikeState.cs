@@ -157,7 +157,7 @@ public sealed class TabletSpikeState
         return !requiresAdmin || IsAdmin(sessionKey);
     }
 
-    /// <summary>私聊写入只在内存锁内校验身份；存档事务提交前会再次执行同一校验。</summary>
+    /// <summary>私聊事务写入期间不占认领锁；最终校验与 SQLite commit 在同一锁边界内完成。</summary>
     public async Task<PrivateMessage?> TryCommitWhisperAsync(
         TabletTaskIdentity identity,
         string sessionKey,
@@ -167,12 +167,19 @@ public sealed class TabletSpikeState
         await _whisperWriteGate.WaitAsync(cancellationToken);
         try
         {
-            lock (_claimGate)
-            {
-                if (!IsTaskIdentityCurrentLocked(identity, sessionKey)) return null;
-            }
+            if (!IsTaskIdentityCurrent(identity, sessionKey)) return null;
 
-            return await persist(() => IsTaskIdentityCurrent(identity, sessionKey));
+            return await persist(
+                () => IsTaskIdentityCurrent(identity, sessionKey),
+                (isCurrent, commit) =>
+                {
+                    lock (_claimGate)
+                    {
+                        if (!isCurrent()) return false;
+                        commit();
+                        return true;
+                    }
+                });
         }
         finally { _whisperWriteGate.Release(); }
     }
