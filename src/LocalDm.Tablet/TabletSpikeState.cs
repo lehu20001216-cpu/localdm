@@ -39,6 +39,13 @@ public sealed class TabletSpikeState
         InvalidRequest = 4,
     }
 
+    public enum RoleBookPagePreparation
+    {
+        Ready = 0,
+        RoleChanged = 1,
+        Rejected = 2,
+    }
+
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _roleBookProgressGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
@@ -940,18 +947,50 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>账本持久化失败时撤销仍处于该页的本局内存进度，让同一页可以重试。</summary>
-    public void RollbackOpenedPage(string key, int page, string roleId, long claimEpoch)
+    /// <summary>在角色页锁内校验下一页，但不提前暴露尚未写盘的进度。</summary>
+    public RoleBookPagePreparation PrepareRoleBookPage(
+        string key,
+        string expectedRoleId,
+        int page,
+        out long claimEpoch)
     {
         lock (_claimGate)
         {
-            if (_sessions.TryGetValue(key, out var session)
-                && string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
-                && session.ClaimEpoch == claimEpoch
-                && session.OpenedPages == page)
+            var session = Session(key);
+            claimEpoch = session.ClaimEpoch;
+            if (!string.Equals(session.RoleId, expectedRoleId, StringComparison.Ordinal))
             {
-                session.OpenedPages = page - 1;
+                return RoleBookPagePreparation.RoleChanged;
             }
+
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null ||
+                session.RoleId is null || !activeContent.RoleBooks.TryGetValue(session.RoleId, out var book) ||
+                page < 1 || page > book.SourcePageAssetIds.Count ||
+                page != session.OpenedPages + 1)
+            {
+                return RoleBookPagePreparation.Rejected;
+            }
+
+            return RoleBookPagePreparation.Ready;
+        }
+    }
+
+    /// <summary>仅在账本写盘成功且设备仍认领原角色后，公开本局内的翻页进度。</summary>
+    public bool CommitOpenedPage(string key, int page, string roleId, long claimEpoch)
+    {
+        lock (_claimGate)
+        {
+            if (!_sessions.TryGetValue(key, out var session)
+                || !string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
+                || session.ClaimEpoch != claimEpoch
+                || session.OpenedPages + 1 != page)
+            {
+                return false;
+            }
+
+            session.OpenedPages = page;
+            return true;
         }
     }
 

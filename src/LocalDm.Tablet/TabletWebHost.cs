@@ -483,49 +483,51 @@ public static partial class TabletWebHost
         // 原图接口不按翻开进度拦（导出 PDF 要全部页），盖页只在平板上做。
         app.MapPost("/tablet/role/open/{page:int}", async (int page, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
         {
-            var role = SessionRole(state, context);
-            if (role is null)
-            {
-                return Results.NotFound();
-            }
-
             var key = TabletSessions.KeyFor(context)!;
-            return await state.WithRoleBookProgressLockAsync(role.RoleId, async () =>
+            while (true)
             {
-                if (!string.Equals(SessionRole(state, context)?.RoleId, role.RoleId, StringComparison.Ordinal))
+                var role = SessionRole(state, context);
+                if (role is null)
                 {
                     return Results.NotFound();
                 }
 
-                var (liveId, opened, roleId, claimEpoch) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
+                var (retryWithCurrentRole, response) = await state.WithRoleBookProgressLockAsync(role.RoleId, async () =>
                 {
-                    var accepted = state.OpenPage(key, page, out var claimedRoleId, out var epoch);
-                    return (currentSessionId, accepted, claimedRoleId, epoch);
+                    var (liveId, preparation, claimEpoch) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
+                    {
+                        var result = state.PrepareRoleBookPage(key, role.RoleId, page, out var epoch);
+                        return (currentSessionId, result, epoch);
+                    }, context.RequestAborted);
+                    if (preparation == TabletSpikeState.RoleBookPagePreparation.RoleChanged)
+                    {
+                        return (true, (IResult?)null);
+                    }
+
+                    if (preparation != TabletSpikeState.RoleBookPagePreparation.Ready)
+                    {
+                        return (false, Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages }));
+                    }
+
+                    if (source is IEpistemicLedgerWriter ledgerWriter &&
+                        !await ledgerWriter.SetRoleBookPageProgressAsync(liveId, role.RoleId, page, CancellationToken.None))
+                    {
+                        return (false, Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
+                    }
+
+                    if (!state.CommitOpenedPage(key, page, role.RoleId, claimEpoch))
+                    {
+                        return (false, Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages }));
+                    }
+
+                    return (false, Results.Json(new { opened = true, openedPages = page }));
                 }, context.RequestAborted);
-                if (!opened)
-                {
-                    return Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages });
-                }
 
-                if (source is IEpistemicLedgerWriter ledgerWriter && roleId is not null)
+                if (!retryWithCurrentRole)
                 {
-                    try
-                    {
-                        if (!await ledgerWriter.SetRoleBookPageProgressAsync(liveId, roleId, page, CancellationToken.None))
-                        {
-                            state.RollbackOpenedPage(key, page, roleId, claimEpoch);
-                            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-                        }
-                    }
-                    catch
-                    {
-                        state.RollbackOpenedPage(key, page, roleId, claimEpoch);
-                        throw;
-                    }
+                    return response!;
                 }
-
-                return Results.Json(new { opened = true, openedPages = page });
-            }, context.RequestAborted);
+            }
         });
 
         // 阅读进度：按角色与会话保存，刷新、改字号、横竖屏切换后都能回到读到的位置。

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.IO;
 using System.Net;
@@ -473,6 +474,102 @@ public sealed class EpistemicLedgerTests
     }
 
     [Fact]
+    public async Task Role_book_get_does_not_expose_a_page_before_ledger_write_completes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-web-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var source = new BlockingRoleProgressSource();
+        var app = TabletWebHost.Create(new LedgerTabletContent(), source,
+            ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            using var handler = new HttpClientHandler { CookieContainer = new CookieContainer() };
+            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            _ = await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+            var opening = client.PostAsync("/tablet/role/open/1", null, ct);
+            await source.WriteStarted.Task.WaitAsync(ct);
+
+            using (var pendingBook = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct)))
+            {
+                var json = pendingBook.RootElement;
+                Assert.Equal(0, json.GetProperty("openedPages").GetInt32());
+                Assert.DoesNotContain("角色甲的第 1 页正文", json.GetRawText(), StringComparison.Ordinal);
+            }
+
+            source.CompleteWrite.TrySetResult(true);
+            using var opened = await opening;
+            Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+
+            using var persistedBook = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/book", ct));
+            Assert.Equal(1, persistedBook.RootElement.GetProperty("openedPages").GetInt32());
+            Assert.Contains("角色甲的第 1 页正文", persistedBook.RootElement.GetRawText(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            source.CompleteWrite.TrySetResult(true);
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Role_change_before_dispatcher_reacquires_the_final_role_lock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-web-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var source = new BlockingRoleProgressSource();
+        var app = TabletWebHost.Create(new LedgerTabletContent(), source,
+            ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            using var handler = new HttpClientHandler { CookieContainer = new CookieContainer() };
+            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            _ = await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+            source.BlockNextInvoke();
+            var openingRoleA = client.PostAsync("/tablet/role/open/1", null, ct);
+            await source.InvokeBlocked.Task.WaitAsync(ct);
+
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/release", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+            source.ContinueInvoke.TrySetResult();
+            await source.WriteStarted.Task.WaitAsync(ct);
+
+            var openingRoleBPage2 = client.PostAsync("/tablet/role/open/2", null, ct);
+            var secondWriteStarted = await Task.WhenAny(source.SecondWriteStarted.Task, Task.Delay(100, ct))
+                == source.SecondWriteStarted.Task;
+
+            source.CompleteWrite.TrySetResult(true);
+            using var firstResponse = await openingRoleA;
+            Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
+            await source.SecondWriteStarted.Task.WaitAsync(ct);
+            using var secondResponse = await openingRoleBPage2;
+
+            Assert.False(secondWriteStarted);
+            Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
+            Assert.Equal([("role-2", 1), ("role-2", 2)], source.Writes.ToArray());
+        }
+        finally
+        {
+            source.ContinueInvoke.TrySetResult();
+            source.CompleteWrite.TrySetResult(true);
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Concurrent_same_page_retry_never_reports_progress_before_ledger_write_completes()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -540,14 +637,30 @@ public sealed class EpistemicLedgerTests
         public const string SessionId = "tablet-blocking-session";
         public TaskCompletionSource WriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource RetryReachedRole { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource InvokeBlocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ContinueInvoke { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> CompleteWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<(string RoleId, int OpenedPages)> Writes { get; } = new();
         public int PersistedOpenedPages { get; private set; }
+        private int _blockNextInvoke;
+        private int _writeCount;
 
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) => Task.FromResult(
             new PublicFeedSnapshot { SessionId = SessionId, Messages = [], NextSequence = after });
 
-        public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken) =>
-            Task.FromResult(action(SessionId));
+        public async Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Exchange(ref _blockNextInvoke, 0) == 1)
+            {
+                InvokeBlocked.TrySetResult();
+                await ContinueInvoke.Task.WaitAsync(cancellationToken);
+            }
+
+            return action(SessionId);
+        }
+
+        public void BlockNextInvoke() => Interlocked.Exchange(ref _blockNextInvoke, 1);
 
         public Task SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
             CancellationToken cancellationToken) => Task.CompletedTask;
@@ -555,7 +668,9 @@ public sealed class EpistemicLedgerTests
         public async Task<bool> SetRoleBookPageProgressAsync(string sessionId, string roleId, int openedPages,
             CancellationToken cancellationToken)
         {
+            Writes.Enqueue((roleId, openedPages));
             WriteStarted.TrySetResult();
+            if (Interlocked.Increment(ref _writeCount) == 2) SecondWriteStarted.TrySetResult();
             var persisted = await CompleteWrite.Task.WaitAsync(cancellationToken);
             if (persisted) PersistedOpenedPages = openedPages;
             return persisted;
@@ -570,7 +685,7 @@ public sealed class EpistemicLedgerTests
 
         public string StoryTitle => "合成账本测试";
 
-        public IReadOnlyList<TabletRole> Roles { get; } = [new("role-1", "角色甲")];
+        public IReadOnlyList<TabletRole> Roles { get; } = [new("role-1", "角色甲"), new("role-2", "角色乙")];
 
         public IReadOnlyList<TabletCatalogItem> Cards { get; } =
         [
@@ -588,8 +703,30 @@ public sealed class EpistemicLedgerTests
         private readonly IReadOnlyDictionary<string, RoleBookText> _roleBooks =
             new Dictionary<string, RoleBookText>(StringComparer.Ordinal)
             {
-                ["role-1"] = new() { RoleId = "role-1", Chapters = [], SourcePageAssetIds = ["page-1"] },
+                ["role-1"] = CreateBook("role-1", "角色甲的第 1 页正文"),
+                ["role-2"] = CreateBook("role-2", "角色乙的第 1 页正文", "角色乙的第 2 页正文"),
             };
+
+        private static RoleBookText CreateBook(string roleId, params string[] pageTexts) => new()
+        {
+            RoleId = roleId,
+            Chapters =
+            [
+                new RoleBookChapter
+                {
+                    ChapterId = $"{roleId}-chapter",
+                    Title = "第一章",
+                    Blocks = pageTexts.Select((text, index) => new RoleBookBlock
+                    {
+                        BlockId = $"{roleId}-page-{index + 1}",
+                        Kind = RoleBookBlockKind.Paragraph,
+                        Text = text,
+                        SourcePageNumber = index + 1,
+                    }).ToArray(),
+                },
+            ],
+            SourcePageAssetIds = pageTexts.Select((_, index) => $"{roleId}-page-{index + 1}").ToArray(),
+        };
 
         public IReadOnlyDictionary<string, RoleBookText> RoleBooks
         {
