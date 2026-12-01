@@ -7,9 +7,10 @@ public interface IEpistemicLedgerWriter
         string sessionId,
         string cardId,
         bool opened,
+        long version,
         CancellationToken cancellationToken);
 
-    Task SetRoleBookPageProgressAsync(
+    Task<bool> SetRoleBookPageProgressAsync(
         string sessionId,
         string roleId,
         int openedPages,

@@ -302,13 +302,43 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
                 }
             }
 
+            var ledgerToPersist = ledger;
+            await using (var current = connection.CreateCommand())
+            {
+                current.Transaction = transaction;
+                current.CommandText = "SELECT ledger_json FROM epistemic_ledger WHERE session_id = $id";
+                current.Parameters.AddWithValue("$id", sessionId);
+                if (await current.ExecuteScalarAsync(cancellationToken) is string currentJson)
+                {
+                    var currentLedger = JsonSerializer.Deserialize<EpistemicLedger>(currentJson) ?? EpistemicLedger.Empty;
+                    var openedCards = ledger.PubliclyOpenedCardIds;
+                    var cardVersions = ledger.PublicCardVersionsById;
+                    foreach (var (cardId, currentVersion) in currentLedger.PublicCardVersionsById)
+                    {
+                        if (cardVersions.GetValueOrDefault(cardId) <= currentVersion)
+                        {
+                            cardVersions = cardVersions.SetItem(cardId, currentVersion);
+                            openedCards = currentLedger.PubliclyOpenedCardIds.Contains(cardId)
+                                ? openedCards.Add(cardId)
+                                : openedCards.Remove(cardId);
+                        }
+                    }
+
+                    ledgerToPersist = ledger with
+                    {
+                        PubliclyOpenedCardIds = openedCards,
+                        PublicCardVersionsById = cardVersions,
+                    };
+                }
+            }
+
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText =
                 "INSERT INTO epistemic_ledger (session_id, ledger_json) VALUES ($id, $json) " +
                 "ON CONFLICT (session_id) DO UPDATE SET ledger_json = excluded.ledger_json";
             command.Parameters.AddWithValue("$id", sessionId);
-            command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(ledger));
+            command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(ledgerToPersist));
             await command.ExecuteNonQueryAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return true;

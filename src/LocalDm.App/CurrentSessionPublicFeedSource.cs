@@ -82,18 +82,28 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
         string sessionId,
         string cardId,
         bool opened,
+        long version,
         CancellationToken cancellationToken) =>
         UpdateEpistemicLedgerAsync(
             sessionId,
-            ledger => ledger with
+            ledger =>
             {
-                PubliclyOpenedCardIds = opened
-                    ? ledger.PubliclyOpenedCardIds.Add(cardId)
-                    : ledger.PubliclyOpenedCardIds.Remove(cardId),
+                if (version <= ledger.PublicCardVersionsById.GetValueOrDefault(cardId))
+                {
+                    return ledger;
+                }
+
+                return ledger with
+                {
+                    PubliclyOpenedCardIds = opened
+                        ? ledger.PubliclyOpenedCardIds.Add(cardId)
+                        : ledger.PubliclyOpenedCardIds.Remove(cardId),
+                    PublicCardVersionsById = ledger.PublicCardVersionsById.SetItem(cardId, version),
+                };
             },
             cancellationToken);
 
-    public Task SetRoleBookPageProgressAsync(
+    public Task<bool> SetRoleBookPageProgressAsync(
         string sessionId,
         string roleId,
         int openedPages,
@@ -105,14 +115,14 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
                 : ledger with { RoleBookProgressByRole = ledger.RoleBookProgressByRole.SetItem(roleId, openedPages) },
             cancellationToken);
 
-    private async Task UpdateEpistemicLedgerAsync(
+    private async Task<bool> UpdateEpistemicLedgerAsync(
         string sessionId,
         Func<EpistemicLedger, EpistemicLedger> update,
         CancellationToken cancellationToken)
     {
         if (_store is null)
         {
-            return;
+            return false;
         }
 
         await _ledgerUpdateGate.WaitAsync(cancellationToken);
@@ -121,18 +131,18 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
             var session = await InvokeOnDispatcherAsync(() => _session().Session, cancellationToken);
             if (session is null || !string.Equals(session.SessionId, sessionId, StringComparison.Ordinal))
             {
-                return;
+                return false;
             }
 
             var next = update(session.EpistemicLedger);
             if (ReferenceEquals(next, session.EpistemicLedger))
             {
-                return;
+                return true;
             }
 
             if (!await _store.UpdateEpistemicLedgerAsync(sessionId, next, cancellationToken))
             {
-                return;
+                return false;
             }
 
             await InvokeOnDispatcherAsync(() =>
@@ -140,6 +150,7 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
                 _session().SetEpistemicLedger(sessionId, next);
                 return true;
             }, cancellationToken);
+            return true;
         }
         finally
         {

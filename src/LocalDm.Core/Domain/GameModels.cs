@@ -68,6 +68,10 @@ public sealed record EpistemicLedger
     public ImmutableHashSet<string> PubliclyOpenedCardIds { get; init; } =
         ImmutableHashSet.Create<string>(StringComparer.Ordinal);
 
+    /// <summary>每张公开线索卡的状态版本；拒绝更早的锁外写入覆盖较新的卡片状态。</summary>
+    public ImmutableDictionary<string, long> PublicCardVersionsById { get; init; } =
+        ImmutableDictionary.Create<string, long>(StringComparer.Ordinal);
+
     /// <summary>每个角色本已拆封的页数；不保存角色本正文。</summary>
     public ImmutableDictionary<string, int> RoleBookProgressByRole { get; init; } =
         ImmutableDictionary.Create<string, int>(StringComparer.Ordinal);

@@ -913,9 +913,12 @@ public sealed class TabletSpikeState
     /// <summary>翻开第 page 页：只有紧接着的下一页能翻，返回是否翻开。</summary>
     public bool OpenPage(string key, int page) => OpenPage(key, page, out _);
 
-    public bool OpenPage(string key, int page, out string? roleId)
+    public bool OpenPage(string key, int page, out string? roleId) => OpenPage(key, page, out roleId, out _);
+
+    public bool OpenPage(string key, int page, out string? roleId, out long claimEpoch)
     {
         roleId = null;
+        claimEpoch = 0;
         lock (_claimGate)
         {
             var session = Session(key);
@@ -930,7 +933,23 @@ public sealed class TabletSpikeState
 
             session.OpenedPages = page;
             roleId = session.RoleId;
+            claimEpoch = session.ClaimEpoch;
             return true;
+        }
+    }
+
+    /// <summary>账本持久化失败时撤销仍处于该页的本局内存进度，让同一页可以重试。</summary>
+    public void RollbackOpenedPage(string key, int page, string roleId, long claimEpoch)
+    {
+        lock (_claimGate)
+        {
+            if (_sessions.TryGetValue(key, out var session)
+                && string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
+                && session.ClaimEpoch == claimEpoch
+                && session.OpenedPages == page)
+            {
+                session.OpenedPages = page - 1;
+            }
         }
     }
 

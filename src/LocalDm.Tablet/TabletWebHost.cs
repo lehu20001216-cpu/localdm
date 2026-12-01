@@ -317,7 +317,12 @@ public static partial class TabletWebHost
                 state.RaiseChanged();
                 if (source is IEpistemicLedgerWriter ledgerWriter && updated is not null)
                 {
-                    await ledgerWriter.SetPublicCardOpenedAsync(liveId, cardId, updated.Seen, CancellationToken.None);
+                    await ledgerWriter.SetPublicCardOpenedAsync(
+                        liveId,
+                        cardId,
+                        updated.Seen,
+                        updated.Version,
+                        CancellationToken.None);
                 }
             }
             return status switch
@@ -472,10 +477,10 @@ public static partial class TabletWebHost
             }
 
             var key = TabletSessions.KeyFor(context)!;
-            var (liveId, opened, roleId) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
+            var (liveId, opened, roleId, claimEpoch) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
             {
-                var accepted = state.OpenPage(key, page, out var claimedRoleId);
-                return (currentSessionId, accepted, claimedRoleId);
+                var accepted = state.OpenPage(key, page, out var claimedRoleId, out var epoch);
+                return (currentSessionId, accepted, claimedRoleId, epoch);
             }, context.RequestAborted);
             if (!opened)
             {
@@ -484,7 +489,19 @@ public static partial class TabletWebHost
 
             if (source is IEpistemicLedgerWriter ledgerWriter && roleId is not null)
             {
-                await ledgerWriter.SetRoleBookPageProgressAsync(liveId, roleId, page, CancellationToken.None);
+                try
+                {
+                    if (!await ledgerWriter.SetRoleBookPageProgressAsync(liveId, roleId, page, CancellationToken.None))
+                    {
+                        state.RollbackOpenedPage(key, page, roleId, claimEpoch);
+                        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                    }
+                }
+                catch
+                {
+                    state.RollbackOpenedPage(key, page, roleId, claimEpoch);
+                    throw;
+                }
             }
 
             return Results.Json(new { opened = true, openedPages = page });
