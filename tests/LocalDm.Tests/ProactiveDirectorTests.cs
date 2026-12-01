@@ -30,6 +30,35 @@ public sealed class ProactiveDirectorTests : IDisposable
         public bool IsSpeaking => false;
     }
 
+    private sealed class CountingProactiveTts : ITtsService
+    {
+        private int _proactiveSpeechCount;
+        public TaskCompletionSource ProactiveSpeechStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int ProactiveSpeechCount => Volatile.Read(ref _proactiveSpeechCount);
+        public IReadOnlyList<TtsVoice> GetChineseVoices() => [];
+        public Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
+        {
+            if (item.RequestId.StartsWith("proactive-", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref _proactiveSpeechCount);
+                ProactiveSpeechStarted.TrySetResult();
+            }
+            return Task.CompletedTask;
+        }
+        public void Stop() { }
+        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public bool IsSpeaking => false;
+    }
+
+    private sealed class PassiveTabletSpeech : ITabletSpeech
+    {
+        public bool IsBusy => false;
+        public bool IsSpeaking => false;
+        public Task<TabletSpeechAck> SubmitAsync(string roleName, string text) =>
+            Task.FromResult(new TabletSpeechAck(TabletSpeechOutcome.Accepted, Task.CompletedTask));
+        public bool StopSpeaking() => false;
+    }
+
     private sealed class BlockingProactiveGateway : IMagpieGateway
     {
         public TaskCompletionSource ProactiveStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -420,6 +449,79 @@ public sealed class ProactiveDirectorTests : IDisposable
     }
 
     [Fact]
+    public async Task Tablet_recording_arriving_between_invite_check_and_publish_suppresses_screen_and_audio()
+    {
+        Directory.CreateDirectory(_root);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var gateway = new ProactiveReplyGateway();
+        var store = new SessionStore(Path.Combine(_root, "sessions.db"));
+        await store.InitializeAsync(cancellationToken);
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var tts = new CountingProactiveTts();
+        using var host = new HostViewModel(
+            new HostDirector(gateway, tts),
+            () => settings,
+            new HostIntentRouter(),
+            new CommandDispatcher(store),
+            store,
+            tts,
+            proactiveOptions: new ProactiveOptions
+            {
+                CheckInterval = TimeSpan.FromSeconds(10),
+                SilenceTimeout = TimeSpan.Zero,
+                SelfCorrectionWindow = TimeSpan.Zero,
+            });
+        await host.LoadDemoAsync();
+        for (var turn = 0; turn < 4; turn++)
+        {
+            host.InputText = $"合成玩家发言 {turn + 1}";
+            await host.SendAsync();
+        }
+
+        var tabletRoot = Path.Combine(_root, "tablet-race");
+        Directory.CreateDirectory(tabletRoot);
+        await using var app = TabletWebHost.Create(
+            new TabletContent(),
+            new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            tabletRoot,
+            new PassiveTabletSpeech());
+        var port = await TabletTestEndpoint.StartAsync(app, cancellationToken);
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "speech-invite-race-device");
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, cancellationToken)).StatusCode);
+
+        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+        var recordingChecks = 0;
+        HttpStatusCode? startedStatus = null;
+        host.SetTabletRecordingSource(() =>
+        {
+            var wasRecording = floor.IsTabletRecording(generation);
+            if (Interlocked.Increment(ref recordingChecks) == 3)
+            {
+                using var started = client.PostAsJsonAsync(
+                    "/tablet/say/started",
+                    new { sessionId = string.Empty, generation, roleId = "r1", recordingId = "race-recording" },
+                    cancellationToken).GetAwaiter().GetResult();
+                startedStatus = started.StatusCode;
+            }
+            return wasRecording;
+        }, action => floor.TryRunIfNoTabletRecording(generation, action));
+
+        settings = settings with { AutoRead = true };
+        host.OnPrioritySpeakerChanged(new TabletRole("r1", "甲"));
+        Assert.Equal(HttpStatusCode.Accepted, startedStatus);
+        Assert.True(floor.IsTabletRecording(generation));
+
+        await Task.WhenAny(tts.ProactiveSpeechStarted.Task, Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken));
+
+        Assert.DoesNotContain(host.Messages, message => message.IsHost && message.Text.StartsWith("甲，", StringComparison.Ordinal));
+        Assert.Equal(0, tts.ProactiveSpeechCount);
+        await app.StopAsync(cancellationToken);
+    }
+
+    [Fact]
     public async Task Periodic_check_restores_invitation_from_the_current_floor_queue_head()
     {
         Directory.CreateDirectory(_root);
@@ -516,7 +618,9 @@ public sealed class ProactiveDirectorTests : IDisposable
         var state = app.Services.GetRequiredService<TabletSpikeState>();
         var generation = state.ContentGeneration;
         host.SetPrioritySpeakerSource(() => floor.Read(generation).Roles.FirstOrDefault());
-        host.SetTabletRecordingSource(() => floor.IsTabletRecording(generation));
+        host.SetTabletRecordingSource(
+            () => floor.IsTabletRecording(generation),
+            action => floor.TryRunIfNoTabletRecording(generation, action));
 
         using (var started = await client.PostAsJsonAsync(
             "/tablet/say/started",

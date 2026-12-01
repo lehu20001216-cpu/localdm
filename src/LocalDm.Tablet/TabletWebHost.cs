@@ -921,7 +921,7 @@ public static partial class TabletWebHost
         int? Generation);
 
     private sealed record SayRequest(string? Text, string? SpeakerMode = null,
-        string? SessionId = null, int? Generation = null, string? RoleId = null);
+        string? SessionId = null, int? Generation = null, string? RoleId = null, string? RecordingId = null);
 
     private sealed class NoTabletFlow : ITabletFlow
     {

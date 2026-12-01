@@ -1,6 +1,8 @@
 # HANDOFF · 2026-11-30 夜 · 仓库减法两轮已合入 main，待 iPad 真机验
 
 ## 现在
+- 未合入 main 的 `t3/recording-race-fixes` 修复了平板录音与主动邀麦的窄竞态：每次 RN 录音有独立 `recordingId`，携带旧 ID 的 `/ended`、`/say` 或 `/audio` 请求不清除新录音状态；邀麦上屏和播音前共享 `TabletFloorQueue` 原子门禁。升级电脑与 RN 平板时应一起发布；旧客户端无 ID 时保留旧行为。
+- 本分支验证：`dotnet build LocalDm.slnx`、`LocalDm.Tests`、`LocalDm.UiTests`、RN Jest 与 typecheck 均通过；RN Jest 168 项、UI 测试 214 项。
 - main = origin/main = `ba47c97`（已推送）。平板第二轮修复 `7e19398`、验证技能 `6269961` 都在里面。
 - 已验证（电脑上）：
   - 开本对照 `.local/design/reader-book-anim.html` 逐帧核过；大厅、下载、管理员、PC 设备列表与 `docs/preview/tablet-ui-20261128/design-demos/` 的 v7、v9 一致。并排图在 `.local/compare-1130/`。

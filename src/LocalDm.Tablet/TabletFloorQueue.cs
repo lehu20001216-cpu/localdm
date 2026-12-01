@@ -8,7 +8,7 @@ public sealed class TabletFloorQueue
     private static readonly TimeSpan RecordingLease = TimeSpan.FromSeconds(45);
     private readonly object _gate = new();
     private readonly List<TabletRole> _roles = [];
-    private readonly Dictionary<string, (int Generation, DateTimeOffset ExpiresAt)> _recordings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (int Generation, string? RecordingId, DateTimeOffset ExpiresAt)> _recordings = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     private int _generation = -1;
     private long _version;
@@ -18,19 +18,21 @@ public sealed class TabletFloorQueue
     public event Action? Changed;
     public event Action<TabletRole?>? PrioritySpeakerChanged;
 
-    public void StartTabletRecording(string device, int generation)
+    public void StartTabletRecording(string device, int generation, string? recordingId = null)
     {
         lock (_gate)
         {
-            _recordings[device] = (generation, _timeProvider.GetUtcNow() + RecordingLease);
+            _recordings[device] = (generation, recordingId, _timeProvider.GetUtcNow() + RecordingLease);
         }
     }
 
-    public void EndTabletRecording(string device, int generation)
+    public void EndTabletRecording(string device, int generation, string? recordingId = null)
     {
         lock (_gate)
         {
-            if (_recordings.TryGetValue(device, out var recording) && recording.Generation == generation)
+            if (_recordings.TryGetValue(device, out var recording)
+                && recording.Generation == generation
+                && (recordingId is null || string.Equals(recording.RecordingId, recordingId, StringComparison.Ordinal)))
             {
                 _recordings.Remove(device);
             }
@@ -41,15 +43,17 @@ public sealed class TabletFloorQueue
     {
         lock (_gate)
         {
-            var now = _timeProvider.GetUtcNow();
-            foreach (var device in _recordings
-                .Where(entry => entry.Value.Generation != generation || entry.Value.ExpiresAt <= now)
-                .Select(entry => entry.Key)
-                .ToArray())
-            {
-                _recordings.Remove(device);
-            }
-            return _recordings.Count > 0;
+            return IsTabletRecordingUnsafe(generation);
+        }
+    }
+
+    public bool TryRunIfNoTabletRecording(int generation, Action action)
+    {
+        lock (_gate)
+        {
+            if (IsTabletRecordingUnsafe(generation)) return false;
+            action();
+            return true;
         }
     }
 
@@ -139,5 +143,18 @@ public sealed class TabletFloorQueue
         _roles.Clear();
         _version++;
         return true;
+    }
+
+    private bool IsTabletRecordingUnsafe(int generation)
+    {
+        var now = _timeProvider.GetUtcNow();
+        foreach (var device in _recordings
+            .Where(entry => entry.Value.Generation != generation || entry.Value.ExpiresAt <= now)
+            .Select(entry => entry.Key)
+            .ToArray())
+        {
+            _recordings.Remove(device);
+        }
+        return _recordings.Count > 0;
     }
 }

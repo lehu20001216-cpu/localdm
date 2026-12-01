@@ -203,8 +203,15 @@ export class TabletApi {
     return this.request('POST', path, { headers, body: encoded, timeoutMs });
   }
 
-  async postAudio(bytes: Uint8Array, contentType = 'audio/L16; rate=16000; channels=1'): Promise<HttpResponseLike> {
-    return this.request('POST', '/tablet/say/audio', {
+  async postAudio(
+    bytes: Uint8Array,
+    contentType = 'audio/L16; rate=16000; channels=1',
+    recordingId?: string,
+  ): Promise<HttpResponseLike> {
+    const path = recordingId
+      ? `/tablet/say/audio?recordingId=${encodeURIComponent(recordingId)}`
+      : '/tablet/say/audio';
+    return this.request('POST', path, {
       headers: { 'content-type': contentType },
       body: bytes,
       timeoutMs: 120000,
@@ -215,12 +222,13 @@ export class TabletApi {
     sessionId: string | null;
     generation: number | null;
     roleId: string | null;
+    recordingId: string;
   }): Promise<HttpResponseLike> {
     return this.post('/tablet/say/started', identity);
   }
 
-  async notifySpeechEnded(): Promise<HttpResponseLike> {
-    return this.post('/tablet/say/ended');
+  async notifySpeechEnded(recordingId?: string): Promise<HttpResponseLike> {
+    return this.post('/tablet/say/ended', recordingId ? { recordingId } : undefined);
   }
 
   async json<T = Record<string, unknown>>(path: string): Promise<T | null> {

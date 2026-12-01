@@ -110,6 +110,16 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         : _floorQueue.Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.FirstOrDefault();
     public bool IsTabletRecording => _server is not null && _floorQueue?.IsTabletRecording(
         _server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration) == true;
+    public bool TryRunIfNoTabletRecording(Action action)
+    {
+        if (_server is not { } server)
+        {
+            action();
+            return true;
+        }
+        var floor = server.Services.GetRequiredService<TabletFloorQueue>();
+        return floor.TryRunIfNoTabletRecording(server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration, action);
+    }
     public string LocalUrl { get; private set; } = string.Empty;
     public string StoryTitle => _package?.Title ?? "尚未打开剧本";
 

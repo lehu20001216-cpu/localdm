@@ -46,6 +46,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private TabletRole? _pendingPrioritySpeaker;
     private Func<TabletRole?>? _prioritySpeakerSource;
     private Func<bool>? _tabletRecordingSource;
+    private Func<Action, bool>? _tabletRecordingPublicationGate;
     private bool _proactiveSpeaking;
 
     /// <summary>
@@ -1206,9 +1207,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>平板举手队首变更时优先邀请该角色发言。</summary>
     public void SetPrioritySpeakerSource(Func<TabletRole?> source) => _prioritySpeakerSource = source;
 
-    public void SetTabletRecordingSource(Func<bool> source) => _tabletRecordingSource = source;
+    public void SetTabletRecordingSource(Func<bool> source, Func<Action, bool> publicationGate)
+    {
+        _tabletRecordingSource = source;
+        _tabletRecordingPublicationGate = publicationGate;
+    }
 
     private bool IsTabletRecording => _tabletRecordingSource?.Invoke() == true;
+
+    private bool RunIfTabletIdle(Action action)
+    {
+        if (_tabletRecordingPublicationGate is { } gate) return gate(action);
+        if (IsTabletRecording) return false;
+        action();
+        return true;
+    }
 
     public void OnPrioritySpeakerChanged(TabletRole? speaker) => DispatchToUi(() => UpdatePrioritySpeaker(speaker));
 
@@ -1332,8 +1345,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            ProactiveRelease release;
-            ChatMessage message;
+            var releaseText = string.Empty;
+            ChatMessage? message = null;
             lock (_proactiveGate)
             {
                 var currentSession = _session.Session;
@@ -1348,23 +1361,25 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                release = proactiveDirector.TryRelease(
-                    candidate,
-                    DateTimeOffset.UtcNow,
-                    urgent,
-                    prioritySpeaker?.DisplayName);
-                if (!release.Allowed || string.IsNullOrWhiteSpace(release.Text))
+                RunIfTabletIdle(() =>
                 {
-                    return;
-                }
+                    var release = proactiveDirector.TryRelease(
+                        candidate,
+                        DateTimeOffset.UtcNow,
+                        urgent,
+                        prioritySpeaker?.DisplayName);
+                    if (!release.Allowed || string.IsNullOrWhiteSpace(release.Text)) return;
 
-                _conversation.AppendAssistant(release.Text, completion.Usage);
-                message = AppendHost(release.Text);
-                if (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId == prioritySpeaker.RoleId)
-                {
-                    _pendingPrioritySpeaker = null;
-                }
-                released = true;
+                    releaseText = release.Text;
+                    _conversation.AppendAssistant(releaseText, completion.Usage);
+                    message = AppendHost(releaseText);
+                    if (prioritySpeaker is not null && _pendingPrioritySpeaker?.RoleId == prioritySpeaker.RoleId)
+                    {
+                        _pendingPrioritySpeaker = null;
+                    }
+                    released = true;
+                });
+                if (message is null) return;
             }
 
             _thoughtReservoir.ClearDraft(completion);
@@ -1379,17 +1394,19 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     SpeechId = speechId,
                     RequestId = "proactive-" + speechId,
                     GenerationId = "proactive-" + speechId,
-                    SafeText = release.Text,
+                    SafeText = releaseText,
                 };
+                var maySpeak = false;
                 lock (_proactiveGate)
                 {
-                    if (!ReferenceEquals(_proactiveRunCts, run) || run.IsCancellationRequested)
+                    RunIfTabletIdle(() =>
                     {
-                        return;
-                    }
-
-                    _proactiveSpeaking = true;
+                        if (!ReferenceEquals(_proactiveRunCts, run) || run.IsCancellationRequested) return;
+                        _proactiveSpeaking = true;
+                        maySpeak = true;
+                    });
                 }
+                if (!maySpeak) return;
 
                 message.SetSpeech(ChatSpeechState.Speaking, "正在朗读主动提示…");
                 try

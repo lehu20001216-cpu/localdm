@@ -7,6 +7,7 @@ import {
 } from 'expo-audio';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
+import * as Crypto from 'expo-crypto';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Platform,
@@ -112,6 +113,8 @@ export function TalkScreen() {
   recorderRef.current = recorder;
   const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
   const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
+  const recordingIdRef = useRef<string | null>(null);
+  const lastVoiceRecordingRef = useRef<{ identity: TabletTaskIdentity; recordingId: string } | null>(null);
   const recordingStartSignalRef = useRef<Promise<unknown> | null>(null);
   const draftRef = useRef('');
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -123,11 +126,13 @@ export function TalkScreen() {
     setDraft(value);
   };
   const finishServerRecording = async (identity: TabletTaskIdentity | null) => {
-    if (!identity) return;
+    const recordingId = recordingIdRef.current;
+    if (!identity || !recordingId) return;
     const started = recordingStartSignalRef.current;
     if (started) await started;
-    try { await identity.api.notifySpeechEnded(); } catch { /* 录音租期会自动过期。 */ }
+    try { await identity.api.notifySpeechEnded(recordingId); } catch { /* 录音租期会自动过期。 */ }
     if (recordingStartSignalRef.current === started) recordingStartSignalRef.current = null;
+    if (recordingIdRef.current === recordingId) recordingIdRef.current = null;
   };
   useEffect(() => () => {
     mountedRef.current = false;
@@ -169,7 +174,11 @@ export function TalkScreen() {
     if (!trimmed || locked || voiceActive || voiceBusy) return;
     const identity = captureTaskIdentity(app);
     setSending(true);
-    const res = await app.say(trimmed, { asAll: app.isAdmin && app.speakerAll });
+    const voiceRecording = lastVoiceRecordingRef.current;
+    const recordingId = voiceRecording && isTaskIdentityCurrent(app, voiceRecording.identity)
+      ? voiceRecording.recordingId
+      : undefined;
+    const res = await app.say(trimmed, { asAll: app.isAdmin && app.speakerAll, recordingId });
     setSending(false);
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
     if (res.ok) {
@@ -226,10 +235,14 @@ export function TalkScreen() {
       }
       recorder.record();
       recordingRef.current = 'recording';
+      const recordingId = Crypto.randomUUID();
+      recordingIdRef.current = recordingId;
+      lastVoiceRecordingRef.current = { identity, recordingId };
       recordingStartSignalRef.current = identity.api.notifySpeechStarted({
         sessionId: identity.sessionId,
         generation: identity.generation,
         roleId: identity.roleId,
+        recordingId,
       }).catch(() => undefined);
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (e) {
@@ -280,7 +293,7 @@ export function TalkScreen() {
             showTip('没有收到有效的 WAV 录音，请重新按住说话');
             return null;
           }
-          const resp = await identity.api.postAudio(wav, isWav ? 'audio/wav' : undefined);
+          const resp = await identity.api.postAudio(wav, isWav ? 'audio/wav' : undefined, recordingIdRef.current ?? undefined);
           if (!current()) return null;
           if (resp.status !== 200) {
             const message = resp.status === 429

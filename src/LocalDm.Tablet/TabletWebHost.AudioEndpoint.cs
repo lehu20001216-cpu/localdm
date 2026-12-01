@@ -12,7 +12,8 @@ public static partial class TabletWebHost
         {
             var device = TabletSessions.KeyFor(context);
             if (device is null) return Results.Unauthorized();
-            floor.EndTabletRecording(device, state.ContentGeneration);
+            var recordingId = context.Request.Query.TryGetValue("recordingId", out var value) ? value.ToString() : null;
+            floor.EndTabletRecording(device, state.ContentGeneration, recordingId);
             if (SessionRole(state, context) is null) return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色" }, statusCode: 403);
             if (transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
             const int maximumBytes = 16000 * 2 * 60;

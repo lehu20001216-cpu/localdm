@@ -40,7 +40,7 @@ public static partial class TabletWebHost
 
             if (key is not null && state.IsTaskIdentityCurrent(identity, key))
             {
-                floor.EndTabletRecording(key, identity.Generation);
+                floor.EndTabletRecording(key, identity.Generation, request?.RecordingId);
             }
 
             var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity);
@@ -98,16 +98,25 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步。" }, statusCode: 409);
             }
 
-            floor.StartTabletRecording(key, identity.Generation);
+            floor.StartTabletRecording(key, identity.Generation, request.RecordingId);
             speech.PlayerStartedSpeaking();
             return Results.Accepted();
         });
 
-        app.MapPost("/tablet/say/ended", (TabletFloorQueue floor, TabletSpikeState state, HttpContext context) =>
+        app.MapPost("/tablet/say/ended", async (TabletFloorQueue floor, TabletSpikeState state, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null) return Results.Unauthorized();
-            floor.EndTabletRecording(key, state.ContentGeneration);
+            RecordingEndedRequest? request = null;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<RecordingEndedRequest>(UiJson, context.RequestAborted);
+            }
+            catch
+            {
+                // 兼容旧平板的空请求体。
+            }
+            floor.EndTabletRecording(key, state.ContentGeneration, request?.RecordingId);
             return Results.Accepted();
         });
 
@@ -340,5 +349,6 @@ public static partial class TabletWebHost
         int? ExpectedRevision,
         string? VoteRoundId);
 
-    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId);
+    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null);
+    private sealed record RecordingEndedRequest(string? RecordingId);
 }
