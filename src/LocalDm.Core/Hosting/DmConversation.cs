@@ -94,6 +94,17 @@ public sealed class DmConversation
         return conversation;
     }
 
+    /// <summary>从单角色私聊历史建立仅含 user/assistant 的临时上下文。</summary>
+    public static DmConversation FromPrivateHistory(IEnumerable<MagpieMessage> history)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        var conversation = new DmConversation();
+        conversation._turns.AddRange(history
+            .Where(message => message.Role is "user" or "assistant")
+            .Select(message => new MagpieMessage { Role = message.Role, Content = message.Content }));
+        return conversation;
+    }
+
     /// <summary>
     /// 删掉最前面的若干条。
     ///

@@ -2,6 +2,7 @@
 
 ## 现在
 - main = origin/main = `ba47c97`（已推送）。平板第二轮修复 `7e19398`、验证技能 `6269961` 都在里面。
+- 独立分支 `t3/add-whisper-channel` 已完成 Batch P1-2：按角色隔离私聊、私聊 SQLite 存档、定向 SSE、RN 面板；全套 PC/.NET/RN 自动测试已通过，尚未合入 main。要使用私聊，电脑与全部平板必须同步升级（`LESSONS.md` #46）；Flutter 备用端暂无私聊面板。
 - 已验证（电脑上）：
   - 开本对照 `.local/design/reader-book-anim.html` 逐帧核过；大厅、下载、管理员、PC 设备列表与 `docs/preview/tablet-ui-20261128/design-demos/` 的 v7、v9 一致。并排图在 `.local/compare-1130/`。
   - 全量 `scripts/check.ps1` 通过。

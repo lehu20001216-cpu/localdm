@@ -17,6 +17,12 @@
 | 电脑服务端 | ASP.NET（`LocalDm.Tablet`），提供 `/tablet/*` 全部接口 | `src/LocalDm.Tablet/` |
 | 旧网页外壳 | 已删除，`/` 由服务端 302 到 `/app/` | `TabletWebHost.cs` |
 
+## 角色私聊（Batch P1-2，2026-12-01）
+- RN 主力端在 Talk 页提供「私聊」面板。服务端只把公开手册、当前公开局面、当前角色本和该角色自己的私聊历史交给模型。
+- `GET /tablet/whisper` 与 `POST /tablet/whisper` 按本局与认领角色读取、写入 `private_messages`。回复经现有 SSE 连接按设备及认领身份定向推送。
+- 私聊不写电脑公屏消息或 DM 备忘，不触发电脑 TTS，也不占用公屏发言忙碌闸。Flutter 备用端尚无私聊面板。
+- 要使用私聊，电脑与全部平板必须同步升级（`LESSONS.md` #46）；旧电脑端不支持私聊接口。
+
 ## 语音与听写：两条路并存（2026-11-30 查证）
 1. **系统键盘自带听写**（iPad / 安卓都有）：任何 `TextInput` 里都能用，软件不写代码。这是 ADR 0007 原定方案。
 2. **App 内录音 → 电脑识别**（2026-11-28 起，提交 `4cc4b37`）：平板录 PCM 16k 单声道，`POST /tablet/say/audio`，电脑用**本地离线模型**识别（`DictationRecognizer` + `DictationModelStore`），结果回填输入框。
@@ -25,7 +31,7 @@
    - 电脑自己的听写是另一条选择：`AppComposition.cs` 里在线引擎已配置就用 `OnlineDictationService`，否则用本地 `DictationService`。**平板音频固定走本地**，与电脑当前选哪个引擎无关——这是有意的（平板没有"在线模型已授权"的上下文），但两处选择逻辑分散在两处，改动时要同时看。
 3. **没有做的**：iOS 26 的 App 内本机识别（`SpeechAnalyzer` / `SpeechTranscriber`）。参考实现只在外部项目（`docs/preview/tablet-ui-20261128/t3-ios-learnings.md` 第 9 条），我们自己的 `t3/ios-device-speech-transcription` 分支写了 Swift 但从未编译，且挂在 Flutter 备份端的 Runner 上。
 
-边界与规则（与 ADR 0007 一致，未变）：先认领角色才能说话；主持忙时发送键灰掉、不排队不打断；单条最多 300 字（`TabletSpeechService.MaxLength`）；同一平板两次发送至少隔 2 秒；推进类只到提案。
+边界与规则（与 ADR 0007 一致）：公屏发言先认领角色；主持忙时公屏发送键灰掉、不排队不打断；公屏单条最多 300 字（`TabletSpeechService.MaxLength`）；同一平板两次公屏发送至少隔 2 秒；推进类只到提案。私聊独立于公屏忙碌闸，单条最多 300 字。
 
 ## 其他随之作废或改变的
 - **ADR 0008（平板界面镜像）不再按原样做**：它定的「推进/开局只能在电脑上操作」已被 [ADR 0017](0017-tablet-lobby-autonomy.md) 推翻（管理员平板可以选剧本、开局、推进）。镜像本身从未实现，`docs/user-guide.md` 里「镜像（开发中）」一段已删。

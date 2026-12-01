@@ -99,5 +99,15 @@ internal static class SqliteSchemaSql
             PRIMARY KEY (session_id, sequence),
             UNIQUE (session_id, message_id)
         );
+
+        CREATE TABLE IF NOT EXISTS private_messages (
+            session_id TEXT NOT NULL,
+            role_id    TEXT NOT NULL,
+            sequence   INTEGER NOT NULL,
+            role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+            content    TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (session_id, role_id, sequence)
+        );
         """;
 }

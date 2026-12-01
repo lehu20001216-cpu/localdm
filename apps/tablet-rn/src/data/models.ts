@@ -97,6 +97,17 @@ export interface PublicMessage {
   createdAt: Date;
 }
 
+export interface PrivateMessage {
+  sequence: number;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: Date;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export interface PhaseItem {
   title: string;
   status: string; // 'Done' | 'Current' | 'Upcoming'
@@ -271,6 +282,34 @@ export function parsePublicMessage(j: Record<string, unknown>): PublicMessage {
     text: String(j.text ?? ''),
     createdAt: Number.isNaN(created.getTime()) ? new Date() : created,
   };
+}
+
+export function parsePrivateMessage(raw: unknown): PrivateMessage | null {
+  if (!isRecord(raw)) return null;
+  const message = raw;
+  if (
+    typeof message.sequence !== 'number' || !Number.isInteger(message.sequence) || message.sequence < 1 ||
+    (message.role !== 'user' && message.role !== 'assistant') ||
+    typeof message.text !== 'string' || typeof message.createdAt !== 'string'
+  ) {
+    return null;
+  }
+  const createdAt = new Date(message.createdAt);
+  if (Number.isNaN(createdAt.getTime())) return null;
+  return {
+    sequence: message.sequence,
+    role: message.role,
+    text: message.text,
+    createdAt,
+  };
+}
+
+export function parsePrivateMessages(raw: unknown): PrivateMessage[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((message) => {
+    const parsed = parsePrivateMessage(message);
+    return parsed ? [parsed] : [];
+  });
 }
 
 export function parseTableUi(j: Record<string, unknown>): TableUi {

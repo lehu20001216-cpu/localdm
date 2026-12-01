@@ -300,6 +300,22 @@ public interface IPublicMessageFeed
         CancellationToken cancellationToken);
 }
 
+/// <summary>按对局与角色隔离的私聊历史；这类消息不进入公开消息流或 DM 备忘。</summary>
+public interface IPrivateMessageStore
+{
+    Task<PrivateMessage> AppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>一个存档绑定了哪份冻结包。只有标识与进度，没有任何剧情文本。</summary>
 public sealed record StoredSessionRef(
     string SessionId,
