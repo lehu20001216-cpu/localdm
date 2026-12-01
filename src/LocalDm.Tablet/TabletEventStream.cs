@@ -1,4 +1,5 @@
 using LocalDm.Core.Tablet;
+using LocalDm.Core.Domain;
 using System.Text.Json;
 
 namespace LocalDm.Tablet;
@@ -6,7 +7,7 @@ namespace LocalDm.Tablet;
 public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource source, TabletSpeechService speech, TabletSpikeState state, TabletFloorQueue floor) : BackgroundService
 {
     private readonly object _gate = new();
-    private readonly Queue<(long Id, string Type)> _history = new();
+    private readonly Queue<(long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)> _history = new();
     private long _version;
     private TaskCompletionSource _changed = NewSignal();
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -27,16 +28,32 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
         await base.StopAsync(cancellationToken);
     }
 
-    private void Publish(string type)
+    private void Publish(string type, string? data = null, string? targetDeviceKey = null, TabletTaskIdentity? targetIdentity = null)
     {
         lock (_gate)
         {
-            _history.Enqueue((++_version, type));
+            _history.Enqueue((++_version, type, data, targetDeviceKey, targetIdentity));
             while (_history.Count > 256) _history.Dequeue();
             var old = _changed;
             _changed = NewSignal();
             old.TrySetResult();
         }
+    }
+
+    public void PublishWhisper(string deviceKey, TabletTaskIdentity identity, PrivateMessage message)
+    {
+        var data = JsonSerializer.Serialize(new
+        {
+            type = "whisper",
+            message = new
+            {
+                sequence = message.Sequence,
+                role = message.Role == PrivateMessageRole.User ? "user" : "assistant",
+                text = message.Content,
+                createdAt = message.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            },
+        });
+        Publish("whisper", data, deviceKey, identity);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -119,7 +136,7 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
         {
             while (!context.RequestAborted.IsCancellationRequested)
             {
-                (long Id, string Type)[] events;
+                (long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)[] events;
                 Task signal;
                 lock (_gate)
                 {
@@ -128,8 +145,17 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
                 }
                 foreach (var item in events)
                 {
-                    await context.Response.WriteAsync($"id: {item.Id}\nevent: {item.Type}\ndata: {JsonSerializer.Serialize(new { type = item.Type, version = item.Id })}\n\n", context.RequestAborted);
                     cursor = item.Id;
+                    if (item.TargetDeviceKey is not null
+                        && (!string.Equals(item.TargetDeviceKey, deviceKey, StringComparison.Ordinal)
+                            || item.TargetIdentity is not { } targetIdentity
+                            || !state.IsTaskIdentityCurrent(targetIdentity, deviceKey)))
+                    {
+                        continue;
+                    }
+
+                    var data = item.Data ?? JsonSerializer.Serialize(new { type = item.Type, version = item.Id });
+                    await context.Response.WriteAsync($"id: {item.Id}\nevent: {item.Type}\ndata: {data}\n\n", context.RequestAborted);
                 }
                 if (events.Length > 0) await context.Response.Body.FlushAsync(context.RequestAborted);
                 if (heartbeat is null)

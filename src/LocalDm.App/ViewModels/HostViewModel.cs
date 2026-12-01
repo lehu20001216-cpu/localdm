@@ -91,6 +91,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// 晚到的文字既不上屏，也不朗读 —— 否则「停止」会变成「暂停一下然后接着说」。
     /// </summary>
     private int _generation;
+    private long _whisperSessionGeneration;
 
     /// <summary>正在朗读的那条消息；停止时要把它的就地状态改成「已停止」。</summary>
     private ChatMessage? _speakingMessage;
@@ -704,6 +705,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        Interlocked.Increment(ref _whisperSessionGeneration);
         var sessionId = SessionIds.For(package);
         try
         {
@@ -794,6 +796,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         if (_store is not SessionStore store || _session.Package is not { } package ||
             _session.Session is not { } current || _session.Busy || IsBusy || IsListening || _dictationBusy)
             throw new InvalidOperationException("当前不能结束本局。");
+        Interlocked.Increment(ref _whisperSessionGeneration);
         _session.SetNarrationBusy(true);
         try
         {
@@ -833,6 +836,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        Interlocked.Increment(ref _whisperSessionGeneration);
         if (IsBusy)
         {
             StopCommand.Execute(null);
@@ -1180,6 +1184,118 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         return new TabletSpeechAck(TabletSpeechOutcome.Accepted, AskCoreAsync(signed));
+    }
+
+    /// <summary>读取指定角色自己的私聊历史，不接触公屏消息与备忘。</summary>
+    public async Task<IReadOnlyList<PrivateMessage>> ReadWhispersAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken)
+    {
+        var (_, session) = RequireWhisperSession(sessionId, roleId);
+        if (_store is not IPrivateMessageStore privateStore)
+        {
+            throw new DomainRuleException(DomainErrorCode.STORAGE_FAILED, "本局存档不支持私聊记录。");
+        }
+
+        return await privateStore.ReadPrivateMessagesAsync(session.SessionId, roleId, cancellationToken);
+    }
+
+    /// <summary>生成并保存一个角色的私聊往返，不进入主持台消息、备忘、忙碌状态或 TTS。</summary>
+    public async Task<PrivateMessage> ReplyWhisperAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        CancellationToken cancellationToken)
+    {
+        return await ReplyWhisperCoreAsync(
+            sessionId,
+            roleId,
+            userText,
+            static append => append(
+                static () => true,
+                static (isCurrent, commit) =>
+                {
+                    if (!isCurrent()) return false;
+                    commit();
+                    return true;
+                }),
+            cancellationToken)
+            ?? throw new DomainRuleException(DomainErrorCode.PACKAGE_MISMATCH, "对局已变化，请重新同步后再私聊。");
+    }
+
+    public Task<PrivateMessage?> ReplyWhisperForTabletAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        ConditionalWhisperCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        ReplyWhisperCoreAsync(sessionId, roleId, userText, commitIfCurrent, cancellationToken);
+
+    private async Task<PrivateMessage?> ReplyWhisperCoreAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        ConditionalWhisperCommit commitIfCurrent,
+        CancellationToken cancellationToken)
+    {
+        var whisperSessionGeneration = Volatile.Read(ref _whisperSessionGeneration);
+        var (package, session) = RequireWhisperSession(sessionId, roleId);
+        var settings = _settingsProvider();
+        if (string.IsNullOrWhiteSpace(settings.ModelId))
+        {
+            throw new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有选好主持模型。");
+        }
+
+        if (_store is not IPrivateMessageStore privateStore)
+        {
+            throw new DomainRuleException(DomainErrorCode.STORAGE_FAILED, "本局存档不支持私聊记录。");
+        }
+
+        var history = await privateStore.ReadPrivateMessagesAsync(session.SessionId, roleId, cancellationToken)
+            .ConfigureAwait(false);
+        var turns = DmConversation.FromPrivateHistory(history.Select(message => new MagpieMessage
+        {
+            Role = message.Role == PrivateMessageRole.User ? "user" : "assistant",
+            Content = message.Content,
+        }));
+        var messages = HostNarration.BuildPrivateWhisperMessages(package, session, roleId, turns.Turns, userText, settings.ModelId);
+        var completion = await _director.GenerateWhisperOnlyAsync(
+            settings.ModelId,
+            messages,
+            cancellationToken,
+            settings.ModelProvider).ConfigureAwait(false);
+
+        return await commitIfCurrent((isCurrent, commit) => privateStore.TryAppendPrivateTurnAsync(
+            session.SessionId,
+            roleId,
+            userText.Trim(),
+            completion.Content,
+            () => whisperSessionGeneration == Volatile.Read(ref _whisperSessionGeneration) && isCurrent(),
+            commit,
+            cancellationToken)).ConfigureAwait(false);
+    }
+
+    private (ScriptPackage Package, Session Session) RequireWhisperSession(string sessionId, string roleId)
+    {
+        var package = _session.Package;
+        var session = _session.Session;
+        if (package is null || session is null)
+        {
+            throw new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有开始本局。");
+        }
+
+        if (!string.Equals(session.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            throw new DomainRuleException(DomainErrorCode.PACKAGE_MISMATCH, "对局已变化，请重新同步后再私聊。");
+        }
+
+        if (!package.Roles.Any(role => string.Equals(role.RoleId, roleId, StringComparison.Ordinal)))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私聊角色不存在。");
+        }
+
+        return (package, session);
     }
 
     /// <summary>

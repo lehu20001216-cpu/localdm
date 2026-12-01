@@ -300,6 +300,32 @@ public interface IPublicMessageFeed
         CancellationToken cancellationToken);
 }
 
+/// <summary>按对局与角色隔离的私聊历史；这类消息不进入公开消息流或 DM 备忘。</summary>
+public interface IPrivateMessageStore
+{
+    Task<PrivateMessage> AppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        CancellationToken cancellationToken);
+
+    /// <summary>在 SQLite 写事务内核验请求局次，并在提交边界执行带身份校验的提交；过期请求返回 null。</summary>
+    Task<PrivateMessage?> TryAppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>一个存档绑定了哪份冻结包。只有标识与进度，没有任何剧情文本。</summary>
 public sealed record StoredSessionRef(
     string SessionId,

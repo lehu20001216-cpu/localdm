@@ -58,6 +58,9 @@ public sealed class TabletSpikeState
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
+    // 仅串行化私聊写入；公屏快照、认领与会话切换不等待此通道。
+    private readonly SemaphoreSlim _whisperWriteGate = new(1, 1);
+    // 串行化认领写操作与私聊事务提交（先取此锁再短暂取 _claimGate），绝不阻塞公屏只读快照。
     private readonly SemaphoreSlim _claimMutationGate = new(1, 1);
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
     private readonly object _grantPersistenceGate = new();
@@ -111,13 +114,13 @@ public sealed class TabletSpikeState
     /// </summary>
     public int ContentGeneration => Volatile.Read(ref _contentGeneration);
 
-    /// <summary>在权威会话的串行边界内调用；把代次与会话、认领身份固定为一份快照。</summary>
+    /// <summary>在短暂的认领锁内同步权威会话，并固定当前身份快照。</summary>
     public TabletTaskIdentity CaptureTaskIdentity(string? authoritativeSessionId, string? sessionKey = null)
     {
         lock (_claimGate)
         {
             SyncSessionLocked(authoritativeSessionId);
-            return CaptureCurrentTaskIdentity(sessionKey);
+            return CaptureCurrentTaskIdentityLocked(sessionKey);
         }
     }
 
@@ -126,19 +129,24 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            SessionEntry? session = null;
-            if (sessionKey is not null) _sessions.TryGetValue(sessionKey, out session);
-            var roleId = session?.RoleId;
-            if (StoryState != TabletStoryState.Ready ||
-                !Roles.Any(role => string.Equals(role.RoleId, roleId, StringComparison.Ordinal)))
-            {
-                roleId = null;
-            }
-            return new TabletTaskIdentity(_activeSessionId ?? string.Empty, ContentGeneration, roleId,
-                session?.ClaimEpoch ?? 0,
-                sessionKey is not null && Content is SwitchableTabletContent switching ? switching.TransitionEpoch : 0,
-                sessionKey is not null ? _taskInstanceId : string.Empty);
+            return CaptureCurrentTaskIdentityLocked(sessionKey);
         }
+    }
+
+    private TabletTaskIdentity CaptureCurrentTaskIdentityLocked(string? sessionKey)
+    {
+        SessionEntry? session = null;
+        if (sessionKey is not null) _sessions.TryGetValue(sessionKey, out session);
+        var roleId = session?.RoleId;
+        if (StoryState != TabletStoryState.Ready ||
+            !Roles.Any(role => string.Equals(role.RoleId, roleId, StringComparison.Ordinal)))
+        {
+            roleId = null;
+        }
+        return new TabletTaskIdentity(_activeSessionId ?? string.Empty, ContentGeneration, roleId,
+            session?.ClaimEpoch ?? 0,
+            sessionKey is not null && Content is SwitchableTabletContent switching ? switching.TransitionEpoch : 0,
+            sessionKey is not null ? _taskInstanceId : string.Empty);
     }
 
     /// <summary>在最终提交边界线性化设备认领与对局检查；锁内不执行宿主模型或磁盘操作。</summary>
@@ -147,13 +155,52 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            if (Content is SwitchableTabletContent switching && switching.IsTransitioning) return false;
-            if (identity.RoleId is null || identity != CaptureCurrentTaskIdentity(sessionKey)) return false;
-            if (requireLiveSession && string.IsNullOrEmpty(identity.SessionId)) return false;
-            if ((requireLiveSession || (liveSessionId is not null && identity.SessionId.Length > 0)) &&
-                !string.Equals(identity.SessionId, liveSessionId, StringComparison.Ordinal)) return false;
-            return !requiresAdmin || IsAdmin(sessionKey);
+            return IsTaskIdentityCurrentLocked(identity, sessionKey, liveSessionId, requireLiveSession, requiresAdmin);
         }
+    }
+
+    private bool IsTaskIdentityCurrentLocked(TabletTaskIdentity identity, string? sessionKey,
+        string? liveSessionId = null, bool requireLiveSession = false, bool requiresAdmin = false)
+    {
+        if (Content is SwitchableTabletContent switching && switching.IsTransitioning) return false;
+        if (identity.RoleId is null || identity != CaptureCurrentTaskIdentityLocked(sessionKey)) return false;
+        if (requireLiveSession && string.IsNullOrEmpty(identity.SessionId)) return false;
+        if ((requireLiveSession || (liveSessionId is not null && identity.SessionId.Length > 0)) &&
+            !string.Equals(identity.SessionId, liveSessionId, StringComparison.Ordinal)) return false;
+        return !requiresAdmin || IsAdmin(sessionKey);
+    }
+
+    /// <summary>私聊事务写入期间不占认领锁；最终校验与 SQLite commit 在同一锁边界内完成。</summary>
+    public async Task<PrivateMessage?> TryCommitWhisperAsync(
+        TabletTaskIdentity identity,
+        string sessionKey,
+        ConditionalPrivateMessageWrite persist,
+        CancellationToken cancellationToken)
+    {
+        await _whisperWriteGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!IsTaskIdentityCurrent(identity, sessionKey)) return null;
+
+            return await persist(
+                () => IsTaskIdentityCurrent(identity, sessionKey),
+                (isCurrent, commit) =>
+                {
+                    _claimMutationGate.Wait(cancellationToken);
+                    try
+                    {
+                        lock (_claimGate)
+                        {
+                            if (!isCurrent()) return false;
+                        }
+
+                        commit();
+                        return true;
+                    }
+                    finally { _claimMutationGate.Release(); }
+                });
+        }
+        finally { _whisperWriteGate.Release(); }
     }
 
     /// <summary>Administrator tasks may originate in the lobby without a claimed role.</summary>
@@ -206,7 +253,8 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            var identity = CaptureTaskIdentity(authoritativeSessionId);
+            SyncSessionLocked(authoritativeSessionId);
+            var identity = CaptureCurrentTaskIdentityLocked(null);
             return (identity, new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal));
         }
     }

@@ -99,6 +99,23 @@ public sealed class HostDirector
         }
     }
 
+    /// <summary>生成平板私聊回复，不读取或改变公屏忙碌、朗读和播音状态。</summary>
+    public Task<MagpieCompletion> GenerateWhisperOnlyAsync(
+        string modelId,
+        IReadOnlyList<MagpieMessage> messages,
+        CancellationToken cancellationToken = default,
+        string? modelProvider = null,
+        string? reasoningEffort = null) =>
+        _gateway.CompleteWithUsageAsync(
+            new MagpieCompletionRequest
+            {
+                ModelId = modelId,
+                ModelProvider = modelProvider,
+                ReasoningEffort = reasoningEffort,
+                Messages = messages,
+            },
+            cancellationToken);
+
     public sealed record HostStreamResult(
         string? FullText,
         string? PublicReason,

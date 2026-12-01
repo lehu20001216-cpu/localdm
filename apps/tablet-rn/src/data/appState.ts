@@ -28,8 +28,10 @@ import {
   type TalkMode,
   type NightMode,
   type PackageSummary,
+  type PrivateMessage,
   parseCardViews,
   parseCatalog,
+  parsePrivateMessages,
   parsePublicMessage,
   parseRoleBook,
   parseTableUi,
@@ -75,6 +77,13 @@ function setsEqual(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
+function mergePrivateMessages(current: readonly PrivateMessage[], incoming: readonly PrivateMessage[]): PrivateMessage[] {
+  const bySequence = new Map<number, PrivateMessage>();
+  for (const message of current) bySequence.set(message.sequence, message);
+  for (const message of incoming) bySequence.set(message.sequence, message);
+  return Array.from(bySequence.values()).sort((a, b) => a.sequence - b.sequence);
+}
+
 function newRandomHex32(): string {
   let out = '';
   for (let i = 0; i < 32; i++) {
@@ -105,6 +114,7 @@ export class AppState {
   book: RoleBook = parseRoleBook(FIXTURE_ROLE_BOOK);
   ui: TableUi = waitingTableUi();
   messages: PublicMessage[] = [];
+  whisperMessages: PrivateMessage[] = [];
   floorQueue: Role[] = [];
   readonly readerNotes = new ReaderNotes();
   readonly cardViews = new Map<string, CardViewState>();
@@ -136,7 +146,10 @@ export class AppState {
   }
 
   set myRoleId(role: string | null) {
-    if (role !== this._myRoleId) this.taskRoleEpoch += 1;
+    if (role !== this._myRoleId) {
+      this.taskRoleEpoch += 1;
+      this.whisperMessages = [];
+    }
     this._myRoleId = role;
   }
 
@@ -278,6 +291,7 @@ export class AppState {
   private poller: ReturnType<typeof setInterval> | null = null;
   private connectToken = 0;
   private pollingForToken: number | null = null;
+  private whisperRefreshPending = false;
   private bookReloadPending = false;
   private readonly listeners = new Set<() => void>();
   private fetchFactory: (() => FetchLike | undefined) | null = null;
@@ -646,6 +660,7 @@ export class AppState {
     this.bookReloadPending = false;
     this.ui = waitingTableUi();
     this.messages = [];
+    this.whisperMessages = [];
     this.resetCardViews();
     this.nextSequence = 0;
     this._sessionId = null;
@@ -749,7 +764,7 @@ export class AppState {
       const incomingRole = incoming.mine || (incoming.mine === null &&
         this.myRoleId && incoming.claimedRoles.has(this.myRoleId) ? this.myRoleId : null);
       const needsTable = incoming.storyState === 'Ready' && incomingRole !== null;
-      // 先收齐同一轮目录、消息、UI 与发言队列，再修改本地目录或消息游标。
+      // 先收齐同一轮目录、消息、UI 和发言队列，再修改本地目录或消息游标。
       // 已换局时从零拉消息，不能把上一局游标传给新局。
       const after = incoming.sessionId === identity.sessionId && incoming.generation === identity.generation
         ? this.nextSequence : 0;
@@ -813,6 +828,7 @@ export class AppState {
         this.resetReaderAuthorization(true);
         this.confirmedReaderCatalog = catJson;
         this.messages = [];
+        this.whisperMessages = [];
         this.ui = waitingTableUi();
         this.floorQueue = [];
         this.hostBusy = false;
@@ -878,7 +894,8 @@ export class AppState {
           this.requestTableResync();
           return;
         }
-        this.applyTable(...tableBatch);
+        this.applyTable(tableBatch[0], tableBatch[1], tableBatch[2]);
+        void this.refreshWhispers(api);
         await this.flushQueuedCardViews(api);
       }
       if (token !== this.connectToken || api !== this.api) return;
@@ -938,6 +955,25 @@ export class AppState {
     }
   }
 
+  private async refreshWhispers(api: TabletApi): Promise<void> {
+    if (this.whisperRefreshPending) return;
+    const identity = captureTaskIdentity(this);
+    if (!identity || identity.api !== api) return;
+    this.whisperRefreshPending = true;
+    try {
+      const whisper = await api.json<Record<string, unknown>>('/tablet/whisper');
+      if (!whisper || !Array.isArray(whisper.messages) || !isTaskIdentityCurrent(this, identity) ||
+          whisper.sessionId !== identity.sessionId || whisper.generation !== identity.generation ||
+          whisper.roleId !== identity.roleId) return;
+      this.whisperMessages = mergePrivateMessages(this.whisperMessages, parsePrivateMessages(whisper.messages));
+      this.notify();
+    } catch {
+      // 私聊历史独立刷新；失败不影响公屏与状态轮询。
+    } finally {
+      this.whisperRefreshPending = false;
+    }
+  }
+
   private syncSessionId(incoming: string | null): boolean {
     if (incoming == null) return false;
     if (incoming.length === 0) {
@@ -946,6 +982,7 @@ export class AppState {
         this.resetCardViews();
         this._sessionId = null;
         this.messages = [];
+        this.whisperMessages = [];
         this.unreadTalk = 0;
         this.nextSequence = 0;
         return true;
@@ -966,6 +1003,7 @@ export class AppState {
     }
     if (resetMessages) {
       this.messages = [];
+      this.whisperMessages = [];
       this.unreadTalk = 0;
       this.nextSequence = 0;
       return true;
@@ -976,6 +1014,7 @@ export class AppState {
   private requestTableResync(): void {
     // 丢弃整轮，不采用任何一个不一致的响应。下次正常轮询重新请求目录、角色本及全部消息。
     this.messages = [];
+    this.whisperMessages = [];
     this.nextSequence = 0;
     this.unreadTalk = 0;
     this.ui = waitingTableUi();
@@ -1009,7 +1048,7 @@ export class AppState {
       this.floorQueue = nextQueue;
     }
     if (pub) {
-      // 目录与三份响应已在提交之前完成身份校验，不允许公开消息反向改变本地身份。
+      // 目录与各响应已在提交之前完成身份校验，不允许消息反向改变本地身份。
       this.mergeCardViews(parseCardViews(pub.cardViews), Boolean(pub.cardViews && typeof pub.cardViews === 'object'));
       {
         const freshRaw = Array.isArray(pub.messages) ? pub.messages : [];
@@ -1192,6 +1231,50 @@ export class AppState {
       return { ok, message: typeof j.message === 'string' ? j.message : '没发出去，请再试一次' };
     } catch {
       return { ok: false, message: '没连上电脑，请稍后再发' };
+    }
+  }
+
+  async whisper(text: string): Promise<{ ok: boolean; message: string }> {
+    const trimmed = text.trim();
+    if (trimmed.length === 0) return { ok: false, message: '说点什么再发送。' };
+    if (trimmed.length > 300) return { ok: false, message: '单条最多 300 字。' };
+    const identity = captureTaskIdentity(this);
+    if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
+      return { ok: false, message: '连上主持电脑并认领角色后可私聊。' };
+    }
+
+    try {
+      const response = await identity.api.post('/tablet/whisper', {
+        text: trimmed,
+        sessionId: identity.sessionId,
+        generation: identity.generation,
+        roleId: identity.roleId,
+      });
+      const payload: unknown = JSON.parse(await response.text());
+      if (!isTaskIdentityCurrent(this, identity)) {
+        return { ok: false, message: '对局或角色已变化，请重新同步后再私聊。' };
+      }
+      if (!isRecord(payload)) return { ok: false, message: '私聊没有发出去，请重试。' };
+      if (payload.code === 'STALE_SESSION') this.requestTableResync();
+      if (payload.ok !== true) {
+        return { ok: false, message: typeof payload.message === 'string' ? payload.message : '私聊没有发出去，请重试。' };
+      }
+
+      const reply = parsePrivateMessages([payload.reply])[0];
+      if (!reply || reply.role !== 'assistant' || reply.sequence < 2) {
+        return { ok: false, message: '电脑没有返回有效的私聊回复。' };
+      }
+      const userMessage: PrivateMessage = {
+        sequence: reply.sequence - 1,
+        role: 'user',
+        text: trimmed,
+        createdAt: reply.createdAt,
+      };
+      this.whisperMessages = mergePrivateMessages(this.whisperMessages, [userMessage, reply]);
+      this.notify();
+      return { ok: true, message: '已发送私聊' };
+    } catch {
+      return { ok: false, message: '没连上电脑，请稍后再私聊。' };
     }
   }
 
@@ -1425,6 +1508,7 @@ export class AppState {
     this.readingSheetOpen = false;
     this.bookReloadPending = false;
     this.messages = [];
+    this.whisperMessages = [];
     this.resetCardViews();
     this.nextSequence = 0;
     this.resetScratchpad();

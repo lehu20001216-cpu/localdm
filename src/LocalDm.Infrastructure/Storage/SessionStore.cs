@@ -10,7 +10,7 @@ namespace LocalDm.Infrastructure.Storage;
 /// 单文件 SQLite 存档。event、receipt 与 session projection 在同一事务提交；
 /// 事务失败时三者均不改变。单进程串行处理写操作（同一 SemaphoreSlim）。
 /// </summary>
-public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposable
+public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMessageStore, IDisposable
 {
     private readonly string _databasePath;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -361,7 +361,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         {
             await using var connection = await OpenAsync(cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var table in new[] { "public_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
+            foreach (var table in new[] { "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
             {
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
@@ -508,6 +508,154 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
             // 存档损坏不该让这一局开不了：这一局从空记忆继续。
             return null;
         }
+    }
+
+    public async Task<PrivateMessage> AppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        CancellationToken cancellationToken)
+    {
+        return await AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, null, null, cancellationToken)
+            ?? throw new InvalidOperationException("无条件私聊写入没有返回记录。");
+    }
+
+    public Task<PrivateMessage?> TryAppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, isCurrent, commitIfCurrent, cancellationToken);
+
+    private async Task<PrivateMessage?> AppendPrivateTurnCoreAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        Func<bool>? isCurrent,
+        ConditionalPrivateMessageCommit? commitIfCurrent,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId)
+            || string.IsNullOrWhiteSpace(userText) || string.IsNullOrWhiteSpace(assistantText))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私聊消息缺少对局、角色或文本。");
+        }
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            if (isCurrent is not null && !isCurrent()) return null;
+
+            await using var latest = connection.CreateCommand();
+            latest.Transaction = transaction;
+            latest.CommandText = "SELECT COALESCE(MAX(sequence), 0) FROM private_messages WHERE session_id = $session AND role_id = $role";
+            latest.Parameters.AddWithValue("$session", sessionId);
+            latest.Parameters.AddWithValue("$role", roleId);
+            var firstSequence = Convert.ToInt64(await latest.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) + 1;
+            var createdAt = DateTimeOffset.UtcNow;
+            var createdAtText = createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence, "user", userText.Trim(), createdAtText, cancellationToken);
+            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence + 1, "assistant", assistantText.Trim(), createdAtText, cancellationToken);
+            if (isCurrent is not null && !isCurrent()) return null;
+            FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
+            if (commitIfCurrent is null)
+            {
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforePrivateMessageCommit);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            else if (!commitIfCurrent(isCurrent!, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforePrivateMessageCommit);
+                transaction.Commit();
+            }))
+            {
+                return null;
+            }
+
+            return new PrivateMessage
+            {
+                Sequence = firstSequence + 1,
+                Role = PrivateMessageRole.Assistant,
+                Content = assistantText.Trim(),
+                CreatedAt = createdAt,
+            };
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT sequence, role, content, created_at FROM private_messages " +
+            "WHERE session_id = $session AND role_id = $role ORDER BY sequence";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$role", roleId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var messages = new List<PrivateMessage>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            messages.Add(new PrivateMessage
+            {
+                Sequence = reader.GetInt64(0),
+                Role = reader.GetString(1) switch
+                {
+                    "user" => PrivateMessageRole.User,
+                    "assistant" => PrivateMessageRole.Assistant,
+                    _ => throw new InvalidDataException("私聊存档含有未知消息角色。"),
+                },
+                Content = reader.GetString(2),
+                CreatedAt = DateTimeOffset.Parse(
+                    reader.GetString(3),
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind),
+            });
+        }
+
+        return messages;
+    }
+
+    private static async Task InsertPrivateMessageAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string sessionId,
+        string roleId,
+        long sequence,
+        string role,
+        string content,
+        string createdAt,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            "INSERT INTO private_messages (session_id, role_id, sequence, role, content, created_at) " +
+            "VALUES ($session, $roleId, $sequence, $role, $content, $createdAt)";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$roleId", roleId);
+        command.Parameters.AddWithValue("$sequence", sequence);
+        command.Parameters.AddWithValue("$role", role);
+        command.Parameters.AddWithValue("$content", content);
+        command.Parameters.AddWithValue("$createdAt", createdAt);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>公开消息每页默认条数。</summary>
@@ -1028,4 +1176,5 @@ public enum TransactionFaultPoint
     BeforeEventWrite = 0,
     AfterEventWrite = 1,
     BeforeCommit = 2,
+    BeforePrivateMessageCommit = 3,
 }

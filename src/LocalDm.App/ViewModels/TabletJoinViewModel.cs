@@ -31,6 +31,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly IPublicFeedSource _feed;
     private readonly string _webRoot;
     private readonly ITabletSpeech? _speech;
+    private readonly ITabletWhisper? _whisper;
     private readonly ITabletUiSource? _ui;
     private readonly ITabletFlow? _flow;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -63,13 +64,15 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         ITabletUiSource? ui = null,
         ITabletFlow? flow = null,
         string? grantStorePath = null,
-        ITabletImageScaler? imageScaler = null)
+        ITabletImageScaler? imageScaler = null,
+        ITabletWhisper? whisper = null)
     {
         _feed = feed;
         _grantStorePath = grantStorePath;
         _imageScaler = imageScaler ?? new WicTabletImageScaler();
         _webRoot = contentRoot ?? AppContext.BaseDirectory;
         _speech = speech;
+        _whisper = whisper;
         _ui = ui;
         _flow = flow;
         ToggleCommand = new RelayCommand(() => IsRunning ? StopAsync() : StartAsync());
@@ -273,7 +276,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 try
                 {
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
-                        transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler);
+                        transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;

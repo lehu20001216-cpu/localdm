@@ -30,7 +30,8 @@ public static partial class TabletWebHost
         string? grantStorePath = null,
         Func<float[], string>? transcribe = null,
         ITabletAdministration? administration = null,
-        ITabletImageScaler? imageScaler = null)
+        ITabletImageScaler? imageScaler = null,
+        ITabletWhisper? whisper = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -49,6 +50,7 @@ public static partial class TabletWebHost
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton(source);
         builder.Services.AddSingleton(speech ?? new NoTabletSpeech());
+        builder.Services.AddSingleton(whisper ?? new NoTabletWhisper());
         builder.Services.AddSingleton(time ?? TimeProvider.System);
         builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
         builder.Services.AddSingleton<ITabletFlow>(flow ?? new NoTabletFlow());
@@ -56,6 +58,7 @@ public static partial class TabletWebHost
         if (imageScaler is not null) builder.Services.AddSingleton(imageScaler);
         builder.Services.AddSingleton<TabletVoteCoordinator>();
         builder.Services.AddSingleton<TabletSpeechService>();
+        builder.Services.AddSingleton<TabletWhisperService>();
         builder.Services.AddSingleton<TabletFloorQueue>();
         builder.Services.AddSingleton<TabletEventStream>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<TabletEventStream>());
@@ -662,6 +665,7 @@ public static partial class TabletWebHost
 
         MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>, imageScaler);
         MapActionAndVoteEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
+        MapWhisperEndpoints(app);
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);
         app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));
