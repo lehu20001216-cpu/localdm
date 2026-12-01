@@ -60,17 +60,29 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private bool _isGenerating;
     private bool _isSpeaking;
     private bool _showMaterials;
-    private CorrectionKind? _pendingCorrection;
+    private HostProposal? _pendingProposal;
     private int _pendingRevision;
+    private DispatcherTimer? _countdownTimer;
+    private DateTimeOffset _countdownDeadline;
+    private string _countdownStatus = string.Empty;
 
     public string? PendingCorrectionId { get; private set; }
-    public bool HasPendingCorrection => _pendingCorrection is not null;
-    public string PendingCorrectionText => _pendingCorrection switch
+    public bool HasPendingCorrection => _pendingProposal is not null;
+    public string PendingCorrectionText => _pendingProposal switch
     {
-        CorrectionKind.RevertPhase => $"DM 提议：回到上一环节「{_session.PreviousPhaseTitle}」。",
-        CorrectionKind.CorrectVote => "DM 提议：重新录入这一轮票数。",
+        { Kind: HostProposalKind.RevertPhase } => $"DM 提议：回到上一环节「{_session.PreviousPhaseTitle}」。",
+        { Kind: HostProposalKind.CorrectVote } => "DM 提议：重新录入这一轮票数。",
+        { Kind: HostProposalKind.AdvancePhase } => "DM 提议：推进到下一环节。",
+        { Kind: HostProposalKind.ReleaseMaterial, MaterialId: { } id } => $"DM 提议：发放材料「{id}」。",
+        { Kind: HostProposalKind.StartCountdown, Minutes: { } minutes } => $"DM 提议：开始 {minutes} 分钟倒计时。",
         _ => string.Empty,
     };
+    public string CountdownStatus
+    {
+        get => _countdownStatus;
+        private set => SetProperty(ref _countdownStatus, value);
+    }
+    public bool IsCountdownActive => _countdownTimer is not null;
     public RelayCommand ConfirmCorrectionCommand { get; }
     public RelayCommand DismissCorrectionCommand { get; }
 
@@ -188,7 +200,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         ShowConversationCommand = new RelayCommand(() => { ShowMaterials = false; ShowPublicHandbook = false; return Task.CompletedTask; });
         CompactCommand = new RelayCommand(() => ManualCompactAsync(), () => CanCompact, allowReentry: true);
         ConfirmCorrectionCommand = new RelayCommand(ConfirmCorrectionAsync, () => HasPendingCorrection && !_session.Busy);
-        DismissCorrectionCommand = new RelayCommand(() => { SetPendingCorrection(null); return Task.CompletedTask; });
+        DismissCorrectionCommand = new RelayCommand(() => { SetPendingProposal(null); return Task.CompletedTask; });
 
         // 公开消息：桌上每落一条消息就往存档写一条，平板按序号取。
         // 存储不支持公开消息时（比如未接线）就完全不接这条线，不影响主持。
@@ -797,7 +809,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             finally { _conversationSaveGate.Release(); }
             _director.ResetToIdle();
             SpeechState = SpeechState.Idle;
-            SetPendingCorrection(null);
+            SetPendingProposal(null);
             _activePendingPackage = null;
             _session.Detach();
             Messages.Clear();
@@ -812,7 +824,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     public async Task RestartPackageAsync(ScriptPackage package)
     {
-        SetPendingCorrection(null);
+        SetPendingProposal(null);
         if (_store is not SessionStore store)
         {
             Status = "当前没有可用存档。";
@@ -877,7 +889,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string loadedPublic,
         bool suppressFallbackHostNotice = false)
     {
-        SetPendingCorrection(null);
+        SetPendingProposal(null);
         BindConversationSession(session.SessionId);
 
         if (session.State == SessionState.Prepared)
@@ -1629,7 +1641,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                var (preview, _) = CorrectionProposal.Extract(rawSoFar);
+                var (preview, _) = HostProposal.Extract(rawSoFar);
                 if (string.IsNullOrWhiteSpace(preview))
                 {
                     return;
@@ -1706,9 +1718,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var (shown, correction) = CorrectionProposal.Extract(streamResult.FullText);
+            var (shown, proposal) = HostProposal.Extract(streamResult.FullText);
             var reply = string.IsNullOrWhiteSpace(shown) ? "好的，请在电脑上确认。" : shown;
-            OfferCorrection(correction);
+            OfferProposal(proposal, !string.Equals(shown, streamResult.FullText, StringComparison.Ordinal));
 
             ChatMessage message;
             if (streamingMessage is not null)
@@ -1786,58 +1798,119 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OfferCorrection(CorrectionKind? kind)
+    private void OfferProposal(HostProposal? proposal, bool hadProtocolLine)
     {
-        if (kind is null) return;
-        var canApply = kind switch
+        if (proposal is null)
         {
-            CorrectionKind.RevertPhase => _session.SessionStateText == "Playing" && _session.PreviousPhaseTitle is not null,
-            CorrectionKind.CorrectVote => _session.IsVotePhase && _session.HasVoteSummary && _session.SessionStateText == "Playing",
-            _ => false,
-        };
-        if (canApply)
-        {
-            _pendingRevision = _session.Revision;
-            SetPendingCorrection(kind);
+            if (hadProtocolLine)
+            {
+                SetPendingProposal(null);
+            }
+
+            return;
         }
-        else
+
+        if (!CanApplyProposal(proposal))
         {
-            AppendLocalHint("DM 提议的改正现在不能做，请直接在左侧操作。");
-            SetPendingCorrection(null); // 新提议做不了时，旧提议也撤掉，免得「确认」执行的是上一条
+            SetPendingProposal(null);
+            return;
         }
+
+        _pendingRevision = _session.Revision;
+        SetPendingProposal(proposal);
     }
+
+    private bool CanApplyProposal(HostProposal proposal) => proposal.Kind switch
+    {
+        HostProposalKind.RevertPhase => _session.SessionStateText == "Playing" && _session.PreviousPhaseTitle is not null,
+        HostProposalKind.CorrectVote => _session.IsVotePhase && _session.HasVoteSummary && _session.SessionStateText == "Playing",
+        HostProposalKind.AdvancePhase => _session.IsAdvanceVisible && !_session.IsBlockedByMaterials,
+        HostProposalKind.ReleaseMaterial => _session.IsReleaseVisible
+            && proposal.MaterialId is { } materialId
+            && _session.PendingMaterials.Any(pending => string.Equals(pending, materialId, StringComparison.Ordinal)),
+        HostProposalKind.StartCountdown => proposal.Minutes is >= 1 and <= 120,
+        _ => false,
+    };
 
     private async Task ConfirmCorrectionAsync()
     {
-        if (_session.Busy || _pendingCorrection is null) return;
+        if (_session.Busy || _pendingProposal is null)
+        {
+            return;
+        }
+
         if (_session.Revision != _pendingRevision)
         {
-            SetPendingCorrection(null);
+            SetPendingProposal(null);
             AppendLocalHint("DM 提议的改正现在不能做，请直接在左侧操作。");
             return;
         }
 
-        var kind = _pendingCorrection;
-        SetPendingCorrection(null);
-        if (kind == CorrectionKind.RevertPhase)
+        var proposal = _pendingProposal;
+        SetPendingProposal(null);
+        if (!CanApplyProposal(proposal))
         {
-            await _session.RevertPhaseAsync();
+            return;
         }
-        else if (kind == CorrectionKind.CorrectVote)
+
+        switch (proposal.Kind)
         {
-            _session.BeginVoteCorrection();
+            case HostProposalKind.RevertPhase:
+                await _session.RevertPhaseAsync();
+                break;
+            case HostProposalKind.CorrectVote:
+                _session.BeginVoteCorrection();
+                break;
+            case HostProposalKind.AdvancePhase:
+                await _session.AdvanceAsync();
+                break;
+            case HostProposalKind.ReleaseMaterial when proposal.MaterialId is { } materialId:
+                await _session.ReleaseMaterialAsync(materialId);
+                break;
+            case HostProposalKind.StartCountdown when proposal.Minutes is { } minutes:
+                StartCountdown(minutes);
+                Status = "本机倒计时已启动；主持流程可继续。";
+                break;
         }
     }
 
-    private void SetPendingCorrection(CorrectionKind? kind)
+    private void SetPendingProposal(HostProposal? proposal)
     {
-        _pendingCorrection = kind;
-        PendingCorrectionId = kind is null ? null : Guid.NewGuid().ToString("N");
+        _pendingProposal = proposal;
+        PendingCorrectionId = proposal is null ? null : Guid.NewGuid().ToString("N");
+        OnPropertyChanged(nameof(PendingCorrectionId));
         OnPropertyChanged(nameof(HasPendingCorrection));
         OnPropertyChanged(nameof(PendingCorrectionText));
         ConfirmCorrectionCommand.RaiseCanExecuteChanged();
     }
 
+    private void StartCountdown(int minutes)
+    {
+        _countdownTimer?.Stop();
+        _countdownDeadline = DateTimeOffset.UtcNow.AddMinutes(minutes);
+        _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _countdownTimer.Tick += (_, _) => UpdateCountdown();
+        OnPropertyChanged(nameof(IsCountdownActive));
+        UpdateCountdown();
+        _countdownTimer.Start();
+    }
+
+    private void UpdateCountdown()
+    {
+        var remaining = _countdownDeadline - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            _countdownTimer?.Stop();
+            _countdownTimer = null;
+            OnPropertyChanged(nameof(IsCountdownActive));
+            CountdownStatus = "倒计时结束。";
+            Status = "倒计时结束。";
+            return;
+        }
+
+        var totalSeconds = (int)Math.Ceiling(remaining.TotalSeconds);
+        CountdownStatus = $"倒计时 {totalSeconds / 60:00}:{totalSeconds % 60:00}";
+    }
     /// <summary>
     /// 停止：取消模型请求与播音，晚到的结果一律丢弃。
     /// 不回滚已经提交的游戏状态，也不删已经生成好的文字。
@@ -2250,9 +2323,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(RevealedText));
         }
         if (e.PropertyName == nameof(SessionViewModel.Busy)) { ConfirmCorrectionCommand.RaiseCanExecuteChanged(); }
-        if (e.PropertyName == nameof(SessionViewModel.Revision) && _pendingCorrection is not null && _session.Revision != _pendingRevision)
+        if (e.PropertyName == nameof(SessionViewModel.Revision) && _pendingProposal is not null && _session.Revision != _pendingRevision)
         {
-            SetPendingCorrection(null); // 手动推进、改票等让状态变了：旧提议不能再作用到新环节
+            SetPendingProposal(null); // 手动推进、改票等让状态变了：旧提议不能再作用到新环节
         }
     }
 
@@ -2417,6 +2490,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         _dictationTimer?.Stop();
         _dictationTimer = null;
+        _countdownTimer?.Stop();
+        _countdownTimer = null;
+        OnPropertyChanged(nameof(IsCountdownActive));
         Activity.Dispose();
     }
 
