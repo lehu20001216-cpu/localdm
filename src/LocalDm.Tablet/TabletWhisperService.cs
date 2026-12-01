@@ -110,7 +110,7 @@ internal sealed class NoTabletWhisper : ITabletWhisper
         string sessionId,
         string roleId,
         string text,
-        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+        ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
         Task.FromException<PrivateMessage?>(new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有准备好私聊。"));
 }

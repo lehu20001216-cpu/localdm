@@ -18,7 +18,7 @@ public sealed class TabletWhisperBridge(HostViewModel host, Dispatcher dispatche
         string sessionId,
         string roleId,
         string text,
-        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+        ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
         dispatcher.InvokeAsync(() => host.ReplyWhisperForTabletAsync(
             sessionId, roleId, text, commitIfCurrent, cancellationToken)).Task.Unwrap();

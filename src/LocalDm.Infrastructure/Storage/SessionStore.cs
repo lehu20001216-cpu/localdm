@@ -472,6 +472,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
 
             await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence, "user", userText.Trim(), createdAtText, cancellationToken);
             await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence + 1, "assistant", assistantText.Trim(), createdAtText, cancellationToken);
+            if (isCurrent is not null && !isCurrent()) return null;
             await transaction.CommitAsync(cancellationToken);
 
             return new PrivateMessage

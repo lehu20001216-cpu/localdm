@@ -266,6 +266,58 @@ public sealed class WhisperIsolationTests : IDisposable
     }
 
     [Fact]
+    public async Task Slow_whisper_sqlite_write_does_not_block_public_snapshot_or_claim()
+    {
+        using var store = new SessionStore(Path.Combine(_root, "slow-whisper.db"));
+        await store.InitializeAsync(TestContext.Current.CancellationToken);
+        var state = new TabletSpikeState(new SyntheticTabletContent());
+        Assert.True(state.TryClaim("device-a", "role-a"));
+        var identity = state.CaptureTaskIdentity("synthetic-session", "device-a");
+        var whisper = new BlockingSqliteTabletWhisper(store);
+        var speech = new TabletSpeechService(state, new NoTabletSpeech(), TimeProvider.System);
+        var events = new TabletEventStream(
+            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state, new TabletFloorQueue());
+        var service = new TabletWhisperService(state, whisper, events);
+
+        var pending = Task.Factory.StartNew(
+            () => service.ReplyAsync("device-a", identity, "正在延迟写盘的私聊", TestContext.Current.CancellationToken),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default).Unwrap();
+        await whisper.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var snapshot = Task.Factory.StartNew(
+            () => state.CapturePublicTaskState("synthetic-session"),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+        var claim = Task.Factory.StartNew(
+            () =>
+            {
+                state.Release("device-a");
+                return state.TryClaim("device-b", "role-a");
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var stateOperations = Task.WhenAll(snapshot, claim);
+        var returnedBeforeWrite = await Task.WhenAny(
+            stateOperations, Task.Delay(250, TestContext.Current.CancellationToken)) == stateOperations;
+        var elapsed = stopwatch.Elapsed;
+        whisper.AllowWrite.TrySetResult();
+
+        await stateOperations.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.True(returnedBeforeWrite, $"公屏快照和认领等待了 {elapsed.TotalMilliseconds:F0} ms，私聊写盘尚未释放。");
+        Assert.True(await claim);
+        Assert.Equal(409, result.HttpStatus);
+        Assert.Empty(await store.ReadPrivateMessagesAsync("synthetic-session", "role-a", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Whisper_endpoint_pushes_reply_only_to_the_sending_device_event_stream()
     {
         var contentRoot = Path.Combine(_root, "tablet-web");
@@ -511,14 +563,48 @@ public sealed class WhisperIsolationTests : IDisposable
             string sessionId,
             string roleId,
             string text,
-            Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+            ConditionalWhisperCommit commitIfCurrent,
             CancellationToken cancellationToken)
         {
             GenerationStarted.TrySetResult();
             await GenerationGate.Task.WaitAsync(cancellationToken);
-            return await commitIfCurrent(() => store.TryAppendPrivateTurnAsync(
-                sessionId, roleId, text, "合成私聊回复", static () => true, cancellationToken));
+            return await commitIfCurrent(isCurrent => store.TryAppendPrivateTurnAsync(
+                sessionId, roleId, text, "合成私聊回复", isCurrent, cancellationToken));
         }
+    }
+
+    private sealed class BlockingSqliteTabletWhisper(IPrivateMessageStore store) : ITabletWhisper
+    {
+        private int _identityChecks;
+
+        public TaskCompletionSource WriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource AllowWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IReadOnlyList<PrivateMessage>> ReadAsync(string sessionId, string roleId, CancellationToken cancellationToken) =>
+            store.ReadPrivateMessagesAsync(sessionId, roleId, cancellationToken);
+
+        public Task<PrivateMessage?> ReplyAsync(
+            string sessionId,
+            string roleId,
+            string text,
+            ConditionalWhisperCommit commitIfCurrent,
+            CancellationToken cancellationToken) =>
+            commitIfCurrent(isCurrent => store.TryAppendPrivateTurnAsync(
+                sessionId,
+                roleId,
+                text,
+                "合成延迟私聊回复",
+                () =>
+                {
+                    if (Interlocked.Increment(ref _identityChecks) == 2)
+                    {
+                        WriteStarted.TrySetResult();
+                        AllowWrite.Task.GetAwaiter().GetResult();
+                    }
+
+                    return isCurrent();
+                },
+                cancellationToken));
     }
 
     private sealed class NoTabletSpeech : ITabletSpeech
@@ -574,17 +660,17 @@ public sealed class WhisperIsolationTests : IDisposable
             string sessionId,
             string roleId,
             string text,
-            Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+            ConditionalWhisperCommit commitIfCurrent,
             CancellationToken cancellationToken)
         {
             Calls.Add((sessionId, roleId, text));
-            return commitIfCurrent(() => Task.FromResult<PrivateMessage?>(new PrivateMessage
+            return commitIfCurrent(isCurrent => Task.FromResult<PrivateMessage?>(isCurrent() ? new PrivateMessage
             {
                 Sequence = 2,
                 Role = PrivateMessageRole.Assistant,
                 Content = "synthetic-private-role-a-reply",
                 CreatedAt = DateTimeOffset.UtcNow,
-            }));
+            } : null));
         }
     }
 }

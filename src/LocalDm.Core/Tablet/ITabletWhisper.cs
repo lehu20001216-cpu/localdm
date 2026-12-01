@@ -2,6 +2,9 @@ using LocalDm.Core.Domain;
 
 namespace LocalDm.Core.Tablet;
 
+public delegate Task<PrivateMessage?> ConditionalPrivateMessageWrite(Func<bool> isCurrent);
+public delegate Task<PrivateMessage?> ConditionalWhisperCommit(ConditionalPrivateMessageWrite write);
+
 /// <summary>平板私聊端口：历史与回复都按本局和已认领角色读取。</summary>
 public interface ITabletWhisper
 {
@@ -14,6 +17,6 @@ public interface ITabletWhisper
         string sessionId,
         string roleId,
         string text,
-        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+        ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken);
 }

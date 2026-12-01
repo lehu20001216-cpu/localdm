@@ -1191,7 +1191,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string userText,
         CancellationToken cancellationToken)
     {
-        return await ReplyWhisperCoreAsync(sessionId, roleId, userText, static append => append(), cancellationToken)
+        return await ReplyWhisperCoreAsync(sessionId, roleId, userText, static append => append(static () => true), cancellationToken)
             ?? throw new DomainRuleException(DomainErrorCode.PACKAGE_MISMATCH, "对局已变化，请重新同步后再私聊。");
     }
 
@@ -1199,7 +1199,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string sessionId,
         string roleId,
         string userText,
-        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+        ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
         ReplyWhisperCoreAsync(sessionId, roleId, userText, commitIfCurrent, cancellationToken);
 
@@ -1207,7 +1207,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string sessionId,
         string roleId,
         string userText,
-        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+        ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken)
     {
         var whisperSessionGeneration = Volatile.Read(ref _whisperSessionGeneration);
@@ -1237,12 +1237,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             cancellationToken,
             settings.ModelProvider).ConfigureAwait(false);
 
-        return await commitIfCurrent(() => privateStore.TryAppendPrivateTurnAsync(
+        return await commitIfCurrent(isCurrent => privateStore.TryAppendPrivateTurnAsync(
             session.SessionId,
             roleId,
             userText.Trim(),
             completion.Content,
-            () => whisperSessionGeneration == Volatile.Read(ref _whisperSessionGeneration),
+            () => whisperSessionGeneration == Volatile.Read(ref _whisperSessionGeneration) && isCurrent(),
             cancellationToken)).ConfigureAwait(false);
     }
 
