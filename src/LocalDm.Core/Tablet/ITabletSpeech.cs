@@ -55,6 +55,14 @@ public interface ITabletSpeech
         isCurrent(null) ? SubmitAsync(roleName, text) :
             Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession));
 
+    /// <summary>带可选玩家附带线索卡的提交入口，兼容未重写该重载的测试替身。</summary>
+    Task<TabletSpeechAck> SubmitAsync(
+        string roleName,
+        string text,
+        IReadOnlyList<ClueCardRef>? attachedCards,
+        Func<string?, bool> isCurrent) =>
+        SubmitAsync(roleName, text, isCurrent);
+
     /// <summary>打断当前的朗读。若正在朗读则打断并返回 true；否则返回 false。</summary>
     bool StopSpeaking();
 }

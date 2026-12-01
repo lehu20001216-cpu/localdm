@@ -15,6 +15,7 @@ public static partial class TabletWebHost
     private static readonly JsonSerializerOptions UiJson = new(JsonSerializerDefaults.Web)
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        AllowOutOfOrderMetadataProperties = true,
         Converters = { new JsonStringEnumConverter() },
     };
 
@@ -741,19 +742,18 @@ public static partial class TabletWebHost
                 generation = liveIdentity.Generation,
                 resyncRequired,
                 phase = new { id = snapshot.PhaseId, title = snapshot.PhaseTitle },
-                messages = snapshot.Messages.Select(m => new
-                {
-                    sequence = m.Sequence,
-                    messageId = m.MessageId,
-                    author = m.Author.ToString(),
-                    kind = m.Kind.ToString(),
-                    text = m.Text,
-                    createdAt = m.CreatedAt.ToString("O"),
-                }),
+                messages = snapshot.Messages.Select(m => new WirePublicMessage(
+                    m.Sequence,
+                    m.MessageId,
+                    m.Author.ToString(),
+                    m.Kind.ToString(),
+                    m.Text,
+                    m.CreatedAt.ToString("O"),
+                    m.Blocks)),
                 nextSequence = snapshot.NextSequence,
                 host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking },
                 cardViews,
-            });
+            }, UiJson);
         });
 
         app.MapGet("/tablet/ui", async (
@@ -988,8 +988,51 @@ public static partial class TabletWebHost
         string? SessionId,
         int? Generation);
 
-    private sealed record SayRequest(string? Text, string? SpeakerMode = null,
-        string? SessionId = null, int? Generation = null, string? RoleId = null);
+    internal static IReadOnlyList<string>? NormalizeAttachedCards(IReadOnlyList<string>? cardIds, string? cardId)
+    {
+        if ((cardIds is null || cardIds.Count == 0) && string.IsNullOrWhiteSpace(cardId))
+        {
+            return null;
+        }
+
+        var list = new List<string>();
+        if (cardIds is not null)
+        {
+            foreach (var id in cardIds)
+            {
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    list.Add(id);
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(cardId))
+        {
+            list.Add(cardId);
+        }
+
+        return list.Count > 0 ? list : null;
+    }
+
+    private sealed record WirePublicMessage(
+        long Sequence,
+        string MessageId,
+        string Author,
+        string Kind,
+        string Text,
+        string CreatedAt,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<ChatMessageBlock>? Blocks = null);
+
+    private sealed record SayRequest(
+        string? Text,
+        string? SpeakerMode = null,
+        string? SessionId = null,
+        int? Generation = null,
+        string? RoleId = null,
+        IReadOnlyList<string>? AttachedCardIds = null,
+        string? AttachedCardId = null);
 
     private sealed class NoTabletFlow : ITabletFlow
     {

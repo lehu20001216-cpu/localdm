@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
+using LocalDm.Core.Tablet;
 
 namespace LocalDm.Core.Hosting;
 
@@ -102,9 +103,10 @@ public static class HostNarration
         Session session,
         string userText,
         DmConversation? conversation = null,
-        string? modelId = null)
+        string? modelId = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
-        var task = $"【玩家刚才说】\n{userText}";
+        var task = FormatAskTask(userText, attachedCards);
 
         return BuildConversation(package, session, task, conversation, modelId);
     }
@@ -116,7 +118,8 @@ public static class HostNarration
         string roleId,
         IReadOnlyList<MagpieMessage> privateHistory,
         string userText,
-        string? modelId = null)
+        string? modelId = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(session);
@@ -159,10 +162,14 @@ public static class HostNarration
         messages.AddRange(privateHistory
             .Where(message => message.Role is "user" or "assistant")
             .Select(message => new MagpieMessage { Role = message.Role, Content = message.Content }));
+        var attachedSection = FormatAttachedCardsSection(attachedCards);
+        var userContent = string.IsNullOrEmpty(attachedSection)
+            ? $"{BuildCurrentSituation(package, session, modelId)}\n【角色】{roleId}\n【玩家私聊】\n{userText}"
+            : $"{BuildCurrentSituation(package, session, modelId)}\n【角色】{roleId}\n{attachedSection}\n【玩家私聊】\n{userText}";
         messages.Add(new MagpieMessage
         {
             Role = "user",
-            Content = $"{BuildCurrentSituation(package, session, modelId)}\n【角色】{roleId}\n【玩家私聊】\n{userText}",
+            Content = userContent,
         });
         return MergeAdjacent(messages);
     }
@@ -190,10 +197,36 @@ public static class HostNarration
         Session session,
         string userText,
         string? memo,
-        string? modelId = null)
+        string? modelId = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
-        var task = $"【玩家刚才说】\n{userText}";
+        var task = FormatAskTask(userText, attachedCards);
         return BuildFinalUserMessage(package, session, task, memo, modelId);
+    }
+
+    private static string FormatAskTask(string userText, IReadOnlyList<ClueCardRef>? attachedCards)
+    {
+        var attachedSection = FormatAttachedCardsSection(attachedCards);
+        return string.IsNullOrEmpty(attachedSection)
+            ? $"【玩家刚才说】\n{userText}"
+            : $"{attachedSection}\n【玩家刚才说】\n{userText}";
+    }
+
+    private static string FormatAttachedCardsSection(IReadOnlyList<ClueCardRef>? attachedCards)
+    {
+        if (attachedCards is null || attachedCards.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder();
+        builder.AppendLine("【玩家附带的线索卡】");
+        foreach (var card in attachedCards)
+        {
+            builder.AppendLine($"- {card.Label}（id={card.CardId}）");
+        }
+
+        return builder.ToString().TrimEnd();
     }
 
     /// <summary>

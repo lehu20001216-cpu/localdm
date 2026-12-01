@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace LocalDm.Core.Tablet;
 
 /// <summary>
@@ -63,4 +65,9 @@ public sealed record PublicMessage
     /// 0 表示还没入库：序号由存储层分配，调用方不用自己算。
     /// </summary>
     public long Sequence { get; init; }
+
+    /// <summary>可选富内容消息块；为空时表示纯文本消息。</summary>
+    [JsonPropertyName("blocks")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChatMessageBlock>? Blocks { get; init; }
 }

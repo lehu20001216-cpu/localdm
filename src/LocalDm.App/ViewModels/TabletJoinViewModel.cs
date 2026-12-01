@@ -110,6 +110,11 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public string LocalUrl { get; private set; } = string.Empty;
     public string StoryTitle => _package?.Title ?? "尚未打开剧本";
 
+    internal ITabletContent TabletContent => _content;
+
+    internal bool HasCardGrant(string cardId, string roleId) =>
+        _server?.Services.GetRequiredService<TabletSpikeState>().HasCardGrant(cardId, roleId) ?? false;
+
     /// <summary>当 PC 端确认公开简介或角色介绍后，如果当前平板正装载着同一包，立即刷新内存中的内容。</summary>
     public void RefreshIfActivePackage(ScriptPackage updatedPackage, string packagePath)
     {

@@ -22,4 +22,14 @@ public interface ITabletWhisper
         string text,
         ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken);
+
+    /// <summary>带可选玩家附带线索卡的私聊提交入口，兼容未重写该重载的测试替身。</summary>
+    Task<PrivateMessage?> ReplyAsync(
+        string sessionId,
+        string roleId,
+        string text,
+        IReadOnlyList<ClueCardRef>? attachedCards,
+        ConditionalWhisperCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        ReplyAsync(sessionId, roleId, text, commitIfCurrent, cancellationToken);
 }

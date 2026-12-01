@@ -1,3 +1,5 @@
+using LocalDm.Core.Tablet;
+
 namespace LocalDm.App.ViewModels;
 
 /// <summary>对话里一条消息属于谁。</summary>
@@ -65,6 +67,8 @@ public sealed class ChatMessage : ObservableObject
         get => _text;
         private set => SetProperty(ref _text, value);
     }
+
+    public IReadOnlyList<ChatMessageBlock>? Blocks { get; internal set; }
 
     internal void UpdateStreamingText(string text) => Text = text;
 

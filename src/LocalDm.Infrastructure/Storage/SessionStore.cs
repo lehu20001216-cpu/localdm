@@ -53,7 +53,24 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         command.CommandText = LoadSchema();
         await command.ExecuteNonQueryAsync(cancellationToken);
 
-        await EnsureVoteRoundSequenceColumnAsync(connection, cancellationToken);
+        await EnsureColumnAsync(
+            connection,
+            "sessions",
+            "vote_round_sequence",
+            "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;",
+            cancellationToken);
+        await EnsureColumnAsync(
+            connection,
+            "public_messages",
+            "blocks_json",
+            "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
+            cancellationToken);
+        await EnsureColumnAsync(
+            connection,
+            "private_messages",
+            "blocks_json",
+            "ALTER TABLE private_messages ADD COLUMN blocks_json TEXT NULL;",
+            cancellationToken);
 
         await using var wal = connection.CreateCommand();
         wal.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
@@ -510,14 +527,24 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         }
     }
 
+    public Task<PrivateMessage> AppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        CancellationToken cancellationToken) =>
+        AppendPrivateTurnAsync(sessionId, roleId, userText, assistantText, null, null, cancellationToken);
+
     public async Task<PrivateMessage> AppendPrivateTurnAsync(
         string sessionId,
         string roleId,
         string userText,
         string assistantText,
+        IReadOnlyList<ChatMessageBlock>? userBlocks,
+        IReadOnlyList<ChatMessageBlock>? assistantBlocks,
         CancellationToken cancellationToken)
     {
-        return await AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, null, null, cancellationToken)
+        return await AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, userBlocks, assistantBlocks, null, null, cancellationToken)
             ?? throw new InvalidOperationException("无条件私聊写入没有返回记录。");
     }
 
@@ -529,13 +556,27 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         Func<bool> isCurrent,
         ConditionalPrivateMessageCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
-        AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, isCurrent, commitIfCurrent, cancellationToken);
+        TryAppendPrivateTurnAsync(sessionId, roleId, userText, assistantText, null, null, isCurrent, commitIfCurrent, cancellationToken);
+
+    public Task<PrivateMessage?> TryAppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        IReadOnlyList<ChatMessageBlock>? userBlocks,
+        IReadOnlyList<ChatMessageBlock>? assistantBlocks,
+        Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, userBlocks, assistantBlocks, isCurrent, commitIfCurrent, cancellationToken);
 
     private async Task<PrivateMessage?> AppendPrivateTurnCoreAsync(
         string sessionId,
         string roleId,
         string userText,
         string assistantText,
+        IReadOnlyList<ChatMessageBlock>? userBlocks,
+        IReadOnlyList<ChatMessageBlock>? assistantBlocks,
         Func<bool>? isCurrent,
         ConditionalPrivateMessageCommit? commitIfCurrent,
         CancellationToken cancellationToken)
@@ -563,8 +604,10 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
             var createdAt = DateTimeOffset.UtcNow;
             var createdAtText = createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
-            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence, "user", userText.Trim(), createdAtText, cancellationToken);
-            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence + 1, "assistant", assistantText.Trim(), createdAtText, cancellationToken);
+            var serializedUserBlocks = ChatMessageBlockJson.Serialize(userBlocks);
+            var serializedAssistantBlocks = ChatMessageBlockJson.Serialize(assistantBlocks);
+            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence, "user", userText.Trim(), serializedUserBlocks, createdAtText, cancellationToken);
+            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, firstSequence + 1, "assistant", assistantText.Trim(), serializedAssistantBlocks, createdAtText, cancellationToken);
             if (isCurrent is not null && !isCurrent()) return null;
             FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
             if (commitIfCurrent is null)
@@ -588,6 +631,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
                 Role = PrivateMessageRole.Assistant,
                 Content = assistantText.Trim(),
                 CreatedAt = createdAt,
+                Blocks = assistantBlocks is { Count: > 0 } ? assistantBlocks : null,
             };
         }
         finally
@@ -605,7 +649,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT sequence, role, content, created_at FROM private_messages " +
+            "SELECT sequence, role, content, created_at, blocks_json FROM private_messages " +
             "WHERE session_id = $session AND role_id = $role ORDER BY sequence";
         command.Parameters.AddWithValue("$session", sessionId);
         command.Parameters.AddWithValue("$role", roleId);
@@ -627,6 +671,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
                     reader.GetString(3),
                     System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.RoundtripKind),
+                Blocks = reader.FieldCount > 4 && !reader.IsDBNull(4)
+                    ? ChatMessageBlockJson.Deserialize(reader.GetString(4))
+                    : null,
             });
         }
 
@@ -641,19 +688,21 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         long sequence,
         string role,
         string content,
+        string? blocksJson,
         string createdAt,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText =
-            "INSERT INTO private_messages (session_id, role_id, sequence, role, content, created_at) " +
-            "VALUES ($session, $roleId, $sequence, $role, $content, $createdAt)";
+            "INSERT INTO private_messages (session_id, role_id, sequence, role, content, blocks_json, created_at) " +
+            "VALUES ($session, $roleId, $sequence, $role, $content, $blocksJson, $createdAt)";
         command.Parameters.AddWithValue("$session", sessionId);
         command.Parameters.AddWithValue("$roleId", roleId);
         command.Parameters.AddWithValue("$sequence", sequence);
         command.Parameters.AddWithValue("$role", role);
         command.Parameters.AddWithValue("$content", content);
+        command.Parameters.AddWithValue("$blocksJson", (object?)blocksJson ?? DBNull.Value);
         command.Parameters.AddWithValue("$createdAt", createdAt);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -720,18 +769,33 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
                     insert.Transaction = transaction;
                     insert.CommandText =
                         "INSERT INTO public_messages " +
-                        "(session_id, sequence, message_id, author, kind, body, created_at) " +
-                        "VALUES ($s, $q, $m, $a, $k, $b, $t)";
+                        "(session_id, sequence, message_id, author, kind, body, blocks_json, created_at) " +
+                        "VALUES ($s, $q, $m, $a, $k, $b, $bj, $t)";
                     insert.Parameters.AddWithValue("$s", stored.SessionId);
                     insert.Parameters.AddWithValue("$q", stored.Sequence);
                     insert.Parameters.AddWithValue("$m", stored.MessageId);
                     insert.Parameters.AddWithValue("$a", (int)stored.Author);
                     insert.Parameters.AddWithValue("$k", (int)stored.Kind);
                     insert.Parameters.AddWithValue("$b", stored.Text);
+                    insert.Parameters.AddWithValue("$bj", (object?)ChatMessageBlockJson.Serialize(stored.Blocks) ?? DBNull.Value);
                     insert.Parameters.AddWithValue(
                         "$t",
                         stored.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-                    await insert.ExecuteNonQueryAsync(cancellationToken);
+                    try
+                    {
+                        await insert.ExecuteNonQueryAsync(cancellationToken);
+                    }
+                    catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
+                    {
+                        await EnsureColumnAsync(
+                            connection,
+                            transaction,
+                            "public_messages",
+                            "blocks_json",
+                            "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
+                            cancellationToken);
+                        await insert.ExecuteNonQueryAsync(cancellationToken);
+                    }
                 }
 
                 await transaction.CommitAsync(cancellationToken);
@@ -787,22 +851,29 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         await using var connection = await OpenAsync(cancellationToken);
         try
         {
-            await using var command = connection.CreateCommand();
-            command.CommandText =
-                "SELECT sequence, message_id, author, kind, body, created_at " +
-                "FROM public_messages WHERE session_id = $s AND sequence > $after " +
-                "ORDER BY sequence LIMIT $limit";
-            command.Parameters.AddWithValue("$s", sessionId);
-            command.Parameters.AddWithValue("$after", after);
-            command.Parameters.AddWithValue("$limit", limit);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            var messages = new List<PublicMessage>();
-            while (await reader.ReadAsync(cancellationToken))
+            return await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
+        }
+        catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
+        {
+            try
             {
-                messages.Add(ReadPublicMessage(sessionId, reader));
+                await EnsureColumnAsync(
+                    connection,
+                    transaction: null,
+                    "public_messages",
+                    "blocks_json",
+                    "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
+                    cancellationToken);
+                return await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
             }
-
-            return messages;
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception retryEx)
+            {
+                throw new PublicMessageSyncException("公开消息没有读出来：同步不能报告已完成。", retryEx);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -812,6 +883,31 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         {
             throw new PublicMessageSyncException("公开消息没有读出来：同步不能报告已完成。", ex);
         }
+    }
+
+    private static async Task<IReadOnlyList<PublicMessage>> ReadPublicMessagesCoreAsync(
+        SqliteConnection connection,
+        string sessionId,
+        long after,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT sequence, message_id, author, kind, body, created_at, blocks_json " +
+            "FROM public_messages WHERE session_id = $s AND sequence > $after " +
+            "ORDER BY sequence LIMIT $limit";
+        command.Parameters.AddWithValue("$s", sessionId);
+        command.Parameters.AddWithValue("$after", after);
+        command.Parameters.AddWithValue("$limit", limit);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var messages = new List<PublicMessage>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            messages.Add(ReadPublicMessage(sessionId, reader));
+        }
+
+        return messages;
     }
 
     /// <summary>
@@ -839,14 +935,31 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText =
-            "SELECT sequence, message_id, author, kind, body, created_at " +
+            "SELECT sequence, message_id, author, kind, body, created_at, blocks_json " +
             "FROM public_messages WHERE session_id = $s AND message_id = $m";
         command.Parameters.AddWithValue("$s", sessionId);
         command.Parameters.AddWithValue("$m", messageId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? ReadPublicMessage(sessionId, reader)
-            : null;
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? ReadPublicMessage(sessionId, reader)
+                : null;
+        }
+        catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
+        {
+            await EnsureColumnAsync(
+                connection,
+                transaction,
+                "public_messages",
+                "blocks_json",
+                "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
+                cancellationToken);
+            await using var retryReader = await command.ExecuteReaderAsync(cancellationToken);
+            return await retryReader.ReadAsync(cancellationToken)
+                ? ReadPublicMessage(sessionId, retryReader)
+                : null;
+        }
     }
 
     private static async Task<long> NextPublicSequenceAsync(
@@ -886,6 +999,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
                 reader.GetString(5),
                 System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.RoundtripKind),
+            Blocks = reader.FieldCount > 6 && !reader.IsDBNull(6)
+                ? ChatMessageBlockJson.Deserialize(reader.GetString(6))
+                : null,
         };
     }
 
@@ -957,18 +1073,35 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         "SELECT session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
         "released_materials, vote_summary, resume_state, vote_round_sequence FROM sessions";
 
-    private static async Task EnsureVoteRoundSequenceColumnAsync(
+    private static bool IsMissingBlocksColumn(SqliteException ex) =>
+        ex.SqliteErrorCode == 1
+        && ex.Message.Contains("no such column: blocks_json", StringComparison.OrdinalIgnoreCase);
+
+    private static Task EnsureColumnAsync(
         SqliteConnection connection,
+        string tableName,
+        string columnName,
+        string alterSql,
+        CancellationToken cancellationToken) =>
+        EnsureColumnAsync(connection, transaction: null, tableName, columnName, alterSql, cancellationToken);
+
+    private static async Task EnsureColumnAsync(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string tableName,
+        string columnName,
+        string alterSql,
         CancellationToken cancellationToken)
     {
         await using var info = connection.CreateCommand();
-        info.CommandText = "PRAGMA table_info(sessions);";
+        info.Transaction = transaction;
+        info.CommandText = $"PRAGMA table_info({tableName});";
         var hasColumn = false;
         await using (var reader = await info.ExecuteReaderAsync(cancellationToken))
         {
             while (await reader.ReadAsync(cancellationToken))
             {
-                if (string.Equals(reader.GetString(1), "vote_round_sequence", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
                 {
                     hasColumn = true;
                     break;
@@ -979,7 +1112,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         if (!hasColumn)
         {
             await using var alter = connection.CreateCommand();
-            alter.CommandText = "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;";
+            alter.Transaction = transaction;
+            alter.CommandText = alterSql;
             await alter.ExecuteNonQueryAsync(cancellationToken);
         }
     }

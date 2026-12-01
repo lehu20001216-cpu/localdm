@@ -310,6 +310,16 @@ public interface IPrivateMessageStore
         string assistantText,
         CancellationToken cancellationToken);
 
+    Task<PrivateMessage> AppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        IReadOnlyList<ChatMessageBlock>? userBlocks,
+        IReadOnlyList<ChatMessageBlock>? assistantBlocks,
+        CancellationToken cancellationToken) =>
+        AppendPrivateTurnAsync(sessionId, roleId, userText, assistantText, cancellationToken);
+
     /// <summary>在 SQLite 写事务内核验请求局次，并在提交边界执行带身份校验的提交；过期请求返回 null。</summary>
     Task<PrivateMessage?> TryAppendPrivateTurnAsync(
         string sessionId,
@@ -319,6 +329,19 @@ public interface IPrivateMessageStore
         Func<bool> isCurrent,
         ConditionalPrivateMessageCommit commitIfCurrent,
         CancellationToken cancellationToken);
+
+    /// <summary>带可选富内容块的事务化私聊写入重载。</summary>
+    Task<PrivateMessage?> TryAppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        IReadOnlyList<ChatMessageBlock>? userBlocks,
+        IReadOnlyList<ChatMessageBlock>? assistantBlocks,
+        Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        TryAppendPrivateTurnAsync(sessionId, roleId, userText, assistantText, isCurrent, commitIfCurrent, cancellationToken);
 
     Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
         string sessionId,

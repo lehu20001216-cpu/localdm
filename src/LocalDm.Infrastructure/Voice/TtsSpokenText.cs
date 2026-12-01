@@ -35,7 +35,7 @@ public static partial class TtsSpokenText
     private static partial Regex NumericRangeRegex();
 
     // 在 Markdown、时间及编号转换之前删除原始控制标签，保留指定的长度边界。
-    [GeneratedRegex(@"〔(?:提议：|cue:)[^〕]{0,120}〕")]
+    [GeneratedRegex(@"〔(?:提议：|展示线索：|引用：|cue:)[^〕]{0,120}〕")]
     private static partial Regex ControlTagRegex();
 
     public static string Normalize(string? text)
