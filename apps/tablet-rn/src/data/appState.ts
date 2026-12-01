@@ -1,8 +1,10 @@
 import { Platform } from 'react-native';
 import {
+  type CardInspectSource,
   classifyLinkFailure,
   type FetchLike,
   type LinkFailure,
+  type SayRequestPayload,
   TabletApi,
   TabletApiError,
 } from './api';
@@ -18,11 +20,12 @@ import {
   FIXTURE_ROLE_BOOK,
   FIXTURE_UI,
 } from './fixtures';
-import { LiveEvents, type LiveEventsConnector } from './liveEvents';
+import { LiveEvents, type LiveEventPayload, type LiveEventsConnector } from './liveEvents';
 import {
   type AdminActionContext,
   type CardViewState,
   type Catalog,
+  type ChatMessageBlock,
   type DraftPaperStyle,
   type GlassStylePref,
   type TalkMode,
@@ -31,6 +34,7 @@ import {
   type PrivateMessage,
   parseCardViews,
   parseCatalog,
+  parsePrivateMessage,
   parsePrivateMessages,
   parsePublicMessage,
   parseRoleBook,
@@ -122,6 +126,8 @@ export class AppState {
   private readonly cardViewLocalSeq = new Map<string, number>();
   private readonly queuedCardViewIntents = new Map<string, CardViewIntent>();
   private readonly inFlightCardViewWorkers = new Map<string, Promise<void>>();
+  private readonly inspectedCardKeys = new Set<string>();
+  private readonly inFlightInspectCardKeys = new Set<string>();
   private cardViewEpoch = 0;
   private nextSequence = 0;
   private _sessionId: string | null = null;
@@ -287,6 +293,7 @@ export class AppState {
   phaseSheetOpen = false;
   roleSheetOpen = false;
   fullscreenCardId: string | null = null;
+  pendingFocusCardId: string | null = null;
   fullscreenReaderPage: { kind: 'role' | 'handbook' | 'truth'; page: number } | null = null;
 
   private liveEvents: LiveEvents | null = null;
@@ -586,7 +593,21 @@ export class AppState {
     }
   }
 
-  private onLiveEvent = (): void => {
+  private onLiveEvent = (event?: LiveEventPayload): void => {
+    if (event?.type === 'whisper' && event.data && this.stage === 'inGame' && this.myRoleId) {
+      try {
+        const decoded: unknown = JSON.parse(event.data);
+        if (isRecord(decoded) && decoded.type === 'whisper') {
+          const parsed = parsePrivateMessage(decoded.message);
+          if (parsed) {
+            this.whisperMessages = mergePrivateMessages(this.whisperMessages, [parsed]);
+            this.notify();
+          }
+        }
+      } catch {
+        // 忽略格式异常的 SSE 载荷，继续走轮询兜底。
+      }
+    }
     if (this.pollingForToken === this.connectToken) {
       this.liveRefreshPending = true;
     } else {
@@ -1193,9 +1214,33 @@ export class AppState {
     }
   }
 
-  async say(text: string, options?: { asAll?: boolean }): Promise<{ ok: boolean; message: string }> {
+  private buildAttachedCardBlocks(text: string, attachedCardId?: string): ChatMessageBlock[] | undefined {
+    if (!attachedCardId) return undefined;
+    const card = this.catalog.cards.find((c) => c.cardId === attachedCardId && c.isAvailable);
+    if (!card) return undefined;
+    return [
+      { kind: 'text', text },
+      {
+        kind: 'clue_card',
+        cards: [
+          {
+            cardId: card.cardId,
+            label: card.displayName,
+            hasBack: card.hasBack,
+          },
+        ],
+      },
+    ];
+  }
+
+  async say(
+    text: string,
+    options?: { asAll?: boolean; attachedCardId?: string },
+  ): Promise<{ ok: boolean; message: string }> {
+    const attachedCardId = options?.attachedCardId?.trim() || undefined;
     const api = this.api;
     if (!api) {
+      const blocks = this.buildAttachedCardBlocks(text, attachedCardId);
       this.messages = [
         ...this.messages,
         {
@@ -1204,6 +1249,7 @@ export class AppState {
           kind: 'PlayerSpeech',
           text,
           createdAt: new Date(),
+          ...(blocks ? { blocks } : {}),
         },
       ];
       this.notify();
@@ -1211,7 +1257,7 @@ export class AppState {
     }
     try {
       const identity = captureTaskIdentity(this)!;
-      const body: Record<string, unknown> = { text };
+      const body: SayRequestPayload = { text };
       if (identity.sessionId && identity.generation !== null && identity.roleId) {
         body.sessionId = identity.sessionId;
         body.generation = identity.generation;
@@ -1220,7 +1266,10 @@ export class AppState {
       if (options?.asAll && this.isAdmin) {
         body.speakerMode = 'all';
       }
-      const response = await api.post('/tablet/say', body);
+      if (attachedCardId) {
+        body.attachedCardId = attachedCardId;
+      }
+      const response = await api.say(body);
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       if (!isTaskIdentityCurrent(this, identity)) {
         return { ok: false, message: '对局或角色已变化，请重新同步后再发言' };
@@ -1237,21 +1286,48 @@ export class AppState {
     }
   }
 
-  async whisper(text: string): Promise<{ ok: boolean; message: string }> {
+  async whisper(
+    text: string,
+    options?: { attachedCardId?: string },
+  ): Promise<{ ok: boolean; message: string }> {
     const trimmed = text.trim();
     if (trimmed.length === 0) return { ok: false, message: '说点什么再发送。' };
     if (trimmed.length > 300) return { ok: false, message: '单条最多 300 字。' };
+    const attachedCardId = options?.attachedCardId?.trim() || undefined;
+    if (this.showDemoMode && !this.api && this.myRoleId) {
+      const baseSeq = (this.whisperMessages[this.whisperMessages.length - 1]?.sequence ?? 0) + 1;
+      const blocks = this.buildAttachedCardBlocks(trimmed, attachedCardId);
+      const userMsg: PrivateMessage = {
+        sequence: baseSeq,
+        role: 'user',
+        text: trimmed,
+        createdAt: new Date(),
+        ...(blocks ? { blocks } : {}),
+      };
+      const replyMsg: PrivateMessage = {
+        sequence: baseSeq + 1,
+        role: 'assistant',
+        text: attachedCardId
+          ? '收到你引用的线索，这是仅对当前角色可见的私聊提示。'
+          : '收到，这条私聊内容不会播报到公屏。',
+        createdAt: new Date(),
+      };
+      this.whisperMessages = mergePrivateMessages(this.whisperMessages, [userMsg, replyMsg]);
+      this.notify();
+      return { ok: true, message: '已发送私聊' };
+    }
     const identity = captureTaskIdentity(this);
     if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
       return { ok: false, message: '连上主持电脑并认领角色后可私聊。' };
     }
 
     try {
-      const response = await identity.api.post('/tablet/whisper', {
+      const response = await identity.api.whisper({
         text: trimmed,
         sessionId: identity.sessionId,
         generation: identity.generation,
         roleId: identity.roleId,
+        ...(attachedCardId ? { attachedCardId } : {}),
       });
       const payload: unknown = JSON.parse(await response.text());
       if (!isTaskIdentityCurrent(this, identity)) {
@@ -1267,11 +1343,13 @@ export class AppState {
       if (!reply || reply.role !== 'assistant' || reply.sequence < 2) {
         return { ok: false, message: '电脑没有返回有效的私聊回复。' };
       }
+      const userBlocks = this.buildAttachedCardBlocks(trimmed, attachedCardId);
       const userMessage: PrivateMessage = {
         sequence: reply.sequence - 1,
         role: 'user',
         text: trimmed,
         createdAt: reply.createdAt,
+        ...(userBlocks ? { blocks: userBlocks } : {}),
       };
       this.whisperMessages = mergePrivateMessages(this.whisperMessages, [userMessage, reply]);
       this.notify();
@@ -1534,6 +1612,33 @@ export class AppState {
     this.notify();
   }
 
+  jumpToCard(cardId: string): void {
+    const trimmed = cardId.trim();
+    if (!trimmed) return;
+    this.pendingFocusCardId = trimmed;
+    this.select('cards');
+  }
+
+  clearPendingFocusCard(): void {
+    if (this.pendingFocusCardId === null) return;
+    this.pendingFocusCardId = null;
+    this.notify();
+  }
+
+  jumpToPage(mode: 'role' | 'manual', page: number): void {
+    const targetPage = Math.max(1, Math.trunc(page));
+    if (mode === 'role') {
+      this.setPage(targetPage);
+      this.select('book');
+      return;
+    }
+    if (this.handbookPageCount > 0) {
+      this.viewingTruthInHandbook = false;
+    }
+    this.setHandbookPage(targetPage);
+    this.select('manual');
+  }
+
   setPage(p: number): void {
     this.page = Math.min(Math.max(1, p), Math.max(1, this.rolePageCount));
     this.saveProgress();
@@ -1700,6 +1805,44 @@ export class AppState {
     this.cardViewLocalSeq.clear();
     this.queuedCardViewIntents.clear();
     this.inFlightCardViewWorkers.clear();
+    this.inspectedCardKeys.clear();
+    this.inFlightInspectCardKeys.clear();
+    this.pendingFocusCardId = null;
+  }
+
+  async inspectCard(cardId: string, source: CardInspectSource): Promise<void> {
+    const trimmed = cardId.trim();
+    if (!trimmed || this.showDemoMode || !this.api) return;
+    const api = this.api;
+    const key = `${this._sessionId ?? ''}|${this._generation ?? ''}|${this.myRoleId ?? ''}|${this.taskIdentityEpoch}|${trimmed}`;
+    if (this.inspectedCardKeys.has(key) || this.inFlightInspectCardKeys.has(key)) return;
+
+    this.inFlightInspectCardKeys.add(key);
+    const identity = captureTaskIdentity(this);
+    const taskId = this.catalog.taskIdentity;
+    const claimEpoch =
+      taskId &&
+      taskId.roleId === this.myRoleId &&
+      taskId.sessionId === this._sessionId &&
+      taskId.generation === this._generation
+        ? taskId.claimEpoch
+        : undefined;
+
+    try {
+      const response = await api.inspectCard(trimmed, source, {
+        ...(claimEpoch !== undefined ? { claimEpoch } : {}),
+        ...(this._sessionId ? { sessionId: this._sessionId } : {}),
+        ...(this._generation !== null ? { generation: this._generation } : {}),
+      });
+      if (identity && !isTaskIdentityCurrent(this, identity)) return;
+      if (response.status === 200) {
+        this.inspectedCardKeys.add(key);
+      }
+    } catch {
+      // 看卡回执失败时静默降级，不影响玩家正常查看图片。
+    } finally {
+      this.inFlightInspectCardKeys.delete(key);
+    }
   }
 
   private isCardViewBusy(cardId: string): boolean {

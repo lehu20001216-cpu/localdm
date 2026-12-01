@@ -6,7 +6,8 @@ import { AmbientBackdrop } from './src/components/AmbientBackdrop';
 import type { TabletApi } from './src/data/api';
 import { AppState } from './src/data/appState';
 import { AppStateProvider, useAppState } from './src/data/AppStateContext';
-import type { Section, Stage } from './src/data/models';
+import { FIXTURE_WHISPER } from './src/data/fixtures';
+import { parsePrivateMessages, type Section, type Stage } from './src/data/models';
 import { DownloadScreen } from './src/screens/DownloadScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { RolePickScreen } from './src/screens/RolePickScreen';
@@ -175,6 +176,7 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   if (app.stage === 'inGame') {
     app.myRoleId = 'role-3';
     app.catalog.claimedRoles.add('role-3');
+    app.whisperMessages = parsePrivateMessages(FIXTURE_WHISPER);
   }
   if (!app.myRoleId && app.section === 'whisper') {
     app.section = 'talk';

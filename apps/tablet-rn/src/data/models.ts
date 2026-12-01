@@ -89,12 +89,54 @@ export interface RoleBook {
   chapters: Chapter[];
 }
 
+export interface TextChatBlock {
+  kind: 'text';
+  text: string;
+}
+
+export interface ClueCardRef {
+  cardId: string;
+  label: string;
+  side?: 'front' | 'back';
+  hasBack?: boolean;
+}
+
+export interface ClueCardChatBlock {
+  kind: 'clue_card';
+  cards: ClueCardRef[];
+}
+
+export type EntityLinkTargetType = 'card' | 'role_page' | 'manual_page';
+
+export interface EntityLinkChatBlock {
+  kind: 'entity_link';
+  targetType: EntityLinkTargetType;
+  targetId: string;
+  label: string;
+  page?: number;
+}
+
+export interface ActionCardChatBlock {
+  kind: 'action_card';
+  proposalKind: string;
+  label: string;
+  materialId?: string;
+  minutes?: number;
+}
+
+export type ChatMessageBlock =
+  | TextChatBlock
+  | ClueCardChatBlock
+  | EntityLinkChatBlock
+  | ActionCardChatBlock;
+
 export interface PublicMessage {
   sequence: number;
   author: string; // 'Host' | 'Player' | 'System'
   kind: string; // 'HostReply' | 'PlayerSpeech' | 'FlowEvent'
   text: string;
   createdAt: Date;
+  blocks?: ChatMessageBlock[];
 }
 
 export interface PrivateMessage {
@@ -102,10 +144,102 @@ export interface PrivateMessage {
   role: 'user' | 'assistant';
   text: string;
   createdAt: Date;
+  blocks?: ChatMessageBlock[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseClueCardRef(raw: unknown): ClueCardRef | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.cardId !== 'string' || raw.cardId.trim().length === 0) return null;
+  const cardId = raw.cardId.trim();
+  const label = typeof raw.label === 'string' && raw.label.trim().length > 0 ? raw.label : cardId;
+  const side = raw.side === 'front' || raw.side === 'back' ? raw.side : undefined;
+  const hasBack = typeof raw.hasBack === 'boolean' ? raw.hasBack : undefined;
+  return {
+    cardId,
+    label,
+    ...(side ? { side } : {}),
+    ...(hasBack !== undefined ? { hasBack } : {}),
+  };
+}
+
+export function parseChatMessageBlock(raw: unknown): ChatMessageBlock | null {
+  if (!isRecord(raw) || typeof raw.kind !== 'string') return null;
+  switch (raw.kind) {
+    case 'text':
+      if (typeof raw.text !== 'string') return null;
+      return { kind: 'text', text: raw.text };
+    case 'clue_card': {
+      if (!Array.isArray(raw.cards)) return null;
+      const cards = raw.cards.flatMap((item) => {
+        const parsed = parseClueCardRef(item);
+        return parsed ? [parsed] : [];
+      });
+      if (cards.length === 0) return null;
+      return { kind: 'clue_card', cards };
+    }
+    case 'entity_link': {
+      if (
+        (raw.targetType !== 'card' && raw.targetType !== 'role_page' && raw.targetType !== 'manual_page') ||
+        typeof raw.targetId !== 'string' ||
+        raw.targetId.trim().length === 0 ||
+        typeof raw.label !== 'string' ||
+        raw.label.trim().length === 0
+      ) {
+        return null;
+      }
+      const page =
+        typeof raw.page === 'number' && Number.isInteger(raw.page) && raw.page >= 1
+          ? raw.page
+          : undefined;
+      return {
+        kind: 'entity_link',
+        targetType: raw.targetType,
+        targetId: raw.targetId,
+        label: raw.label,
+        ...(page !== undefined ? { page } : {}),
+      };
+    }
+    case 'action_card': {
+      if (
+        typeof raw.proposalKind !== 'string' ||
+        raw.proposalKind.trim().length === 0 ||
+        typeof raw.label !== 'string' ||
+        raw.label.trim().length === 0
+      ) {
+        return null;
+      }
+      const materialId =
+        typeof raw.materialId === 'string' && raw.materialId.trim().length > 0
+          ? raw.materialId
+          : undefined;
+      const minutes =
+        typeof raw.minutes === 'number' && Number.isInteger(raw.minutes) && raw.minutes > 0
+          ? raw.minutes
+          : undefined;
+      return {
+        kind: 'action_card',
+        proposalKind: raw.proposalKind,
+        label: raw.label,
+        ...(materialId !== undefined ? { materialId } : {}),
+        ...(minutes !== undefined ? { minutes } : {}),
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+export function parseChatMessageBlocks(raw: unknown): ChatMessageBlock[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const blocks = raw.flatMap((item) => {
+    const parsed = parseChatMessageBlock(item);
+    return parsed ? [parsed] : [];
+  });
+  return blocks.length > 0 ? blocks : undefined;
 }
 
 export interface PhaseItem {
@@ -275,12 +409,14 @@ export function parseRoleBook(j: Record<string, unknown>): RoleBook {
 
 export function parsePublicMessage(j: Record<string, unknown>): PublicMessage {
   const created = typeof j.createdAt === 'string' ? new Date(j.createdAt) : new Date();
+  const blocks = parseChatMessageBlocks(j.blocks);
   return {
     sequence: typeof j.sequence === 'number' ? Math.trunc(j.sequence) : 0,
     author: String(j.author ?? 'System'),
     kind: String(j.kind ?? 'FlowEvent'),
     text: String(j.text ?? ''),
     createdAt: Number.isNaN(created.getTime()) ? new Date() : created,
+    ...(blocks ? { blocks } : {}),
   };
 }
 
@@ -296,11 +432,13 @@ export function parsePrivateMessage(raw: unknown): PrivateMessage | null {
   }
   const createdAt = new Date(message.createdAt);
   if (Number.isNaN(createdAt.getTime())) return null;
+  const blocks = parseChatMessageBlocks(message.blocks);
   return {
     sequence: message.sequence,
     role: message.role,
     text: message.text,
     createdAt,
+    ...(blocks ? { blocks } : {}),
   };
 }
 

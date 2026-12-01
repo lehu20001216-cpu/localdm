@@ -17,6 +17,7 @@ jest.mock('expo-haptics', () => ({
 jest.mock('expo-crypto', () => ({}));
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: () => {} }));
 jest.mock('expo-file-system', () => ({ File: class { exists = false; } }));
+jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-linear-gradient', () => ({
   LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
