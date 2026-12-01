@@ -53,6 +53,19 @@ public sealed record HostProposal(HostProposalKind Kind, string? MaterialId = nu
     private const string ReleaseMaterialPrefix = "〔提议：发放材料|id=";
     private const string CountdownPrefix = "〔提议：倒计时|分钟=";
 
+    /// <summary>流式预览暂扣尾部尚未闭合的括号行；完整回复仍由 <see cref="Extract"/> 判定。</summary>
+    public static string ExtractPreview(string reply)
+    {
+        var lines = reply.Replace("\r\n", "\n").Split('\n');
+        var trailingLine = lines[^1].TrimStart();
+        if (trailingLine.StartsWith('〔') && !trailingLine.Contains('〕'))
+        {
+            lines = lines[..^1];
+        }
+
+        return Extract(string.Join("\n", lines)).Text;
+    }
+
     /// <summary>从模型回复中提取独立成行的提案；协议行（包括非法提案）不会进入公开正文。</summary>
     public static (string Text, HostProposal? Proposal) Extract(string reply)
     {

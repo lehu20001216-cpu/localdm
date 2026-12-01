@@ -25,7 +25,7 @@ export type PcAction={command:string;label:string;enabled:boolean}
 export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
 export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[]}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean}
-export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[]}
+export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[]}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]}
 export type PcVoice={id:string;label:string}
 export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null}
@@ -56,7 +56,6 @@ const phase=object({number:int,title:str,isCurrent:bool,isPast:bool,status:str})
 const session=object({hasSession:bool,sessionId:nullable(str),revision:int,state:str,label:str,title:str,phaseTitle:str,guidance:str,status:str,statusIsSuccess:bool,phases:array(phase),conditions:array(str),pendingMaterials:array(str),releasedMaterials:array(str),revealedText:nullable(str),restartWarning:nullable(str),actions:array(action)})
 const message=object({id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool})
 const hostFields={isBusy:bool,isGenerating:bool,isSpeaking:bool,canSend:bool,dictationAvailable:bool,isListening:bool,dictationHint:str,inputText:str,status:str,contextUsage:str,pendingCorrection:nullable(str),messages:array(message),actions:array(action)}
-const host:Validator=v=>object(hostFields)(v)||object({...hostFields,dictationPartial:str,dictationLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1,dictationProcessing:bool})(v)
 const modelFields={id:str,provider:str,label:str,availability:str}
 const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supportedReasoningEfforts:array(x=>x==='low'||x==='medium'||x==='high'||x==='xhigh')})(v)
 const setupFields:Record<string,Validator>={modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))}
@@ -74,6 +73,12 @@ const strictObject=(required:Record<string,Validator>,optional:Record<string,Val
   if(!reqKeys.every(k=>Object.hasOwn(r,k)&&required[k](r[k])))return false
   return Object.keys(r).every(k=>Object.hasOwn(required,k)||(Object.hasOwn(optional,k)&&optional[k](r[k])))
 }
+const host:Validator=strictObject(hostFields,{
+  dictationPartial:str,
+  dictationLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1,
+  dictationProcessing:bool,
+  countdownStatus:str,
+})
 const qrDataUrl:Validator=v=>typeof v==='string'&&v.startsWith('data:image/png;base64,')
 const tabletFields={running:bool,summary:str,status:str,error:nullable(str),localUrl:str,joinedRoles:array(str)}
 const tabletExtendedFields={...tabletFields,addresses:array(str),selectedAddress:nullable(str),roles:array(object({label:str,admin:bool,cards:array(object({label:str,granted:bool}))})),grantStatus:str}

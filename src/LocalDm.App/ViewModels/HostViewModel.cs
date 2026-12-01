@@ -759,6 +759,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             _activePendingPackage = package;
+            StopCountdown();
             _session.Attach(package, session);
             _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
             OnPropertyChanged(nameof(SessionSummary));
@@ -803,6 +804,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             try
             {
                 await store.DeleteSessionAsync(current.SessionId, CancellationToken.None);
+                StopCountdown();
                 _conversationSessionId = null;
                 _conversation = new DmConversation();
             }
@@ -860,6 +862,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 _conversationSessionId = null; // 同一个存档 id：不清掉的话屏幕上还留着上一局的对话
                 _conversation = new DmConversation();
                 await store.DeleteSessionAsync(SessionIds.For(package), CancellationToken.None);
+                StopCountdown();
             }
             finally
             {
@@ -983,6 +986,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             _activePendingPackage = package;
+            StopCountdown();
             _session.Attach(package, session);
             _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
             OnPropertyChanged(nameof(SessionSummary));
@@ -1024,6 +1028,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         _director.ResetToIdle();
         SpeechState = SpeechState.Idle;
+        StopCountdown();
         _session.Attach(package, result.Session);
         OnPropertyChanged(nameof(SessionSummary));
         // 恢复的这一局就是「这一局」：对话记忆必须绑上去，否则后面聊的天不会存档。
@@ -1634,14 +1639,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                // 若开头是〔提议：...〕标签行，未收到换行前先不显示在气泡里
-                var trimmed = rawSoFar.TrimStart();
-                if (trimmed.StartsWith('〔') && !rawSoFar.Contains('\n'))
-                {
-                    return;
-                }
-
-                var (preview, _) = HostProposal.Extract(rawSoFar);
+                var preview = HostProposal.ExtractPreview(rawSoFar);
                 if (string.IsNullOrWhiteSpace(preview))
                 {
                     return;
@@ -1719,8 +1717,19 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             var (shown, proposal) = HostProposal.Extract(streamResult.FullText);
+            var hadProtocolLine = !string.Equals(shown, streamResult.FullText, StringComparison.Ordinal);
+            if (string.IsNullOrWhiteSpace(shown) && proposal is null && hadProtocolLine)
+            {
+                OfferProposal(null, hadProtocolLine);
+                if (streamingMessage is not null)
+                {
+                    Messages.Remove(streamingMessage);
+                }
+                return;
+            }
+
             var reply = string.IsNullOrWhiteSpace(shown) ? "好的，请在电脑上确认。" : shown;
-            OfferProposal(proposal, !string.Equals(shown, streamResult.FullText, StringComparison.Ordinal));
+            OfferProposal(proposal, hadProtocolLine);
 
             ChatMessage message;
             if (streamingMessage is not null)
@@ -1886,7 +1895,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private void StartCountdown(int minutes)
     {
-        _countdownTimer?.Stop();
+        StopCountdown();
         _countdownDeadline = DateTimeOffset.UtcNow.AddMinutes(minutes);
         _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _countdownTimer.Tick += (_, _) => UpdateCountdown();
@@ -1895,8 +1904,27 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _countdownTimer.Start();
     }
 
+    private void StopCountdown()
+    {
+        if (_countdownTimer is null && string.IsNullOrEmpty(CountdownStatus))
+        {
+            return;
+        }
+
+        _countdownTimer?.Stop();
+        _countdownTimer = null;
+        _countdownDeadline = default;
+        CountdownStatus = string.Empty;
+        OnPropertyChanged(nameof(IsCountdownActive));
+    }
+
     private void UpdateCountdown()
     {
+        if (_countdownTimer is null)
+        {
+            return;
+        }
+
         var remaining = _countdownDeadline - DateTimeOffset.UtcNow;
         if (remaining <= TimeSpan.Zero)
         {
@@ -2490,9 +2518,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         _dictationTimer?.Stop();
         _dictationTimer = null;
-        _countdownTimer?.Stop();
-        _countdownTimer = null;
-        OnPropertyChanged(nameof(IsCountdownActive));
+        StopCountdown();
         Activity.Dispose();
     }
 

@@ -105,7 +105,7 @@ public sealed class HostProposalProtocolTests
         var host = fixture.Host;
         await host.LoadDemoAsync();
         var continueStream = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        fixture.Gateway.Deltas = ["正常回复。\n〔提议：倒计时|分钟=", "5〕"];
+        fixture.Gateway.Deltas = ["正常回复。\n〔提", "议：倒计时|分钟=5〕"];
         fixture.Gateway.ContinueAfterFirstDelta = continueStream;
 
         host.InputText = "请考虑计时";
@@ -274,6 +274,85 @@ public sealed class HostProposalProtocolTests
         Assert.False(host.IsBusy);
     }
 
+    [Fact]
+    public async Task Countdown_is_cleared_when_reopening_the_session()
+    {
+        using var fixture = await CreateHostAsync();
+        var host = fixture.Host;
+        await host.LoadDemoAsync();
+        await ExecuteAndWaitAsync(host, GameCommandType.Start);
+        await StartCountdownAsync(host, fixture);
+
+        await host.LoadPackageAsync(host.Session.Package!);
+
+        Assert.False(host.IsCountdownActive);
+        Assert.Equal(string.Empty, host.CountdownStatus);
+    }
+
+    [Fact]
+    public async Task Countdown_is_cleared_when_switching_to_another_script()
+    {
+        using var fixture = await CreateHostAsync();
+        var host = fixture.Host;
+        await host.LoadDemoAsync();
+        await ExecuteAndWaitAsync(host, GameCommandType.Start);
+        await StartCountdownAsync(host, fixture);
+        var otherPackage = LocalDm.App.Demo.DemoPackage.Create() with
+        {
+            PackageId = "other-script",
+            Title = "另一份合成剧本",
+        };
+
+        await host.LoadPackageAsync(otherPackage);
+
+        Assert.Equal("other-script", host.Session.Package?.PackageId);
+        Assert.False(host.IsCountdownActive);
+        Assert.Equal(string.Empty, host.CountdownStatus);
+    }
+
+    [Fact]
+    public async Task Countdown_is_cleared_when_ending_and_archiving_the_session()
+    {
+        using var fixture = await CreateHostAsync();
+        var host = fixture.Host;
+        await host.LoadDemoAsync();
+        await ExecuteAndWaitAsync(host, GameCommandType.Start);
+        await StartCountdownAsync(host, fixture);
+
+        await host.EndSessionAsync();
+
+        Assert.False(host.IsCountdownActive);
+        Assert.Equal(string.Empty, host.CountdownStatus);
+    }
+
+    [Fact]
+    public async Task Invalid_proposal_only_reply_is_not_published_or_remembered()
+    {
+        using var fixture = await CreateHostAsync();
+        var host = fixture.Host;
+        await host.LoadDemoAsync();
+        await ExecuteAndWaitAsync(host, GameCommandType.Start);
+        var sessionId = host.Session.Session!.SessionId;
+        var turnsBefore = (await fixture.LoadConversationAsync(sessionId))?.Turns.ToArray() ?? [];
+        fixture.Gateway.NextReply = "〔提议：未知动作〕";
+
+        await SendAndWaitAsync(host, "请执行未知动作");
+
+        Assert.DoesNotContain(host.Messages, message => message.IsModelReply && message.Text == "好的，请在电脑上确认。");
+        Assert.False(await fixture.HasPublicMessageAsync(sessionId, "好的，请在电脑上确认。"));
+        var turnsAfter = (await fixture.LoadConversationAsync(sessionId))?.Turns.ToArray() ?? [];
+        Assert.Equal(turnsBefore.Select(turn => (turn.Role, turn.Content)), turnsAfter.Select(turn => (turn.Role, turn.Content)));
+        Assert.DoesNotContain(turnsAfter, turn => turn.Content == "好的，请在电脑上确认。");
+    }
+
+    private static async Task StartCountdownAsync(HostViewModel host, HostFixture fixture)
+    {
+        fixture.Gateway.NextReply = "开始计时。\n〔提议：倒计时|分钟=5〕";
+        await SendAndWaitAsync(host, "开始五分钟倒计时");
+        host.ConfirmCorrectionCommand.Execute(null);
+        Assert.Contains("05:00", host.CountdownStatus, StringComparison.Ordinal);
+    }
+
     private static async Task ReachSearchPhaseAsync(HostViewModel host)
     {
         await host.LoadDemoAsync();
@@ -347,6 +426,15 @@ public sealed class HostProposalProtocolTests
         public HostViewModel Host { get; } = host;
         public ProposalGateway Gateway { get; } = gateway;
         public SilentTts Tts { get; } = tts;
+
+        public async Task<bool> HasPublicMessageAsync(string sessionId, string text)
+        {
+            var messages = await store.ReadPublicMessagesAsync(sessionId, 0, 500, CancellationToken.None);
+            return messages.Any(message => message.Text == text);
+        }
+
+        public Task<DmConversationSnapshot?> LoadConversationAsync(string sessionId) =>
+            store.LoadDmConversationAsync(sessionId, CancellationToken.None);
 
         public void Dispose()
         {
