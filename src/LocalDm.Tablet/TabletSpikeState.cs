@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
 using LocalDm.Core.Diagnostics;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -39,6 +40,7 @@ public sealed class TabletSpikeState
     }
 
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _roleBookProgressGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
@@ -1100,6 +1102,40 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             return new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>服务重建后用存档账本恢复平板卡片状态与版本基线。</summary>
+    public void RestorePublicCardViews(string sessionId, EpistemicLedger ledger)
+    {
+        lock (_claimGate)
+        {
+            SyncSessionLocked(sessionId);
+            foreach (var cardId in ledger.PubliclyOpenedCardIds.Union(ledger.PublicCardVersionsById.Keys))
+            {
+                var version = ledger.PublicCardVersionsById.GetValueOrDefault(cardId);
+                if (_cardViews.TryGetValue(cardId, out var current) && current.Version > version)
+                {
+                    continue;
+                }
+
+                _cardViews[cardId] = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
+            }
+        }
+    }
+
+    /// <summary>同一角色的页数必须完成账本写盘后，才允许下一请求读取推进状态。</summary>
+    public async Task<T> WithRoleBookProgressLockAsync<T>(string roleId, Func<Task<T>> action, CancellationToken cancellationToken)
+    {
+        var gate = _roleBookProgressGates.GetOrAdd(roleId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 

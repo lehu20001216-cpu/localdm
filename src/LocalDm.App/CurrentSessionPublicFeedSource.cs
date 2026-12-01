@@ -13,7 +13,8 @@ namespace LocalDm.App;
 /// 消息从存档里按序号取（<see cref="IPublicMessageFeed"/>），
 /// 当前环节取主持台现在的投影。平板只读这一份，不碰模型记忆。
 /// </summary>
-public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthoritativeSessionSource, IEpistemicLedgerWriter
+public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthoritativeSessionSource,
+    IEpistemicLedgerReader, IEpistemicLedgerWriter
 {
     /// <summary>一次最多给多少条。平板按序号补发，不需要一次拿全。</summary>
     public const int PageSize = 200;
@@ -76,6 +77,14 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
         }
 
         return _dispatcher.InvokeAsync(Run, DispatcherPriority.Normal, cancellationToken).Task;
+    }
+
+    public EpistemicLedger? ReadCurrentEpistemicLedger(string sessionId)
+    {
+        var session = _session().Session;
+        return session is not null && string.Equals(session.SessionId, sessionId, StringComparison.Ordinal)
+            ? session.EpistemicLedger
+            : null;
     }
 
     public Task SetPublicCardOpenedAsync(

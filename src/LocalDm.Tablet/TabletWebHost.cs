@@ -247,6 +247,12 @@ public static partial class TabletWebHost
                 liveId =>
                 {
                     var identity = state.CaptureTaskIdentity(liveId);
+                    if (source is IEpistemicLedgerReader ledgerReader &&
+                        ledgerReader.ReadCurrentEpistemicLedger(liveId) is { } ledger)
+                    {
+                        state.RestorePublicCardViews(liveId, ledger);
+                    }
+
                     var (storyState, storyTitle, publicSynopsis, roles) = content is SwitchableTabletContent switchable
                         ? switchable.Snapshot is var snap
                             ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.PublicSynopsis, snap.Inner?.Roles ?? [])
@@ -296,6 +302,12 @@ public static partial class TabletWebHost
                 source,
                 currentSessionId =>
                 {
+                    if (source is IEpistemicLedgerReader ledgerReader &&
+                        ledgerReader.ReadCurrentEpistemicLedger(currentSessionId) is { } ledger)
+                    {
+                        state.RestorePublicCardViews(currentSessionId, ledger);
+                    }
+
                     var result = state.TryUpdateCardView(
                         key,
                         cardId,
@@ -471,40 +483,49 @@ public static partial class TabletWebHost
         // 原图接口不按翻开进度拦（导出 PDF 要全部页），盖页只在平板上做。
         app.MapPost("/tablet/role/open/{page:int}", async (int page, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
         {
-            if (SessionRole(state, context) is null)
+            var role = SessionRole(state, context);
+            if (role is null)
             {
                 return Results.NotFound();
             }
 
             var key = TabletSessions.KeyFor(context)!;
-            var (liveId, opened, roleId, claimEpoch) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
+            return await state.WithRoleBookProgressLockAsync(role.RoleId, async () =>
             {
-                var accepted = state.OpenPage(key, page, out var claimedRoleId, out var epoch);
-                return (currentSessionId, accepted, claimedRoleId, epoch);
-            }, context.RequestAborted);
-            if (!opened)
-            {
-                return Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages });
-            }
-
-            if (source is IEpistemicLedgerWriter ledgerWriter && roleId is not null)
-            {
-                try
+                if (!string.Equals(SessionRole(state, context)?.RoleId, role.RoleId, StringComparison.Ordinal))
                 {
-                    if (!await ledgerWriter.SetRoleBookPageProgressAsync(liveId, roleId, page, CancellationToken.None))
+                    return Results.NotFound();
+                }
+
+                var (liveId, opened, roleId, claimEpoch) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
+                {
+                    var accepted = state.OpenPage(key, page, out var claimedRoleId, out var epoch);
+                    return (currentSessionId, accepted, claimedRoleId, epoch);
+                }, context.RequestAborted);
+                if (!opened)
+                {
+                    return Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages });
+                }
+
+                if (source is IEpistemicLedgerWriter ledgerWriter && roleId is not null)
+                {
+                    try
+                    {
+                        if (!await ledgerWriter.SetRoleBookPageProgressAsync(liveId, roleId, page, CancellationToken.None))
+                        {
+                            state.RollbackOpenedPage(key, page, roleId, claimEpoch);
+                            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                        }
+                    }
+                    catch
                     {
                         state.RollbackOpenedPage(key, page, roleId, claimEpoch);
-                        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                        throw;
                     }
                 }
-                catch
-                {
-                    state.RollbackOpenedPage(key, page, roleId, claimEpoch);
-                    throw;
-                }
-            }
 
-            return Results.Json(new { opened = true, openedPages = page });
+                return Results.Json(new { opened = true, openedPages = page });
+            }, context.RequestAborted);
         });
 
         // 阅读进度：按角色与会话保存，刷新、改字号、横竖屏切换后都能回到读到的位置。

@@ -378,8 +378,196 @@ public sealed class EpistemicLedgerTests
         }
     }
 
+    [Fact]
+    public async Task Rebuilt_tablet_state_continues_card_versions_from_the_persisted_ledger()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = TempDatabasePath();
+        var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-web-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var package = SyntheticPackage.Create();
+        var session = SyntheticPackage.NewSession("tablet-ledger-restart-session") with
+        {
+            State = SessionState.Playing,
+            CurrentPhaseId = "phase-read",
+        };
+
+        try
+        {
+            using var store = new SessionStore(dbPath);
+            await store.SaveSessionAsync(session, ct);
+            var view = new SessionViewModel(new CommandDispatcher(store));
+            view.Attach(package, session);
+            var source = new CurrentSessionPublicFeedSource(store, () => view);
+            var cookies = new CookieContainer();
+
+            var firstApp = TabletWebHost.Create(new LedgerTabletContent(), source,
+                ["--urls", TabletTestEndpoint.ListenUrl], root);
+            var firstPort = await TabletTestEndpoint.StartAsync(firstApp, ct);
+            using var firstClient = new HttpClient(new HttpClientHandler { CookieContainer = cookies })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{firstPort}"),
+            };
+            try
+            {
+                _ = await firstClient.GetAsync("/", ct);
+                Assert.Equal(HttpStatusCode.OK, (await firstClient.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await firstClient.PostAsJsonAsync(
+                    "/tablet/cards/public-card/view",
+                    new { seen = true, expectedVersion = 0L, sessionId = session.SessionId, generation = 0 }, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await firstClient.PostAsJsonAsync(
+                    "/tablet/cards/public-card/view",
+                    new { seen = false, expectedVersion = 1L, sessionId = session.SessionId, generation = 0 }, ct)).StatusCode);
+            }
+            finally
+            {
+                await firstApp.StopAsync(ct);
+                await firstApp.DisposeAsync();
+            }
+
+            var restored = await store.LoadSessionAsync(session.SessionId, ct);
+            Assert.NotNull(restored);
+            Assert.Equal(2, restored.EpistemicLedger.PublicCardVersionsById["public-card"]);
+            view.Detach();
+            view.Attach(package, restored);
+
+            var rebuiltApp = TabletWebHost.Create(new LedgerTabletContent(), source,
+                ["--urls", TabletTestEndpoint.ListenUrl], root);
+            var rebuiltPort = await TabletTestEndpoint.StartAsync(rebuiltApp, ct);
+            using var rebuiltClient = new HttpClient(new HttpClientHandler { CookieContainer = cookies })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{rebuiltPort}"),
+            };
+            try
+            {
+                Assert.Equal(HttpStatusCode.OK, (await rebuiltClient.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+                using (var catalog = JsonDocument.Parse(await rebuiltClient.GetStringAsync("/tablet/catalog", ct)))
+                {
+                    Assert.Equal(2, catalog.RootElement.GetProperty("cardViews").GetProperty("public-card")
+                        .GetProperty("version").GetInt64());
+                }
+
+                using var updated = await rebuiltClient.PostAsJsonAsync(
+                    "/tablet/cards/public-card/view",
+                    new { seen = true, expectedVersion = 2L, sessionId = session.SessionId, generation = 0 }, ct);
+                Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+                using var result = JsonDocument.Parse(await updated.Content.ReadAsStringAsync(ct));
+                Assert.Equal(3, result.RootElement.GetProperty("version").GetInt64());
+
+                var persisted = await store.LoadSessionAsync(session.SessionId, ct);
+                Assert.NotNull(persisted);
+                Assert.Equal(3, persisted.EpistemicLedger.PublicCardVersionsById["public-card"]);
+            }
+            finally
+            {
+                await rebuiltApp.StopAsync(ct);
+                await rebuiltApp.DisposeAsync();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            DeleteDatabaseFiles(dbPath);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Concurrent_same_page_retry_never_reports_progress_before_ledger_write_completes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-epistemic-web-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var source = new BlockingRoleProgressSource();
+        var content = new LedgerTabletContent(() =>
+        {
+            if (source.WriteStarted.Task.IsCompleted) source.RetryReachedRole.TrySetResult();
+        });
+        var app = TabletWebHost.Create(content, source,
+            ["--urls", TabletTestEndpoint.ListenUrl], root);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+
+        try
+        {
+            using var handler = new HttpClientHandler { CookieContainer = new CookieContainer() };
+            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            _ = await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+            var first = client.PostAsync("/tablet/role/open/1", null, ct);
+            await source.WriteStarted.Task.WaitAsync(ct);
+            var retry = client.PostAsync("/tablet/role/open/1", null, ct);
+            await source.RetryReachedRole.Task.WaitAsync(ct);
+
+            var completedEarly = await Task.WhenAny(retry, Task.Delay(TimeSpan.FromMilliseconds(100), ct)) == retry;
+            long openedPages = -1;
+            var retryStatus = HttpStatusCode.RequestTimeout;
+            if (completedEarly)
+            {
+                using var earlyResponse = await retry;
+                using var earlyBody = JsonDocument.Parse(await earlyResponse.Content.ReadAsStringAsync(ct));
+                retryStatus = earlyResponse.StatusCode;
+                openedPages = earlyBody.RootElement.GetProperty("openedPages").GetInt64();
+            }
+
+            source.CompleteWrite.TrySetResult(true);
+            using var firstResponse = await first;
+            Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
+
+            if (!completedEarly)
+            {
+                using var retryResponse = await retry;
+                retryStatus = retryResponse.StatusCode;
+                using var body = JsonDocument.Parse(await retryResponse.Content.ReadAsStringAsync(ct));
+                openedPages = body.RootElement.GetProperty("openedPages").GetInt64();
+            }
+
+            Assert.Equal(1, source.PersistedOpenedPages);
+            Assert.Equal(HttpStatusCode.Conflict, retryStatus);
+            Assert.Equal(completedEarly ? 0 : 1, openedPages);
+        }
+        finally
+        {
+            source.CompleteWrite.TrySetResult(true);
+            await app.StopAsync(ct);
+            await app.DisposeAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class BlockingRoleProgressSource : IPublicFeedSource, IAuthoritativeSessionSource, IEpistemicLedgerWriter
+    {
+        public const string SessionId = "tablet-blocking-session";
+        public TaskCompletionSource WriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource RetryReachedRole { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> CompleteWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int PersistedOpenedPages { get; private set; }
+
+        public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) => Task.FromResult(
+            new PublicFeedSnapshot { SessionId = SessionId, Messages = [], NextSequence = after });
+
+        public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken) =>
+            Task.FromResult(action(SessionId));
+
+        public Task SetPublicCardOpenedAsync(string sessionId, string cardId, bool opened, long version,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<bool> SetRoleBookPageProgressAsync(string sessionId, string roleId, int openedPages,
+            CancellationToken cancellationToken)
+        {
+            WriteStarted.TrySetResult();
+            var persisted = await CompleteWrite.Task.WaitAsync(cancellationToken);
+            if (persisted) PersistedOpenedPages = openedPages;
+            return persisted;
+        }
+    }
+
     private sealed class LedgerTabletContent : ITabletContent
     {
+        private readonly Action? _onRoleBooksRead;
+
+        public LedgerTabletContent(Action? onRoleBooksRead = null) => _onRoleBooksRead = onRoleBooksRead;
+
         public string StoryTitle => "合成账本测试";
 
         public IReadOnlyList<TabletRole> Roles { get; } = [new("role-1", "角色甲")];
@@ -397,11 +585,20 @@ public sealed class EpistemicLedgerTests
             },
         ];
 
-        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } =
+        private readonly IReadOnlyDictionary<string, RoleBookText> _roleBooks =
             new Dictionary<string, RoleBookText>(StringComparer.Ordinal)
             {
                 ["role-1"] = new() { RoleId = "role-1", Chapters = [], SourcePageAssetIds = ["page-1"] },
             };
+
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks
+        {
+            get
+            {
+                _onRoleBooksRead?.Invoke();
+                return _roleBooks;
+            }
+        }
 
         public bool TryGetCardImage(
             string cardId,
