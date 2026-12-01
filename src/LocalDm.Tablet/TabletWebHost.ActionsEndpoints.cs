@@ -40,7 +40,7 @@ public static partial class TabletWebHost
 
             if (key is not null && state.IsTaskIdentityCurrent(identity, key))
             {
-                floor.EndTabletRecording(key, identity.Generation, request?.RecordingId);
+                floor.EndTabletRecording(key, identity.Generation, request?.RecordingId, request?.RecordingSeq);
             }
 
             var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity);
@@ -98,8 +98,10 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步。" }, statusCode: 409);
             }
 
-            floor.StartTabletRecording(key, identity.Generation, request.RecordingId);
-            speech.PlayerStartedSpeaking();
+            if (floor.StartTabletRecording(key, identity.Generation, request.RecordingId, request.RecordingSeq))
+            {
+                speech.PlayerStartedSpeaking();
+            }
             return Results.Accepted();
         });
 
@@ -116,7 +118,7 @@ public static partial class TabletWebHost
             {
                 // 兼容旧平板的空请求体。
             }
-            floor.EndTabletRecording(key, state.ContentGeneration, request?.RecordingId);
+            floor.EndTabletRecording(key, state.ContentGeneration, request?.RecordingId, request?.RecordingSeq);
             return Results.Accepted();
         });
 
@@ -349,6 +351,6 @@ public static partial class TabletWebHost
         int? ExpectedRevision,
         string? VoteRoundId);
 
-    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null);
-    private sealed record RecordingEndedRequest(string? RecordingId);
+    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null, long? RecordingSeq = null);
+    private sealed record RecordingEndedRequest(string? RecordingId, long? RecordingSeq = null);
 }

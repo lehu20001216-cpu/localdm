@@ -36,6 +36,7 @@ import { SegmentedControl } from '../components/SegmentedControl';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
+import { nextRecordingSequence } from '../data/api';
 import type { PublicMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
 import { finishVoiceInputTask } from '../data/voiceInputTask';
@@ -114,7 +115,8 @@ export function TalkScreen() {
   const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
   const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
   const recordingIdRef = useRef<string | null>(null);
-  const lastVoiceRecordingRef = useRef<{ identity: TabletTaskIdentity; recordingId: string } | null>(null);
+  const recordingSeqRef = useRef<number | null>(null);
+  const lastVoiceRecordingRef = useRef<{ identity: TabletTaskIdentity; recordingId: string; recordingSeq: number } | null>(null);
   const recordingStartSignalRef = useRef<Promise<unknown> | null>(null);
   const draftRef = useRef('');
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,11 +130,15 @@ export function TalkScreen() {
   const finishServerRecording = async (identity: TabletTaskIdentity | null) => {
     const recordingId = recordingIdRef.current;
     if (!identity || !recordingId) return;
+    const recordingSeq = recordingSeqRef.current;
     const started = recordingStartSignalRef.current;
     if (started) await started;
-    try { await identity.api.notifySpeechEnded(recordingId); } catch { /* 录音租期会自动过期。 */ }
+    try { await identity.api.notifySpeechEnded(recordingId, recordingSeq ?? undefined); } catch { /* 录音租期会自动过期。 */ }
     if (recordingStartSignalRef.current === started) recordingStartSignalRef.current = null;
-    if (recordingIdRef.current === recordingId) recordingIdRef.current = null;
+    if (recordingIdRef.current === recordingId) {
+      recordingIdRef.current = null;
+      recordingSeqRef.current = null;
+    }
   };
   useEffect(() => () => {
     mountedRef.current = false;
@@ -178,7 +184,10 @@ export function TalkScreen() {
     const recordingId = voiceRecording && isTaskIdentityCurrent(app, voiceRecording.identity)
       ? voiceRecording.recordingId
       : undefined;
-    const res = await app.say(trimmed, { asAll: app.isAdmin && app.speakerAll, recordingId });
+    const recordingSeq = voiceRecording && isTaskIdentityCurrent(app, voiceRecording.identity)
+      ? voiceRecording.recordingSeq
+      : undefined;
+    const res = await app.say(trimmed, { asAll: app.isAdmin && app.speakerAll, recordingId, recordingSeq });
     setSending(false);
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
     if (res.ok) {
@@ -233,16 +242,23 @@ export function TalkScreen() {
         finishPreparation();
         return;
       }
+      const recordingSeq = await nextRecordingSequence();
+      if (!isPreparing() || !current()) {
+        finishPreparation();
+        return;
+      }
       recorder.record();
       recordingRef.current = 'recording';
       const recordingId = Crypto.randomUUID();
       recordingIdRef.current = recordingId;
-      lastVoiceRecordingRef.current = { identity, recordingId };
+      recordingSeqRef.current = recordingSeq;
+      lastVoiceRecordingRef.current = { identity, recordingId, recordingSeq };
       recordingStartSignalRef.current = identity.api.notifySpeechStarted({
         sessionId: identity.sessionId,
         generation: identity.generation,
         roleId: identity.roleId,
         recordingId,
+        recordingSeq,
       }).catch(() => undefined);
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (e) {
@@ -293,7 +309,12 @@ export function TalkScreen() {
             showTip('没有收到有效的 WAV 录音，请重新按住说话');
             return null;
           }
-          const resp = await identity.api.postAudio(wav, isWav ? 'audio/wav' : undefined, recordingIdRef.current ?? undefined);
+          const resp = await identity.api.postAudio(
+            wav,
+            isWav ? 'audio/wav' : undefined,
+            recordingIdRef.current ?? undefined,
+            recordingSeqRef.current ?? undefined,
+          );
           if (!current()) return null;
           if (resp.status !== 200) {
             const message = resp.status === 429

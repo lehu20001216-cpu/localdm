@@ -1151,7 +1151,7 @@ export class AppState {
     }
   }
 
-  async say(text: string, options?: { asAll?: boolean; recordingId?: string }): Promise<{ ok: boolean; message: string }> {
+  async say(text: string, options?: { asAll?: boolean; recordingId?: string; recordingSeq?: number }): Promise<{ ok: boolean; message: string }> {
     const api = this.api;
     if (!api) {
       this.messages = [
@@ -1179,6 +1179,7 @@ export class AppState {
         body.speakerMode = 'all';
       }
       if (options?.recordingId) body.recordingId = options.recordingId;
+      if (options?.recordingSeq !== undefined) body.recordingSeq = options.recordingSeq;
       const response = await api.post('/tablet/say', body);
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       if (!isTaskIdentityCurrent(this, identity)) {

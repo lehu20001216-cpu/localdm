@@ -82,6 +82,21 @@ function newRandomHex(length: number): string {
 let memoryDevice: string | null = null;
 let memorySecret: string | null = null;
 let memoryAddress: string | null = null;
+let lastRecordingSequence = 0;
+let recordingSequenceQueue: Promise<void> = Promise.resolve();
+
+export function nextRecordingSequence(): Promise<number> {
+  const next = recordingSequenceQueue.then(async () => {
+    const saved = Number(await getSecurePref('recording_sequence'));
+    const previous = Number.isSafeInteger(saved) && saved > 0 ? saved : 0;
+    const sequence = Math.max(lastRecordingSequence, previous, lastRecordingSequence === 0 ? Date.now() : 0) + 1;
+    lastRecordingSequence = sequence;
+    await setSecurePref('recording_sequence', String(sequence));
+    return sequence;
+  });
+  recordingSequenceQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
 
 export class TabletApi {
   readonly base: string;
@@ -207,10 +222,13 @@ export class TabletApi {
     bytes: Uint8Array,
     contentType = 'audio/L16; rate=16000; channels=1',
     recordingId?: string,
+    recordingSeq?: number,
   ): Promise<HttpResponseLike> {
-    const path = recordingId
-      ? `/tablet/say/audio?recordingId=${encodeURIComponent(recordingId)}`
-      : '/tablet/say/audio';
+    const query = new URLSearchParams();
+    if (recordingId) query.set('recordingId', recordingId);
+    if (recordingSeq !== undefined) query.set('recordingSeq', String(recordingSeq));
+    const queryString = query.toString();
+    const path = queryString ? `/tablet/say/audio?${queryString}` : '/tablet/say/audio';
     return this.request('POST', path, {
       headers: { 'content-type': contentType },
       body: bytes,
@@ -223,12 +241,15 @@ export class TabletApi {
     generation: number | null;
     roleId: string | null;
     recordingId: string;
+    recordingSeq?: number;
   }): Promise<HttpResponseLike> {
     return this.post('/tablet/say/started', identity);
   }
 
-  async notifySpeechEnded(recordingId?: string): Promise<HttpResponseLike> {
-    return this.post('/tablet/say/ended', recordingId ? { recordingId } : undefined);
+  async notifySpeechEnded(recordingId?: string, recordingSeq?: number): Promise<HttpResponseLike> {
+    return this.post('/tablet/say/ended', recordingId || recordingSeq !== undefined
+      ? { ...(recordingId ? { recordingId } : {}), ...(recordingSeq !== undefined ? { recordingSeq } : {}) }
+      : undefined);
   }
 
   async json<T = Record<string, unknown>>(path: string): Promise<T | null> {

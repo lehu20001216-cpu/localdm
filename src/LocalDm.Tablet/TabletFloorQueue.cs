@@ -5,10 +5,11 @@ namespace LocalDm.Tablet;
 /// <summary>当前材料版本的发言顺序；队首为当前发言人。</summary>
 public sealed class TabletFloorQueue
 {
-    private static readonly TimeSpan RecordingLease = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan RecordingLease = TimeSpan.FromSeconds(70);
     private readonly object _gate = new();
     private readonly List<TabletRole> _roles = [];
-    private readonly Dictionary<string, (int Generation, string? RecordingId, DateTimeOffset ExpiresAt)> _recordings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (int Generation, string? RecordingId, long? RecordingSeq, DateTimeOffset ExpiresAt)> _recordings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _recordingSequences = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     private int _generation = -1;
     private long _version;
@@ -18,18 +19,49 @@ public sealed class TabletFloorQueue
     public event Action? Changed;
     public event Action<TabletRole?>? PrioritySpeakerChanged;
 
-    public void StartTabletRecording(string device, int generation, string? recordingId = null)
+    public bool StartTabletRecording(string device, int generation, string? recordingId = null, long? recordingSeq = null)
     {
         lock (_gate)
         {
-            _recordings[device] = (generation, recordingId, _timeProvider.GetUtcNow() + RecordingLease);
+            if (recordingSeq is { } sequence)
+            {
+                if (sequence <= _recordingSequences.GetValueOrDefault(device)) return false;
+                _recordingSequences[device] = sequence;
+            }
+            _recordings[device] = (generation, recordingId, recordingSeq, _timeProvider.GetUtcNow() + RecordingLease);
+            return true;
         }
     }
 
-    public void EndTabletRecording(string device, int generation, string? recordingId = null)
+    public void EndTabletRecording(string device, int generation, string? recordingId = null, long? recordingSeq = null)
     {
         lock (_gate)
         {
+            if (recordingSeq is { } sequence)
+            {
+                var latest = _recordingSequences.GetValueOrDefault(device);
+                if (sequence < latest) return;
+                if (sequence > latest)
+                {
+                    _recordingSequences[device] = sequence;
+                    if (_recordings.TryGetValue(device, out var newerRecording)
+                        && newerRecording.Generation == generation
+                        && (newerRecording.RecordingSeq is null || newerRecording.RecordingSeq <= sequence))
+                    {
+                        _recordings.Remove(device);
+                    }
+                    return;
+                }
+                if (_recordings.TryGetValue(device, out var sequencedRecording)
+                    && sequencedRecording.Generation == generation
+                    && sequencedRecording.RecordingSeq == sequence
+                    && (recordingId is null || string.Equals(sequencedRecording.RecordingId, recordingId, StringComparison.Ordinal)))
+                {
+                    _recordings.Remove(device);
+                }
+                return;
+            }
+
             if (_recordings.TryGetValue(device, out var recording)
                 && recording.Generation == generation
                 && (recordingId is null || string.Equals(recording.RecordingId, recordingId, StringComparison.Ordinal)))

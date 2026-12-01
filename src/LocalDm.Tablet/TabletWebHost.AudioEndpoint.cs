@@ -13,7 +13,16 @@ public static partial class TabletWebHost
             var device = TabletSessions.KeyFor(context);
             if (device is null) return Results.Unauthorized();
             var recordingId = context.Request.Query.TryGetValue("recordingId", out var value) ? value.ToString() : null;
-            floor.EndTabletRecording(device, state.ContentGeneration, recordingId);
+            long? recordingSeq = null;
+            if (context.Request.Query.TryGetValue("recordingSeq", out var sequenceValue))
+            {
+                if (!long.TryParse(sequenceValue, out var parsedSequence) || parsedSequence <= 0)
+                {
+                    return Results.BadRequest(new { ok = false, code = "INVALID_RECORDING_SEQUENCE" });
+                }
+                recordingSeq = parsedSequence;
+            }
+            floor.EndTabletRecording(device, state.ContentGeneration, recordingId, recordingSeq);
             if (SessionRole(state, context) is null) return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色" }, statusCode: 403);
             if (transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
             const int maximumBytes = 16000 * 2 * 60;

@@ -172,13 +172,13 @@ describe('轮询容错与加载不卡死', () => {
     expect(await TabletApi.savedAddress()).toBeNull();
   });
 
-  test('语音转写后的平板发言携带该次 recordingId', async () => {
+  test('语音转写后的平板发言携带该次 recordingId 与 recordingSeq', async () => {
     const pc = new FakePc();
     pc.captureSpeechRequests = true;
     const state = await connectFake(pc);
     state.myRoleId = 'role-1';
 
-    const result = await state.say('识别出的发言', { recordingId: 'recording-1' });
+    const result = await state.say('识别出的发言', { recordingId: 'recording-1', recordingSeq: 42 });
 
     expect(result).toEqual({ ok: true, message: '已发送' });
     expect(pc.speechRequests).toEqual([{
@@ -187,6 +187,7 @@ describe('轮询容错与加载不卡死', () => {
       generation: 0,
       roleId: 'role-1',
       recordingId: 'recording-1',
+      recordingSeq: 42,
     }]);
   });
 

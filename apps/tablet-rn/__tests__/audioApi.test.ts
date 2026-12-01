@@ -1,4 +1,4 @@
-import { TabletApi, type FetchLike, type HttpResponseLike } from '../src/data/api';
+import { nextRecordingSequence, TabletApi, type FetchLike, type HttpResponseLike } from '../src/data/api';
 
 function response(): HttpResponseLike {
   return {
@@ -21,9 +21,9 @@ describe('音频上传协议', () => {
     };
     const api = new TabletApi('http://pc/', 'device', fetchAudio);
 
-    await api.postAudio(bytes, 'audio/wav', 'recording-1');
+    await api.postAudio(bytes, 'audio/wav', 'recording-1', 42);
 
-    expect(url).toBe('http://pc/tablet/say/audio?recordingId=recording-1');
+    expect(url).toBe('http://pc/tablet/say/audio?recordingId=recording-1&recordingSeq=42');
     expect(request?.method).toBe('POST');
     expect(request?.headers?.['content-type']).toBe('audio/wav');
     expect(request?.body).toEqual(bytes);
@@ -50,12 +50,12 @@ describe('音频上传协议', () => {
       return response();
     });
 
-    await api.notifySpeechStarted({ sessionId: 'session-1', generation: 3, roleId: 'r1', recordingId: 'recording-1' });
+    await api.notifySpeechStarted({ sessionId: 'session-1', generation: 3, roleId: 'r1', recordingId: 'recording-1', recordingSeq: 42 });
 
     expect(url).toBe('http://pc/tablet/say/started');
     expect(request?.method).toBe('POST');
     expect(request?.headers?.['content-type']).toBe('application/json');
-    expect(request?.body).toBe(JSON.stringify({ sessionId: 'session-1', generation: 3, roleId: 'r1', recordingId: 'recording-1' }));
+    expect(request?.body).toBe(JSON.stringify({ sessionId: 'session-1', generation: 3, roleId: 'r1', recordingId: 'recording-1', recordingSeq: 42 }));
   });
 
   test('录音取消或结束时通知电脑清除录音标记', async () => {
@@ -67,11 +67,18 @@ describe('音频上传协议', () => {
       return response();
     });
 
-    await api.notifySpeechEnded('recording-1');
+    await api.notifySpeechEnded('recording-1', 42);
 
     expect(url).toBe('http://pc/tablet/say/ended');
     expect(request?.method).toBe('POST');
     expect(request?.headers?.['content-type']).toBe('application/json');
-    expect(request?.body).toBe(JSON.stringify({ recordingId: 'recording-1' }));
+    expect(request?.body).toBe(JSON.stringify({ recordingId: 'recording-1', recordingSeq: 42 }));
+  });
+
+  test('为每次录音生成严格递增的设备序号', async () => {
+    const first = await nextRecordingSequence();
+    const second = await nextRecordingSequence();
+
+    expect(second).toBe(first + 1);
   });
 });

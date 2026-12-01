@@ -101,7 +101,7 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
-    public async Task Late_recording_end_from_previous_screen_does_not_clear_new_recording()
+    public async Task Late_old_recording_start_and_end_do_not_clear_new_recording()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "tablet-recording-end-" + Guid.NewGuid().ToString("N"));
@@ -121,29 +121,36 @@ public sealed class TabletFloorQueueTests
         var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
         using (var oldStarted = await client.PostAsJsonAsync(
             "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old" },
+            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
             ct))
         {
             Assert.Equal(HttpStatusCode.Accepted, oldStarted.StatusCode);
         }
         using (var newStarted = await client.PostAsJsonAsync(
             "/tablet/say/started",
-            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-new" },
+            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-new", recordingSeq = 2 },
             ct))
         {
             Assert.Equal(HttpStatusCode.Accepted, newStarted.StatusCode);
         }
+        using (var lateStarted = await client.PostAsJsonAsync(
+            "/tablet/say/started",
+            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
+            ct))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, lateStarted.StatusCode);
+        }
 
         using var lateEnded = await client.PostAsJsonAsync(
             "/tablet/say/ended",
-            new { recordingId = "recording-old" },
+            new { recordingId = "recording-old", recordingSeq = 1 },
             ct);
 
         Assert.Equal(HttpStatusCode.Accepted, lateEnded.StatusCode);
         Assert.True(floor.IsTabletRecording(generation));
 
         using var lateAudio = await client.PostAsync(
-            "/tablet/say/audio?recordingId=recording-old",
+            "/tablet/say/audio?recordingId=recording-old&recordingSeq=1",
             new ByteArrayContent([0, 0]),
             ct);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, lateAudio.StatusCode);
@@ -151,10 +158,17 @@ public sealed class TabletFloorQueueTests
 
         using var lateText = await client.PostAsJsonAsync(
             "/tablet/say",
-            new { text = "旧录音转写", recordingId = "recording-old" },
+            new { text = "旧录音转写", recordingId = "recording-old", recordingSeq = 1 },
             ct);
         Assert.Equal(HttpStatusCode.Accepted, lateText.StatusCode);
         Assert.True(floor.IsTabletRecording(generation));
+
+        using var newEnded = await client.PostAsJsonAsync(
+            "/tablet/say/ended",
+            new { recordingId = "recording-new", recordingSeq = 2 },
+            ct);
+        Assert.Equal(HttpStatusCode.Accepted, newEnded.StatusCode);
+        Assert.False(floor.IsTabletRecording(generation));
     }
 
     [Fact]
@@ -251,7 +265,7 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
-    public void Tablet_recording_lease_is_device_scoped_and_expires_after_forty_five_seconds()
+    public void Tablet_recording_lease_keeps_the_gate_at_forty_six_seconds_and_expires_after_seventy()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-12-01T12:00:00Z"));
         var floor = new TabletFloorQueue(clock);
@@ -263,7 +277,9 @@ public sealed class TabletFloorQueueTests
         floor.EndTabletRecording("device-a", 1);
         Assert.True(floor.IsTabletRecording(1));
 
-        clock.Advance(TimeSpan.FromSeconds(44));
+        clock.Advance(TimeSpan.FromSeconds(46));
+        Assert.True(floor.IsTabletRecording(1));
+        clock.Advance(TimeSpan.FromSeconds(23));
         Assert.True(floor.IsTabletRecording(1));
         clock.Advance(TimeSpan.FromSeconds(1));
         Assert.False(floor.IsTabletRecording(1));
