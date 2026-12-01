@@ -171,7 +171,7 @@ export interface AdminActionContext {
 }
 
 export type Stage = 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'inGame';
-export type Section = 'book' | 'cards' | 'manual' | 'talk';
+export type Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper';
 export type NightMode = 'off' | 'dim' | 'invert';
 export type ThemeModePref = 'dark' | 'light' | 'system';
 export type GlassStylePref = 'clear' | 'regular' | 'solid';

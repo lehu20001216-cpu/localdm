@@ -1,0 +1,303 @@
+import React, { act } from 'react';
+import { Shell } from '../src/screens/Shell';
+import { WhisperScreen } from '../src/screens/WhisperScreen';
+
+let mockApp: any;
+const iconNames: string[] = [];
+let latestOnChangeText: ((v: string) => void) | undefined;
+
+jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
+
+jest.mock('expo-haptics', () => ({
+  selectionAsync: jest.fn(),
+  impactAsync: jest.fn(),
+  notificationAsync: jest.fn(),
+  ImpactFeedbackStyle: { Light: 'light' },
+}));
+jest.mock('expo-crypto', () => ({}));
+jest.mock('expo-keep-awake', () => ({ useKeepAwake: () => {} }));
+jest.mock('expo-file-system', () => ({ File: class { exists = false; } }));
+jest.mock('expo-image-picker', () => ({}));
+jest.mock('expo-linear-gradient', () => ({
+  LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('react-native-gesture-handler', () => ({
+  GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  Gesture: { Pan: () => ({ onUpdate: () => ({ onEnd: () => ({}) }) }) },
+}));
+jest.mock('react-native-reanimated', () => {
+  const React = require('react');
+  const AnimatedView = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
+  return {
+    __esModule: true,
+    default: { View: AnimatedView },
+    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    useSharedValue: (v: number) => ({ value: v }),
+    useAnimatedStyle: () => ({}),
+    withTiming: (v: number) => v,
+    withSpring: (v: number) => v,
+    withRepeat: (v: number) => v,
+    withSequence: (v: number) => v,
+  };
+});
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+jest.mock('react-native', () => {
+  const React = require('react');
+  return {
+    Platform: { OS: 'ios' },
+    Keyboard: { addListener: () => ({ remove: () => {} }) },
+    StyleSheet: {
+      create: (styles: unknown) => styles,
+      absoluteFill: {},
+      hairlineWidth: 1,
+    },
+    View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
+    ScrollView: React.forwardRef(({ children }: { children?: React.ReactNode }, ref: any) => {
+      if (ref && typeof ref === 'object') {
+        ref.current = { scrollToEnd: () => {} };
+      }
+      return React.createElement('div', null, children);
+    }),
+    TextInput: ({
+      value,
+      onChangeText,
+      placeholder,
+      editable = true,
+      maxLength,
+    }: {
+      value?: string;
+      onChangeText?: (v: string) => void;
+      placeholder?: string;
+      editable?: boolean;
+      maxLength?: number;
+    }) => {
+      latestOnChangeText = onChangeText;
+      return React.createElement('input', {
+        value: value ?? '',
+        placeholder,
+        disabled: !editable,
+        maxLength,
+        readOnly: true,
+      });
+    },
+    Image: () => null,
+    useWindowDimensions: () => ({ width: 1180, height: 820 }),
+    Pressable: ({
+      children,
+      onPress,
+      disabled,
+      accessibilityLabel,
+    }: {
+      children: React.ReactNode;
+      onPress?: () => void;
+      disabled?: boolean;
+      accessibilityLabel?: string;
+    }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel }, children),
+  };
+});
+jest.mock('../src/data/storage', () => ({
+  getPref: jest.fn(async () => null),
+  removePref: jest.fn(async () => {}),
+  setPref: jest.fn(async () => {}),
+}));
+jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
+jest.mock('../src/components/AmbientBackdrop', () => ({ AmbientBackdrop: () => null }));
+jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: () => null }));
+jest.mock('../src/data/pageImages', () => ({
+  cardImageSource: () => ({ uri: null }),
+  pageImageSource: () => ({ uri: null }),
+}));
+jest.mock('../src/components/AppIcon', () => ({
+  AppIcon: ({ name }: { name: string }) => {
+    iconNames.push(name);
+    const React = require('react');
+    return React.createElement('span', { 'data-icon': name });
+  },
+}));
+jest.mock('../src/components/GlassSurface', () => ({
+  GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('../src/components/SideDrawer', () => ({ SideDrawer: () => null }));
+jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
+jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
+jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
+jest.mock('../src/screens/ReaderScreen', () => ({ ReaderScreen: () => null }));
+jest.mock('../src/screens/CardsScreen', () => ({ CardsScreen: () => null }));
+jest.mock('../src/screens/TalkScreen', () => {
+  const React = require('react');
+  return { TalkScreen: () => React.createElement('div', { 'data-screen': 'talk' }, 'TalkStage') };
+});
+jest.mock('../src/theme/ThemeContext', () => ({
+  useTheme: () => ({
+    bg: '#1B0A0E',
+    panel: '#2A1016',
+    ink: '#fff',
+    ink2: '#eee',
+    ink3: '#ddd',
+    brass: '#D9B26F',
+    brassHi: '#E8CC99',
+    glassFillTop: '#333',
+    glassBorder: '#555',
+    line: '#444',
+    on: '#000',
+    ok: '#0a0',
+    warn: '#fa0',
+    high: '#a00',
+  }),
+}));
+
+const { JSDOM } = require('jsdom');
+const { createRoot } = require('react-dom/client');
+
+function createBaseApp(overrides: Record<string, unknown> = {}) {
+  return {
+    isAdmin: false,
+    night: 'dim',
+    immersive: false,
+    bookViewOpen: false,
+    section: 'book',
+    online: true,
+    scratchPanelOpen: false,
+    readerNotes: { notebookVisible: false },
+    cardsToPrepare: 0,
+    cardsPrepared: 0,
+    hostSpeaking: false,
+    hostBusy: false,
+    hasNewCards: false,
+    unreadTalk: 0,
+    readingSheetOpen: false,
+    phaseSheetOpen: false,
+    roleSheetOpen: false,
+    handbookPageCount: 0,
+    truthUnlocked: false,
+    truthPageCount: 0,
+    readerAuthorizationPending: false,
+    sessionId: 's1',
+    generation: 1,
+    api: {},
+    myRoleId: 'r1',
+    myRole: { roleId: 'r1', displayName: '沈知微' },
+    ui: { phaseTitle: '第一幕 · 相逢', phaseIndex: 1, phaseCount: 5 },
+    catalog: {
+      storyState: 'Ready',
+      roles: [{ roleId: 'r1', displayName: '沈知微' }],
+      devices: [],
+    },
+    whisperMessages: [],
+    select: jest.fn(),
+    whisper: jest.fn(async () => ({ ok: true, message: '已发送私聊' })),
+    notify: () => {},
+    ...overrides,
+  };
+}
+
+function withDom(fn: (container: HTMLElement, root: any) => Promise<void>) {
+  return async () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>');
+    const originalWindow = globalThis.window;
+    const originalDocument = globalThis.document;
+    const actGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousAct = actGlobal.IS_REACT_ACT_ENVIRONMENT;
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    actGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+    try {
+      await fn(container, root);
+    } finally {
+      await act(async () => root.unmount());
+      mockApp = undefined;
+      latestOnChangeText = undefined;
+      iconNames.length = 0;
+      globalThis.window = originalWindow;
+      globalThis.document = originalDocument;
+      actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
+    }
+  };
+}
+
+test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未认领时隐藏，且授权等待不阻塞私聊页', withDom(async (container, root) => {
+  mockApp = createBaseApp({
+    section: 'whisper',
+    readerAuthorizationPending: true,
+    myRoleId: 'r1',
+  });
+
+  await act(async () => {
+    root.render(<Shell />);
+  });
+
+  const tabTexts = Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim());
+  const talkIdx = tabTexts.indexOf('对话');
+  const whisperIdx = tabTexts.indexOf('私聊');
+  expect(talkIdx).toBeGreaterThan(-1);
+  expect(whisperIdx).toBe(talkIdx + 1);
+  expect(container.textContent).toContain('沈知微 · 仅你可见，不进入公屏，也不会从电脑播音');
+  expect(container.textContent).not.toContain('正在重新确认阅读授权');
+
+  const whisperBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '私聊')!;
+  await act(async () => {
+    whisperBtn.click();
+  });
+  expect(mockApp.select).toHaveBeenCalledWith('whisper');
+
+  mockApp = createBaseApp({
+    section: 'whisper',
+    myRoleId: null,
+    myRole: null,
+  });
+  await act(async () => {
+    root.render(<Shell />);
+  });
+  expect(Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim())).not.toContain('私聊');
+  expect(container.textContent).toContain('TalkStage');
+}));
+
+test('WhisperScreen 支持发送私聊、展示消息与错误且不含语音按钮', withDom(async (container, root) => {
+  const whisperMock = jest
+    .fn()
+    .mockResolvedValueOnce({ ok: false, message: '私聊没有发出去，请重试。' })
+    .mockResolvedValueOnce({ ok: true, message: '已发送私聊' });
+
+  mockApp = createBaseApp({
+    whisperMessages: [
+      { sequence: 1, role: 'user', text: '我能单独搜书房吗', createdAt: new Date('2026-12-01T10:00:00Z') },
+      { sequence: 2, role: 'assistant', text: '可以，注意**书桌抽屉**。', createdAt: new Date('2026-12-01T10:00:02Z') },
+    ],
+    whisper: whisperMock,
+  });
+
+  await act(async () => {
+    root.render(<WhisperScreen />);
+  });
+
+  expect(container.textContent).toContain('我能单独搜书房吗');
+  expect(container.textContent).toContain('书桌抽屉');
+  expect(iconNames).not.toContain('mic');
+
+  const input = container.querySelector('input') as HTMLInputElement;
+  const sendBtn = container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement;
+  expect(input.maxLength).toBe(300);
+  expect(sendBtn.disabled).toBe(true);
+
+  await act(async () => {
+    latestOnChangeText?.('  暗格里有什么  ');
+  });
+  expect((container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).disabled).toBe(false);
+
+  await act(async () => {
+    (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click();
+  });
+  expect(whisperMock).toHaveBeenCalledWith('暗格里有什么');
+  expect(container.textContent).toContain('私聊没有发出去，请重试。');
+  expect((container.querySelector('input') as HTMLInputElement).value).toBe('  暗格里有什么  ');
+
+  await act(async () => {
+    (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click();
+  });
+  expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
+}));

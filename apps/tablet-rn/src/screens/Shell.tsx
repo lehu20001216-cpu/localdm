@@ -39,6 +39,7 @@ import type { Section } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
 import { ReaderScreen } from '../screens/ReaderScreen';
 import { TalkScreen } from '../screens/TalkScreen';
+import { WhisperScreen } from '../screens/WhisperScreen';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
 
@@ -53,7 +54,7 @@ interface NavTab {
  * - 左上：座位胶囊 + 环节胶囊
  * - 中上：主持人正在说小标签（仅说话/思考时显示 + 停止按钮）
  * - 右上：笔记 / 草稿 / 设置 三个玻璃按钮
- * - 底部正中：液态玻璃胶囊导航（角色本 · 线索 · 手册 · 对话），带回弹滑块与新线索红点
+ * - 底部正中：液态玻璃胶囊导航（角色本 · 线索 · 手册 · 对话 · 私聊），带回弹滑块与新线索红点
  */
 export function Shell() {
   useKeepAwake();
@@ -93,6 +94,9 @@ export function Shell() {
 
   const hasManual =
     app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
+  const hasRole = Boolean(app.myRoleId);
+  const activeSection: Section =
+    !hasRole && app.section === 'whisper' ? 'talk' : app.section;
 
   const tabs: NavTab[] = useMemo(
     () => [
@@ -100,8 +104,9 @@ export function Shell() {
       { key: 'cards', icon: 'cards', label: '线索' },
       ...(hasManual ? [{ key: 'manual' as const, icon: 'manual' as const, label: '手册' }] : []),
       { key: 'talk', icon: 'chat', label: '对话' },
+      ...(hasRole ? [{ key: 'whisper' as const, icon: 'seal' as const, label: '私聊' }] : []),
     ],
-    [hasManual],
+    [hasManual, hasRole],
   );
 
   // 全局氛围底图取自当前阅读页或第一张线索卡
@@ -266,18 +271,20 @@ export function Shell() {
 
       {/* 主内容舞台 */}
       <Animated.View style={[styles.stage, bodyAnimStyle]}>
-        {app.readerAuthorizationPending && app.section !== 'talk' ? (
+        {app.readerAuthorizationPending && activeSection !== 'talk' && activeSection !== 'whisper' ? (
           <View style={styles.pendingWrap}>
             <Text style={{ color: palette.ink2, fontSize: 16 }}>
               正在重新确认阅读授权，暂不可读取。
             </Text>
           </View>
-        ) : app.section === 'book' ? (
+        ) : activeSection === 'book' ? (
           <ReaderScreen mode="role" />
-        ) : app.section === 'manual' ? (
+        ) : activeSection === 'manual' ? (
           <ReaderScreen mode="manual" />
-        ) : app.section === 'cards' ? (
+        ) : activeSection === 'cards' ? (
           <CardsScreen />
+        ) : activeSection === 'whisper' ? (
+          <WhisperScreen />
         ) : (
           <TalkScreen />
         )}
@@ -434,7 +441,7 @@ export function Shell() {
       >
         <BottomCapsule
           tabs={tabs}
-          active={app.section}
+          active={activeSection}
           hasNewCards={app.hasNewCards}
           unreadTalk={app.unreadTalk}
           onSelect={(s) => {

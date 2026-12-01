@@ -30,8 +30,10 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   app.showDemoMode = true;
   app.serverAddress = '192.168.1.20:5188';
   if (stageParam) app.stage = stageParam;
-  const sec = params.get('section') as Section | null;
-  if (sec) app.section = sec;
+  const sec = params.get('section');
+  if (sec === 'book' || sec === 'cards' || sec === 'manual' || sec === 'talk' || sec === 'whisper') {
+    app.section = sec;
+  }
   const theme = params.get('theme');
   if (theme === 'light' || theme === 'dark') app.themePref = theme;
   if (params.get('offline') === '1') app.setOnline(false);
@@ -173,6 +175,9 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   if (app.stage === 'inGame') {
     app.myRoleId = 'role-3';
     app.catalog.claimedRoles.add('role-3');
+  }
+  if (!app.myRoleId && app.section === 'whisper') {
+    app.section = 'talk';
   }
   if (typeof window !== 'undefined') {
     (window as unknown as { __tabletShowcase?: AppState }).__tabletShowcase = app;

@@ -31,8 +31,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
 import { GlassSurface } from '../components/GlassSurface';
+import { renderMarkdownBold } from '../components/markdownText';
 import { SegmentedControl } from '../components/SegmentedControl';
-import { WhisperPanel } from '../components/WhisperPanel';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
@@ -59,20 +59,6 @@ const PCM_16K_PRESET = {
   },
 };
 
-function renderMarkdownBold(text: string, baseColor: string) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <Text key={idx} style={{ fontWeight: '700', color: baseColor }}>
-          {part.slice(2, -2)}
-        </Text>
-      );
-    }
-    return <Text key={idx}>{part}</Text>;
-  });
-}
-
 /**
  * 公开对话页（对照 a-glass/12.png、13.png）：
  * 剧场大字幕式主持人回应、输入框旁同尺寸麦克风按钮。
@@ -95,7 +81,6 @@ export function TalkScreen() {
   const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
 
   const [draft, setDraft] = useState('');
-  const [whisperOpen, setWhisperOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -147,10 +132,6 @@ export function TalkScreen() {
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
   }, [app.messages.length]);
-
-  useEffect(() => {
-    setWhisperOpen(false);
-  }, [app.sessionId, app.generation, app.myRoleId]);
 
   const showTip = (msg: string) => {
     if (!mountedRef.current) return;
@@ -399,19 +380,6 @@ export function TalkScreen() {
 
   return (
     <View style={styles.root}>
-      {app.myRoleId ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="打开私聊面板"
-          onPress={() => setWhisperOpen((open) => !open)}
-          style={styles.whisperToggle}
-        >
-          <GlassSurface borderRadius={18} style={styles.whisperButton}>
-            <Text style={{ color: palette.ink, fontSize: 13 }}>{whisperOpen ? '关闭私聊' : '私聊'}</Text>
-          </GlassSurface>
-        </Pressable>
-      ) : null}
-
       {/* 消息流 */}
       <ScrollView
         ref={scrollRef as never}
@@ -557,8 +525,6 @@ export function TalkScreen() {
           )}
         </View>
       </Animated.View>
-
-      {whisperOpen ? <WhisperPanel onClose={() => setWhisperOpen(false)} /> : null}
     </View>
   );
 }
@@ -643,16 +609,6 @@ function MessageRow({ message }: { message: PublicMessage }) {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-  },
-  whisperToggle: {
-    position: 'absolute',
-    top: 12,
-    right: 28,
-    zIndex: 5,
-  },
-  whisperButton: {
-    paddingHorizontal: 15,
-    paddingVertical: 8,
   },
   talkScroll: {
     flex: 1,

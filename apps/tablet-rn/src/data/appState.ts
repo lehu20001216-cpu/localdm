@@ -151,6 +151,9 @@ export class AppState {
       this.whisperMessages = [];
     }
     this._myRoleId = role;
+    if (!role && this.section === 'whisper') {
+      this.section = 'talk';
+    }
   }
 
   // 即使释放后重新认领同一角色，先前启动的任务也不得恢复有效。
@@ -1522,11 +1525,12 @@ export class AppState {
   }
 
   select(s: Section): void {
-    this.section = s;
+    const next = s === 'whisper' && !this.myRoleId ? 'talk' : s;
+    this.section = next;
     this.immersive = false;
     this.bookViewOpen = false;
-    if (s === 'talk') this.unreadTalk = 0;
-    if (s === 'cards') this.hasNewCards = false;
+    if (next === 'talk') this.unreadTalk = 0;
+    if (next === 'cards') this.hasNewCards = false;
     this.notify();
   }
 

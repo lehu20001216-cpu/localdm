@@ -105,4 +105,24 @@ describe('WhisperChannel 平板私聊', () => {
     expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual(['/tablet/whisper']);
     state.dispose();
   });
+
+  test('未认领或失去角色时，私聊页面自动回落到对话页', async () => {
+    const state = new AppState();
+    state.select('whisper');
+    expect(state.section).toBe('talk');
+
+    state.myRoleId = 'role-a';
+    state.select('whisper');
+    expect(state.section).toBe('whisper');
+
+    state.myRoleId = null;
+    expect(state.section).toBe('talk');
+
+    state.myRoleId = 'role-a';
+    state.select('whisper');
+    expect(state.section).toBe('whisper');
+    await state.disconnect();
+    expect(state.section).toBe('talk');
+    state.dispose();
+  });
 });
