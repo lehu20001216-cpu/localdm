@@ -119,6 +119,14 @@ public interface ITtsStreamSession : IAsyncDisposable
         return EnqueueSentenceAsync(rawText, cancellationToken);
     }
 
+    Task EnqueueSentenceAsync(
+        string rawText,
+        string? voiceId,
+        CancellationToken cancellationToken,
+        Action? onPlaybackStarted,
+        bool isExplicitVoiceCue) =>
+        EnqueueSentenceAsync(rawText, voiceId, cancellationToken, onPlaybackStarted);
+
     Task CompleteAsync(CancellationToken cancellationToken);
 }
 

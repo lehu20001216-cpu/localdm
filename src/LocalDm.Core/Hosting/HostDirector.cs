@@ -180,7 +180,8 @@ public sealed class HostDirector
                             sentence.Text,
                             sentence.VoiceId,
                             linked.Token,
-                            () => onSentencePlaybackStarted?.Invoke(progress));
+                            () => onSentencePlaybackStarted?.Invoke(progress),
+                            sentence.IsExplicitVoiceCue);
                     }
                 }
             }
@@ -230,7 +231,8 @@ public sealed class HostDirector
                         tail.Text,
                         tail.VoiceId,
                         linked.Token,
-                        () => onSentencePlaybackStarted?.Invoke(progress));
+                        () => onSentencePlaybackStarted?.Invoke(progress),
+                        tail.IsExplicitVoiceCue);
                 }
 
                 await ttsStream.CompleteAsync(linked.Token);

@@ -152,8 +152,6 @@ public sealed class EdgeTtsTests
     [Fact]
     public async Task Edge_voice_is_used_when_engine_is_available()
     {
-        SkipBecauseItActuallySpeaks();
-
         var edge = new FakeEdgeTtsEngine(available: true, succeeds: true);
         var synth = new FakeEdgeTtsSynthesizer();
         using var mixer = new AudioMixerHost(openOutputDevice: false);
@@ -229,8 +227,6 @@ public sealed class EdgeTtsTests
     [Fact]
     public async Task Stop_ends_the_edge_playback()
     {
-        SkipBecauseItActuallySpeaks();
-
         var edge = new FakeEdgeTtsEngine(available: true, succeeds: true);
         var synth = new FakeEdgeTtsSynthesizer();
         using var mixer = new AudioMixerHost(openOutputDevice: false);

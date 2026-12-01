@@ -45,8 +45,11 @@ public sealed class ShowControlCueTests
         Assert.Equal(
             ["host-default", "zh-CN-XiaoxiaoNeural"],
             sentences.Select(sentence => sentence.VoiceId));
+        Assert.Equal([false, true], sentences.Select(sentence => sentence.IsExplicitVoiceCue));
         Assert.Equal("旧音色正在说的话".Length, sentences[1].StartOffset);
-        Assert.Equal(["还有一句"], splitter.FlushSentences().Select(sentence => sentence.Text));
+        var tail = splitter.FlushSentences();
+        Assert.Equal(["还有一句"], tail.Select(sentence => sentence.Text));
+        Assert.False(tail.Single().IsExplicitVoiceCue);
     }
 
     [Fact]
@@ -85,6 +88,45 @@ public sealed class ShowControlCueTests
         Assert.Equal([0, 1], progress.Select(item => item.Index));
         Assert.Equal([firstText, "新音色的句子。"], progress.Select(item => item.Text));
         Assert.Equal([0, firstText.Length], progress.Select(item => item.StartOffset));
+    }
+
+    [Fact]
+    public async Task Explicit_same_edge_voice_cue_retries_after_default_edge_failure()
+    {
+        const string voice = "zh-CN-YunxiNeural";
+        var fallbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var synthesizer = new RecordingFirstFailureSynthesizer();
+        var localSpeechCalls = 0;
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
+        using var tts = new TtsService(
+            new AvailableEdgeEngine(),
+            synthesizer,
+            mixer,
+            (_, _, _, onPlaybackStarted) =>
+            {
+                if (Interlocked.Increment(ref localSpeechCalls) == 1)
+                {
+                    fallbackStarted.TrySetResult();
+                }
+
+                onPlaybackStarted?.Invoke();
+                return Task.CompletedTask;
+            });
+        var director = new HostDirector(
+            new CueAfterFallbackGateway(fallbackStarted.Task, voice),
+            tts);
+
+        var result = await director.StreamGenerateAndSpeakAsync(
+            "model",
+            [],
+            autoRead: true,
+            voiceId: voice,
+            onAccumulatedText: null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(result.Spoken);
+        Assert.Equal([voice, voice], synthesizer.Voices);
+        Assert.Equal(1, localSpeechCalls);
     }
 
     [Fact]
@@ -215,5 +257,45 @@ public sealed class ShowControlCueTests
         }
 
         public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class AvailableEdgeEngine : IEdgeTtsEngine
+    {
+        public bool IsAvailable() => true;
+
+        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) => Task.FromResult(true);
+
+        public void Stop() { }
+    }
+
+    private sealed class RecordingFirstFailureSynthesizer : IEdgeTtsSynthesizer
+    {
+        public List<string> Voices { get; } = [];
+
+        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken)
+        {
+            Voices.Add(voice);
+            return Task.FromResult<byte[]?>(Voices.Count == 1 ? null : [0x00]);
+        }
+
+        public void Reset() { }
+    }
+
+    private sealed class CueAfterFallbackGateway(Task fallbackStarted, string voice) : IMagpieGateway
+    {
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(string.Empty);
+
+        public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
+            MagpieCompletionRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            yield return new MagpieStreamChunk("默认音色先失败。");
+            await fallbackStarted.WaitAsync(cancellationToken);
+            yield return new MagpieStreamChunk($"〔cue:voice:{voice}〕显式指定同音色后重试。");
+        }
     }
 }

@@ -3,7 +3,7 @@ using LocalDm.Core.Ports;
 
 namespace LocalDm.Core.Hosting;
 
-public sealed record StreamingSentence(string Text, string? VoiceId, int StartOffset = 0);
+public sealed record StreamingSentence(string Text, string? VoiceId, int StartOffset = 0, bool IsExplicitVoiceCue = false);
 
 /// <summary>
 /// 流式增量按句切分器：先跨增量剥离任意位置的〔...〕控制标签，再将正文按标点切句。
@@ -25,6 +25,7 @@ public sealed class StreamingSentenceSplitter
     private readonly IShowControlBus? _showControlBus;
     private TagState _tagState = TagState.Normal;
     private bool _firstSentenceEmitted;
+    private bool _explicitVoiceCuePending;
     private string? _voiceId;
     private int _visibleOffset;
     private int _bufferStartOffset;
@@ -191,6 +192,7 @@ public sealed class StreamingSentenceSplitter
         {
             sentences.AddRange(Drain(flushAll: true));
             _voiceId = target;
+            _explicitVoiceCuePending = true;
             return;
         }
 
@@ -227,7 +229,11 @@ public sealed class StreamingSentenceSplitter
                 _buffer.Clear();
                 if (tail.Length > 0)
                 {
-                    sentences.Add(new StreamingSentence(tail, _voiceId, _bufferStartOffset - text.Length + leadingWhitespace));
+                    sentences.Add(new StreamingSentence(
+                        tail,
+                        _voiceId,
+                        _bufferStartOffset - text.Length + leadingWhitespace,
+                        ConsumeExplicitVoiceCue()));
                     _firstSentenceEmitted = true;
                 }
 
@@ -243,12 +249,19 @@ public sealed class StreamingSentenceSplitter
             _bufferStartOffset += boundaryLength;
             if (piece.Length > 0)
             {
-                sentences.Add(new StreamingSentence(piece, _voiceId, startOffset));
+                sentences.Add(new StreamingSentence(piece, _voiceId, startOffset, ConsumeExplicitVoiceCue()));
                 _firstSentenceEmitted = true;
             }
         }
 
         return sentences;
+    }
+
+    private bool ConsumeExplicitVoiceCue()
+    {
+        var wasExplicit = _explicitVoiceCuePending;
+        _explicitVoiceCuePending = false;
+        return wasExplicit;
     }
 
     private static int FindSentenceBoundary(string text, bool allowComma, bool flushAll)

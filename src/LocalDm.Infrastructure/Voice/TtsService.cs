@@ -223,8 +223,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
         private readonly string? _voiceId;
         private readonly TurnTimingRecorder _timing;
         private readonly bool _ownsTiming;
-        private readonly Channel<(string Text, string? VoiceId, Task<byte[]?> SynthTask, Action? OnPlaybackStarted)> _queue =
-            Channel.CreateBounded<(string, string?, Task<byte[]?>, Action?)>(new BoundedChannelOptions(3)
+        private readonly Channel<(string Text, string? VoiceId, Task<byte[]?> SynthTask, Action? OnPlaybackStarted, bool IsExplicitVoiceCue)> _queue =
+            Channel.CreateBounded<(string, string?, Task<byte[]?>, Action?, bool)>(new BoundedChannelOptions(3)
             {
                 SingleReader = true,
                 SingleWriter = true,
@@ -270,13 +270,21 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
         }
 
         public Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken) =>
-            EnqueueSentenceAsync(rawText, _voiceId, cancellationToken);
+            EnqueueSentenceAsync(rawText, _voiceId, cancellationToken, onPlaybackStarted: null, isExplicitVoiceCue: false);
+
+        public Task EnqueueSentenceAsync(
+            string rawText,
+            string? voiceId,
+            CancellationToken cancellationToken,
+            Action? onPlaybackStarted = null) =>
+            EnqueueSentenceAsync(rawText, voiceId, cancellationToken, onPlaybackStarted, isExplicitVoiceCue: false);
 
         public async Task EnqueueSentenceAsync(
             string rawText,
             string? voiceId,
             CancellationToken cancellationToken,
-            Action? onPlaybackStarted = null)
+            Action? onPlaybackStarted,
+            bool isExplicitVoiceCue)
         {
             if (!BeginUse()) return;
             try
@@ -306,8 +314,9 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
                     var synthTask = StartSynthAsync(chunk, voiceId, idx == 1, _sessionCts.Token);
                     lock (_lifecycleGate) _synthTasks.Add(synthTask);
                     var sentenceStart = isFirstSentenceChunk ? onPlaybackStarted : null;
+                    var voiceCueForChunk = isExplicitVoiceCue && isFirstSentenceChunk;
                     isFirstSentenceChunk = false;
-                    try { await _queue.Writer.WriteAsync((chunk, voiceId, synthTask, sentenceStart), write.Token).ConfigureAwait(false); }
+                    try { await _queue.Writer.WriteAsync((chunk, voiceId, synthTask, sentenceStart, voiceCueForChunk), write.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _sessionCts.IsCancellationRequested) { return; }
                     catch (ChannelClosedException) { return; }
                 }
@@ -433,7 +442,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
                 }
 
                 string? edgeStickyFailedVoice = null;
-                await foreach (var (chunk, voiceId, synthTask, sentenceCallback) in _queue.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
+                await foreach (var (chunk, voiceId, synthTask, sentenceCallback, isExplicitVoiceCue) in _queue.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
                 {
                     linked.Token.ThrowIfCancellationRequested();
                     if (voiceId == KokoroVoice && _owner._kokoro is not null)
@@ -465,7 +474,13 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
                         : "zh-CN-YunxiNeural";
                     var edgeAllowed = (voiceId is null || voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
                         && _owner._edge.IsAvailable();
-                    if (edgeStickyFailedVoice is not null
+                    if (isExplicitVoiceCue
+                        && voiceId is not null
+                        && voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        edgeStickyFailedVoice = null;
+                    }
+                    else if (edgeStickyFailedVoice is not null
                         && !string.Equals(edgeStickyFailedVoice, targetEdgeVoice, StringComparison.OrdinalIgnoreCase))
                     {
                         edgeStickyFailedVoice = null;
@@ -925,7 +940,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
         public int Read(Span<float> buffer)
         {
             var samplesRead = source.Read(buffer);
-            if (samplesRead == 0 && Interlocked.Exchange(ref _ended, 1) == 0)
+            if ((samplesRead == 0 || samplesRead < buffer.Length) && Interlocked.Exchange(ref _ended, 1) == 0)
             {
                 onEnded();
             }
