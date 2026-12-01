@@ -478,11 +478,13 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
             FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
             if (commitIfCurrent is null)
             {
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforePrivateMessageCommit);
                 await transaction.CommitAsync(cancellationToken);
             }
             else if (!commitIfCurrent(isCurrent!, () =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforePrivateMessageCommit);
                 transaction.Commit();
             }))
             {
@@ -1076,4 +1078,5 @@ public enum TransactionFaultPoint
     BeforeEventWrite = 0,
     AfterEventWrite = 1,
     BeforeCommit = 2,
+    BeforePrivateMessageCommit = 3,
 }

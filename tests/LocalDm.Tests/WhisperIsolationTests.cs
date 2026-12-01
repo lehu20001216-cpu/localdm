@@ -297,14 +297,22 @@ public sealed class WhisperIsolationTests : IDisposable
     }
 
     [Fact]
-    public async Task Slow_whisper_sqlite_write_does_not_block_public_snapshot_or_claim()
+    public async Task Slow_whisper_sqlite_commit_does_not_hold_the_public_snapshot_lock()
     {
         using var store = new SessionStore(Path.Combine(_root, "slow-whisper.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
         var state = new TabletSpikeState(new SyntheticTabletContent());
         Assert.True(state.TryClaim("device-a", "role-a"));
         var identity = state.CaptureTaskIdentity("synthetic-session", "device-a");
-        var whisper = new BlockingSqliteTabletWhisper(store);
+        var whisper = new DelayedSqliteTabletWhisper(store);
+        var commitStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.FaultInjector = point =>
+        {
+            if (point != TransactionFaultPoint.BeforePrivateMessageCommit) return;
+            commitStarted.TrySetResult();
+            allowCommit.Task.GetAwaiter().GetResult();
+        };
         var speech = new TabletSpeechService(state, new NoTabletSpeech(), TimeProvider.System);
         var events = new TabletEventStream(
             new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state, new TabletFloorQueue());
@@ -315,37 +323,27 @@ public sealed class WhisperIsolationTests : IDisposable
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default).Unwrap();
-        await whisper.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await whisper.GenerationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        whisper.GenerationGate.TrySetResult();
+        await commitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         var snapshot = Task.Factory.StartNew(
             () => state.CapturePublicTaskState("synthetic-session"),
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
-        var claim = Task.Factory.StartNew(
-            () =>
-            {
-                state.Release("device-a");
-                return state.TryClaim("device-b", "role-a");
-            },
-            CancellationToken.None,
-            TaskCreationOptions.LongRunning,
-            TaskScheduler.Default);
-
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var stateOperations = Task.WhenAll(snapshot, claim);
-        var returnedBeforeWrite = await Task.WhenAny(
-            stateOperations, Task.Delay(250, TestContext.Current.CancellationToken)) == stateOperations;
+        var returnedBeforeCommit = await Task.WhenAny(
+            snapshot, Task.Delay(250, TestContext.Current.CancellationToken)) == snapshot;
         var elapsed = stopwatch.Elapsed;
-        whisper.AllowWrite.TrySetResult();
+        allowCommit.TrySetResult();
 
-        await stateOperations.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await snapshot.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         var result = await pending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.True(returnedBeforeWrite, $"公屏快照和认领等待了 {elapsed.TotalMilliseconds:F0} ms，私聊写盘尚未释放。");
-        Assert.True(await claim);
-        Assert.Equal(409, result.HttpStatus);
-        Assert.Empty(await store.ReadPrivateMessagesAsync("synthetic-session", "role-a", TestContext.Current.CancellationToken));
+        Assert.True(returnedBeforeCommit, $"公屏快照等待了 {elapsed.TotalMilliseconds:F0} ms，私聊 Commit 尚未释放。");
+        Assert.Equal(200, result.HttpStatus);
+        Assert.Equal(2, (await store.ReadPrivateMessagesAsync("synthetic-session", "role-a", TestContext.Current.CancellationToken)).Count);
     }
 
     [Fact]
@@ -602,41 +600,6 @@ public sealed class WhisperIsolationTests : IDisposable
             return await commitIfCurrent((isCurrent, commit) => store.TryAppendPrivateTurnAsync(
                 sessionId, roleId, text, "合成私聊回复", isCurrent, commit, cancellationToken));
         }
-    }
-
-    private sealed class BlockingSqliteTabletWhisper(IPrivateMessageStore store) : ITabletWhisper
-    {
-        private int _identityChecks;
-
-        public TaskCompletionSource WriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource AllowWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task<IReadOnlyList<PrivateMessage>> ReadAsync(string sessionId, string roleId, CancellationToken cancellationToken) =>
-            store.ReadPrivateMessagesAsync(sessionId, roleId, cancellationToken);
-
-        public Task<PrivateMessage?> ReplyAsync(
-            string sessionId,
-            string roleId,
-            string text,
-            ConditionalWhisperCommit commitIfCurrent,
-            CancellationToken cancellationToken) =>
-            commitIfCurrent((isCurrent, commit) => store.TryAppendPrivateTurnAsync(
-                sessionId,
-                roleId,
-                text,
-                "合成延迟私聊回复",
-                () =>
-                {
-                    if (Interlocked.Increment(ref _identityChecks) == 2)
-                    {
-                        WriteStarted.TrySetResult();
-                        AllowWrite.Task.GetAwaiter().GetResult();
-                    }
-
-                    return isCurrent();
-                },
-                commit,
-                cancellationToken));
     }
 
     private sealed class NoTabletSpeech : ITabletSpeech

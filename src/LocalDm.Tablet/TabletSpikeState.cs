@@ -45,6 +45,8 @@ public sealed class TabletSpikeState
     private readonly object _claimGate = new();
     // 仅串行化私聊写入；公屏快照、认领与会话切换不等待此通道。
     private readonly SemaphoreSlim _whisperWriteGate = new(1, 1);
+    // 串行化认领写操作与私聊事务提交（先取此锁再短暂取 _claimGate），绝不阻塞公屏只读快照。
+    private readonly SemaphoreSlim _claimMutationGate = new(1, 1);
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
     private readonly object _grantPersistenceGate = new();
     private readonly object _adminPersistenceGate = new();
@@ -173,12 +175,18 @@ public sealed class TabletSpikeState
                 () => IsTaskIdentityCurrent(identity, sessionKey),
                 (isCurrent, commit) =>
                 {
-                    lock (_claimGate)
+                    _claimMutationGate.Wait(cancellationToken);
+                    try
                     {
-                        if (!isCurrent()) return false;
+                        lock (_claimGate)
+                        {
+                            if (!isCurrent()) return false;
+                        }
+
                         commit();
                         return true;
                     }
+                    finally { _claimMutationGate.Release(); }
                 });
         }
         finally { _whisperWriteGate.Release(); }
@@ -531,40 +539,45 @@ public sealed class TabletSpikeState
 
     public ClaimResult TryClaimDetailed(string key, string? roleId)
     {
-        lock (_claimGate)
+        _claimMutationGate.Wait();
+        try
         {
-            var (storyState, activeContent) = ResolveActiveContent();
-            if (activeContent is null
-                || storyState != TabletStoryState.Ready
-                || string.IsNullOrEmpty(roleId)
-                || activeContent.Roles.All(r => r.RoleId != roleId))
+            lock (_claimGate)
             {
-                return ClaimResult.NotFound;
-            }
+                var (storyState, activeContent) = ResolveActiveContent();
+                if (activeContent is null
+                    || storyState != TabletStoryState.Ready
+                    || string.IsNullOrEmpty(roleId)
+                    || activeContent.Roles.All(r => r.RoleId != roleId))
+                {
+                    return ClaimResult.NotFound;
+                }
 
-            var current = Session(key).RoleId;
-            if (string.Equals(current, roleId, StringComparison.Ordinal))
-            {
+                var current = Session(key).RoleId;
+                if (string.Equals(current, roleId, StringComparison.Ordinal))
+                {
+                    return ClaimResult.Claimed;
+                }
+
+                var taken = _sessions.Values.Any(s => string.Equals(s.RoleId, roleId, StringComparison.Ordinal));
+                if (taken)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
+                    return ClaimResult.Taken;
+                }
+
+                var session = Session(key);
+                session.RoleId = roleId;
+                // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
+                session.SelectedCardId = null;
+                session.ReadingOffset = 0;
+                session.OpenedPages = 0;
+                session.Settings = session.Settings with { SourcePageNumber = 1 };
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
                 return ClaimResult.Claimed;
             }
-
-            var taken = _sessions.Values.Any(s => string.Equals(s.RoleId, roleId, StringComparison.Ordinal));
-            if (taken)
-            {
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
-                return ClaimResult.Taken;
-            }
-
-            var session = Session(key);
-            session.RoleId = roleId;
-            // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
-            session.SelectedCardId = null;
-            session.ReadingOffset = 0;
-            session.OpenedPages = 0;
-            session.Settings = session.Settings with { SourcePageNumber = 1 };
-            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
-            return ClaimResult.Claimed;
         }
+        finally { _claimMutationGate.Release(); }
     }
 
     /// <summary>认领角色：被别人抢先认领时返回 false，界面提示重选。</summary>
@@ -573,7 +586,10 @@ public sealed class TabletSpikeState
 
     public void Release(string key)
     {
-        lock (_claimGate)
+        _claimMutationGate.Wait();
+        try
+        {
+            lock (_claimGate)
         {
             var session = Session(key);
             if (session.RoleId is { } held)
@@ -586,7 +602,9 @@ public sealed class TabletSpikeState
             session.ReadingOffset = 0;
             session.OpenedPages = 0;
             session.Settings = session.Settings with { SourcePageNumber = 1 };
+            }
         }
+        finally { _claimMutationGate.Release(); }
     }
 
     /// <summary>
@@ -940,19 +958,24 @@ public sealed class TabletSpikeState
     public void ReleaseRole(string roleId)
     {
         LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"电脑上释放 {roleId}");
-        lock (_claimGate)
+        _claimMutationGate.Wait();
+        try
         {
-            foreach (var (key, session) in _sessions)
+            lock (_claimGate)
             {
-                if (!string.Equals(session.RoleId, roleId, StringComparison.Ordinal)) continue;
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 放开 {roleId}");
-                session.RoleId = null;
-                session.SelectedCardId = null;
-                session.ReadingOffset = 0;
-                session.OpenedPages = 0;
-                session.Settings = session.Settings with { SourcePageNumber = 1 };
+                foreach (var (key, session) in _sessions)
+                {
+                    if (!string.Equals(session.RoleId, roleId, StringComparison.Ordinal)) continue;
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 放开 {roleId}");
+                    session.RoleId = null;
+                    session.SelectedCardId = null;
+                    session.ReadingOffset = 0;
+                    session.OpenedPages = 0;
+                    session.Settings = session.Settings with { SourcePageNumber = 1 };
+                }
             }
         }
+        finally { _claimMutationGate.Release(); }
     }
 
     /// <summary>翻开第 page 页：只有紧接着的下一页能翻，返回是否翻开。</summary>
