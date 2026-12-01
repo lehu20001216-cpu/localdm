@@ -911,8 +911,11 @@ public sealed class TabletSpikeState
     }
 
     /// <summary>翻开第 page 页：只有紧接着的下一页能翻，返回是否翻开。</summary>
-    public bool OpenPage(string key, int page)
+    public bool OpenPage(string key, int page) => OpenPage(key, page, out _);
+
+    public bool OpenPage(string key, int page, out string? roleId)
     {
+        roleId = null;
         lock (_claimGate)
         {
             var session = Session(key);
@@ -926,6 +929,7 @@ public sealed class TabletSpikeState
             }
 
             session.OpenedPages = page;
+            roleId = session.RoleId;
             return true;
         }
     }

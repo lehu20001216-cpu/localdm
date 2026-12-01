@@ -37,6 +37,14 @@ internal static class SqliteSchemaSql
             updated_at          INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS epistemic_ledger (
+            session_id  TEXT NOT NULL PRIMARY KEY,
+            ledger_json TEXT NOT NULL
+        );
+
+        INSERT OR IGNORE INTO epistemic_ledger (session_id, ledger_json)
+        SELECT session_id, '{}' FROM sessions;
+
         CREATE TRIGGER IF NOT EXISTS sessions_revision_non_negative
         BEFORE UPDATE ON sessions
         WHEN NEW.revision < 0

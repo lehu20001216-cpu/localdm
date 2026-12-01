@@ -3,6 +3,7 @@ using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
+using LocalDm.Infrastructure.Storage;
 
 namespace LocalDm.App;
 
@@ -12,7 +13,7 @@ namespace LocalDm.App;
 /// 消息从存档里按序号取（<see cref="IPublicMessageFeed"/>），
 /// 当前环节取主持台现在的投影。平板只读这一份，不碰模型记忆。
 /// </summary>
-public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthoritativeSessionSource
+public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthoritativeSessionSource, IEpistemicLedgerWriter
 {
     /// <summary>一次最多给多少条。平板按序号补发，不需要一次拿全。</summary>
     public const int PageSize = 200;
@@ -20,6 +21,8 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
     private readonly IPublicMessageFeed _feed;
     private readonly Func<SessionViewModel> _session;
     private readonly Dispatcher? _dispatcher;
+    private readonly SessionStore? _store;
+    private readonly SemaphoreSlim _ledgerUpdateGate = new(1, 1);
 
     public CurrentSessionPublicFeedSource(
         IPublicMessageFeed feed,
@@ -29,6 +32,7 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
         _feed = feed ?? throw new ArgumentNullException(nameof(feed));
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _dispatcher = dispatcher;
+        _store = feed as SessionStore;
     }
 
     public async Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken)
@@ -73,6 +77,80 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
 
         return _dispatcher.InvokeAsync(Run, DispatcherPriority.Normal, cancellationToken).Task;
     }
+
+    public Task SetPublicCardOpenedAsync(
+        string sessionId,
+        string cardId,
+        bool opened,
+        CancellationToken cancellationToken) =>
+        UpdateEpistemicLedgerAsync(
+            sessionId,
+            ledger => ledger with
+            {
+                PubliclyOpenedCardIds = opened
+                    ? ledger.PubliclyOpenedCardIds.Add(cardId)
+                    : ledger.PubliclyOpenedCardIds.Remove(cardId),
+            },
+            cancellationToken);
+
+    public Task SetRoleBookPageProgressAsync(
+        string sessionId,
+        string roleId,
+        int openedPages,
+        CancellationToken cancellationToken) =>
+        UpdateEpistemicLedgerAsync(
+            sessionId,
+            ledger => openedPages <= 0 || openedPages <= ledger.RoleBookProgressByRole.GetValueOrDefault(roleId)
+                ? ledger
+                : ledger with { RoleBookProgressByRole = ledger.RoleBookProgressByRole.SetItem(roleId, openedPages) },
+            cancellationToken);
+
+    private async Task UpdateEpistemicLedgerAsync(
+        string sessionId,
+        Func<EpistemicLedger, EpistemicLedger> update,
+        CancellationToken cancellationToken)
+    {
+        if (_store is null)
+        {
+            return;
+        }
+
+        await _ledgerUpdateGate.WaitAsync(cancellationToken);
+        try
+        {
+            var session = await InvokeOnDispatcherAsync(() => _session().Session, cancellationToken);
+            if (session is null || !string.Equals(session.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var next = update(session.EpistemicLedger);
+            if (ReferenceEquals(next, session.EpistemicLedger))
+            {
+                return;
+            }
+
+            if (!await _store.UpdateEpistemicLedgerAsync(sessionId, next, cancellationToken))
+            {
+                return;
+            }
+
+            await InvokeOnDispatcherAsync(() =>
+            {
+                _session().SetEpistemicLedger(sessionId, next);
+                return true;
+            }, cancellationToken);
+        }
+        finally
+        {
+            _ledgerUpdateGate.Release();
+        }
+    }
+
+    private Task<T> InvokeOnDispatcherAsync<T>(Func<T> action, CancellationToken cancellationToken) =>
+        _dispatcher is null || _dispatcher.CheckAccess()
+            ? Task.FromResult(action())
+            : _dispatcher.InvokeAsync(action, DispatcherPriority.Normal, cancellationToken).Task;
 
     public Task<T> InvokeWithLiveSessionAsync<T>(Func<string, bool, T> action, CancellationToken cancellationToken)
     {

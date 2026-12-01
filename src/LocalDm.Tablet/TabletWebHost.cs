@@ -292,9 +292,9 @@ public static partial class TabletWebHost
                 return Results.BadRequest();
             }
 
-            var (status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
+            var (liveId, status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
                 source,
-                liveId =>
+                currentSessionId =>
                 {
                     var result = state.TryUpdateCardView(
                         key,
@@ -304,15 +304,22 @@ public static partial class TabletWebHost
                         body.ExpectedVersion!.Value,
                         body.SessionId!,
                         body.Generation!.Value,
-                        liveId,
+                        currentSessionId,
                         out var upd,
                         out var cur,
                         out var rsn);
-                    return (result, upd, cur, rsn);
+                    return (currentSessionId, result, upd, cur, rsn);
                 },
                 context.RequestAborted);
 
-            if (status == TabletSpikeState.CardViewUpdateStatus.Updated) state.RaiseChanged();
+            if (status == TabletSpikeState.CardViewUpdateStatus.Updated)
+            {
+                state.RaiseChanged();
+                if (source is IEpistemicLedgerWriter ledgerWriter && updated is not null)
+                {
+                    await ledgerWriter.SetPublicCardOpenedAsync(liveId, cardId, updated.Seen, CancellationToken.None);
+                }
+            }
             return status switch
             {
                 TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
@@ -457,7 +464,7 @@ public static partial class TabletWebHost
 
         // 翻开原稿第 page 页：只能翻紧接着的下一页，否则 409。
         // 原图接口不按翻开进度拦（导出 PDF 要全部页），盖页只在平板上做。
-        app.MapPost("/tablet/role/open/{page:int}", (int page, TabletSpikeState state, HttpContext context) =>
+        app.MapPost("/tablet/role/open/{page:int}", async (int page, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
         {
             if (SessionRole(state, context) is null)
             {
@@ -465,9 +472,19 @@ public static partial class TabletWebHost
             }
 
             var key = TabletSessions.KeyFor(context)!;
-            if (!state.OpenPage(key, page))
+            var (liveId, opened, roleId) = await InvokeWithAuthoritativeSessionAsync(source, currentSessionId =>
+            {
+                var accepted = state.OpenPage(key, page, out var claimedRoleId);
+                return (currentSessionId, accepted, claimedRoleId);
+            }, context.RequestAborted);
+            if (!opened)
             {
                 return Results.Conflict(new { opened = false, openedPages = state.Session(key).OpenedPages });
+            }
+
+            if (source is IEpistemicLedgerWriter ledgerWriter && roleId is not null)
+            {
+                await ledgerWriter.SetRoleBookPageProgressAsync(liveId, roleId, page, CancellationToken.None);
             }
 
             return Results.Json(new { opened = true, openedPages = page });

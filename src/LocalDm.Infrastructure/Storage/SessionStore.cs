@@ -66,11 +66,30 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
     {
         await InitializeAsync(cancellationToken);
         await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = SelectSessionSql + " WHERE session_id = $id";
-        command.Parameters.AddWithValue("$id", sessionId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadSession(reader) : null;
+        Session? session;
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = SelectSessionSql + " WHERE session_id = $id";
+            command.Parameters.AddWithValue("$id", sessionId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            session = await reader.ReadAsync(cancellationToken) ? ReadSession(reader) : null;
+        }
+
+        if (session is null)
+        {
+            return null;
+        }
+
+        await using var ledgerCommand = connection.CreateCommand();
+        ledgerCommand.CommandText = "SELECT ledger_json FROM epistemic_ledger WHERE session_id = $id";
+        ledgerCommand.Parameters.AddWithValue("$id", sessionId);
+        var ledgerJson = await ledgerCommand.ExecuteScalarAsync(cancellationToken) as string;
+        return string.IsNullOrWhiteSpace(ledgerJson)
+            ? session
+            : session with
+            {
+                EpistemicLedger = JsonSerializer.Deserialize<EpistemicLedger>(ledgerJson) ?? EpistemicLedger.Empty,
+            };
     }
 
     public async Task<OperationReceipt?> FindReceiptAsync(
@@ -258,6 +277,48 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         }
     }
 
+    /// <summary>只更新账本表；平板状态写入不覆盖同一会话的阶段与投票事务。</summary>
+    public async Task<bool> UpdateEpistemicLedgerAsync(
+        string sessionId,
+        EpistemicLedger ledger,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ledger);
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+            await using (var exists = connection.CreateCommand())
+            {
+                exists.Transaction = transaction;
+                exists.CommandText = "SELECT 1 FROM sessions WHERE session_id = $id";
+                exists.Parameters.AddWithValue("$id", sessionId);
+                if (await exists.ExecuteScalarAsync(cancellationToken) is null)
+                {
+                    return false;
+                }
+            }
+
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                "INSERT INTO epistemic_ledger (session_id, ledger_json) VALUES ($id, $json) " +
+                "ON CONFLICT (session_id) DO UPDATE SET ledger_json = excluded.ledger_json";
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(ledger));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     /// <summary>
     /// 删掉一局的全部记录（公开消息、对话记忆、事件、回执、会话），一个事务里做完：
     /// 要么全删，要么都不动。剧本包登记不动。
@@ -270,7 +331,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         {
             await using var connection = await OpenAsync(cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var table in new[] { "public_messages", "dm_conversations", "events", "operation_receipts", "sessions" })
+            foreach (var table in new[] { "public_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
             {
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
@@ -705,6 +766,13 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IDisposabl
         command.Parameters.AddWithValue("$vrs", session.VoteRoundSequence);
         command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         await command.ExecuteNonQueryAsync(cancellationToken);
+
+        await using var ledger = connection.CreateCommand();
+        ledger.Transaction = transaction;
+        ledger.CommandText = "INSERT OR IGNORE INTO epistemic_ledger (session_id, ledger_json) VALUES ($id, $json)";
+        ledger.Parameters.AddWithValue("$id", session.SessionId);
+        ledger.Parameters.AddWithValue("$json", JsonSerializer.Serialize(session.EpistemicLedger));
+        await ledger.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private const string SelectSessionSql =
