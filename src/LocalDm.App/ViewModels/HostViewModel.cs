@@ -82,6 +82,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     /// <summary>正在朗读的那条消息；停止时要把它的就地状态改成「已停止」。</summary>
     private ChatMessage? _speakingMessage;
+    private SentencePlaybackProgress? _currentSpeechSentence;
 
     public HostViewModel(
         HostDirector director,
@@ -296,6 +297,22 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     }
 
     public bool IsBusy => IsGenerating || IsSpeaking;
+    public int? CurrentSpeechSentenceIndex => _currentSpeechSentence?.Index;
+    public string? CurrentSpeechSentenceText => _currentSpeechSentence?.Text;
+    public int? CurrentSpeechSentenceStart => _currentSpeechSentence?.StartOffset;
+    private SentencePlaybackProgress? CurrentSpeechSentence
+    {
+        get => _currentSpeechSentence;
+        set
+        {
+            if (SetProperty(ref _currentSpeechSentence, value))
+            {
+                OnPropertyChanged(nameof(CurrentSpeechSentenceIndex));
+                OnPropertyChanged(nameof(CurrentSpeechSentenceText));
+                OnPropertyChanged(nameof(CurrentSpeechSentenceStart));
+            }
+        }
+    }
 
     /// <summary>停止只在忙碌时出现：没在生成也没在念，就没有可停的东西。</summary>
     public bool ShowStop => IsBusy;
@@ -1608,6 +1625,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var settings = selectedSettings ?? _settingsProvider();
 
         IsGenerating = true;
+        CurrentSpeechSentence = null;
         Activity.Begin(ActivityKind.Thinking, thinkingTitle, pipeline, PhaseDetail());
         _session.SetNarrationBusy(true);
         ChatMessage? streamingMessage = null;
@@ -1630,6 +1648,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 }
 
                 var (preview, _) = CorrectionProposal.Extract(rawSoFar);
+                preview = StreamingSentenceSplitter.StripControlTags(preview);
                 if (string.IsNullOrWhiteSpace(preview))
                 {
                     return;
@@ -1674,13 +1693,28 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 }
             }
 
+            void OnSentencePlaybackStarted(SentencePlaybackProgress progress)
+            {
+                if (token != _generation)
+                {
+                    return;
+                }
+                DispatchToUi(() =>
+                {
+                    if (token == _generation)
+                    {
+                        CurrentSpeechSentence = progress;
+                    }
+                });
+            }
             var streamResult = await _director.StreamGenerateAndSpeakAsync(
                 settings.ModelId!,
                 messages,
                 settings.AutoRead,
                 voiceId,
                 OnAccumulated,
-                CancellationToken.None, modelProvider: settings.ModelProvider, reasoningEffort: reasoningEffort);
+                CancellationToken.None, modelProvider: settings.ModelProvider, reasoningEffort: reasoningEffort,
+                onSentencePlaybackStarted: OnSentencePlaybackStarted);
 
             // 已经被停止：晚到的回复不上屏，也不朗读，移除未提交的流式气泡。
             if (token != _generation || streamResult.Late)
@@ -1706,7 +1740,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var (shown, correction) = CorrectionProposal.Extract(streamResult.FullText);
+            var (shownRaw, correction) = CorrectionProposal.Extract(streamResult.FullText);
+            var shown = StreamingSentenceSplitter.StripControlTags(shownRaw);
             var reply = string.IsNullOrWhiteSpace(shown) ? "好的，请在电脑上确认。" : shown;
             OfferCorrection(correction);
 
@@ -1777,6 +1812,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 IsGenerating = false;
                 IsSpeaking = false;
                 _speakingMessage = null;
+                CurrentSpeechSentence = null;
                 _session.SetNarrationBusy(false);
                 if (Activity.IsActive)
                 {
@@ -1845,6 +1881,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private Task StopAsync()
     {
         _generation++;
+        CurrentSpeechSentence = null;
         _director.Stop();
         _session.SetTruthReadingIndex(-1);
 

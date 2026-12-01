@@ -34,6 +34,7 @@ public sealed class AppComposition : IDisposable
         CompositeModelGateway modelGateway,
         ITtsService tts,
         HostDirector director,
+        ShowControlCueBus showControlBus,
         HostInputController input,
         Task ttsWarmup,
         bool enableHostWarmup)
@@ -44,6 +45,7 @@ public sealed class AppComposition : IDisposable
         ModelGateway = modelGateway;
         Tts = tts;
         Director = director;
+        ShowControlBus = showControlBus;
         Input = input;
     }
 
@@ -52,6 +54,7 @@ public sealed class AppComposition : IDisposable
     public ITtsService Tts { get; }
 
     public HostDirector Director { get; }
+    public ShowControlCueBus ShowControlBus { get; }
 
     public HostInputController Input { get; }
 
@@ -87,14 +90,15 @@ public sealed class AppComposition : IDisposable
         if (ttsService is null && Environment.GetEnvironmentVariable("LOCALDM_TEST_SILENT") == "1")
             throw new InvalidOperationException("测试必须给 AppComposition 注入静音 TTS（SilentTts）。");
         var tts = ttsService ?? new TtsService(context.DataRoot);
-        var director = new HostDirector(modelGateway, tts);
+        var showControlBus = new ShowControlCueBus();
+        var director = new HostDirector(modelGateway, tts, showControlBus);
         var input = new HostInputController(new HostIntentRouter());
 
         // 探测 Edge-TTS 依赖要起 python 进程，最多几秒。放到后台先跑，
         // 之后界面线程问「有没有神经音色」就是瞬时的，不会在启动时卡住。
         var warmup = ttsService is null ? EdgeTtsEngine.WarmUpAsync() : Task.CompletedTask;
 
-        return new AppComposition(context, modelGateway, tts, director, input, warmup, enableHostWarmup);
+        return new AppComposition(context, modelGateway, tts, director, showControlBus, input, warmup, enableHostWarmup);
     }
 
     public async Task<ShellViewModel> CreateShellAsync(CancellationToken cancellationToken)
@@ -339,6 +343,7 @@ public sealed class AppComposition : IDisposable
 #pragma warning restore VSTHRD002
         }
         _host?.Dispose();
+        ShowControlBus.Dispose();
         _dictation?.Dispose();
         if (Tts is IDisposable disposable) disposable.Dispose();
         else Tts.Stop();

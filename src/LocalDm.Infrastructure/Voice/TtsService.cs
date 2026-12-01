@@ -181,8 +181,8 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
         private readonly string? _voiceId;
         private readonly TurnTimingRecorder _timing;
         private readonly bool _ownsTiming;
-        private readonly Channel<(string Text, Task<byte[]?> SynthTask)> _queue =
-            Channel.CreateBounded<(string, Task<byte[]?>)>(new BoundedChannelOptions(3)
+        private readonly Channel<(string Text, string? VoiceId, Task<byte[]?> SynthTask, Action? OnPlaybackStarted)> _queue =
+            Channel.CreateBounded<(string, string?, Task<byte[]?>, Action?)>(new BoundedChannelOptions(3)
             {
                 SingleReader = true,
                 SingleWriter = true,
@@ -227,38 +227,48 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
             _consumerTask = Task.Run(ConsumeAsync);
         }
 
-        public async Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken)
+        public Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken) =>
+            EnqueueSentenceAsync(rawText, _voiceId, cancellationToken);
+
+        public async Task EnqueueSentenceAsync(
+            string rawText,
+            string? voiceId,
+            CancellationToken cancellationToken,
+            Action? onPlaybackStarted = null)
         {
             if (!BeginUse()) return;
             try
             {
-            var spoken = TtsSpokenText.Normalize(rawText);
-            if (string.IsNullOrWhiteSpace(spoken))
-            {
-                return;
-            }
-
-            foreach (var chunk in SpeechChunks.Split(spoken))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (_sessionCts.IsCancellationRequested || _consumerTask.IsCompleted) return;
-                using var write = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _sessionCts.Token);
-                var idx = Interlocked.Increment(ref _chunkIndex);
-                if (idx == 1)
+                var spoken = TtsSpokenText.Normalize(rawText);
+                if (string.IsNullOrWhiteSpace(spoken))
                 {
-                    _timing.MarkFirstTtsEnqueue();
-                }
-                else
-                {
-                    _timing.IncrementTtsChunk();
+                    return;
                 }
 
-                var synthTask = StartSynthAsync(chunk, idx == 1, _sessionCts.Token);
-                lock (_lifecycleGate) _synthTasks.Add(synthTask);
-                try { await _queue.Writer.WriteAsync((chunk, synthTask), write.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _sessionCts.IsCancellationRequested) { return; }
-                catch (ChannelClosedException) { return; }
-            }
+                var isFirstSentenceChunk = true;
+                foreach (var chunk in SpeechChunks.Split(spoken))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (_sessionCts.IsCancellationRequested || _consumerTask.IsCompleted) return;
+                    using var write = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _sessionCts.Token);
+                    var idx = Interlocked.Increment(ref _chunkIndex);
+                    if (idx == 1)
+                    {
+                        _timing.MarkFirstTtsEnqueue();
+                    }
+                    else
+                    {
+                        _timing.IncrementTtsChunk();
+                    }
+
+                    var synthTask = StartSynthAsync(chunk, voiceId, idx == 1, _sessionCts.Token);
+                    lock (_lifecycleGate) _synthTasks.Add(synthTask);
+                    var sentenceStart = isFirstSentenceChunk ? onPlaybackStarted : null;
+                    isFirstSentenceChunk = false;
+                    try { await _queue.Writer.WriteAsync((chunk, voiceId, synthTask, sentenceStart), write.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _sessionCts.IsCancellationRequested) { return; }
+                    catch (ChannelClosedException) { return; }
+                }
             }
             finally { EndUse(); }
         }
@@ -297,13 +307,13 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
             finally { EndUse(); }
         }
 
-        private async Task<byte[]?> StartSynthAsync(string chunk, bool isFirstChunk, CancellationToken ct)
+        private async Task<byte[]?> StartSynthAsync(string chunk, string? voiceId, bool isFirstChunk, CancellationToken ct)
         {
-            if (_voiceId == KokoroVoice) return null;
-            var targetEdgeVoice = _voiceId is not null && _voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
-                ? _voiceId
+            if (voiceId == KokoroVoice) return null;
+            var targetEdgeVoice = voiceId is not null && voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
+                ? voiceId
                 : "zh-CN-YunxiNeural";
-            var edgeAllowed = (_voiceId is null || _voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
+            var edgeAllowed = (voiceId is null || voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
                 && _owner._edge.IsAvailable();
             if (!edgeAllowed)
             {
@@ -338,6 +348,8 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
         private async Task ConsumeAsync()
         {
             await _owner._queueLock.WaitAsync(_sessionCts.Token).ConfigureAwait(false);
+            StreamingPcmTurn? pcmTurn = null;
+            IDisposable? duckingLease = null;
             try
             {
                 CancellationTokenSource linked;
@@ -352,31 +364,61 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
                     _owner._synth.SpeakAsyncCancelAll();
                 }
 
-                if (_voiceId == KokoroVoice && _owner._kokoro is not null)
+                void OnPlaybackStarted(Action? sentenceCallback)
                 {
-                    linked.Token.ThrowIfCancellationRequested();
-                    var synth = _owner._kokoro.Value;
-                    linked.Token.ThrowIfCancellationRequested();
-                    using var turn = new StreamingPcmTurn(synth, new WaveOutPcmSink(synth.SampleRate));
+                    duckingLease ??= AudioMixerHost.Instance.BeginTtsPlayback();
+                    _timing.MarkFirstPlayStart();
+                    sentenceCallback?.Invoke();
+                }
+
+                async Task DrainPcmTurnAsync()
+                {
+                    if (pcmTurn is null)
+                    {
+                        return;
+                    }
+
+                    var activeTurn = pcmTurn;
+                    await activeTurn.DrainAsync(linked.Token).ConfigureAwait(false);
                     lock (_owner._stateLock)
                     {
-                        linked.Token.ThrowIfCancellationRequested();
-                        _owner._pcmTurn = turn;
+                        if (ReferenceEquals(_owner._pcmTurn, activeTurn))
+                        {
+                            _owner._pcmTurn = null;
+                        }
                     }
-                    try
-                    {
-                        await foreach (var (chunk, _) in _queue.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
-                            await turn.PlaySentenceAsync(chunk, 1f, linked.Token).ConfigureAwait(false);
-                        await turn.DrainAsync(linked.Token).ConfigureAwait(false);
-                    }
-                    finally { lock (_owner._stateLock) { _owner._pcmTurn = null; } }
-                    return;
+                    activeTurn.Dispose();
+                    pcmTurn = null;
                 }
 
                 var edgeStickyFailed = false;
-                await foreach (var (chunk, synthTask) in _queue.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
+                await foreach (var (chunk, voiceId, synthTask, sentenceCallback) in _queue.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
                 {
                     linked.Token.ThrowIfCancellationRequested();
+                    if (voiceId == KokoroVoice && _owner._kokoro is not null)
+                    {
+                        if (pcmTurn is null)
+                        {
+                            linked.Token.ThrowIfCancellationRequested();
+                            var synth = _owner._kokoro.Value;
+                            linked.Token.ThrowIfCancellationRequested();
+                            pcmTurn = new StreamingPcmTurn(synth, new WaveOutPcmSink(synth.SampleRate));
+                            lock (_owner._stateLock)
+                            {
+                                linked.Token.ThrowIfCancellationRequested();
+                                _owner._pcmTurn = pcmTurn;
+                            }
+                        }
+
+                        await pcmTurn.PlaySentenceAsync(
+                            chunk,
+                            1f,
+                            linked.Token,
+                            () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    await DrainPcmTurnAsync().ConfigureAwait(false);
                     byte[]? mp3 = null;
                     if (!edgeStickyFailed)
                     {
@@ -399,7 +441,10 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
                         try
                         {
                             lock (_owner._stateLock) { _owner._isPlayingEdge = true; }
-                            await _owner._mp3Player.PlayAsync(mp3, linked.Token, _timing.MarkFirstPlayStart).ConfigureAwait(false);
+                            await _owner._mp3Player.PlayAsync(
+                                mp3,
+                                linked.Token,
+                                () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
                             continue;
                         }
                         catch (OperationCanceledException)
@@ -421,9 +466,14 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
                     }
 
                     linked.Token.ThrowIfCancellationRequested();
-                    _timing.MarkFirstPlayStart();
-                    await _owner.SpeakLocalAsync(chunk, _voiceId, linked.Token).ConfigureAwait(false);
+                    await _owner.SpeakLocalAsync(
+                        chunk,
+                        voiceId,
+                        linked.Token,
+                        () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
                 }
+
+                await DrainPcmTurnAsync().ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -441,6 +491,19 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
             }
             finally
             {
+                if (pcmTurn is not null)
+                {
+                    lock (_owner._stateLock)
+                    {
+                        if (ReferenceEquals(_owner._pcmTurn, pcmTurn))
+                        {
+                            _owner._pcmTurn = null;
+                        }
+                    }
+                    pcmTurn.Dispose();
+                }
+
+                duckingLease?.Dispose();
                 _queue.Writer.TryComplete();
                 lock (_owner._stateLock)
                 {
@@ -484,6 +547,7 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
     {
         // 入口已经登记在 _plays；等待队列时也受关闭令牌控制。
         await _queueLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var duckingLease = AudioMixerHost.Instance.BeginTtsPlayback();
         try
         {
             CancellationTokenSource linked;
@@ -565,7 +629,7 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
         }
     }
 
-    private async Task SpeakLocalAsync(string text, string? voiceId, CancellationToken token)
+    private async Task SpeakLocalAsync(string text, string? voiceId, CancellationToken token, Action? onPlaybackStarted = null)
     {
         // 降级使用 Windows System.Speech (默认 Microsoft Kangkang 沉稳男声)
         ApplyVoice(voiceId);
@@ -595,6 +659,7 @@ public sealed class TtsService : ITtsService, IDisposable, IAsyncDisposable
         try
         {
             _synth.SpeakAsync(text);
+            onPlaybackStarted?.Invoke();
             await tcs.Task.WaitAsync(token).ConfigureAwait(false);
         }
         finally

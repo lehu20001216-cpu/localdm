@@ -11,7 +11,7 @@ namespace LocalDm.Tests;
 /// 这些用例<b>不依赖宿主机是否装了 python / edge-tts</b>：产品的核心前提就是
 /// 「神经音色不可用时优雅降级到 Windows 本地语音」，降级路径如果只能在装了
 /// 依赖的机器上测，它就等于没测。真实引擎的探测只做「不抛异常 + 结果稳定」这类
-/// 与环境无关的断言；需要真听声音的用例用 <c>Assert.Skip</c> 显式跳过。
+/// 与环境无关的断言；缺少本机中文音色或 Edge-TTS 依赖时，相关用例才跳过。
 /// </summary>
 public sealed class EdgeTtsTests
 {
@@ -114,25 +114,9 @@ public sealed class EdgeTtsTests
         Assert.Equal(scriptExists && imports, EdgeTtsEngine.IsAvailable());
     }
 
-    /// <summary>
-    /// 会真的出声的用例一律跳过。
-    ///
-    /// 这些用例要走完整的本地合成与播放链路，跑一次测试就在机器上念一句中文，
-    /// 反复跑测试时特别吵。人工授权跳过；断言原样保留，需要真听声音时去掉这个判断即可。
-    /// </summary>
-    private static void SkipBecauseItActuallySpeaks()
-    {
-        if (HasChineseSystemVoice())
-        {
-            Assert.Skip("这条用例会真的出声（本机有中文系统音色），按人工授权跳过；需要真听声音时去掉此判断。");
-        }
-    }
-
     [Fact]
     public async Task Edge_voice_is_used_when_engine_is_available()
     {
-        SkipBecauseItActuallySpeaks();
-
         var edge = new FakeEdgeTtsEngine(available: true, succeeds: true);
         using var tts = new TtsService(edge);
 
@@ -150,8 +134,6 @@ public sealed class EdgeTtsTests
         {
             Assert.Skip("本机没有中文系统音色，跳过降级路径用例。");
         }
-
-        SkipBecauseItActuallySpeaks();
 
         var edge = new FakeEdgeTtsEngine(available: false, succeeds: false);
         using var tts = new TtsService(edge);
@@ -171,8 +153,6 @@ public sealed class EdgeTtsTests
             Assert.Skip("本机没有中文系统音色，跳过降级路径用例。");
         }
 
-        SkipBecauseItActuallySpeaks();
-
         var edge = new FakeEdgeTtsEngine(available: true, succeeds: false);
         using var tts = new TtsService(edge);
 
@@ -191,8 +171,6 @@ public sealed class EdgeTtsTests
             Assert.Skip("本机没有中文系统音色，跳过本地语音用例。");
         }
 
-        SkipBecauseItActuallySpeaks();
-
         var edge = new FakeEdgeTtsEngine(available: true, succeeds: true);
         using var tts = new TtsService(edge);
 
@@ -206,8 +184,6 @@ public sealed class EdgeTtsTests
     [Fact]
     public async Task Stop_ends_the_edge_playback()
     {
-        SkipBecauseItActuallySpeaks();
-
         var edge = new FakeEdgeTtsEngine(available: true, succeeds: true);
         using var tts = new TtsService(edge);
 
@@ -257,8 +233,6 @@ public sealed class EdgeTtsTests
 
         using var tts = new TtsService();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-
-        SkipBecauseItActuallySpeaks();
 
         await tts.SpeakAsync(Item("sp-real"), "zh-CN-YunxiNeural", cts.Token);
 
