@@ -1,4 +1,4 @@
-# 每个 worktree 里还有没有没合并的工作：脏文件数、相对基准分支多出的提交、未提交改动规模。
+﻿# 每个 worktree 里还有没有没合并的工作：脏文件数、相对基准分支多出的提交、未提交改动规模。
 # 用途：接手时先跑一条，别只看 git worktree list —— 它不显示脏不脏，派活的执行者常把改动留在那里没提交。
 # 用法：pwsh -File scripts/worktree-status.ps1 [-Base main]
 param([string]$Base = 'main')
@@ -47,4 +47,9 @@ if ($pending.Count -eq 0) {
 else {
     Write-Host "有 $($pending.Count) 个 worktree 还有工作：$(($pending | ForEach-Object { $_.路径 }) -join '、')"
     Write-Host '合并前先看 diff；确认已合入的用 git worktree remove <路径> + git branch -d <分支>，删前问用户。'
+}
+
+$emptyExtra = @($rows | Where-Object { $_.未提交 -eq 0 -and $_.未合并提交 -eq 0 -and -not [string]::Equals($_.路径, $repoRoot, [System.StringComparison]::OrdinalIgnoreCase) })
+if ($emptyExtra.Count -gt 0) {
+    Write-Host "另有 $($emptyExtra.Count) 个无改动/已合入空 worktree，可按需用 git worktree remove <路径> 清理。"
 }

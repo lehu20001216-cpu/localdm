@@ -1,4 +1,4 @@
-# 把不入库的私有合成真值复制到当前检出。
+﻿# 把不入库的私有合成真值复制到当前检出。
 #
 # fixtures/synthetic/.private/ 按约定不入库：合成材料的本地真值。
 # 新开的工作树里没有它，ImportCoverageTests 里那条「公开就绪视图不泄露秘密」的测试
@@ -45,8 +45,37 @@ if (-not (Test-HasGroundTruth $Source)) {
     exit 1
 }
 
+$resolvedSource = (Resolve-Path $Source).Path.TrimEnd('\', '/')
+$resolvedTarget = (Resolve-Path $repoRoot).Path.TrimEnd('\', '/')
+if ([string]::Equals($resolvedSource, $resolvedTarget, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Write-Host "当前检出即来源目录（$resolvedTarget），无需复制。" -ForegroundColor Green
+    exit 0
+}
+
 New-Item -ItemType Directory -Force -Path $targetPrivate | Out-Null
 Copy-Item -Path (Join-Path $Source (Join-Path $relativePrivate '*')) -Destination $targetPrivate -Recurse -Force
 
 Write-Host "已从 $Source 复制私有合成真值到 $targetPrivate" -ForegroundColor Green
 Get-ChildItem -Path $targetPrivate -File | ForEach-Object { Write-Host "  $($_.Name)" }
+
+# 新 worktree 复用主仓 node_modules（只读 Junction）并按需还原 NuGet 资产，避免重复 npm ci 与 NETSDK1004。
+foreach ($relNm in @('apps\pc-ui\node_modules', 'apps\tablet-rn\node_modules')) {
+    $srcNm = Join-Path $resolvedSource $relNm
+    $dstNm = Join-Path $resolvedTarget $relNm
+    if ((Test-Path $srcNm) -and -not (Test-Path $dstNm)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $dstNm) | Out-Null
+        New-Item -ItemType Junction -Path $dstNm -Target $srcNm | Out-Null
+        Write-Host "已链接依赖目录：$relNm" -ForegroundColor Green
+    }
+}
+
+$uiAssets = Join-Path $resolvedTarget 'tests\LocalDm.UiTests\obj\project.assets.json'
+if (-not (Test-Path $uiAssets)) {
+    Write-Host "正在为新 worktree 还原 NuGet 资产..." -ForegroundColor Cyan
+    Push-Location $resolvedTarget
+    try {
+        dotnet restore LocalDm.slnx --nologo -v q
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    finally { Pop-Location }
+}

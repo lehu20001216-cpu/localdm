@@ -193,8 +193,10 @@ try {
         try { [void]$pcUiLock.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
         Push-Location (Join-Path $repoRoot "apps/pc-ui")
         try {
-            npm ci
-            Test-Step 'pc-ui npm ci'
+            if (-not (Test-Path node_modules)) {
+                npm ci --no-audit --no-fund
+                Test-Step 'pc-ui npm ci'
+            }
             npm run tokens:check
             Test-Step 'pc-ui tokens:check'
             if ($StagedOnly) {
