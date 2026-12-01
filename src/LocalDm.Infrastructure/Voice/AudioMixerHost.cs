@@ -1,5 +1,6 @@
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
+using LocalDm.Core.Diagnostics;
 
 namespace LocalDm.Infrastructure.Voice;
 
@@ -11,13 +12,17 @@ public sealed class AudioMixerHost : IDisposable
 
     private static readonly Lazy<AudioMixerHost> ProcessInstance = new(() => new AudioMixerHost());
     private readonly object _deviceGate = new();
+    private readonly bool _openOutputDevice;
+    private readonly Func<WaveOut> _outputDeviceFactory;
     private readonly MixingSampleProvider _backgroundBus;
     private readonly DuckingGainSampleProvider _duckedBackground;
     private readonly MixingSampleProvider _output;
     private WaveOut? _outputDevice;
 
-    private AudioMixerHost()
+    public AudioMixerHost(bool openOutputDevice = true, Func<WaveOut>? outputDeviceFactory = null)
     {
+        _openOutputDevice = openOutputDevice;
+        _outputDeviceFactory = outputDeviceFactory ?? (() => new WaveOut());
         var format = WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, Channels);
         BgmBus = new MixingSampleProvider(format) { ReadFully = true };
         SfxBus = new MixingSampleProvider(format) { ReadFully = true };
@@ -40,11 +45,33 @@ public sealed class AudioMixerHost : IDisposable
 
     public MixingSampleProvider TtsBus { get; }
 
-    public IDisposable AddBgm(ISampleProvider source) => AddSource(BgmBus, source);
+    public ISampleProvider Output => _output;
 
-    public IDisposable AddSfx(ISampleProvider source) => AddSource(SfxBus, source);
+    public bool HardwareOutputEnabled => _openOutputDevice;
 
-    public IDisposable AddTts(ISampleProvider source) => AddSource(TtsBus, source);
+    public IDisposable AddBgm(ISampleProvider source)
+    {
+        TryAddBgm(source, out var lease);
+        return lease;
+    }
+
+    public IDisposable AddSfx(ISampleProvider source)
+    {
+        TryAddSfx(source, out var lease);
+        return lease;
+    }
+
+    public IDisposable AddTts(ISampleProvider source)
+    {
+        TryAddTts(source, out var lease);
+        return lease;
+    }
+
+    public bool TryAddBgm(ISampleProvider source, out IDisposable lease) => TryAddSource(BgmBus, source, out lease);
+
+    public bool TryAddSfx(ISampleProvider source, out IDisposable lease) => TryAddSource(SfxBus, source, out lease);
+
+    public bool TryAddTts(ISampleProvider source, out IDisposable lease) => TryAddSource(TtsBus, source, out lease);
 
     public IDisposable BeginTtsPlayback()
     {
@@ -52,21 +79,27 @@ public sealed class AudioMixerHost : IDisposable
         return new SpeechLease(_duckedBackground);
     }
 
-    private IDisposable AddSource(MixingSampleProvider bus, ISampleProvider source)
+    private bool TryAddSource(MixingSampleProvider bus, ISampleProvider source, out IDisposable lease)
     {
         var normalized = Normalize(source);
         bus.AddMixerInput(normalized);
         try
         {
-            EnsureOutputDevice();
+            if (_openOutputDevice)
+            {
+                EnsureOutputDevice();
+            }
         }
-        catch
+        catch (Exception ex)
         {
             bus.RemoveMixerInput(normalized);
-            throw;
+            lease = EmptyLease.Instance;
+            RunLog.Write("AudioMixer", $"音频输出不可用：{ex.GetType().Name}");
+            return false;
         }
 
-        return new MixerInputLease(bus, normalized);
+        lease = new MixerInputLease(bus, normalized);
+        return true;
     }
 
     private static ISampleProvider Normalize(ISampleProvider source)
@@ -105,7 +138,7 @@ public sealed class AudioMixerHost : IDisposable
                 return;
             }
 
-            var device = new WaveOut();
+            var device = _outputDeviceFactory();
             try
             {
                 device.Init(new SampleToWaveProvider16(_output));
@@ -152,5 +185,12 @@ public sealed class AudioMixerHost : IDisposable
         {
             Interlocked.Exchange(ref _bus, null)?.RemoveMixerInput(source);
         }
+    }
+
+    private sealed class EmptyLease : IDisposable
+    {
+        public static EmptyLease Instance { get; } = new();
+
+        public void Dispose() { }
     }
 }

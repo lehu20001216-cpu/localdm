@@ -37,6 +37,24 @@ public sealed class HostDeskVisualTests
     private static string ArtifactsDir => Path.Combine(RepoRoot, "artifacts", "ui");
 
     [Fact]
+    public async Task App_composition_routes_show_control_cues_to_the_tts_consumer()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var tts = new CueRecordingTts();
+            using var composition = await AppComposition.CreateFromContextAsync(
+                await SessionContext.OpenAsync(root.Path, CancellationToken.None),
+                CancellationToken.None, ttsService: tts);
+            await composition.CreateShellAsync(CancellationToken.None);
+
+            var expected = new ShowControlCue(ShowControlCueKind.Sfx, "missing.wav");
+            Assert.True(composition.ShowControlBus.TryPublish(expected));
+            Assert.Equal(expected, await tts.CueReceived.Task.WaitAsync(TimeSpan.FromSeconds(2)));
+        });
+    }
+
+    [Fact]
     public async Task Busy_state_is_visible_on_screen_and_snapshot_is_written()
     {
         await WpfRunner.RunAsync(async () =>
@@ -380,6 +398,23 @@ public sealed class HostDeskVisualTests
         // 视觉快照的价值全在产物上：截不出来就当失败，不能「没有截图 = 没问题」。
         var file = new FileInfo(Path.Combine(ArtifactsDir, fileName));
         Assert.True(file.Exists && file.Length > 0, $"截图没有生成：{fileName}");
+    }
+
+    private sealed class CueRecordingTts : ITtsService, IShowControlCueConsumer
+    {
+        public TaskCompletionSource<ShowControlCue> CueReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsSpeaking => false;
+
+        public IReadOnlyList<TtsVoice> GetChineseVoices() => [];
+
+        public void HandleShowControlCue(ShowControlCue cue) => CueReceived.TrySetResult(cue);
+
+        public Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public void Stop() { }
+
+        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class TempRoot : IDisposable

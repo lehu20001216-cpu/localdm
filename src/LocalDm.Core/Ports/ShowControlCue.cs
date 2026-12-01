@@ -13,4 +13,12 @@ public sealed record ShowControlCue(ShowControlCueKind Kind, string Target);
 public interface IShowControlBus
 {
     bool TryPublish(ShowControlCue cue);
+
+    IDisposable Subscribe(Action<ShowControlCue> subscriber);
+}
+
+/// <summary>消费主持词中发布的演出 Cue。</summary>
+public interface IShowControlCueConsumer
+{
+    void HandleShowControlCue(ShowControlCue cue);
 }

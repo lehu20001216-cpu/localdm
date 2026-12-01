@@ -64,6 +64,37 @@ public sealed class HostConversationTests : IDisposable
     }
 
     [Fact]
+    public async Task Cue_prefixed_reply_without_newline_shows_live_text_and_sentence_highlight()
+    {
+        const string sentence = "夜色落下，玩家们听见远处的钟声。";
+        var gateway = new StreamingCueGateway("〔cue:bgm:night", $"〕{sentence}");
+        var tts = new CountingTts();
+        var host = await NewHostAsync(gateway, tts, autoRead: true);
+        await host.LoadDemoAsync();
+
+        host.InputText = "请开始讲述。";
+        var sending = host.SendAsync();
+        try
+        {
+            await gateway.FirstDeltaSent.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.DoesNotContain(host.Messages, message => message.IsHost && message.IsModelReply);
+            gateway.ContinueAfterFirst.TrySetResult();
+            await gateway.SecondDeltaSent.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await WaitUntilAsync(() => host.CurrentSpeechSentenceText == sentence);
+
+            var liveReply = Assert.Single(host.Messages, message => message.IsHost && message.IsModelReply);
+            Assert.Equal(sentence, liveReply.Text);
+            Assert.Equal(sentence, host.CurrentSpeechSentenceText);
+            Assert.Equal(0, host.CurrentSpeechSentenceIndex);
+        }
+        finally
+        {
+            gateway.Release.TrySetResult();
+            await sending;
+        }
+    }
+
+    [Fact]
     public async Task Auto_read_off_keeps_the_text_and_replay_does_not_call_the_model()
     {
         var gateway = new CountingGateway();
@@ -679,7 +710,7 @@ public sealed class HostConversationTests : IDisposable
             .Package;
     }
 
-    private async Task<HostViewModel> NewHostAsync(CountingGateway gateway, CountingTts tts, bool autoRead)
+    private async Task<HostViewModel> NewHostAsync(IMagpieGateway gateway, ITtsService tts, bool autoRead)
     {
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
@@ -687,8 +718,8 @@ public sealed class HostConversationTests : IDisposable
     }
 
     private static HostViewModel NewHost(
-        CountingGateway gateway,
-        CountingTts tts,
+        IMagpieGateway gateway,
+        ITtsService tts,
         ISessionStore store,
         bool autoRead)
     {
@@ -785,6 +816,32 @@ public sealed class HostConversationTests : IDisposable
             }
 
             return Reply;
+        }
+    }
+
+    private sealed class StreamingCueGateway(string firstDelta, string secondDelta) : IMagpieGateway
+    {
+        public TaskCompletionSource FirstDeltaSent { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ContinueAfterFirst { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondDeltaSent { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["test-model"]);
+
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
+            MagpieCompletionRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            yield return new MagpieStreamChunk(firstDelta);
+            FirstDeltaSent.TrySetResult();
+            await ContinueAfterFirst.Task.WaitAsync(cancellationToken);
+            yield return new MagpieStreamChunk(secondDelta);
+            SecondDeltaSent.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
         }
     }
 

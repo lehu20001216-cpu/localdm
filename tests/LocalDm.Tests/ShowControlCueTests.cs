@@ -1,7 +1,9 @@
+using System.IO;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Voice;
+using NAudio.Wave;
 
 namespace LocalDm.Tests;
 
@@ -112,6 +114,61 @@ public sealed class ShowControlCueTests
         Assert.Equal(expected, received);
     }
 
+    [Fact]
+    public async Task Missing_cue_audio_file_is_ignored()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "localdm-cue-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var mixer = new AudioMixerHost(openOutputDevice: false);
+            await using var tts = new TtsService(root, mixer);
+
+            var error = Record.Exception(() => tts.HandleShowControlCue(new ShowControlCue(ShowControlCueKind.Sfx, "missing")));
+
+            Assert.Null(error);
+            Assert.Empty(mixer.SfxBus.MixerInputs);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Bgm_cue_file_is_added_to_the_mixed_background_bus()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "localdm-cue-" + Guid.NewGuid().ToString("N"));
+        var audioDirectory = Path.Combine(root, "audio");
+        Directory.CreateDirectory(audioDirectory);
+        try
+        {
+            WriteWave(Path.Combine(audioDirectory, "night.wav"));
+            using var mixer = new AudioMixerHost(openOutputDevice: false);
+            await using var tts = new TtsService(root, mixer);
+
+            tts.HandleShowControlCue(new ShowControlCue(ShowControlCueKind.Bgm, "night"));
+
+            Assert.Single(mixer.BgmBus.MixerInputs);
+            var output = new float[256];
+            Assert.Equal(output.Length, mixer.Output.Read(output.AsSpan()));
+            Assert.Contains(output, sample => Math.Abs(sample) > 0.1f);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void WriteWave(string path)
+    {
+        using var writer = new WaveFileWriter(path, new WaveFormat(24_000, 16, 1));
+        var samples = Enumerable.Repeat((short)16_384, 4_800).ToArray();
+        var bytes = new byte[samples.Length * sizeof(short)];
+        Buffer.BlockCopy(samples, 0, bytes, 0, bytes.Length);
+        writer.Write(bytes, 0, bytes.Length);
+    }
+
     private sealed class RecordingShowControlBus : IShowControlBus
     {
         public List<ShowControlCue> Cues { get; } = [];
@@ -120,6 +177,13 @@ public sealed class ShowControlCueTests
         {
             Cues.Add(cue);
             return true;
+        }
+
+        public IDisposable Subscribe(Action<ShowControlCue> subscriber) => new Subscription();
+
+        private sealed class Subscription : IDisposable
+        {
+            public void Dispose() { }
         }
     }
 

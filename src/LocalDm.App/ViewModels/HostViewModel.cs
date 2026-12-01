@@ -35,6 +35,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly ISessionStore? _store;
     private readonly SessionViewModel _session;
     private readonly ITtsService? _tts;
+    private readonly IDisposable? _showControlSubscription;
     private readonly SemaphoreSlim _conversationSaveGate = new(1, 1);
 
     /// <summary>
@@ -92,7 +93,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         ISessionStore? store = null,
         ITtsService? tts = null,
         Func<string, string?>? onVoiceChanged = null,
-        IDictationService? dictation = null)
+        IDictationService? dictation = null,
+        IShowControlBus? showControlBus = null)
     {
         _director = director;
         _settingsProvider = settingsProvider;
@@ -102,6 +104,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _tts = tts;
         _onVoiceChanged = onVoiceChanged;
         _dictation = dictation;
+        if (showControlBus is not null && tts is IShowControlCueConsumer cueConsumer)
+        {
+            _showControlSubscription = showControlBus.Subscribe(cueConsumer.HandleShowControlCue);
+        }
 
         if (_dictation is not null)
         {
@@ -1640,9 +1646,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                // 若开头是〔提议：...〕标签行，未收到换行前先不显示在气泡里
+                // 提议行要等换行才能确认是独立标签；未闭合的控制标签由剥离器扣留。
                 var trimmed = rawSoFar.TrimStart();
-                if (trimmed.StartsWith('〔') && !rawSoFar.Contains('\n'))
+                if (trimmed.StartsWith("〔提议：", StringComparison.Ordinal) && !rawSoFar.Contains('\n'))
                 {
                     return;
                 }
@@ -2454,6 +2460,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         _dictationTimer?.Stop();
         _dictationTimer = null;
+        _showControlSubscription?.Dispose();
         Activity.Dispose();
     }
 

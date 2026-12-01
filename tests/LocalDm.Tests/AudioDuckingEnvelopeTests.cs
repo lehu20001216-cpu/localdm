@@ -40,6 +40,35 @@ public sealed class AudioDuckingEnvelopeTests
         Assert.Equal(1f, fadeUp[^1]);
     }
 
+    [Fact]
+    public void Mixer_combines_tts_and_background_and_ducks_only_background()
+    {
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
+        Assert.True(mixer.TryAddBgm(new ConstantSampleProvider(1f), out var bgm));
+        Assert.True(mixer.TryAddTts(new ConstantSampleProvider(1f), out var tts));
+        using (bgm)
+        using (tts)
+        using (mixer.BeginTtsPlayback())
+        {
+            var output = new float[8_640 * AudioMixerHost.Channels];
+            Assert.Equal(output.Length, mixer.Output.Read(output.AsSpan()));
+
+            Assert.InRange(output[0], 1.999f, 2f);
+            Assert.InRange(output[(4_320 - 1) * 2], 1.609f, 1.611f);
+            Assert.InRange(output[^1], 1.219f, 1.221f);
+        }
+    }
+
+    [Fact]
+    public void Mixer_add_is_safe_when_output_device_cannot_open()
+    {
+        using var mixer = new AudioMixerHost(
+            outputDeviceFactory: () => throw new InvalidOperationException("No audio device"));
+
+        Assert.False(mixer.TryAddSfx(new ConstantSampleProvider(1f), out var lease));
+        lease.Dispose();
+    }
+
     private static float[] ReadFrames(DuckingGainSampleProvider provider, int frames)
     {
         var samples = new float[frames * 2];

@@ -1,35 +1,42 @@
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 
 namespace LocalDm.Infrastructure.Voice;
 
-/// <summary>One native output device per audio turn; bounded PCM buffer, no temporary audio files.</summary>
-public sealed class WaveOutPcmSink : IPcmPlaybackSink
+/// <summary>把流式 PCM 写入进程混音器；没有音频设备时丢弃音频但保留生成流程。</summary>
+public sealed class MixerPcmSink : IPcmPlaybackSink
 {
     private readonly object _gate = new();
     private readonly BufferedWaveProvider _buffer;
-#pragma warning disable CS0618
-    private readonly WaveOutEvent _output;
-#pragma warning restore CS0618
+    private readonly IDisposable? _mixerLease;
     private readonly int _sampleRate;
     private bool _stopped;
-    private bool _started;
     private bool _disposed;
 
-    public WaveOutPcmSink(int sampleRate)
+    public MixerPcmSink(AudioMixerHost mixer, int sampleRate)
     {
         _sampleRate = sampleRate;
         _buffer = new BufferedWaveProvider(WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, 1), TimeSpan.FromSeconds(2))
-        { DiscardOnBufferOverflow = false, ReadFully = true };
-#pragma warning disable CS0618
-        _output = new WaveOutEvent { NumberOfBuffers = 2 };
-#pragma warning restore CS0618
-        try { _output.Init(_buffer); } catch { _output.Dispose(); throw; }
+        {
+            DiscardOnBufferOverflow = false,
+            ReadFully = true,
+        };
+
+        if (mixer.HardwareOutputEnabled && mixer.TryAddTts(_buffer.ToSampleProvider(), out var lease))
+        {
+            _mixerLease = lease;
+        }
     }
 
     public void Write(float[] samples, CancellationToken token)
     {
+        if (_mixerLease is null)
+        {
+            return;
+        }
+
         var frameSize = Math.Max(1, _sampleRate / 50);
-        for (int offset = 0; offset < samples.Length; offset += frameSize)
+        for (var offset = 0; offset < samples.Length; offset += frameSize)
         {
             var length = Math.Min(frameSize, samples.Length - offset);
             var bytes = new byte[length * sizeof(float)];
@@ -40,32 +47,52 @@ public sealed class WaveOutPcmSink : IPcmPlaybackSink
                 lock (_gate)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (_stopped || _disposed) throw new OperationCanceledException();
+                    if (_stopped || _disposed)
+                    {
+                        throw new OperationCanceledException(token);
+                    }
+
                     if (_buffer.BufferLength - _buffer.BufferedBytes >= bytes.Length)
                     {
                         _buffer.AddSamples(bytes, 0, bytes.Length);
-                        if (!_started) { _output.Play(); _started = true; }
                         break;
                     }
                 }
-                if (token.WaitHandle.WaitOne(10)) token.ThrowIfCancellationRequested();
+
+                if (token.WaitHandle.WaitOne(10))
+                {
+                    token.ThrowIfCancellationRequested();
+                }
             }
         }
     }
 
     public async Task DrainAsync(CancellationToken token)
     {
+        if (_mixerLease is null)
+        {
+            return;
+        }
+
         while (true)
         {
             token.ThrowIfCancellationRequested();
             lock (_gate)
             {
-                if (_stopped || _disposed) throw new OperationCanceledException();
-                if (_buffer.BufferedBytes == 0) break;
+                if (_stopped || _disposed)
+                {
+                    throw new OperationCanceledException(token);
+                }
+
+                if (_buffer.BufferedBytes == 0)
+                {
+                    break;
+                }
             }
+
             await Task.Delay(10, token);
         }
-        // Allow the device's queued hardware buffers to drain. Actual acoustic timing needs loopback measurement.
+
         await Task.Delay(100, token);
     }
 
@@ -73,13 +100,29 @@ public sealed class WaveOutPcmSink : IPcmPlaybackSink
     {
         lock (_gate)
         {
-            if (_stopped) return;
+            if (_stopped)
+            {
+                return;
+            }
+
             _stopped = true;
-            _output.Stop(); _buffer.ClearBuffer();
+            _buffer.ClearBuffer();
         }
     }
+
     public void Dispose()
     {
-        lock (_gate) { if (_disposed) return; Stop(); _disposed = true; _output.Dispose(); }
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            Stop();
+            _disposed = true;
+        }
+
+        _mixerLease?.Dispose();
     }
 }

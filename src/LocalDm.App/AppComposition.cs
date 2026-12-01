@@ -139,7 +139,8 @@ public sealed class AppComposition : IDisposable
                     return "设置文件写入失败";
                 }
             },
-            _dictation);
+            _dictation,
+            ShowControlBus);
         var library = new LibraryViewModel(Path.Combine(_context.DataRoot, "packages"));
         _host = host;
         var feedSource = new CurrentSessionPublicFeedSource(

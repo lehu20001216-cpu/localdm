@@ -6,20 +6,38 @@ namespace LocalDm.Tests;
 
 public sealed class TtsSpokenTextTests
 {
-    private sealed class RecordingEdge : IEdgeTtsEngine
+    private sealed class AvailableEdge : IEdgeTtsEngine
     {
-        public List<string> Texts { get; } = new();
-
         public bool IsAvailable() => true;
 
-        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken)
-        {
-            Texts.Add(text);
-            return Task.FromResult(true);
-        }
+        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) => Task.FromResult(false);
 
         public void Stop() { }
     }
+
+    private sealed class RecordingSynthesizer : IEdgeTtsSynthesizer
+    {
+        public List<string> Texts { get; } = [];
+
+        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken)
+        {
+            Texts.Add(text);
+            return Task.FromResult<byte[]?>(null);
+        }
+
+        public void Reset() { }
+    }
+
+    private static TtsService CreateTestTts(RecordingSynthesizer synthesizer, AudioMixerHost mixer) =>
+        new(
+            new AvailableEdge(),
+            synthesizer,
+            mixer,
+            (_, _, _, onPlaybackStarted) =>
+            {
+                onPlaybackStarted?.Invoke();
+                return Task.CompletedTask;
+            });
 
     private static SpeechItem Item(string text) => new()
     {
@@ -32,11 +50,12 @@ public sealed class TtsSpokenTextTests
     [Fact]
     public async Task Speak_strips_markdown_emphasis_headings_bullets_and_links_before_tts()
     {
-        var edge = new RecordingEdge();
+        var edge = new RecordingSynthesizer();
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
         const string original = "## 第一幕\n- 这是**关键证据**，请看*时间线*与[手册说明](https://example.com/a_b)及`线索编号`。\n> 重点提醒";
         var item = Item(original);
 
-        using var tts = new TtsService(edge);
+        using var tts = CreateTestTts(edge, mixer);
         await tts.SpeakAsync(item, "zh-CN-YunxiNeural", TestContext.Current.CancellationToken);
 
         var spoken = string.Join("\n", edge.Texts);
@@ -60,10 +79,11 @@ public sealed class TtsSpokenTextTests
     [Fact]
     public async Task Replay_uses_same_markdown_stripping_as_live_speech()
     {
-        var edge = new RecordingEdge();
+        var edge = new RecordingSynthesizer();
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
         var item = Item("请复核**最终证据**与_补充记录_。");
 
-        using var tts = new TtsService(edge);
+        using var tts = CreateTestTts(edge, mixer);
         await tts.ReplayAsync(item, "zh-CN-YunxiNeural", TestContext.Current.CancellationToken);
 
         var spoken = string.Join("\n", edge.Texts);
@@ -76,10 +96,11 @@ public sealed class TtsSpokenTextTests
     [Fact]
     public async Task Literal_math_asterisks_and_snake_case_identifiers_are_preserved()
     {
-        var edge = new RecordingEdge();
+        var edge = new RecordingSynthesizer();
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
         var item = Item("计算 2 * 3 = 6，乘方 2 ** 3 = 8，字段 card_view_state 在 #1号位 生效。");
 
-        using var tts = new TtsService(edge);
+        using var tts = CreateTestTts(edge, mixer);
         await tts.SpeakAsync(item, "zh-CN-YunxiNeural", TestContext.Current.CancellationToken);
 
         var spoken = string.Join("\n", edge.Texts);
