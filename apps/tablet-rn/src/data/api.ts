@@ -193,14 +193,18 @@ export class TabletApi {
     return this.request('GET', path, { timeoutMs });
   }
 
-  async post(path: string, body?: unknown, timeoutMs = 6000): Promise<HttpResponseLike> {
+  async post(path: string, body?: unknown, timeoutMs?: number): Promise<HttpResponseLike> {
     const headers: Record<string, string> = {};
     let encoded: string | undefined;
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
       encoded = JSON.stringify(body);
     }
-    return this.request('POST', path, { headers, body: encoded, timeoutMs });
+    return this.request('POST', path, {
+      headers,
+      body: encoded,
+      timeoutMs: timeoutMs ?? (path === '/tablet/whisper' ? 60000 : 6000),
+    });
   }
 
   async postAudio(bytes: Uint8Array, contentType = 'audio/L16; rate=16000; channels=1'): Promise<HttpResponseLike> {

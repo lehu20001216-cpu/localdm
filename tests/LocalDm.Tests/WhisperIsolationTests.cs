@@ -203,6 +203,69 @@ public sealed class WhisperIsolationTests : IDisposable
     }
 
     [Fact]
+    public async Task Late_whisper_from_reopened_same_package_does_not_write_to_new_session()
+    {
+        var package = SyntheticPackageWithTwoRoles();
+        var dbPath = Path.Combine(_root, "reopened-whisper.db");
+        using var store = new SessionStore(dbPath);
+        await store.InitializeAsync(TestContext.Current.CancellationToken);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new SyntheticGateway { FirstRequestGate = gate };
+        var tts = new CountingTts();
+        using var host = new HostViewModel(
+            new HostDirector(gateway, tts),
+            () => ToolSettings.Default with { ModelId = "synthetic-model" },
+            new HostIntentRouter(),
+            new CommandDispatcher(store),
+            store,
+            tts);
+        await host.LoadPackageAsync(package);
+
+        var sessionId = host.Session.Session!.SessionId;
+        var oldReply = host.ReplyWhisperAsync(
+            sessionId,
+            "role-a",
+            "旧局迟到的私聊问题",
+            TestContext.Current.CancellationToken);
+        await gateway.FirstRequestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        await host.RestartPackageAsync(package);
+
+        Assert.Equal(sessionId, host.Session.Session!.SessionId);
+        Assert.Empty(await store.ReadPrivateMessagesAsync(sessionId, "role-a", TestContext.Current.CancellationToken));
+
+        gate.TrySetResult();
+        await Assert.ThrowsAsync<DomainRuleException>(() => oldReply);
+        Assert.Empty(await store.ReadPrivateMessagesAsync(sessionId, "role-a", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Whisper_reply_does_not_persist_after_device_claim_changes_during_generation()
+    {
+        var dbPath = Path.Combine(_root, "released-whisper.db");
+        using var store = new SessionStore(dbPath);
+        await store.InitializeAsync(TestContext.Current.CancellationToken);
+        var state = new TabletSpikeState(new SyntheticTabletContent());
+        Assert.True(state.TryClaim("device-a", "role-a"));
+        var identity = state.CaptureTaskIdentity("synthetic-session", "device-a");
+        var whisper = new DelayedSqliteTabletWhisper(store);
+        var speech = new TabletSpeechService(state, new NoTabletSpeech(), TimeProvider.System);
+        var events = new TabletEventStream(
+            new EmptyTabletUiSource(), new SyntheticPublicFeed(), speech, state, new TabletFloorQueue());
+        var service = new TabletWhisperService(state, whisper, events);
+
+        var pending = service.ReplyAsync("device-a", identity, "旧认领发出的私聊", TestContext.Current.CancellationToken);
+        await whisper.GenerationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        state.Release("device-a");
+        whisper.GenerationGate.TrySetResult();
+
+        var result = await pending;
+        Assert.Equal(409, result.HttpStatus);
+        Assert.Equal("STALE_SESSION", result.Code);
+        Assert.Empty(await store.ReadPrivateMessagesAsync("synthetic-session", "role-a", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Whisper_endpoint_pushes_reply_only_to_the_sending_device_event_stream()
     {
         var contentRoot = Path.Combine(_root, "tablet-web");
@@ -436,6 +499,37 @@ public sealed class WhisperIsolationTests : IDisposable
         }
     }
 
+    private sealed class DelayedSqliteTabletWhisper(IPrivateMessageStore store) : ITabletWhisper
+    {
+        public TaskCompletionSource GenerationStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource GenerationGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IReadOnlyList<PrivateMessage>> ReadAsync(string sessionId, string roleId, CancellationToken cancellationToken) =>
+            store.ReadPrivateMessagesAsync(sessionId, roleId, cancellationToken);
+
+        public async Task<PrivateMessage?> ReplyAsync(
+            string sessionId,
+            string roleId,
+            string text,
+            Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+            CancellationToken cancellationToken)
+        {
+            GenerationStarted.TrySetResult();
+            await GenerationGate.Task.WaitAsync(cancellationToken);
+            return await commitIfCurrent(() => store.TryAppendPrivateTurnAsync(
+                sessionId, roleId, text, "合成私聊回复", static () => true, cancellationToken));
+        }
+    }
+
+    private sealed class NoTabletSpeech : ITabletSpeech
+    {
+        public bool IsBusy => false;
+        public bool IsSpeaking => false;
+        public Task<TabletSpeechAck> SubmitAsync(string roleName, string text) =>
+            Task.FromResult(new TabletSpeechAck(TabletSpeechOutcome.Accepted, Task.CompletedTask));
+        public bool StopSpeaking() => false;
+    }
+
     private sealed class SyntheticTabletContent : ITabletContent
     {
         public string StoryTitle => "合成私聊隔离测试本";
@@ -476,16 +570,21 @@ public sealed class WhisperIsolationTests : IDisposable
         public Task<IReadOnlyList<PrivateMessage>> ReadAsync(string sessionId, string roleId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<PrivateMessage>>([]);
 
-        public Task<PrivateMessage> ReplyAsync(string sessionId, string roleId, string text, CancellationToken cancellationToken)
+        public Task<PrivateMessage?> ReplyAsync(
+            string sessionId,
+            string roleId,
+            string text,
+            Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+            CancellationToken cancellationToken)
         {
             Calls.Add((sessionId, roleId, text));
-            return Task.FromResult(new PrivateMessage
+            return commitIfCurrent(() => Task.FromResult<PrivateMessage?>(new PrivateMessage
             {
                 Sequence = 2,
                 Role = PrivateMessageRole.Assistant,
                 Content = "synthetic-private-role-a-reply",
                 CreatedAt = DateTimeOffset.UtcNow,
-            });
+            }));
         }
     }
 }

@@ -17,6 +17,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 describe('WhisperChannel 平板私聊', () => {
+  test('私聊请求使用 60 秒超时', async () => {
+    const timerSpy = jest.spyOn(globalThis, 'setTimeout');
+    try {
+      const api = new TabletApi('http://pc:5188/', 'synthetic-device', async () => jsonResponse({ ok: true }));
+      await api.post('/tablet/whisper', { text: '合成私聊问题' });
+      expect(timerSpy).toHaveBeenLastCalledWith(expect.any(Function), 60000);
+      api.close();
+    } finally {
+      timerSpy.mockRestore();
+    }
+  });
+
   test('恢复本角色私聊历史并从独立接口发送，公屏消息与忙碌状态不变', async () => {
     const calls: Array<{ path: string; method: string; body: string | null }> = [];
     const history: unknown[] = [
@@ -75,6 +87,7 @@ describe('WhisperChannel 平板私聊', () => {
     state.api = new TabletApi('http://pc:5188/', 'synthetic-device', fetchImpl, 'synthetic-secret');
     state.stage = 'waitingStory';
     await state.poll();
+    for (let i = 0; i < 100 && state.whisperMessages.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
 
     expect(state.stage).toBe('inGame');
     expect(state.whisperMessages.map((message) => message.text)).toEqual(['合成私聊问题一', '合成私聊回答一']);

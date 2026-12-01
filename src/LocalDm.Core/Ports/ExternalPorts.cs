@@ -310,6 +310,15 @@ public interface IPrivateMessageStore
         string assistantText,
         CancellationToken cancellationToken);
 
+    /// <summary>在同一 SQLite 写事务内先核验请求局次，再追加私聊往返；过期请求返回 null。</summary>
+    Task<PrivateMessage?> TryAppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        Func<bool> isCurrent,
+        CancellationToken cancellationToken);
+
     Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
         string sessionId,
         string roleId,

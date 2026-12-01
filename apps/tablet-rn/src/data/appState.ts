@@ -291,6 +291,7 @@ export class AppState {
   private poller: ReturnType<typeof setInterval> | null = null;
   private connectToken = 0;
   private pollingForToken: number | null = null;
+  private whisperRefreshPending = false;
   private bookReloadPending = false;
   private readonly listeners = new Set<() => void>();
   private fetchFactory: (() => FetchLike | undefined) | null = null;
@@ -763,7 +764,7 @@ export class AppState {
       const incomingRole = incoming.mine || (incoming.mine === null &&
         this.myRoleId && incoming.claimedRoles.has(this.myRoleId) ? this.myRoleId : null);
       const needsTable = incoming.storyState === 'Ready' && incomingRole !== null;
-      // 先收齐同一轮目录、消息、UI、发言队列和私聊历史，再修改本地目录或消息游标。
+      // 先收齐同一轮目录、消息、UI 和发言队列，再修改本地目录或消息游标。
       // 已换局时从零拉消息，不能把上一局游标传给新局。
       const after = incoming.sessionId === identity.sessionId && incoming.generation === identity.generation
         ? this.nextSequence : 0;
@@ -771,11 +772,10 @@ export class AppState {
         api.json<Record<string, unknown>>(`/tablet/public?after=${after}`),
         api.json<Record<string, unknown>>('/tablet/ui'),
         api.json<Record<string, unknown>>('/tablet/floor').catch(() => null),
-        api.json<Record<string, unknown>>('/tablet/whisper').catch(() => null),
       ]) : null;
       if (!isTaskIdentityCurrent(this, identity)) return;
       if (tableBatch) {
-        const [pub, table, floor, whisper] = tableBatch;
+        const [pub, table, floor] = tableBatch;
         const matches = (data: Record<string, unknown>, generationKey: string) =>
           data.resyncRequired !== true && data.sessionId === incoming.sessionId &&
           data[generationKey] === incoming.generation;
@@ -784,11 +784,6 @@ export class AppState {
             (floor !== null && floor.generation !== incoming.generation)) {
           this.requestTableResync();
           return;
-        }
-        if (whisper !== null &&
-            (whisper.sessionId !== incoming.sessionId || whisper.generation !== incoming.generation ||
-                whisper.roleId !== incomingRole)) {
-          tableBatch[3] = null;
         }
       }
       this.catalogConfirmedSinceConnect = true;
@@ -899,7 +894,8 @@ export class AppState {
           this.requestTableResync();
           return;
         }
-        this.applyTable(tableBatch[0], tableBatch[1], tableBatch[2], tableBatch[3]);
+        this.applyTable(tableBatch[0], tableBatch[1], tableBatch[2]);
+        void this.refreshWhispers(api);
         await this.flushQueuedCardViews(api);
       }
       if (token !== this.connectToken || api !== this.api) return;
@@ -956,6 +952,25 @@ export class AppState {
         this.liveRefreshPending = false;
         void this.poll();
       }
+    }
+  }
+
+  private async refreshWhispers(api: TabletApi): Promise<void> {
+    if (this.whisperRefreshPending) return;
+    const identity = captureTaskIdentity(this);
+    if (!identity || identity.api !== api) return;
+    this.whisperRefreshPending = true;
+    try {
+      const whisper = await api.json<Record<string, unknown>>('/tablet/whisper');
+      if (!whisper || !Array.isArray(whisper.messages) || !isTaskIdentityCurrent(this, identity) ||
+          whisper.sessionId !== identity.sessionId || whisper.generation !== identity.generation ||
+          whisper.roleId !== identity.roleId) return;
+      this.whisperMessages = mergePrivateMessages(this.whisperMessages, parsePrivateMessages(whisper.messages));
+      this.notify();
+    } catch {
+      // 私聊历史独立刷新；失败不影响公屏与状态轮询。
+    } finally {
+      this.whisperRefreshPending = false;
     }
   }
 
@@ -1020,7 +1035,6 @@ export class AppState {
     pub: Record<string, unknown> | null,
     table: Record<string, unknown> | null,
     floor: Record<string, unknown> | null,
-    whisper: Record<string, unknown> | null,
   ): void {
     if (floor && Array.isArray(floor.queue)) {
       const roleMap = new Map(this.catalog.roles.map((r) => [r.roleId, r]));
@@ -1052,9 +1066,6 @@ export class AppState {
       const host = (pub.host as Record<string, unknown> | undefined) ?? {};
       this.hostBusy = host.busy === true;
       this.hostSpeaking = host.speaking === true;
-    }
-    if (whisper && Array.isArray(whisper.messages)) {
-      this.whisperMessages = mergePrivateMessages(this.whisperMessages, parsePrivateMessages(whisper.messages));
     }
     this.ui = table ? parseTableUi(table) : waitingTableUi();
     const voteKey = `${this.ui.contentGeneration}::${this.ui.sessionId}::${this.ui.voteRoundId ?? `${this.ui.phaseId}:${this.ui.revision}`}`;

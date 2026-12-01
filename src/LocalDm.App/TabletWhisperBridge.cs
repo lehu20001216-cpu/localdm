@@ -14,10 +14,12 @@ public sealed class TabletWhisperBridge(HostViewModel host, Dispatcher dispatche
         CancellationToken cancellationToken) =>
         dispatcher.InvokeAsync(() => host.ReadWhispersAsync(sessionId, roleId, cancellationToken)).Task.Unwrap();
 
-    public Task<PrivateMessage> ReplyAsync(
+    public Task<PrivateMessage?> ReplyAsync(
         string sessionId,
         string roleId,
         string text,
+        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
         CancellationToken cancellationToken) =>
-        dispatcher.InvokeAsync(() => host.ReplyWhisperAsync(sessionId, roleId, text, cancellationToken)).Task.Unwrap();
+        dispatcher.InvokeAsync(() => host.ReplyWhisperForTabletAsync(
+            sessionId, roleId, text, commitIfCurrent, cancellationToken)).Task.Unwrap();
 }

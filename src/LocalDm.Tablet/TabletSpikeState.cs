@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
 using LocalDm.Core.Diagnostics;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -42,6 +43,7 @@ public sealed class TabletSpikeState
     private readonly Dictionary<string, TabletCardViewState> _cardViews = new(StringComparer.Ordinal);
     private readonly HashSet<(string CardId, string RoleId)> _cardGrants = [];
     private readonly object _claimGate = new();
+    private readonly SemaphoreSlim _whisperCommitGate = new(1, 1);
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
     private readonly object _grantPersistenceGate = new();
     private readonly object _adminPersistenceGate = new();
@@ -101,11 +103,16 @@ public sealed class TabletSpikeState
     /// <summary>在权威会话的串行边界内调用；把代次与会话、认领身份固定为一份快照。</summary>
     public TabletTaskIdentity CaptureTaskIdentity(string? authoritativeSessionId, string? sessionKey = null)
     {
-        lock (_claimGate)
+        _whisperCommitGate.Wait();
+        try
         {
-            SyncSessionLocked(authoritativeSessionId);
-            return CaptureCurrentTaskIdentity(sessionKey);
+            lock (_claimGate)
+            {
+                SyncSessionLocked(authoritativeSessionId);
+                return CaptureCurrentTaskIdentityLocked(sessionKey);
+            }
         }
+        finally { _whisperCommitGate.Release(); }
     }
 
     /// <summary>任务入口捕获设备当前认领，不通过后到的权威 ID 改写任务身份。</summary>
@@ -113,19 +120,24 @@ public sealed class TabletSpikeState
     {
         lock (_claimGate)
         {
-            SessionEntry? session = null;
-            if (sessionKey is not null) _sessions.TryGetValue(sessionKey, out session);
-            var roleId = session?.RoleId;
-            if (StoryState != TabletStoryState.Ready ||
-                !Roles.Any(role => string.Equals(role.RoleId, roleId, StringComparison.Ordinal)))
-            {
-                roleId = null;
-            }
-            return new TabletTaskIdentity(_activeSessionId ?? string.Empty, ContentGeneration, roleId,
-                session?.ClaimEpoch ?? 0,
-                sessionKey is not null && Content is SwitchableTabletContent switching ? switching.TransitionEpoch : 0,
-                sessionKey is not null ? _taskInstanceId : string.Empty);
+            return CaptureCurrentTaskIdentityLocked(sessionKey);
         }
+    }
+
+    private TabletTaskIdentity CaptureCurrentTaskIdentityLocked(string? sessionKey)
+    {
+        SessionEntry? session = null;
+        if (sessionKey is not null) _sessions.TryGetValue(sessionKey, out session);
+        var roleId = session?.RoleId;
+        if (StoryState != TabletStoryState.Ready ||
+            !Roles.Any(role => string.Equals(role.RoleId, roleId, StringComparison.Ordinal)))
+        {
+            roleId = null;
+        }
+        return new TabletTaskIdentity(_activeSessionId ?? string.Empty, ContentGeneration, roleId,
+            session?.ClaimEpoch ?? 0,
+            sessionKey is not null && Content is SwitchableTabletContent switching ? switching.TransitionEpoch : 0,
+            sessionKey is not null ? _taskInstanceId : string.Empty);
     }
 
     /// <summary>在最终提交边界线性化设备认领与对局检查；锁内不执行宿主模型或磁盘操作。</summary>
@@ -141,6 +153,22 @@ public sealed class TabletSpikeState
                 !string.Equals(identity.SessionId, liveSessionId, StringComparison.Ordinal)) return false;
             return !requiresAdmin || IsAdmin(sessionKey);
         }
+    }
+
+    /// <summary>私聊最终写入门禁：设备认领与对局身份保持不变，直到存档写入结束。</summary>
+    public async Task<PrivateMessage?> TryCommitWhisperAsync(
+        TabletTaskIdentity identity,
+        string sessionKey,
+        Func<Task<PrivateMessage?>> persist,
+        CancellationToken cancellationToken)
+    {
+        await _whisperCommitGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!IsTaskIdentityCurrent(identity, sessionKey)) return null;
+            return await persist();
+        }
+        finally { _whisperCommitGate.Release(); }
     }
 
     /// <summary>Administrator tasks may originate in the lobby without a claimed role.</summary>
@@ -191,11 +219,17 @@ public sealed class TabletSpikeState
     public (TabletTaskIdentity Identity, IReadOnlyDictionary<string, TabletCardViewState> CardViews)
         CapturePublicTaskState(string? authoritativeSessionId)
     {
-        lock (_claimGate)
+        _whisperCommitGate.Wait();
+        try
         {
-            var identity = CaptureTaskIdentity(authoritativeSessionId);
-            return (identity, new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal));
+            lock (_claimGate)
+            {
+                SyncSessionLocked(authoritativeSessionId);
+                var identity = CaptureCurrentTaskIdentityLocked(null);
+                return (identity, new Dictionary<string, TabletCardViewState>(_cardViews, StringComparer.Ordinal));
+            }
         }
+        finally { _whisperCommitGate.Release(); }
     }
 
     /// <summary>当前剧本状态；合成探针与真实包始终是 Ready。</summary>
@@ -203,23 +237,28 @@ public sealed class TabletSpikeState
 
     private void ResetAll()
     {
-        lock (_claimGate)
+        _whisperCommitGate.Wait();
+        try
         {
-            Interlocked.Increment(ref _contentGeneration);
-            foreach (var session in _sessions.Values)
+            lock (_claimGate)
             {
-                session.RoleId = null;
-                session.SelectedCardId = null;
-                session.ReadingOffset = 0;
-                session.OpenedPages = 0;
-                session.Settings = session.Settings with { SourcePageNumber = 1 };
-            }
+                Interlocked.Increment(ref _contentGeneration);
+                foreach (var session in _sessions.Values)
+                {
+                    session.RoleId = null;
+                    session.SelectedCardId = null;
+                    session.ReadingOffset = 0;
+                    session.OpenedPages = 0;
+                    session.Settings = session.Settings with { SourcePageNumber = 1 };
+                }
 
-            _cardViews.Clear();
-            _cardGrants.Clear();
-            _activeSessionId = null;
-            _startedSessionId = null;
+                _cardViews.Clear();
+                _cardGrants.Clear();
+                _activeSessionId = null;
+                _startedSessionId = null;
+            }
         }
+        finally { _whisperCommitGate.Release(); }
     }
 
     /// <summary>内容来源：合成探针或真实剧本包。</summary>
@@ -318,21 +357,26 @@ public sealed class TabletSpikeState
             bool load;
             bool forget;
             int generation;
-            lock (_claimGate)
+            _whisperCommitGate.Wait();
+            try
             {
-                SyncSessionLocked(authoritativeSessionId);
-                if (string.IsNullOrEmpty(sessionId) ||
-                    !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal)) return false;
-                var wasStarted = string.Equals(_startedSessionId, sessionId, StringComparison.Ordinal);
-                _startedSessionId = started ? sessionId : null;
-                generation = ContentGeneration;
-                // 真实包全部卡面公开，不再每次轮询读写旧授权文件。
-                // 合成内容及扩展实现仍有调用方和测试覆盖，保留原契约。
-                var hasGrants = Content.Cards.Any(c => Content.RequiresCardGrant(c.CardId));
-                load = hasGrants && started && !wasStarted;
-                forget = hasGrants && !started;
-                if (!started && wasStarted) _cardGrants.Clear();
+                lock (_claimGate)
+                {
+                    SyncSessionLocked(authoritativeSessionId);
+                    if (string.IsNullOrEmpty(sessionId) ||
+                        !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal)) return false;
+                    var wasStarted = string.Equals(_startedSessionId, sessionId, StringComparison.Ordinal);
+                    _startedSessionId = started ? sessionId : null;
+                    generation = ContentGeneration;
+                    // 真实包全部卡面公开，不再每次轮询读写旧授权文件。
+                    // 合成内容及扩展实现仍有调用方和测试覆盖，保留原契约。
+                    var hasGrants = Content.Cards.Any(c => Content.RequiresCardGrant(c.CardId));
+                    load = hasGrants && started && !wasStarted;
+                    forget = hasGrants && !started;
+                    if (!started && wasStarted) _cardGrants.Clear();
+                }
             }
+            finally { _whisperCommitGate.Release(); }
 
             if (load)
             {
@@ -489,40 +533,45 @@ public sealed class TabletSpikeState
 
     public ClaimResult TryClaimDetailed(string key, string? roleId)
     {
-        lock (_claimGate)
+        _whisperCommitGate.Wait();
+        try
         {
-            var (storyState, activeContent) = ResolveActiveContent();
-            if (activeContent is null
-                || storyState != TabletStoryState.Ready
-                || string.IsNullOrEmpty(roleId)
-                || activeContent.Roles.All(r => r.RoleId != roleId))
+            lock (_claimGate)
             {
-                return ClaimResult.NotFound;
-            }
+                var (storyState, activeContent) = ResolveActiveContent();
+                if (activeContent is null
+                    || storyState != TabletStoryState.Ready
+                    || string.IsNullOrEmpty(roleId)
+                    || activeContent.Roles.All(r => r.RoleId != roleId))
+                {
+                    return ClaimResult.NotFound;
+                }
 
-            var current = Session(key).RoleId;
-            if (string.Equals(current, roleId, StringComparison.Ordinal))
-            {
+                var current = Session(key).RoleId;
+                if (string.Equals(current, roleId, StringComparison.Ordinal))
+                {
+                    return ClaimResult.Claimed;
+                }
+
+                var taken = _sessions.Values.Any(s => string.Equals(s.RoleId, roleId, StringComparison.Ordinal));
+                if (taken)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
+                    return ClaimResult.Taken;
+                }
+
+                var session = Session(key);
+                session.RoleId = roleId;
+                // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
+                session.SelectedCardId = null;
+                session.ReadingOffset = 0;
+                session.OpenedPages = 0;
+                session.Settings = session.Settings with { SourcePageNumber = 1 };
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
                 return ClaimResult.Claimed;
             }
-
-            var taken = _sessions.Values.Any(s => string.Equals(s.RoleId, roleId, StringComparison.Ordinal));
-            if (taken)
-            {
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
-                return ClaimResult.Taken;
-            }
-
-            var session = Session(key);
-            session.RoleId = roleId;
-            // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
-            session.SelectedCardId = null;
-            session.ReadingOffset = 0;
-            session.OpenedPages = 0;
-            session.Settings = session.Settings with { SourcePageNumber = 1 };
-            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
-            return ClaimResult.Claimed;
         }
+        finally { _whisperCommitGate.Release(); }
     }
 
     /// <summary>认领角色：被别人抢先认领时返回 false，界面提示重选。</summary>
@@ -531,20 +580,25 @@ public sealed class TabletSpikeState
 
     public void Release(string key)
     {
-        lock (_claimGate)
+        _whisperCommitGate.Wait();
+        try
         {
-            var session = Session(key);
-            if (session.RoleId is { } held)
+            lock (_claimGate)
             {
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 放开 {held}");
-            }
+                var session = Session(key);
+                if (session.RoleId is { } held)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 放开 {held}");
+                }
 
-            session.RoleId = null;
-            session.SelectedCardId = null;
-            session.ReadingOffset = 0;
-            session.OpenedPages = 0;
-            session.Settings = session.Settings with { SourcePageNumber = 1 };
+                session.RoleId = null;
+                session.SelectedCardId = null;
+                session.ReadingOffset = 0;
+                session.OpenedPages = 0;
+                session.Settings = session.Settings with { SourcePageNumber = 1 };
+            }
         }
+        finally { _whisperCommitGate.Release(); }
     }
 
     /// <summary>
@@ -898,16 +952,24 @@ public sealed class TabletSpikeState
     public void ReleaseRole(string roleId)
     {
         LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"电脑上释放 {roleId}");
-        lock (_claimGate)
+        _whisperCommitGate.Wait();
+        try
         {
-            foreach (var (key, session) in _sessions)
+            lock (_claimGate)
             {
-                if (string.Equals(session.RoleId, roleId, StringComparison.Ordinal))
+                foreach (var (key, session) in _sessions)
                 {
-                    Release(key);
+                    if (!string.Equals(session.RoleId, roleId, StringComparison.Ordinal)) continue;
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 放开 {roleId}");
+                    session.RoleId = null;
+                    session.SelectedCardId = null;
+                    session.ReadingOffset = 0;
+                    session.OpenedPages = 0;
+                    session.Settings = session.Settings with { SourcePageNumber = 1 };
                 }
             }
         }
+        finally { _whisperCommitGate.Release(); }
     }
 
     /// <summary>翻开第 page 页：只有紧接着的下一页能翻，返回是否翻开。</summary>
@@ -933,10 +995,15 @@ public sealed class TabletSpikeState
     /// <summary>检测到新对局 sessionId 切换（或对局清空）时清掉上一局线索卡的共享状态。</summary>
     public void SyncSession(string? sessionId)
     {
-        lock (_claimGate)
+        _whisperCommitGate.Wait();
+        try
         {
-            SyncSessionLocked(sessionId);
+            lock (_claimGate)
+            {
+                SyncSessionLocked(sessionId);
+            }
         }
+        finally { _whisperCommitGate.Release(); }
     }
 
     private void SyncSessionLocked(string? sessionId)

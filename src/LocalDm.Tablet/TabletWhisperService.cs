@@ -79,11 +79,9 @@ public sealed class TabletWhisperService(
                 identity.SessionId,
                 identity.RoleId,
                 trimmed,
+                append => state.TryCommitWhisperAsync(identity, deviceKey, append, cancellationToken),
                 cancellationToken);
-            if (!state.IsTaskIdentityCurrent(identity, deviceKey))
-            {
-                return Stale();
-            }
+            if (reply is null || !state.IsTaskIdentityCurrent(identity, deviceKey)) return Stale();
 
             events.PublishWhisper(deviceKey, identity, reply);
             return new TabletWhisperResult(200, "OK", "已发送私聊", [], reply);
@@ -108,6 +106,11 @@ internal sealed class NoTabletWhisper : ITabletWhisper
     public Task<IReadOnlyList<PrivateMessage>> ReadAsync(string sessionId, string roleId, CancellationToken cancellationToken) =>
         Task.FromException<IReadOnlyList<PrivateMessage>>(new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有准备好私聊。"));
 
-    public Task<PrivateMessage> ReplyAsync(string sessionId, string roleId, string text, CancellationToken cancellationToken) =>
-        Task.FromException<PrivateMessage>(new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有准备好私聊。"));
+    public Task<PrivateMessage?> ReplyAsync(
+        string sessionId,
+        string roleId,
+        string text,
+        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        Task.FromException<PrivateMessage?>(new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有准备好私聊。"));
 }

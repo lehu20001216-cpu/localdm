@@ -426,6 +426,27 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         string assistantText,
         CancellationToken cancellationToken)
     {
+        return await AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, null, cancellationToken)
+            ?? throw new InvalidOperationException("无条件私聊写入没有返回记录。");
+    }
+
+    public Task<PrivateMessage?> TryAppendPrivateTurnAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        Func<bool> isCurrent,
+        CancellationToken cancellationToken) =>
+        AppendPrivateTurnCoreAsync(sessionId, roleId, userText, assistantText, isCurrent, cancellationToken);
+
+    private async Task<PrivateMessage?> AppendPrivateTurnCoreAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        string assistantText,
+        Func<bool>? isCurrent,
+        CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId)
             || string.IsNullOrWhiteSpace(userText) || string.IsNullOrWhiteSpace(assistantText))
         {
@@ -438,6 +459,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         {
             await using var connection = await OpenAsync(cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            if (isCurrent is not null && !isCurrent()) return null;
+
             await using var latest = connection.CreateCommand();
             latest.Transaction = transaction;
             latest.CommandText = "SELECT COALESCE(MAX(sequence), 0) FROM private_messages WHERE session_id = $session AND role_id = $role";

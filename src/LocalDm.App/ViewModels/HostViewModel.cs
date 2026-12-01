@@ -79,6 +79,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// 晚到的文字既不上屏，也不朗读 —— 否则「停止」会变成「暂停一下然后接着说」。
     /// </summary>
     private int _generation;
+    private long _whisperSessionGeneration;
 
     /// <summary>正在朗读的那条消息；停止时要把它的就地状态改成「已停止」。</summary>
     private ChatMessage? _speakingMessage;
@@ -692,6 +693,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        Interlocked.Increment(ref _whisperSessionGeneration);
         var sessionId = SessionIds.For(package);
         try
         {
@@ -781,6 +783,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         if (_store is not SessionStore store || _session.Package is not { } package ||
             _session.Session is not { } current || _session.Busy || IsBusy || IsListening || _dictationBusy)
             throw new InvalidOperationException("当前不能结束本局。");
+        Interlocked.Increment(ref _whisperSessionGeneration);
         _session.SetNarrationBusy(true);
         try
         {
@@ -819,6 +822,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        Interlocked.Increment(ref _whisperSessionGeneration);
         if (IsBusy)
         {
             StopCommand.Execute(null);
@@ -1187,6 +1191,26 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string userText,
         CancellationToken cancellationToken)
     {
+        return await ReplyWhisperCoreAsync(sessionId, roleId, userText, static append => append(), cancellationToken)
+            ?? throw new DomainRuleException(DomainErrorCode.PACKAGE_MISMATCH, "对局已变化，请重新同步后再私聊。");
+    }
+
+    public Task<PrivateMessage?> ReplyWhisperForTabletAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        ReplyWhisperCoreAsync(sessionId, roleId, userText, commitIfCurrent, cancellationToken);
+
+    private async Task<PrivateMessage?> ReplyWhisperCoreAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
+        CancellationToken cancellationToken)
+    {
+        var whisperSessionGeneration = Volatile.Read(ref _whisperSessionGeneration);
         var (package, session) = RequireWhisperSession(sessionId, roleId);
         var settings = _settingsProvider();
         if (string.IsNullOrWhiteSpace(settings.ModelId))
@@ -1199,7 +1223,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             throw new DomainRuleException(DomainErrorCode.STORAGE_FAILED, "本局存档不支持私聊记录。");
         }
 
-        var history = await privateStore.ReadPrivateMessagesAsync(session.SessionId, roleId, cancellationToken);
+        var history = await privateStore.ReadPrivateMessagesAsync(session.SessionId, roleId, cancellationToken)
+            .ConfigureAwait(false);
         var turns = DmConversation.FromPrivateHistory(history.Select(message => new MagpieMessage
         {
             Role = message.Role == PrivateMessageRole.User ? "user" : "assistant",
@@ -1210,14 +1235,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             settings.ModelId,
             messages,
             cancellationToken,
-            settings.ModelProvider);
+            settings.ModelProvider).ConfigureAwait(false);
 
-        return await privateStore.AppendPrivateTurnAsync(
+        return await commitIfCurrent(() => privateStore.TryAppendPrivateTurnAsync(
             session.SessionId,
             roleId,
             userText.Trim(),
             completion.Content,
-            cancellationToken);
+            () => whisperSessionGeneration == Volatile.Read(ref _whisperSessionGeneration),
+            cancellationToken)).ConfigureAwait(false);
     }
 
     private (ScriptPackage Package, Session Session) RequireWhisperSession(string sessionId, string roleId)

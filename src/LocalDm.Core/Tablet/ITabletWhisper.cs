@@ -10,9 +10,10 @@ public interface ITabletWhisper
         string roleId,
         CancellationToken cancellationToken);
 
-    Task<PrivateMessage> ReplyAsync(
+    Task<PrivateMessage?> ReplyAsync(
         string sessionId,
         string roleId,
         string text,
+        Func<Func<Task<PrivateMessage?>>, Task<PrivateMessage?>> commitIfCurrent,
         CancellationToken cancellationToken);
 }

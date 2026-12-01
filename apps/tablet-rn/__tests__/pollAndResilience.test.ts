@@ -30,6 +30,7 @@ class FakePc {
   pendingCatalog: { promise: Promise<HttpResponseLike>; resolve: (r: HttpResponseLike) => void } | null = null;
   pendingPublic: Promise<HttpResponseLike> | null = null;
   pendingUi: Promise<HttpResponseLike> | null = null;
+  pendingWhisper: Promise<HttpResponseLike> | null = null;
   tableEntered: (() => void) | null = null;
   catalogCalls = 0;
   publicCalls = 0;
@@ -118,6 +119,14 @@ class FakePc {
     }
     if (path === '/tablet/floor') {
       return jsonRes({ generation: this.generation, version: 1, queue: [] });
+    }
+    if (path === '/tablet/whisper') {
+      return this.pendingWhisper ?? jsonRes({
+        sessionId: this.sessionId,
+        generation: this.generation,
+        roleId: this.mine,
+        messages: [],
+      });
     }
     return jsonRes({}, 404);
   };
@@ -264,6 +273,34 @@ describe('轮询容错与加载不卡死', () => {
     expect(pc.catalogCalls).toBe(1);
     expect(pc.publicCalls).toBe(1);
     expect(pc.uiCalls).toBe(1);
+    state.dispose();
+  });
+
+  test('慢私聊历史不阻塞同轮公屏与状态轮询', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+    const delayedWhisper = makeDeferred<HttpResponseLike>();
+    pc.pendingWhisper = delayedWhisper.promise;
+    pc.say('慢私聊期间收到的公屏消息');
+
+    let pollFinished = false;
+    const polling = state.poll().then(() => { pollFinished = true; });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const finishedBeforeWhisper = pollFinished;
+
+    delayedWhisper.resolve(jsonRes({
+      sessionId: pc.sessionId,
+      generation: pc.generation,
+      roleId: pc.mine,
+      messages: [{ sequence: 1, role: 'assistant', text: '独立到达的私聊历史', createdAt: '2026-12-01T10:00:00Z' }],
+    }));
+    await polling;
+    for (let i = 0; i < 100 && state.whisperMessages.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    expect(finishedBeforeWhisper).toBe(true);
+    expect(state.messages.map((message) => message.text)).toContain('慢私聊期间收到的公屏消息');
+    expect(state.whisperMessages.map((message) => message.text)).toEqual(['独立到达的私聊历史']);
     state.dispose();
   });
 
