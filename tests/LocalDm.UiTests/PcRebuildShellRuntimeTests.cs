@@ -30,6 +30,21 @@ public sealed class PcRebuildShellRuntimeTests
         });
 
     [Fact]
+    public Task HostSnapshotProjectsCountdownStatus() =>
+        UiScaleVisualTests.WithHostWindowAsync((_, shell) =>
+        {
+            var hostProperty = typeof(HostViewModel).GetProperty(nameof(HostViewModel.CountdownStatus));
+            Assert.NotNull(hostProperty);
+            hostProperty!.GetSetMethod(nonPublic: true)!.Invoke(shell.Host, ["倒计时 04:59"]);
+
+            var snapshot = new PcShellCommandRouter(shell).Snapshot();
+            var countdownProperty = snapshot.Host.GetType().GetProperty("CountdownStatus");
+            Assert.NotNull(countdownProperty);
+            Assert.Equal("倒计时 04:59", countdownProperty!.GetValue(snapshot.Host));
+            return Task.CompletedTask;
+        });
+
+    [Fact]
     public Task SettingsDictationProjectionAndSaveUpdateSetupViewModel() =>
         UiScaleVisualTests.WithHostWindowAsync(async (_, shell) =>
         {

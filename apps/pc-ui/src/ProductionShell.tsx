@@ -721,9 +721,14 @@ function ProductionHost({
   const hasControls = hasStageControlContent(state)
   const showInlineDrawer = !logOpen && !narrowDrawer && hasControls
   const showSheetControls = stageControlOpen && (logOpen || narrowDrawer) && hasControls
-  const hostStatusText = host.status.trim()
-  const showHostStatus = hostStatusText.length > 0 && hostStatusText !== '就绪'
-  const hostStatusWarn = showHostStatus && isHostStatusWarning(hostStatusText)
+  const statusText = host.status.trim()
+  const countdownStatusText = (host.countdownStatus ?? '').trim()
+  const hostStatusText = [
+    ...(statusText && statusText !== '就绪' ? [statusText] : []),
+    ...(countdownStatusText && countdownStatusText !== statusText ? [countdownStatusText] : []),
+  ].join(' · ')
+  const showHostStatus = hostStatusText.length > 0
+  const hostStatusWarn = showHostStatus && isHostStatusWarning(statusText)
 
   const subSizeClass = subtitleText.length <= 60 ? 'sz-36' : subtitleText.length <= 140 ? 'sz-30' : 'sz-22'
   const showTypingBar = typingOpen || logOpen

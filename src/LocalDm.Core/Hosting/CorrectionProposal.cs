@@ -35,3 +35,118 @@ public static class CorrectionProposal
         return kind is null ? (reply, null) : (string.Join("\n", lines).Trim(), kind);
     }
 }
+
+/// <summary>主持人可确认的结构化提案类型。</summary>
+public enum HostProposalKind
+{
+    RevertPhase,
+    CorrectVote,
+    AdvancePhase,
+    ReleaseMaterial,
+    StartCountdown,
+}
+
+/// <summary>模型提出、必须由主持人确认后才执行的动作。</summary>
+public sealed record HostProposal(HostProposalKind Kind, string? MaterialId = null, int? Minutes = null)
+{
+    private const string ProposalPrefix = "〔提议：";
+    private const string ReleaseMaterialPrefix = "〔提议：发放材料|id=";
+    private const string CountdownPrefix = "〔提议：倒计时|分钟=";
+
+    /// <summary>流式预览暂扣尾部尚未闭合的括号行；完整回复仍由 <see cref="Extract"/> 判定。</summary>
+    public static string ExtractPreview(string reply)
+    {
+        var lines = reply.Replace("\r\n", "\n").Split('\n');
+        var trailingLine = lines[^1].TrimStart();
+        if (trailingLine.StartsWith('〔') && !trailingLine.Contains('〕'))
+        {
+            lines = lines[..^1];
+        }
+
+        return Extract(string.Join("\n", lines)).Text;
+    }
+
+    /// <summary>从模型回复中提取独立成行的提案；协议行（包括非法提案）不会进入公开正文。</summary>
+    public static (string Text, HostProposal? Proposal) Extract(string reply)
+    {
+        var lines = reply.Replace("\r\n", "\n").Split('\n');
+        var keptLines = new List<string>(lines.Length);
+        HostProposal? proposal = null;
+        var proposalCount = 0;
+        var removedProtocolLine = false;
+
+        foreach (var line in lines)
+        {
+            var trimmed = line.Trim();
+            if (!trimmed.StartsWith(ProposalPrefix, StringComparison.Ordinal))
+            {
+                keptLines.Add(line);
+                continue;
+            }
+
+            var closingIndex = trimmed.IndexOf('〕');
+            if (closingIndex >= 0 && closingIndex != trimmed.Length - 1)
+            {
+                keptLines.Add(line);
+                continue;
+            }
+
+            removedProtocolLine = true;
+            if (closingIndex == trimmed.Length - 1 && TryParse(trimmed, out var parsed))
+            {
+                proposal = parsed;
+                proposalCount++;
+            }
+        }
+
+        if (!removedProtocolLine)
+        {
+            return (reply, null);
+        }
+
+        return (string.Join("\n", keptLines).Trim(), proposalCount == 1 ? proposal : null);
+    }
+
+    private static bool TryParse(string tag, out HostProposal proposal)
+    {
+        if (tag == CorrectionProposal.RevertTag)
+        {
+            proposal = new HostProposal(HostProposalKind.RevertPhase);
+            return true;
+        }
+
+        if (tag == CorrectionProposal.CorrectVoteTag)
+        {
+            proposal = new HostProposal(HostProposalKind.CorrectVote);
+            return true;
+        }
+
+        if (tag == "〔提议：推进环节〕")
+        {
+            proposal = new HostProposal(HostProposalKind.AdvancePhase);
+            return true;
+        }
+
+        if (tag.StartsWith(ReleaseMaterialPrefix, StringComparison.Ordinal) && tag.EndsWith('〕'))
+        {
+            var materialId = tag[ReleaseMaterialPrefix.Length..^1];
+            if (materialId.Length > 0 && !materialId.Any(character => char.IsWhiteSpace(character) || "|=〔〕".Contains(character)))
+            {
+                proposal = new HostProposal(HostProposalKind.ReleaseMaterial, MaterialId: materialId);
+                return true;
+            }
+        }
+
+        if (tag.StartsWith(CountdownPrefix, StringComparison.Ordinal)
+            && tag.EndsWith('〕')
+            && int.TryParse(tag[CountdownPrefix.Length..^1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minutes)
+            && minutes is >= 1 and <= 120)
+        {
+            proposal = new HostProposal(HostProposalKind.StartCountdown, Minutes: minutes);
+            return true;
+        }
+
+        proposal = null!;
+        return false;
+    }
+}

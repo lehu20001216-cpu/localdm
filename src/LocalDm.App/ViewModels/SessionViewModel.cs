@@ -381,6 +381,15 @@ public sealed class SessionViewModel : ObservableObject
 
     public Task RevertPhaseAsync() => ExecuteAsync(GameCommandType.RevertPhase);
 
+    /// <summary>由主持人确认后推进当前环节；不绕过规则核心或命令分发器。</summary>
+    public Task AdvanceAsync() => CanAdvance ? ExecuteAsync(GameCommandType.Advance) : Task.CompletedTask;
+
+    /// <summary>由主持人确认后发放当前环节指定的待发材料。</summary>
+    public Task ReleaseMaterialAsync(string materialId) =>
+        CanReleaseMaterials && PendingMaterials.Any(pending => string.Equals(pending, materialId, StringComparison.Ordinal))
+            ? ExecuteAsync(GameCommandType.ReleaseMaterials, [materialId])
+            : Task.CompletedTask;
+
     /// <summary>上一环节的标题；第一个环节或没装载时为 null。</summary>
     public string? PreviousPhaseTitle
     {
