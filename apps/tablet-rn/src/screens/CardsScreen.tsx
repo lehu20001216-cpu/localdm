@@ -28,6 +28,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/AppIcon';
+import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { useAppState } from '../data/AppStateContext';
@@ -163,9 +164,8 @@ export function CardsScreen() {
     );
   }, [allOrdered, activeGroup, query]);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => app.pendingFocusCardId);
   const [viewerCard, setViewerCard] = useState<ClueCard | null>(null);
-  useAndroidBack(90, viewerCard !== null, () => { setViewerCard(null); return true; });
   useAndroidBack(50, searchOpen, () => { setSearchOpen(false); setQuery(''); return true; });
   const [toast, setToast] = useState<string | null>(null);
   const prevAvailableRef = useRef<Set<string>>(new Set());
@@ -259,6 +259,31 @@ export function CardsScreen() {
       gridScroll.current?.scrollTo({ y: offset, animated: false });
     }
   };
+
+  const pendingFocusCardId = app.pendingFocusCardId;
+  useEffect(() => {
+    if (!pendingFocusCardId) return;
+    const target = allOrdered.find((c) => c.cardId === pendingFocusCardId && c.isAvailable);
+    if (target) {
+      if (activeGroup !== 'ALL' && target.groupName !== activeGroup) {
+        setActiveGroup('ALL');
+      }
+      if (query.length > 0) {
+        setQuery('');
+        setSearchOpen(false);
+      }
+      setSelectedId(target.cardId);
+    }
+    app.clearPendingFocusCard();
+  }, [pendingFocusCardId, allOrdered, activeGroup, query, app]);
+
+  useEffect(() => {
+    if (!grid || !selectedCard) return;
+    const offset = gridRowByCard.current.get(selectedCard.cardId);
+    if (offset !== undefined) {
+      gridScroll.current?.scrollTo({ y: offset, animated: true });
+    }
+  }, [grid, selectedCard]);
 
   const chooseLayout = (toGrid: boolean) => {
     if (toGrid === grid) return;
@@ -765,8 +790,11 @@ export function CardsScreen() {
       {viewerCard ? (
         <FullscreenCardViewer
           card={viewerCard}
-          onFlip={() => handleFlip(viewerCard)}
+          onFlip={(card) => handleFlip(card)}
           onClose={() => setViewerCard(null)}
+          onCardViewed={(cardId) => {
+            void app.inspectCard(cardId, 'cards');
+          }}
         />
       ) : null}
     </View>
@@ -1240,127 +1268,6 @@ function FocusSlot({
   );
 }
 
-function FullscreenCardViewer({
-  card,
-  onFlip,
-  onClose,
-}: {
-  card: ClueCard;
-  onFlip: () => void;
-  onClose: () => void;
-}) {
-  const app = useAppState();
-  const palette = useTheme();
-  const showBack = card.hasBack && app.cardView(card.cardId).showBack;
-  const src = resolveImageSource(cardImageSource(app, card.cardId, showBack ? 'back' : 'front'));
-
-  const scale = useSharedValue(1);
-  const savedScale = useSharedValue(1);
-  const tx = useSharedValue(0);
-  const ty = useSharedValue(0);
-  const presentation = useSharedValue(0);
-
-  useEffect(() => {
-    presentation.value = withTiming(1, { duration: 260, easing: MOTION.easeIos });
-  }, [presentation]);
-  useEffect(() => {
-    app.toggleImmersive(true);
-    return () => app.toggleImmersive(false);
-  }, [app]);
-  const closeStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(scale.value, [1.05, 1.2], [1, 0], Extrapolation.CLAMP),
-    pointerEvents: scale.value > 1.05 ? 'none' : 'auto',
-  }));
-
-  const presentationStyle = useAnimatedStyle(() => ({
-    opacity: presentation.value,
-    transform: [{ scale: 0.94 + presentation.value * 0.06 }],
-  }));
-
-  const closeViewer = () => {
-    presentation.value = withTiming(0, { duration: 190, easing: MOTION.easeIos }, (finished) => {
-      if (finished) runOnJS(onClose)();
-    });
-  };
-
-  const pinch = Gesture.Pinch()
-    .onUpdate((e) => {
-      scale.value = Math.min(4, Math.max(1, savedScale.value * e.scale));
-    })
-    .onEnd(() => {
-      savedScale.value = scale.value;
-      if (scale.value <= 1.02) {
-        scale.value = withSpring(1);
-        savedScale.value = 1;
-        tx.value = withSpring(0);
-        ty.value = withSpring(0);
-      }
-    });
-
-  const pan = Gesture.Pan()
-    .onUpdate((e) => {
-      if (scale.value > 1.05) {
-        tx.value = e.translationX;
-        ty.value = e.translationY;
-      } else {
-        ty.value = e.translationY;
-      }
-    })
-    .onEnd((e) => {
-      if (scale.value <= 1.05 && (Math.abs(e.translationY) > 120 || Math.abs(e.velocityY) > 850)) {
-        runOnJS(closeViewer)();
-        return;
-      }
-      if (scale.value <= 1.05) {
-        ty.value = withSpring(0);
-      }
-    });
-
-  const longPress = Gesture.LongPress()
-    .minDuration(420)
-    .onStart(() => {
-      runOnJS(onFlip)();
-    });
-  const tap = Gesture.Tap().maxDuration(260).maxDistance(10).onEnd((_event, success) => {
-    if (!success) return;
-    if (scale.value <= 1.05) {
-      runOnJS(closeViewer)();
-    } else {
-      savedScale.value = 1;
-      scale.value = withTiming(1, { duration: 240, easing: MOTION.easeIos });
-      tx.value = withTiming(0, { duration: 240, easing: MOTION.easeIos });
-      ty.value = withTiming(0, { duration: 240, easing: MOTION.easeIos });
-    }
-  });
-
-  const imgStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
-  }));
-
-  return (
-    <Animated.View style={[styles.viewerRoot, presentationStyle]}>
-      <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(longPress, tap))}>
-        <Animated.View style={[styles.viewerStage, imgStyle]}>
-          <NightFilterImage
-            source={src}
-            nightMode={app.night}
-            contentFit="contain"
-            style={styles.viewerImg}
-          />
-        </Animated.View>
-      </GestureDetector>
-
-      <Animated.View style={[styles.viewerClose, closeStyle]}>
-        <Pressable onPress={closeViewer}>
-          <GlassSurface borderRadius={18} style={styles.viewerCloseGlass}>
-            <AppIcon name="x" size={18} color={palette.ink} />
-          </GlassSurface>
-        </Pressable>
-      </Animated.View>
-    </Animated.View>
-  );
-}
-
 const styles = StyleSheet.create({
   root: {
     flex: 1,
@@ -1631,35 +1538,5 @@ const styles = StyleSheet.create({
     borderRadius: 19,
     justifyContent: 'center',
     zIndex: 1000,
-  },
-  viewerRoot: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(10, 4, 6, 0.96)',
-    zIndex: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewerStage: {
-    width: '90%',
-    height: '88%',
-  },
-  viewerImg: {
-    width: '100%',
-    height: '100%',
-  },
-  viewerClose: {
-    position: 'absolute',
-    top: 20,
-    right: 20,
-  },
-  viewerCloseGlass: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

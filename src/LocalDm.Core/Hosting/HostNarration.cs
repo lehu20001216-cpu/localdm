@@ -1,7 +1,9 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
+using LocalDm.Core.Tablet;
 
 namespace LocalDm.Core.Hosting;
 
@@ -102,9 +104,10 @@ public static class HostNarration
         Session session,
         string userText,
         DmConversation? conversation = null,
-        string? modelId = null)
+        string? modelId = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
-        var task = $"【玩家刚才说】\n{userText}";
+        var task = FormatAskTask(userText, attachedCards);
 
         return BuildConversation(package, session, task, conversation, modelId);
     }
@@ -116,7 +119,8 @@ public static class HostNarration
         string roleId,
         IReadOnlyList<MagpieMessage> privateHistory,
         string userText,
-        string? modelId = null)
+        string? modelId = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(session);
@@ -159,10 +163,15 @@ public static class HostNarration
         messages.AddRange(privateHistory
             .Where(message => message.Role is "user" or "assistant")
             .Select(message => new MagpieMessage { Role = message.Role, Content = message.Content }));
+        var attachedSection = FormatAttachedCardsSection(attachedCards);
+        var situation = BuildCurrentSituation(package, session, modelId, privateRoleId: roleId);
+        var userContent = string.IsNullOrEmpty(attachedSection)
+            ? $"{situation}\n【角色】{roleId}\n【玩家私聊】\n{userText}"
+            : $"{situation}\n【角色】{roleId}\n{attachedSection}\n【玩家私聊】\n{userText}";
         messages.Add(new MagpieMessage
         {
             Role = "user",
-            Content = $"{BuildCurrentSituation(package, session, modelId)}\n【角色】{roleId}\n【玩家私聊】\n{userText}",
+            Content = userContent,
         });
         return MergeAdjacent(messages);
     }
@@ -190,10 +199,36 @@ public static class HostNarration
         Session session,
         string userText,
         string? memo,
-        string? modelId = null)
+        string? modelId = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
-        var task = $"【玩家刚才说】\n{userText}";
+        var task = FormatAskTask(userText, attachedCards);
         return BuildFinalUserMessage(package, session, task, memo, modelId);
+    }
+
+    private static string FormatAskTask(string userText, IReadOnlyList<ClueCardRef>? attachedCards)
+    {
+        var attachedSection = FormatAttachedCardsSection(attachedCards);
+        return string.IsNullOrEmpty(attachedSection)
+            ? $"【玩家刚才说】\n{userText}"
+            : $"{attachedSection}\n【玩家刚才说】\n{userText}";
+    }
+
+    private static string FormatAttachedCardsSection(IReadOnlyList<ClueCardRef>? attachedCards)
+    {
+        if (attachedCards is null || attachedCards.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder();
+        builder.AppendLine("【玩家附带的线索卡】");
+        foreach (var card in attachedCards)
+        {
+            builder.AppendLine($"- {card.Label}（id={card.CardId}）");
+        }
+
+        return builder.ToString().TrimEnd();
     }
 
     /// <summary>
@@ -436,7 +471,11 @@ public static class HostNarration
     /// 当前局面：随局面变化的内容都放在这里，随最后一条 user 消息发给模型。
     /// system 里不放这些：换了环节就换 system，前缀缓存会整段失效。
     /// </summary>
-    private static string BuildCurrentSituation(ScriptPackage package, Session session, string? modelId)
+    private static string BuildCurrentSituation(
+        ScriptPackage package,
+        Session session,
+        string? modelId,
+        string? privateRoleId = null)
     {
         var builder = new StringBuilder();
         var currentPhaseIndex = package.Phases.ToList().FindIndex(p => p.PhaseId == session.CurrentPhaseId);
@@ -466,11 +505,75 @@ public static class HostNarration
         var ledger = session.EpistemicLedger;
         builder.AppendLine("【公开认知账本】");
         builder.AppendLine($"已翻开的公开线索卡 ID：{(ledger.PubliclyOpenedCardIds.Count == 0 ? "无" : string.Join("、", ledger.PubliclyOpenedCardIds.OrderBy(id => id, StringComparer.Ordinal)))}");
+        if (string.IsNullOrEmpty(privateRoleId))
+        {
+            builder.AppendLine($"各角色已点开查看的线索卡：{FormatAllRoleInspectedCards(package, ledger.CardInspectedByRole)}");
+        }
+        else
+        {
+            builder.AppendLine($"你已点开查看的线索卡：{FormatRoleInspectedCards(package, ledger.CardInspectedByRole, privateRoleId)}");
+        }
+
         builder.AppendLine($"角色本已拆封页数：{(ledger.RoleBookProgressByRole.Count == 0 ? "无" : string.Join("、", ledger.RoleBookProgressByRole.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => $"{item.Key}：{item.Value} 页")))}");
         builder.AppendLine($"当前环节已进行：{ledger.PhaseElapsedSeconds.ToString(CultureInfo.InvariantCulture)} 秒");
         builder.AppendLine($"桌上明确事实：{(ledger.DeclaredFacts.IsDefaultOrEmpty ? "无" : string.Join("；", ledger.DeclaredFacts))}");
 
         return builder.ToString();
+    }
+
+    private static string FormatAllRoleInspectedCards(
+        ScriptPackage package,
+        ImmutableDictionary<string, ImmutableHashSet<string>>? inspectedByRole)
+    {
+        if (inspectedByRole is null || inspectedByRole.Count == 0)
+        {
+            return "无";
+        }
+
+        var entries = inspectedByRole
+            .Where(item => !string.IsNullOrWhiteSpace(item.Key) && item.Value is { Count: > 0 })
+            .OrderBy(item => item.Key, StringComparer.Ordinal)
+            .Select(item => $"{item.Key}：{FormatCardIdList(package, item.Value)}")
+            .ToArray();
+        return entries.Length == 0 ? "无" : string.Join("；", entries);
+    }
+
+    private static string FormatRoleInspectedCards(
+        ScriptPackage package,
+        ImmutableDictionary<string, ImmutableHashSet<string>>? inspectedByRole,
+        string roleId)
+    {
+        if (inspectedByRole is null
+            || !inspectedByRole.TryGetValue(roleId, out var cards)
+            || cards is null
+            || cards.Count == 0)
+        {
+            return "无";
+        }
+
+        return FormatCardIdList(package, cards);
+    }
+
+    private static string FormatCardIdList(ScriptPackage package, IEnumerable<string> cardIds)
+    {
+        var formatted = cardIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .Select(id => FormatCardLabel(package, id))
+            .ToArray();
+        return formatted.Length == 0 ? "无" : string.Join("、", formatted);
+    }
+
+    private static string FormatCardLabel(ScriptPackage package, string cardId)
+    {
+        if (package.Tablet?.Cards is { } cards
+            && cards.TryGetValue(cardId, out var card)
+            && !string.IsNullOrWhiteSpace(card.DisplayName))
+        {
+            return $"{card.DisplayName}（id={cardId}）";
+        }
+
+        return cardId;
     }
 
     /// <summary>

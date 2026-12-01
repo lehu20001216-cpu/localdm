@@ -18,6 +18,8 @@ public enum TabletSayCode
     Proposed,
     NotAdmin,
     StaleSession,
+    InvalidCard,
+    CardForbidden,
 }
 
 /// <summary>
@@ -44,8 +46,16 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     /// <summary>
     /// 校验发言规则并提交给主持宿主。
     /// </summary>
-    public async Task<TabletSayResult> SayAsync(string? sessionKey, string? text, string? speakerMode = null,
-        TabletTaskIdentity? capturedIdentity = null)
+    public Task<TabletSayResult> SayAsync(string? sessionKey, string? text, string? speakerMode = null,
+        TabletTaskIdentity? capturedIdentity = null) =>
+        SayAsync(sessionKey, text, speakerMode, capturedIdentity, attachedCardIds: null);
+
+    public async Task<TabletSayResult> SayAsync(
+        string? sessionKey,
+        string? text,
+        string? speakerMode,
+        TabletTaskIdentity? capturedIdentity,
+        IReadOnlyList<string>? attachedCardIds)
     {
         if (string.IsNullOrEmpty(sessionKey))
         {
@@ -87,6 +97,24 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
             return new TabletSayResult(TabletSayCode.TooLong, 400, "TOO_LONG", "单条最多 300 字。", Task.CompletedTask);
         }
 
+        var (package, session) = (source as ISessionSnapshotReader)?.ReadCurrentSessionSnapshot() ?? (null, null);
+        var attachment = ChatBlockSanitizer.ValidatePlayerAttachments(
+            attachedCardIds,
+            new ChatBlockSanitizationContext
+            {
+                Content = state.Content,
+                Package = package,
+                Session = session,
+                IsPrivate = false,
+                RoleId = roleId,
+                HasCardGrant = state.HasCardGrant,
+            });
+        if (!attachment.Ok)
+        {
+            var code = attachment.HttpStatus == 403 ? TabletSayCode.CardForbidden : TabletSayCode.InvalidCard;
+            return new TabletSayResult(code, attachment.HttpStatus, attachment.Code, attachment.Message, Task.CompletedTask);
+        }
+
         if (speech.IsBusy)
         {
             return new TabletSayResult(TabletSayCode.Busy, 409, "BUSY", "主持正在回应", Task.CompletedTask);
@@ -113,9 +141,16 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
         TabletSpeechAck ack;
         try
         {
-            ack = await speech.SubmitAsync(speakerName, trimmed,
-                liveSessionId => state.IsTaskIdentityCurrent(identity, sessionKey, liveSessionId,
-                    requireLiveSession: source is IAuthoritativeSessionSource, requiresAdmin: useAllSpeaker));
+            bool IsCurrentSession(string? liveSessionId) => state.IsTaskIdentityCurrent(
+                identity,
+                sessionKey,
+                liveSessionId,
+                requireLiveSession: source is IAuthoritativeSessionSource,
+                requiresAdmin: useAllSpeaker);
+
+            ack = attachment.Cards.Count > 0
+                ? await speech.SubmitAsync(speakerName, trimmed, attachment.Cards, IsCurrentSession)
+                : await speech.SubmitAsync(speakerName, trimmed, IsCurrentSession);
         }
         catch
         {

@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -57,7 +59,8 @@ public static partial class TabletWebHost
                     options: UiJson);
             }
 
-            var result = await service.ReplyAsync(key, identity, request?.Text, context.RequestAborted);
+            var attachedCardIds = NormalizeAttachedCards(request?.AttachedCardIds, request?.AttachedCardId);
+            var result = await service.ReplyAsync(key, identity, request?.Text, attachedCardIds, context.RequestAborted);
             return Results.Json(new
             {
                 ok = result.Ok,
@@ -71,13 +74,26 @@ public static partial class TabletWebHost
         });
     }
 
-    private static object ToWireMessage(PrivateMessage message) => new
-    {
-        sequence = message.Sequence,
-        role = message.Role == PrivateMessageRole.User ? "user" : "assistant",
-        text = message.Content,
-        createdAt = message.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-    };
+    private static WireWhisperMessage ToWireMessage(PrivateMessage message) => new(
+        message.Sequence,
+        message.Role == PrivateMessageRole.User ? "user" : "assistant",
+        message.Content,
+        message.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        message.Blocks);
 
-    private sealed record WhisperRequest(string? Text, string? SessionId, int? Generation, string? RoleId);
+    private sealed record WireWhisperMessage(
+        long Sequence,
+        string Role,
+        string Text,
+        string CreatedAt,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<ChatMessageBlock>? Blocks = null);
+
+    private sealed record WhisperRequest(
+        string? Text,
+        string? SessionId,
+        int? Generation,
+        string? RoleId,
+        IReadOnlyList<string>? AttachedCardIds = null,
+        string? AttachedCardId = null);
 }

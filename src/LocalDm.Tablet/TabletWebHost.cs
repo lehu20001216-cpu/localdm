@@ -15,6 +15,7 @@ public static partial class TabletWebHost
     private static readonly JsonSerializerOptions UiJson = new(JsonSerializerDefaults.Web)
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        AllowOutOfOrderMetadataProperties = true,
         Converters = { new JsonStringEnumConverter() },
     };
 
@@ -347,6 +348,90 @@ public static partial class TabletWebHost
                 TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
                 TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
                 _ => Results.NotFound(),
+            };
+        });
+
+        // 按角色记录单人实际点开查看线索卡的回执：只记入 CardInspectedByRole[roleId]，绝不升级写入 PubliclyOpenedCardIds。
+        app.MapPost("/tablet/cards/{cardId}/inspect", async (string cardId, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            if (string.IsNullOrWhiteSpace(cardId)
+                || cardId.Contains('/')
+                || cardId.Contains('\\')
+                || cardId.Contains(".."))
+            {
+                return Results.NotFound();
+            }
+
+            var (valid, body) = await TryReadCardInspectRequestAsync(context.Request, context.RequestAborted);
+            if (!valid || body is null)
+            {
+                return Results.BadRequest();
+            }
+
+            var inspectSource = string.IsNullOrEmpty(body.Source) ? "cards" : body.Source;
+            var (liveId, status, roleId, claimEpoch, generation, reason) = await InvokeWithAuthoritativeSessionAsync(
+                source,
+                currentSessionId =>
+                {
+                    var prepStatus = state.PrepareCardInspect(
+                        key,
+                        cardId,
+                        currentSessionId,
+                        requireLiveSession: source is IEpistemicLedgerWriter,
+                        body.ClaimEpoch,
+                        body.SessionId,
+                        body.Generation,
+                        out var preparedRoleId,
+                        out var preparedClaimEpoch,
+                        out var preparedGeneration,
+                        out var preparedLiveId,
+                        out var prepReason);
+                    return (preparedLiveId, prepStatus, preparedRoleId, preparedClaimEpoch, preparedGeneration, prepReason);
+                },
+                context.RequestAborted);
+
+            if (status != TabletSpikeState.CardInspectStatus.Ready)
+            {
+                return status switch
+                {
+                    TabletSpikeState.CardInspectStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                    TabletSpikeState.CardInspectStatus.Conflict => Results.Conflict(new { ok = false, reason }),
+                    _ => Results.NotFound(),
+                };
+            }
+
+            var commitResult = await state.CommitPreparedCardInspectAsync(
+                key,
+                cardId,
+                roleId,
+                claimEpoch,
+                generation,
+                liveId,
+                async () => source is not IEpistemicLedgerWriter ledgerWriter
+                    || await ledgerWriter.RecordCardInspectedByRoleAsync(liveId, roleId, cardId, CancellationToken.None),
+                context.RequestAborted);
+
+            return commitResult switch
+            {
+                TabletSpikeState.CardInspectCommitResult.RoleChanged =>
+                    Results.Conflict(new { ok = false, reason = "StaleClaimEpoch" }),
+                TabletSpikeState.CardInspectCommitResult.PersistenceFailed =>
+                    Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+                _ => Results.Json(new
+                {
+                    ok = true,
+                    cardId,
+                    roleId,
+                    source = inspectSource,
+                    inspected = true,
+                    claimEpoch,
+                }, options: UiJson),
             };
         });
 
@@ -769,19 +854,18 @@ public static partial class TabletWebHost
                 generation = liveIdentity.Generation,
                 resyncRequired,
                 phase = new { id = snapshot.PhaseId, title = snapshot.PhaseTitle },
-                messages = snapshot.Messages.Select(m => new
-                {
-                    sequence = m.Sequence,
-                    messageId = m.MessageId,
-                    author = m.Author.ToString(),
-                    kind = m.Kind.ToString(),
-                    text = m.Text,
-                    createdAt = m.CreatedAt.ToString("O"),
-                }),
+                messages = snapshot.Messages.Select(m => new WirePublicMessage(
+                    m.Sequence,
+                    m.MessageId,
+                    m.Author.ToString(),
+                    m.Kind.ToString(),
+                    m.Text,
+                    m.CreatedAt.ToString("O"),
+                    m.Blocks)),
                 nextSequence = snapshot.NextSequence,
                 host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking },
                 cardViews,
-            });
+            }, UiJson);
         });
 
         app.MapGet("/tablet/ui", async (
@@ -1064,8 +1148,101 @@ public static partial class TabletWebHost
         string? SessionId,
         int? Generation);
 
-    private sealed record SayRequest(string? Text, string? SpeakerMode = null,
-        string? SessionId = null, int? Generation = null, string? RoleId = null);
+    private static readonly CardInspectRequest DefaultCardInspectRequest = new();
+
+    private static async Task<(bool Valid, CardInspectRequest? Request)> TryReadCardInspectRequestAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.ContentLength is 0)
+        {
+            return (true, DefaultCardInspectRequest);
+        }
+
+        using var reader = new StreamReader(request.Body, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        var raw = await reader.ReadToEndAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (true, DefaultCardInspectRequest);
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Deserialize<CardInspectRequest>(raw, UiJson);
+            if (payload is null)
+            {
+                return (true, DefaultCardInspectRequest);
+            }
+
+            if (payload.Source is not null && payload.Source is not ("chat" or "whisper" or "cards"))
+            {
+                return (false, null);
+            }
+
+            if (payload.ClaimEpoch is < 0 || payload.Generation is < 0)
+            {
+                return (false, null);
+            }
+
+            return (true, payload);
+        }
+        catch (JsonException)
+        {
+            return (false, null);
+        }
+    }
+
+    private sealed record CardInspectRequest(
+        string? Source = null,
+        long? ClaimEpoch = null,
+        string? SessionId = null,
+        int? Generation = null);
+
+    internal static IReadOnlyList<string>? NormalizeAttachedCards(IReadOnlyList<string>? cardIds, string? cardId)
+    {
+        if ((cardIds is null || cardIds.Count == 0) && string.IsNullOrWhiteSpace(cardId))
+        {
+            return null;
+        }
+
+        var list = new List<string>();
+        if (cardIds is not null)
+        {
+            foreach (var id in cardIds)
+            {
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    list.Add(id);
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(cardId))
+        {
+            list.Add(cardId);
+        }
+
+        return list.Count > 0 ? list : null;
+    }
+
+    private sealed record WirePublicMessage(
+        long Sequence,
+        string MessageId,
+        string Author,
+        string Kind,
+        string Text,
+        string CreatedAt,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<ChatMessageBlock>? Blocks = null);
+
+    private sealed record SayRequest(
+        string? Text,
+        string? SpeakerMode = null,
+        string? SessionId = null,
+        int? Generation = null,
+        string? RoleId = null,
+        IReadOnlyList<string>? AttachedCardIds = null,
+        string? AttachedCardId = null);
 
     private sealed class NoTabletFlow : ITabletFlow
     {

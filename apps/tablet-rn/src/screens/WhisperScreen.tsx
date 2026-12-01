@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   Platform,
@@ -10,6 +10,8 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
@@ -18,12 +20,16 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
+import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
+import { ClueAttachButton, ClueAttachmentTray } from '../components/ClueAttachmentControl';
+import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { renderMarkdownBold } from '../components/markdownText';
+import { useAndroidBack } from '../components/androidSystemUi';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
-import type { PrivateMessage } from '../data/models';
+import type { ClueCard, PrivateMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
@@ -57,10 +63,29 @@ export function WhisperScreen() {
   }));
 
   const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
+  const isNearBottomRef = useRef(true);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attachedCardId, setAttachedCardId] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [viewerState, setViewerState] = useState<{ cards: readonly ClueCard[]; initialIndex: number } | null>(null);
   const mountedRef = useRef(true);
+
+  const availableCards = useMemo(
+    () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
+    [app.catalog.cards],
+  );
+  const canAttachCard = Boolean(app.myRoleId) && availableCards.length > 0;
+  const selectedCard = useMemo(
+    () => (attachedCardId ? availableCards.find((c) => c.cardId === attachedCardId) ?? null : null),
+    [attachedCardId, availableCards],
+  );
+
+  useAndroidBack(50, pickerOpen, () => {
+    setPickerOpen(false);
+    return true;
+  });
 
   useEffect(() => () => {
     mountedRef.current = false;
@@ -70,11 +95,28 @@ export function WhisperScreen() {
     setDraft('');
     setError(null);
     setSending(false);
+    setAttachedCardId(null);
+    setPickerOpen(false);
+    isNearBottomRef.current = true;
   }, [app.sessionId, app.generation, app.myRoleId]);
 
   useEffect(() => {
-    scrollRef.current?.scrollToEnd({ animated: true });
+    if (attachedCardId && !selectedCard) {
+      setAttachedCardId(null);
+    }
+  }, [attachedCardId, selectedCard]);
+
+  useEffect(() => {
+    if (isNearBottomRef.current) {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }
   }, [app.whisperMessages.length]);
+
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
+    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    isNearBottomRef.current = distanceFromBottom <= 80;
+  };
 
   const handleSend = async () => {
     const trimmed = draft.trim();
@@ -82,12 +124,18 @@ export function WhisperScreen() {
     const identity = captureTaskIdentity(app);
     setSending(true);
     setError(null);
-    const result = await app.whisper(trimmed);
+    const result = selectedCard
+      ? await app.whisper(trimmed, { attachedCardId: selectedCard.cardId })
+      : await app.whisper(trimmed);
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
     setSending(false);
     if (result.ok) {
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       setDraft('');
+      setAttachedCardId(null);
+      setPickerOpen(false);
+      isNearBottomRef.current = true;
+      scrollRef.current?.scrollToEnd({ animated: true });
     } else {
       setError(result.message);
     }
@@ -117,6 +165,8 @@ export function WhisperScreen() {
             justifyContent: hasMessages ? 'flex-end' : 'center',
           },
         ]}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
       >
         {!hasMessages ? (
@@ -131,7 +181,11 @@ export function WhisperScreen() {
         ) : null}
 
         {app.whisperMessages.map((message) => (
-          <WhisperMessageRow key={message.sequence} message={message} />
+          <WhisperMessageRow
+            key={message.sequence}
+            message={message}
+            onOpenCards={(cards, initialIndex) => setViewerState({ cards, initialIndex })}
+          />
         ))}
       </ScrollView>
 
@@ -143,7 +197,26 @@ export function WhisperScreen() {
           </View>
         ) : null}
 
+        {canAttachCard ? (
+          <ClueAttachmentTray
+            cards={availableCards}
+            selectedCard={selectedCard}
+            pickerOpen={pickerOpen}
+            onSelectCard={setAttachedCardId}
+            onClearCard={() => setAttachedCardId(null)}
+            onClosePicker={() => setPickerOpen(false)}
+          />
+        ) : null}
+
         <View style={styles.inputRow}>
+          {canAttachCard ? (
+            <ClueAttachButton
+              active={pickerOpen || selectedCard !== null}
+              disabled={sending}
+              onPress={() => setPickerOpen((v) => !v)}
+            />
+          ) : null}
+
           <GlassSurface borderRadius={26} style={styles.fieldGlass}>
             <View style={styles.fieldInner}>
               <TextInput
@@ -181,11 +254,28 @@ export function WhisperScreen() {
           </Pressable>
         </View>
       </Animated.View>
+
+      {viewerState ? (
+        <FullscreenCardViewer
+          cards={viewerState.cards}
+          initialIndex={viewerState.initialIndex}
+          onClose={() => setViewerState(null)}
+          onCardViewed={(cardId) => {
+            void app.inspectCard(cardId, 'whisper');
+          }}
+        />
+      ) : null}
     </View>
   );
 }
 
-function WhisperMessageRow({ message }: { message: PrivateMessage }) {
+function WhisperMessageRow({
+  message,
+  onOpenCards,
+}: {
+  message: PrivateMessage;
+  onOpenCards: (cards: readonly ClueCard[], initialIndex: number) => void;
+}) {
   const palette = useTheme();
   const enter = useSharedValue(0);
 
@@ -198,13 +288,26 @@ function WhisperMessageRow({ message }: { message: PrivateMessage }) {
     transform: [{ translateY: (1 - enter.value) * 14 }],
   }));
 
+  const hasBlocks = Boolean(message.blocks && message.blocks.length > 0);
+
   if (message.role === 'assistant') {
     return (
       <Animated.View style={[styles.hostMsgWrap, animStyle]}>
         <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
-        <Text style={[styles.hostMsgText, { color: palette.ink }]}>
-          {renderMarkdownBold(message.text, palette.ink)}
-        </Text>
+        {hasBlocks ? (
+          <ChatMessageBlocks
+            blocks={message.blocks!}
+            source="whisper"
+            isHost
+            textStyle={[styles.hostMsgText, { color: palette.ink }]}
+            textColor={palette.ink}
+            onOpenCards={onOpenCards}
+          />
+        ) : (
+          <Text style={[styles.hostMsgText, { color: palette.ink }]}>
+            {renderMarkdownBold(message.text, palette.ink)}
+          </Text>
+        )}
       </Animated.View>
     );
   }
@@ -213,7 +316,18 @@ function WhisperMessageRow({ message }: { message: PrivateMessage }) {
     <Animated.View style={[styles.meMsgWrap, animStyle]}>
       <Text style={[styles.msgMeta, { color: palette.ink3, textAlign: 'right' }]}>我</Text>
       <View style={[styles.meBubble, { backgroundColor: palette.high }]}>
-        <Text style={[styles.meText, { color: palette.ink }]}>{message.text}</Text>
+        {hasBlocks ? (
+          <ChatMessageBlocks
+            blocks={message.blocks!}
+            source="whisper"
+            isHost={false}
+            textStyle={[styles.meText, { color: palette.ink }]}
+            textColor={palette.ink}
+            onOpenCards={onOpenCards}
+          />
+        ) : (
+          <Text style={[styles.meText, { color: palette.ink }]}>{message.text}</Text>
+        )}
       </View>
     </Animated.View>
   );
@@ -243,7 +357,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     gap: 18,
     paddingTop: 12,
-    paddingBottom: 12,
+    paddingBottom: 24,
   },
   emptyWrap: {
     alignItems: 'center',

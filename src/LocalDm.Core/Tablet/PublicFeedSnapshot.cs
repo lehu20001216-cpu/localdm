@@ -51,3 +51,9 @@ public interface IAuthoritativeSessionSource
     Task<T> InvokeWithLiveSessionAsync<T>(Func<string, bool, T> action, CancellationToken cancellationToken) =>
         InvokeWithCurrentSessionAsync(sessionId => action(sessionId, false), cancellationToken);
 }
+
+/// <summary>为平板服务端校验块权限提供当前剧本与对局快照（已发放材料等）。</summary>
+public interface ISessionSnapshotReader
+{
+    (LocalDm.Core.Domain.ScriptPackage? Package, LocalDm.Core.Domain.Session? Session) ReadCurrentSessionSnapshot();
+}

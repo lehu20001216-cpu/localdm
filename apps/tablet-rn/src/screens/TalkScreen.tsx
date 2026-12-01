@@ -7,7 +7,7 @@ import {
 } from 'expo-audio';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Keyboard,
@@ -16,7 +16,10 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
@@ -30,13 +33,17 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
+import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
+import { ClueAttachButton, ClueAttachmentTray } from '../components/ClueAttachmentControl';
+import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { renderMarkdownBold } from '../components/markdownText';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { useAndroidBack } from '../components/androidSystemUi';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
-import type { PublicMessage } from '../data/models';
+import type { ClueCard, PublicMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
 import { finishVoiceInputTask } from '../data/voiceInputTask';
 import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
@@ -78,10 +85,16 @@ export function TalkScreen() {
     bottom: talkInputBottom(androidKeyboardVisible, keyboardInset.value),
   }));
   const palette = useTheme();
+  const { width } = useWindowDimensions();
+  const horizontalPad = Math.max(24, (width - 860) / 2);
   const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
+  const isNearBottomRef = useRef(true);
 
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [attachedCardId, setAttachedCardId] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [viewerState, setViewerState] = useState<{ cards: readonly ClueCard[]; initialIndex: number } | null>(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceInsertion, setVoiceInsertion] = useState<{ before: string; after: string } | null>(null);
@@ -128,10 +141,43 @@ export function TalkScreen() {
   }, []);
 
   const locked = app.hostBusy || sending;
+  const availableCards = useMemo(
+    () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
+    [app.catalog.cards],
+  );
+  const canAttachCard = Boolean(app.myRoleId) && availableCards.length > 0;
+  const selectedCard = useMemo(
+    () => (attachedCardId ? availableCards.find((c) => c.cardId === attachedCardId) ?? null : null),
+    [attachedCardId, availableCards],
+  );
+
+  useAndroidBack(50, pickerOpen, () => {
+    setPickerOpen(false);
+    return true;
+  });
 
   useEffect(() => {
-    scrollRef.current?.scrollToEnd({ animated: true });
+    setAttachedCardId(null);
+    setPickerOpen(false);
+  }, [app.sessionId, app.generation, app.myRoleId]);
+
+  useEffect(() => {
+    if (attachedCardId && !selectedCard) {
+      setAttachedCardId(null);
+    }
+  }, [attachedCardId, selectedCard]);
+
+  useEffect(() => {
+    if (isNearBottomRef.current) {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }
   }, [app.messages.length]);
+
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
+    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    isNearBottomRef.current = distanceFromBottom <= 80;
+  };
 
   const showTip = (msg: string) => {
     if (!mountedRef.current) return;
@@ -147,13 +193,20 @@ export function TalkScreen() {
     if (!trimmed || locked || voiceActive || voiceBusy) return;
     const identity = captureTaskIdentity(app);
     setSending(true);
-    const res = await app.say(trimmed, { asAll: app.isAdmin && app.speakerAll });
+    const res = await app.say(trimmed, {
+      asAll: app.isAdmin && app.speakerAll,
+      ...(selectedCard ? { attachedCardId: selectedCard.cardId } : {}),
+    });
     setSending(false);
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
     if (res.ok) {
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       updateDraft('');
       setVoiceInsertion(null);
+      setAttachedCardId(null);
+      setPickerOpen(false);
+      isNearBottomRef.current = true;
+      scrollRef.current?.scrollToEnd({ animated: true });
     } else {
       showTip(res.message);
     }
@@ -384,10 +437,17 @@ export function TalkScreen() {
       <ScrollView
         ref={scrollRef as never}
         style={styles.talkScroll}
-        contentContainerStyle={styles.talkContent}
+        contentContainerStyle={[styles.talkContent, { paddingHorizontal: horizontalPad }]}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
       >
         {app.messages.map((m) => (
-          <MessageRow key={`${m.sequence}-${m.text.slice(0, 8)}`} message={m} />
+          <MessageRow
+            key={`${m.sequence}-${m.text.slice(0, 8)}`}
+            message={m}
+            onOpenCards={(cards, initialIndex) => setViewerState({ cards, initialIndex })}
+          />
         ))}
       </ScrollView>
 
@@ -399,6 +459,17 @@ export function TalkScreen() {
 
       {/* 输入栏（在底部胶囊正上方） */}
       <Animated.View style={[styles.inputWrap, inputLiftStyle]}>
+        {canAttachCard ? (
+          <ClueAttachmentTray
+            cards={availableCards}
+            selectedCard={selectedCard}
+            pickerOpen={pickerOpen}
+            onSelectCard={setAttachedCardId}
+            onClearCard={() => setAttachedCardId(null)}
+            onClosePicker={() => setPickerOpen(false)}
+          />
+        ) : null}
+
         <View style={styles.inputRow}>
           {app.isAdmin ? (
             <GlassSurface borderRadius={22} style={{ padding: 2 }}>
@@ -412,6 +483,14 @@ export function TalkScreen() {
                 onChange={(v) => app.setSpeakerAll(v === 'all')}
               />
             </GlassSurface>
+          ) : null}
+
+          {canAttachCard ? (
+            <ClueAttachButton
+              active={pickerOpen || selectedCard !== null}
+              disabled={locked || voiceActive || voiceBusy}
+              onPress={() => setPickerOpen((v) => !v)}
+            />
           ) : null}
 
           <GlassSurface borderRadius={26} style={styles.fieldGlass}>
@@ -509,6 +588,8 @@ export function TalkScreen() {
             </Pressable>
           ) : (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="发送"
               disabled={locked || voiceActive || voiceBusy || draft.trim().length === 0}
               onPress={() => void handleSend()}
               style={[
@@ -525,6 +606,17 @@ export function TalkScreen() {
           )}
         </View>
       </Animated.View>
+
+      {viewerState ? (
+        <FullscreenCardViewer
+          cards={viewerState.cards}
+          initialIndex={viewerState.initialIndex}
+          onClose={() => setViewerState(null)}
+          onCardViewed={(cardId) => {
+            void app.inspectCard(cardId, 'chat');
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -561,7 +653,13 @@ function WaveBar({ peak, delay, color }: { peak: number; delay: number; color: s
   return <Animated.View style={[styles.waveBar, { backgroundColor: color }, style]} />;
 }
 
-function MessageRow({ message }: { message: PublicMessage }) {
+function MessageRow({
+  message,
+  onOpenCards,
+}: {
+  message: PublicMessage;
+  onOpenCards: (cards: readonly ClueCard[], initialIndex: number) => void;
+}) {
   const palette = useTheme();
   const enter = useSharedValue(0);
 
@@ -584,14 +682,26 @@ function MessageRow({ message }: { message: PublicMessage }) {
     );
   }
 
+  const hasBlocks = Boolean(message.blocks && message.blocks.length > 0);
   const isHost = message.author === 'Host';
   if (isHost) {
     return (
       <Animated.View style={[styles.hostMsgWrap, animStyle]}>
         <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
-        <Text style={[styles.hostMsgText, { color: palette.ink }]}>
-          {renderMarkdownBold(message.text, palette.ink)}
-        </Text>
+        {hasBlocks ? (
+          <ChatMessageBlocks
+            blocks={message.blocks!}
+            source="chat"
+            isHost
+            textStyle={[styles.hostMsgText, { color: palette.ink }]}
+            textColor={palette.ink}
+            onOpenCards={onOpenCards}
+          />
+        ) : (
+          <Text style={[styles.hostMsgText, { color: palette.ink }]}>
+            {renderMarkdownBold(message.text, palette.ink)}
+          </Text>
+        )}
       </Animated.View>
     );
   }
@@ -600,7 +710,18 @@ function MessageRow({ message }: { message: PublicMessage }) {
     <Animated.View style={[styles.meMsgWrap, animStyle]}>
       <Text style={[styles.msgMeta, { color: palette.ink3, textAlign: 'right' }]}>我</Text>
       <View style={[styles.meBubble, { backgroundColor: palette.high }]}>
-        <Text style={[styles.meText, { color: palette.ink }]}>{message.text}</Text>
+        {hasBlocks ? (
+          <ChatMessageBlocks
+            blocks={message.blocks!}
+            source="chat"
+            isHost={false}
+            textStyle={[styles.meText, { color: palette.ink }]}
+            textColor={palette.ink}
+            onOpenCards={onOpenCards}
+          />
+        ) : (
+          <Text style={[styles.meText, { color: palette.ink }]}>{message.text}</Text>
+        )}
       </View>
     </Animated.View>
   );
@@ -618,9 +739,8 @@ const styles = StyleSheet.create({
   talkContent: {
     flexGrow: 1,
     justifyContent: 'flex-end',
-    paddingHorizontal: 160,
     gap: 18,
-    paddingBottom: 12,
+    paddingBottom: 24,
   },
   flowRow: {
     flexDirection: 'row',

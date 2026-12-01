@@ -8,6 +8,7 @@ using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
 using LocalDm.Infrastructure.NativeCli;
+using LocalDm.Tablet;
 
 namespace LocalDm.App.ViewModels;
 
@@ -67,6 +68,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private string _countdownStatus = string.Empty;
 
     public string? PendingCorrectionId { get; private set; }
+    public ITabletContent? TabletContent { get; set; }
+    public Func<string, string, bool>? HasCardGrant { get; set; }
     public bool HasPendingCorrection => _pendingProposal is not null;
     public string PendingCorrectionText => _pendingProposal switch
     {
@@ -1136,9 +1139,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         await AskCoreAsync(text, settings, effort);
     }
 
-    private async Task AskCoreAsync(string text, ToolSettings? selectedSettings = null, string? reasoningEffort = null)
+    private async Task AskCoreAsync(
+        string text,
+        ToolSettings? selectedSettings = null,
+        string? reasoningEffort = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
-        AppendPlayer(text);
+        var playerBlocks = BuildPlayerMessageBlocks(text, attachedCards);
+        AppendPlayer(text, playerBlocks);
 
         var settings = selectedSettings ?? _settingsProvider();
         if (string.IsNullOrWhiteSpace(settings.ModelId))
@@ -1164,7 +1172,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         IReadOnlyList<MagpieMessage>? messages;
         try
         {
-            messages = await PrepareTurnAsync(package, session, text, null, token, settings, reasoningEffort);
+            messages = await PrepareTurnAsync(package, session, text, null, token, settings, reasoningEffort, attachedCards);
         }
         catch
         {
@@ -1186,13 +1194,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await RunTurnAsync(messages, "正在请本机模型回答…", AskPipeline, text, token, settings, reasoningEffort);
+        var memoryUserText = FormatUserMemoryText(text, attachedCards);
+        await RunTurnAsync(messages, "正在请本机模型回答…", AskPipeline, memoryUserText, token, settings, reasoningEffort);
     }
 
     /// <summary>
     /// 平板发言：同步接单，不等整轮结束。必须在 UI 线程调用。
     /// </summary>
-    public TabletSpeechAck SubmitTabletSpeech(string roleName, string text)
+    public TabletSpeechAck SubmitTabletSpeech(string roleName, string text) =>
+        SubmitTabletSpeech(roleName, text, attachedCards: null);
+
+    public TabletSpeechAck SubmitTabletSpeech(string roleName, string text, IReadOnlyList<ClueCardRef>? attachedCards)
     {
         var trimmed = text?.Trim() ?? string.Empty;
         if (trimmed.Length == 0)
@@ -1216,11 +1228,38 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return TabletSpeechAck.Rejected(TabletSpeechOutcome.NoSession);
         }
 
+        IReadOnlyList<ClueCardRef>? verifiedCards = null;
+        if (attachedCards is { Count: > 0 })
+        {
+            var content = EffectiveTabletContent(_session.Package);
+            if (content is null)
+            {
+                return TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession);
+            }
+
+            var validation = ChatBlockSanitizer.ValidatePlayerAttachments(
+                attachedCards.Select(c => c.CardId).ToArray(),
+                new ChatBlockSanitizationContext
+                {
+                    Content = content,
+                    Package = _session.Package,
+                    Session = _session.Session,
+                    IsPrivate = false,
+                    HasCardGrant = HasCardGrant,
+                });
+            if (!validation.Ok)
+            {
+                return TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession);
+            }
+
+            verifiedCards = validation.Cards;
+        }
+
         var signed = $"【{roleName}】{trimmed}";
         var route = _router.Route(trimmed);
         if (route.Kind == HostIntentKind.ProposeCommand)
         {
-            AppendPlayer(signed);
+            AppendPlayer(signed, BuildPlayerMessageBlocks(signed, verifiedCards));
             var hint = route.ProposedAction switch
             {
                 PublicAction.Advance => $"{roleName} 提议：进入下一环节。请在电脑上确认后再推进。",
@@ -1231,7 +1270,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return new TabletSpeechAck(TabletSpeechOutcome.Proposed, Task.CompletedTask);
         }
 
-        return new TabletSpeechAck(TabletSpeechOutcome.Accepted, AskCoreAsync(signed));
+        return new TabletSpeechAck(TabletSpeechOutcome.Accepted, AskCoreAsync(signed, attachedCards: verifiedCards));
     }
 
     /// <summary>读取指定角色自己的私聊历史，不接触公屏消息与备忘。</summary>
@@ -1254,12 +1293,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string sessionId,
         string roleId,
         string userText,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
         return await ReplyWhisperCoreAsync(
             sessionId,
             roleId,
             userText,
+            attachedCards,
             static append => append(
                 static () => true,
                 static (isCurrent, commit) =>
@@ -1278,12 +1319,22 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string userText,
         ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
-        ReplyWhisperCoreAsync(sessionId, roleId, userText, commitIfCurrent, cancellationToken);
+        ReplyWhisperCoreAsync(sessionId, roleId, userText, null, commitIfCurrent, cancellationToken);
+
+    public Task<PrivateMessage?> ReplyWhisperForTabletAsync(
+        string sessionId,
+        string roleId,
+        string userText,
+        IReadOnlyList<ClueCardRef>? attachedCards,
+        ConditionalWhisperCommit commitIfCurrent,
+        CancellationToken cancellationToken) =>
+        ReplyWhisperCoreAsync(sessionId, roleId, userText, attachedCards, commitIfCurrent, cancellationToken);
 
     private async Task<PrivateMessage?> ReplyWhisperCoreAsync(
         string sessionId,
         string roleId,
         string userText,
+        IReadOnlyList<ClueCardRef>? attachedCards,
         ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken)
     {
@@ -1300,25 +1351,84 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             throw new DomainRuleException(DomainErrorCode.STORAGE_FAILED, "本局存档不支持私聊记录。");
         }
 
+        var tabletContent = EffectiveTabletContent(package);
+        IReadOnlyList<ClueCardRef>? verifiedCards = null;
+        if (attachedCards is { Count: > 0 })
+        {
+            if (tabletContent is null)
+            {
+                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "当前无法校验附带线索卡。");
+            }
+
+            var validation = ChatBlockSanitizer.ValidatePlayerAttachments(
+                attachedCards.Select(c => c.CardId).ToArray(),
+                new ChatBlockSanitizationContext
+                {
+                    Content = tabletContent,
+                    Package = package,
+                    Session = session,
+                    IsPrivate = true,
+                    RoleId = roleId,
+                    HasCardGrant = HasCardGrant,
+                });
+            if (!validation.Ok)
+            {
+                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, validation.Message);
+            }
+
+            verifiedCards = validation.Cards;
+        }
+
+        var trimmedUserText = userText.Trim();
+        var userBlocks = BuildPlayerMessageBlocks(trimmedUserText, verifiedCards);
+
         var history = await privateStore.ReadPrivateMessagesAsync(session.SessionId, roleId, cancellationToken)
             .ConfigureAwait(false);
         var turns = DmConversation.FromPrivateHistory(history.Select(message => new MagpieMessage
         {
             Role = message.Role == PrivateMessageRole.User ? "user" : "assistant",
-            Content = message.Content,
+            Content = FormatPrivateHistoryContent(message),
         }));
-        var messages = HostNarration.BuildPrivateWhisperMessages(package, session, roleId, turns.Turns, userText, settings.ModelId);
+        var messages = HostNarration.BuildPrivateWhisperMessages(
+            package,
+            session,
+            roleId,
+            turns.Turns,
+            userText,
+            settings.ModelId,
+            verifiedCards);
         var completion = await _director.GenerateWhisperOnlyAsync(
             settings.ModelId,
             messages,
             cancellationToken,
             settings.ModelProvider).ConfigureAwait(false);
 
+        var extraction = HostReplyProtocol.Extract(completion.Content);
+        var assistantBlocks = tabletContent is null
+            ? null
+            : ChatBlockSanitizer.BuildMessageBlocks(
+                extraction.Text,
+                extraction.Blocks,
+                new ChatBlockSanitizationContext
+                {
+                    Content = tabletContent,
+                    Package = package,
+                    Session = session,
+                    IsPrivate = true,
+                    RoleId = roleId,
+                    HasCardGrant = HasCardGrant,
+                });
+        var cleanReply = string.IsNullOrWhiteSpace(extraction.Text)
+            ? (assistantBlocks is not null ? "请查看以下线索。" : "好的。")
+            : extraction.Text;
+
         return await commitIfCurrent((isCurrent, commit) => privateStore.TryAppendPrivateTurnAsync(
             session.SessionId,
             roleId,
-            userText.Trim(),
-            completion.Content,
+            trimmedUserText,
+            cleanReply,
+            userBlocks,
+            assistantBlocks,
             () => whisperSessionGeneration == Volatile.Read(ref _whisperSessionGeneration) && isCurrent(),
             commit,
             cancellationToken)).ConfigureAwait(false);
@@ -1587,7 +1697,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         Session session,
         string? userText,
         HostNarrationIntent? intent,
-        int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null)
+        int token,
+        ToolSettings? selectedSettings = null,
+        string? reasoningEffort = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
         var settings = selectedSettings ?? _settingsProvider();
         var window = settings.ContextWindowTokens;
@@ -1595,7 +1708,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         string NextUserMessage() => intent is { } asked
             ? HostNarration.BuildIntentUserMessage(package, session, asked, _conversation.Memo, settings.ModelId)
-            : HostNarration.BuildAskUserMessage(package, session, userText!, _conversation.Memo, settings.ModelId);
+            : HostNarration.BuildAskUserMessage(package, session, userText!, _conversation.Memo, settings.ModelId, attachedCards);
 
         if (ContextBudget.UsageRatio(_conversation, system, NextUserMessage(), window) >= ContextBudget.AutoCompactRatio)
         {
@@ -1609,7 +1722,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         return intent is { } asked
             ? HostNarration.BuildMessages(package, session, asked, _conversation, settings.ModelId)
-            : HostNarration.BuildAskMessages(package, session, userText!, _conversation, settings.ModelId);
+            : HostNarration.BuildAskMessages(package, session, userText!, _conversation, settings.ModelId, attachedCards);
     }
 
     /// <summary>
@@ -1803,7 +1916,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                var preview = HostProposal.ExtractPreview(rawSoFar);
+                var preview = HostReplyProtocol.ExtractPreview(rawSoFar);
                 if (string.IsNullOrWhiteSpace(preview))
                 {
                     return;
@@ -1880,9 +1993,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var (shown, proposal) = HostProposal.Extract(streamResult.FullText);
-            var hadProtocolLine = !string.Equals(shown, streamResult.FullText, StringComparison.Ordinal);
-            if (string.IsNullOrWhiteSpace(shown) && proposal is null && hadProtocolLine)
+            var extraction = HostReplyProtocol.Extract(streamResult.FullText);
+            var shown = extraction.Text;
+            var proposal = extraction.Proposal;
+            var hadProtocolLine = extraction.HadProtocolLine;
+            if (string.IsNullOrWhiteSpace(shown) && proposal is null && extraction.Blocks.Count == 0 && hadProtocolLine)
             {
                 OfferProposal(null, hadProtocolLine);
                 if (streamingMessage is not null)
@@ -1892,13 +2007,37 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var reply = string.IsNullOrWhiteSpace(shown) ? "好的，请在电脑上确认。" : shown;
-            OfferProposal(proposal, hadProtocolLine);
+            var reply = string.IsNullOrWhiteSpace(shown)
+                ? (proposal is not null ? "好的，请在电脑上确认。" : "请查看以下线索。")
+                : shown;
+            var proposalAccepted = OfferProposal(proposal, hadProtocolLine);
+
+            var rawRichBlocks = new List<ChatMessageBlock>(extraction.Blocks);
+            if (proposal is not null && proposalAccepted)
+            {
+                rawRichBlocks.Add(HostReplyProtocol.ToActionCardBlock(proposal));
+            }
+
+            var tabletContent = EffectiveTabletContent(_session.Package);
+            var blocks = tabletContent is null
+                ? null
+                : ChatBlockSanitizer.BuildMessageBlocks(
+                    reply,
+                    rawRichBlocks,
+                    new ChatBlockSanitizationContext
+                    {
+                        Content = tabletContent,
+                        Package = _session.Package,
+                        Session = _session.Session,
+                        IsPrivate = false,
+                        HasCardGrant = HasCardGrant,
+                    });
 
             ChatMessage message;
             if (streamingMessage is not null)
             {
                 streamingMessage.UpdateStreamingText(reply);
+                streamingMessage.Blocks = blocks;
                 streamingMessage.ReplayCommand = new RelayCommand(
                     () => ReplayMessageAsync(streamingMessage),
                     () => !IsBusy && streamingMessage.CanReplay,
@@ -1910,7 +2049,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
             else
             {
-                message = AppendHost(reply);
+                message = AppendHost(reply, blocks: blocks);
             }
 
             // 请求成功了才写进本局记忆：失败或被停止时这句话不进记忆，玩家可以重发。
@@ -1972,7 +2111,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OfferProposal(HostProposal? proposal, bool hadProtocolLine)
+    private bool OfferProposal(HostProposal? proposal, bool hadProtocolLine)
     {
         if (proposal is null)
         {
@@ -1981,17 +2120,18 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 SetPendingProposal(null);
             }
 
-            return;
+            return false;
         }
 
         if (!CanApplyProposal(proposal))
         {
             SetPendingProposal(null);
-            return;
+            return false;
         }
 
         _pendingRevision = _session.Revision;
         SetPendingProposal(proposal);
+        return true;
     }
 
     private bool CanApplyProposal(HostProposal proposal) => proposal.Kind switch
@@ -2296,9 +2436,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     // ===== 消息维护 =====
 
-    private ChatMessage AppendHost(string text, bool fromModel = true)
+    private ChatMessage AppendHost(string text, bool fromModel = true, IReadOnlyList<ChatMessageBlock>? blocks = null)
     {
-        var message = new ChatMessage(ChatAuthor.Host, text) { IsModelReply = fromModel };
+        var message = new ChatMessage(ChatAuthor.Host, text) { IsModelReply = fromModel, Blocks = blocks };
         if (fromModel)
         {
             message.SetSpeech(ChatSpeechState.Ready, "尚未朗读");
@@ -2316,7 +2456,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return message;
     }
 
-    private void AppendPlayer(string text) => AddMessage(new ChatMessage(ChatAuthor.Player, text));
+    private void AppendPlayer(string text, IReadOnlyList<ChatMessageBlock>? blocks = null) =>
+        AddMessage(new ChatMessage(ChatAuthor.Player, text) { Blocks = blocks });
 
     private void AppendEvent(string text) => AddMessage(new ChatMessage(ChatAuthor.Event, text));
 
@@ -2344,9 +2485,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             ChatMessage message = item.Kind switch
             {
-                PublicMessageKind.PlayerSpeech => new ChatMessage(ChatAuthor.Player, item.Text),
-                PublicMessageKind.FlowEvent => new ChatMessage(ChatAuthor.Event, item.Text),
-                _ => CreateRestoredHostMessage(item.Text),
+                PublicMessageKind.PlayerSpeech => new ChatMessage(ChatAuthor.Player, item.Text) { Blocks = item.Blocks },
+                PublicMessageKind.FlowEvent => new ChatMessage(ChatAuthor.Event, item.Text) { Blocks = item.Blocks },
+                _ => CreateRestoredHostMessage(item.Text, item.Blocks),
             };
             Messages.Add(message);
             MessageAppended?.Invoke(this, message);
@@ -2356,15 +2497,76 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSuggestions));
     }
 
-    private ChatMessage CreateRestoredHostMessage(string text)
+    private ChatMessage CreateRestoredHostMessage(string text, IReadOnlyList<ChatMessageBlock>? blocks = null)
     {
-        var message = new ChatMessage(ChatAuthor.Host, text) { IsModelReply = true };
+        var message = new ChatMessage(ChatAuthor.Host, text) { IsModelReply = true, Blocks = blocks };
         message.SetSpeech(ChatSpeechState.Ready, "尚未朗读");
         message.ReplayCommand = new RelayCommand(
             () => ReplayMessageAsync(message),
             () => !IsBusy && message.CanReplay,
             allowReentry: true);
         return message;
+    }
+
+    private ITabletContent? EffectiveTabletContent(ScriptPackage? package)
+    {
+        if (TabletContent is { } configured
+            && (configured is not SwitchableTabletContent switchable || switchable.Snapshot.State == TabletStoryState.Ready))
+        {
+            return configured;
+        }
+
+        return package is null ? null : new ManifestMetadataTabletContent(package);
+    }
+
+    private static IReadOnlyList<ChatMessageBlock>? BuildPlayerMessageBlocks(
+        string text,
+        IReadOnlyList<ClueCardRef>? attachedCards)
+    {
+        if (attachedCards is null || attachedCards.Count == 0)
+        {
+            return null;
+        }
+
+        var blocks = new List<ChatMessageBlock>();
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            blocks.Add(new TextChatBlock { Text = text });
+        }
+
+        blocks.Add(new ClueCardChatBlock { Cards = attachedCards });
+        return blocks;
+    }
+
+    private static string FormatUserMemoryText(string text, IReadOnlyList<ClueCardRef>? attachedCards)
+    {
+        if (attachedCards is null || attachedCards.Count == 0)
+        {
+            return text;
+        }
+
+        var summary = string.Join("、", attachedCards.Select(card => $"{card.Label}（id={card.CardId}）"));
+        return $"{text}\n【附带线索卡】{summary}";
+    }
+
+    private static string FormatPrivateHistoryContent(PrivateMessage message)
+    {
+        if (message.Blocks is null || message.Blocks.Count == 0)
+        {
+            return message.Content;
+        }
+
+        var cards = message.Blocks
+            .OfType<ClueCardChatBlock>()
+            .SelectMany(block => block.Cards)
+            .ToArray();
+        if (cards.Length == 0)
+        {
+            return message.Content;
+        }
+
+        var summary = string.Join("、", cards.Select(card => $"{card.Label}（id={card.CardId}）"));
+        return $"{message.Content}\n【附带线索卡】{summary}";
     }
 
     /// <summary>
@@ -2421,6 +2623,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             Text = message.Text,
             CreatedAt = DateTimeOffset.UtcNow,
             Kind = kind,
+            Blocks = message.Blocks,
         });
     }
 

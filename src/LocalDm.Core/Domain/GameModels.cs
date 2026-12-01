@@ -76,6 +76,10 @@ public sealed record EpistemicLedger
     public ImmutableDictionary<string, int> RoleBookProgressByRole { get; init; } =
         ImmutableDictionary.Create<string, int>(StringComparer.Ordinal);
 
+    /// <summary>每个角色实际点开查看过的线索卡 ID 集合；仅存 ID，不保存卡面正文。</summary>
+    public ImmutableDictionary<string, ImmutableHashSet<string>> CardInspectedByRole { get; init; } =
+        ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.Ordinal);
+
     /// <summary>当前环节已进行秒数。</summary>
     public long PhaseElapsedSeconds { get; init; }
 

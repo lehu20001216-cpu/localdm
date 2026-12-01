@@ -83,6 +83,31 @@ let memoryDevice: string | null = null;
 let memorySecret: string | null = null;
 let memoryAddress: string | null = null;
 
+export type CardInspectSource = 'chat' | 'whisper' | 'cards';
+
+export interface SayRequestPayload {
+  text: string;
+  speakerMode?: 'all';
+  sessionId?: string;
+  generation?: number;
+  roleId?: string;
+  attachedCardId?: string;
+}
+
+export interface WhisperRequestPayload {
+  text: string;
+  sessionId: string;
+  generation: number;
+  roleId: string;
+  attachedCardId?: string;
+}
+
+export interface CardInspectContext {
+  claimEpoch?: number;
+  sessionId?: string;
+  generation?: number;
+}
+
 export class TabletApi {
   readonly base: string;
   readonly device: string;
@@ -212,6 +237,25 @@ export class TabletApi {
       headers: { 'content-type': contentType },
       body: bytes,
       timeoutMs: 120000,
+    });
+  }
+
+  async say(payload: SayRequestPayload): Promise<HttpResponseLike> {
+    return this.post('/tablet/say', payload);
+  }
+
+  async whisper(payload: WhisperRequestPayload): Promise<HttpResponseLike> {
+    return this.post('/tablet/whisper', payload);
+  }
+
+  async inspectCard(
+    cardId: string,
+    source: CardInspectSource,
+    context?: CardInspectContext,
+  ): Promise<HttpResponseLike> {
+    return this.post(`/tablet/cards/${encodeURIComponent(cardId)}/inspect`, {
+      source,
+      ...context,
     });
   }
 

@@ -1,3 +1,8 @@
+export interface LiveEventPayload {
+  type: string;
+  data: string;
+}
+
 export interface LiveEventsFetchOptions {
   headers: Record<string, string>;
   signal: AbortSignal;
@@ -29,7 +34,7 @@ export class LiveEvents {
     private readonly device: string,
     private readonly onConnected: () => void,
     private readonly onDisconnected: () => void,
-    private readonly onEvent: () => void,
+    private readonly onEvent: (event?: LiveEventPayload) => void,
     private readonly secret?: string | null,
     private readonly connector?: LiveEventsConnector,
   ) {
@@ -135,6 +140,8 @@ export class LiveEvents {
     let buffer = '';
     let hasEvent = false;
     let nextId: string | null = null;
+    let eventType: string | null = null;
+    let dataLines: string[] = [];
 
     while (!this.closed) {
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -158,12 +165,22 @@ export class LiveEvents {
       for (const line of lines) {
         if (line.startsWith('id:')) {
           nextId = line.slice(3).trim();
-        } else if (line.startsWith('event:') || line.startsWith('data:')) {
+        } else if (line.startsWith('event:')) {
+          eventType = line.slice(6).trim();
+          hasEvent = true;
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
           hasEvent = true;
         } else if (line === '' && hasEvent) {
+          const payload: LiveEventPayload = {
+            type: eventType ?? 'message',
+            data: dataLines.join('\n'),
+          };
           hasEvent = false;
+          eventType = null;
+          dataLines = [];
           this.lastId = nextId;
-          this.onEvent();
+          this.onEvent(payload);
         }
       }
     }
@@ -178,6 +195,8 @@ export class LiveEvents {
       let buffer = '';
       let hasEvent = false;
       let nextId: string | null = null;
+      let eventType: string | null = null;
+      let dataLines: string[] = [];
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       const connectTimer = setTimeout(() => {
         xhr.abort();
@@ -199,12 +218,22 @@ export class LiveEvents {
         for (const line of lines) {
           if (line.startsWith('id:')) {
             nextId = line.slice(3).trim();
-          } else if (line.startsWith('event:') || line.startsWith('data:')) {
+          } else if (line.startsWith('event:')) {
+            eventType = line.slice(6).trim();
+            hasEvent = true;
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
             hasEvent = true;
           } else if (line === '' && hasEvent) {
+            const payload: LiveEventPayload = {
+              type: eventType ?? 'message',
+              data: dataLines.join('\n'),
+            };
             hasEvent = false;
+            eventType = null;
+            dataLines = [];
             this.lastId = nextId;
-            this.onEvent();
+            this.onEvent(payload);
           }
         }
       };

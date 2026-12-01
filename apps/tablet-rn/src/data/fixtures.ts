@@ -111,6 +111,16 @@ export const FIXTURE_UI: Record<string, unknown> = {
   },
   reviewUnlocked: true,
   reviewPageCount: 6,
+  hostActions: {
+    opening: false,
+    askStatus: true,
+    askRules: true,
+    replay: true,
+    confirmCorrection: true,
+    dismissCorrection: true,
+    correctionId: 'demo-proposal-1',
+    correctionText: 'DM 提议：推进到「集中讨论」环节。',
+  },
 };
 
 export const FIXTURE_PUBLIC: Record<string, unknown> = {
@@ -127,17 +137,120 @@ export const FIXTURE_PUBLIC: Record<string, unknown> = {
       sequence: 2,
       author: 'Player',
       kind: 'PlayerSpeech',
-      text: '我想先去看看站台那边的信箱。',
+      text: '我想先去看看站台那边的信箱，这张封条的折痕有点奇怪。',
       createdAt: '2026-01-01T20:01:00Z',
+      blocks: [
+        {
+          kind: 'text',
+          text: '我想先去看看站台那边的信箱，这张封条的折痕有点奇怪。',
+        },
+        {
+          kind: 'clue_card',
+          cards: [
+            { cardId: 'card-4', label: '信箱封条', side: 'front', hasBack: false },
+          ],
+        },
+      ],
     },
     {
       sequence: 3,
       author: 'Host',
       kind: 'HostReply',
-      text: '可以，信箱周边的线索卡已经放到桌面上了。下一位想去哪里？',
+      text: '信箱周边的几张公开线索已经放在桌面，你可以结合 **角色本第 2 页** 和 **流程手册第 1 页** 核对时间线。',
       createdAt: '2026-01-01T20:02:00Z',
+      blocks: [
+        {
+          kind: 'text',
+          text: '信箱周边的几张公开线索已经放在桌面，你可以结合 **角色本第 2 页** 和 **流程手册第 1 页** 核对时间线。',
+        },
+        {
+          kind: 'clue_card',
+          cards: [
+            { cardId: 'card-1', label: '书房记事', side: 'front', hasBack: true },
+            { cardId: 'card-2', label: '窗台水迹', side: 'front', hasBack: false },
+            { cardId: 'card-3', label: '长廊足印', side: 'front', hasBack: true },
+          ],
+        },
+        {
+          kind: 'entity_link',
+          targetType: 'card',
+          targetId: 'card-4',
+          label: '信箱封条',
+        },
+        {
+          kind: 'entity_link',
+          targetType: 'role_page',
+          targetId: 'role-3',
+          label: '角色本 · 旧书与午后',
+          page: 2,
+        },
+        {
+          kind: 'entity_link',
+          targetType: 'manual_page',
+          targetId: 'manual',
+          label: '流程手册 · 搜证规则',
+          page: 1,
+        },
+        {
+          kind: 'action_card',
+          proposalKind: 'AdvancePhase',
+          label: '推进到「集中讨论」环节',
+        },
+      ],
     },
   ],
   nextSequence: 3,
   host: { busy: false, speaking: false },
 };
+
+export const FIXTURE_WHISPER: Record<string, unknown>[] = [
+  {
+    sequence: 1,
+    role: 'user',
+    text: '主持人，这张旧照片背面写着的时间跟我剧本里对不上。',
+    createdAt: '2026-01-01T20:03:00Z',
+    blocks: [
+      {
+        kind: 'text',
+        text: '主持人，这张旧照片背面写着的时间跟我剧本里对不上。',
+      },
+      {
+        kind: 'clue_card',
+        cards: [
+          { cardId: 'card-5', label: '旧照片', side: 'front', hasBack: true },
+        ],
+      },
+    ],
+  },
+  {
+    sequence: 2,
+    role: 'assistant',
+    text: '建议先翻看 **旧照片背面** 的手写日期，再对照你角色本第 2 页在图书室停留的记录。',
+    createdAt: '2026-01-01T20:03:20Z',
+    blocks: [
+      {
+        kind: 'text',
+        text: '建议先翻看 **旧照片背面** 的手写日期，再对照你角色本第 2 页在图书室停留的记录。',
+      },
+      {
+        kind: 'clue_card',
+        cards: [
+          { cardId: 'card-5', label: '旧照片（背面）', side: 'back', hasBack: true },
+        ],
+      },
+      {
+        kind: 'entity_link',
+        targetType: 'role_page',
+        targetId: 'role-3',
+        label: '回到角色本第 2 页',
+        page: 2,
+      },
+      {
+        kind: 'entity_link',
+        targetType: 'card',
+        targetId: 'card-6',
+        label: '查看铜钥匙',
+      },
+    ],
+  },
+];

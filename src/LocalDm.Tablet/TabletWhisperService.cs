@@ -17,7 +17,8 @@ public sealed record TabletWhisperResult(
 public sealed class TabletWhisperService(
     TabletSpikeState state,
     ITabletWhisper whisper,
-    TabletEventStream events)
+    TabletEventStream events,
+    IPublicFeedSource? source = null)
 {
     public const int MaxLength = 300;
 
@@ -49,10 +50,18 @@ public sealed class TabletWhisperService(
         }
     }
 
+    public Task<TabletWhisperResult> ReplyAsync(
+        string? deviceKey,
+        TabletTaskIdentity? capturedIdentity,
+        string? text,
+        CancellationToken cancellationToken) =>
+        ReplyAsync(deviceKey, capturedIdentity, text, attachedCardIds: null, cancellationToken);
+
     public async Task<TabletWhisperResult> ReplyAsync(
         string? deviceKey,
         TabletTaskIdentity? capturedIdentity,
         string? text,
+        IReadOnlyList<string>? attachedCardIds,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(deviceKey))
@@ -73,14 +82,39 @@ public sealed class TabletWhisperService(
             return new TabletWhisperResult(400, "TOO_LONG", "单条最多 300 字。", []);
         }
 
+        var (package, session) = (source as ISessionSnapshotReader)?.ReadCurrentSessionSnapshot() ?? (null, null);
+        var attachment = ChatBlockSanitizer.ValidatePlayerAttachments(
+            attachedCardIds,
+            new ChatBlockSanitizationContext
+            {
+                Content = state.Content,
+                Package = package,
+                Session = session,
+                IsPrivate = true,
+                RoleId = identity.RoleId,
+                HasCardGrant = state.HasCardGrant,
+            });
+        if (!attachment.Ok)
+        {
+            return new TabletWhisperResult(attachment.HttpStatus, attachment.Code, attachment.Message, []);
+        }
+
         try
         {
-            var reply = await whisper.ReplyAsync(
-                identity.SessionId,
-                identity.RoleId,
-                trimmed,
-                append => state.TryCommitWhisperAsync(identity, deviceKey, append, cancellationToken),
-                cancellationToken);
+            var reply = attachment.Cards.Count > 0
+                ? await whisper.ReplyAsync(
+                    identity.SessionId,
+                    identity.RoleId,
+                    trimmed,
+                    attachment.Cards,
+                    append => state.TryCommitWhisperAsync(identity, deviceKey, append, cancellationToken),
+                    cancellationToken)
+                : await whisper.ReplyAsync(
+                    identity.SessionId,
+                    identity.RoleId,
+                    trimmed,
+                    append => state.TryCommitWhisperAsync(identity, deviceKey, append, cancellationToken),
+                    cancellationToken);
             if (reply is null || !state.IsTaskIdentityCurrent(identity, deviceKey)) return Stale();
 
             events.PublishWhisper(deviceKey, identity, reply);

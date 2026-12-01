@@ -1,6 +1,7 @@
-using LocalDm.Core.Tablet;
-using LocalDm.Core.Domain;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using LocalDm.Core.Domain;
+using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
 
@@ -45,16 +46,23 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
         var data = JsonSerializer.Serialize(new
         {
             type = "whisper",
-            message = new
-            {
-                sequence = message.Sequence,
-                role = message.Role == PrivateMessageRole.User ? "user" : "assistant",
-                text = message.Content,
-                createdAt = message.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-            },
-        });
+            message = new WireWhisperSseMessage(
+                message.Sequence,
+                message.Role == PrivateMessageRole.User ? "user" : "assistant",
+                message.Content,
+                message.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                message.Blocks),
+        }, ChatMessageBlockJson.Options);
         Publish("whisper", data, deviceKey, identity);
     }
+
+    private sealed record WireWhisperSseMessage(
+        long Sequence,
+        string Role,
+        string Text,
+        string CreatedAt,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<ChatMessageBlock>? Blocks = null);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

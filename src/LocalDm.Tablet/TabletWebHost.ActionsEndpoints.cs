@@ -38,7 +38,8 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步后再发言。" }, statusCode: 409);
             }
 
-            var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity);
+            var attachedCardIds = NormalizeAttachedCards(request?.AttachedCardIds, request?.AttachedCardId);
+            var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity, attachedCardIds);
             if ((result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed) &&
                 state.IsTaskIdentityCurrent(identity, key))
             {

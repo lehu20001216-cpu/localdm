@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
@@ -14,7 +15,7 @@ namespace LocalDm.App;
 /// 当前环节取主持台现在的投影。平板只读这一份，不碰模型记忆。
 /// </summary>
 public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthoritativeSessionSource,
-    IEpistemicLedgerReader, IEpistemicLedgerWriter
+    IEpistemicLedgerReader, IEpistemicLedgerWriter, ISessionSnapshotReader
 {
     /// <summary>一次最多给多少条。平板按序号补发，不需要一次拿全。</summary>
     public const int PageSize = 200;
@@ -100,6 +101,22 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
         return _dispatcher.InvokeAsync(Run, DispatcherPriority.Normal, cancellationToken).Task;
     }
 
+    public (ScriptPackage? Package, Session? Session) ReadCurrentSessionSnapshot()
+    {
+        (ScriptPackage? Package, Session? Session) Read()
+        {
+            var view = _session();
+            return (view.Package, view.Session);
+        }
+
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+        {
+            return Read();
+        }
+
+        return _dispatcher.Invoke(Read);
+    }
+
     public EpistemicLedger? ReadCurrentEpistemicLedger(string sessionId)
     {
         var session = _directSession is not null ? _directSession.ReadSnapshot().Session : _session().Session;
@@ -144,6 +161,41 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
                 ? ledger
                 : ledger with { RoleBookProgressByRole = ledger.RoleBookProgressByRole.SetItem(roleId, openedPages) },
             cancellationToken);
+
+    public Task<bool> RecordCardInspectedByRoleAsync(
+        string sessionId,
+        string roleId,
+        string cardId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(roleId)
+            || string.IsNullOrWhiteSpace(cardId))
+        {
+            return Task.FromResult(false);
+        }
+
+        return UpdateEpistemicLedgerAsync(
+            sessionId,
+            ledger =>
+            {
+                var inspected = ledger.CardInspectedByRole
+                    ?? ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.Ordinal);
+                if (inspected.TryGetValue(roleId, out var cards)
+                    && cards is not null
+                    && cards.Contains(cardId))
+                {
+                    return ledger;
+                }
+
+                var updatedCards = (cards ?? ImmutableHashSet.Create<string>(StringComparer.Ordinal)).Add(cardId);
+                return ledger with
+                {
+                    CardInspectedByRole = inspected.SetItem(roleId, updatedCards),
+                };
+            },
+            cancellationToken);
+    }
 
     private async Task<bool> UpdateEpistemicLedgerAsync(
         string sessionId,

@@ -149,6 +149,8 @@ public sealed class AppComposition : IDisposable
             flow: new TabletFlowBridge(host.Session, System.Windows.Application.Current.Dispatcher),
             grantStorePath: Path.Combine(_context.DataRoot, "tablet-card-grants.json"),
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher));
+        host.TabletContent = tablet.TabletContent;
+        host.HasCardGrant = tablet.HasCardGrant;
         setup.Tablet = tablet;
         setup.Store = _context.Store as SessionStore;
         _tablet = tablet;
