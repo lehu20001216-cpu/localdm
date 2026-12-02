@@ -547,6 +547,7 @@ export class OfflineReaderCache {
     const paths = Array.from(this.allowed);
     this._busy = true;
     this.lastError = null;
+    let lastProgressAt = 0;
     try {
       for (const path of paths) {
         if (epoch !== this.epoch) return;
@@ -599,24 +600,20 @@ export class OfflineReaderCache {
           );
           await writeOp;
           if (epoch !== this.epoch) return;
-          const persisted = await this.store.read(hashedKey);
+          this.recordVerified(path, data);
+        } catch (err) {
           if (epoch !== this.epoch) return;
-          if (
-            !persisted ||
-            persisted.digest !== digest ||
-            (await sha256Hex(persisted.bytes)) !== digest
-          ) {
-            this.lastError = '资源写入后校验失败，请重试。';
-            continue;
-          }
-          if (epoch !== this.epoch) return;
-          this.recordVerified(path, persisted.bytes);
-        } catch {
-          if (epoch !== this.epoch) return;
-          this.lastError = '离线资源写入失败，请检查存储空间或重试。';
+          const detail = err instanceof Error ? err.message.trim() : String(err);
+          this.lastError = detail
+            ? `离线资源写入失败（${path}）：${detail}`
+            : '离线资源写入失败，请检查存储空间或重试。';
         } finally {
           if (epoch === this.epoch) {
-            options?.onProgress?.();
+            const now = Date.now();
+            if (now - lastProgressAt >= 150) {
+              lastProgressAt = now;
+              options?.onProgress?.();
+            }
           }
         }
       }

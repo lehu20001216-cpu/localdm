@@ -1,3 +1,5 @@
+import { describeLinkFailure, TabletApi } from '../src/data/api';
+import { OfflineReaderCache, ReaderCacheScope, type ReaderCacheStorage } from '../src/data/offlineReaderCache';
 import { estimateReaderCacheSeconds, formatCoarseEta, readerCacheProgress } from '../src/data/readerCacheProgress';
 
 test('按资源类别统计已下载项', () => {
@@ -17,4 +19,55 @@ test('根据已下载字节或平均大小估计剩余时间与粗档文案', ()
   expect(formatCoarseEta(12)).toBe('还要不到 1 分钟');
   expect(formatCoarseEta(180)).toBe('还要几分钟');
   expect(formatCoarseEta(700)).toBe('还要十几分钟');
+});
+
+test('下载写盘后不再整块回读，避免拖垮心跳', async () => {
+  let readCalls = 0;
+  let writeCalls = 0;
+  const store: ReaderCacheStorage = {
+    async read() {
+      readCalls += 1;
+      return null;
+    },
+    async write() {
+      writeCalls += 1;
+    },
+    async remove() {},
+    async clearAll() {},
+    fileUrl() {
+      return null;
+    },
+  };
+  const cache = new OfflineReaderCache({ storage: store });
+  const scope = new ReaderCacheScope({
+    server: 'http://127.0.0.1:5000',
+    device: 'dev1',
+    pkg: 'pkg1',
+    session: 'sess1',
+    role: 'role1',
+    generation: 1,
+  });
+  await cache.activate(scope, new Set(['/tablet/cards/c1/front']));
+  await cache.prepare(async () => new Uint8Array([1, 2, 3, 4]));
+  expect(writeCalls).toBe(1);
+  expect(readCalls).toBe(1); // 仅激活时检查本地缓存读 1 次，写盘后不再重复回读
+  expect(cache.has('/tablet/cards/c1/front')).toBe(true);
+});
+
+test('imageBytes 遇到非 200 状态码抛出明确原因，describeLinkFailure 返回可读断因', async () => {
+  const api = new TabletApi(
+    'http://127.0.0.1:5000',
+    'dev1',
+    async () => ({
+      status: 404,
+      headers: { get: () => 'text/plain' },
+      arrayBuffer: async () => new ArrayBuffer(0),
+      text: async () => 'not found',
+    }),
+    'sec1',
+  );
+  await expect(api.imageBytes('/tablet/cards/missing/front')).rejects.toThrow('HTTP 404');
+  expect(describeLinkFailure('timeout', new Error('request timed out'))).toContain('连接电脑超时');
+  expect(describeLinkFailure('refused', new Error('ECONNREFUSED'))).toContain('电脑端服务未开启或拒绝连接');
+  expect(describeLinkFailure('unreachable', new Error('ENETUNREACH'))).toContain('同一 Wi-Fi');
 });

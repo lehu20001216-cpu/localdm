@@ -160,7 +160,7 @@ export function DownloadScreen() {
             </Text>
             <Text style={[styles.metaText, { color: palette.warn, marginBottom: 8 }]}>
               {!app.online
-                ? '原因：电脑端心跳超时或 Wi-Fi 已断开，连上后自动接着下。'
+                ? `原因：${app.disconnectReason ?? '电脑端心跳超时或 Wi-Fi 已断开'}，连上后自动接着下。`
                 : cache.lastError || '原因：资源传输中断，请点重试继续。'}
             </Text>
             <View style={styles.pctRow}>

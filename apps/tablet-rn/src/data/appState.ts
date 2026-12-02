@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import {
   type CardInspectSource,
   classifyLinkFailure,
+  describeLinkFailure,
   type FetchLike,
   type LinkFailure,
   type SayRequestPayload,
@@ -186,6 +187,11 @@ export class AppState {
   hostSpeaking = false;
   hostBusy = false;
   linkFailure: LinkFailure | null = null;
+
+  get disconnectReason(): string | null {
+    if (this.online) return null;
+    return describeLinkFailure(this.linkFailure, this.debugLastPollError);
+  }
 
   readerCache: OfflineReaderCache = new OfflineReaderCache();
   private confirmedReaderBook: Record<string, unknown> | null = null;

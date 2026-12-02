@@ -51,6 +51,29 @@ export class TabletApiError extends Error {
   }
 }
 
+export function describeLinkFailure(kind: LinkFailure | null, error?: unknown): string {
+  const rawMessage = error instanceof Error
+    ? error.message.trim()
+    : error && typeof error === 'object' && 'message' in error
+      ? String((error as { message?: unknown }).message ?? '').trim()
+      : '';
+  const suffix = rawMessage && rawMessage !== kind ? `（${rawMessage}）` : '';
+  switch (kind) {
+    case 'timeout':
+      return `连接电脑超时${suffix || '（请求超过 6 秒未响应）'}`;
+    case 'refused':
+      return `电脑端服务未开启或拒绝连接${suffix}`;
+    case 'unreachable':
+      return `平板与电脑网络不通（请确认在同一 Wi-Fi）${suffix}`;
+    case 'notLocalDm':
+      return `目标地址不是 LocalDm 服务${suffix}`;
+    case 'other':
+      return rawMessage ? `连接异常：${rawMessage}` : '连接异常，请重试';
+    default:
+      return rawMessage ? `连接异常：${rawMessage}` : '连接电脑超时或网络已断开';
+  }
+}
+
 export function classifyLinkFailure(error: unknown): LinkFailure {
   if (error instanceof TabletApiError) return error.kind;
   if (error && typeof error === 'object') {
@@ -371,9 +394,16 @@ export class TabletApi implements TabletSubmissionClient {
   async imageBytes(path: string): Promise<Uint8Array | null> {
     const response = await this.get(path, 30000);
     const type = response.headers.get('content-type') ?? '';
-    if (response.status !== 200 || !type.startsWith('image/')) return null;
+    if (response.status !== 200) {
+      throw new TabletApiError('other', `HTTP ${response.status}`);
+    }
+    if (!type.startsWith('image/')) {
+      throw new TabletApiError('other', `非图片响应 (${type || 'unknown'})`);
+    }
     const buf = await response.arrayBuffer();
-    if (!buf || buf.byteLength === 0) return null;
+    if (!buf || buf.byteLength === 0) {
+      throw new TabletApiError('other', '图片内容为空');
+    }
     return new Uint8Array(buf);
   }
 

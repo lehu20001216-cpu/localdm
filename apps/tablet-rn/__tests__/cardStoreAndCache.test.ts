@@ -173,8 +173,8 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
     expect(state.online).toBe(true);
     expect(state.readerCache.has('/tablet/role/source/1')).toBe(true);
     expect(state.readerCache.has('/tablet/role/source/2')).toBe(true);
-    // 重连只写并读回新下载的第 2 页（readCount +1），绝没有对第 1 页重复全盘重扫。
-    expect(readCount - readsBeforeReconnect).toBe(1);
+    // 重连只写入新下载的第 2 页，既不重复全盘重扫第 1 页，也不做整块二次回读（readCount +0）。
+    expect(readCount - readsBeforeReconnect).toBe(0);
     state.dispose();
   });
 
