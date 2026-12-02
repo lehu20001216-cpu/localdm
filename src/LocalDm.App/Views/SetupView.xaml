@@ -187,12 +187,12 @@
 
                         <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
-                                <TextBlock Text="百炼音色 ID" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="v3 可填 longanyang / longanhuan_v3 / longhuhu_v3；v3.5 填你自己的复刻音色 ID" TextWrapping="Wrap" />
-                                <TextBlock Text="v3 可填 longanyang、longanhuan_v3、longhuhu_v3；v3.5 填复刻音色 ID" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="百炼音色 ID" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="内置音色已在音色下拉框里；这里只用在你要填自己的复刻音色 ID 时" TextWrapping="Wrap" />
+                                <TextBlock Text="内置 6 个真人音色已在下拉框中，自动匹配模型；这里只填自定义复刻音色 ID" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                             <TextBox x:Name="CloudVoiceIdBox" Grid.Column="1" HorizontalAlignment="Left"
                                      Text="{Binding CloudVoiceId, UpdateSourceTrigger=PropertyChanged}"
-                                     ToolTip="v3 可填 longanyang、longanhuan_v3、longhuhu_v3；v3.5 填你自己的复刻音色 ID"
+                                     ToolTip="内置音色已在下拉框里；需要额外音色时填你自己的复刻音色 ID（模型按音色自动匹配）"
                                      Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
                                      VerticalAlignment="Center" />
                         </controls:SettingRowGrid>

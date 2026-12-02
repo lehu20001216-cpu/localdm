@@ -86,21 +86,126 @@ public sealed class DashScopeCosyVoiceTests
     }
 
     [Fact]
-    public async Task Instruction_from_bracket_hint_is_sent_and_not_spoken()
+    public async Task Instruction_from_bracket_hint_becomes_official_template_on_v3_instruct_voice()
     {
         var transport = Transport(Started(), Audio(1), Finished());
         using var synth = new DashScopeCosyVoiceSynthesizer("sk-test", Options(), () => transport);
 
+        var script = TtsSpokenText.Split("（恐惧）你终于来了。");
         await synth.SynthesizeAsync(
-            TtsSpokenText.Split("（低沉神秘）你终于来了。").Spoken,
+            script.Spoken,
             1.35f,
-            TtsSpokenText.Split("（低沉神秘）你终于来了。").Instruction,
+            script.Instruction,
+            _ => { },
+            TestContext.Current.CancellationToken);
+
+        // v3 只吃官方固定模板，自由描述一律不发，而且必须中文句号结尾。
+        Assert.Equal("你说话的情感是fearful。", JsonField(transport.Sent[0], "payload", "parameters", "instruction"));
+        Assert.Equal("1.35", JsonField(transport.Sent[0], "payload", "parameters", "rate"));
+        Assert.Equal("你终于来了。", JsonField(transport.Sent[1], "payload", "input", "text"));
+    }
+
+    [Fact]
+    public async Task V3_voice_without_instruct_support_omits_the_instruction_field_entirely()
+    {
+        var transport = Transport(Started(), Audio(1), Finished());
+        using var synth = new DashScopeCosyVoiceSynthesizer(
+            "sk-test",
+            Options("cosyvoice-v3-flash", "longyue_v3"),
+            () => transport);
+
+        await synth.SynthesizeAsync(
+            "你终于来了。",
+            1f,
+            "用低沉、急促的语气",
+            _ => { },
+            TestContext.Current.CancellationToken);
+
+        // 428 InvalidParameter 的根源：不支持 Instruct 的 v3 音色带了 instruction。
+        // 这里必须是「字段不存在」，而不是空字符串。
+        using var runTask = System.Text.Json.JsonDocument.Parse(transport.Sent[0]);
+        var parameters = runTask.RootElement.GetProperty("payload").GetProperty("parameters");
+        Assert.False(parameters.TryGetProperty("instruction", out _));
+        Assert.Equal("longyue_v3", JsonField(transport.Sent[0], "payload", "parameters", "voice"));
+    }
+
+    [Fact]
+    public async Task V35_voice_passes_free_natural_language_instruction_through()
+    {
+        const string voice = "cosyvoice-v3.5-plus-kamiya-f47f9b51f5b2404ab9cc459872001375";
+        var transport = Transport(Started(), Audio(1), Finished());
+        using var synth = new DashScopeCosyVoiceSynthesizer("sk-test", Options(voice: voice), () => transport);
+
+        await synth.SynthesizeAsync(
+            "你终于来了。",
+            1f,
+            "用低沉、神秘的语气",
             _ => { },
             TestContext.Current.CancellationToken);
 
         Assert.Equal("用低沉、神秘的语气", JsonField(transport.Sent[0], "payload", "parameters", "instruction"));
-        Assert.Equal("1.35", JsonField(transport.Sent[0], "payload", "parameters", "rate"));
-        Assert.Equal("你终于来了。", JsonField(transport.Sent[1], "payload", "input", "text"));
+        Assert.Equal("cosyvoice-v3.5-plus", JsonField(transport.Sent[0], "payload", "model"));
+    }
+
+    [Fact]
+    public void Emotion_instruction_maps_to_the_seven_official_templates()
+    {
+        Assert.Equal("fearful", DashScopeCosyVoiceSynthesizer.MapEmotion("用恐惧的语气"));
+        Assert.Equal("angry", DashScopeCosyVoiceSynthesizer.MapEmotion("愤怒地吼"));
+        Assert.Equal("sad", DashScopeCosyVoiceSynthesizer.MapEmotion("低沉、神秘的语气"));
+        Assert.Equal("surprised", DashScopeCosyVoiceSynthesizer.MapEmotion("惊讶"));
+        Assert.Equal("happy", DashScopeCosyVoiceSynthesizer.MapEmotion("兴奋"));
+        Assert.Equal("disgusted", DashScopeCosyVoiceSynthesizer.MapEmotion("讥讽"));
+        Assert.Equal("neutral", DashScopeCosyVoiceSynthesizer.MapEmotion("平静地"));
+    }
+
+    [Fact]
+    public async Task Built_in_voices_route_to_their_own_models()
+    {
+        var expected = new (string Voice, string Model)[]
+        {
+            ("cosyvoice-v3.5-plus-userdm2-334d499abdd74356bdddd2797a0ce8a7", "cosyvoice-v3.5-plus"),
+            ("cosyvoice-v3.5-plus-realdm2-8cf5e5fbe538450a9992486e4b5bea69", "cosyvoice-v3.5-plus"),
+            ("cosyvoice-v3.5-plus-kamiya-f47f9b51f5b2404ab9cc459872001375", "cosyvoice-v3.5-plus"),
+            ("longyue_v3", "cosyvoice-v3-flash"),
+            ("cosyvoice-v3.5-plus-yanzi-7657ae1614194dc5a7e929e15d4545c7", "cosyvoice-v3.5-plus"),
+            ("cosyvoice-v3.5-plus-xufei-0387fdb5969d471f89e6aa3fac5051f7", "cosyvoice-v3.5-plus"),
+        };
+
+        Assert.Equal(6, DashScopeCosyVoiceOptions.BuiltInVoices.Count);
+        foreach (var (voice, model) in expected)
+        {
+            // 设置里模型写成 v3-flash 也不影响：音色自带的模型优先。
+            var transport = Transport(Started(), Audio(1), Finished());
+            using var synth = new DashScopeCosyVoiceSynthesizer("sk-test", Options(voice: voice), () => transport);
+            await synth.SynthesizeAsync("一句话。", 1f, _ => { }, TestContext.Current.CancellationToken);
+
+            Assert.Equal(model, JsonField(transport.Sent[0], "payload", "model"));
+            Assert.Equal(voice, JsonField(transport.Sent[0], "payload", "parameters", "voice"));
+            Assert.Equal("45", JsonField(transport.Sent[0], "payload", "parameters", "volume"));
+        }
+    }
+
+    [Fact]
+    public void Built_in_voices_are_offered_and_never_rejected_by_validation()
+    {
+        foreach (var builtIn in DashScopeCosyVoiceOptions.BuiltInVoices)
+        {
+            Assert.Null(Options(voice: builtIn.Voice).DescribeInvalid());
+            Assert.Equal(builtIn.Model, DashScopeCosyVoiceOptions.BoundModelFor(builtIn.Voice));
+            Assert.False(string.IsNullOrWhiteSpace(DashScopeCosyVoiceOptions.DisplayNameFor(builtIn.Voice)));
+        }
+
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
+        var edge = new RecordingEdge();
+        using var tts = new TtsService(edge, edge, mixer, (_, _, _, _) => Task.CompletedTask);
+        tts.ConfigureCloudVoice(Options(), "sk-test");
+
+        var voices = tts.GetChineseVoices();
+        foreach (var builtIn in DashScopeCosyVoiceOptions.BuiltInVoices)
+        {
+            Assert.Contains(voices, v => v.Name == DashScopeVoiceCatalog.ForVoice(builtIn.Voice));
+        }
     }
 
     [Fact]
