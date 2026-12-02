@@ -56,3 +56,5 @@
 - 两个会话同时在 main 上改（HANDOFF.md 有别的会话未提交的改动）=「同时开两个会话各用各的 worktree」没落地 → 提交前 `git status` 分清哪些不是自己改的 → 只 `git add` 自己的路径，不用 `git add -A`。
 - 只改代码没改口径文档（2026-11-28 `4cc4b37` 给平板加了录音上行，ADR 0007/0012 与 `docs/user-guide.md` 仍写「平板不录音、只用系统键盘」）→ 隔两天用户问起才发现手册和软件对不上 → 改交互口径的同一个提交里改 ADR + user-guide + HANDOFF；接手时用 `rg "不录音|键盘听写|镜像" docs/` 对一遍代码。
 - 平板语音有两条路（系统键盘听写 / App 内录音上行），排查「平板说不了话」时先分清是哪条：录音路看 `/tablet/say/audio` 返回码（503 模型没备好、429 并发满、413 超 60 秒），键盘听写路不经软件，只受系统键盘影响。
+- 局部 UI 改版（如 28 环流程防堆叠）顺手覆写全局主题底色、右侧玻璃场控卡和中央大字幕，单测与 E2E 一路全绿直到肉眼看图才抓出（2026-12-02）→ 认法：未点名区域在 `git diff --stat <base>..HEAD` 中出现样式覆写，或 `visual-evidence.spec.ts` 视觉锚点断言报红 → 绕法：改动已有视觉风格前必须先获用户批准并交付前后对比图，局部改造派活单显式列「禁止改动区」并交回前核对 `git diff`。
+- `dev-deploy.ps1 -BuildWeb` 耗时 5 分钟以上，日志里 `npm ci` 和 `vite build` 重复跑了 3 遍（脚本一遍 + `LocalDm.App.csproj` 的 Build/Publish 双 target 各一遍）→ 绕法：已加 `-p:SkipPcUiBuild=true` 与 `-SkipChecks` 开关，刚跑过检查时热同步直接走 `-SkipChecks`。
