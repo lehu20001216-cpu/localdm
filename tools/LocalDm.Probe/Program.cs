@@ -1,5 +1,10 @@
 using LocalDm.Infrastructure.Probe;
 
+if (args.Length > 0 && args[0] == "--rehearsal")
+{
+    return RehearsalProbe.Run(args.Skip(1).ToArray());
+}
+
 if (args.Length > 0 && args[0] == "--speech")
 {
     return await SpeechProbe.RunAsync(args.Skip(1).ToArray());
@@ -76,6 +81,7 @@ if (args.Length > 0 && args[0] == "--latency-probe")
 }
 
 Console.WriteLine("LocalDm.Probe:");
+Console.WriteLine("  --rehearsal --title <剧本名> --out <体检单路径> [--data <目录>]");
 Console.WriteLine("  --speech [--out <dir>] [--model <id>] [--voice <name>]");
 Console.WriteLine("  --import --story <dir> [--pages N] [--tier Flash|Basic|Standard|Advanced] [--out <dir>]");
 Console.WriteLine("  --build-package --story <剧本根目录> [--title T] [--players 5] [--out <dir>] [--data <dir>]");
