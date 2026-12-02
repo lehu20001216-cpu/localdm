@@ -14,6 +14,7 @@ public sealed class AudioMixerHost : IDisposable
     private readonly object _deviceGate = new();
     private readonly bool _openOutputDevice;
     private readonly Func<WaveOut> _outputDeviceFactory;
+    private readonly MutedSampleProvider _mutedBgm;
     private readonly MixingSampleProvider _backgroundBus;
     private readonly DuckingGainSampleProvider _duckedBackground;
     private readonly MixingSampleProvider _output;
@@ -25,10 +26,11 @@ public sealed class AudioMixerHost : IDisposable
         _outputDeviceFactory = outputDeviceFactory ?? (() => new WaveOut());
         var format = WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, Channels);
         BgmBus = new MixingSampleProvider(format) { ReadFully = true };
+        _mutedBgm = new MutedSampleProvider(BgmBus);
         SfxBus = new MixingSampleProvider(format) { ReadFully = true };
         TtsBus = new MixingSampleProvider(format) { ReadFully = true };
         _backgroundBus = new MixingSampleProvider(format) { ReadFully = true };
-        _backgroundBus.AddMixerInput(BgmBus);
+        _backgroundBus.AddMixerInput(_mutedBgm);
         _backgroundBus.AddMixerInput(SfxBus);
         _duckedBackground = new DuckingGainSampleProvider(_backgroundBus);
         _output = new MixingSampleProvider(format) { ReadFully = true };
@@ -44,6 +46,12 @@ public sealed class AudioMixerHost : IDisposable
     public MixingSampleProvider SfxBus { get; }
 
     public MixingSampleProvider TtsBus { get; }
+
+    public bool IsBgmMuted
+    {
+        get => _mutedBgm.IsMuted;
+        set => _mutedBgm.IsMuted = value;
+    }
 
     public ISampleProvider Output => _output;
 
@@ -127,6 +135,30 @@ public sealed class AudioMixerHost : IDisposable
         }
 
         return normalized;
+    }
+
+    private sealed class MutedSampleProvider(ISampleProvider source) : ISampleProvider
+    {
+        private int _muted;
+
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public bool IsMuted
+        {
+            get => Volatile.Read(ref _muted) != 0;
+            set => Volatile.Write(ref _muted, value ? 1 : 0);
+        }
+
+        public int Read(Span<float> buffer)
+        {
+            var read = source.Read(buffer);
+            if (IsMuted)
+            {
+                buffer[..read].Clear();
+            }
+
+            return read;
+        }
     }
 
     private void EnsureOutputDevice()

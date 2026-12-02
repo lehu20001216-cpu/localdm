@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
@@ -409,6 +410,63 @@ public sealed class FlowContractTests
         var secondView = PublicSessionProjector.Project(package, second);
         Assert.Equal("prologue", secondView.CurrentPhase.PhaseId);
         Assert.True(secondView.CurrentPhase.CanOpenSession, "第二步声明了开场动作。");
+    }
+
+    [Fact]
+    public void Scripted_speech_survives_package_build_and_changes_content_identity()
+    {
+        var flow = TwoStepFlow() with
+        {
+            Steps =
+            [
+                Step("read", "阅本", ScriptStepKind.Read, "第 1 页") with
+                {
+                    VerbatimSpeech = "固定原文。",
+                    ScriptedSequence =
+                    [
+                        new SpeakPerformanceStep { Text = "先读这一句。", VoiceRole = "narrator" },
+                        new PausePerformanceStep { DurationMs = 120 },
+                        new PlayAudioPerformanceStep { CueId = "door" },
+                    ],
+                    AudioCues = [new PhaseAudioCue("door", "sfx", "door.wav")],
+                },
+                TwoStepFlow().Steps[1],
+            ],
+        };
+
+        var package = RealScriptPackageBuilder.Build("合成本", 5, Pages(), Sources(), flow: flow).Package;
+        var read = Assert.Single(package.Phases, phase => phase.PhaseId == "read");
+
+        Assert.Equal("固定原文。", read.VerbatimSpeech);
+        Assert.Equal(flow.Steps[0].ScriptedSequence, read.ScriptedSequence);
+        Assert.Equal("door.wav", Assert.Single(read.AudioCues!).RelativePath);
+
+        var changedFlow = flow with
+        {
+            Steps = [flow.Steps[0] with { VerbatimSpeech = "改过的原文。" }, flow.Steps[1]],
+        };
+        var changedPackage = RealScriptPackageBuilder.Build("合成本", 5, Pages(), Sources(), flow: changedFlow).Package;
+        Assert.NotEqual(package.ContentHash, changedPackage.ContentHash);
+
+        var changedAudioFlow = flow with
+        {
+            Steps = [flow.Steps[0] with { AudioCues = [new PhaseAudioCue("door", "sfx", "door-v2.wav")] }, flow.Steps[1]],
+        };
+        var changedAudioPackage = RealScriptPackageBuilder.Build("合成本", 5, Pages(), Sources(), flow: changedAudioFlow).Package;
+        Assert.NotEqual(package.ContentHash, changedAudioPackage.ContentHash);
+    }
+
+    [Fact]
+    public void Legacy_package_phase_omits_new_optional_speech_fields()
+    {
+        var package = RealScriptPackageBuilder.Build("合成本", 5, Pages(), Sources(), flow: TwoStepFlow()).Package;
+        var json = JsonSerializer.Serialize(package);
+        var reloaded = JsonSerializer.Deserialize<ScriptPackage>(json)!;
+
+        Assert.DoesNotContain("verbatimSpeech", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("scriptedSequence", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(reloaded.Phases[0].VerbatimSpeech);
+        Assert.Null(reloaded.Phases[0].ScriptedSequence);
     }
 
     // ===== 流程提示也是可传模型的公开依据 =====

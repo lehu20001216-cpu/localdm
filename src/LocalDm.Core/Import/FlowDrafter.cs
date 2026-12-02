@@ -75,8 +75,11 @@ public sealed class FlowDrafter
         4. sourceRef 写成"组织者手册第 N 页"，N 是这一环在手册里的依据页。
         5. layering.truthPages 列出所有写着真相、凶手、作案经过、复盘答案的页；拿不准的页也算进去。
         6. 不要输出 publicPages。
-        7. 只输出 JSON，不要任何解释。
-        8. JSON 必须是下面这个结构，字段名一字不改，steps 按游戏顺序排列：
+        7. 手册明确写了要公开朗读的固定台词时，将原句逐字放入 verbatimSpeech；不得改写、删句或拼接。没有明确固定台词时写 null。
+        8. 手册明确写出演出顺序时，用 scriptedSequence 按原顺序记录 speak、pause、playAudio；每句台词逐字保留。没有明确演出序列时写 null，不要推断或编造。
+        9. 只有手册明确给出 cue 编号、类型和相对文件路径时才放进 audioCues；否则写 []，不得猜测音频文件。
+        10. 只输出 JSON，不要任何解释。
+        11. JSON 必须是下面这个结构，字段名一字不改，steps 按游戏顺序排列：
         {
           "layering": { "truthPages": [8, 9] },
           "steps": [
@@ -88,10 +91,17 @@ public sealed class FlowDrafter
               "conditions": ["进入下一环之前要满足的条件"],
               "sourceRef": "组织者手册第 3 页",
               "offersOpeningSpeech": true,
-              "materials": []
+              "materials": [],
+              "audioCues": [],
+              "verbatimSpeech": null,
+              "scriptedSequence": null
             }
           ]
         }
+        scriptedSequence 如需填写，步骤写为 {"kind":"speak","text":"原句","voiceRole":"host"}、
+        {"kind":"pause","durationMs":500} 或 {"kind":"playAudio","cueId":"已有音频编号"}。
+        audioCues 如需填写，元素为 {"cueId":"编号","kind":"bgm|sfx|spoiler","relativePath":"相对音频路径"}；
+        playAudio 的 cueId 必须与本环节 audioCues 中已有编号一致。
         stepId 用英文小写短词，各环节互不相同。offersOpeningSpeech 只在需要主持人开场讲背景的那一环写 true，其余写 false。materials 列出这一环要发给玩家的线索卡分组，只能用下面给出的分组名原文，不发就写 []；kind 为搜证的环节要把这一轮能搜到的分组列全，不能留空。上面的页号和文字只是格式示例，按手册实际内容填写。
         """;
 
@@ -245,6 +255,9 @@ public sealed class FlowDrafter
             SourceRef = string.IsNullOrWhiteSpace(step.SourceRef) ? null : step.SourceRef,
             OffersOpeningSpeech = step.OffersOpeningSpeech,
             MaterialIds = (step.Materials ?? []).Distinct(StringComparer.Ordinal).ToArray(),
+            AudioCues = step.AudioCues is { Count: > 0 } ? step.AudioCues : null,
+            VerbatimSpeech = string.IsNullOrWhiteSpace(step.VerbatimSpeech) ? null : step.VerbatimSpeech,
+            ScriptedSequence = step.ScriptedSequence is { Count: > 0 } ? step.ScriptedSequence : null,
         }).ToArray();
 
         var maxPage = input.OrganizerPages.Count == 0 ? 0 : input.OrganizerPages.Max(page => page.PageNumber);
@@ -402,5 +415,11 @@ public sealed class FlowDrafter
         public bool OffersOpeningSpeech { get; set; }
 
         public List<string>? Materials { get; set; }
+
+        public List<PhaseAudioCue>? AudioCues { get; set; }
+
+        public string? VerbatimSpeech { get; set; }
+
+        public List<PerformanceStep>? ScriptedSequence { get; set; }
     }
 }

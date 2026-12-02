@@ -1,3 +1,5 @@
+using LocalDm.Core.Domain;
+
 namespace LocalDm.Core.Ports;
 
 public enum ShowControlCueKind
@@ -21,4 +23,18 @@ public interface IShowControlBus
 public interface IShowControlCueConsumer
 {
     void HandleShowControlCue(ShowControlCue cue);
+}
+
+/// <summary>播放环节音频。一次性音频等到结束；循环 BGM 排入后立即返回。</summary>
+public interface IShowControlCuePlayer
+{
+    Task PlayCueAsync(PhaseAudioCue cue, CancellationToken cancellationToken);
+}
+
+/// <summary>PC 对环节背景音乐的静音控制。</summary>
+public interface IBackgroundMusicControl
+{
+    bool IsMuted { get; }
+
+    void SetMuted(bool muted);
 }

@@ -25,6 +25,33 @@ public sealed class ImportWizardTests
     private const string ExtractionMarker = "识别得到的正文标记";
 
     [Fact]
+    public void Editing_flow_row_preserves_scripted_speech_and_its_audio_cues()
+    {
+        var source = new ScriptFlowStep
+        {
+            StepId = "opening",
+            Title = "开场",
+            Kind = ScriptStepKind.Intro,
+            SourceRef = "手册第 1 页",
+            VerbatimSpeech = "固定原文。",
+            ScriptedSequence = [new PlayAudioPerformanceStep { CueId = "door" }],
+            AudioCues = [new PhaseAudioCue("door", "sfx", "door.wav")],
+        };
+        var row = new ImportFlowStepRow
+        {
+            Source = source,
+            Title = source.Title,
+            Kind = source.Kind,
+        };
+
+        var step = row.ToStep(0);
+
+        Assert.Equal(source.VerbatimSpeech, step.VerbatimSpeech);
+        Assert.Equal(source.ScriptedSequence, step.ScriptedSequence);
+        Assert.Equal(source.AudioCues, step.AudioCues);
+    }
+
+    [Fact]
     public async Task Choosing_a_folder_enables_next_and_an_invalid_player_count_disables_it()
     {
         await WpfRunner.RunAsync(() =>

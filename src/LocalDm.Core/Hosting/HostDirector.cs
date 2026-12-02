@@ -535,6 +535,41 @@ public sealed class HostDirector
         }
     }
 
+    /// <summary>直接朗读已确认的固定原文；不请求模型，也不改写文字。</summary>
+    public async Task<HostTurnResult> SpeakVerbatimAsync(
+        string text,
+        string? voiceId,
+        CancellationToken cancellationToken = default)
+    {
+        var item = new SpeechItem
+        {
+            SpeechId = Guid.NewGuid().ToString("N"),
+            RequestId = "verbatim-" + Guid.NewGuid().ToString("N"),
+            GenerationId = "verbatim-" + Guid.NewGuid().ToString("N"),
+            SafeText = text,
+        };
+
+        SetState(SpeechState.Speaking);
+        try
+        {
+            await _tts.SpeakAsync(item, voiceId, cancellationToken);
+            LastItem = item;
+            SetState(SpeechState.Idle);
+            return new HostTurnResult(item, SpeechState.Idle, null, Late: false);
+        }
+        catch (DomainRuleException ex)
+        {
+            var cancelled = ex.Code == DomainErrorCode.REQUEST_CANCELLED;
+            SetState(cancelled ? SpeechState.Cancelled : SpeechState.Error);
+            return new HostTurnResult(null, State, ex.PublicReason, Late: false);
+        }
+        catch (OperationCanceledException)
+        {
+            SetState(SpeechState.Cancelled);
+            return new HostTurnResult(null, SpeechState.Cancelled, "已取消。", Late: false);
+        }
+    }
+
     /// <summary>
     /// 重播某一条已生成的主持回复：只播放它保存下来的文字。
     /// 不再请求模型、不再提交任何状态，也不改动「最近一次口播」指针。

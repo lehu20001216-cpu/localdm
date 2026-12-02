@@ -29,7 +29,12 @@ describe('生产宿主快照契约',()=>{
     expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,unexpected:true}})).toBe(false)
     expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,chatWidth:'unknown'}})).toBe(false)
     expect(isShellSnapshot({...snapshot,host:{...snapshot.host,dictationLevel:2}})).toBe(false)
+    expect(isShellSnapshot({...snapshot,host:{...snapshot.host,currentBgmName:'opening-music',bgmMuted:true,scriptedPerformanceActive:true,canReplayScript:false,canSkipScript:true,canToggleBgmMute:true}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,host:{...snapshot.host,bgmMuted:'yes'}})).toBe(false)
     expect(isEmptyCommand('host.request-hint')).toBe(true)
+    expect(isEmptyCommand('host.toggle-bgm')).toBe(true)
+    expect(isEmptyCommand('host.replay-script')).toBe(true)
+    expect(isEmptyCommand('host.skip-script')).toBe(true)
   })
   it('接收当前宿主快照后发布真实主持状态',()=>{
     let receive:(data:unknown)=>void=()=>{}
