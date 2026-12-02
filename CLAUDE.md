@@ -10,7 +10,7 @@ Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机已�
 - 全量构建与测试直接跑 `pwsh -File scripts/check.ps1`（它会自动杀残留进程、构建并分项目跑 .NET 单测/UI 测试、PC 前端、RN 平板与 Flutter 检查，跑完再汇总失败项）。
 - 审查别人交回的分支：`pwsh -File scripts/review-branch.ps1 -Ref <分支>`（独立 worktree、必然重新编译、全量检查，`-Flaky <测试类>` 连跑判断间歇性失败）。给不能编译的远端 GPT 写派活提示词时，末尾拼上 `docs/agent-brief-template.md` 的三段。
 - 云端全量检查：`pwsh -File scripts/ci-mirror.ps1 -Ref <分支>`（走 xburner 镜像）。打平板 ipa（`scripts/build-ipa-remote.ps1`）要等用户攒够改动、明确批准后才跑一次，不随改动自动打。
-- 平板 App 的 Flutter 命令走 `pwsh apps/tablet/tool/flutter.ps1 <参数>`，它会设好 `.tools\` 下的环境变量；本机 `adb` 位于 `.tools\android-sdk\platform-tools\adb.exe`。
+- 平板 App 的 Flutter 命令走 `pwsh apps/tablet/tool/flutter.ps1 <参数>`，它会设好 `.tools\` 下的环境变量；本机 `adb` 位于 `.tools\android-sdk\platform-tools\adb.exe`。Expo Metro 平板端日常走 `pwsh -File apps/tablet-rn/scripts/dev-ipad.ps1`；**在 AI 会话沙盒内起 Metro 需用守护模式（`IsDaemon`）或 `run-long.mjs --detach`**，避免命令结束时子进程被连带回收。
 - 平板断线、卡顿、线索卡加载慢：先用 `scripts/tablet-load/run.sh`（用法在文件头）压测修改前后，拿数字下结论。
 - 发布 PC 版后做无剧透平板页数/状态码核验，直接跑 `pwsh -File scripts/verify-tablet-counts.ps1 -Title <剧本名>`。
 - 把本机开始菜单里的 LocalDm 更新到新版：跑 `pwsh -File scripts/dev-deploy.ps1 -BuildWeb -StopRunning`（覆盖安装目录，可 `-Rollback`），不让用户重装；`packaging/windows/Publish.ps1` 只出安装包，不更新本机。

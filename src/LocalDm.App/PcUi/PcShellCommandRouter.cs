@@ -38,7 +38,7 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     string HostPrompt = "", string FlowPrompt = "", bool CanExportLogs = false,
     bool DictationAvailable = false, string DictationMode = "Vad", int DictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs,
     string DictationDevice = SetupViewModel.DefaultMicrophoneOption, IReadOnlyList<string>? Microphones = null,
-    bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null);
+    bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null, string? CloudVoiceNote = null);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -167,7 +167,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.HostPromptText, setup.FlowDraftPromptText, setup.ExportLogsCommand.CanExecute(null),
                 setup.HasDictation, setup.DictationMode.ToString(), setup.DictationVadSilenceMs,
                 setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
-                setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId),
+                setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId, setup.CloudVoiceNote),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),

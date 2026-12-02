@@ -59,6 +59,12 @@ if ($Rollback) {
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 
+# 预检：提醒当前尚未合入 HEAD 的本地分支（排除审查资料分支 materials/*），避免漏合后误发旧版
+$unmergedBranches = @(git -C $repoRoot for-each-ref --no-merged=HEAD --format='%(refname:short)' refs/heads 2>$null | Where-Object { $_ -and $_ -notmatch '^materials/' })
+if ($unmergedBranches.Count -gt 0) {
+    Write-Host "==> 注意：以下本地分支尚未合入当前分支（请确认是否需要先合并）：$($unmergedBranches -join ', ')" -ForegroundColor Yellow
+}
+
 # 保护 packages.lock.json：-r win-x64 还原会修改锁文件导致 git 工作树变脏，结束后无条件写回原始字节
 # 只在已知 .NET 源码和测试目录查找锁文件，不遍历用户数据目录。
 $locks = foreach ($lockRoot in @('src', 'tests', 'tools')) {

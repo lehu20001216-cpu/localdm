@@ -155,7 +155,14 @@ export function DownloadScreen() {
           </>
         ) : disconnected ? (
           <>
-            <Text style={[styles.title, { color: palette.ink }]}>和电脑断开了</Text>
+            <Text style={[styles.title, { color: palette.ink }]}>
+              {app.online ? '下载暂停了' : '和电脑断开了'}
+            </Text>
+            <Text style={[styles.metaText, { color: palette.warn, marginBottom: 8 }]}>
+              {!app.online
+                ? '原因：电脑端心跳超时或 Wi-Fi 已断开，连上后自动接着下。'
+                : cache.lastError || '原因：资源传输中断，请点重试继续。'}
+            </Text>
             <View style={styles.pctRow}>
               <Text style={[styles.percent, { color: palette.ink2 }]}>{displayPct}</Text>
               <Text style={[styles.percentUnit, { color: palette.ink2 }]}>%</Text>

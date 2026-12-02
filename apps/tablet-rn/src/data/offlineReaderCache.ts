@@ -551,12 +551,27 @@ export class OfflineReaderCache {
       for (const path of paths) {
         if (epoch !== this.epoch) return;
         if (this.has(path)) continue;
-        let data: Uint8Array | null;
-        try {
-          data = await fetchBytes(path);
-        } catch {
+        let data: Uint8Array | null = null;
+        let fetchError: unknown = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
           if (epoch !== this.epoch) return;
-          this.lastError = '和电脑断开了，请重试。';
+          try {
+            data = await fetchBytes(path);
+            fetchError = null;
+            break;
+          } catch (err) {
+            fetchError = err;
+            if (attempt < 2) {
+              await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 500 : 1500));
+            }
+          }
+        }
+        if (fetchError !== null) {
+          if (epoch !== this.epoch) return;
+          const detail = fetchError instanceof Error ? fetchError.message.trim() : String(fetchError);
+          this.lastError = detail
+            ? `资源下载失败（${path}）：${detail}`
+            : `资源下载失败（${path}），请重试。`;
           break;
         }
         try {

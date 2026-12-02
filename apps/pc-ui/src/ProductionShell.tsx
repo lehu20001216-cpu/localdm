@@ -1884,7 +1884,10 @@ export function ProductionSettings({
             </div>
           </div>
           <div className="fy-row">
-            <SettingTip label="朗读音色" tip="选择主持朗读使用的本地或在线音色。" />
+            <SettingTip
+              label="朗读音色"
+              tip={s.cloudVoiceNote ? `选择主持朗读使用的本地或在线音色。${s.cloudVoiceNote}` : '选择主持朗读使用的本地或在线音色。'}
+            />
             <div className="fy-row-ctrl">
               <Button type="button" variant="outline" size="sm" disabled={s.busy || !value.voiceId || value.voiceId === 'none'} onClick={() => void run({ command: 'settings.preview-selected-voice', payload: { text: value.voiceId } })}>
                 试听
