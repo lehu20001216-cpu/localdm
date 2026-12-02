@@ -45,6 +45,21 @@ public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher
         }).Task;
     }
 
+    public Task<TabletSpeechAck> SubmitAsync(
+        string roleName,
+        string text,
+        IReadOnlyList<ClueCardRef>? attachedCards,
+        Func<string?, bool> isCurrent,
+        PlayerAudioClip? audio)
+    {
+        return dispatcher.InvokeAsync(() =>
+        {
+            if (!isCurrent(host.Session.Session?.SessionId))
+                return TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession);
+            return host.SubmitTabletSpeech(roleName, text, attachedCards, audio);
+        }).Task;
+    }
+
     public Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent)
     {
         return dispatcher.InvokeAsync(() =>

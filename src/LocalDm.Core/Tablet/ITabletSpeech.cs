@@ -37,6 +37,23 @@ public sealed record TabletSpeechAck(TabletSpeechOutcome Outcome, Task Completio
 }
 
 /// <summary>
+/// 平板玩家发言随附的本机原声：服务端本局临时语音缓存里那一段的引用。
+///
+/// <see cref="Url"/> 是相对路径，平板与电脑都拿着自己的凭据去取；绝不写本机物理路径。
+/// </summary>
+public sealed record PlayerAudioClip(string RecordingId, string Url, double DurationSeconds, string Label)
+{
+    /// <summary>转成公屏 / 本局记录消息顶部的音频块（玩家原声，不限定角色）。</summary>
+    public AudioClipChatBlock ToBlock() => new()
+    {
+        CueId = RecordingId,
+        Label = Label,
+        Url = Url,
+        DurationSeconds = DurationSeconds > 0 ? DurationSeconds : null,
+    };
+}
+
+/// <summary>
 /// 平板发言端口：供平板服务接入，向对局提交角色发言。
 /// </summary>
 public interface ITabletSpeech
@@ -62,6 +79,15 @@ public interface ITabletSpeech
         IReadOnlyList<ClueCardRef>? attachedCards,
         Func<string?, bool> isCurrent) =>
         SubmitAsync(roleName, text, isCurrent);
+
+    /// <summary>带原声片段的提交入口：宿主把片段放在这条消息块的顶部，兼容未重写该重载的替身。</summary>
+    Task<TabletSpeechAck> SubmitAsync(
+        string roleName,
+        string text,
+        IReadOnlyList<ClueCardRef>? attachedCards,
+        Func<string?, bool> isCurrent,
+        PlayerAudioClip? audio) =>
+        SubmitAsync(roleName, text, attachedCards, isCurrent);
 
     /// <summary>向主持人要一条当前环节的渐进提示（与发言同一串行权威边界）。</summary>
     Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent) =>

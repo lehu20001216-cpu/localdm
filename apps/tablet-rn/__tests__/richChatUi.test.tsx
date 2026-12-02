@@ -325,6 +325,37 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(post.mock.calls[0]?.[0]).toBe('/tablet/audio/cue-a/played');
   }));
 
+  test('公屏玩家原声渲染同款胶囊，但不提示戴耳机也不回报已听完', withDom(async (container, root) => {
+    const post = jest.fn(async (_path: string) => ({ status: 200, headers: { get: () => null }, text: async () => '{}' }));
+    mockApp = createAppMock({
+      api: { audioSource: (path: string) => ({ uri: `http://pc${path}`, headers: {} }), post },
+    });
+    mockAudioStatus = { playing: false, currentTime: 13, duration: 13, didJustFinish: true };
+    await act(async () => {
+      root.render(
+        <ChatMessageBlocks
+          blocks={[
+            { kind: 'audio_clip', cueId: 'rec-1', label: '甲 的原声', url: '/tablet/audio/recording/rec-1', durationSeconds: 13 },
+            { kind: 'text', text: '【甲】我先说一句' },
+          ]}
+          source="chat"
+          isHost={false}
+          textColor="#F6EBDD"
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('甲 的原声');
+    expect(container.textContent).toContain('【甲】我先说一句');
+    expect(container.textContent).toContain('0:13');
+    expect(container.textContent).not.toContain('请戴耳机收听');
+    expect(container.textContent).not.toContain('仅你可听');
+    expect(post).not.toHaveBeenCalled();
+  }));
+
   test('FullscreenCardViewer 多图画廊显示 1 / N、左右切换并触发 onCardViewed 回执', withDom(async (container, root) => {
     mockApp = createAppMock();
     const viewed: string[] = [];

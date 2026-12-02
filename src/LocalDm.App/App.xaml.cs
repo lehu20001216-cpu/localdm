@@ -58,7 +58,8 @@ public partial class App : Application
                 var candidate = new PcWebViewWindow(Path.Combine(AppContext.BaseDirectory, "pc-ui"),
                     Path.Combine(SessionContext.ResolveDataRoot(), "pc-webview-profile"),
                     () => shell.Library.Packages.ToArray(), () => shell.Host.Session.Revision,
-                    () => (composition.Store as SessionStore)?.TryReadLastPlayedByPackage() ?? new Dictionary<string, long>());
+                    () => (composition.Store as SessionStore)?.TryReadLastPlayedByPackage() ?? new Dictionary<string, long>(),
+                    path => PcAudioResource.Read(shell, path));
                 candidate.AttachShell(shell, zoom => composition.Settings.Save(composition.Settings.Load() with { UiScale = zoom }));
                 candidate.ApplyZoom(settings.UiScale);
                 composition.ApplyUiSettings = saved => { candidate.ApplyZoom(saved.UiScale); UiWidth.ApplyChatWidth(shell, saved.ChatWidthMode); };

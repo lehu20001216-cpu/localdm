@@ -1,3 +1,4 @@
+using LocalDm.Core.Domain;
 using Microsoft.AspNetCore.Http;
 
 namespace LocalDm.Tablet;
@@ -8,7 +9,7 @@ public static partial class TabletWebHost
     {
         var gate = new SemaphoreSlim(1, 1);
         var admission = new TabletAudioAdmission();
-        app.MapPost("/tablet/say/audio", async (HttpContext context, TabletSpikeState state, TabletFloorQueue floor) =>
+        app.MapPost("/tablet/say/audio", async (HttpContext context, TabletSpikeState state, TabletFloorQueue floor, TabletRecordingCache recordings) =>
         {
             var device = TabletSessions.KeyFor(context);
             if (device is null) return Results.Unauthorized();
@@ -23,7 +24,7 @@ public static partial class TabletWebHost
                 recordingSeq = parsedSequence;
             }
             floor.EndTabletRecording(device, state.ContentGeneration, recordingId, recordingSeq);
-            if (SessionRole(state, context) is null) return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色" }, statusCode: 403);
+            if (SessionRole(state, context) is not { } role) return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色" }, statusCode: 403);
             if (transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
             const int maximumBytes = 16000 * 2 * 60;
             if (context.Request.ContentLength is > maximumBytes) return Results.StatusCode(413);
@@ -67,7 +68,10 @@ public static partial class TabletWebHost
                 // 原生同步识别可能无法立即取消。实际返回前不得释放准入/识别许可。
                 var text = await Task.Run(() => transcribe(samples), token);
                 token.ThrowIfCancellationRequested();
-                return Results.Ok(new { text });
+                // 识别成功才留存原声：这段录音确实说出口了，才值得让人回听。
+                // 留存失败（过大 / 没有 recordingId / 已换局）不影响识别结果。
+                var stored = recordings.TryStore(state.ContentGeneration, role.RoleId, device, recordingId, Pcm16Wav.Build(bytes));
+                return Results.Ok(new { text, recordingId = stored ? recordingId : null });
             }
             catch (InvalidOperationException ex) { return Results.Problem(ex.Message, statusCode: 503); }
             finally { gate.Release(); }
