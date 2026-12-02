@@ -515,9 +515,9 @@ function StageControlBody({
         </div>
       )}
 
-      {releaseAction && <ActionButton action={releaseAction} run={run} variant="ghost" />}
-      {revealAction && <ActionButton action={revealAction} run={run} variant="ghost" />}
-      {completeAction && <ActionButton action={completeAction} run={run} variant="ghost" />}
+      {releaseAction && <ActionButton action={releaseAction} run={run} variant="default" />}
+      {revealAction && <ActionButton action={revealAction} run={run} variant="default" />}
+      {completeAction && <ActionButton action={completeAction} run={run} variant="default" />}
 
       {voteAction && (
         <div style={{ display: 'flex', gap: 8 }}>
@@ -774,6 +774,8 @@ function ProductionHost({
   const showHostStatus = hostStatusText.length > 0
   const hostStatusWarn = showHostStatus && isHostStatusWarning(statusText)
 
+  const subSizeClass = subtitleText.length <= 60 ? 'sz-36' : subtitleText.length <= 140 ? 'sz-30' : 'sz-22'
+
 
   const stageControlBody = (
     <StageControlBody
@@ -797,7 +799,7 @@ function ProductionHost({
     <div className={'fy-host' + (logOpen ? ' has-log' : '') + (showInlineDrawer ? ' has-drawer' : '')}>
       <div className="fy-host-main">
         {logOpen && !prepared && (
-          <aside className="fy-log" aria-label="本局记录">
+          <aside className="fy-log fy-glass" aria-label="本局记录">
             <h3>
               <span>本局记录</span>
               <span>{session.label}</span>
@@ -840,7 +842,7 @@ function ProductionHost({
         )}
 
         {showInlineDrawer && (
-          <aside className="fy-drawer" aria-label="场控面板">
+          <aside className="fy-drawer fy-glass" aria-label="场控面板">
             {stageControlBody}
           </aside>
         )}
@@ -884,11 +886,12 @@ function ProductionHost({
           ) : (
             <>
               <header className="fy-chapter">
+                {currentPhase && <div className="fy-chapter-k">第{toCnNum(currentPhase.number)}环</div>}
                 <h1>{session.phaseTitle || currentPhase?.title || session.title}</h1>
               </header>
 
               {host.pendingCorrection && (
-                <div className="fy-propose" role="region" aria-label="流程调整确认">
+                <div className="fy-propose fy-glass" role="region" aria-label="流程调整确认">
                   <p>
                     <small>主持人想调整流程</small>
                     {host.pendingCorrection}
@@ -906,7 +909,6 @@ function ProductionHost({
                   {confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
                     <Button
                       size="sm"
-                      variant="outline"
                       disabled={!confirmCorrection.enabled}
                       onClick={() => void run({ command: 'host.confirm-correction', payload: {} })}
                     >
@@ -931,11 +933,11 @@ function ProductionHost({
 
                 <div className="fy-now-stack">
                   {exitingSub && (
-                    <div className="fy-now fy-now-exit" aria-hidden="true">
+                    <div className={'fy-now fy-now-exit ' + subSizeClass} aria-hidden="true">
                       {exitingSub}
                     </div>
                   )}
-                  <div key={renderedSub.key} data-testid="current-subtitle" className="fy-now fy-now-enter">
+                  <div key={renderedSub.key} data-testid="current-subtitle" className={'fy-now fy-now-enter ' + subSizeClass}>
                     {sentenceCursor ? (
                       <>
                         {sentenceCursor.before}
@@ -2321,7 +2323,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       <div
         className="app-shell fy-shell"
         data-testid="production-app"
-        data-page={effectivePage}
         data-theme={effectiveLight ? 'light' : 'dark'}
         data-keyboard-open={keyboardOpen ? 'true' : undefined}
       >

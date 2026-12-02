@@ -251,7 +251,7 @@ export function PhaseSheet({
 
   return (
     <>
-      <GlassModal visible={visible} onClose={onClose} variant="panel">
+      <GlassModal visible={visible} onClose={onClose} variant="sheet">
         <View style={styles.heading}>
           <Text style={[styles.title, { color: palette.ink }]}>{ui.phaseTitle}</Text>
           <Text style={[styles.progressText, { color: palette.brass }]}>{progress}%</Text>

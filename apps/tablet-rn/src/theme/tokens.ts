@@ -23,7 +23,6 @@ export interface Palette {
   blobC: string;
   glassFillTop: string;
   glassFillBottom: string;
-  glassBackdrop: string;
   glassBorder: string;
   glassHighlight: string;
   glassShadowOpacity: number;
@@ -52,7 +51,6 @@ export const NIGHT_PALETTE: Palette = {
   blobC: 'rgba(90, 30, 60, 0.50)',
   glassFillTop: 'rgba(255, 255, 255, 0.13)',
   glassFillBottom: 'rgba(255, 255, 255, 0.04)',
-  glassBackdrop: 'rgba(26, 10, 14, 0.78)',
   glassBorder: 'rgba(255, 255, 255, 0.16)',
   glassHighlight: 'rgba(255, 255, 255, 0.32)',
   glassShadowOpacity: 0.22,
@@ -81,7 +79,6 @@ export const DAY_PALETTE: Palette = {
   blobC: 'rgba(190, 120, 130, 0.35)',
   glassFillTop: 'rgba(255, 255, 255, 0.62)',
   glassFillBottom: 'rgba(255, 255, 255, 0.34)',
-  glassBackdrop: 'rgba(255, 250, 244, 0.86)',
   glassBorder: 'rgba(255, 255, 255, 0.75)',
   glassHighlight: 'rgba(255, 255, 255, 0.95)',
   glassShadowOpacity: 0.08,

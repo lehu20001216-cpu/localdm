@@ -247,7 +247,7 @@ test('P0-1: 打开本局记录时顶栏提供场控入口且能完成发材料�
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootProductionHost(page)
 
-  // 宽屏未开记录时常驻场控侧栏可见
+  // 宽屏未开记录时常驻玻璃浮层可见
   await expect(page.getByRole('complementary', { name: '场控面板' })).toBeVisible()
 
   await page.getByRole('button', { name: '记录', exact: true }).click()
