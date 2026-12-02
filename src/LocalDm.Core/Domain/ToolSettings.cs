@@ -30,6 +30,15 @@ public sealed record ToolSettings
     /// <summary>System.Speech 声音名称；为空表示跟随系统默认中文音色。</summary>
     public string? VoiceId { get; init; }
 
+    /// <summary>
+    /// 云端语音模型档位（阿里云百炼 CosyVoice）；为空表示未启用云端音色。
+    /// 密钥不在这里：它只存环境变量或数据目录下的 DPAPI 密文。
+    /// </summary>
+    public string? CloudVoiceModel { get; init; }
+
+    /// <summary>云端音色 ID；v3 可填预置音色，v3.5 只能是自己的复刻音色。</summary>
+    public string? CloudVoiceId { get; init; }
+
     /// <summary>主持台输入框提示（OpenLess 焦点提示）。</summary>
     public string InputHint { get; init; } = DefaultInputHint;
 

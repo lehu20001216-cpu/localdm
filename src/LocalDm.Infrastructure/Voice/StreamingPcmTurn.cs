@@ -5,6 +5,12 @@ public interface IPcmSpeechSynthesizer : IDisposable
     int SampleRate { get; }
     Task SynthesizeAsync(string text, float speed, Action<float[]> output, CancellationToken token);
 }
+/// <summary>可选的富接口：合成器还能接收语气提示（例如云端 instruction 情感控制）。</summary>
+public interface IStyledPcmSynthesizer
+{
+    Task SynthesizeAsync(string text, float speed, string? instruction, Action<float[]> output, CancellationToken token);
+}
+
 public interface IPcmPlaybackSink : IDisposable
 {
     void Write(float[] samples, CancellationToken token);
@@ -35,10 +41,11 @@ public sealed class StreamingPcmTurn : IDisposable
         try
         {
             linked.Token.ThrowIfCancellationRequested();
-            var safe = TtsSpokenText.Normalize(text);
+            var script = TtsSpokenText.Split(text);
+            var safe = script.Spoken;
             if (string.IsNullOrWhiteSpace(safe)) return;
             var playbackStarted = 0;
-            await _synth.SynthesizeAsync(safe, speed, samples =>
+            await SynthesizeAsync(safe, script.Instruction, speed, samples =>
             {
                 lock (_gate) { if (_stopped || _disposed || linked.IsCancellationRequested) return; }
                 if (Interlocked.Exchange(ref playbackStarted, 1) == 0)
@@ -51,6 +58,11 @@ public sealed class StreamingPcmTurn : IDisposable
         }
         finally { _sentences.Release(); }
     }
+
+    private Task SynthesizeAsync(string text, string? instruction, float speed, Action<float[]> output, CancellationToken token) =>
+        _synth is IStyledPcmSynthesizer styled
+            ? styled.SynthesizeAsync(text, speed, instruction, output, token)
+            : _synth.SynthesizeAsync(text, speed, output, token);
 
     public Task DrainAsync(CancellationToken token) => _sink.DrainAsync(token);
 

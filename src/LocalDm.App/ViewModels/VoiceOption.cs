@@ -31,12 +31,19 @@ public static class TtsVoiceDisplay
         "zh-CN-YunxiNeural" => "云希 · 微软神经男声",
         "zh-CN-YunjianNeural" => "云健 · 微软神经男声",
         "zh-CN-XiaoxiaoNeural" => "晓晓 · 微软神经女声",
+        "dashscope:longanyang" => "安阳 · 百炼真人男声",
+        "dashscope:longanhuan_v3" => "安欢 · 百炼真人女声",
+        "dashscope:longhuhu_v3" => "呼呼 · 百炼真人童声",
         "Microsoft Kangkang" => "康康 · Windows 离线男声",
         "Microsoft Yaoyao" => "瑶瑶 · Windows 离线女声",
         "Microsoft Huihui Desktop" => "慧慧 · Windows 桌面语音",
         "Microsoft Huihui" => "慧慧 · Windows 内置语音",
-        _ => name,
+        _ => name.StartsWith(DashScopeVoicePrefix, StringComparison.OrdinalIgnoreCase)
+            ? "我的百炼复刻音色"
+            : name,
     };
+
+    private const string DashScopeVoicePrefix = "dashscope:";
 
     /// <summary>
     /// 完整说明（含气质描述），给悬停提示用。
@@ -51,6 +58,11 @@ public static class TtsVoiceDisplay
         "Microsoft Yaoyao" => "瑶瑶（Windows 内置 · 亲切离线女声）",
         "Microsoft Huihui Desktop" => "慧慧（Windows 桌面 · 经典机械音）",
         "Microsoft Huihui" => "慧慧（Windows 内置 · 经典机械音）",
-        _ => name,
+        "dashscope:longanyang" => "安阳（阿里云百炼 CosyVoice · 系统预置真人男声，需联网）",
+        "dashscope:longanhuan_v3" => "安欢（阿里云百炼 CosyVoice · 系统预置真人女声，需联网）",
+        "dashscope:longhuhu_v3" => "呼呼（阿里云百炼 CosyVoice · 系统预置真人童声，需联网）",
+        _ => name.StartsWith(DashScopeVoicePrefix, StringComparison.OrdinalIgnoreCase)
+            ? "你自建的百炼复刻音色（需联网，失败时自动改用本机音色）"
+            : name,
     };
 }

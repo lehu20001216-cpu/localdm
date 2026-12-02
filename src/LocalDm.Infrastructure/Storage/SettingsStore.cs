@@ -135,6 +135,8 @@ public sealed class SettingsStore
             MineruExecutable = dto.MineruExecutable,
             OcrPythonPath = dto.OcrPythonPath,
             VoiceId = dto.VoiceId,
+            CloudVoiceModel = dto.CloudVoiceModel,
+            CloudVoiceId = dto.CloudVoiceId,
             InputHint = dto.InputHint ?? ToolSettings.Default.InputHint,
             // 旧设置文件没有这一项：默认自动朗读，与旧行为一致。
             AutoRead = dto.AutoRead ?? true,
@@ -210,6 +212,8 @@ public sealed class SettingsStore
         MineruExecutable = settings.MineruExecutable,
         OcrPythonPath = settings.OcrPythonPath,
         VoiceId = settings.VoiceId,
+        CloudVoiceModel = settings.CloudVoiceModel,
+        CloudVoiceId = settings.CloudVoiceId,
         InputHint = settings.InputHint,
         AutoRead = settings.AutoRead,
         ContextWindowTokens = settings.ContextWindowTokens,
@@ -309,6 +313,11 @@ public sealed class SettingsStore
         public string? OcrPythonPath { get; set; }
 
         public string? VoiceId { get; set; }
+
+        /// <summary>可空：旧设置文件没有云端语音，按未启用处理。</summary>
+        public string? CloudVoiceModel { get; set; }
+
+        public string? CloudVoiceId { get; set; }
 
         public string? InputHint { get; set; }
 

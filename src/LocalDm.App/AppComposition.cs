@@ -90,6 +90,12 @@ public sealed class AppComposition : IDisposable
         if (ttsService is null && Environment.GetEnvironmentVariable("LOCALDM_TEST_SILENT") == "1")
             throw new InvalidOperationException("测试必须给 AppComposition 注入静音 TTS（SilentTts）。");
         var tts = ttsService ?? new TtsService(context.DataRoot);
+        // 云端真人音色：有密钥（环境变量或 DPAPI 密文）才开通道，否则下拉框里不出现。
+        var initialSettings = context.Settings.Load();
+        if (tts is TtsService concreteTts)
+        {
+            CloudVoiceConfigurator.Apply(concreteTts, initialSettings, context.DataRoot);
+        }
         var showControlBus = new ShowControlCueBus();
         var director = new HostDirector(modelGateway, tts, showControlBus);
         var input = new HostInputController(new HostIntentRouter());
@@ -224,6 +230,12 @@ public sealed class AppComposition : IDisposable
         // 保存设置后音色及界面设置立即生效；模型调用使用每次读取的显式选择。
         setup.SettingsSaved += (_, saved) =>
         {
+            if (Tts is TtsService concrete)
+            {
+                CloudVoiceConfigurator.Apply(concrete, saved, _context.DataRoot);
+            }
+
+            host.RefreshVoices();
             host.ApplySettingsVoice(saved.VoiceId);
             _dictation?.Configure(ToDictationOptions(saved));
             ApplyUiSettings?.Invoke(saved);

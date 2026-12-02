@@ -35,6 +35,13 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     private Lazy<KokoroPcmSynthesizer>? _kokoro;
     private StreamingPcmTurn? _pcmTurn;
     private const string KokoroVoice = "local-kokoro";
+    private readonly object _cloudGate = new();
+    private readonly Dictionary<string, DashScopeCosyVoiceSynthesizer> _cloudSynths = new(StringComparer.OrdinalIgnoreCase);
+    private DashScopeCosyVoiceOptions? _cloudOptions;
+    private string? _cloudApiKey;
+    private Func<IDashScopeTransport>? _cloudTransportFactory;
+    private string? _cloudFailure;
+    private string _cloudDisabledNote = "未配置阿里云百炼密钥，正在使用微软神经/本机音色。";
     private volatile bool _disposed;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly HashSet<TtsStreamSession> _streams = [];
@@ -110,13 +117,146 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         }
     }
 
+    /// <summary>
+    /// 配置阿里云百炼 CosyVoice 通道。密钥为空或配置不完整时直接不开云端通道：
+    /// 下拉框里不出现云端音色，避免选了却发不出声。
+    /// </summary>
+    public void ConfigureCloudVoice(
+        DashScopeCosyVoiceOptions options,
+        string? apiKey,
+        Func<IDashScopeTransport>? transportFactory = null)
+    {
+        lock (_cloudGate)
+        {
+            foreach (var synth in _cloudSynths.Values)
+            {
+                synth.Dispose();
+            }
+
+            _cloudSynths.Clear();
+            _cloudFailure = null;
+            var resolved = options.WithEndpointOverride();
+            var usableKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim();
+            var invalid = resolved.DescribeInvalid();
+            if (usableKey is null || invalid is not null)
+            {
+                _cloudOptions = null;
+                _cloudApiKey = null;
+                _cloudTransportFactory = null;
+                _cloudDisabledNote = usableKey is null
+                    ? "未配置阿里云百炼密钥，正在使用微软神经/本机音色。"
+                    : $"云端音色配置不完整（{invalid}），正在使用微软神经/本机音色。";
+                return;
+            }
+
+            _cloudOptions = resolved;
+            _cloudApiKey = usableKey;
+            _cloudTransportFactory = transportFactory;
+            _cloudDisabledNote = string.Empty;
+        }
+    }
+
+    /// <summary>云端音色的当前状态；为 null 表示云端通道可用且未降级。</summary>
+    public string? CloudVoiceNote
+    {
+        get
+        {
+            lock (_cloudGate)
+            {
+                if (_cloudFailure is not null)
+                {
+                    return $"云端音色暂不可用（{_cloudFailure}），已自动改用微软神经/本机音色。";
+                }
+
+                return _cloudOptions is null ? _cloudDisabledNote : null;
+            }
+        }
+    }
+
+    private List<TtsVoice> CloudVoices()
+    {
+        var voices = new List<TtsVoice>();
+        lock (_cloudGate)
+        {
+            if (_cloudOptions is null || _cloudApiKey is null || _cloudFailure is not null)
+            {
+                return voices;
+            }
+
+            if (DashScopeCosyVoiceOptions.RequiresCustomVoice(_cloudOptions.Model))
+            {
+                voices.Add(CloudVoice(_cloudOptions.Voice));
+                return voices;
+            }
+
+            foreach (var preset in DashScopeCosyVoiceOptions.PresetVoices)
+            {
+                voices.Add(CloudVoice(preset));
+            }
+
+            if (!DashScopeCosyVoiceOptions.IsPresetVoice(_cloudOptions.Voice)
+                && voices.All(voice => !string.Equals(voice.Name, DashScopeVoiceCatalog.ForVoice(_cloudOptions.Voice), StringComparison.OrdinalIgnoreCase)))
+            {
+                voices.Add(CloudVoice(_cloudOptions.Voice));
+            }
+        }
+
+        return voices;
+    }
+
+    private static TtsVoice CloudVoice(string voice) => new()
+    {
+        Name = DashScopeVoiceCatalog.ForVoice(voice),
+        Culture = "zh-CN",
+    };
+
+    /// <summary>按音色复用合成器；失败后返回 null，调用方降级到 Edge/SAPI。</summary>
+    internal DashScopeCosyVoiceSynthesizer? TryGetCloudSynthesizer(string voice)
+    {
+        lock (_cloudGate)
+        {
+            if (_cloudOptions is null || _cloudApiKey is null || _cloudFailure is not null)
+            {
+                return null;
+            }
+
+            if (!_cloudSynths.TryGetValue(voice, out var synth))
+            {
+                synth = new DashScopeCosyVoiceSynthesizer(
+                    _cloudApiKey,
+                    _cloudOptions with { Voice = voice },
+                    _cloudTransportFactory);
+                _cloudSynths[voice] = synth;
+            }
+
+            return synth;
+        }
+    }
+
+    /// <summary>鉴权失败/断网/额度用尽：本次会话不再试云端，后续句子走本机通道。</summary>
+    internal void MarkCloudVoiceFailed(Exception ex)
+    {
+        var reason = ex is DashScopeTtsException cloud ? cloud.PublicReason : "云端语音连接失败";
+        lock (_cloudGate)
+        {
+            _cloudFailure = reason;
+            foreach (var synth in _cloudSynths.Values)
+            {
+                synth.Dispose();
+            }
+
+            _cloudSynths.Clear();
+        }
+    }
+
     public IReadOnlyList<TtsVoice> GetChineseVoices()
     {
         lock (_stateLock)
         {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var list = new List<TtsVoice>();
-        if (_edge.IsAvailable())
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var list = new List<TtsVoice>();
+            list.AddRange(CloudVoices());
+            if (_edge.IsAvailable())
         {
             list.Add(new TtsVoice { Name = "zh-CN-YunxiNeural", Culture = "zh-CN" });
             list.Add(new TtsVoice { Name = "zh-CN-YunjianNeural", Culture = "zh-CN" });
@@ -369,7 +509,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             var targetEdgeVoice = voiceId is not null && voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
                 ? voiceId
                 : "zh-CN-YunxiNeural";
-            var edgeAllowed = (voiceId is null || voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
+            var edgeAllowed = (voiceId is null || voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
+                    || DashScopeVoiceCatalog.IsCloudVoice(voiceId))
                 && _owner._edge.IsAvailable();
             if (!edgeAllowed)
             {
@@ -447,10 +588,55 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                 }
 
                 string? edgeStickyFailedVoice = null;
+                DashScopeCosyVoiceSynthesizer? currentCloudSynth = null;
                 await foreach (var (chunk, voiceId, synthTask, sentenceCallback, isExplicitVoiceCue) in _queue.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
                 {
                     linked.Token.ThrowIfCancellationRequested();
-                    if (voiceId == KokoroVoice && _owner._kokoro is not null)
+                    var fallbackVoiceId = voiceId;
+                    if (DashScopeVoiceCatalog.TryGetVoiceName(voiceId, out var cloudVoice)
+                        && _owner.TryGetCloudSynthesizer(cloudVoice) is { } cloudSynth)
+                    {
+                        try
+                        {
+                            if (!ReferenceEquals(cloudSynth, currentCloudSynth))
+                            {
+                                // 刚改过云端配置：旧那一句的合成器已被换掉，先收尾再切新的。
+                                await DrainPcmTurnAsync().ConfigureAwait(false);
+                                currentCloudSynth = cloudSynth;
+                            }
+
+                            if (pcmTurn is null)
+                            {
+                                linked.Token.ThrowIfCancellationRequested();
+                                pcmTurn = new StreamingPcmTurn(cloudSynth, new MixerPcmSink(_owner._mixer, cloudSynth.SampleRate));
+                                lock (_owner._stateLock)
+                                {
+                                    linked.Token.ThrowIfCancellationRequested();
+                                    _owner._pcmTurn = pcmTurn;
+                                }
+                            }
+
+                            await pcmTurn.PlaySentenceAsync(
+                                chunk,
+                                1f,
+                                linked.Token,
+                                () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
+                            continue;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            // 鉴权失败、断网、额度用尽：标记本次会话降级，这一句改走微软神经/本机音色。
+                            _owner.MarkCloudVoiceFailed(ex);
+                            await DrainPcmTurnAsync().ConfigureAwait(false);
+                            fallbackVoiceId = null;
+                        }
+                    }
+
+                    if (fallbackVoiceId == KokoroVoice && _owner._kokoro is not null)
                     {
                         if (pcmTurn is null)
                         {
@@ -474,14 +660,15 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                     }
 
                     await DrainPcmTurnAsync().ConfigureAwait(false);
-                    var targetEdgeVoice = voiceId is not null && voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
-                        ? voiceId
+                    var targetEdgeVoice = fallbackVoiceId is not null && fallbackVoiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
+                        ? fallbackVoiceId
                         : "zh-CN-YunxiNeural";
-                    var edgeAllowed = (voiceId is null || voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
+                    var edgeAllowed = (fallbackVoiceId is null || fallbackVoiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase)
+                            || DashScopeVoiceCatalog.IsCloudVoice(fallbackVoiceId))
                         && _owner._edge.IsAvailable();
                     if (isExplicitVoiceCue
-                        && voiceId is not null
-                        && voiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
+                        && fallbackVoiceId is not null
+                        && fallbackVoiceId.StartsWith("zh-CN-", StringComparison.OrdinalIgnoreCase))
                     {
                         edgeStickyFailedVoice = null;
                     }
@@ -540,7 +727,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                     linked.Token.ThrowIfCancellationRequested();
                     await _owner.SpeakLocalAsync(
                         chunk,
-                        voiceId,
+                        fallbackVoiceId,
                         linked.Token,
                         () => OnPlaybackStarted(sentenceCallback)).ConfigureAwait(false);
                 }
@@ -1140,6 +1327,15 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             _speechEpoch.Dispose();
             _shutdown.Dispose();
             if (_kokoro?.IsValueCreated == true) _kokoro.Value.Dispose();
+            lock (_cloudGate)
+            {
+                foreach (var synth in _cloudSynths.Values)
+                {
+                    synth.Dispose();
+                }
+
+                _cloudSynths.Clear();
+            }
             (_synthesizer as IDisposable)?.Dispose();
             _synth.Dispose();
             _queueLock.Dispose();

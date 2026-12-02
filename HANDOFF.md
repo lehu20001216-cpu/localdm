@@ -23,6 +23,7 @@
   - 真实桌面 WebView2 硬件麦克风实测。
 
 ## 当前 worktree 分支
+- `t3/97c09df5` 接入阿里云百炼 CosyVoice 流式真人音色（纯 C# `ClientWebSocket`，PCM 22050 喂现有 `StreamingPcmTurn`）：`dashscope:<voice>` 音色项、`run-task`/`continue-task`/`finish-task` 状态机、取消即断链、括号语气提示映射 `instruction`；没密钥/鉴权失败/断网自动降级到 Edge-TTS / 本机 SAPI 并在设置页写明原因；密钥只走 `DASHSCOPE_API_KEY` 或 `secrets/dashscope.key` 的 DPAPI 密文。设计见 `docs/decisions/0020-dashscope-cosyvoice.md`。**未验证：真实密钥下的联网音质、断句与延迟（需用户填 `DASHSCOPE_API_KEY` 真机实测）。**
 - `t3/scripted-phase-audio` 增加进环节自动切换 BGM、固定台词直读、可取消的串联演出、多音色回退，以及 PC 端重播、跳过和静音控制。
 - 定向验证：`LocalDm.Tests` 41/41、`LocalDm.UiTests` 定向用例 1/1、PC UI 类型检查与快照契约测试通过。
 - `visual-evidence.spec.ts` 要求干净工作区。实音设备上的 BGM、音效和多音色尚未验证。

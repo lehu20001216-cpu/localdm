@@ -6,8 +6,15 @@ using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Storage;
 using LocalDm.Infrastructure.NativeCli;
+using LocalDm.Infrastructure.Voice;
 
 namespace LocalDm.App.ViewModels;
+
+/// <summary>云端语音模型档位；<see cref="Value"/> 为空串表示不启用云端音色。</summary>
+public sealed record CloudVoiceModelOption(string Value, string DisplayName)
+{
+    public static CloudVoiceModelOption Disabled { get; } = new(string.Empty, "不启用（微软神经 / 本机音色）");
+}
 
 /// <summary>
 /// 设置页：真实连接诊断、model ID 列表、音色试听、外部工具状态与错误。
@@ -47,6 +54,9 @@ public sealed class SetupViewModel : ObservableObject
     private string? _modelProvider;
     private long _discoveryVersion;
     private ModelEntry? _selectedNativeModel;
+    private CloudVoiceModelOption _selectedCloudVoiceModel = CloudVoiceModelOption.Disabled;
+    private string _cloudVoiceId = string.Empty;
+    private string _cloudVoiceApiKey = string.Empty;
 
     public SetupViewModel(
         SettingsStore settingsStore,
@@ -100,6 +110,49 @@ public sealed class SetupViewModel : ObservableObject
     }
 
     public ObservableCollection<VoiceOption> AvailableVoices { get; } = [];
+
+    /// <summary>
+    /// 云端语音档位。空值档表示不启用：下拉框里就只剩微软神经与本机音色。
+    /// 密钥不在这里：它只从环境变量或数据目录下的 DPAPI 密文读。
+    /// </summary>
+    public ObservableCollection<CloudVoiceModelOption> AvailableCloudVoiceModels { get; } =
+    [
+        CloudVoiceModelOption.Disabled,
+        new("cosyvoice-v3-flash", "v3-flash（预置真人音色，最快）"),
+        new("cosyvoice-v3-plus", "v3-plus（预置真人音色，音质更高）"),
+        new("cosyvoice-v3.5-flash", "v3.5-flash（只能用自定义复刻音色）"),
+        new("cosyvoice-v3.5-plus", "v3.5-plus（只能用自定义复刻音色，音质更高）"),
+    ];
+
+    public CloudVoiceModelOption SelectedCloudVoiceModel
+    {
+        get => _selectedCloudVoiceModel;
+        set
+        {
+            if (value is not null)
+            {
+                SetProperty(ref _selectedCloudVoiceModel, value);
+            }
+        }
+    }
+
+    public string CloudVoiceId
+    {
+        get => _cloudVoiceId;
+        set => SetProperty(ref _cloudVoiceId, value);
+    }
+
+    /// <summary>只用于写入：存盘或保存后立即清空，界面不长期展示明文密钥。</summary>
+    public string CloudVoiceApiKey
+    {
+        get => _cloudVoiceApiKey;
+        set => SetProperty(ref _cloudVoiceApiKey, value);
+    }
+
+    /// <summary>云端通道当前状态：未配密钥、配置不完整、已降级都会在这里说清楚。</summary>
+    public string CloudVoiceNote => _tts is TtsService tts
+        ? tts.CloudVoiceNote ?? "云端真人音色已启用，失败时自动改用本机音色。"
+        : string.Empty;
 
     public ObservableCollection<string> AvailableMicrophones { get; } = [DefaultMicrophoneOption];
 
@@ -431,6 +484,12 @@ public sealed class SetupViewModel : ObservableObject
             AvailableModels.Add(ModelId);
         }
         VoiceId = _settings.VoiceId ?? string.Empty;
+        CloudVoiceId = _settings.CloudVoiceId ?? string.Empty;
+        SelectedCloudVoiceModel = AvailableCloudVoiceModels.FirstOrDefault(option =>
+            string.Equals(option.Value, _settings.CloudVoiceModel, StringComparison.OrdinalIgnoreCase))
+            ?? CloudVoiceModelOption.Disabled;
+        CloudVoiceApiKey = string.Empty;
+        ApplyCloudVoice(_settings);
         AutoRead = _settings.AutoRead;
         ContextWindowTokens = _settings.ContextWindowTokens;
         UiScale = _settings.UiScale;
@@ -730,6 +789,10 @@ public sealed class SetupViewModel : ObservableObject
                 MineruExecutable = string.IsNullOrWhiteSpace(MineruExecutable) ? null : MineruExecutable.Trim(),
                 OcrPythonPath = string.IsNullOrWhiteSpace(OcrPythonPath) ? null : OcrPythonPath.Trim(),
                 VoiceId = voiceId,
+                CloudVoiceModel = string.IsNullOrWhiteSpace(SelectedCloudVoiceModel.Value)
+                    ? null
+                    : SelectedCloudVoiceModel.Value,
+                CloudVoiceId = string.IsNullOrWhiteSpace(CloudVoiceId) ? null : CloudVoiceId.Trim(),
                 AutoRead = AutoRead,
                 InputHint = _settings.InputHint,
                 ContextWindowTokens = ContextWindowTokens,
@@ -743,6 +806,9 @@ public sealed class SetupViewModel : ObservableObject
             };
             _settings.Validate();
             await _settingsStore.SaveAsync(_settings, CancellationToken.None);
+            SaveCloudVoiceApiKey();
+            ApplyCloudVoice(_settings);
+            RefreshVoices();
             ModelId = _settings.ModelId ?? string.Empty;
             Themes.ThemePalette.Apply(_settings.LightTheme);
             // 只在确实写盘成功后才推进「用户已改过音色」的标记：
@@ -758,4 +824,34 @@ public sealed class SetupViewModel : ObservableObject
         }
     }
 
+    /// <summary>数据根目录（settings.json 所在目录的同级）；百炼密钥以 DPAPI 密文存在它下面。</summary>
+    private string DataRootPath => System.IO.Path.GetDirectoryName(_settingsStore.SettingsPath) ?? string.Empty;
+
+    private void ApplyCloudVoice(ToolSettings settings)
+    {
+        if (_tts is TtsService concrete)
+        {
+            CloudVoiceConfigurator.Apply(concrete, settings, DataRootPath);
+        }
+
+        OnPropertyChanged(nameof(CloudVoiceNote));
+    }
+
+    /// <summary>只写不读：界面输入框保留明文的时间越短越好，存完立刻清空。</summary>
+    private void SaveCloudVoiceApiKey()
+    {
+        if (string.IsNullOrWhiteSpace(CloudVoiceApiKey))
+        {
+            return;
+        }
+
+        try
+        {
+            DashScopeApiKeyStore.Save(DataRootPath, CloudVoiceApiKey);
+        }
+        finally
+        {
+            CloudVoiceApiKey = string.Empty;
+        }
+    }
 }

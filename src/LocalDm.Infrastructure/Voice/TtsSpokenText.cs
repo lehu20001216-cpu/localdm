@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -38,15 +39,115 @@ public static partial class TtsSpokenText
     [GeneratedRegex(@"〔(?:提议：|展示线索：|引用：|cue:)[^〕]{0,120}〕")]
     private static partial Regex ControlTagRegex();
 
-    public static string Normalize(string? text)
+    // 括起来的简短语气/舞台提示：如（低沉）、（急促紧张）、(耳语)。匹配以后要判断它是不是纯语气词。
+    [GeneratedRegex(@"[（(]([^（）()\r\n]{1,12})[）)]")]
+    private static partial Regex BracketHintRegex();
+
+    /// <summary>
+    /// 可识别为朗读语气（而不是剧本对白）的括号词。整串由这些词组成才算提示：
+    /// 这样「（普通注记）」会原样保留，不会被当成舞台指示删掉。
+    /// 长词在前，保证「低沉沙哑」先于「低沉」命中。
+    /// </summary>
+    private static readonly string[] StyleKeywords =
+    [
+        "低沉沙哑", "神秘兮兮", "难以置信",
+        "低沉", "沙哑", "嘶哑", "神秘", "阴森", "诡异", "冷漠", "冷淡", "平静",
+        "温柔", "柔和", "轻柔", "低语", "耳语", "轻声", "急促", "紧张", "焦急",
+        "慌乱", "愤怒", "暴怒", "激动", "兴奋", "悲伤", "哽咽", "哭腔", "颤抖",
+        "大声", "缓慢", "沉重", "嘲弄", "讥讽", "冷笑", "苦笑", "恐惧", "惊恐",
+        "虚弱", "疲惫", "恭敬", "郑重", "严肃", "无奈", "犹豫", "迟疑", "坚定",
+        "果断", "俏皮", "天真", "童声", "苍老", "压抑", "克制",
+    ];
+
+    /// <summary>朗读用的两个字段：念出来的文字 + 语气提示（云端语音的 instruction）。</summary>
+    public sealed record TtsSpokenScript(string Spoken, string? Instruction);
+
+    /// <summary>
+    /// 拆出真正要朗读的文字与语气提示。括号里的语气词不再被念出来：
+    /// 它们要么交给云端合成器的 instruction 控制情感，要么只算舞台指示。
+    /// </summary>
+    public static TtsSpokenScript Split(string? text)
     {
         var withoutControlTags = ControlTagRegex().Replace(text ?? string.Empty, string.Empty);
         var plain = MarkdownText.ToPlainText(withoutControlTags);
         if (string.IsNullOrEmpty(plain))
         {
-            return string.Empty;
+            return new TtsSpokenScript(string.Empty, null);
         }
 
+        var hints = new List<string>();
+        var withoutHints = BracketHintRegex().Replace(plain, match =>
+        {
+            if (!TryReadStyleHint(match.Groups[1].Value, out var hint))
+            {
+                return match.Value;
+            }
+
+            hints.Add(hint);
+            return string.Empty;
+        });
+
+        return new TtsSpokenScript(NormalizeCore(withoutHints), hints.Count == 0 ? null : string.Join("，", hints));
+    }
+
+    public static string Normalize(string? text) => Split(text).Spoken;
+
+    /// <summary>整串只由语气词与分隔符组成时，才认成朗读提示，返回给合成器的说明。</summary>
+    private static bool TryReadStyleHint(string content, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? hint)
+    {
+        hint = null;
+        var trimmed = content.Trim();
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        var matched = new List<string>();
+        var index = 0;
+        while (index < trimmed.Length)
+        {
+            if (trimmed[index] is '、' or '，' or ',' or ' ' or '/' or '／' or '·')
+            {
+                index++;
+                continue;
+            }
+
+            var hit = false;
+            foreach (var keyword in StyleKeywords)
+            {
+                if (index + keyword.Length > trimmed.Length)
+                {
+                    continue;
+                }
+
+                if (string.CompareOrdinal(trimmed, index, keyword, 0, keyword.Length) != 0)
+                {
+                    continue;
+                }
+
+                matched.Add(keyword);
+                index += keyword.Length;
+                hit = true;
+                break;
+            }
+
+            if (!hit)
+            {
+                return false;
+            }
+        }
+
+        if (matched.Count == 0)
+        {
+            return false;
+        }
+
+        hint = "用" + string.Join("、", matched.Distinct(StringComparer.Ordinal)) + "的语气";
+        return true;
+    }
+
+    private static string NormalizeCore(string plain)
+    {
         // 1. 时间：3:00 -> 3点整，9:05 -> 9点零5分，14:30 -> 14点30分
         var normalized = TimeRegex().Replace(plain, static match =>
         {

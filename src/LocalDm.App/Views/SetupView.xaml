@@ -173,6 +173,50 @@
 
                         <controls:SettingRowGrid Style="{StaticResource SettingRow}">
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="云端真人音色（阿里云百炼）" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="需要联网与百炼密钥；不启用或失败时自动用微软神经/本机音色" TextWrapping="Wrap" />
+                                <TextBlock Text="需要联网与百炼密钥；不启用或失败时自动用微软神经/本机音色" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ComboBox x:Name="CloudVoiceModelSelector" Grid.Column="1"
+                                      ItemsSource="{Binding AvailableCloudVoiceModels}" DisplayMemberPath="DisplayName"
+                                      SelectedItem="{Binding SelectedCloudVoiceModel, Mode=TwoWay}"
+                                      Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" MinHeight="36" Height="36" VerticalContentAlignment="Center"
+                                      ToolTip="v3 系列有系统预置真人音色；v3.5 只能用你自己的复刻音色 ID" />
+                        </controls:SettingRowGrid>
+
+                        <Border Style="{StaticResource RowDivider}" />
+
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="百炼音色 ID" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="v3 可填 longanyang / longanhuan_v3 / longhuhu_v3；v3.5 填你自己的复刻音色 ID" TextWrapping="Wrap" />
+                                <TextBlock Text="v3 可填 longanyang、longanhuan_v3、longhuhu_v3；v3.5 填复刻音色 ID" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <TextBox x:Name="CloudVoiceIdBox" Grid.Column="1" HorizontalAlignment="Left"
+                                     Text="{Binding CloudVoiceId, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="v3 可填 longanyang、longanhuan_v3、longhuhu_v3；v3.5 填你自己的复刻音色 ID"
+                                     Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
+                                     VerticalAlignment="Center" />
+                        </controls:SettingRowGrid>
+
+                        <Border Style="{StaticResource RowDivider}" />
+
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
+                                <TextBlock Text="百炼密钥" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="也可用环境变量 DASHSCOPE_API_KEY；保存后加密存在本机数据目录，不进设置文件与日志" TextWrapping="Wrap" />
+                                <TextBlock Text="也可用环境变量 DASHSCOPE_API_KEY；保存后加密存在本机数据目录" Style="{StaticResource ChatMeta}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <TextBox x:Name="CloudVoiceKeyBox" Grid.Column="1" HorizontalAlignment="Left"
+                                     Text="{Binding CloudVoiceApiKey, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="填好点保存即可；保存后输入框自动清空，不回显已存密钥"
+                                     Width="{Binding ControlWidth, RelativeSource={RelativeSource AncestorType=controls:SettingRowGrid}}" MinHeight="36" Height="36" Padding="10,4" VerticalContentAlignment="Center"
+                                     VerticalAlignment="Center" />
+                        </controls:SettingRowGrid>
+
+                        <TextBlock Text="{Binding CloudVoiceNote}" Style="{StaticResource ChatMeta}" Margin="0,6,0,2" TextWrapping="Wrap" />
+
+                        <Border Style="{StaticResource RowDivider}" />
+
+                        <controls:SettingRowGrid Style="{StaticResource SettingRow}">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,4,16,4">
                                 <TextBlock Text="自动朗读回复" Style="{StaticResource RowLabel}" FontWeight="SemiBold" ToolTip="关闭后只显示文字，仍可在每条回复旁单独重播"  TextWrapping="Wrap" />
                                 <TextBlock Text="关闭后只显示文字，仍可在每条回复旁单独重播" Style="{StaticResource ChatMeta}" Margin="0,2,0,0"  TextWrapping="Wrap" />
                             </StackPanel>

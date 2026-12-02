@@ -84,7 +84,7 @@ public sealed class SecondarySetupLayoutTests
                 window.UpdateLayout();
                 var rows = VisualDescendants(view).OfType<SettingRowGrid>()
                     .Where(row => row.IsVisible).ToArray();
-                Assert.Equal(20, rows.Length);
+                Assert.Equal(23, rows.Length);
                 var tolerance = 1 / VisualTreeHelper.GetDpi(view).DpiScaleX;
                 foreach (var row in rows)
                 {
@@ -95,7 +95,8 @@ public sealed class SecondarySetupLayoutTests
                 }
 
                 foreach (var name in new[] { "ModelSelector", "NativeModelSelector", "ContextWindowBox",
-                    "VoiceSelector", "VadSilenceBox", "MicDeviceSelector", "UiScaleSlider", "TabletAddressSelector", "MineruBox", "OcrPythonBox" })
+                    "VoiceSelector", "CloudVoiceModelSelector", "CloudVoiceIdBox", "CloudVoiceKeyBox",
+                    "VadSilenceBox", "MicDeviceSelector", "UiScaleSlider", "TabletAddressSelector", "MineruBox", "OcrPythonBox" })
                 {
                     var input = Assert.IsAssignableFrom<FrameworkElement>(view.FindName(name));
                     Assert.True(input.IsVisible, name);
