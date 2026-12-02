@@ -1,5 +1,6 @@
+import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcAction, PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -77,38 +78,94 @@ function renderHost(snapshot: PcShellSnapshot) {
   return { sent, adapter }
 }
 
-describe('生产主持台渐进提示按钮', () => {
-  it('渲染「要一条提示」并在点击后发送 host.request-hint 指令', async () => {
+describe('生产主持台常驻输入框', () => {
+  it('点击「要一条提示」发送 host.request-hint 指令', () => {
     const { sent } = renderHost(createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: true },
     ]))
-
-    fireEvent.click(screen.getByRole('button', { name: '打字' }))
-    const menuTrigger = screen.getByRole('button', { name: '快捷主持指令' })
-    fireEvent.pointerDown(menuTrigger, { button: 0, ctrlKey: false })
-    fireEvent.click(menuTrigger)
-
-    const hintItem = await screen.findByRole('menuitem', { name: '要一条提示' })
-    expect(hintItem.getAttribute('aria-disabled')).not.toBe('true')
-    fireEvent.click(hintItem)
-
+    const composer = within(screen.getByTestId('composer'))
+    expect(composer.getByRole('textbox', { name: '主持输入' })).toBeVisible()
+    const hint = composer.getByRole('button', { name: '要一条提示' })
+    expect(hint).toBeEnabled()
+    fireEvent.click(hint)
     expect(sent).toContainEqual({ command: 'host.request-hint', payload: {} })
   })
 
-  it('忙碌时「要一条提示」呈禁用状态且不触发发送', async () => {
+  it('忙碌时「要一条提示」呈禁用状态且不触发发送', () => {
     const { sent } = renderHost(createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: false },
     ], true))
-
-    fireEvent.click(screen.getByRole('button', { name: '打字' }))
-    const menuTrigger = screen.getByRole('button', { name: '快捷主持指令' })
-    fireEvent.pointerDown(menuTrigger, { button: 0, ctrlKey: false })
-    fireEvent.click(menuTrigger)
-
-    const hintItem = await screen.findByRole('menuitem', { name: '要一条提示' })
-    expect(hintItem.getAttribute('aria-disabled')).toBe('true')
-    fireEvent.click(hintItem)
-
+    const hint = screen.getByRole('button', { name: '要一条提示' })
+    expect(hint).toBeDisabled()
+    fireEvent.click(hint)
     expect(sent).toEqual([])
+  })
+
+  it('保护中文输入和换行，支持 Enter 和圆形按钮发送', async () => {
+    const { sent } = renderHost(createHostSnapshot([]))
+    const composer = within(screen.getByTestId('composer'))
+    const input = composer.getByRole('textbox', { name: '主持输入' })
+    const send = composer.getByRole('button', { name: '发送' })
+    expect(send).toBeDisabled()
+    fireEvent.change(input, { target: { value: '可以开始了吗？' } })
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    fireEvent.compositionStart(input)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.compositionEnd(input)
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(sent).toEqual([])
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(input).toHaveValue(''))
+    expect(sent[0]).toEqual({
+      command: 'host.send',
+      payload: { text: '可以开始了吗？', modelId: 'claude/sonnet-5.5', effort: 'default' }
+    })
+
+    fireEvent.change(input, { target: { value: '下一句' } })
+    fireEvent.click(send)
+    await waitFor(() => expect(input).toHaveValue(''))
+    expect(sent[1]).toMatchObject({ command: 'host.send', payload: { text: '下一句' } })
+  })
+
+  it('重播最近一条可重播的主持消息', () => {
+    const snapshot = createHostSnapshot([])
+    snapshot.host.messages = [
+      { id: 'm1', author: '主持', text: '请阅读材料。', speechState: 'Done', speechNote: '', canReplay: true },
+      { id: 'm2', author: '主持', text: '请稍等。', speechState: 'Speaking', speechNote: '', canReplay: false },
+    ]
+    const { sent } = renderHost(snapshot)
+    fireEvent.click(within(screen.getByTestId('composer')).getByRole('button', { name: '重播' }))
+    expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'm1' } })
+  })
+
+  it('28 环常态只显示五段丝线，可展开完整目录且沿用推进命令', () => {
+    const snapshot = createHostSnapshot([])
+    snapshot.session.phases = Array.from({ length: 28 }, (_, index) => ({
+      number: index + 1, title: `测试环节 ${index + 1}`, isCurrent: index === 13, isPast: index < 13, status: '',
+    }))
+    snapshot.session.actions = [{ command: 'session.advance', label: '进入测试环节 15', enabled: true }]
+    const { sent } = renderHost(snapshot)
+    const timeline = within(screen.getByRole('navigation', { name: '流程章节' }))
+    expect(timeline.getAllByTestId('phase-rail-segment')).toHaveLength(5)
+    expect(timeline.getByText('‹ 测试环节 13')).toBeVisible()
+    const toggle = timeline.getByRole('button', { name: /测试环节 14.*14 \/ 28/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(timeline.queryByRole('region', { name: '全部环节目录' })).toBeNull()
+
+    fireEvent.click(toggle)
+    const directory = timeline.getByRole('region', { name: '全部环节目录' })
+    const items = within(directory).getAllByTestId('phase-directory-item')
+    expect(items).toHaveLength(28)
+    expect(items[13]).toHaveAttribute('aria-current', 'step')
+    expect(items[27]).toHaveTextContent('测试环节 28')
+    fireEvent.keyDown(directory, { key: 'Escape' })
+    expect(toggle).toHaveFocus()
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(sent).toEqual([])
+
+    fireEvent.click(timeline.getByRole('button', { name: '进入测试环节 15' }))
+    expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
   })
 })
