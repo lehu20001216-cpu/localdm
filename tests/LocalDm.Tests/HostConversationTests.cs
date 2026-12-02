@@ -64,6 +64,85 @@ public sealed class HostConversationTests : IDisposable
     }
 
     [Fact]
+    public async Task Verbatim_phase_entry_skips_model_and_saves_exact_public_text_to_feed_and_memory()
+    {
+        const string speech = "〔旁白〕请按原文听完这一段。";
+        var gateway = new CountingGateway();
+        var tts = new CountingTts();
+        var bus = new RecordingShowControlBus();
+        var store = new SessionStore(Path.Combine(_root, "scripted-session.db"));
+        await store.InitializeAsync(TestContext.Current.CancellationToken);
+        using var host = NewHost(gateway, tts, store, autoRead: false, showControlBus: bus);
+        var publicSpeechCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.PublicMessageCommitted += (_, message) =>
+        {
+            if (message.Text == speech)
+            {
+                publicSpeechCommitted.TrySetResult();
+            }
+        };
+        var package = OpeningSpeechPackage(
+            verbatimSpeech: speech,
+            audioCues:
+            [
+                new PhaseAudioCue("opening-music", "bgm", "opening.wav"),
+                new PhaseAudioCue("reveal-audio", "spoiler", "reveal.wav"),
+            ]);
+
+        await host.LoadPackageAsync(package);
+        await host.Session.ExecuteAsync(GameCommandType.Start);
+        await WaitUntilAsync(() => !host.IsBusy && host.Messages.Any(message => message.Text == speech));
+        await publicSpeechCommitted.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, gateway.CompletionCount);
+        Assert.Equal(speech, Assert.Single(tts.SpokenItems).SafeText);
+        Assert.Equal([new ShowControlCue(ShowControlCueKind.Bgm, "opening.wav")], bus.Cues);
+
+        var sessionId = host.Session.Session!.SessionId;
+        var publicMessages = await store.ReadPublicMessagesAsync(sessionId, 0, 100, TestContext.Current.CancellationToken);
+        Assert.Contains(publicMessages, message => message.Text == speech);
+        var memory = await store.LoadDmConversationAsync(sessionId, TestContext.Current.CancellationToken);
+        Assert.Contains(memory!.Turns, turn => turn.Role == "assistant" && turn.Content == speech);
+
+        host.ReplayPhaseScriptCommand.Execute(null);
+        await WaitUntilAsync(() => !host.IsBusy && tts.SpeakCount == 2);
+        Assert.Equal(0, gateway.CompletionCount);
+        var afterReplay = await store.ReadPublicMessagesAsync(sessionId, 0, 100, TestContext.Current.CancellationToken);
+        var memoryAfterReplay = await store.LoadDmConversationAsync(sessionId, TestContext.Current.CancellationToken);
+        Assert.Single(afterReplay, message => message.Text == speech);
+        Assert.Single(memoryAfterReplay!.Turns, turn => turn.Role == "assistant" && turn.Content == speech);
+    }
+
+    [Fact]
+    public async Task Stop_during_scripted_speech_cancels_the_sequence_before_the_next_line()
+    {
+        var gateway = new CountingGateway();
+        var tts = new CountingTts
+        {
+            SpeakGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+        var host = await NewHostAsync(gateway, tts, autoRead: false);
+        await host.LoadPackageAsync(OpeningSpeechPackage(
+            scriptedSequence:
+            [
+                new SpeakPerformanceStep { Text = "先说这一句。" },
+                new SpeakPerformanceStep { Text = "停止后不得说这一句。" },
+            ]));
+
+        await host.Session.ExecuteAsync(GameCommandType.Start);
+        await tts.FirstSpeakStarted.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        Assert.True(host.IsScriptedPerformanceActive);
+
+        host.StopCommand.Execute(null);
+        await WaitUntilAsync(() => !host.IsBusy);
+
+        Assert.Equal(1, tts.SpeakCount);
+        Assert.DoesNotContain(host.Messages, message => message.Text == "停止后不得说这一句。");
+        Assert.False(host.IsScriptedPerformanceActive);
+        Assert.Equal(0, gateway.CompletionCount);
+    }
+
+    [Fact]
     public async Task Cue_prefixed_reply_without_newline_shows_live_text_and_sentence_highlight()
     {
         const string sentence = "夜色落下，玩家们听见远处的钟声。";
@@ -662,7 +741,10 @@ public sealed class HostConversationTests : IDisposable
     }
 
     /// <summary>第二步（序章）才是「开场」所在环节：用来说明按钮不由环节序号决定。</summary>
-    private static ScriptPackage OpeningSpeechPackage()
+    private static ScriptPackage OpeningSpeechPackage(
+        string? verbatimSpeech = null,
+        IReadOnlyList<PerformanceStep>? scriptedSequence = null,
+        IReadOnlyList<PhaseAudioCue>? audioCues = null)
     {
         var pages = new[]
         {
@@ -691,6 +773,9 @@ public sealed class HostConversationTests : IDisposable
                 {
                     StepId = "read", Title = "阅本", Kind = ScriptStepKind.Read,
                     SourceRef = "第 1 页", Conditions = ["读完自己的本"],
+                    VerbatimSpeech = verbatimSpeech,
+                    ScriptedSequence = scriptedSequence,
+                    AudioCues = audioCues,
                 },
                 new ScriptFlowStep
                 {
@@ -721,16 +806,18 @@ public sealed class HostConversationTests : IDisposable
         IMagpieGateway gateway,
         ITtsService tts,
         ISessionStore store,
-        bool autoRead)
+        bool autoRead,
+        IShowControlBus? showControlBus = null)
     {
         var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = autoRead };
         return new HostViewModel(
-            new HostDirector(gateway, tts),
+            new HostDirector(gateway, tts, showControlBus),
             () => settings,
             new HostIntentRouter(),
             new CommandDispatcher(store),
             store,
-            tts);
+            tts,
+            showControlBus: showControlBus);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -849,6 +936,10 @@ public sealed class HostConversationTests : IDisposable
     {
         public int SpeakCount { get; private set; }
 
+        public List<SpeechItem> SpokenItems { get; } = [];
+
+        public TaskCompletionSource FirstSpeakStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public int ReplayCount { get; private set; }
 
         /// <summary>挡板：设了它，朗读就一直停在「正在朗读」。</summary>
@@ -878,9 +969,14 @@ public sealed class HostConversationTests : IDisposable
         public async Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
         {
             SpeakCount++;
+            SpokenItems.Add(item);
+            if (SpeakCount == 1)
+            {
+                FirstSpeakStarted.TrySetResult();
+            }
             if (SpeakGate is not null)
             {
-                await SpeakGate.Task;
+                await SpeakGate.Task.WaitAsync(cancellationToken);
             }
         }
 
@@ -917,6 +1013,24 @@ public sealed class HostConversationTests : IDisposable
 
         public void Stop()
         {
+        }
+    }
+
+    private sealed class RecordingShowControlBus : IShowControlBus
+    {
+        public List<ShowControlCue> Cues { get; } = [];
+
+        public bool TryPublish(ShowControlCue cue)
+        {
+            Cues.Add(cue);
+            return true;
+        }
+
+        public IDisposable Subscribe(Action<ShowControlCue> subscriber) => new Subscription();
+
+        private sealed class Subscription : IDisposable
+        {
+            public void Dispose() { }
         }
     }
 }

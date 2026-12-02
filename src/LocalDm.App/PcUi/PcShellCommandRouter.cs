@@ -20,7 +20,9 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     string? PendingCorrection, IReadOnlyList<PcHostMessage> Messages,
     IReadOnlyList<PcAction> Actions, string DictationPartial = "", double DictationLevel = 0,
     bool DictationProcessing = false, string CountdownStatus = "",
-    int? CurrentSpeechSentenceIndex = null, string? CurrentSpeechSentenceText = null, int? CurrentSpeechSentenceStart = null);
+    int? CurrentSpeechSentenceIndex = null, string? CurrentSpeechSentenceText = null, int? CurrentSpeechSentenceStart = null,
+    string? CurrentBgmName = null, bool BgmMuted = false, bool ScriptedPerformanceActive = false,
+    bool CanReplayScript = false, bool CanSkipScript = false, bool CanToggleBgmMute = false);
 public sealed record PcModel(string Id, string Provider, string Label, string Availability, IReadOnlyList<string>? SupportedReasoningEfforts = null);
 public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
@@ -85,6 +87,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         Add(flow, session.IsRestartConfirming, true, "session.cancel-restart", "取消重新开始");
         List<PcAction> hostActions = [];
         Add(hostActions, host.ShowOpeningSpeech, host.OpeningSpeechCommand.CanExecute(null), "host.opening", "请主持人开场");
+        Add(hostActions, host.CurrentBgmName is not null, host.CanToggleBgmMute,
+            "host.toggle-bgm", host.IsBgmMuted ? "恢复背景音乐" : "静音背景音乐");
+        Add(hostActions, host.CanReplayPhaseScript, host.ReplayPhaseScriptCommand.CanExecute(null),
+            "host.replay-script", "重播本幕台词");
+        Add(hostActions, host.IsScriptedPerformanceActive, host.SkipPhaseScriptCommand.CanExecute(null),
+            "host.skip-script", "跳过直读");
         Add(hostActions, host.ShowSuggestions, host.AskStatusCommand.CanExecute(null), "host.ask-status", "询问状态");
         Add(hostActions, host.ShowSuggestions, host.AskRulesCommand.CanExecute(null), "host.ask-rules", "询问规则");
         Add(hostActions, host.CanRequestHint, host.RequestHintCommand.CanExecute(null), "host.request-hint", "要一条提示");
@@ -134,7 +142,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.Messages.Select(m => new PcHostMessage(m.Id, m.AuthorName, m.Text,
                     m.SpeechState.ToString(), m.SpeechNote, m.CanReplay && m.ReplayCommand?.CanExecute(null) == true)).ToArray(),
                 hostActions, host.DictationPartial, host.DictationLevel, host.DictationProcessing, host.CountdownStatus,
-                host.CurrentSpeechSentenceIndex, host.CurrentSpeechSentenceText, host.CurrentSpeechSentenceStart),
+                host.CurrentSpeechSentenceIndex, host.CurrentSpeechSentenceText, host.CurrentSpeechSentenceStart,
+                host.CurrentBgmName, host.IsBgmMuted, host.IsScriptedPerformanceActive,
+                host.CanReplayPhaseScript, host.IsScriptedPerformanceActive, host.CanToggleBgmMute),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -176,6 +186,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostAskRules => Run(host.AskRulesCommand, host.ShowSuggestions),
             PcCommand.HostRequestHint => Run(host.RequestHintCommand, host.CanRequestHint),
             PcCommand.HostOpening => Run(host.OpeningSpeechCommand, host.ShowOpeningSpeech),
+            PcCommand.HostToggleBgm => host.ToggleBgmMute(),
+            PcCommand.HostReplayScript => Run(host.ReplayPhaseScriptCommand, host.CanReplayPhaseScript),
+            PcCommand.HostSkipScript => Run(host.SkipPhaseScriptCommand, host.IsScriptedPerformanceActive),
             PcCommand.HostCompact => Run(host.CompactCommand, host.CanCompact),
             PcCommand.HostReplay => Replay(request.Text),
             PcCommand.HostConfirmCorrection => Run(host.ConfirmCorrectionCommand, host.HasPendingCorrection),

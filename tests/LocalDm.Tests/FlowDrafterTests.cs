@@ -48,6 +48,52 @@ public sealed class FlowDrafterTests
     }
 
     [Fact]
+    public async Task Fixed_speech_and_scripted_sequence_are_preserved_exactly()
+    {
+        var json = GoodJson.Replace(
+            "\"offersOpeningSpeech\": true",
+            "\"offersOpeningSpeech\": true, \"audioCues\": [{\"cueId\":\"door\",\"kind\":\"sfx\",\"relativePath\":\"door.wav\"}], "
+            + "\"verbatimSpeech\": \"请听完这段原文。\", \"scriptedSequence\": ["
+            + "{\"kind\":\"speak\",\"text\":\"引子原文。\",\"voiceRole\":\"narrator\"},"
+            + "{\"kind\":\"pause\",\"durationMs\":250},"
+            + "{\"kind\":\"playAudio\",\"cueId\":\"door\"},"
+            + "{\"kind\":\"speak\",\"text\":\"后续原文。\"}]");
+
+        var result = await new FlowDrafter(new ScriptedGateway(json))
+            .DraftAsync(Input(), "test-model", TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        var step = result.Flow!.Steps[0];
+        Assert.Equal("请听完这段原文。", step.VerbatimSpeech);
+        Assert.Equal(new PhaseAudioCue("door", "sfx", "door.wav"), Assert.Single(step.AudioCues!));
+        Assert.Collection(
+            step.ScriptedSequence!,
+            speak =>
+            {
+                var speech = Assert.IsType<SpeakPerformanceStep>(speak);
+                Assert.Equal("引子原文。", speech.Text);
+                Assert.Equal("narrator", speech.VoiceRole);
+            },
+            pause => Assert.Equal(250, Assert.IsType<PausePerformanceStep>(pause).DurationMs),
+            audio => Assert.Equal("door", Assert.IsType<PlayAudioPerformanceStep>(audio).CueId),
+            speak => Assert.Equal("后续原文。", Assert.IsType<SpeakPerformanceStep>(speak).Text));
+    }
+
+    [Fact]
+    public async Task Scripted_audio_must_reference_a_declared_phase_cue()
+    {
+        var json = GoodJson.Replace(
+            "\"offersOpeningSpeech\": true",
+            "\"offersOpeningSpeech\": true, \"scriptedSequence\": [{\"kind\":\"playAudio\",\"cueId\":\"missing\"}]");
+
+        var result = await new FlowDrafter(new ScriptedGateway(json, json))
+            .DraftAsync(Input(), "test-model", TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("FLOW_UNKNOWN_SCRIPTED_AUDIO_CUE", result.FailureReason!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Public_pages_from_the_model_are_dropped()
     {
         var json = GoodJson.Replace(
@@ -196,7 +242,7 @@ public sealed class FlowDrafterTests
         // 不给结构时，模型会自拟字段名，解析出来没有 steps：提示词里必须写明解析器认的字段名。
         foreach (var field in new[] { "\"layering\"", "\"truthPages\"", "\"steps\"",
                      "\"stepId\"", "\"title\"", "\"kind\"", "\"hint\"", "\"conditions\"", "\"sourceRef\"",
-                     "\"offersOpeningSpeech\"", "\"materials\"" })
+                     "\"offersOpeningSpeech\"", "\"materials\"", "\"audioCues\"", "\"verbatimSpeech\"", "\"scriptedSequence\"" })
         {
             Assert.Contains(field, FlowDrafter.Prompt, StringComparison.Ordinal);
         }

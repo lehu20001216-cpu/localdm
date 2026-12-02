@@ -79,6 +79,9 @@ public sealed class ChatMessage : ObservableObject
     /// <summary>由模型生成的回复，才作为后续模型对话历史；界面引导文字不冒充模型回答。</summary>
     public bool IsModelReply { get; internal init; }
 
+    /// <summary>剧本里人工确认的固定公开台词：不上报为模型回复，但进入公开消息记录。</summary>
+    public bool IsScriptedSpeech { get; internal init; }
+
     /// <summary>
     /// 只给操作者看的本机提示（上下文满了、整理失败、已停止……）。
     /// 它出现在电脑的聊天区里，但**不进公开消息记录**：平板那边只同步桌上说过的话，

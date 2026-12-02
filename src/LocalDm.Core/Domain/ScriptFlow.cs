@@ -54,6 +54,51 @@ public sealed record ScriptFlow
                 {
                     issues.Add($"FLOW_MATERIAL_REQUIREMENT_WITHOUT_MATERIALS:{step.StepId}");
                 }
+
+                var cueIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var cue in step.AudioCues ?? [])
+                {
+                    if (string.IsNullOrWhiteSpace(cue.CueId))
+                    {
+                        issues.Add($"FLOW_EMPTY_AUDIO_CUE_ID:{step.StepId}");
+                    }
+                    else if (!cueIds.Add(cue.CueId))
+                    {
+                        issues.Add($"FLOW_DUPLICATE_AUDIO_CUE_ID:{step.StepId}:{cue.CueId}");
+                    }
+
+                    if (!string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(cue.Kind, "sfx", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(cue.Kind, "spoiler", StringComparison.OrdinalIgnoreCase))
+                    {
+                        issues.Add($"FLOW_UNKNOWN_AUDIO_CUE_KIND:{step.StepId}:{cue.Kind}");
+                    }
+
+                    if (string.IsNullOrWhiteSpace(cue.RelativePath))
+                    {
+                        issues.Add($"FLOW_EMPTY_AUDIO_CUE_PATH:{step.StepId}:{cue.CueId}");
+                    }
+                }
+
+                for (var sequenceIndex = 0; sequenceIndex < (step.ScriptedSequence?.Count ?? 0); sequenceIndex++)
+                {
+                    var performanceStep = step.ScriptedSequence![sequenceIndex];
+                    switch (performanceStep)
+                    {
+                        case SpeakPerformanceStep speech when string.IsNullOrWhiteSpace(speech.Text):
+                            issues.Add($"FLOW_EMPTY_SCRIPTED_SPEECH:{step.StepId}:{sequenceIndex + 1}");
+                            break;
+                        case PausePerformanceStep pause when pause.DurationMs < 0:
+                            issues.Add($"FLOW_NEGATIVE_SCRIPTED_PAUSE:{step.StepId}:{sequenceIndex + 1}");
+                            break;
+                        case PlayAudioPerformanceStep audio when string.IsNullOrWhiteSpace(audio.CueId):
+                            issues.Add($"FLOW_EMPTY_SCRIPTED_AUDIO_CUE:{step.StepId}:{sequenceIndex + 1}");
+                            break;
+                        case PlayAudioPerformanceStep audio when !cueIds.Contains(audio.CueId):
+                            issues.Add($"FLOW_UNKNOWN_SCRIPTED_AUDIO_CUE:{step.StepId}:{audio.CueId}");
+                            break;
+                    }
+                }
             }
 
             return issues;
@@ -98,6 +143,33 @@ public enum ScriptStepKind{
 
     /// <summary>复盘：回顾。</summary>
     Review = 6,
+}
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+[JsonDerivedType(typeof(SpeakPerformanceStep), "speak")]
+[JsonDerivedType(typeof(PausePerformanceStep), "pause")]
+[JsonDerivedType(typeof(PlayAudioPerformanceStep), "playAudio")]
+public abstract record PerformanceStep
+{
+    private protected PerformanceStep() { }
+}
+
+public sealed record SpeakPerformanceStep : PerformanceStep
+{
+    public required string Text { get; init; }
+
+    /// <summary>空或 host 表示主持人主音色；其他标签使用可用的第二音色。</summary>
+    public string? VoiceRole { get; init; }
+}
+
+public sealed record PausePerformanceStep : PerformanceStep
+{
+    public required int DurationMs { get; init; }
+}
+
+public sealed record PlayAudioPerformanceStep : PerformanceStep
+{
+    public required string CueId { get; init; }
 }
 
 /// <summary>一个环节的声明。字段全部来自剧本来源，不由软件推断。</summary>
@@ -166,6 +238,14 @@ public sealed record ScriptFlowStep
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PhaseAudioCue>? AudioCues { get; init; }
+
+    /// <summary>单段固定公开台词；保存与播放时都保留原文。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? VerbatimSpeech { get; init; }
+
+    /// <summary>有序演出步骤；非空时优先于 VerbatimSpeech。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PerformanceStep>? ScriptedSequence { get; init; }
 
     public bool NeedsReview => string.IsNullOrWhiteSpace(SourceRef);
 }

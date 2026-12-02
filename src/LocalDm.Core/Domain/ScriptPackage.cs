@@ -170,6 +170,14 @@ public sealed record ScriptPhase
     /// <summary>本环节的音频索引；是否播放由主持人决定，不自动播。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PhaseAudioCue>? AudioCues { get; init; }
+
+    /// <summary>进入本环节时原样公开朗读的固定台词。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? VerbatimSpeech { get; init; }
+
+    /// <summary>进入本环节时按顺序执行的演出步骤；非空时优先于 VerbatimSpeech。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PerformanceStep>? ScriptedSequence { get; init; }
 }
 
 public sealed record Material

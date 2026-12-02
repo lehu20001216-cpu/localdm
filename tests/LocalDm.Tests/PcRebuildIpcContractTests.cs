@@ -30,6 +30,19 @@ public sealed class PcRebuildIpcContractTests
         Assert.Equal("synthetic", preview!.Package!.PackageId);
     }
 
+    [Theory]
+    [InlineData("host.toggle-bgm", PcCommand.HostToggleBgm)]
+    [InlineData("host.replay-script", PcCommand.HostReplayScript)]
+    [InlineData("host.skip-script", PcCommand.HostSkipScript)]
+    public void Scripted_performance_controls_use_the_empty_payload_contract(string command, PcCommand expected)
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+
+        Assert.True(guard.TryAccept(Origin, Origin, 0, Request(Guid.NewGuid(), epoch, 0, command), out var parsed, out _));
+        Assert.Equal(expected, parsed!.Command);
+    }
+
     [Fact]
     public void ReplayCapacityRotatesWithoutAcceptingOldEpochOrRevision()
     {

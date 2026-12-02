@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
@@ -414,6 +415,27 @@ public static class RealScriptPackageBuilder
                 .Append('|').Append(string.Join(',', phase.PublicSegmentIds))
                 .Append('|').Append(string.Join(',', phase.Conditions))
                 .Append('\n');
+
+            if (phase.VerbatimSpeech is not null)
+            {
+                builder.Append("verbatim=")
+                    .Append(Sha256Text(phase.VerbatimSpeech))
+                    .Append('\n');
+            }
+
+            if (phase.ScriptedSequence is { Count: > 0 })
+            {
+                builder.Append("sequence=")
+                    .Append(Sha256Text(JsonSerializer.Serialize(phase.ScriptedSequence)))
+                    .Append('\n');
+            }
+
+            if (phase.AudioCues is { Count: > 0 })
+            {
+                builder.Append("audio-cues=")
+                    .Append(Sha256Text(JsonSerializer.Serialize(phase.AudioCues)))
+                    .Append('\n');
+            }
         }
 
         if (tablet is not null)
@@ -674,6 +696,8 @@ public static class RealScriptPackageBuilder
                 PhaseErrata = step.PhaseErrata,
                 PhaseRules = step.PhaseRules,
                 AudioCues = step.AudioCues,
+                VerbatimSpeech = step.VerbatimSpeech,
+                ScriptedSequence = step.ScriptedSequence,
             });
         }
 

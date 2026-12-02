@@ -288,6 +288,9 @@ public sealed class ImportFlowStepRow : ObservableObject
             PublicSegmentIds = source?.PublicSegmentIds ?? [],
             PublicGroups = source?.PublicGroups ?? [],
             OffersOpeningSpeech = source?.OffersOpeningSpeech ?? false,
+            AudioCues = source?.AudioCues,
+            VerbatimSpeech = source?.VerbatimSpeech,
+            ScriptedSequence = source?.ScriptedSequence,
         };
     }
 }

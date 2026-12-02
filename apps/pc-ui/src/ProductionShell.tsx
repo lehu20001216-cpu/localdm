@@ -797,7 +797,9 @@ function ProductionHost({
   const dismissCorrection = host.actions.find(a => a.command === 'host.dismiss-correction')
   const hintAction = host.actions.find(a => a.command === 'host.request-hint')
   const quickHostActions = host.actions.filter(
-    a => a.command !== 'host.request-hint' && !a.command.includes('correction') && isEmptyCommand(a.command)
+    a => a.command !== 'host.request-hint' && !a.command.includes('correction')
+      && !['host.toggle-bgm', 'host.replay-script', 'host.skip-script'].includes(a.command)
+      && isEmptyCommand(a.command)
   )
   const openingAction = host.actions.find(a => a.command === 'host.opening')
 
@@ -810,9 +812,13 @@ function ProductionHost({
   const showSheetControls = stageControlOpen && (logOpen || narrowDrawer) && hasControls
   const statusText = host.status.trim()
   const countdownStatusText = (host.countdownStatus ?? '').trim()
+  const bgmStatusText = host.currentBgmName
+    ? `背景音乐：${host.currentBgmName}${host.bgmMuted ? '（静音）' : ''}`
+    : ''
   const hostStatusText = [
     ...(statusText && statusText !== '就绪' ? [statusText] : []),
     ...(countdownStatusText && countdownStatusText !== statusText ? [countdownStatusText] : []),
+    ...(bgmStatusText ? [bgmStatusText] : []),
   ].join(' · ')
   const showHostStatus = hostStatusText.length > 0
   const hostStatusWarn = showHostStatus && isHostStatusWarning(statusText)
@@ -1075,6 +1081,21 @@ function ProductionHost({
                       }}>
                       <Volume2 size={14} />重播
                     </button>
+                    {host.currentBgmName && (
+                      <button type="button" className="fy-composer-action" disabled={!host.canToggleBgmMute} onClick={() => void run({ command: 'host.toggle-bgm', payload: {} })}>
+                        {host.bgmMuted ? '恢复背景音乐' : '静音背景音乐'}
+                      </button>
+                    )}
+                    {host.canReplayScript && (
+                      <button type="button" className="fy-composer-action" onClick={() => void run({ command: 'host.replay-script', payload: {} })}>
+                        重播本幕台词
+                      </button>
+                    )}
+                    {host.scriptedPerformanceActive && (
+                      <button type="button" className="fy-composer-action" onClick={() => void run({ command: 'host.skip-script', payload: {} })}>
+                        跳过直读
+                      </button>
+                    )}
                     {quickHostActions.length > 0 && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>

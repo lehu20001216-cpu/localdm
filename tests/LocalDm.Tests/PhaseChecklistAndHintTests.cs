@@ -578,12 +578,13 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         await host.SendAsync();
         await WaitUntilAsync(() => !host.IsBusy);
 
-        // 确认前绝不自动投递到 ShowControlBus
+        // 进环节只自动投递 BGM，剧透音频仍需人工确认。
         Assert.True(host.HasPendingCorrection);
-        Assert.Empty(fixture.Bus.Published);
+        Assert.Equal([new ShowControlCue(ShowControlCueKind.Bgm, "audio/act1-bgm.mp3")], fixture.Bus.Published);
+        Assert.DoesNotContain(fixture.Bus.Published, cue => cue.Kind == ShowControlCueKind.Sfx);
 
         host.ConfirmCorrectionCommand.Execute(null);
-        var published = Assert.Single(fixture.Bus.Published);
+        var published = Assert.Single(fixture.Bus.Published, cue => cue.Kind == ShowControlCueKind.Sfx);
         Assert.Equal(ShowControlCueKind.Sfx, published.Kind);
         Assert.Equal("audio/act1-spoiler.mp3", published.Target);
         Assert.False(host.HasPendingCorrection);
@@ -596,7 +597,7 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         Assert.True(host.HasPendingCorrection);
 
         host.ConfirmCorrectionCommand.Execute(null);
-        Assert.Single(fixture.Bus.Published);
+        Assert.Equal(2, fixture.Bus.Published.Count);
         Assert.Contains("未找到", host.Status, StringComparison.Ordinal);
     }
 

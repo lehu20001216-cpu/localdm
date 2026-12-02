@@ -13,7 +13,7 @@ namespace LocalDm.Infrastructure.Voice;
 /// Stop 取消当前与待播项；Replay 只复用已保存 safeText，不请求模型、不写状态。
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposable, IAsyncDisposable
+public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowControlCuePlayer, IBackgroundMusicControl, IDisposable, IAsyncDisposable
 {
     private readonly SpeechSynthesizer _synth = new();
     private readonly SemaphoreSlim _queueLock = new(1, 1);
@@ -27,6 +27,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
     private readonly HashSet<CueAudioPlayback> _cuePlaybacks = [];
     private IDisposable? _bgmLease;
     private AudioFileReader? _bgmReader;
+    private string? _currentBgmPath;
     private CancellationTokenSource _currentCts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
     private bool _isPlayingEdge;
     private bool _isPlayingTts;
@@ -147,6 +148,10 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
             }
         }
     }
+
+    public bool IsMuted => _mixer.IsBgmMuted;
+
+    public void SetMuted(bool muted) => _mixer.IsBgmMuted = muted;
 
     public async Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
     {
@@ -798,6 +803,15 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
             reader = new AudioFileReader(path);
             if (cue.Kind == ShowControlCueKind.Bgm)
             {
+                lock (_cueGate)
+                {
+                    if (_disposed || string.Equals(_currentBgmPath, path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        reader.Dispose();
+                        return;
+                    }
+                }
+
                 if (!_mixer.TryAddBgm(new LoopingSampleProvider(reader), out var lease))
                 {
                     reader.Dispose();
@@ -814,10 +828,19 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
                         return;
                     }
 
+                    if (string.Equals(_currentBgmPath, path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        lease.Dispose();
+                        reader.Dispose();
+                        reader = null;
+                        return;
+                    }
+
                     _bgmLease?.Dispose();
                     _bgmReader?.Dispose();
                     _bgmLease = lease;
                     _bgmReader = reader;
+                    _currentBgmPath = path;
                     reader = null;
                 }
 
@@ -850,6 +873,78 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
         {
             reader?.Dispose();
             RunLog.Write("ShowControl", $"Cue 音频加载失败：{ex.GetType().Name}");
+        }
+    }
+
+    public async Task PlayCueAsync(PhaseAudioCue cue, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(_dataRoot))
+        {
+            throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, "当前环节音频未能播放。");
+        }
+
+        var path = ResolveCueAudioPath(cue.RelativePath);
+        if (path is null)
+        {
+            throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, "当前环节音频未能播放。");
+        }
+
+        if (string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase))
+        {
+            HandleShowControlCue(new ShowControlCue(ShowControlCueKind.Bgm, cue.RelativePath));
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        AudioFileReader? reader = null;
+        CueAudioPlayback? playback = null;
+        try
+        {
+            reader = new AudioFileReader(path);
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_mixer.TryAddSfx(new CompletionSampleProvider(reader, () => ended.TrySetResult()), out var lease))
+            {
+                throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, "当前环节音频未能播放。");
+            }
+
+            var activePlayback = new CueAudioPlayback(reader, lease);
+            playback = activePlayback;
+            reader = null;
+            lock (_cueGate)
+            {
+                if (_disposed)
+                {
+                    activePlayback.Dispose();
+                    playback = null;
+                    throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, "当前环节音频未能播放。");
+                }
+
+                _cuePlaybacks.Add(activePlayback);
+            }
+
+            using var registration = cancellationToken.Register(() => RemoveCuePlayback(activePlayback));
+            await ended.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (DomainRuleException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RunLog.Write("ShowControl", $"Cue 音频加载失败：{ex.GetType().Name}");
+            throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, "当前环节音频未能播放。");
+        }
+        finally
+        {
+            reader?.Dispose();
+            if (playback is not null)
+            {
+                RemoveCuePlayback(playback);
+            }
         }
     }
 
@@ -909,6 +1004,17 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
         }
     }
 
+    private void RemoveCuePlayback(CueAudioPlayback playback)
+    {
+        lock (_cueGate)
+        {
+            if (_cuePlaybacks.Remove(playback))
+            {
+                playback.Dispose();
+            }
+        }
+    }
+
     private void DisposeCueAudio()
     {
         lock (_cueGate)
@@ -917,6 +1023,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IDisposab
             _bgmLease = null;
             _bgmReader?.Dispose();
             _bgmReader = null;
+            _currentBgmPath = null;
             foreach (var playback in _cuePlaybacks)
             {
                 playback.Dispose();

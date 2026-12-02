@@ -190,11 +190,99 @@ public sealed class ShowControlCueTests
             await using var tts = new TtsService(root, mixer);
 
             tts.HandleShowControlCue(new ShowControlCue(ShowControlCueKind.Bgm, "night"));
+            tts.HandleShowControlCue(new ShowControlCue(ShowControlCueKind.Bgm, "night"));
 
             Assert.Single(mixer.BgmBus.MixerInputs);
             var output = new float[256];
+            tts.SetMuted(true);
+            Assert.True(tts.IsMuted);
+            Assert.Equal(output.Length, mixer.Output.Read(output.AsSpan()));
+            Assert.All(output, sample => Assert.Equal(0f, sample));
+            tts.SetMuted(false);
+            Assert.False(tts.IsMuted);
             Assert.Equal(output.Length, mixer.Output.Read(output.AsSpan()));
             Assert.Contains(output, sample => Math.Abs(sample) > 0.1f);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Scripted_cue_audio_is_removed_when_its_sequence_is_cancelled()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "localdm-cue-" + Guid.NewGuid().ToString("N"));
+        var audioDirectory = Path.Combine(root, "audio");
+        Directory.CreateDirectory(audioDirectory);
+        try
+        {
+            WriteWave(Path.Combine(audioDirectory, "door.wav"));
+            using var mixer = new AudioMixerHost(openOutputDevice: false);
+            await using var tts = new TtsService(root, mixer);
+            using var cancellation = new CancellationTokenSource();
+
+            var playback = tts.PlayCueAsync(
+                new PhaseAudioCue("door", "sfx", "door.wav"),
+                cancellation.Token);
+
+            Assert.Single(mixer.SfxBus.MixerInputs);
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => playback);
+            Assert.Empty(mixer.SfxBus.MixerInputs);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Scripted_sequence_waits_for_real_cue_audio_before_the_next_line()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "localdm-cue-" + Guid.NewGuid().ToString("N"));
+        var audioDirectory = Path.Combine(root, "audio");
+        Directory.CreateDirectory(audioDirectory);
+        try
+        {
+            WriteWave(Path.Combine(audioDirectory, "door.wav"));
+            using var mixer = new AudioMixerHost(openOutputDevice: false);
+            await using var tts = new TtsService(root, mixer);
+            var cue = new PhaseAudioCue("door", "sfx", "door.wav");
+            var sequence = new ScriptedSequencePlayer();
+            var events = new List<string>();
+            var run = sequence.PlayAsync(
+                [
+                    new SpeakPerformanceStep { Text = "音频前。" },
+                    new PlayAudioPerformanceStep { CueId = "door" },
+                    new PausePerformanceStep { DurationMs = 0 },
+                    new SpeakPerformanceStep { Text = "音频后。" },
+                ],
+                (text, _, _) =>
+                {
+                    events.Add("speak:" + text);
+                    return Task.CompletedTask;
+                },
+                async (cueId, token) =>
+                {
+                    events.Add("audio:start");
+                    Assert.Equal(cue.CueId, cueId);
+                    await tts.PlayCueAsync(cue, token);
+                    events.Add("audio:complete");
+                },
+                TestContext.Current.CancellationToken);
+
+            var samples = new float[256];
+            for (var read = 0; read < 10_000 && !run.IsCompleted; read++)
+            {
+                mixer.Output.Read(samples.AsSpan());
+                await Task.Yield();
+            }
+
+            await run.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+            Assert.Equal(
+                ["speak:音频前。", "audio:start", "audio:complete", "speak:音频后。"],
+                events);
         }
         finally
         {
