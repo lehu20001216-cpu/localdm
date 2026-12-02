@@ -205,7 +205,7 @@ try {
   if (!openBtn) return { status: 'selecting', count: books.length };
   if (openBtn.disabled) return { status: 'not_ready', count: books.length };
   openBtn.click();
-  return { status: 'clicked', count: posters.length };
+  return { status: 'clicked', count: books.length };
 })()
 "@
         switch ($libResult.status) {
