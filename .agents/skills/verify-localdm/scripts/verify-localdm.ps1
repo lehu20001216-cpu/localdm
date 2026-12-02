@@ -86,7 +86,11 @@ function Invoke-UiaByName {
         ([System.Windows.Automation.SelectionItemPattern]$pattern).Select()
         return
     }
-    throw "UIA element '$Name' supports neither InvokePattern nor SelectionItemPattern"
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+        ([System.Windows.Automation.TogglePattern]$pattern).Toggle()
+        return
+    }
+    throw "UIA element '$Name' supports neither InvokePattern, SelectionItemPattern, nor TogglePattern"
 }
 
 function Save-UiaSnapshot {
@@ -319,10 +323,12 @@ function Drive-Tablet {
     New-Item -ItemType Directory -Force $dir | Out-Null
 
     $baseUrl = "http://127.0.0.1:$($rt.tabletPort)"
+    $deviceId = "verifyLocalDmDevice01"
+    $tabletHeaders = @{ 'X-LocalDm-Device' = $deviceId }
     $identify = Invoke-RestMethod -Uri "$baseUrl/tablet/identify" -TimeoutSec 3
     $identify | ConvertTo-Json -Depth 4 | Out-File -FilePath (Join-Path $dir 'identify.json') -Encoding utf8
 
-    $catalog = Invoke-RestMethod -Uri "$baseUrl/tablet/catalog" -TimeoutSec 3
+    $catalog = Invoke-RestMethod -Uri "$baseUrl/tablet/catalog" -Headers $tabletHeaders -TimeoutSec 3
     $catalog | ConvertTo-Json -Depth 6 | Out-File -FilePath (Join-Path $dir 'catalog.json') -Encoding utf8
 
     if ($catalog.roles -and $catalog.roles.Count -gt 0) {
@@ -331,6 +337,7 @@ function Drive-Tablet {
         $handler = [System.Net.Http.HttpClientHandler]::new()
         $handler.CookieContainer = [System.Net.CookieContainer]::new()
         $client = [System.Net.Http.HttpClient]::new($handler)
+        $client.DefaultRequestHeaders.Add('X-LocalDm-Device', $deviceId)
         try {
             $resp = $client.PostAsync("$baseUrl/tablet/claim?roleId=$encoded", $null).GetAwaiter().GetResult()
             $body = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()

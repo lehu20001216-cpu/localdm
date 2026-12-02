@@ -168,4 +168,23 @@ describe('生产主持台常驻输入框', () => {
     fireEvent.click(timeline.getByRole('button', { name: '进入测试环节 15' }))
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
   })
+
+  it('存在 session.revert 时点击上一环先弹确认窗，确认后再发回退指令', () => {
+    const snapshot = createHostSnapshot([])
+    snapshot.session.phases = Array.from({ length: 4 }, (_, index) => ({
+      number: index + 1, title: `测试环节 ${index + 1}`, isCurrent: index === 1, isPast: index < 1, status: '',
+    }))
+    snapshot.session.actions = [
+      { command: 'session.revert', label: '退回上一环', enabled: true },
+      { command: 'session.advance', label: '进入测试环节 3', enabled: true },
+    ]
+    const { sent } = renderHost(snapshot)
+    const timeline = within(screen.getByRole('navigation', { name: '流程章节' }))
+    fireEvent.click(timeline.getByRole('button', { name: '‹ 测试环节 1' }))
+    expect(sent).toEqual([])
+    expect(screen.getByRole('dialog')).toHaveTextContent('确定退回到「测试环节 1」吗？')
+
+    fireEvent.click(screen.getByRole('button', { name: '确认退回' }))
+    expect(sent).toContainEqual({ command: 'session.revert', payload: {} })
+  })
 })

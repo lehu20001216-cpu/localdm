@@ -9,9 +9,9 @@ public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
     HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostCompact, HostReplay,
-    SessionStart, SessionAdvance, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
+    SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
-    SettingsRefreshModels, SettingsSave, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
+    SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
     TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading,
@@ -26,7 +26,7 @@ public sealed record PcTabletEdit(string Operation, int Row, int Column, bool De
 public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
-    PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null);
+    PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -43,6 +43,7 @@ public sealed class PcIpcGuard
         ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
         ["host.dismiss-correction"] = PcCommand.HostDismissCorrection,
         ["session.start"] = PcCommand.SessionStart, ["session.advance"] = PcCommand.SessionAdvance,
+        ["session.revert"] = PcCommand.SessionRevert,
         ["session.release"] = PcCommand.SessionRelease, ["session.pause-resume"] = PcCommand.SessionPauseResume,
         ["session.reveal"] = PcCommand.SessionReveal, ["session.complete"] = PcCommand.SessionComplete,
         ["session.restart"] = PcCommand.SessionRestart, ["session.confirm-restart"] = PcCommand.SessionConfirmRestart,
@@ -101,6 +102,7 @@ public sealed class PcIpcGuard
             PcPackageKey? key = null;
             string? text = null, modelId = null, effort = null;
             double? zoom = null;
+            bool? themeLight = null;
             PcSettingsInput? settings = null;
             PcWizardEdit? edit = null;
             PcTabletEdit? tabletEdit = null;
@@ -233,6 +235,12 @@ public sealed class PcIpcGuard
                     settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens, width,
                         dictationMode, dictationVadSilenceMs, dictationDevice);
                     break;
+                case "settings.theme":
+                    command = PcCommand.SettingsTheme;
+                    if (!ExactKeys(payload, "lightTheme") || !ReadBool(payload.GetProperty("lightTheme"), out var onlyLight))
+                        return false;
+                    themeLight = onlyLight;
+                    break;
                 default:
                     if (!EmptyCommands.TryGetValue(root.GetProperty("command").GetString() ?? "", out command) ||
                         !ExactKeys(payload)) return false;
@@ -243,7 +251,7 @@ public sealed class PcIpcGuard
                 error = "replay-or-capacity";
                 if (_accepted.Count >= ReplayCapacity || !_accepted.Add(id)) return false;
             }
-            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit, tabletEdit, sourcePreview, confirmIntro);
+            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit, tabletEdit, sourcePreview, confirmIntro, themeLight);
             error = "";
             return true;
         }

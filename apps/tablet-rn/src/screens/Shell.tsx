@@ -211,8 +211,9 @@ export function Shell() {
   }));
 
   // 沉浸时笔记/草稿保留半透明，书本视图时全隐藏，设置键随 chrome 退场
+  const bookViewOpen = app.bookViewOpen;
   const trStyle = useAnimatedStyle(() => ({
-    opacity: app.bookViewOpen ? chromeProgress.value : 0.5 + 0.5 * chromeProgress.value,
+    opacity: bookViewOpen ? chromeProgress.value : 0.5 + 0.5 * chromeProgress.value,
     right: 20 + (drawerReserve.value > 0 ? drawerReserve.value + 12 : 0),
   }));
 

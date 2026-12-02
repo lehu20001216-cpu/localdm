@@ -59,6 +59,7 @@ public sealed class SessionViewModel : ObservableObject
         _dispatcher = dispatcher;
         StartCommand = new RelayCommand(() => ExecuteAsync(GameCommandType.Start));
         AdvanceCommand = new RelayCommand(() => ExecuteAsync(GameCommandType.Advance));
+        RevertCommand = new RelayCommand(RevertPhaseAsync);
         RevealCommand = new RelayCommand(() => ExecuteAsync(GameCommandType.Reveal));
         PauseResumeCommand = new RelayCommand(() => ExecuteAsync(IsPaused ? GameCommandType.Resume : GameCommandType.Pause));
         CompleteCommand = new RelayCommand(() => ExecuteAsync(GameCommandType.Complete));
@@ -417,6 +418,10 @@ public sealed class SessionViewModel : ObservableObject
 
     public Task RevertPhaseAsync() => ExecuteAsync(GameCommandType.RevertPhase);
 
+    public bool IsRevertVisible => IsPlaying && PreviousPhaseTitle is not null;
+
+    public bool CanRevert => !Busy && IsRevertVisible;
+
     /// <summary>由主持人确认后推进当前环节；不绕过规则核心或命令分发器。</summary>
     public Task AdvanceAsync() => CanAdvance ? ExecuteAsync(GameCommandType.Advance) : Task.CompletedTask;
 
@@ -552,6 +557,8 @@ public sealed class SessionViewModel : ObservableObject
     public RelayCommand StartCommand { get; }
 
     public RelayCommand AdvanceCommand { get; }
+
+    public RelayCommand RevertCommand { get; }
 
     public RelayCommand RevealCommand { get; }
 

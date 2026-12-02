@@ -88,6 +88,18 @@ public sealed class TabletAppContractTests
         }
     }
 
+    [Fact]
+    public void Handbook_and_cards_are_not_gated_by_openedPages_in_tablet_host()
+    {
+        var hostDir = Path.Combine(RepoRoot(), "src", "LocalDm.Tablet");
+        var handbookEndpoints = File.ReadAllText(Path.Combine(hostDir, "TabletWebHost.HandbookTruthEndpoints.cs"));
+        Assert.DoesNotContain("openedPages", handbookEndpoints, StringComparison.OrdinalIgnoreCase);
+
+        var spikeState = File.ReadAllText(Path.Combine(hostDir, "TabletSpikeState.cs"));
+        Assert.Contains(nameof(TabletSpikeState), spikeState, StringComparison.Ordinal);
+        Assert.DoesNotContain("handbook_locked_by_openedPages", spikeState, StringComparison.Ordinal);
+    }
+
     /// <summary>取 <c>Class.fromJson(...)</c> 初始化列表里所有非空强转的键。</summary>
     private static IReadOnlyList<string> RequiredKeys(string dart, string className)
     {

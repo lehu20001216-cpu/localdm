@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -86,10 +87,15 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
     };
   }, [app.showDemoMode, enterBookView, exitBookView]);
   const [penBarOpen, setPenBarOpen] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [viewerPage, setViewerPage] = useState<number | null>(null);
   const androidViewerCurrent = useRef<(() => boolean) | null>(null);
+  useAndroidBack(60, jumpOpen, () => {
+    setJumpOpen(false);
+    return true;
+  });
   useAndroidBack(90, viewerPage !== null, () => {
     setViewerPage(null);
     if (androidViewerCurrent.current?.()) app.toggleImmersive(false);
@@ -365,13 +371,19 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
         </View>
       </GestureDetector>}
 
-      {/* 底部页码 */}
-      {!hideChrome ? (
-        <View style={styles.pnoWrap} pointerEvents="none">
+      {/* 底部页码（轻点可跳页，角色本仅限已拆页） */}
+      {!hideChrome && pageCount > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`当前第 ${currentPage} 页，共 ${pageCount} 页，点击跳转页码`}
+          hitSlop={{ top: 14, bottom: 14, left: 24, right: 24 }}
+          onPress={() => setJumpOpen(true)}
+          style={styles.pnoWrap}
+        >
           <Text style={[styles.pnoText, { color: palette.ink3 }]}>
             {currentPage} / {pageCount}
           </Text>
-        </View>
+        </Pressable>
       ) : null}
 
       {/* 左侧笔工具条（角色本模式可用） */}
@@ -394,6 +406,9 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       {/* 右下笔工具唤出小按钮（非全屏、角色本时方便没有笔的设备也能唤出） */}
       {isRole && !hideChrome && !penBarOpen ? (
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="手写笔工具"
+          hitSlop={6}
           onPress={() => {
             if (isNativePencilKitAvailable()) {
               app.setPencilToolPickerVisible(true);
@@ -462,6 +477,71 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
             style={[styles.dlgBtn, { backgroundColor: palette.warn }]}
           >
             <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '600' }}>清空</Text>
+          </Pressable>
+        </View>
+      </GlassModal>
+
+      {/* 跳页弹窗（角色本严禁跳过未拆封页） */}
+      <GlassModal
+        visible={jumpOpen}
+        variant="dialog"
+        onClose={() => setJumpOpen(false)}
+      >
+        <Text style={[styles.dlgTitle, { color: palette.ink }]}>跳转到第几页</Text>
+        <Text style={[styles.dlgBody, { color: palette.ink3, marginBottom: 14 }]}>
+          {isRole && openedPages < pageCount
+            ? `已拆 ${openedPages} / ${pageCount} 页 · 未拆页需长按拆封`
+            : `共 ${pageCount} 页`}
+        </Text>
+        <ScrollView style={styles.jumpScroll} contentContainerStyle={styles.jumpGrid}>
+          {Array.from({ length: Math.max(0, pageCount) }, (_, idx) => {
+            const p = idx + 1;
+            const locked = isRole && p > openedPages;
+            const active = p === currentPage;
+            return (
+              <Pressable
+                key={p}
+                disabled={locked}
+                accessibilityRole="button"
+                accessibilityLabel={locked ? `第 ${p} 页，尚未拆封` : `跳转到第 ${p} 页`}
+                accessibilityState={{ disabled: locked, selected: active }}
+                hitSlop={4}
+                onPress={() => {
+                  if (locked) return;
+                  setCurrentPage(p);
+                  setJumpOpen(false);
+                }}
+                style={[
+                  styles.jumpCell,
+                  {
+                    borderColor: active ? palette.brass : palette.line,
+                    backgroundColor: active ? palette.brass : 'transparent',
+                    opacity: locked ? 0.35 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: active ? palette.on : locked ? palette.ink3 : palette.ink,
+                    fontSize: 14,
+                    fontWeight: active ? '600' : '400',
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  {p}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+        <View style={styles.jumpFooter}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="取消跳页"
+            onPress={() => setJumpOpen(false)}
+            style={[styles.dlgBtn, { borderColor: palette.line, borderWidth: 1 }]}
+          >
+            <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
           </Pressable>
         </View>
       </GlassModal>
@@ -1103,6 +1183,28 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  jumpScroll: {
+    maxHeight: 240,
+  },
+  jumpGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 4,
+  },
+  jumpCell: {
+    width: 48,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  jumpFooter: {
+    flexDirection: 'row',
+    marginTop: 16,
   },
 });
 

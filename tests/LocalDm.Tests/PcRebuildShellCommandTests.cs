@@ -99,6 +99,13 @@ public sealed class PcRebuildShellCommandTests
             dictationVadSilenceMs = 200
         }, out _));
         Assert.True(Check("host.send", new { text = "合成输入", modelId = "claude/sonnet-5.5", effort = "default" }, out _));
+        Assert.True(Check("session.revert", new { }, out var revertReq));
+        Assert.Equal(PcCommand.SessionRevert, revertReq!.Command);
+        Assert.False(Check("session.revert", new { extra = true }, out _));
+        Assert.True(Check("settings.theme", new { lightTheme = true }, out var themeReq));
+        Assert.Equal(PcCommand.SettingsTheme, themeReq!.Command);
+        Assert.True(themeReq.LightTheme);
+        Assert.False(Check("settings.theme", new { }, out _));
     }
 
 }

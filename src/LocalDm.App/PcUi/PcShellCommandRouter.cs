@@ -74,6 +74,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         List<PcAction> flow = [];
         Add(flow, session.IsStartVisible, session.CanStart, "session.start", session.StartLabel);
         Add(flow, session.IsAdvanceVisible, session.CanAdvance, "session.advance", session.AdvanceLabel);
+        Add(flow, session.IsRevertVisible, session.CanRevert, "session.revert", session.PreviousPhaseTitle is { } prevTitle ? $"退回 · {prevTitle}" : "退回上一环");
         Add(flow, session.IsReleaseVisible, session.CanReleaseMaterials, "session.release", session.ReleaseLabel);
         Add(flow, session.IsVoteVisible, !session.Busy, "session.vote", session.SubmitVoteLabel);
         Add(flow, session.IsRevealVisible, session.CanReveal, "session.reveal", session.RevealLabel);
@@ -181,6 +182,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostDismissCorrection => Run(host.DismissCorrectionCommand, host.HasPendingCorrection),
             PcCommand.SessionStart => Run(session.StartCommand, session.CanStart),
             PcCommand.SessionAdvance => Run(session.AdvanceCommand, session.CanAdvance),
+            PcCommand.SessionRevert => Run(session.RevertCommand, session.CanRevert),
             PcCommand.SessionRelease => Run(session.ReleaseMaterialsCommand, session.CanReleaseMaterials),
             PcCommand.SessionPauseResume => Run(session.PauseResumeCommand, session.CanPauseResume),
             PcCommand.SessionReveal => Run(session.RevealCommand, session.CanReveal),
@@ -195,6 +197,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsRefreshMicrophones => Run(setup.RefreshMicrophonesCommand, !setup.Busy),
             PcCommand.SettingsToggleMicTest => ToggleMicTest(request.Text),
             PcCommand.SettingsSave => Save(request.Settings),
+            PcCommand.SettingsTheme => SaveTheme(request.LightTheme),
             PcCommand.SettingsPickMineru => PickExecutable(false),
             PcCommand.SettingsPickOcr => PickExecutable(true),
             PcCommand.SettingsClearMineru => ClearExecutable(false),
@@ -322,6 +325,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.AvailableMicrophones.Contains(device, StringComparer.Ordinal)
                 ? device : SetupViewModel.DefaultMicrophoneOption;
         }
+        return Run(setup.SaveCommand);
+    }
+
+    private bool SaveTheme(bool? lightTheme)
+    {
+        var setup = shell.Setup;
+        if (lightTheme is null || setup.Busy || shell.Host.IsBusy) return false;
+        setup.LightTheme = lightTheme.Value;
         return Run(setup.SaveCommand);
     }
 

@@ -1,7 +1,7 @@
 import type { PcPackageKey } from './webview2-adapter'
 export const emptyCommands=[
   'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.request-hint','host.opening','host.compact',
-  'host.confirm-correction','host.dismiss-correction','session.start','session.advance','session.release','session.pause-resume',
+  'host.confirm-correction','host.dismiss-correction','session.start','session.advance','session.revert','session.release','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','settings.refresh-models',
   'settings.check-voices','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
@@ -17,6 +17,7 @@ export type PcActionRequest=
   |{command:'host.replay'|'session.vote';payload:{text:string}}
   |{command:'window.zoom';payload:{zoom:number}}
   |{command:'settings.save';payload:PcSettingsInput}
+  |{command:'settings.theme';payload:{lightTheme:boolean}}
   |{command:'wizard.edit';payload:PcWizardEdit}
   |{command:'settings.preview-selected-voice';payload:{text:string}}
   |{command:'settings.toggle-mic-test';payload:{device:string}}

@@ -344,12 +344,14 @@ function ActionButton({ action, run, variant = 'outline', size = 'default', clas
   )
 }
 
-function PhaseTimeline({ phases, advanceAction, run }: {
+function PhaseTimeline({ phases, advanceAction, revertAction, run }: {
   phases: PcShellSnapshot['session']['phases']
   advanceAction?: PcAction
+  revertAction?: PcAction
   run: Run
 }) {
   const [indexOpen, setIndexOpen] = useState(false)
+  const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
   const [requestedGroup, setRequestedGroup] = useState<number | null>(null)
   const directoryId = useId()
   const directoryRef = useRef<HTMLDivElement>(null)
@@ -401,9 +403,21 @@ function PhaseTimeline({ phases, advanceAction, run }: {
         })}
       </div>
       <div className="fy-step-bar">
-        <span className="fy-step-prev" title={previous?.title}>
-          {previous ? `‹ ${previous.title}` : current ? '已是第一环' : ''}
-        </span>
+        {previous && revertAction ? (
+          <button
+            type="button"
+            className="fy-step-prev fy-step-prev-btn"
+            title={`退回到 ${previous.title}`}
+            disabled={!revertAction.enabled}
+            onClick={() => setConfirmRevertOpen(true)}
+          >
+            {`‹ ${previous.title}`}
+          </button>
+        ) : (
+          <span className="fy-step-prev" title={previous?.title}>
+            {previous ? `‹ ${previous.title}` : current ? '已是第一环' : ''}
+          </span>
+        )}
         <button type="button" ref={indexTrigger} className="fy-step-index" aria-expanded={indexOpen}
           aria-controls={indexOpen ? directoryId : undefined}
           onClick={() => {
@@ -442,6 +456,28 @@ function PhaseTimeline({ phases, advanceAction, run }: {
             </section>
           ))}
         </div>
+      )}
+      {confirmRevertOpen && previous && (
+        <Dialog open onOpenChange={setConfirmRevertOpen}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>退回上一环</DialogTitle>
+            <DialogDescription>确定退回到「{previous.title}」吗？</DialogDescription>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
+              <DialogClose asChild>
+                <Button variant="outline" size="sm">取消</Button>
+              </DialogClose>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setConfirmRevertOpen(false)
+                  void run({ command: 'session.revert', payload: {} })
+                }}
+              >
+                确认退回
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
     </nav>
   )
@@ -650,6 +686,12 @@ function ProductionHost({
   }, [subtitleKey, subtitleText, renderedSub.key, renderedSub.text])
 
   useEffect(() => {
+    if (!copiedId) return
+    const timer = window.setTimeout(() => setCopiedId(null), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copiedId])
+
+  useEffect(() => {
     if (logOpen && logEndRef.current) logEndRef.current.scrollIntoView({ block: 'end' })
   }, [logOpen, host.messages.length])
 
@@ -742,6 +784,7 @@ function ProductionHost({
 
   const startAction = session.actions.find(a => a.command === 'session.start')
   const advanceAction = session.actions.find(a => a.command === 'session.advance')
+  const revertAction = session.actions.find(a => a.command === 'session.revert')
   const releaseAction = session.actions.find(a => a.command === 'session.release')
   const revealAction = session.actions.find(a => a.command === 'session.reveal')
   const completeAction = session.actions.find(a => a.command === 'session.complete')
@@ -1050,7 +1093,15 @@ function ProductionHost({
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
-                    {host.contextUsage && <span className="fy-composer-context">{host.contextUsage}</span>}
+                    {host.contextUsage && (() => {
+                      const pctMatch = host.contextUsage.match(/(\d+)\s*%/)
+                      const pct = pctMatch ? Number(pctMatch[1]) : 0
+                      return (
+                        <span className="fy-composer-context" role={pct >= 80 ? 'status' : undefined}>
+                          {host.contextUsage}{pct >= 80 ? ' · 建议点 ⋯ 整理' : ''}
+                        </span>
+                      )
+                    })()}
                   </div>
                   <div className="fy-composer-actions">
                     {host.isSpeaking && (
@@ -1095,7 +1146,7 @@ function ProductionHost({
         )}
       </div>
 
-      <PhaseTimeline key={session.sessionId} phases={session.phases} advanceAction={advanceAction} run={run} />
+      <PhaseTimeline key={session.sessionId} phases={session.phases} advanceAction={advanceAction} revertAction={revertAction} run={run} />
 
       {showSheetControls && (
         <PrimitiveSheet open onOpenChange={setStageControlOpen}>
@@ -1428,6 +1479,7 @@ function ProductionLibrary({
 
   return (
     <div className="fy-library">
+      <h1 className="sr-only">剧本库</h1>
       {error && <p role="alert" className="error-text" style={{ marginBottom: 8 }}>{error}</p>}
 
       {displayedRows.length === 0 ? (
@@ -1577,12 +1629,12 @@ function ProductionLibrary({
   )
 }
 
-function SettingTip({ label, tip }: { label: string; tip: string }) {
+function SettingTip({ label, tip, labelId }: { label: string; tip: string; labelId?: string }) {
   return (
     <span className="fy-row-label">
-      <span>{label}</span>
+      <span id={labelId}>{label}</span>
       <Hint label={tip}>
-        <button type="button" className="fy-text-link" aria-label={label + '说明'} style={{ display: 'inline-flex', alignItems: 'center' }}>
+        <button type="button" className="fy-text-link fy-tip-btn" aria-label={label + '说明'}>
           <Info size={14} />
         </button>
       </Hint>
@@ -1601,6 +1653,7 @@ export function ProductionSettings({
   effectiveLight?: boolean
   onThemePreview?: (light: boolean) => void
 }) {
+  const autoReadLabelId = useId()
   const s = state.setup
   const [value, setValue] = useState<PcSettingsInput>(() => ({
     modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: s.lightTheme,
@@ -1668,12 +1721,17 @@ export function ProductionSettings({
       Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
   }
 
-  function persist(next: PcSettingsInput) {
+  function persist(next: PcSettingsInput, fallbackTheme?: boolean) {
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
     }
-    if (!isValidInput(next)) return
+    if (!isValidInput(next)) {
+      if (fallbackTheme !== undefined && !s.busy) {
+        void run({ command: 'settings.theme', payload: { lightTheme: fallbackTheme } })
+      }
+      return
+    }
     const mic = micOptions.includes(next.dictationDevice ?? '') ? (next.dictationDevice ?? '系统默认') : micOptions[0]
     void run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } })
   }
@@ -1682,7 +1740,7 @@ export function ProductionSettings({
     const next = { ...latestRef.current, [k]: v }
     latestRef.current = next
     setValue(next)
-    persist(next)
+    persist(next, k === 'lightTheme' ? Boolean(v) : undefined)
   }
 
   function updateNumber(k: 'contextTokens' | 'dictationVadSilenceMs', v: number) {
@@ -1756,9 +1814,9 @@ export function ProductionSettings({
             </div>
           </div>
           <div className="fy-row">
-            <SettingTip label="自动朗读" tip="助手回复生成时自动流式朗读。" />
+            <SettingTip label="自动朗读" tip="助手回复生成时自动流式朗读。" labelId={autoReadLabelId} />
             <div className="fy-row-ctrl">
-              <Toggle id="actual-autoread" label="" checked={value.autoRead} onChange={v => updateImmediate('autoRead', v)} />
+              <Toggle id="actual-autoread" label="" aria-labelledby={autoReadLabelId} checked={value.autoRead} onChange={v => updateImmediate('autoRead', v)} />
             </div>
           </div>
           <div className="fy-row">
@@ -2012,6 +2070,7 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
 
   return (
     <div className="fy-wizard">
+      <h1 className="sr-only">导入剧本</h1>
       <div className="fy-steps" aria-label="导入步骤">
         {wizardSteps.map((s, i) => {
           const isCur = i === activeIdx
@@ -2227,8 +2286,20 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     for (let attempt = 0; ; attempt++) {
       try { await adapter.command(request); return true }
       catch (err: unknown) {
-        if (err instanceof Error && err.message === 'context-changed' && attempt < 3) continue
-        setError('刚才的操作没有生效，请再试一次。')
+        const msg = err instanceof Error ? err.message : ''
+        if (msg === 'context-changed' && attempt < 3) continue
+        const readable = msg === 'timeout'
+          ? '宿主响应超时，请稍后再试。'
+          : msg === 'host-rejected'
+            ? '当前状态暂不允许该操作（请检查模型/音色或忙碌状态）。'
+            : msg === 'transport-failed' || msg === 'disposed'
+              ? '桌面宿主连接已断开，请重试或重新打开软件。'
+              : msg === 'capacity'
+                ? '操作过于频繁，请稍候再试。'
+                : msg === 'invalid-response'
+                  ? '宿主返回数据格式异常，请稍后再试。'
+                  : '刚才的操作没有生效，请再试一次。'
+        setError(readable)
         return false
       }
     }
@@ -2294,7 +2365,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     const next = !effectiveLight
     setOptimisticLight(next)
     const s = state.setup
-    if (!s.modelId || s.modelId === 'none' || !s.voiceId || s.voiceId === 'none') return
+    if (!s.modelId || s.modelId === 'none' || !s.voiceId || s.voiceId === 'none') {
+      void run({ command: 'settings.theme', payload: { lightTheme: next } })
+      return
+    }
     void run({
       command: 'settings.save',
       payload: {

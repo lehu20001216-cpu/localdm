@@ -1,13 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
+import { SHAPE } from '../theme/tokens';
 import { AppIcon } from './AppIcon';
+import { GlassModal } from './GlassModal';
 
 /** 抽屉里的「笔记」内容：按当前页记一条文字笔记，支持删掉历史记录。 */
 export function NotebookPanel() {
   const app = useAppState();
   const palette = useTheme();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const currentPage = app.section === 'manual' ? app.handbookPage : app.page;
 
@@ -45,6 +48,9 @@ export function NotebookPanel() {
               <Pressable
                 onPress={saveNote}
                 disabled={app.readerNotes.draftText.trim().length === 0}
+                accessibilityRole="button"
+                accessibilityLabel="记下笔记"
+                hitSlop={8}
                 style={[
                   styles.saveBtn,
                   {
@@ -83,7 +89,12 @@ export function NotebookPanel() {
                     <Text style={[styles.notePage, { color: palette.ink3 }]}>
                       第 {entry.page} 页
                     </Text>
-                    <Pressable onPress={() => app.readerNotes.removeEntry(entry.id)}>
+                    <Pressable
+                      onPress={() => setConfirmDeleteId(entry.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel="删除这条笔记"
+                      hitSlop={16}
+                    >
                       <AppIcon name="trash" size={14} color={palette.ink3} />
                     </Pressable>
                   </View>
@@ -101,6 +112,36 @@ export function NotebookPanel() {
               ))
             )}
           </ScrollView>
+
+      <GlassModal
+        visible={confirmDeleteId !== null}
+        variant="dialog"
+        onClose={() => setConfirmDeleteId(null)}
+      >
+        <Text style={[styles.dlgTitle, { color: palette.ink }]}>删除这条笔记？</Text>
+        <Text style={[styles.dlgBody, { color: palette.ink2 }]}>删除后无法恢复。</Text>
+        <View style={styles.dlgBtns}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="取消删除"
+            onPress={() => setConfirmDeleteId(null)}
+            style={[styles.dlgBtn, { borderColor: palette.line, borderWidth: 1 }]}
+          >
+            <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="确认删除"
+            onPress={() => {
+              if (confirmDeleteId) app.readerNotes.removeEntry(confirmDeleteId);
+              setConfirmDeleteId(null);
+            }}
+            style={[styles.dlgBtn, { backgroundColor: palette.warn }]}
+          >
+            <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '600' }}>删除</Text>
+          </Pressable>
+        </View>
+      </GlassModal>
     </View>
   );
 }
@@ -167,5 +208,28 @@ const styles = StyleSheet.create({
   noteText: {
     fontSize: 14,
     lineHeight: 21,
+  },
+  dlgTitle: {
+    fontSize: 21,
+    fontWeight: '500',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  dlgBody: {
+    fontSize: 14,
+    lineHeight: 22,
+    textAlign: 'center',
+    marginBottom: 22,
+  },
+  dlgBtns: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  dlgBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: SHAPE.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
