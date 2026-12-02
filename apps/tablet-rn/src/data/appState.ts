@@ -205,6 +205,7 @@ export class AppState {
   private readerCachePaths = new Set<string>();
   private readerCacheEpoch = 0;
   private autoDownloadEpoch = -1;
+  private lastAutoDownloadAttemptAt = 0;
   downloadSkipped = false;
   downloadDisabled = false;
   downloadStartedAt = 0;
@@ -962,8 +963,10 @@ export class AppState {
         this.autoDownloadEpoch = -1;
       }
       if (!this.downloadDisabled && this.readerCacheAvailable && !this.readerCache.complete &&
-          this.autoDownloadEpoch !== this.readerCacheEpoch) {
+          !this.readerCache.busy &&
+          (this.autoDownloadEpoch !== this.readerCacheEpoch || Date.now() - this.lastAutoDownloadAttemptAt >= 15000)) {
         this.autoDownloadEpoch = this.readerCacheEpoch;
+        this.lastAutoDownloadAttemptAt = Date.now();
         void this.prepareReaderCache();
       }
       this.notify();

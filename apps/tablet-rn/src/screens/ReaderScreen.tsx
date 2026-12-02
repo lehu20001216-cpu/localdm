@@ -299,7 +299,7 @@ export function ReaderScreen({ mode }: { mode: 'role' | 'manual' }) {
       ) : null}
 
       {/* 三页并排舞台 / 桌面摊开书本舞台 */}
-      {bookTransition ? <BookTransition entering={bookTransition === 'enter'} page={currentPage} count={pageCount} opened={openedPages} isRole={isRole} kind={pageKind} width={effectiveW} height={winH} centerWidth={centerW} centerHeight={centerH} sideOffset={sideOffset} onDone={finishBookTransition} /> : bookView ? <BookView page={currentPage} pageCount={pageCount} opened={openedPages} isRole={isRole} pageKind={pageKind} width={effectiveW} height={winH} setPage={setCurrentPage} onExit={exitBookView} /> :
+      {bookTransition ? <BookTransition entering={bookTransition === 'enter'} page={currentPage} count={pageCount} opened={openedPages} isRole={isRole} kind={pageKind} width={effectiveW} height={winH} centerWidth={centerW} centerHeight={centerH} sideOffset={sideOffset} onDone={finishBookTransition} /> : bookView ? <BookView page={currentPage} pageCount={pageCount} opened={openedPages} isRole={isRole} pageKind={pageKind} width={effectiveW} height={winH} setPage={setCurrentPage} onExit={exitBookView} onZoomPage={(p) => handleOpenFullscreen(p)} /> :
       <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, Gesture.Pinch().onEnd(e => { if (e.scale < 0.85) runOnJS(enterBookView)(); }))}>
         <View style={styles.stage}>
           {pagesToShow.map((p) => {

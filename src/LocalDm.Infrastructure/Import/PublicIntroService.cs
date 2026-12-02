@@ -75,8 +75,8 @@ public static class PublicIntroService
 
             intros[role.RoleId] = new TabletPublicRoleIntroduction
             {
-                ApprovedForSelection = false,
-                Status = PublicIntroStatus.PendingReview,
+                ApprovedForSelection = true,
+                Status = PublicIntroStatus.Confirmed,
                 Description = extracted.Description,
                 ImageAssetId = imageAssetId,
                 Sources = extracted.Sources,
@@ -85,7 +85,9 @@ public static class PublicIntroService
 
         var updatedSynopsis = (!force && basePackage.PublicSynopsis is { IsConfirmed: true })
             ? basePackage.PublicSynopsis
-            : extraction.Synopsis;
+            : extraction.Synopsis is { Text: { Length: > 0 } } syn
+                ? syn with { Status = PublicIntroStatus.Confirmed }
+                : extraction.Synopsis;
 
         var updatedManifest = manifest with
         {

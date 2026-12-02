@@ -1286,7 +1286,6 @@ public sealed class TabletSpikeState
         }
 
         if (string.IsNullOrEmpty(cardId)
-            || cardId.Contains('/')
             || cardId.Contains('\\')
             || cardId.Contains(".."))
         {
@@ -1413,7 +1412,6 @@ public sealed class TabletSpikeState
         reason = null;
 
         if (string.IsNullOrWhiteSpace(cardId)
-            || cardId.Contains('/')
             || cardId.Contains('\\')
             || cardId.Contains(".."))
         {

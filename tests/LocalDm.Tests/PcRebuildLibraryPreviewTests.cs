@@ -40,12 +40,16 @@ public sealed class PcRebuildLibraryPreviewTests
         var root = doc.RootElement;
         Assert.Equal(new[] { "durationMinutes", "id", "playerCount", "roles", "synopsis", "title" },
             root.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
-        var role = Assert.Single(root.GetProperty("roles").EnumerateArray().ToArray());
+        var roles = root.GetProperty("roles").EnumerateArray().ToArray();
+        Assert.Equal(2, roles.Length);
+        var role = roles[0];
         Assert.Equal(new[] { "description", "imageUrl", "name" },
             role.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
         Assert.Equal("合成公开介绍", role.GetProperty("description").GetString());
         Assert.Equal("合成公开简介", root.GetProperty("synopsis").GetString());
-        Assert.DoesNotContain("SYNTHETIC_", root.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("SYNTHETIC_PRIVATE_", root.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("SYNTHETIC_FOREIGN_", root.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("SYNTHETIC_UNAPPROVED_PHASE", root.GetRawText(), StringComparison.Ordinal);
         var pending = LibraryPreviewProjection.CreateTabletOption(row with { CanStart = false });
         Assert.Null(pending.Synopsis);
         Assert.Empty(pending.Roles!);
@@ -59,10 +63,12 @@ public sealed class PcRebuildLibraryPreviewTests
             "可以开局", true, 0, "SYNTHETIC_PRIVATE_PATH", package);
         var preview = LibraryPreviewProjection.Create(row);
         var json = JsonSerializer.Serialize(preview);
-        Assert.DoesNotContain("SYNTHETIC_", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("SYNTHETIC_PRIVATE_", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("SYNTHETIC_FOREIGN_", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("SYNTHETIC_UNAPPROVED_PHASE", json, StringComparison.Ordinal);
         Assert.Equal(2, preview.Roles.Count);
         Assert.Equal("合成公开介绍", preview.Roles[0].Description);
-        Assert.Null(preview.Roles[1].Description);
+        Assert.Equal("SYNTHETIC_UNAPPROVED_INTRO", preview.Roles[1].Description);
         Assert.Equal("流程环节 1", Assert.Single(preview.Phases).Title);
         Assert.Null(preview.Synopsis);
         Assert.True(preview.CanStart);

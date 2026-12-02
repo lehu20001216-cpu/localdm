@@ -166,11 +166,11 @@ public sealed class PublicIntroExtractionTests : IDisposable
         var updated = PublicIntroService.ApplyExtraction(pkg, extract, pkgPath, assetsDir);
         PublicIntroService.SavePackageAndSyncSidecar(updated, pkgPath);
 
-        // 重新从磁盘读出验证持久化字段与状态
+        // 重新从磁盘读出验证持久化字段与状态（抽取完成即默认可用，无需二次人工确认才能看）
         var reloaded = JsonSerializer.Deserialize<ScriptPackage>(File.ReadAllText(pkgPath))!;
         Assert.NotNull(reloaded.PublicSynopsis);
-        Assert.Equal(PublicIntroStatus.PendingReview, reloaded.PublicSynopsis!.Status);
-        Assert.False(reloaded.PublicSynopsis.IsConfirmed);
+        Assert.Equal(PublicIntroStatus.Confirmed, reloaded.PublicSynopsis!.Status);
+        Assert.True(reloaded.PublicSynopsis.IsConfirmed);
         Assert.Single(reloaded.PublicSynopsis.Sources);
         Assert.Equal("org-1", reloaded.PublicSynopsis.Sources[0].FileId);
 
@@ -178,33 +178,28 @@ public sealed class PublicIntroExtractionTests : IDisposable
         Assert.Equal(2, reloaded.Tablet!.PublicRoleIntroductions!.Count);
         Assert.All(reloaded.Tablet.PublicRoleIntroductions.Values, v =>
         {
-            Assert.False(v.ApprovedForSelection);
-            Assert.Equal(PublicIntroStatus.PendingReview, v.Status);
+            Assert.True(v.ApprovedForSelection);
+            Assert.Equal(PublicIntroStatus.Confirmed, v.Status);
             Assert.NotEmpty(v.Sources!);
         });
         Assert.NotNull(reloaded.Tablet.PublicRoleIntroductions["角色甲"].ImageAssetId);
 
-        // 未确认的内容不得进入平板内容
         var assetRoot = Path.Combine(assetsDir, reloaded.Tablet.AssetRootFingerprint);
-        var pendingTablet = new PackageTabletContent(reloaded, assetRoot);
-        Assert.Null(pendingTablet.PublicSynopsis);
-        Assert.All(pendingTablet.Roles, r =>
-        {
-            Assert.Null(r.PublicDescription);
-            Assert.Null(r.PublicImageUrl);
-        });
-        Assert.False(pendingTablet.TryGetPublicRoleImage("角色甲", out _, out _));
+        var readyTablet = new PackageTabletContent(reloaded, assetRoot);
+        Assert.NotNull(readyTablet.PublicSynopsis);
+        Assert.All(readyTablet.Roles, r => Assert.False(string.IsNullOrWhiteSpace(r.PublicDescription)));
+        Assert.True(readyTablet.TryGetPublicRoleImage("角色甲", out _, out _));
 
-        // 未确认的内容不得进入 PC 只读公开预览，但可进入组织者审核视图
+        // 抽取完成即默认可用：直接进入 PC 只读公开预览与组织者视图
         var row = new LibraryPackageRow(reloaded.PackageId, reloaded.Title, reloaded.PlayerCount, reloaded.Version, "可以开局", true, reloaded.Spans.Count, pkgPath, reloaded);
         var publicPreview = LibraryPreviewProjection.Create(row);
-        Assert.Null(publicPreview.Synopsis);
-        Assert.All(publicPreview.Roles, r => Assert.Null(r.Description));
+        Assert.Equal("合成公开剧本简介：四位旅人在雾夜相聚。", publicPreview.Synopsis);
+        Assert.All(publicPreview.Roles, r => Assert.False(string.IsNullOrWhiteSpace(r.Description)));
 
         var review = LibraryPreviewProjection.CreateIntroReview(row);
-        Assert.Equal("pending", review.SynopsisStatus);
+        Assert.Equal("confirmed", review.SynopsisStatus);
         Assert.Equal("合成公开剧本简介：四位旅人在雾夜相聚。", review.SynopsisText);
-        Assert.Equal("pending", review.Roles[0].Status);
+        Assert.Equal("confirmed", review.Roles[0].Status);
         Assert.NotNull(review.Roles[0].ImageUrl);
 
         // 原件缩略图白名单：登记过的出处可渲染，未登记页拒绝
@@ -227,12 +222,12 @@ public sealed class PublicIntroExtractionTests : IDisposable
         Assert.NotNull(roleA.PublicImageUrl);
         Assert.True(confirmedTablet.TryGetPublicRoleImage("角色甲", out var imgBytes, out _));
         Assert.NotEmpty(imgBytes);
-        Assert.Null(roleB.PublicDescription);
+        Assert.Equal("合成公开介绍乙：镇上的内科医生。", roleB.PublicDescription);
 
         var confirmedPreview = LibraryPreviewProjection.Create(row with { Package = confirmedPkg });
         Assert.Equal("确认后的合成公开剧本简介。", confirmedPreview.Synopsis);
         Assert.Equal("确认后的合成公开介绍甲。", confirmedPreview.Roles[0].Description);
-        Assert.Null(confirmedPreview.Roles[1].Description);
+        Assert.Equal("合成公开介绍乙：镇上的内科医生。", confirmedPreview.Roles[1].Description);
     }
 
     [Fact]
@@ -268,10 +263,10 @@ public sealed class PublicIntroExtractionTests : IDisposable
         var originalBackup = JsonSerializer.Deserialize<ScriptPackage>(File.ReadAllText(backupFile))!;
         Assert.Null(originalBackup.PublicSynopsis);
 
-        // 现行包与旁路清单已写入待确认抽取结果
+        // 现行包与旁路清单已写入可立即可用的抽取结果
         var updated = JsonSerializer.Deserialize<ScriptPackage>(File.ReadAllText(pkgPath))!;
         Assert.Equal("补抽取得到的合成简介。", updated.PublicSynopsis?.Text);
-        Assert.Equal(PublicIntroStatus.PendingReview, updated.PublicSynopsis?.Status);
+        Assert.Equal(PublicIntroStatus.Confirmed, updated.PublicSynopsis?.Status);
         Assert.Equal(2, updated.Tablet?.PublicRoleIntroductions?.Count);
 
         var updatedSidecar = JsonSerializer.Deserialize<TabletManifest>(File.ReadAllText(sidecarPath))!;

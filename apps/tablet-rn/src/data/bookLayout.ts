@@ -47,17 +47,17 @@ export function computeBookStage(width: number, height: number): BookStageMetric
   const s = Math.min(safeW / 1180, safeH / 820);
   const originX = (safeW - 1180 * s) / 2;
   const originY = (safeH - 820 * s) / 2;
-  const pageWidth = 340 * s;
-  const pageHeight = 480 * s;
-  const top = originY + 120 * s;
-  const leftX = originX + 250 * s;
+  const pageWidth = 460 * s;
+  const pageHeight = 650 * s;
+  const top = originY + 38 * s;
+  const leftX = originX + 130 * s;
   const rightX = originX + 590 * s;
   const spineX = originX + 550 * s;
   const spineWidth = 80 * s;
   const barX = originX + 290 * s;
-  const barTop = originY + 650 * s;
+  const barTop = originY + 738 * s;
   const barWidth = 600 * s;
-  const barHeight = 52 * s;
+  const barHeight = 50 * s;
   return {
     scale: s,
     originX,

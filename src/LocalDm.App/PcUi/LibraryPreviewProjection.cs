@@ -31,13 +31,14 @@ public static class LibraryPreviewProjection
         ArgumentNullException.ThrowIfNull(row);
         var package = row.Package;
         var ready = row.CanStart && package.Validation == PackageValidationState.Ready;
-        var synopsis = ready && package.PublicSynopsis is { IsConfirmed: true } syn ? syn.Text?.Trim() : null;
+        var synopsis = ready && !string.IsNullOrWhiteSpace(package.PublicSynopsis?.Text)
+            ? package.PublicSynopsis!.Text.Trim()
+            : null;
         var introductions = ready ? package.Tablet?.PublicRoleIntroductions : null;
         var roles = package.Roles.Select((role, index) =>
         {
             string? description = null;
             if (introductions is not null && introductions.TryGetValue(role.RoleId, out var entry) &&
-                entry.ApprovedForSelection && entry.Status != PublicIntroStatus.PendingReview &&
                 !string.IsNullOrWhiteSpace(entry.Description))
                 description = entry.Description;
             return new PcPreviewRole($"角色 {index + 1:00}", description);

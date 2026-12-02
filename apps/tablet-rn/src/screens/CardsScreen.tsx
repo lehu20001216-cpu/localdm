@@ -349,15 +349,14 @@ export function CardsScreen() {
     });
 
   const handleOpenZoom = (card: ClueCard) => {
+    if (!card.hasBack && !app.cardView(card.cardId).showBack) {
+      handleFlip(card);
+      return;
+    }
     setViewerCard(card);
   };
 
   const handleFlip = (card: ClueCard) => {
-    if (!card.hasBack) {
-      if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      showToast('这张卡没有背面');
-      return;
-    }
     if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const cur = app.cardView(card.cardId).showBack;
     void app.recordCardView(card.cardId, { showBack: !cur });
@@ -570,21 +569,27 @@ export function CardsScreen() {
                             ]}
                           >
                             <View style={styles.gridCardClip}>
-                              {src ? (
-                                <Image
-                                  source={src}
-                                  contentFit="cover"
-                                  blurRadius={18}
-                                  style={StyleSheet.absoluteFill}
-                                />
-                              ) : null}
-                              <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }]} />
-                              <NightFilterImage
-                                source={src}
-                                nightMode={app.night}
-                                contentFit="contain"
-                                style={StyleSheet.absoluteFill}
-                              />
+                              {!item.hasBack && !view.showBack ? (
+                                <SingleSideCardCover card={item} compact />
+                              ) : (
+                                <>
+                                  {src ? (
+                                    <Image
+                                      source={src}
+                                      contentFit="cover"
+                                      blurRadius={18}
+                                      style={StyleSheet.absoluteFill}
+                                    />
+                                  ) : null}
+                                  <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }]} />
+                                  <NightFilterImage
+                                    source={src}
+                                    nightMode={app.night}
+                                    contentFit="contain"
+                                    style={StyleSheet.absoluteFill}
+                                  />
+                                </>
+                              )}
                               {view.seen ? <SeenDim /> : null}
                             </View>
                             {!view.seen ? (
@@ -660,13 +665,9 @@ export function CardsScreen() {
                             onPress={() => handleFlip(card)}
                             accessibilityRole="button"
                             accessibilityLabel="翻面"
-                            style={[
-                              styles.roundBtn,
-                              { backgroundColor: card.hasBack ? palette.brass : palette.high },
-                              !card.hasBack && { opacity: 0.72 },
-                            ]}
+                            style={[styles.roundBtn, { backgroundColor: palette.brass }]}
                           >
-                            <AppIcon name="flip" size={17} color={card.hasBack ? palette.on : palette.ink3} />
+                            <AppIcon name="flip" size={17} color={palette.on} />
                           </Pressable>
                         </>
                       ) : null
@@ -701,27 +702,12 @@ export function CardsScreen() {
                 </Pressable>
                 <Pressable
                   onPress={() => handleFlip(selectedCard)}
-                  style={[
-                    styles.barPrimaryBtn,
-                    {
-                      backgroundColor: selectedCard.hasBack ? palette.brass : palette.high,
-                      opacity: selectedCard.hasBack ? 1 : 0.72,
-                    },
-                  ]}
+                  style={[styles.barPrimaryBtn, { backgroundColor: palette.brass }]}
                 >
-                  <AppIcon
-                    name="flip"
-                    size={15}
-                    color={selectedCard.hasBack ? palette.on : palette.ink3}
-                  />
-                  <Text
-                    style={[
-                      styles.barBtnText,
-                      { color: selectedCard.hasBack ? palette.on : palette.ink3, fontWeight: '600' },
-                    ]}
-                  >
+                  <AppIcon name="flip" size={15} color={palette.on} />
+                  <Text style={[styles.barBtnText, { color: palette.on, fontWeight: '600' }]}>
                     {!selectedCard.hasBack
-                      ? '没有背面'
+                      ? (app.cardView(selectedCard.cardId).showBack ? '合上卡背' : '翻面')
                       : app.cardView(selectedCard.cardId).showBack
                         ? '看正面'
                         : '翻到背面'}
@@ -802,16 +788,68 @@ export function CardsScreen() {
 }
 
 /** 正反面 3D 翻转（rotateY），两面叠放在父容器内 */
+function SingleSideCardCover({ card, compact }: { card: ClueCard; compact?: boolean }) {
+  const palette = useTheme();
+  return (
+    <View
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          backgroundColor: '#1E1115',
+          borderWidth: 1,
+          borderColor: 'rgba(232,204,153,0.34)',
+          borderRadius: compact ? 10 : 14,
+          padding: compact ? 10 : 20,
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: compact ? 6 : 10,
+        },
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        style={{
+          color: palette.brass,
+          fontSize: compact ? 11 : 13,
+          letterSpacing: 1,
+          opacity: 0.9,
+        }}
+      >
+        {card.groupName || '线索卡'}
+      </Text>
+      <Text
+        numberOfLines={compact ? 2 : 3}
+        style={{
+          color: palette.ink,
+          fontSize: compact ? 14 : 20,
+          fontWeight: '600',
+          textAlign: 'center',
+        }}
+      >
+        {card.displayName || card.cardId}
+      </Text>
+      <Text
+        style={{
+          color: palette.ink3,
+          fontSize: compact ? 11 : 13,
+        }}
+      >
+        点击翻面查看线索
+      </Text>
+    </View>
+  );
+}
+
 function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
   const app = useAppState();
-  const flipVal = useSharedValue(showBack && card.hasBack ? 1 : 0);
+  const flipVal = useSharedValue(showBack ? 1 : 0);
 
   useEffect(() => {
-    flipVal.value = withTiming(showBack && card.hasBack ? 1 : 0, {
+    flipVal.value = withTiming(showBack ? 1 : 0, {
       duration: 380,
       easing: MOTION.easeIos,
     });
-  }, [showBack, card.hasBack, flipVal]);
+  }, [showBack, flipVal]);
 
   const frontFlipStyle = useAnimatedStyle(() => {
     const rot = interpolate(flipVal.value, [0, 1], [0, 180]);
@@ -831,6 +869,24 @@ function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
 
   const frontSrc = resolveImageSource(cardImageSource(app, card.cardId, 'front'));
   const backSrc = card.hasBack ? resolveImageSource(cardImageSource(app, card.cardId, 'back')) : null;
+
+  if (!card.hasBack) {
+    return (
+      <>
+        <Animated.View style={[StyleSheet.absoluteFill, frontFlipStyle]}>
+          <SingleSideCardCover card={card} />
+        </Animated.View>
+        <Animated.View style={[StyleSheet.absoluteFill, backFlipStyle]}>
+          <NightFilterImage
+            source={frontSrc}
+            nightMode={app.night}
+            contentFit="contain"
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+      </>
+    );
+  }
 
   return (
     <>
@@ -1187,22 +1243,15 @@ function FocusLayer({
         </Text>
         <Pressable
           onPress={() => onFlip(card)}
-          style={[
-            styles.barPrimaryBtn,
-            {
-              backgroundColor: card.hasBack ? palette.brass : palette.high,
-              opacity: card.hasBack ? 1 : 0.72,
-            },
-          ]}
+          style={[styles.barPrimaryBtn, { backgroundColor: palette.brass }]}
         >
-          <AppIcon name="flip" size={15} color={card.hasBack ? palette.on : palette.ink3} />
-          <Text
-            style={[
-              styles.barBtnText,
-              { color: card.hasBack ? palette.on : palette.ink3, fontWeight: '600' },
-            ]}
-          >
-            {!card.hasBack ? '没有背面' : view.showBack ? '看正面' : '翻面'}
+          <AppIcon name="flip" size={15} color={palette.on} />
+          <Text style={[styles.barBtnText, { color: palette.on, fontWeight: '600' }]}>
+            {!card.hasBack
+              ? (view.showBack ? '合上卡背' : '翻面')
+              : view.showBack
+                ? '看正面'
+                : '翻面'}
           </Text>
         </Pressable>
       </Animated.View>

@@ -573,7 +573,7 @@ export class OfflineReaderCache {
           this.lastError = detail
             ? `资源下载失败（${path}）：${detail}`
             : `资源下载失败（${path}），请重试。`;
-          break;
+          continue;
         }
         try {
           if (epoch !== this.epoch) return;

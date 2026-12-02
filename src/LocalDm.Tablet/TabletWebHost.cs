@@ -297,160 +297,181 @@ public static partial class TabletWebHost
                 context.RequestAborted);
         });
 
-        // 全桌共享的线索卡翻看与正反面状态：必须已认领有效角色，并在真实会话串行边界内按实时对局/代次/版本号原子校验。
-        app.MapPost("/tablet/cards/{cardId}/view", async (string cardId, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
+        static bool TryParseCardRoute(string cardRoute, string suffix, out string cardId)
         {
-            var key = TabletSessions.KeyFor(context);
-            if (key is null)
+            cardId = string.Empty;
+            if (string.IsNullOrEmpty(cardRoute) || !cardRoute.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             {
-                return Results.Unauthorized();
+                return false;
             }
-
-            var (valid, body) = await TryReadCardViewRequestAsync(context.Request, context.RequestAborted);
-            if (!valid || body is null)
+            var raw = cardRoute[..^suffix.Length];
+            if (string.IsNullOrWhiteSpace(raw))
             {
-                return Results.BadRequest();
+                return false;
             }
+            cardId = Uri.UnescapeDataString(raw);
+            return !string.IsNullOrWhiteSpace(cardId) && !cardId.Contains('\\') && !cardId.Contains("..");
+        }
 
-            var (liveId, status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
-                source,
-                currentSessionId =>
-                {
-                    if (source is IEpistemicLedgerReader ledgerReader &&
-                        ledgerReader.ReadCurrentEpistemicLedger(currentSessionId) is { } ledger)
-                    {
-                        state.RestorePublicCardViews(currentSessionId, ledger);
-                    }
-
-                    var result = state.TryUpdateCardView(
-                        key,
-                        cardId,
-                        body.Seen!.Value,
-                        body.ShowBack,
-                        body.ExpectedVersion!.Value,
-                        body.SessionId!,
-                        body.Generation!.Value,
-                        currentSessionId,
-                        out var upd,
-                        out var cur,
-                        out var rsn);
-                    return (currentSessionId, result, upd, cur, rsn);
-                },
-                context.RequestAborted);
-
-            if (status == TabletSpikeState.CardViewUpdateStatus.Updated)
+        // 全桌共享的线索卡翻看与单人查看回执：支持 cardId 含斜杠的历史包。
+        app.MapPost("/tablet/cards/{**cardRoute}", async (string cardRoute, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
+        {
+            if (TryParseCardRoute(cardRoute, "/view", out var viewCardId))
             {
-                state.RaiseChanged();
-                if (source is IEpistemicLedgerWriter ledgerWriter && updated is not null)
+                var cardId = viewCardId;
+                var key = TabletSessions.KeyFor(context);
+                if (key is null)
                 {
-                    await ledgerWriter.SetPublicCardOpenedAsync(
-                        liveId,
-                        cardId,
-                        updated.Seen,
-                        updated.Version,
-                        CancellationToken.None);
+                    return Results.Unauthorized();
                 }
-            }
-            return status switch
-            {
-                TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
-                TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
-                TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
-                TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
-                _ => Results.NotFound(),
-            };
-        });
 
-        // 按角色记录单人实际点开查看线索卡的回执：只记入 CardInspectedByRole[roleId]，绝不升级写入 PubliclyOpenedCardIds。
-        app.MapPost("/tablet/cards/{cardId}/inspect", async (string cardId, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
-        {
-            var key = TabletSessions.KeyFor(context);
-            if (key is null)
-            {
-                return Results.Unauthorized();
-            }
-
-            if (string.IsNullOrWhiteSpace(cardId)
-                || cardId.Contains('/')
-                || cardId.Contains('\\')
-                || cardId.Contains(".."))
-            {
-                return Results.NotFound();
-            }
-
-            var (valid, body) = await TryReadCardInspectRequestAsync(context.Request, context.RequestAborted);
-            if (!valid || body is null)
-            {
-                return Results.BadRequest();
-            }
-
-            var inspectSource = string.IsNullOrEmpty(body.Source) ? "cards" : body.Source;
-            var (liveId, status, roleId, claimEpoch, generation, reason) = await InvokeWithAuthoritativeSessionAsync(
-                source,
-                currentSessionId =>
+                var (valid, body) = await TryReadCardViewRequestAsync(context.Request, context.RequestAborted);
+                if (!valid || body is null)
                 {
-                    var prepStatus = state.PrepareCardInspect(
-                        key,
-                        cardId,
-                        currentSessionId,
-                        requireLiveSession: source is IEpistemicLedgerWriter,
-                        body.ClaimEpoch,
-                        body.SessionId,
-                        body.Generation,
-                        out var preparedRoleId,
-                        out var preparedClaimEpoch,
-                        out var preparedGeneration,
-                        out var preparedLiveId,
-                        out var prepReason);
-                    return (preparedLiveId, prepStatus, preparedRoleId, preparedClaimEpoch, preparedGeneration, prepReason);
-                },
-                context.RequestAborted);
+                    return Results.BadRequest();
+                }
 
-            if (status != TabletSpikeState.CardInspectStatus.Ready)
-            {
+                var (liveId, status, updated, current, reason) = await InvokeWithAuthoritativeSessionAsync(
+                    source,
+                    currentSessionId =>
+                    {
+                        if (source is IEpistemicLedgerReader ledgerReader &&
+                            ledgerReader.ReadCurrentEpistemicLedger(currentSessionId) is { } ledger)
+                        {
+                            state.RestorePublicCardViews(currentSessionId, ledger);
+                        }
+
+                        var result = state.TryUpdateCardView(
+                            key,
+                            cardId,
+                            body.Seen!.Value,
+                            body.ShowBack,
+                            body.ExpectedVersion!.Value,
+                            body.SessionId!,
+                            body.Generation!.Value,
+                            currentSessionId,
+                            out var upd,
+                            out var cur,
+                            out var rsn);
+                        return (currentSessionId, result, upd, cur, rsn);
+                    },
+                    context.RequestAborted);
+
+                if (status == TabletSpikeState.CardViewUpdateStatus.Updated)
+                {
+                    state.RaiseChanged();
+                    if (source is IEpistemicLedgerWriter ledgerWriter && updated is not null)
+                    {
+                        await ledgerWriter.SetPublicCardOpenedAsync(
+                            liveId,
+                            cardId,
+                            updated.Seen,
+                            updated.Version,
+                            CancellationToken.None);
+                    }
+                }
                 return status switch
                 {
-                    TabletSpikeState.CardInspectStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
-                    TabletSpikeState.CardInspectStatus.Conflict => Results.Conflict(new { ok = false, reason }),
+                    TabletSpikeState.CardViewUpdateStatus.Updated => Results.Json(updated),
+                    TabletSpikeState.CardViewUpdateStatus.InvalidRequest => Results.BadRequest(),
+                    TabletSpikeState.CardViewUpdateStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                    TabletSpikeState.CardViewUpdateStatus.Conflict => Results.Conflict(new { reason, current }),
                     _ => Results.NotFound(),
                 };
             }
 
-            var commitResult = await state.CommitPreparedCardInspectAsync(
-                key,
-                cardId,
-                roleId,
-                claimEpoch,
-                generation,
-                liveId,
-                async () => source is not IEpistemicLedgerWriter ledgerWriter
-                    || await ledgerWriter.RecordCardInspectedByRoleAsync(liveId, roleId, cardId, CancellationToken.None),
-                context.RequestAborted);
-
-            return commitResult switch
+            if (TryParseCardRoute(cardRoute, "/inspect", out var inspectCardId))
             {
-                TabletSpikeState.CardInspectCommitResult.RoleChanged =>
-                    Results.Conflict(new { ok = false, reason = "StaleClaimEpoch" }),
-                TabletSpikeState.CardInspectCommitResult.PersistenceFailed =>
-                    Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
-                _ => Results.Json(new
+                var cardId = inspectCardId;
+                var key = TabletSessions.KeyFor(context);
+                if (key is null)
                 {
-                    ok = true,
+                    return Results.Unauthorized();
+                }
+
+                var (valid, body) = await TryReadCardInspectRequestAsync(context.Request, context.RequestAborted);
+                if (!valid || body is null)
+                {
+                    return Results.BadRequest();
+                }
+
+                var inspectSource = string.IsNullOrEmpty(body.Source) ? "cards" : body.Source;
+                var (liveId, status, roleId, claimEpoch, generation, reason) = await InvokeWithAuthoritativeSessionAsync(
+                    source,
+                    currentSessionId =>
+                    {
+                        var prepStatus = state.PrepareCardInspect(
+                            key,
+                            cardId,
+                            currentSessionId,
+                            requireLiveSession: source is IEpistemicLedgerWriter,
+                            body.ClaimEpoch,
+                            body.SessionId,
+                            body.Generation,
+                            out var preparedRoleId,
+                            out var preparedClaimEpoch,
+                            out var preparedGeneration,
+                            out var preparedLiveId,
+                            out var prepReason);
+                        return (preparedLiveId, prepStatus, preparedRoleId, preparedClaimEpoch, preparedGeneration, prepReason);
+                    },
+                    context.RequestAborted);
+
+                if (status != TabletSpikeState.CardInspectStatus.Ready)
+                {
+                    return status switch
+                    {
+                        TabletSpikeState.CardInspectStatus.UnauthorizedRole => Results.StatusCode(StatusCodes.Status403Forbidden),
+                        TabletSpikeState.CardInspectStatus.Conflict => Results.Conflict(new { ok = false, reason }),
+                        _ => Results.NotFound(),
+                    };
+                }
+
+                var commitResult = await state.CommitPreparedCardInspectAsync(
+                    key,
                     cardId,
                     roleId,
-                    source = inspectSource,
-                    inspected = true,
                     claimEpoch,
-                }, options: UiJson),
-            };
+                    generation,
+                    liveId,
+                    async () => source is not IEpistemicLedgerWriter ledgerWriter
+                        || await ledgerWriter.RecordCardInspectedByRoleAsync(liveId, roleId, cardId, CancellationToken.None),
+                    context.RequestAborted);
+
+                return commitResult switch
+                {
+                    TabletSpikeState.CardInspectCommitResult.RoleChanged =>
+                        Results.Conflict(new { ok = false, reason = "StaleClaimEpoch" }),
+                    TabletSpikeState.CardInspectCommitResult.PersistenceFailed =>
+                        Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+                    _ => Results.Json(new
+                    {
+                        ok = true,
+                        cardId,
+                        roleId,
+                        source = inspectSource,
+                        inspected = true,
+                        claimEpoch,
+                    }, options: UiJson),
+                };
+            }
+
+            return Results.NotFound();
         });
 
-        // 卡面与卡背：按卡片 ID 取，取不到就 404，不拿整页图顶替。
-        app.MapMethods("/tablet/cards/{cardId}/front", ["GET", "HEAD"], (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
-            CardImage(cardId, TabletCardSide.Front, content, state, context, imageScaler));
-
-        app.MapMethods("/tablet/cards/{cardId}/back", ["GET", "HEAD"], (string cardId, ITabletContent content, TabletSpikeState state, HttpContext context) =>
-            CardImage(cardId, TabletCardSide.Back, content, state, context, imageScaler));
+        // 卡面与卡背：支持 cardId 含斜杠的历史包，取不到就 404，不拿整页图顶替。
+        app.MapMethods("/tablet/cards/{**cardRoute}", ["GET", "HEAD"], (string cardRoute, ITabletContent content, TabletSpikeState state, HttpContext context) =>
+        {
+            if (TryParseCardRoute(cardRoute, "/front", out var frontId))
+            {
+                return CardImage(frontId, TabletCardSide.Front, content, state, context, imageScaler);
+            }
+            if (TryParseCardRoute(cardRoute, "/back", out var backId))
+            {
+                return CardImage(backId, TabletCardSide.Back, content, state, context, imageScaler);
+            }
+            return Results.NotFound();
+        });
 
         static IResult CardImage(
             string cardId,
@@ -466,7 +487,7 @@ public static partial class TabletWebHost
                 return Results.Unauthorized();
             }
 
-            if (cardId.Contains('/') || cardId.Contains('\\') || cardId.Contains(".."))
+            if (cardId.Contains('\\') || cardId.Contains(".."))
             {
                 return Results.NotFound();
             }

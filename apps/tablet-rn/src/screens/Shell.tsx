@@ -382,7 +382,7 @@ export function Shell() {
               <Text style={styles.offlineBtnText}>重新扫码</Text>
             </Pressable>
           </View>
-        ) : app.cardsToPrepare > 0 && app.cardsPrepared < app.cardsToPrepare ? (
+        ) : app.readerCacheBusy && app.cardsToPrepare > 0 && app.cardsPrepared < app.cardsToPrepare ? (
           <GlassSurface borderRadius={16} style={styles.prepBanner}>
             <Text style={{ color: palette.ink2, fontSize: 13 }}>
               正在准备线索卡 {app.cardsPrepared} / {app.cardsToPrepare}

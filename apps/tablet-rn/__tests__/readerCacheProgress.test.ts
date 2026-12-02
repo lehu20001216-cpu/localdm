@@ -71,3 +71,39 @@ test('imageBytes 遇到非 200 状态码抛出明确原因，describeLinkFailure
   expect(describeLinkFailure('refused', new Error('ECONNREFUSED'))).toContain('电脑端服务未开启或拒绝连接');
   expect(describeLinkFailure('unreachable', new Error('ENETUNREACH'))).toContain('同一 Wi-Fi');
 });
+
+test('单张资源下载失败不中断后续资源，仍继续存完其余项', async () => {
+  const written: string[] = [];
+  const store: ReaderCacheStorage = {
+    async read() {
+      return null;
+    },
+    async write(key) {
+      written.push(key);
+    },
+    async remove() {},
+    async clearAll() {},
+    fileUrl() {
+      return null;
+    },
+  };
+  const cache = new OfflineReaderCache({ storage: store });
+  const scope = new ReaderCacheScope({
+    server: 'http://127.0.0.1:5000',
+    device: 'dev1',
+    pkg: 'pkg1',
+    session: 'sess1',
+    role: 'role1',
+    generation: 1,
+  });
+  await cache.activate(scope, new Set(['/tablet/cards/bad/front', '/tablet/cards/good/front']));
+  await cache.prepare(async (path) => {
+    if (path.includes('/bad/')) {
+      throw new Error('HTTP 404');
+    }
+    return new Uint8Array([9, 8, 7]);
+  });
+  expect(written.length).toBe(1);
+  expect(cache.has('/tablet/cards/good/front')).toBe(true);
+  expect(cache.lastError).toContain('HTTP 404');
+});

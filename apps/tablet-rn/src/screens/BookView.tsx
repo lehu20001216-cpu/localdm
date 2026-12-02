@@ -94,7 +94,7 @@ export function BookPageFace({
           <View style={[StyleSheet.absoluteFill, styles.sealedScrim]}>
             {isNext ? (
               <View style={styles.sealedTag}>
-                <Text style={styles.sealedTagText}>待拆封</Text>
+                <Text style={styles.sealedTagText}>长按拆封</Text>
               </View>
             ) : null}
           </View>
@@ -388,6 +388,7 @@ export function BookView({
   height,
   setPage,
   onExit,
+  onZoomPage,
 }: {
   page: number;
   pageCount: number;
@@ -398,6 +399,7 @@ export function BookView({
   height: number;
   setPage: (page: number) => void;
   onExit: () => void;
+  onZoomPage?: (pageNum: number) => void;
 }) {
   const app = useAppState();
   const palette = useTheme();
@@ -410,6 +412,7 @@ export function BookView({
 
   const [flip, setFlip] = useState<FlipState | null>(null);
   const leafDeg = useSharedValue(0);
+  const bookDragX = useSharedValue(0);
   const shakeX = useSharedValue(0);
   const tipOpacity = useSharedValue(0);
   const dragActive = useSharedValue(0);
@@ -504,13 +507,32 @@ export function BookView({
   });
 
   const swipe = Gesture.Pan()
-    .activeOffsetX([-24, 24])
+    .activeOffsetX([-16, 16])
+    .onUpdate((e) => {
+      'worklet';
+      bookDragX.value = Math.max(-120, Math.min(120, e.translationX * 0.42));
+    })
     .onEnd((e) => {
-      if (Math.abs(e.translationX) > 48) {
+      'worklet';
+      bookDragX.value = withTiming(0, { duration: 220, easing: FLIP_EASING });
+      if (Math.abs(e.translationX) > 48 || Math.abs(e.velocityX) > 420) {
         const step = e.translationX < 0 ? 2 : -2;
         runOnJS(selectPage)(Math.max(1, Math.min(pageCount, page + step)));
       }
     });
+
+  const handleUnsealPage = (pageNum: number) => {
+    if (!isRole || pageNum !== opened + 1) return;
+    app.openPage(
+      pageNum,
+      () => {
+        setPage(pageNum);
+      },
+      () => {
+        triggerShake();
+      },
+    );
+  };
 
   // 底部圆点条纯 Worklet 拖拽，仅在页码实际变化时回调 JS
   const padX = 30 * s;
@@ -593,6 +615,13 @@ export function BookView({
     opacity: tipOpacity.value,
   }));
 
+  const stageDragStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: bookDragX.value },
+      { scale: 1 - Math.min(0.03, Math.abs(bookDragX.value) / 2400) },
+    ],
+  }));
+
   const pair = bookPair(page, pageCount);
   const displayLeft = flip ? flip.baseLeft : pair.left;
   const displayRight = flip ? flip.baseRight : pair.right;
@@ -600,7 +629,7 @@ export function BookView({
   return (
     <View style={styles.root}>
       <GestureDetector gesture={Gesture.Simultaneous(pinch, swipe)}>
-        <View style={StyleSheet.absoluteFill}>
+        <Animated.View style={[StyleSheet.absoluteFill, stageDragStyle]}>
           {/* 书本外接圆角阴影底层 */}
           <View
             pointerEvents="none"
@@ -631,10 +660,18 @@ export function BookView({
           {/* 左页（奇数对开左页为偶数页，page 1 时左边为合页空白底板） */}
           <Pressable
             disabled={displayLeft === null}
+            onLongPress={() => {
+              if (displayLeft !== null) handleUnsealPage(displayLeft);
+            }}
             onPress={() => {
               if (displayLeft === null) return;
+              const sealed = isRole && displayLeft > opened;
+              if (sealed) {
+                triggerShake();
+                return;
+              }
               if (page !== displayLeft) selectPage(displayLeft);
-              else if (displayLeft > 1) selectPage(displayLeft - 1);
+              onZoomPage?.(displayLeft);
             }}
             style={[
               styles.pageContainer,
@@ -664,10 +701,18 @@ export function BookView({
           {/* 右页 */}
           <Pressable
             disabled={displayRight === null}
+            onLongPress={() => {
+              if (displayRight !== null) handleUnsealPage(displayRight);
+            }}
             onPress={() => {
               if (displayRight === null) return;
+              const sealed = isRole && displayRight > opened;
+              if (sealed) {
+                triggerShake();
+                return;
+              }
               if (page !== displayRight) selectPage(displayRight);
-              else if (displayRight < pageCount) selectPage(displayRight + 1);
+              onZoomPage?.(displayRight);
             }}
             style={[
               styles.pageContainer,
@@ -737,17 +782,17 @@ export function BookView({
               </Animated.View>
             </Animated.View>
           ) : null}
-        </View>
+        </Animated.View>
       </GestureDetector>
 
-      {/* 右上「× 合上」退出按钮（对照 v7/05.png） */}
+      {/* 右上「退出书页」退出按钮 */}
       <Pressable
         onPress={onExit}
         style={[styles.closeBtnWrap, { top: topPad + 16 }]}
-        accessibilityLabel="合上书本"
+        accessibilityLabel="退出书页"
       >
         <GlassSurface borderRadius={18} style={styles.closeBtnPill}>
-          <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>× 合上</Text>
+          <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
         </GlassSurface>
       </Pressable>
 

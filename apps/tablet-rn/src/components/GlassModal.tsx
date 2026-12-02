@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react';
 import { useAndroidBack } from './androidSystemUi';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -29,21 +31,39 @@ export function GlassModal({
   const palette = useTheme();
   useAndroidBack(100, visible, () => { onClose(); return true; });
   const progress = useSharedValue(0);
+  const dragY = useSharedValue(0);
 
   useEffect(() => {
     if (visible) {
+      dragY.value = 0;
       progress.value = withSpring(1, MOTION.springConfig);
     } else {
       progress.value = withTiming(0, { duration: 180, easing: MOTION.easeIos });
     }
-  }, [visible, progress]);
+  }, [visible, progress, dragY]);
+
+  const sheetPan = Gesture.Pan()
+    .activeOffsetY([10, 10])
+    .onUpdate((e) => {
+      'worklet';
+      dragY.value = Math.max(0, e.translationY);
+    })
+    .onEnd((e) => {
+      'worklet';
+      if (e.translationY > 72 || e.velocityY > 500) {
+        dragY.value = withTiming(420, { duration: 160, easing: MOTION.easeIos });
+        runOnJS(onClose)();
+      } else {
+        dragY.value = withSpring(0, MOTION.springConfig);
+      }
+    });
 
   const dimStyle = useAnimatedStyle(() => ({
     opacity: progress.value,
   }));
 
   const sheetAnim = useAnimatedStyle(() => ({
-    transform: [{ translateY: (1 - progress.value) * 420 }],
+    transform: [{ translateY: (1 - progress.value) * 420 + dragY.value }],
     opacity: Math.min(1, progress.value * 1.4),
   }));
 
@@ -79,7 +99,11 @@ export function GlassModal({
               ]}
             >
               <View style={styles.sheetInner}>
-                <View style={[styles.handle, { backgroundColor: palette.line }]} />
+                <GestureDetector gesture={sheetPan}>
+                  <View style={{ paddingVertical: 8, marginTop: -8, alignItems: 'center' }}>
+                    <View style={[styles.handle, { backgroundColor: palette.line, marginBottom: 4 }]} />
+                  </View>
+                </GestureDetector>
                 {children}
               </View>
             </GlassSurface>

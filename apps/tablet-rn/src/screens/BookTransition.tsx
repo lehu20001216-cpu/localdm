@@ -200,7 +200,7 @@ export function BookTransition({
 
         <View style={[styles.closeBtnWrap, { top: topPad + 16 }]}>
           <GlassSurface borderRadius={18} style={styles.closeBtnPill}>
-            <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>× 合上</Text>
+            <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
           </GlassSurface>
         </View>
       </Animated.View>
