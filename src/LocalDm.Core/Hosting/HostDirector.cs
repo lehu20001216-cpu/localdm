@@ -118,6 +118,25 @@ public sealed class HostDirector
             },
             cancellationToken);
 
+    /// <summary>
+    /// 主动控场的后台预判：只调用模型并返回草稿，不占用常规请求状态、取消源或 token 用量。
+    /// </summary>
+    public Task<MagpieCompletion> GenerateProactiveAsync(
+        string modelId,
+        IReadOnlyList<MagpieMessage> messages,
+        CancellationToken cancellationToken,
+        string? modelProvider = null,
+        string? reasoningEffort = null) =>
+        _gateway.CompleteWithUsageAsync(
+            new MagpieCompletionRequest
+            {
+                ModelId = modelId,
+                ModelProvider = modelProvider,
+                ReasoningEffort = reasoningEffort,
+                Messages = messages,
+            },
+            cancellationToken);
+
     public sealed record HostStreamResult(
         string? FullText,
         string? PublicReason,

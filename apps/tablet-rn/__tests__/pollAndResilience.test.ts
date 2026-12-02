@@ -27,6 +27,8 @@ class FakePc {
   phaseIndex = 1;
   phaseCount = 3;
   messages: Array<Record<string, unknown>> = [];
+  speechRequests: Array<Record<string, unknown>> = [];
+  captureSpeechRequests = false;
   pendingCatalog: { promise: Promise<HttpResponseLike>; resolve: (r: HttpResponseLike) => void } | null = null;
   pendingPublic: Promise<HttpResponseLike> | null = null;
   pendingUi: Promise<HttpResponseLike> | null = null;
@@ -47,7 +49,7 @@ class FakePc {
     });
   }
 
-  handle: FetchLike = async (url) => {
+  handle: FetchLike = async (url, init) => {
     const u = new URL(url);
     const path = u.pathname;
     if (path === '/tablet/catalog') {
@@ -71,6 +73,10 @@ class FakePc {
     if (path === '/tablet/claim') {
       this.mine = u.searchParams.get('roleId');
       return jsonRes({ claimed: true });
+    }
+    if (path === '/tablet/say' && this.captureSpeechRequests) {
+      if (typeof init?.body === 'string') this.speechRequests.push(JSON.parse(init.body));
+      return jsonRes({ ok: true, code: 'ACCEPTED', message: '已发送' });
     }
     if (path === '/tablet/role/book') {
       if (this.bookFails) throw new Error('timeout');
@@ -173,6 +179,25 @@ describe('轮询容错与加载不卡死', () => {
     expect(await TabletApi.savedAddress()).toBe('192.168.1.20:5188');
     await TabletApi.clearAddress();
     expect(await TabletApi.savedAddress()).toBeNull();
+  });
+
+  test('语音转写后的平板发言携带该次 recordingId 与 recordingSeq', async () => {
+    const pc = new FakePc();
+    pc.captureSpeechRequests = true;
+    const state = await connectFake(pc);
+    state.myRoleId = 'role-1';
+
+    const result = await state.say('识别出的发言', { recordingId: 'recording-1', recordingSeq: 42 });
+
+    expect(result).toEqual({ ok: true, message: '已发送' });
+    expect(pc.speechRequests).toEqual([{
+      text: '识别出的发言',
+      sessionId: 's1',
+      generation: 0,
+      roleId: 'role-1',
+      recordingId: 'recording-1',
+      recordingSeq: 42,
+    }]);
   });
 
   test('normalizeAddress 自动补全端口 5188 并保留 IPv6', () => {

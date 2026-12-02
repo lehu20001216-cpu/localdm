@@ -1242,7 +1242,9 @@ public static partial class TabletWebHost
         int? Generation = null,
         string? RoleId = null,
         IReadOnlyList<string>? AttachedCardIds = null,
-        string? AttachedCardId = null);
+        string? AttachedCardId = null,
+        string? RecordingId = null,
+        long? RecordingSeq = null);
 
     private sealed class NoTabletFlow : ITabletFlow
     {

@@ -140,7 +140,8 @@ public sealed class AppComposition : IDisposable
                 }
             },
             _dictation,
-            ShowControlBus);
+            ShowControlBus,
+            ProactiveOptions.Default);
         var library = new LibraryViewModel(Path.Combine(_context.DataRoot, "packages"));
         _host = host;
         var feedSource = new CurrentSessionPublicFeedSource(
@@ -156,6 +157,9 @@ public sealed class AppComposition : IDisposable
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher));
         host.TabletContent = tablet.TabletContent;
         host.HasCardGrant = tablet.HasCardGrant;
+        tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
+        host.SetPrioritySpeakerSource(() => tablet.CurrentPrioritySpeaker);
+        host.SetTabletRecordingSource(() => tablet.IsTabletRecording, tablet.TryRunIfNoTabletRecording);
         setup.Tablet = tablet;
         setup.Store = _context.Store as SessionStore;
         _tablet = tablet;

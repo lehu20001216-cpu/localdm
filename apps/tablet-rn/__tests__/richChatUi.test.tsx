@@ -18,6 +18,7 @@ jest.mock('expo-audio', () => ({
   useAudioRecorder: () => ({ uri: null, prepareToRecordAsync: jest.fn(), record: jest.fn(), stop: jest.fn() }),
 }));
 jest.mock('expo-file-system', () => ({ File: class { exists = false; } }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'test-uuid' }));
 jest.mock('expo-haptics', () => ({
   selectionAsync: jest.fn(),
   impactAsync: jest.fn(),

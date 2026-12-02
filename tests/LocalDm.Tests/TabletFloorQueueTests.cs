@@ -37,6 +37,13 @@ public sealed class TabletFloorQueueTests
         }
     }
 
+    private sealed class ManualTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = utcNow;
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public void Advance(TimeSpan elapsed) => _utcNow += elapsed;
+    }
+
     [Fact]
     public async Task Audio_result_is_confirmed_through_the_existing_role_speech_path()
     {
@@ -51,6 +58,16 @@ public sealed class TabletFloorQueueTests
         using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
         client.DefaultRequestHeaders.Add("X-LocalDm-Device", "audio-test-device-123456789");
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+        using (var started = await client.PostAsJsonAsync(
+            "/tablet/say/started",
+            new { sessionId = "", generation, roleId = "r1" },
+            ct))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        }
+        Assert.True(floor.IsTabletRecording(generation));
         using var wav = new MemoryStream();
         using (var writer = new BinaryWriter(wav, System.Text.Encoding.ASCII, true))
         {
@@ -64,14 +81,96 @@ public sealed class TabletFloorQueueTests
         audio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
         using var recognized = await client.PostAsync("/tablet/say/audio", audio, ct);
         Assert.Equal(HttpStatusCode.OK, recognized.StatusCode);
+        Assert.False(floor.IsTabletRecording(generation));
         Assert.Equal(new[] { 0.5f }, captured);
         Assert.Null(speech.Text);
         Assert.Contains("大家好", await recognized.Content.ReadAsStringAsync(ct));
+        using (var started = await client.PostAsJsonAsync(
+            "/tablet/say/started",
+            new { sessionId = "", generation, roleId = "r1" },
+            ct))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        }
+        Assert.True(floor.IsTabletRecording(generation));
         Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/tablet/say", new { text = "大家好" }, ct)).StatusCode);
+        Assert.False(floor.IsTabletRecording(generation));
         Assert.Equal("甲", speech.Speaker);
         Assert.Equal("大家好", speech.Text);
         await app.StopAsync(ct);
     }
+
+    [Fact]
+    public async Task Late_old_recording_start_and_end_do_not_clear_new_recording()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "tablet-recording-end-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        await using var app = TabletWebHost.Create(
+            new FakeTabletContent(),
+            new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            root,
+            new RecordingSpeech());
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-end-device-123456");
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+        using (var oldStarted = await client.PostAsJsonAsync(
+            "/tablet/say/started",
+            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
+            ct))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, oldStarted.StatusCode);
+        }
+        using (var newStarted = await client.PostAsJsonAsync(
+            "/tablet/say/started",
+            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-new", recordingSeq = 2 },
+            ct))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, newStarted.StatusCode);
+        }
+        using (var lateStarted = await client.PostAsJsonAsync(
+            "/tablet/say/started",
+            new { sessionId = "", generation, roleId = "r1", recordingId = "recording-old", recordingSeq = 1 },
+            ct))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, lateStarted.StatusCode);
+        }
+
+        using var lateEnded = await client.PostAsJsonAsync(
+            "/tablet/say/ended",
+            new { recordingId = "recording-old", recordingSeq = 1 },
+            ct);
+
+        Assert.Equal(HttpStatusCode.Accepted, lateEnded.StatusCode);
+        Assert.True(floor.IsTabletRecording(generation));
+
+        using var lateAudio = await client.PostAsync(
+            "/tablet/say/audio?recordingId=recording-old&recordingSeq=1",
+            new ByteArrayContent([0, 0]),
+            ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, lateAudio.StatusCode);
+        Assert.True(floor.IsTabletRecording(generation));
+
+        using var lateText = await client.PostAsJsonAsync(
+            "/tablet/say",
+            new { text = "旧录音转写", recordingId = "recording-old", recordingSeq = 1 },
+            ct);
+        Assert.Equal(HttpStatusCode.Accepted, lateText.StatusCode);
+        Assert.True(floor.IsTabletRecording(generation));
+
+        using var newEnded = await client.PostAsJsonAsync(
+            "/tablet/say/ended",
+            new { recordingId = "recording-new", recordingSeq = 2 },
+            ct);
+        Assert.Equal(HttpStatusCode.Accepted, newEnded.StatusCode);
+        Assert.False(floor.IsTabletRecording(generation));
+    }
+
     [Fact]
     public async Task Floor_endpoint_requires_admin_for_skip_and_stream_replays_changes()
     {
@@ -146,6 +245,44 @@ public sealed class TabletFloorQueueTests
         Assert.Empty(floor.Read(1).Roles);
         floor.Change(1, "raise", a);
         Assert.Empty(floor.Read(2).Roles);
+    }
+
+    [Fact]
+    public void Priority_speaker_event_follows_the_fifo_queue_head()
+    {
+        var floor = new TabletFloorQueue();
+        var a = new TabletRole("a", "甲");
+        var b = new TabletRole("b", "乙");
+        var heads = new List<string?>();
+        floor.PrioritySpeakerChanged += role => heads.Add(role?.DisplayName);
+
+        floor.Change(1, "raise", a);
+        floor.Change(1, "raise", b);
+        floor.Change(1, "done", a);
+
+        Assert.Equal(new[] { "甲", "乙" }, heads);
+        Assert.Equal("乙", floor.Read(1).Roles[0].DisplayName);
+    }
+
+    [Fact]
+    public void Tablet_recording_lease_keeps_the_gate_at_forty_six_seconds_and_expires_after_seventy()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-12-01T12:00:00Z"));
+        var floor = new TabletFloorQueue(clock);
+        floor.StartTabletRecording("device-a", 1);
+        floor.StartTabletRecording("device-b", 1);
+
+        floor.EndTabletRecording("device-a", 2);
+        Assert.True(floor.IsTabletRecording(1));
+        floor.EndTabletRecording("device-a", 1);
+        Assert.True(floor.IsTabletRecording(1));
+
+        clock.Advance(TimeSpan.FromSeconds(46));
+        Assert.True(floor.IsTabletRecording(1));
+        clock.Advance(TimeSpan.FromSeconds(23));
+        Assert.True(floor.IsTabletRecording(1));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.False(floor.IsTabletRecording(1));
     }
 
     [Fact]

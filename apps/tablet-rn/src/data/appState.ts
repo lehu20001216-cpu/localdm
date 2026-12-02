@@ -1249,7 +1249,7 @@ export class AppState {
 
   async say(
     text: string,
-    options?: { asAll?: boolean; attachedCardId?: string },
+    options?: { asAll?: boolean; attachedCardId?: string; recordingId?: string; recordingSeq?: number },
   ): Promise<{ ok: boolean; message: string }> {
     const attachedCardId = options?.attachedCardId?.trim() || undefined;
     const api = this.api;
@@ -1283,6 +1283,8 @@ export class AppState {
       if (attachedCardId) {
         body.attachedCardId = attachedCardId;
       }
+      if (options?.recordingId) body.recordingId = options.recordingId;
+      if (options?.recordingSeq !== undefined) body.recordingSeq = options.recordingSeq;
       const response = await api.say(body);
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       if (!isTaskIdentityCurrent(this, identity)) {

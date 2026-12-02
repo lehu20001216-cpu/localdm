@@ -27,6 +27,8 @@
 1. **系统键盘自带听写**（iPad / 安卓都有）：任何 `TextInput` 里都能用，软件不写代码。这是 ADR 0007 原定方案。
 2. **App 内录音 → 电脑识别**（2026-11-28 起，提交 `4cc4b37`）：平板录 PCM 16k 单声道，`POST /tablet/say/audio`，电脑用**本地离线模型**识别（`DictationRecognizer` + `DictationModelStore`），结果回填输入框。
    - 入口：平板输入条旁的麦克风键，设置项 `talkMode` 有「按住」与「点击开始/再点结束」两档。
+   - 录音开始时先发 `POST /tablet/say/started`，携带当前对局、代次、角色身份、单调递增的 `recordingSeq` 和 `recordingId`；电脑只接受新序号，音频仍在松手后上传。序号也随 `/ended`、`/say` 和 `/say/audio` 发送，避免乱序请求清除新录音。
+   - 服务端录音门禁租期为 70 秒，高于 RN 端 60 秒录音上限，断网时仍能自动过期。
    - 限制：单次 60 秒；最多 6 台平板同时识别（`TabletAudioAdmission.Capacity`，超了 429 + `Retry-After: 2`）；电脑没备好离线模型时 503。
    - 电脑自己的听写是另一条选择：`AppComposition.cs` 里在线引擎已配置就用 `OnlineDictationService`，否则用本地 `DictationService`。**平板音频固定走本地**，与电脑当前选哪个引擎无关——这是有意的（平板没有"在线模型已授权"的上下文），但两处选择逻辑分散在两处，改动时要同时看。
 3. **没有做的**：iOS 26 的 App 内本机识别（`SpeechAnalyzer` / `SpeechTranscriber`）。参考实现只在外部项目（`docs/preview/tablet-ui-20261128/t3-ios-learnings.md` 第 9 条），我们自己的 `t3/ios-device-speech-transcription` 分支写了 Swift 但从未编译，且挂在 Flutter 备份端的 Runner 上。

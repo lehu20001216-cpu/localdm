@@ -100,6 +100,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public RelayCommand ToggleCommand { get; }
     public RelayCommand ClearAdminsCommand { get; }
     public ITabletAdministration? Administration { get; set; }
+    public event Action<TabletRole?>? FloorPrioritySpeakerChanged;
     public string ToggleLabel => IsRunning ? "关闭平板连接" : "开启平板连接";
     public RelayCommand OpenCommand { get; }
     public RelayCommand CopyCommand { get; }
@@ -107,6 +108,21 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public bool IsRunning => _server is not null;
     public IReadOnlyList<string> FloorQueue => _server is null ? [] : _server.Services.GetRequiredService<TabletFloorQueue>()
         .Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.Select(r => r.DisplayName).ToArray();
+    public TabletRole? CurrentPrioritySpeaker => _server is null || _floorQueue is null
+        ? null
+        : _floorQueue.Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.FirstOrDefault();
+    public bool IsTabletRecording => _server is not null && _floorQueue?.IsTabletRecording(
+        _server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration) == true;
+    public bool TryRunIfNoTabletRecording(Action action)
+    {
+        if (_server is not { } server)
+        {
+            action();
+            return true;
+        }
+        var floor = server.Services.GetRequiredService<TabletFloorQueue>();
+        return floor.TryRunIfNoTabletRecording(server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration, action);
+    }
     public string LocalUrl { get; private set; } = string.Empty;
     public string StoryTitle => _package?.Title ?? "尚未打开剧本";
 
@@ -308,6 +324,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             _server = started;
             _floorQueue = started.Services.GetRequiredService<TabletFloorQueue>();
             _floorQueue.Changed += OnFloorChanged;
+            _floorQueue.PrioritySpeakerChanged += OnPrioritySpeakerChanged;
+            OnPrioritySpeakerChanged(_floorQueue.Read(started.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.FirstOrDefault());
             var actualPort = new Uri(started.Urls.First()).Port;
             LocalUrl = $"http://127.0.0.1:{actualPort}/";
             Addresses.Clear();
@@ -421,6 +439,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
     private void OnFloorChanged() => OnPropertyChanged(nameof(FloorQueue));
 
+    private void OnPrioritySpeakerChanged(TabletRole? speaker) => FloorPrioritySpeakerChanged?.Invoke(speaker);
+
     private string TranscribeAudio(float[] samples)
     {
         var dataRoot = _grantStorePath is null ? null : Path.GetDirectoryName(_grantStorePath);
@@ -456,7 +476,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         if (_floorQueue is not null)
         {
             _floorQueue.Changed -= OnFloorChanged;
+            _floorQueue.PrioritySpeakerChanged -= OnPrioritySpeakerChanged;
             _floorQueue = null;
+            FloorPrioritySpeakerChanged?.Invoke(null);
         }
         DisposeDictationRecognizer();
         if (_server is { } server)
@@ -521,6 +543,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         if (_floorQueue is not null)
         {
             _floorQueue.Changed -= OnFloorChanged;
+            _floorQueue.PrioritySpeakerChanged -= OnPrioritySpeakerChanged;
             _floorQueue = null;
         }
         DisposeDictationRecognizer();

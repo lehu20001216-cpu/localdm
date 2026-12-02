@@ -7,6 +7,7 @@ import {
 } from 'expo-audio';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
+import * as Crypto from 'expo-crypto';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
@@ -43,6 +44,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
+import { nextRecordingSequence } from '../data/api';
 import type { ClueCard, PublicMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
 import { finishVoiceInputTask } from '../data/voiceInputTask';
@@ -112,6 +114,10 @@ export function TalkScreen() {
   recorderRef.current = recorder;
   const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
   const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
+  const recordingIdRef = useRef<string | null>(null);
+  const recordingSeqRef = useRef<number | null>(null);
+  const lastVoiceRecordingRef = useRef<{ identity: TabletTaskIdentity; recordingId: string; recordingSeq: number } | null>(null);
+  const recordingStartSignalRef = useRef<Promise<unknown> | null>(null);
   const draftRef = useRef('');
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -121,12 +127,26 @@ export function TalkScreen() {
     draftRef.current = value;
     setDraft(value);
   };
+  const finishServerRecording = async (identity: TabletTaskIdentity | null) => {
+    const recordingId = recordingIdRef.current;
+    if (!identity || !recordingId) return;
+    const recordingSeq = recordingSeqRef.current;
+    const started = recordingStartSignalRef.current;
+    if (started) await started;
+    try { await identity.api.notifySpeechEnded(recordingId, recordingSeq ?? undefined); } catch { /* 录音租期会自动过期。 */ }
+    if (recordingStartSignalRef.current === started) recordingStartSignalRef.current = null;
+    if (recordingIdRef.current === recordingId) {
+      recordingIdRef.current = null;
+      recordingSeqRef.current = null;
+    }
+  };
   useEffect(() => () => {
     mountedRef.current = false;
     if (tipTimer.current) clearTimeout(tipTimer.current);
     if (recordingRef.current === 'preparing') recordingRef.current = 'cancelled';
     if (recordingRef.current === 'recording') {
       recordingRef.current = 'stopping';
+      void finishServerRecording(recordingIdentityRef.current);
       const activeRecorder = recorderRef.current;
       void activeRecorder.stop().then(() => {
         if (activeRecorder.uri) {
@@ -193,9 +213,18 @@ export function TalkScreen() {
     if (!trimmed || locked || voiceActive || voiceBusy) return;
     const identity = captureTaskIdentity(app);
     setSending(true);
+    const voiceRecording = lastVoiceRecordingRef.current;
+    const recordingId = voiceRecording && isTaskIdentityCurrent(app, voiceRecording.identity)
+      ? voiceRecording.recordingId
+      : undefined;
+    const recordingSeq = voiceRecording && isTaskIdentityCurrent(app, voiceRecording.identity)
+      ? voiceRecording.recordingSeq
+      : undefined;
     const res = await app.say(trimmed, {
       asAll: app.isAdmin && app.speakerAll,
       ...(selectedCard ? { attachedCardId: selectedCard.cardId } : {}),
+      recordingId,
+      recordingSeq,
     });
     setSending(false);
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
@@ -255,8 +284,24 @@ export function TalkScreen() {
         finishPreparation();
         return;
       }
+      const recordingSeq = await nextRecordingSequence();
+      if (!isPreparing() || !current()) {
+        finishPreparation();
+        return;
+      }
       recorder.record();
       recordingRef.current = 'recording';
+      const recordingId = Crypto.randomUUID();
+      recordingIdRef.current = recordingId;
+      recordingSeqRef.current = recordingSeq;
+      lastVoiceRecordingRef.current = { identity, recordingId, recordingSeq };
+      recordingStartSignalRef.current = identity.api.notifySpeechStarted({
+        sessionId: identity.sessionId,
+        generation: identity.generation,
+        roleId: identity.roleId,
+        recordingId,
+        recordingSeq,
+      }).catch(() => undefined);
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (e) {
       const cancelled = wasCancelled() || !current();
@@ -299,13 +344,19 @@ export function TalkScreen() {
         },
         transcribe: async (wav) => {
           if (!identity || !current()) return null;
+          await recordingStartSignalRef.current;
           const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
             String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
           if (Platform.OS === 'ios' && !isWav) {
             showTip('没有收到有效的 WAV 录音，请重新按住说话');
             return null;
           }
-          const resp = await identity.api.postAudio(wav, isWav ? 'audio/wav' : undefined);
+          const resp = await identity.api.postAudio(
+            wav,
+            isWav ? 'audio/wav' : undefined,
+            recordingIdRef.current ?? undefined,
+            recordingSeqRef.current ?? undefined,
+          );
           if (!current()) return null;
           if (resp.status !== 200) {
             const message = resp.status === 429
@@ -354,6 +405,7 @@ export function TalkScreen() {
     } catch (e) {
       if (current()) showTip(`语音识别失败：${String(e)}`);
     } finally {
+      await finishServerRecording(identity);
       recordingRef.current = 'idle';
       recordingIdentityRef.current = null;
       if (mountedRef.current) {
@@ -377,9 +429,9 @@ export function TalkScreen() {
     }
   }, [app, app.api, app.sessionId, app.generation, app.myRoleId, app.taskIdentityEpoch]);
 
-  // 点按模式：计秒，满 60 秒自动结束
+  // 所有录音模式：满 60 秒自动结束（不超过服务端 70s 租期与 60s 字节上限）；点按模式同时展示读秒
   useEffect(() => {
-    if (!voiceActive || !tapMode) {
+    if (!voiceActive) {
       setSecs(0);
       return;
     }
@@ -393,7 +445,7 @@ export function TalkScreen() {
       }
     }, 250);
     return () => clearInterval(id);
-  }, [voiceActive, tapMode]);
+  }, [voiceActive]);
 
   // 识别结果逐字淡入（约 20ms/字），播完再落进草稿
   const playReveal = (before: string, added: string, current: () => boolean) =>

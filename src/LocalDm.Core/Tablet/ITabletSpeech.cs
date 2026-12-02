@@ -63,6 +63,9 @@ public interface ITabletSpeech
         Func<string?, bool> isCurrent) =>
         SubmitAsync(roleName, text, isCurrent);
 
+    /// <summary>玩家开始开口时取消后台主动生成。</summary>
+    void PlayerStartedSpeaking() { }
+
     /// <summary>打断当前的朗读。若正在朗读则打断并返回 true；否则返回 false。</summary>
     bool StopSpeaking();
 }
