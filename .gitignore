@@ -1,5 +1,6 @@
 # Private source material and runtime state
 /stories/
+/downloads/
 .env
 .env.*
 !.env.example

@@ -1,7 +1,7 @@
 # HANDOFF · 2026-12-02 · 核心链路、长流程 UI 与防退化门禁已合入 main，待真机联调与推送
 
 ## 现在
-- **代码基线**：本地 `main` 在 `a170bc1`（领先 `origin/main` 44 个提交，尚未推送）；`t3/recording-race-fixes`、`t3/add-whisper-channel`、`t3/rich-chat-block-backend`、`t3/fix-tts-short-read-completion`、`t3/d2aed873`、`t3/63fb9ff6`、`t3/zero-spoiler-rehearsal` 与双端长流程 UI 改造均已合入 `main`。
+- **代码基线**：本地 `main` 已同步推送至 `origin/main`；历史功能分支、双端长流程 UI 改造、白名单外 UI 还原与复盘环境加固（`a170bc1`）均已合入。
 - **已合入核心能力**：
   - 私聊隔离与独立「私聊」页、富内容聊天块与共用多图看图器、看卡回执与双向线索引用。
   - 主动控场导演、发言队列、70 秒录音租期与单调序号防乱序、音频闪避与演出 Cue 调度、句级字幕进度。
@@ -25,8 +25,7 @@
 
 ## 下一步
 1. 电脑与全部平板同步到最新版后做真机联调：`pwsh -File apps/tablet-rn/scripts/dev-ipad.ps1`，用已玩过的剧本验证录音、私聊、「要提示」与 28 环路线图。
-2. 决定是否 `git push origin main` 备份本地 44+ 个提交到远端。
-3. 确认后清理已合入的 31 个空 worktree、残留目录 `D:\2\dev\dm-merge-b1`，并定夺 `t3/ios-device-speech-transcription` 与未跟踪的 `.agents/skills/verify-localdm/`、`downloads/`。
+2. 若后续在 RN 端接入 iOS 26+ 端侧语音识别，参考 `docs/ios-device-speech-reference.md`。
 
 ## 先读
 - 项目规则与命令入口：`CLAUDE.md`（单一事实来源）；踩坑记录：`LESSONS.md`；历史归档：`docs/handoff-archive.md`。
