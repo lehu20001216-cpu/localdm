@@ -223,14 +223,14 @@ public sealed class DashScopeCosyVoiceSynthesizer : IPcmSpeechSynthesizer, IStyl
             ["voice"] = voice,
             ["format"] = "pcm",
             ["sample_rate"] = DashScopeCosyVoiceOptions.SampleRate,
-            ["volume"] = 50,
+            ["volume"] = DashScopeCosyVoiceOptions.DefaultVolume,
             ["rate"] = ClampRate(speed),
             ["pitch"] = 1.0,
         };
-        if (!string.IsNullOrWhiteSpace(instruction))
+        if (BuildInstruction(instruction) is { } styled)
         {
             // 情感/语气控制：括号里的舞台提示已从朗读文本剥离，只走 instruction。
-            parameters["instruction"] = instruction;
+            parameters["instruction"] = styled;
         }
 
         var root = new JsonObject
@@ -246,7 +246,7 @@ public sealed class DashScopeCosyVoiceSynthesizer : IPcmSpeechSynthesizer, IStyl
                 ["task_group"] = "audio",
                 ["task"] = "tts",
                 ["function"] = "SpeechSynthesizer",
-                ["model"] = _options.Model,
+                ["model"] = _options.ResolvedModel,
                 ["parameters"] = parameters,
                 ["input"] = new JsonObject(),
             },
@@ -254,6 +254,62 @@ public sealed class DashScopeCosyVoiceSynthesizer : IPcmSpeechSynthesizer, IStyl
 
         return root.ToJsonString();
     }
+
+    /// <summary>
+    /// instruction 的协议兼容表：
+    /// <list type="bullet">
+    /// <item>v3.5 模型：自由自然语言透传（引擎自己理解）。</item>
+    /// <item>v3 且音色在 Instruct 白名单里：只发官方固定模板、中文句号结尾（<c>你说话的情感是fearful。</c>）。</item>
+    /// <item>其余 v3 预置音色：返回 null，<c>run-task</c> 里整字段省略；带自由文本会被引擎报 428 InvalidParameter。</item>
+    /// </list>
+    /// </summary>
+    public string? BuildInstruction(string? instruction)
+    {
+        if (string.IsNullOrWhiteSpace(instruction))
+        {
+            return null;
+        }
+
+        var model = _options.ResolvedModel;
+        if (DashScopeCosyVoiceOptions.AcceptsFreeInstruction(model))
+        {
+            return instruction.Trim();
+        }
+
+        if (!DashScopeCosyVoiceOptions.SupportsInstructTemplate(model, _options.Voice))
+        {
+            return null;
+        }
+
+        return "你说话的情感是" + MapEmotion(instruction) + "。";
+    }
+
+    /// <summary>官方只认这 7 个情感词；把中文语气提示归一到最近的一档。</summary>
+    public static string MapEmotion(string instruction)
+    {
+        foreach (var (emotion, keywords) in EmotionKeywords)
+        {
+            foreach (var keyword in keywords)
+            {
+                if (instruction.Contains(keyword, StringComparison.Ordinal))
+                {
+                    return emotion;
+                }
+            }
+        }
+
+        return "neutral";
+    }
+
+    private static readonly (string Emotion, string[] Keywords)[] EmotionKeywords =
+    [
+        ("fearful", ["恐惧", "惊恐", "惊慌", "恐慌", "害怕", "紧张", "颤抖", "发抖", "慌乱", "急促", "不安", "尖叫"]),
+        ("angry", ["愤怒", "怒火", "暴怒", "生气", "恼怒", "严厉", "斥责", "呵斥", "威吓", "威胁", "咆哮", "咬牙"]),
+        ("sad", ["悲伤", "悲哀", "哽咽", "哭腔", "哭泣", "低沉", "忧郁", "难过", "哀伤", "沉痛", "沉重", "失望", "沮丧"]),
+        ("surprised", ["惊讶", "惊奇", "震惊", "意外", "诧异", "惊呼"]),
+        ("happy", ["兴奋", "激动", "高兴", "欢快", "愉快", "笑意", "开怀", "轻快", "开心"]),
+        ("disgusted", ["厌恶", "嫌弃", "讥讽", "嘲弄", "冷笑", "鄙视", "不屑"]),
+    ];
 
     private static string BuildContinueTask(string taskId, string text) =>
         new JsonObject

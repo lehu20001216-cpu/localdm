@@ -29,9 +29,22 @@ python 依赖、不能吃显存、断网或没配密钥时演出不能中断。
    （`longanyang` 男声、`longanhuan_v3` 女声、`longhuhu_v3` 童声），开箱可用；
    `cosyvoice-v3.5-flash/plus` 只有用户自己复刻/设计的音色，填预置音色会被
    `DescribeInvalid()` 判定为配置不完整并降级，而不是发一个注定失败的请求。
-6. **括号语气提示走 `instruction`**：`TtsSpokenText.Split` 把「（低沉神秘）」这类
-   纯语气括号从朗读文本里剥离并映射成 `用低沉、神秘的语气`，交给 CosyVoice 的
-   `instruction`。只认白名单语气词组成的括号，`（普通注记）` 这类正文括号原样保留。
+6. **括号语气提示走 `instruction`，且按模型分协议**：`TtsSpokenText.Split` 把
+   「（低沉神秘）」这类纯语气括号从朗读文本里剥离。发不发得看模型——
+   `cosyvoice-v3.5-*` 透传自由自然语言；`cosyvoice-v3-*` 只接受官方固定情感模板
+   （`你说话的情感是fearful。`，中文句号结尾，7 档 `neutral/fearful/angry/sad/
+surprised/happy/disgusted`），且只有 `longanyang`、`longanhuan_v3` 这类支持
+   `Instruct` 的音色能吃；`longyue_v3`、`longsanshu_v3`、`longwan_v3`、`longfei_v3`
+   这类不支持 `Instruct` 的预置音色**整字段省略** `instruction`。
+   真机实测过：给不支持 `Instruct` 的 v3 音色带上自由文本，引擎直接回
+   `428 InvalidParameter`，整句没声音。protocol 判定集中在
+   `DashScopeCosyVoiceOptions.AcceptsFreeInstruction` / `SupportsInstructTemplate`。
+7. **内置 6 个定版音色，选音色即选模型**：主持人试听后最终定下胡磊专属男声、
+   年轻男口语脱口秀风、神谷浩史清亮青年男、龙悦温暖磁性女、孙燕姿清亮女声、许飞干净女声。
+   它们写进 `DashScopeCosyVoiceOptions.BuiltInVoices`，每条自带所属模型
+   （5 条 `cosyvoice-v3.5-plus`，`longyue_v3` 属于 `cosyvoice-v3-flash`），
+   `ResolvedModel` 让音色自带的模型优先，用户不必再手动对齐「这个音色配哪个模型」。
+   仍保留手填自定义 `voice_id` 的能力。合成默认 `volume` 定为 45：50 长时间连播偏响刺耳。
 
 ## 刻意不做
 

@@ -183,19 +183,28 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                 return voices;
             }
 
-            if (DashScopeCosyVoiceOptions.RequiresCustomVoice(_cloudOptions.Model))
+            if (DashScopeCosyVoiceOptions.RequiresCustomVoice(_cloudOptions.ResolvedModel))
             {
-                voices.Add(CloudVoice(_cloudOptions.Voice));
+                // v3.5 只能用复刻音色；但内置的那几个也绑在 v3.5 上，照样可选。
+                foreach (var builtIn in DashScopeCosyVoiceOptions.BuiltInVoices)
+                {
+                    voices.Add(CloudVoice(builtIn.Voice));
+                }
+
+                if (voices.All(voice => !string.Equals(voice.Name, DashScopeVoiceCatalog.ForVoice(_cloudOptions.Voice), StringComparison.OrdinalIgnoreCase)))
+                {
+                    voices.Add(CloudVoice(_cloudOptions.Voice));
+                }
+
                 return voices;
             }
 
-            foreach (var preset in DashScopeCosyVoiceOptions.PresetVoices)
+            foreach (var builtIn in DashScopeCosyVoiceOptions.BuiltInVoices)
             {
-                voices.Add(CloudVoice(preset));
+                voices.Add(CloudVoice(builtIn.Voice));
             }
 
-            if (!DashScopeCosyVoiceOptions.IsPresetVoice(_cloudOptions.Voice)
-                && voices.All(voice => !string.Equals(voice.Name, DashScopeVoiceCatalog.ForVoice(_cloudOptions.Voice), StringComparison.OrdinalIgnoreCase)))
+            if (voices.All(voice => !string.Equals(voice.Name, DashScopeVoiceCatalog.ForVoice(_cloudOptions.Voice), StringComparison.OrdinalIgnoreCase)))
             {
                 voices.Add(CloudVoice(_cloudOptions.Voice));
             }

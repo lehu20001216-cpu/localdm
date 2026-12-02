@@ -20,6 +20,9 @@ public sealed record DashScopeCosyVoiceOptions
     /// <summary>下游混音只接受 22050：这是本软件流式 PCM 通道的统一采样率。</summary>
     public const int SampleRate = 22050;
 
+    /// <summary>默认音量。50 偏响，长时间连播刺耳；45 更温和，配乐也不容易压过。</summary>
+    public const int DefaultVolume = 45;
+
     /// <summary>模型档位。v3 有预置音色；v3.5 只能用用户自己的复刻/设计音色 ID。</summary>
     public static readonly IReadOnlyList<string> SupportedModels =
     [
@@ -34,7 +37,59 @@ public sealed record DashScopeCosyVoiceOptions
     [
         "longanyang",
         "longanhuan_v3",
+        "longyue_v3",
+        "longsanshu_v3",
+        "longwan_v3",
+        "longfei_v3",
         "longhuhu_v3",
+    ];
+
+    /// <summary>
+    /// 支持 <c>Instruct</c> 情感控制的 v3 音色。其余 v3 音色一旦带上 <c>instruction</c>
+    /// 就会被引擎按 428 InvalidParameter 拒掉，所以必须整字段省略。
+    /// </summary>
+    public static readonly IReadOnlyList<string> InstructVoices =
+    [
+        "longanyang",
+        "longanhuan_v3",
+    ];
+
+    /// <summary>
+    /// 主持人最终选定的内置音色：音色自带所属模型，选中即自动用对的档位，
+    /// 不用再手动对齐「这个音色配哪个模型」。
+    /// </summary>
+    public static readonly IReadOnlyList<DashScopeBuiltInVoice> BuiltInVoices =
+    [
+        new(
+            "cosyvoice-v3.5-plus-userdm2-334d499abdd74356bdddd2797a0ce8a7",
+            "胡磊 · 专属男声",
+            "胡磊（你的专属复刻男声，需联网）",
+            "cosyvoice-v3.5-plus"),
+        new(
+            "cosyvoice-v3.5-plus-realdm2-8cf5e5fbe538450a9992486e4b5bea69",
+            "年轻男口语 · 脱口秀风",
+            "年轻男口语（脱口秀式的松弛口吻，需联网）",
+            "cosyvoice-v3.5-plus"),
+        new(
+            "cosyvoice-v3.5-plus-kamiya-f47f9b51f5b2404ab9cc459872001375",
+            "神谷浩史 · 清亮青年男",
+            "神谷浩史（清亮青年男声，需联网）",
+            "cosyvoice-v3.5-plus"),
+        new(
+            "longyue_v3",
+            "龙悦 · 温暖磁性女",
+            "龙悦（温暖磁性女声，系统预置，需联网）",
+            "cosyvoice-v3-flash"),
+        new(
+            "cosyvoice-v3.5-plus-yanzi-7657ae1614194dc5a7e929e15d4545c7",
+            "孙燕姿 · 清亮女声",
+            "孙燕姿（清亮女声，需联网）",
+            "cosyvoice-v3.5-plus"),
+        new(
+            "cosyvoice-v3.5-plus-xufei-0387fdb5969d471f89e6aa3fac5051f7",
+            "许飞 · 干净女声",
+            "许飞（干净女声，需联网）",
+            "cosyvoice-v3.5-plus"),
     ];
 
     public string Model { get; init; } = DefaultModel;
@@ -48,8 +103,35 @@ public sealed record DashScopeCosyVoiceOptions
     public static bool RequiresCustomVoice(string model) =>
         model.Contains("v3.5", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>只有 v3.5 接受自由自然语言 instruction；v3 系列一律不吃。</summary>
+    public static bool AcceptsFreeInstruction(string model) => RequiresCustomVoice(model);
+
     public static bool IsPresetVoice(string voice) =>
         PresetVoices.Any(preset => string.Equals(preset, voice, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>内置音色自带的模型；自定义音色返回 null（用设置里的模型）。</summary>
+    public static string? BoundModelFor(string? voice) =>
+        string.IsNullOrWhiteSpace(voice)
+            ? null
+            : BuiltInVoices.FirstOrDefault(item =>
+                string.Equals(item.Voice, voice.Trim(), StringComparison.OrdinalIgnoreCase))?.Model;
+
+    public static string? DisplayNameFor(string? voice) =>
+        string.IsNullOrWhiteSpace(voice)
+            ? null
+            : BuiltInVoices.FirstOrDefault(item =>
+                string.Equals(item.Voice, voice.Trim(), StringComparison.OrdinalIgnoreCase))?.DisplayName;
+
+    /// <summary>
+    /// 这次真正要请求的模型：音色自带模型优先，否则用设置里的模型。
+    /// 合成器与校验都读这个，保证「选音色即选对模型」。
+    /// </summary>
+    public string ResolvedModel => BoundModelFor(Voice) ?? Model;
+
+    /// <summary>v3 音色里只有 <see cref="InstructVoices"/> 能吃固定情感模板。</summary>
+    public static bool SupportsInstructTemplate(string model, string? voice) =>
+        !AcceptsFreeInstruction(model) && IsPresetVoice(voice ?? string.Empty)
+        && InstructVoices.Any(item => string.Equals(item, voice, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>配置是否足以发起一次云端合成。</summary>
     public bool IsUsable =>
@@ -63,7 +145,8 @@ public sealed record DashScopeCosyVoiceOptions
         if (string.IsNullOrWhiteSpace(Model)) return "未选择云端语音模型";
         if (string.IsNullOrWhiteSpace(Voice)) return "未填写云端音色 ID";
         if (Endpoint is not { IsAbsoluteUri: true, Scheme: "ws" or "wss" }) return "云端语音端点不是 ws/wss 地址";
-        if (RequiresCustomVoice(Model) && IsPresetVoice(Voice)) return $"{Model} 不支持系统预置音色，需要填写复刻音色 ID";
+        var model = ResolvedModel;
+        if (RequiresCustomVoice(model) && IsPresetVoice(Voice)) return $"{model} 不支持系统预置音色，需要填写复刻音色 ID";
         return null;
     }
 
@@ -74,6 +157,9 @@ public sealed record DashScopeCosyVoiceOptions
         return Uri.TryCreate(overridden, UriKind.Absolute, out var uri) ? this with { Endpoint = uri } : this;
     }
 }
+
+/// <summary>内置可选音色：音色 ID + 中文显示名 + 所属模型。</summary>
+public sealed record DashScopeBuiltInVoice(string Voice, string DisplayName, string Description, string Model);
 
 /// <summary>
 /// 音色标识方案：下拉框里用 <c>dashscope:&lt;voice&gt;</c>，前缀把云端音色与
