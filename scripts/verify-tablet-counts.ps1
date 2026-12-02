@@ -191,18 +191,19 @@ try {
         $libResult = Invoke-CdpEvaluate -Socket $ws -Expression @"
 (() => {
   if (document.querySelector('.fy-poster-empty')) return { status: 'empty', count: 0 };
-  const posters = [...document.querySelectorAll('.fy-poster')];
-  if (posters.length === 0) return { status: 'loading', count: 0 };
+  const books = [...document.querySelectorAll('.fy-book')];
+  if (books.length === 0) return { status: 'loading', count: 0 };
   const targetTitle = $titleJson;
-  const poster = posters.find(p => p.querySelector('.fy-poster-t')?.textContent?.trim() === targetTitle);
-  if (!poster) return { status: 'missing', count: posters.length };
-  if (!poster.classList.contains('big')) {
-    poster.click();
-    return { status: 'selecting', count: posters.length };
+  const book = books.find(p => p.querySelector('.fy-book-t')?.textContent?.trim() === targetTitle);
+  if (!book) return { status: 'missing', count: books.length };
+  if (book.getAttribute('aria-pressed') !== 'true') {
+    book.click();
+    return { status: 'selecting', count: books.length };
   }
-  const openBtn = [...poster.querySelectorAll('.fy-poster-acts button')].find(b => b.textContent?.trim() === '开局');
-  if (!openBtn) return { status: 'selecting', count: posters.length };
-  if (openBtn.disabled) return { status: 'not_ready', count: posters.length };
+  const acts = document.querySelector('.fy-shelf-detail-acts');
+  const openBtn = acts ? [...acts.querySelectorAll('button')].find(b => b.textContent?.trim() === '开局') : null;
+  if (!openBtn) return { status: 'selecting', count: books.length };
+  if (openBtn.disabled) return { status: 'not_ready', count: books.length };
   openBtn.click();
   return { status: 'clicked', count: posters.length };
 })()

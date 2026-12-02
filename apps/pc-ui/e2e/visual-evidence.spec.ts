@@ -356,6 +356,26 @@ test('五类页面双主题放映厅实测截图及离线资源清单', async ({
     const logBtn = page.getByRole('button', { name: '记录', exact: true })
     if ((await logBtn.getAttribute('aria-pressed')) === 'true') await logBtn.click()
     await expect(page.getByRole('heading', { name: '第一轮搜证' })).toBeVisible()
+    // 视觉锚点守护：防止功能开发或局部 UI 改版时意外改掉主题底色、右侧玻璃场控卡或中央大字幕。
+    // 如本次已获用户批准调整视觉风格并确认过前后对比图，请同步更新下方基线常量或传 ALLOW_VISUAL_BASELINE_CHANGE=1。
+    if (process.env.ALLOW_VISUAL_BASELINE_CHANGE !== '1') {
+      const anchor = await page.evaluate(() => {
+        const rootStyle = getComputedStyle(document.documentElement)
+        const drawer = document.querySelector('.fy-drawer')
+        const now = document.querySelector('.fy-now')
+        return {
+          bg: rootStyle.getPropertyValue('--bg').trim().toLowerCase(),
+          drawerIsGlass: drawer?.classList.contains('fy-glass') ?? false,
+          drawerWidth: drawer ? Math.round(drawer.getBoundingClientRect().width) : 0,
+          nowFont: now ? getComputedStyle(now).fontFamily : ''
+        }
+      })
+      const expectedBg = theme === 'dark' ? '#1b0a0e' : '#f3ece2'
+      expect(anchor.bg, `检测到 ${theme} 主题底色漂移（若已获用户批准改色并确认前后对比图，请更新基线）`).toBe(expectedBg)
+      expect(anchor.drawerIsGlass, '右侧场控面板应保持圆角玻璃卡片（未批准不得改版）').toBe(true)
+      expect(anchor.drawerWidth, '右侧场控面板宽度异常偏窄（未批准不得压扁）').toBeGreaterThanOrEqual(240)
+      expect(anchor.nowFont, '中央字幕应保持原有衬线体（未批准不得改字体）').toMatch(/ZCOOL XiaoWei|serif/i)
+    }
     await capture(`${theme}-02-host`)
 
     // 3. 主持台记录 + 打字 + 确认条

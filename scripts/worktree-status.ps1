@@ -53,3 +53,12 @@ $emptyExtra = @($rows | Where-Object { $_.未提交 -eq 0 -and $_.未合并提�
 if ($emptyExtra.Count -gt 0) {
     Write-Host "另有 $($emptyExtra.Count) 个无改动/已合入空 worktree，可按需用 git worktree remove <路径> 清理。"
 }
+
+# 提醒 HANDOFF.md 相对基准分支的新鲜度
+$handoffSha = (git -C $repoRoot log -n 1 --format=%H -- HANDOFF.md 2>$null)
+if ($handoffSha) {
+    $handoffBehind = [int](git -C $repoRoot rev-list --count "$($handoffSha.Trim())..$baseSha" 2>$null)
+    if ($handoffBehind -ge 5) {
+        Write-Host "提示：HANDOFF.md 已落后 $Base $handoffBehind 个提交，建议收尾时同步更新（或运行 /neat）。"
+    }
+}

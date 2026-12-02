@@ -151,10 +151,15 @@ public static class ImportScriptCommand
         var removedSessions = await replaced.RemoveOldSessionsAsync(dataRoot, CancellationToken.None);
         var package = result.Build.Package;
         var tablet = result.Tablet;
+        var (audioSynced, audioTotal, audioMissing) = SyncAudioCues(storyRoot, dataRoot, package);
 
         Console.WriteLine($"新包：{package.PackageId}（版本 {package.Version}）  {Path.GetFileName(result.PackagePath)}");
         Console.WriteLine($"能开局：{(result.Build.Readiness.CanStart ? "是" : "否：" + string.Join("、", result.Build.Readiness.IssueCategories))}");
         Console.WriteLine($"环节：{package.Phases.Count} 个；角色本 {result.Build.RoleGroupCount} 份");
+        if (audioTotal > 0)
+        {
+            Console.WriteLine($"音频：{audioSynced} / {audioTotal} 个已同步到 audio 目录（缺失 {audioMissing} 个）");
+        }
         Console.WriteLine($"线索卡：共 {tablet.Cards.Count} 张，可用 {tablet.Cards.Values.Count(Ready)} 张，专属 {tablet.Cards.Values.Count(c => c.RequiresGrant)} 张（其中已定领取者 {tablet.Cards.Values.Count(c => c.RecipientRoleId is not null)} 张）");
         foreach (var group in tablet.Cards.Values.GroupBy(c => c.GroupName, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
@@ -168,6 +173,75 @@ public static class ImportScriptCommand
     }
 
     private static bool Ready(TabletCard card) => card.PreparationState == TabletCardPreparationState.Ready;
+
+    /// <summary>将流程引用的音频（.mp3/.wav）从源剧本目录同步到 dataRoot\audio，保证 TtsService 与彩排可直接解析。</summary>
+    private static (int Synced, int Total, int Missing) SyncAudioCues(string storyRoot, string dataRoot, ScriptPackage package)
+    {
+        var cuePaths = package.Phases
+            .Where(p => p.AudioCues is { Count: > 0 })
+            .SelectMany(p => p.AudioCues!)
+            .Select(c => c.RelativePath?.Trim())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (cuePaths.Length == 0)
+        {
+            return (0, 0, 0);
+        }
+
+        var audioDir = Path.Combine(dataRoot, "audio");
+        Directory.CreateDirectory(audioDir);
+
+        var sourceIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(storyRoot))
+        {
+            foreach (var file in Directory.EnumerateFiles(storyRoot, "*.*", SearchOption.AllDirectories))
+            {
+                var ext = Path.GetExtension(file);
+                if (!ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".wav", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                sourceIndex.TryAdd(Path.GetFileName(file), file);
+            }
+        }
+
+        var synced = 0;
+        var missing = 0;
+        foreach (var rawPath in cuePaths)
+        {
+            var rel = rawPath!.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+            if (Path.IsPathRooted(rel) || rel.Split(Path.DirectorySeparatorChar).Contains(".."))
+            {
+                missing++;
+                continue;
+            }
+
+            var targetPath = Path.Combine(audioDir, rel);
+            if (File.Exists(targetPath))
+            {
+                synced++;
+                continue;
+            }
+
+            var directSource = Path.Combine(storyRoot, rel);
+            var sourcePath = File.Exists(directSource)
+                ? directSource
+                : sourceIndex.GetValueOrDefault(Path.GetFileName(rel));
+            if (sourcePath is null || !File.Exists(sourcePath))
+            {
+                missing++;
+                continue;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+            File.Copy(sourcePath, targetPath, overwrite: true);
+            synced++;
+        }
+
+        return (synced, cuePaths.Length, missing);
+    }
 
     /// <summary>只读缓存的识别：身份照报真实工具（包号依赖它），缓存没命中时一律算识别失败，不跑 OCR。</summary>
     private sealed class CacheOnlyExtractor(IPageExtractor identity) : IPageExtractor

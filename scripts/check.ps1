@@ -193,7 +193,7 @@ try {
         try { [void]$pcUiLock.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
         Push-Location (Join-Path $repoRoot "apps/pc-ui")
         try {
-            if (-not (Test-Path node_modules)) {
+            if (-not (Test-Path 'node_modules/.bin/vite.cmd' -PathType Leaf)) {
                 npm ci --no-audit --no-fund
                 Test-Step 'pc-ui npm ci'
             }
@@ -335,7 +335,7 @@ try {
     if ($runTabletRn) {
         Push-Location (Join-Path $repoRoot "apps/tablet-rn")
         try {
-            if (-not (Test-Path node_modules)) {
+            if (-not (Test-Path 'node_modules/.bin/jest.cmd' -PathType Leaf)) {
                 npm ci --no-audit --no-fund
                 Test-Step 'tablet-rn npm ci'
             }

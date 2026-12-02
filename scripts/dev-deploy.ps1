@@ -16,6 +16,7 @@ param(
     [string]$BackupDir = (Join-Path $env:LOCALAPPDATA 'Programs\LocalDm.dev-backup'),
     [string]$Configuration = 'Release',
     [switch]$BuildWeb,
+    [switch]$SkipChecks,
     [switch]$StopRunning,
     [switch]$Rollback,
     [switch]$Launch
@@ -75,10 +76,17 @@ foreach ($l in $locks) {
 try {
     Push-Location (Join-Path $repoRoot 'apps/pc-ui')
     try {
-        & npm ci | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw 'PC 前端锁定依赖安装失败。' }
-        & npm run check | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw 'PC 前端检查失败。' }
+        if (-not (Test-Path 'node_modules/.bin/vite.cmd' -PathType Leaf)) {
+            & npm ci --no-audit --no-fund | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'PC 前端锁定依赖安装失败。' }
+        }
+        if ($SkipChecks) {
+            & npm run build | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'PC 前端构建失败。' }
+        } else {
+            & npm run check | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'PC 前端检查失败。' }
+        }
         if (-not (Test-Path 'dist/index.html' -PathType Leaf)) { throw 'PC 前端构建产物缺失。' }
     }
     finally { Pop-Location }
@@ -103,6 +111,7 @@ try {
         -r win-x64 `
         --self-contained true `
         -p:PublishProfile=WinX64 `
+        -p:SkipPcUiBuild=true `
         -p:PublishDir="$publishDir\" | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish 失败，退出码：$LASTEXITCODE"
