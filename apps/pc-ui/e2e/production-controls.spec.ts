@@ -135,6 +135,18 @@ async function bootProductionHost(page: Page) {
           emitSnapshot()
         },
         setIsListening: (v: boolean) => { state.host.isListening = v; emitSnapshot() },
+        setLongFlow: () => {
+          state.session.phases = Array.from({ length: 28 }, (_, index) => ({
+            number: index + 1,
+            title: `测试环节 ${index + 1}`,
+            isCurrent: index === 13,
+            isPast: index < 13,
+            status: '',
+          }))
+          state.session.phaseTitle = '测试环节 14'
+          state.session.actions = [{ command: 'session.advance', label: '进入测试环节 15', enabled: false }]
+          emitSnapshot()
+        },
         getPhaseTitle: () => state.session.phaseTitle,
         dropNextAsStale: (command: string) => { staleNext = command }
       }
@@ -235,7 +247,7 @@ test('P0-1: 打开本局记录时顶栏提供场控入口且能完成发材料�
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootProductionHost(page)
 
-  // 宽屏未开记录时常驻玻璃浮层可见
+  // 宽屏未开记录时常驻场控侧栏可见
   await expect(page.getByRole('complementary', { name: '场控面板' })).toBeVisible()
 
   await page.getByRole('button', { name: '记录', exact: true }).click()
@@ -395,9 +407,9 @@ test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区',
 
   await page.setViewportSize({ width: 1280, height: 720 })
   await bootProductionHost(page)
-  await page.getByRole('button', { name: '打字', exact: true }).click()
 
   const composer = page.getByTestId('composer')
+  await composer.getByRole('textbox', { name: '主持输入' }).focus()
   await expect(composer).toBeVisible()
   const beforeBox = (await composer.boundingBox())!
   expect(beforeBox.y + beforeBox.height).toBeGreaterThan(500)
@@ -412,4 +424,28 @@ test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区',
 
   await page.evaluate(() => (window as unknown as { __simulateVirtualKeyboard: (h: number) => void }).__simulateVirtualKeyboard(0))
   await expect(page.getByTestId('production-app')).not.toHaveAttribute('data-keyboard-open', 'true')
+})
+
+test('28 环在高缩放等效视口保留双行时间轴、完整目录和常驻输入', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 360 })
+  await bootProductionHost(page)
+  await page.evaluate(() => (window as unknown as { __testBridge: { setLongFlow: () => void } }).__testBridge.setLongFlow())
+
+  const rail = page.getByTestId('phase-rail-segment')
+  await expect(rail).toHaveCount(5)
+  for (const segment of await rail.all()) {
+    await expect(segment).toHaveCSS('height', '2px')
+    expect((await segment.boundingBox())?.width).toBeGreaterThan(80)
+  }
+  const timeline = page.getByRole('navigation', { name: '流程章节' })
+  await expect(timeline.getByRole('button', { name: '进入测试环节 15' })).toBeDisabled()
+  await timeline.getByRole('button', { name: /测试环节 14.*14 \/ 28/ }).click()
+  const directory = timeline.getByRole('region', { name: '全部环节目录' })
+  await expect(directory.getByTestId('phase-directory-item')).toHaveCount(28)
+  await directory.getByText('测试环节 28', { exact: true }).scrollIntoViewIfNeeded()
+  await expect(directory.getByText('测试环节 28', { exact: true })).toBeInViewport()
+  await directory.press('Escape')
+  await expect(directory).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: '主持输入' })).toBeInViewport()
+  await expect(page.getByTestId('composer')).toHaveCSS('border-radius', '16px')
 })

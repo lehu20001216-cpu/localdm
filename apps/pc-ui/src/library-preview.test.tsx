@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom/vitest'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { getLibraryPreview, projectPublicPreview } from './library-preview'
@@ -35,5 +36,24 @@ describe('只读合成预览投影',()=>{
     await waitFor(()=>expect(screen.getByRole('region',{name:'原件页缩略图'})).toBeTruthy())
     fireEvent.click(screen.getByRole('button',{name:'确认公开'}))
     await waitFor(()=>expect(onConfirm).toHaveBeenCalledWith('synopsis','','候选简介文本',false))
+  })
+  it('长流程可按幕筛选，保留各环的全局序号',()=>{
+    const phases=Array.from({length:28},(_,index)=>({id:`p${index}`,title:`流程环节 ${index+1}`}))
+    render(<LibraryPreview
+      project={{id:'pkg-1',title:'合成剧本',detail:'4 人',status:'已准备',date:'1'}}
+      preview={{roles:[],phases}}
+      tab="flow"
+      onTab={()=>{}}
+      onOpen={()=>{}}
+    />)
+    expect(screen.getAllByTestId('preview-phase')).toHaveLength(28)
+    const lastGroup=screen.getByRole('button',{name:'第 5 段 · 6 环'})
+    fireEvent.click(lastGroup)
+    expect(lastGroup).toHaveAttribute('aria-pressed','true')
+    const filtered=screen.getAllByTestId('preview-phase')
+    expect(filtered).toHaveLength(6)
+    expect(filtered[0]).toHaveTextContent('23流程环节 23')
+    fireEvent.click(screen.getByRole('button',{name:'全部幕次 · 28 环'}))
+    expect(screen.getAllByTestId('preview-phase')).toHaveLength(28)
   })
 })

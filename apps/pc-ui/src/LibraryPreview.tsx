@@ -8,6 +8,7 @@ import { getLibraryPreview } from './library-preview'
 import type { PreviewRole } from './library-preview'
 import type { Project } from './mock-adapter'
 import type { PcIntroRoleReview, PcIntroSource, PcIntroStatus, PcLibraryIntroReview } from './webview2-adapter'
+import { groupPhases } from './phase-groups'
 export type PreviewTab='overview'|'roles'|'flow'
 type PreviewData=ReturnType<typeof getLibraryPreview>
 function RolePortrait({role,large=false}:{role:PreviewRole;large?:boolean}){
@@ -26,6 +27,43 @@ function SourceChips({sources,onOpen}:{sources:readonly PcIntroSource[];onOpen?:
     {sources.map(src=><button key={`${src.fileId}-${src.pageNumber}`} type="button" className="preview-source-chip" onClick={()=>onOpen?.(src)}><FileText size={13}/><span>{src.fileName} · 第 {src.pageNumber} 页</span><Eye size={13}/></button>)}
   </div>
 }
+function PreviewFlow({ phases }: { phases: PreviewData['phases'] }) {
+  const [selectedStart, setSelectedStart] = useState<number | null>(null)
+  const groups = groupPhases(phases)
+  const active = groups.find(group => group.start === selectedStart)
+
+  if (!phases.length) return <p className="preview-empty">暂无已确认的流程资料</p>
+
+  return (
+    <div className="preview-flow-layout">
+      <nav className="preview-flow-filters" aria-label="幕次筛选">
+        <button type="button" aria-label={`全部幕次 · ${phases.length} 环`} aria-pressed={!active} onClick={() => setSelectedStart(null)}>
+          <span>全部幕次</span><span>{phases.length}</span>
+        </button>
+        {groups.map(({ label, start, end }) => (
+          <button type="button" key={start} aria-label={`${label} · ${end - start} 环`} aria-pressed={active?.start === start} onClick={() => setSelectedStart(start)}>
+            <span>{label}</span><span>{end - start}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="preview-flow-sections">
+        {(active ? [active] : groups).map(({ label, start, end }) => (
+          <section key={start}>
+            <header><h3>{label}</h3><span>{end - start === 1 ? `第 ${end} 环` : `第 ${start + 1}–${end} 环`}</span></header>
+            <ol className="preview-flow" start={start + 1}>
+              {phases.slice(start, end).map((phase, index) => (
+                <li key={phase.id} data-testid="preview-phase">
+                  <span>{String(start + index + 1).padStart(2, '0')}</span><strong>{phase.title}</strong>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function LibraryPreview({project,preview:externalPreview,introReview,onConfirmIntro,onPreviewSource,sourceLabel='合成示例',safetyLabel='公开资料预览',flowCaption='公开流程预览',tab,onTab,onOpen}:{project:Project;preview?:PreviewData;introReview?:PcLibraryIntroReview|null;onConfirmIntro?:(kind:'synopsis'|'role',roleId:string,text:string,clearImage?:boolean)=>Promise<void>;onPreviewSource?:(src:PcIntroSource)=>Promise<string|null>;sourceLabel?:string;safetyLabel?:string;flowCaption?:string;tab:PreviewTab;onTab:(tab:PreviewTab)=>void;onOpen:()=>void}){
   const preview=externalPreview??getLibraryPreview(project.id)
   const [roleId,setRoleId]=useState<string|null>(null)
@@ -158,7 +196,7 @@ export function LibraryPreview({project,preview:externalPreview,introReview,onCo
             ):<p>{role.description??'暂无经批准的公开角色介绍'}</p>}
           </section>:<><p className="preview-caption">{introReview?`已确认 ${confirmedRoleCount} / ${introReview.roles.length} 个角色的选角公开介绍（仅已确认内容会进入平板）。`:'仅展示允许在选角前公开的角色资料。'}</p>{displayRoles.length?<div className="preview-role-grid">{displayRoles.map((r,i)=>{const rr=introReview?.roles[i];return <button key={r.id} ref={el=>{if(el)roleButtons.current.set(r.id,el);else roleButtons.current.delete(r.id)}} data-testid="preview-role" className="preview-role" onClick={()=>setRoleId(r.id)}><RolePortrait role={r}/><span><strong>{r.name}</strong><small>{rr?`${introStatusLabel(rr.status)}${rr.description?' · '+rr.description:''}`:(r.description?'查看公开介绍':'暂无公开介绍')}</small></span><ChevronRight size={14}/></button>})}</div>:<p className="preview-empty">暂无可预览的角色资料</p>}</>}
         </TabsContent>
-        <TabsContent value="flow" className="preview-tab-content"><p className="preview-caption">{flowCaption}</p>{preview.phases.length?<ol className="preview-flow">{preview.phases.map((p,i)=><li key={p.id} data-testid="preview-phase"><span>{String(i+1).padStart(2,'0')}</span><strong>{p.title}</strong></li>)}</ol>:<p className="preview-empty">暂无已确认的流程资料</p>}</TabsContent>
+        <TabsContent value="flow" className="preview-tab-content"><p className="preview-caption">{flowCaption}</p><PreviewFlow key={project.id} phases={preview.phases}/></TabsContent>
       </ScrollArea>
     </Tabs>
     <footer className="preview-footer"><span className="preview-safety"><ShieldCheck size={15}/>{safetyLabel}</span></footer>
