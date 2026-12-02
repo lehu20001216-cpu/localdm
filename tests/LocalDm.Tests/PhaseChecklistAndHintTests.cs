@@ -640,8 +640,10 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         host.ConfirmCorrectionCommand.Execute(null);
         await WaitUntilAsync(() => pusher.Messages.Count == 1);
 
-        // 关键断言：电脑音箱一次都没响。
-        Assert.Empty(fixture.Bus.Published);
+        // 关键断言：私有音频一次都没进电脑音箱（进幕自动切公放 BGM 允许存在）。
+        Assert.DoesNotContain(fixture.Bus.Published, cue =>
+            cue.Target.Contains("act1-role-1", StringComparison.OrdinalIgnoreCase)
+            || cue.Kind != ShowControlCueKind.Bgm);
 
         var delivered = Assert.Single(pusher.Messages);
         Assert.Equal("role-1", delivered.RoleId);
@@ -692,7 +694,9 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         Assert.False(host.HasUndispatchedPrivateAudio);
         Assert.Equal(0, await host.DispatchPhasePrivateAudioAsync(ct));
         Assert.Single(pusher.Messages);
-        Assert.Empty(fixture.Bus.Published);
+        Assert.DoesNotContain(fixture.Bus.Published, cue =>
+            cue.Target.Contains("act1-role-1", StringComparison.OrdinalIgnoreCase)
+            || cue.Kind != ShowControlCueKind.Bgm);
 
         var own = await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-1", ct);
         Assert.Single(own, message =>
