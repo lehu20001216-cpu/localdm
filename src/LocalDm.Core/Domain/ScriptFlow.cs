@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace LocalDm.Core.Domain;
 
 /// <summary>
@@ -143,7 +145,64 @@ public sealed record ScriptFlowStep
     /// <summary>来源依据：剧本原文里的页/句位置。为空表示这一步待复核。</summary>
     public string? SourceRef { get; init; }
 
+    /// <summary>
+    /// 本环节的暗表节点（只有主持人可见的「卡点清单」）。
+    /// 为空表示这一环节没有声明暗表；不写进任何公开投影与平板接口。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseCheckpoint>? Checkpoints { get; init; }
+
+    /// <summary>本环节的勘误（来源写错、印错之处）；只在当前环节的主持上下文里出现。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? PhaseErrata { get; init; }
+
+    /// <summary>本环节的主持规则；只在当前环节的主持上下文里出现，不提前注入后续环节。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? PhaseRules { get; init; }
+
+    /// <summary>
+    /// 本环节的音频提示（背景音乐、音效、剧透提醒片段）。
+    /// 只是索引，播放与否由主持人决定；不自动播放。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseAudioCue>? AudioCues { get; init; }
+
     public bool NeedsReview => string.IsNullOrWhiteSpace(SourceRef);
+}
+
+/// <summary>
+/// 一个阶段内的暗表节点（卡点）：主持人拿着它判断「玩家走到哪一步了」。
+///
+/// 三级提示由轻到重，任何一档都可以不写：没写的那一档就跳过，不编内容。
+/// 节点本身与提示都是主持人专用内容，绝不进入公共投影、平板接口或 TTS。
+/// </summary>
+public sealed record PhaseCheckpoint(
+    string CheckpointId,
+    string Goal,
+    string? LightHint = null,
+    string? MediumHint = null,
+    string? HeavyHint = null,
+    bool RequiredToAdvance = false)
+{
+    /// <summary>这一档有没有写提示：空或空白都算没写。</summary>
+    public bool HasHint(int level) => level switch
+    {
+        1 => !string.IsNullOrWhiteSpace(LightHint),
+        2 => !string.IsNullOrWhiteSpace(MediumHint),
+        3 => !string.IsNullOrWhiteSpace(HeavyHint),
+        _ => false,
+    };
+}
+
+/// <summary>
+/// 一段与环节绑定的音频索引。<see cref="Kind"/> 取 <c>bgm</c> / <c>sfx</c> / <c>spoiler</c>：
+/// <c>spoiler</c> 是含剧透的音频，只能由主持人显式播放，不随环节自动播。
+/// </summary>
+public sealed record PhaseAudioCue(string CueId, string Kind, string RelativePath, string? TriggerNote = null)
+{
+    /// <summary>是否为含剧透的音频（只能主持人显式触发）。</summary>
+    [JsonIgnore]
+    public bool IsSpoilerCue => string.Equals(Kind, "spoiler", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>按分组、文件与页号精确定位一页（兼容散图多文件各自页号为 0/1 的情况）。</summary>

@@ -392,7 +392,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         {
             await using var connection = await OpenAsync(cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var table in new[] { "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
+            foreach (var table in new[] { "checkpoint_progress", "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
             {
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
@@ -540,6 +540,97 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
             return null;
         }
     }
+
+    /// <summary>
+    /// 读取本局暗表进度：每个环节每个卡点一行，按环节与节点编号排序。
+    /// 只返回状态与已给档位，不返回任何提示或剧本正文。
+    /// </summary>
+    public async Task<IReadOnlyList<CheckpointProgress>> ReadCheckpointProgressAsync(
+        string sessionId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return [];
+        }
+
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT phase_id, checkpoint_id, status, hint_level_given, updated_at FROM checkpoint_progress " +
+            "WHERE session_id = $s ORDER BY phase_id, checkpoint_id";
+        command.Parameters.AddWithValue("$s", sessionId);
+
+        var progress = new List<CheckpointProgress>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            progress.Add(new CheckpointProgress(
+                PhaseId: reader.GetString(0),
+                CheckpointId: reader.GetString(1),
+                Status: ParseCheckpointStatus(reader.GetInt32(2)),
+                HintLevelGiven: reader.GetInt32(3),
+                UpdatedAt: ParseTimestamp(reader.GetString(4))));
+        }
+
+        return progress;
+    }
+
+    /// <summary>
+    /// 写入或覆盖一个卡点的进展：同一 session + 环节 + 节点只有一行，重复写就是覆盖。
+    /// </summary>
+    public async Task UpsertCheckpointProgressAsync(
+        string sessionId,
+        CheckpointProgress progress,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(progress);
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(progress.PhaseId)
+            || string.IsNullOrWhiteSpace(progress.CheckpointId))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "暗表进度缺少对局、环节或节点编号。");
+        }
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "INSERT INTO checkpoint_progress (session_id, phase_id, checkpoint_id, status, hint_level_given, updated_at) " +
+                "VALUES ($s, $p, $c, $st, $h, $at) " +
+                "ON CONFLICT (session_id, phase_id, checkpoint_id) DO UPDATE SET " +
+                " status = excluded.status, hint_level_given = excluded.hint_level_given, updated_at = excluded.updated_at";
+            command.Parameters.AddWithValue("$s", sessionId);
+            command.Parameters.AddWithValue("$p", progress.PhaseId);
+            command.Parameters.AddWithValue("$c", progress.CheckpointId);
+            command.Parameters.AddWithValue("$st", (int)progress.Status);
+            command.Parameters.AddWithValue("$h", progress.HintLevelGiven);
+            command.Parameters.AddWithValue(
+                "$at",
+                progress.UpdatedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private static CheckpointStatus ParseCheckpointStatus(int raw) =>
+        Enum.IsDefined(typeof(CheckpointStatus), raw) ? (CheckpointStatus)raw : CheckpointStatus.Untouched;
+
+    private static DateTimeOffset ParseTimestamp(string raw) =>
+        DateTimeOffset.TryParse(
+            raw,
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind,
+            out var parsed)
+            ? parsed
+            : DateTimeOffset.UnixEpoch;
 
     public Task<PrivateMessage> AppendPrivateTurnAsync(
         string sessionId,

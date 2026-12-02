@@ -250,3 +250,29 @@ public sealed record OperationReceipt
 
     public required long CommittedAtUnixMs { get; init; }
 }
+
+/// <summary>暗表节点在一局里的进展状态。数值要稳定：它们会落盘。</summary>
+public enum CheckpointStatus
+{
+    /// <summary>玩家还没碰过这个卡点。</summary>
+    Untouched = 0,
+
+    /// <summary>玩家走到了这一步但没对上（走偏了）。</summary>
+    OffTrack = 1,
+
+    /// <summary>玩家自己撞到了（已解决）。</summary>
+    Solved = 2,
+}
+
+/// <summary>
+/// 一个暗表节点在一局里的进展：状态 + 已经给到第几档提示。
+///
+/// 只记状态与档位，不存提示原文：提示文本随剧本包走，换版本时不会被旧存档带偏。
+/// <see cref="HintLevelGiven"/> 为 0 表示一档都没给，1/2/3 分别是轻/中/重。
+/// </summary>
+public sealed record CheckpointProgress(
+    string PhaseId,
+    string CheckpointId,
+    CheckpointStatus Status,
+    int HintLevelGiven,
+    DateTimeOffset UpdatedAt);

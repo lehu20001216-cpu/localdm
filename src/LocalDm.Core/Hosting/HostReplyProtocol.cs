@@ -1,4 +1,5 @@
 using System.Globalization;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Core.Hosting;
@@ -8,11 +9,23 @@ public sealed record HostReplyExtraction(
     string Text,
     HostProposal? Proposal,
     IReadOnlyList<ChatMessageBlock> Blocks,
-    bool HadProtocolLine);
+    bool HadProtocolLine)
+{
+    /// <summary>
+    /// 本轮静默写入的暗表进度（〔记进度：…〕）。
+    ///
+    /// 默认空集合：旧调用按四个位置参数构造的地方不用改，行为也不变。
+    /// 这些更新只落库，不进正文、朗读与记忆。
+    /// </summary>
+    public IReadOnlyList<CheckpointProgressUpdate> ProgressUpdates { get; init; } = [];
+}
+
+/// <summary>一次暗表进度更新：哪个节点、变成什么状态。</summary>
+public sealed record CheckpointProgressUpdate(string CheckpointId, CheckpointStatus Status);
 
 /// <summary>
 /// 模型回复控制标签的统一剥离与解析器：
-/// - 支持 〔提议：...〕、〔展示线索：id=...〕、〔引用：type=...|id=...|label=...〕；
+/// - 支持 〔提议：...〕、〔展示线索：id=...〕、〔引用：type=...|id=...|label=...〕、〔记进度：id=...|state=...〕；
 /// - 流式预览暂扣尾部未闭合 〔... 行，防止中间态泄漏到屏幕；
 /// - 完整提取移除全部协议行（含畸形/非法协议行），保证正文、TTS 与记忆零泄漏。
 /// </summary>
@@ -21,6 +34,7 @@ public static class HostReplyProtocol
     private const string ProposalPrefix = "〔提议：";
     private const string ShowCluePrefix = "〔展示线索：";
     private const string EntityLinkPrefix = "〔引用：";
+    private const string CheckpointRecordPrefix = "〔记进度：";
 
     /// <summary>流式预览：暂扣尾部未闭合的括号行，并剥离已完整的控制协议行。</summary>
     public static string ExtractPreview(string reply)
@@ -58,6 +72,8 @@ public static class HostReplyProtocol
         var seenCardIds = new HashSet<string>(StringComparer.Ordinal);
         var links = new List<EntityLinkChatBlock>();
         var seenLinkKeys = new HashSet<(string TargetType, string TargetId, int? Page)>();
+        var progressUpdates = new List<CheckpointProgressUpdate>();
+        var progressIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
 
         foreach (var line in lines)
         {
@@ -65,8 +81,12 @@ public static class HostReplyProtocol
             var isProposal = trimmed.StartsWith(ProposalPrefix, StringComparison.Ordinal);
             var isShowClue = !isProposal && trimmed.StartsWith(ShowCluePrefix, StringComparison.Ordinal);
             var isEntityLink = !isProposal && !isShowClue && trimmed.StartsWith(EntityLinkPrefix, StringComparison.Ordinal);
+            var isCheckpointRecord = !isProposal
+                && !isShowClue
+                && !isEntityLink
+                && trimmed.StartsWith(CheckpointRecordPrefix, StringComparison.Ordinal);
 
-            if (!isProposal && !isShowClue && !isEntityLink)
+            if (!isProposal && !isShowClue && !isEntityLink && !isCheckpointRecord)
             {
                 keptLines.Add(line);
                 continue;
@@ -108,6 +128,23 @@ public static class HostReplyProtocol
                     links.Add(link);
                 }
             }
+            else if (isCheckpointRecord)
+            {
+                if (TryParseCheckpointRecord(trimmed, out var update))
+                {
+                    // 同一轮里同一个节点写多次，以最后一行为准：玩家可能在同一句话里
+                    // 先说“走偏了”又补一句“其实已经猜到了”。
+                    if (progressIndexById.TryGetValue(update.CheckpointId, out var existingIndex))
+                    {
+                        progressUpdates[existingIndex] = update;
+                    }
+                    else
+                    {
+                        progressIndexById[update.CheckpointId] = progressUpdates.Count;
+                        progressUpdates.Add(update);
+                    }
+                }
+            }
         }
 
         var blocks = new List<ChatMessageBlock>();
@@ -126,7 +163,10 @@ public static class HostReplyProtocol
             cleanedText,
             proposalCount == 1 ? proposal : null,
             blocks,
-            removedProtocolLine);
+            removedProtocolLine)
+        {
+            ProgressUpdates = progressUpdates,
+        };
     }
 
     public static ActionCardChatBlock ToActionCardBlock(HostProposal proposal)
@@ -160,6 +200,14 @@ public static class HostReplyProtocol
                 ProposalKind = nameof(HostProposalKind.StartCountdown),
                 Label = $"开始 {proposal.Minutes} 分钟倒计时",
                 Minutes = proposal.Minutes,
+            },
+            HostProposalKind.PlaySpoilerCue => new ActionCardChatBlock
+            {
+                ProposalKind = nameof(HostProposalKind.PlaySpoilerCue),
+                Label = $"播放音频 {proposal.CueId}",
+                // 音频编号走现有的 materialId 字段传下去：界面按 ProposalKind 区分用途，
+                // 不为一个还没落地的动作扩协议。
+                MaterialId = proposal.CueId,
             },
             _ => new ActionCardChatBlock
             {
@@ -337,6 +385,70 @@ public static class HostReplyProtocol
             Label = label,
             Page = page,
         };
+        return true;
+    }
+
+    private static bool TryParseCheckpointRecord(string tag, out CheckpointProgressUpdate update)
+    {
+        update = null!;
+        if (!tag.StartsWith(CheckpointRecordPrefix, StringComparison.Ordinal) || !tag.EndsWith('〕'))
+        {
+            return false;
+        }
+
+        var body = tag[CheckpointRecordPrefix.Length..^1];
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return false;
+        }
+
+        string? checkpointId = null;
+        CheckpointStatus? status = null;
+        foreach (var part in body.Split('|'))
+        {
+            var eq = part.IndexOf('=');
+            if (eq <= 0)
+            {
+                return false;
+            }
+
+            var key = part[..eq].Trim();
+            var value = part[(eq + 1)..].Trim();
+            if (string.Equals(key, "id", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!IsValidIdentifier(value))
+                {
+                    return false;
+                }
+
+                checkpointId = value;
+            }
+            else if (string.Equals(key, "state", StringComparison.OrdinalIgnoreCase))
+            {
+                status = value.ToLowerInvariant() switch
+                {
+                    "untouched" => CheckpointStatus.Untouched,
+                    "off_track" => CheckpointStatus.OffTrack,
+                    "solved" => CheckpointStatus.Solved,
+                    _ => null,
+                };
+                if (status is null)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        if (checkpointId is null || status is null)
+        {
+            return false;
+        }
+
+        update = new CheckpointProgressUpdate(checkpointId, status.Value);
         return true;
     }
 

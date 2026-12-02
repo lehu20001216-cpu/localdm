@@ -668,6 +668,12 @@ public static class RealScriptPackageBuilder
                 RequiresAllMaterials = step.RequiresAllMaterials,
                 OffersOpeningSpeech = step.OffersOpeningSpeech,
                 SourceRef = step.SourceRef,
+                // 暗表、勘误、规则与音频索引原样透传：准备阶段写什么就是什么，
+                // 派生层不推断也不补全，但也不会把它们漏进公开投影。
+                Checkpoints = step.Checkpoints,
+                PhaseErrata = step.PhaseErrata,
+                PhaseRules = step.PhaseRules,
+                AudioCues = step.AudioCues,
             });
         }
 

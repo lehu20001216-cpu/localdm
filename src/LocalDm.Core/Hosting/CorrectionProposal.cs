@@ -44,14 +44,22 @@ public enum HostProposalKind
     AdvancePhase,
     ReleaseMaterial,
     StartCountdown,
+
+    /// <summary>播放一段含剧透的音频（例如真相录音）；只能由主持人确认后播，不自动播。</summary>
+    PlaySpoilerCue,
 }
 
 /// <summary>模型提出、必须由主持人确认后才执行的动作。</summary>
-public sealed record HostProposal(HostProposalKind Kind, string? MaterialId = null, int? Minutes = null)
+public sealed record HostProposal(
+    HostProposalKind Kind,
+    string? MaterialId = null,
+    int? Minutes = null,
+    string? CueId = null)
 {
     private const string ProposalPrefix = "〔提议：";
     private const string ReleaseMaterialPrefix = "〔提议：发放材料|id=";
     private const string CountdownPrefix = "〔提议：倒计时|分钟=";
+    private const string PlayAudioPrefix = "〔提议：播音频|id=";
 
     /// <summary>流式预览暂扣尾部尚未闭合的括号行；完整回复仍由 <see cref="Extract"/> 判定。</summary>
     public static string ExtractPreview(string reply) => HostReplyProtocol.ExtractPreview(reply);
@@ -123,6 +131,16 @@ public sealed record HostProposal(HostProposalKind Kind, string? MaterialId = nu
             if (materialId.Length > 0 && !materialId.Any(character => char.IsWhiteSpace(character) || "|=〔〕".Contains(character)))
             {
                 proposal = new HostProposal(HostProposalKind.ReleaseMaterial, MaterialId: materialId);
+                return true;
+            }
+        }
+
+        if (tag.StartsWith(PlayAudioPrefix, StringComparison.Ordinal) && tag.EndsWith('〕'))
+        {
+            var cueId = tag[PlayAudioPrefix.Length..^1];
+            if (cueId.Length > 0 && !cueId.Any(character => char.IsWhiteSpace(character) || "|=〔〕".Contains(character)))
+            {
+                proposal = new HostProposal(HostProposalKind.PlaySpoilerCue, CueId: cueId);
                 return true;
             }
         }
