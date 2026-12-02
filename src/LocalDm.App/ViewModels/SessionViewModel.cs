@@ -21,6 +21,7 @@ public sealed class SessionViewModel : ObservableObject
     private string _status = string.Empty;
     private bool _statusIsSuccess;
     private string _voteInput = string.Empty;
+    private IReadOnlyList<PhaseSubmissionProgress> _submissionProgress = [];
     private bool _busy;
     private bool _narrationBusy;
     private bool _correctingVote;
@@ -195,6 +196,15 @@ public sealed class SessionViewModel : ObservableObject
     }
 
     public PublicSessionProjection? Projection => _projection;
+
+    /// <summary>当前环节的匿名私密提交进度，不含任何玩家答案。</summary>
+    public IReadOnlyList<PhaseSubmissionProgress> SubmissionProgress => _submissionProgress;
+
+    public void SetSubmissionProgress(IReadOnlyList<PhaseSubmissionProgress> progress)
+    {
+        _submissionProgress = progress;
+        OnPropertyChanged(nameof(SubmissionProgress));
+    }
 
     /// <summary>一次状态提交成功后被触发；参数是命令类型。供主持台接上对话与播报。</summary>
     public event EventHandler<GameCommandType>? Committed;
@@ -580,6 +590,7 @@ public sealed class SessionViewModel : ObservableObject
     {
         _package = null;
         _projection = null;
+        _submissionProgress = [];
         _epistemicLedger = EpistemicLedger.Empty;
         _correctingVote = false;
         PublishReadSnapshot();

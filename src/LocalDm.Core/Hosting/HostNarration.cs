@@ -93,12 +93,13 @@ public static class HostNarration
         HostNarrationIntent intent,
         DmConversation? conversation = null,
         string? modelId = null,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
         var task = $"【本轮任务】{IntentLine(intent, phase?.Title ?? "开场")}";
 
-        return BuildConversation(package, session, task, conversation, modelId, checkpointProgress);
+        return BuildConversation(package, session, task, conversation, modelId, checkpointProgress, secretSubmissions);
     }
 
     /// <summary>
@@ -111,11 +112,12 @@ public static class HostNarration
         DmConversation? conversation = null,
         string? modelId = null,
         IReadOnlyList<ClueCardRef>? attachedCards = null,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         var task = FormatAskTask(userText, attachedCards);
 
-        return BuildConversation(package, session, task, conversation, modelId, checkpointProgress);
+        return BuildConversation(package, session, task, conversation, modelId, checkpointProgress, secretSubmissions);
     }
 
     /// <summary>为单个角色的私聊生成上下文，只包含公开手册、公开局面和该角色自己的角色本。</summary>
@@ -194,11 +196,12 @@ public static class HostNarration
         HostNarrationIntent intent,
         string? memo,
         string? modelId = null,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
         var task = $"【本轮任务】{IntentLine(intent, phase?.Title ?? "开场")}";
-        return BuildFinalUserMessage(package, session, task, memo, modelId, checkpointProgress);
+        return BuildFinalUserMessage(package, session, task, memo, modelId, checkpointProgress, secretSubmissions);
     }
 
     /// <summary>本轮最后一条 user 消息（玩家提问）：备忘 + 当前局面 + 玩家原话。</summary>
@@ -209,10 +212,11 @@ public static class HostNarration
         string? memo,
         string? modelId = null,
         IReadOnlyList<ClueCardRef>? attachedCards = null,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         var task = FormatAskTask(userText, attachedCards);
-        return BuildFinalUserMessage(package, session, task, memo, modelId, checkpointProgress);
+        return BuildFinalUserMessage(package, session, task, memo, modelId, checkpointProgress, secretSubmissions);
     }
 
     /// <summary>
@@ -227,7 +231,8 @@ public static class HostNarration
         CheckpointHintSelection selection,
         DmConversation? conversation = null,
         string? modelId = null,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(session);
@@ -241,7 +246,8 @@ public static class HostNarration
         builder.AppendLine($"【本轮唯一提示｜第 {selection.HintLevel.ToString(CultureInfo.InvariantCulture)} 档】");
         builder.AppendLine(selection.Hint);
 
-        return BuildConversation(package, session, builder.ToString().TrimEnd(), conversation, modelId, checkpointProgress);
+        return BuildConversation(package, session, builder.ToString().TrimEnd(), conversation, modelId,
+            checkpointProgress, secretSubmissions);
     }
 
     private static string FormatAskTask(string userText, IReadOnlyList<ClueCardRef>? attachedCards)
@@ -425,7 +431,8 @@ public static class HostNarration
         string task,
         DmConversation? conversation,
         string? modelId,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         var messages = new List<MagpieMessage>
         {
@@ -448,7 +455,8 @@ public static class HostNarration
         messages.Add(new MagpieMessage
         {
             Role = "user",
-            Content = BuildFinalUserMessage(package, session, task, conversation?.Memo, modelId, checkpointProgress),
+            Content = BuildFinalUserMessage(package, session, task, conversation?.Memo, modelId,
+                checkpointProgress, secretSubmissions),
         });
 
         return MergeAdjacent(messages);
@@ -491,7 +499,8 @@ public static class HostNarration
         string task,
         string? memo,
         string? modelId,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         var builder = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(memo))
@@ -501,7 +510,8 @@ public static class HostNarration
             builder.AppendLine();
         }
 
-        builder.Append(BuildCurrentSituation(package, session, modelId, checkpointProgress: checkpointProgress));
+        builder.Append(BuildCurrentSituation(package, session, modelId,
+            checkpointProgress: checkpointProgress, secretSubmissions: secretSubmissions));
         builder.AppendLine();
         builder.Append(task);
         return builder.ToString();
@@ -516,7 +526,8 @@ public static class HostNarration
         Session session,
         string? modelId,
         string? privateRoleId = null,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         var builder = new StringBuilder();
         var currentPhaseIndex = package.Phases.ToList().FindIndex(p => p.PhaseId == session.CurrentPhaseId);
@@ -564,7 +575,7 @@ public static class HostNarration
         if (currentPhaseIndex >= 0)
         {
             builder.AppendLine();
-            AppendCurrentPhaseSlice(builder, package.Phases[currentPhaseIndex], checkpointProgress);
+            AppendCurrentPhaseSlice(builder, package, package.Phases[currentPhaseIndex], checkpointProgress, secretSubmissions);
         }
 
         return builder.ToString();
@@ -578,8 +589,10 @@ public static class HostNarration
     /// </summary>
     private static void AppendCurrentPhaseSlice(
         StringBuilder builder,
+        ScriptPackage package,
         ScriptPhase phase,
-        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress)
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress,
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions)
     {
         var rules = phase.PhaseRules?.Where(rule => !string.IsNullOrWhiteSpace(rule)).ToArray() ?? [];
         if (rules.Length > 0)
@@ -623,6 +636,41 @@ public static class HostNarration
                     + $"｜进度：{FormatCheckpointStatus(status)}"
                     + $"｜已给提示：{given} 档"
                     + $"｜可给档位：{(availableTiers.Length == 0 ? "无" : string.Join("/", availableTiers))}");
+            }
+        }
+
+        if (phase.Submissions is { Count: > 0 } prompts)
+        {
+            builder.AppendLine("【当前环节私密提交】（主持人专用；收齐前只看进度，不透露任何人的内容）");
+            foreach (var prompt in prompts)
+            {
+                var records = secretSubmissions?
+                    .Where(record => record.PhaseId == phase.PhaseId && record.SubmissionId == prompt.SubmissionId)
+                    .OrderBy(record => record.RoleId, StringComparer.Ordinal)
+                    .ToArray() ?? [];
+                var submittedCount = records.Select(record => record.RoleId).Distinct(StringComparer.Ordinal).Count();
+                var requiredCount = prompt.RequiredCount ?? package.PlayerCount;
+                var allCollected = submittedCount >= requiredCount;
+                var canReadResults = allCollected || records.Any(record => record.Revealed);
+                builder.AppendLine($"- {prompt.Title}｜已提交 {submittedCount}/{requiredCount} 人" +
+                    (allCollected ? "｜已收齐" : string.Empty));
+
+                if (prompt.Kind == PhaseSubmissionKind.SecretChoice && prompt.Options is { Count: > 0 } options)
+                {
+                    builder.AppendLine($"  可选项：{string.Join("、", options)}");
+                }
+
+                if (canReadResults)
+                {
+                    foreach (var record in records)
+                    {
+                        builder.AppendLine($"  - {record.RoleId}：{string.Join("、", record.Values)}");
+                    }
+                    if (prompt.UnlockMaterialIds is { Count: > 0 } materialIds)
+                    {
+                        builder.AppendLine($"  达成后可发材料编号：{string.Join("、", materialIds)}");
+                    }
+                }
             }
         }
 

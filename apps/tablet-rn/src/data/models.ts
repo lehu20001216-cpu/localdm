@@ -325,6 +325,41 @@ export interface TableUi {
   hostActions?: { opening: boolean; askStatus: boolean; askRules: boolean; replay: boolean; confirmCorrection: boolean; dismissCorrection: boolean; correctionId: string | null; correctionText: string | null } | null;
 }
 
+export interface TabletSubmissionOwnView {
+  values: string[];
+  submittedAt: string;
+}
+
+interface TabletSubmissionCommon {
+  submissionId: string;
+  title: string;
+  mySubmission: TabletSubmissionOwnView | null;
+  submittedCount: number;
+  requiredCount: number;
+  allCollected: boolean;
+  revealed: boolean;
+}
+
+export type TabletSubmissionItem =
+  | (TabletSubmissionCommon & { kind: 'Passcode'; options: []; allowMultiple: false })
+  | (TabletSubmissionCommon & { kind: 'SecretText'; options: []; allowMultiple: false })
+  | (TabletSubmissionCommon & { kind: 'SecretChoice'; options: string[]; allowMultiple: boolean });
+
+export interface TabletSubmissionsSnapshot {
+  sessionId: string;
+  generation: number;
+  phaseId: string;
+  revision: number;
+  items: TabletSubmissionItem[];
+}
+
+export interface TabletSubmissionResponse {
+  ok: boolean;
+  code: string;
+  message: string;
+  item: TabletSubmissionItem | null;
+}
+
 export interface PackageSummary {
   id: string;
   title: string;
@@ -537,6 +572,81 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
     reviewUnlocked: j.reviewUnlocked === true,
     reviewPageCount: typeof j.reviewPageCount === 'number' ? Math.trunc(j.reviewPageCount) : 0,
   };
+}
+
+function parseStringArray(raw: unknown): string[] | null {
+  return Array.isArray(raw) && raw.every((value) => typeof value === 'string') ? raw : null;
+}
+
+function parseSubmissionItem(raw: unknown): TabletSubmissionItem | null {
+  const options = isRecord(raw) ? parseStringArray(raw.options) : null;
+  if (!isRecord(raw) || typeof raw.submissionId !== 'string' || typeof raw.title !== 'string'
+    || typeof raw.submittedCount !== 'number' || !Number.isSafeInteger(raw.submittedCount)
+    || typeof raw.requiredCount !== 'number' || !Number.isSafeInteger(raw.requiredCount)
+    || typeof raw.allCollected !== 'boolean' || typeof raw.revealed !== 'boolean'
+    || options === null) {
+    return null;
+  }
+
+  let mySubmission: TabletSubmissionOwnView | null = null;
+  if (raw.mySubmission !== null) {
+    if (!isRecord(raw.mySubmission) || typeof raw.mySubmission.submittedAt !== 'string'
+      || parseStringArray(raw.mySubmission.values) === null) {
+      return null;
+    }
+    mySubmission = {
+      values: parseStringArray(raw.mySubmission.values) ?? [],
+      submittedAt: raw.mySubmission.submittedAt,
+    };
+  }
+
+  const common = {
+    submissionId: raw.submissionId,
+    title: raw.title,
+    mySubmission,
+    submittedCount: raw.submittedCount,
+    requiredCount: raw.requiredCount,
+    allCollected: raw.allCollected,
+    revealed: raw.revealed,
+  };
+  if (raw.kind === 'Passcode' || raw.kind === 'SecretText') {
+    if (options.length !== 0 || raw.allowMultiple !== false) return null;
+    return raw.kind === 'Passcode'
+      ? { ...common, kind: 'Passcode', options: [], allowMultiple: false }
+      : { ...common, kind: 'SecretText', options: [], allowMultiple: false };
+  }
+  if (raw.kind === 'SecretChoice' && typeof raw.allowMultiple === 'boolean' && options.length > 0) {
+    return { ...common, kind: 'SecretChoice', options, allowMultiple: raw.allowMultiple };
+  }
+  return null;
+}
+
+export function parseTabletSubmissionsSnapshot(raw: unknown): TabletSubmissionsSnapshot | null {
+  if (!isRecord(raw) || raw.ok !== true || typeof raw.sessionId !== 'string'
+    || typeof raw.generation !== 'number' || !Number.isSafeInteger(raw.generation)
+    || typeof raw.phaseId !== 'string' || typeof raw.revision !== 'number'
+    || !Number.isSafeInteger(raw.revision) || !Array.isArray(raw.items)) {
+    return null;
+  }
+  const items = raw.items.map(parseSubmissionItem);
+  if (items.some((item) => item === null)) return null;
+  return {
+    sessionId: raw.sessionId,
+    generation: raw.generation,
+    phaseId: raw.phaseId,
+    revision: raw.revision,
+    items: items.filter((item): item is TabletSubmissionItem => item !== null),
+  };
+}
+
+export function parseTabletSubmissionResponse(raw: unknown): TabletSubmissionResponse | null {
+  if (!isRecord(raw) || typeof raw.ok !== 'boolean' || typeof raw.code !== 'string'
+    || typeof raw.message !== 'string') {
+    return null;
+  }
+  const item = raw.item === null || raw.item === undefined ? null : parseSubmissionItem(raw.item);
+  if (raw.item !== null && raw.item !== undefined && item === null) return null;
+  return { ok: raw.ok, code: raw.code, message: raw.message, item };
 }
 
 export function waitingTableUi(): TableUi {

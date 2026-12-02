@@ -200,6 +200,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         _session = dispatcher is null ? new SessionViewModel(new CommandDispatcher(new UnwiredSessionStore())) : new SessionViewModel(dispatcher);
         _session.PropertyChanged += OnSessionPropertyChanged;
+        if (_store is ISecretSubmissionStore submissionStore)
+        {
+            submissionStore.SecretSubmissionsChanged += OnSecretSubmissionsChanged;
+        }
         SyncIdleActivity();
 
         // 每次状态提交成功后，按对应意图请模型生成播报措辞。
@@ -1291,6 +1295,93 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         await AskCoreAsync(text, settings, effort);
     }
 
+    public async Task RevealSecretSubmissionAsync(string submissionId)
+    {
+        if (IsBusy || _session.Busy)
+        {
+            Status = "主持正在忙，请稍后再揭晓。";
+            return;
+        }
+
+        if (_store is not ISecretSubmissionStore store
+            || _session.ReadSnapshot() is not { Package: { } package, Session: { } session }
+            || session.CurrentPhaseId is not { Length: > 0 } phaseId)
+        {
+            Status = "当前没有可揭晓的私密提交。";
+            return;
+        }
+
+        var phase = package.Phases.FirstOrDefault(item => item.PhaseId == phaseId);
+        var prompt = phase?.Submissions?.FirstOrDefault(item => item.SubmissionId == submissionId);
+        if (phase is null || prompt is null)
+        {
+            Status = "当前环节没有这个提交项。";
+            return;
+        }
+
+        var requiredCount = prompt.RequiredCount ?? package.PlayerCount;
+        IReadOnlyList<SecretSubmissionRecord> records;
+        try
+        {
+            records = await store.ReadSecretSubmissionsAsync(session.SessionId, phaseId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Host",
+                "私密提交进度读取失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+            return;
+        }
+        var submissionRecords = records.Where(record => record.SubmissionId == submissionId).ToArray();
+        var submittedCount = submissionRecords.Select(record => record.RoleId).Distinct(StringComparer.Ordinal).Count();
+        if (requiredCount < 1 || requiredCount > package.PlayerCount || submittedCount < requiredCount)
+        {
+            Status = $"「{prompt.Title}」还没收齐：已提交 {submittedCount}/{requiredCount} 人。";
+            return;
+        }
+
+        var settings = _settingsProvider();
+        if (string.IsNullOrWhiteSpace(settings.ModelId))
+        {
+            Status = "还没有选择主持模型；提交结果已收齐，请先到设置页选择模型。";
+            return;
+        }
+
+        bool IsCurrent()
+        {
+            var current = _session.ReadSnapshot();
+            return ReferenceEquals(current.Package, package)
+                && current.Session is { } currentSession
+                && currentSession.SessionId == session.SessionId
+                && currentSession.Revision == session.Revision
+                && currentSession.CurrentPhaseId == phaseId;
+        }
+
+        var revealed = await store.TryRevealSecretSubmissionsAsync(
+            session.SessionId,
+            phaseId,
+            submissionId,
+            session.Revision,
+            IsCurrent,
+            (isCurrent, commit) =>
+            {
+                if (!isCurrent()) return false;
+                commit();
+                return true;
+            },
+            CancellationToken.None);
+        if (!revealed)
+        {
+            Status = "对局状态已变化，请同步后重试揭晓。";
+            return;
+        }
+
+        await SendWithModelAsync(
+            "请向全桌自然播报当前环节已收齐的私密提交结果，按主持上下文里的角色提交逐项概括。不要提及服务端的密码标准答案；若有达成后可发的材料编号，请提醒主持人，但不要说软件已经发放。",
+            settings.ModelId,
+            null);
+    }
+
     private async Task AskCoreAsync(
         string text,
         ToolSettings? selectedSettings = null,
@@ -1497,6 +1588,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         try
         {
             var progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, currentPhase.PhaseId, CancellationToken.None);
+            var secretSubmissions = await ReadSubmissionRecordsAsync(session);
             if (token != _generation)
             {
                 return;
@@ -1519,7 +1611,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             var system = HostNarration.BuildSystemPrompt(package);
-            var messages = HostNarration.BuildHintMessages(package, session, selection, _conversation, settings.ModelId, progressMap);
+            var messages = HostNarration.BuildHintMessages(package, session, selection, _conversation, settings.ModelId,
+                progressMap, secretSubmissions);
             if (ContextBudget.UsageRatio(_conversation, system, messages[^1].Content, settings.ContextWindowTokens) >= ContextBudget.AutoCompactRatio)
             {
                 if (!await CompactAsync(package, system, messages[^1].Content, settings.ContextWindowTokens, manual: false, token: token, selectedSettings: settings))
@@ -1529,7 +1622,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
                 session = _session.Session ?? session;
                 currentPhase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId) ?? currentPhase;
-                messages = HostNarration.BuildHintMessages(package, session, selection, _conversation, settings.ModelId, progressMap);
+                secretSubmissions = await ReadSubmissionRecordsAsync(session);
+                messages = HostNarration.BuildHintMessages(package, session, selection, _conversation, settings.ModelId,
+                    progressMap, secretSubmissions);
                 IsGenerating = true;
                 _session.SetNarrationBusy(true);
             }
@@ -2036,12 +2131,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var progressMap = currentPhase?.Checkpoints is { Count: > 0 }
                 ? await ReadCheckpointProgressMapAsync(session.SessionId, session.CurrentPhaseId, run.Token)
                 : null;
+            var secretSubmissions = await ReadSubmissionRecordsAsync(session);
             if (run.IsCancellationRequested)
             {
                 return;
             }
 
-            var messages = HostNarration.BuildAskMessages(package, session, prompt, _conversation, settings.ModelId, checkpointProgress: progressMap);
+            var messages = HostNarration.BuildAskMessages(package, session, prompt, _conversation, settings.ModelId,
+                checkpointProgress: progressMap, secretSubmissions: secretSubmissions);
             completion = await _thoughtReservoir.ForecastAsync(
                 token => _director.GenerateProactiveAsync(
                     settings.ModelId,
@@ -2791,24 +2888,31 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var window = settings.ContextWindowTokens;
         var system = HostNarration.BuildSystemPrompt(package);
         var progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, session.CurrentPhaseId, CancellationToken.None);
+        var secretSubmissions = await ReadSubmissionRecordsAsync(session);
         if (token != _generation)
         {
             return null;
         }
 
-        string NextUserMessage(Session currentSession, IReadOnlyDictionary<string, CheckpointProgress>? currentProgress) => intent is { } asked
-            ? HostNarration.BuildIntentUserMessage(package, currentSession, asked, _conversation.Memo, settings.ModelId, currentProgress)
-            : HostNarration.BuildAskUserMessage(package, currentSession, userText!, _conversation.Memo, settings.ModelId, attachedCards, currentProgress);
+        string NextUserMessage(
+            Session currentSession,
+            IReadOnlyDictionary<string, CheckpointProgress>? currentProgress,
+            IReadOnlyList<SecretSubmissionRecord> currentSubmissions) => intent is { } asked
+            ? HostNarration.BuildIntentUserMessage(package, currentSession, asked, _conversation.Memo,
+                settings.ModelId, currentProgress, currentSubmissions)
+            : HostNarration.BuildAskUserMessage(package, currentSession, userText!, _conversation.Memo,
+                settings.ModelId, attachedCards, currentProgress, currentSubmissions);
 
-        if (ContextBudget.UsageRatio(_conversation, system, NextUserMessage(session, progressMap), window) >= ContextBudget.AutoCompactRatio)
+        if (ContextBudget.UsageRatio(_conversation, system, NextUserMessage(session, progressMap, secretSubmissions), window) >= ContextBudget.AutoCompactRatio)
         {
-            if (!await CompactAsync(package, system, NextUserMessage(session, progressMap), window, manual: false, token: token, selectedSettings: settings, reasoningEffort: reasoningEffort))
+            if (!await CompactAsync(package, system, NextUserMessage(session, progressMap, secretSubmissions), window, manual: false, token: token, selectedSettings: settings, reasoningEffort: reasoningEffort))
             {
                 return null;
             }
 
             session = _session.Session ?? session;
             progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, session.CurrentPhaseId, CancellationToken.None);
+            secretSubmissions = await ReadSubmissionRecordsAsync(session);
             if (token != _generation)
             {
                 return null;
@@ -2816,8 +2920,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         return intent is { } asked
-            ? HostNarration.BuildMessages(package, session, asked, _conversation, settings.ModelId, progressMap)
-            : HostNarration.BuildAskMessages(package, session, userText!, _conversation, settings.ModelId, attachedCards, progressMap);
+            ? HostNarration.BuildMessages(package, session, asked, _conversation, settings.ModelId, progressMap, secretSubmissions)
+            : HostNarration.BuildAskMessages(package, session, userText!, _conversation, settings.ModelId,
+                attachedCards, progressMap, secretSubmissions);
     }
 
     /// <summary>
@@ -3923,6 +4028,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>会话状态变化时把权威状态同步到主持台头部，避免显示装载时的旧值。</summary>
     private void OnSessionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(SessionViewModel.Projection)
+            or nameof(SessionViewModel.Package)
+            or nameof(SessionViewModel.Revision))
+        {
+            _ = RefreshSubmissionProgressAsync();
+        }
+
         if (e.PropertyName is nameof(SessionViewModel.SessionStateText)
             or nameof(SessionViewModel.Revision)
             or nameof(SessionViewModel.PhaseTitle))
@@ -3967,6 +4079,60 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             SetPendingProposal(null); // 手动推进、改票等让状态变了：旧提议不能再作用到新环节
         }
     }
+
+    private void OnSecretSubmissionsChanged(SecretSubmissionsChanged change)
+    {
+        if (_session.ReadSnapshot().Session?.SessionId == change.SessionId)
+        {
+            _ = RefreshSubmissionProgressAsync();
+        }
+    }
+
+    private async Task RefreshSubmissionProgressAsync()
+    {
+        var snapshot = _session.ReadSnapshot();
+        if (_store is not ISecretSubmissionStore store
+            || snapshot.Package is not { } package
+            || snapshot.Session is not { CurrentPhaseId: { } phaseId } session)
+        {
+            DispatchToUi(() => _session.SetSubmissionProgress([]));
+            return;
+        }
+
+        var records = await store.ReadSecretSubmissionsAsync(session.SessionId, phaseId, CancellationToken.None);
+        var phase = package.Phases.FirstOrDefault(item => item.PhaseId == phaseId);
+        var progress = phase?.Submissions?.Select(prompt =>
+        {
+            var rows = records.Where(record => record.SubmissionId == prompt.SubmissionId).ToArray();
+            var count = rows.Select(record => record.RoleId).Distinct(StringComparer.Ordinal).Count();
+            var required = prompt.RequiredCount ?? package.PlayerCount;
+            return new PhaseSubmissionProgress(
+                prompt.SubmissionId,
+                prompt.Title,
+                count,
+                required,
+                count >= required,
+                rows.Any(record => record.Revealed),
+                prompt.UnlockMaterialIds ?? []);
+        }).ToArray() ?? [];
+
+        DispatchToUi(() =>
+        {
+            var current = _session.ReadSnapshot();
+            if (ReferenceEquals(current.Package, package)
+                && current.Session?.SessionId == session.SessionId
+                && current.Session.CurrentPhaseId == phaseId
+                && current.Session.Revision == session.Revision)
+            {
+                _session.SetSubmissionProgress(progress);
+            }
+        });
+    }
+
+    private Task<IReadOnlyList<SecretSubmissionRecord>> ReadSubmissionRecordsAsync(Session session) =>
+        _store is ISecretSubmissionStore store && session.CurrentPhaseId is { Length: > 0 } phaseId
+            ? store.ReadSecretSubmissionsAsync(session.SessionId, phaseId, CancellationToken.None)
+            : Task.FromResult<IReadOnlyList<SecretSubmissionRecord>>([]);
 
     /// <summary>上一次刷新时是否已有揭秘内容；用来识别 false → true 的跃迁。</summary>
     private bool _hadRevealedText;
@@ -4252,6 +4418,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _generation++;
         CancelScriptedSequence();
         _director.Stop();
+        _session.PropertyChanged -= OnSessionPropertyChanged;
+        if (_store is ISecretSubmissionStore submissionStore)
+        {
+            submissionStore.SecretSubmissionsChanged -= OnSecretSubmissionsChanged;
+        }
         _proactiveTimer?.Dispose();
         CancelProactiveAndYield();
         _thoughtReservoir.Dispose();

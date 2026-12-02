@@ -38,6 +38,7 @@ import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
 import { ClueAttachButton, ClueAttachmentTray } from '../components/ClueAttachmentControl';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
+import { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { renderMarkdownBold } from '../components/markdownText';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { useAndroidBack } from '../components/androidSystemUi';
@@ -509,6 +510,15 @@ export function TalkScreen() {
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
       >
+        <SecretSubmissionCard
+          api={app.api}
+          online={app.online}
+          sessionId={app.ui.sessionId}
+          generation={app.ui.contentGeneration}
+          phaseId={app.ui.phaseId}
+          revision={app.ui.revision}
+          roleId={app.myRoleId}
+        />
         {app.messages.map((m) => (
           <MessageRow
             key={`${m.sequence}-${m.text.slice(0, 8)}`}

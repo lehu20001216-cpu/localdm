@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -75,6 +76,8 @@ public sealed class TabletSpikeState
     private readonly object _claimGate = new();
     // 仅串行化私聊写入；公屏快照、认领与会话切换不等待此通道。
     private readonly SemaphoreSlim _whisperWriteGate = new(1, 1);
+    // 私密提交写入与私聊独立串行；最终身份核验不在认领状态锁内做 SQLite commit。
+    private readonly SemaphoreSlim _submissionWriteGate = new(1, 1);
     // 串行化认领写操作与私聊事务提交（先取此锁再短暂取 _claimGate），绝不阻塞公屏只读快照。
     private readonly SemaphoreSlim _claimMutationGate = new(1, 1);
     // 持久化操作各自串行；只能先取持久化锁再短暂取状态锁，不能反向取锁。
@@ -216,6 +219,39 @@ public sealed class TabletSpikeState
                 });
         }
         finally { _whisperWriteGate.Release(); }
+    }
+
+    public async Task<bool> TryCommitSecretSubmissionAsync(
+        TabletTaskIdentity identity,
+        string sessionKey,
+        Func<Func<bool>, ConditionalSecretSubmissionCommit, CancellationToken, Task<bool>> persist,
+        CancellationToken cancellationToken)
+    {
+        await _submissionWriteGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!IsTaskIdentityCurrent(identity, sessionKey)) return false;
+
+            return await persist(
+                () => IsTaskIdentityCurrent(identity, sessionKey),
+                (isCurrent, commit) =>
+                {
+                    _claimMutationGate.Wait(cancellationToken);
+                    try
+                    {
+                        lock (_claimGate)
+                        {
+                            if (!isCurrent()) return false;
+                        }
+
+                        commit();
+                        return true;
+                    }
+                    finally { _claimMutationGate.Release(); }
+                },
+                cancellationToken);
+        }
+        finally { _submissionWriteGate.Release(); }
     }
 
     /// <summary>Administrator tasks may originate in the lobby without a claimed role.</summary>

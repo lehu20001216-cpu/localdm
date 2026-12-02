@@ -51,7 +51,8 @@ public sealed class PhaseBgmController(IShowControlBus bus)
     {
         var cue = phase.AudioCues?.FirstOrDefault(candidate =>
             string.Equals(candidate.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
-            && !candidate.IsSpoilerCue);
+            && !candidate.IsSpoilerCue
+            && !candidate.IsPrivateCue);
         return cue is not null && SwitchTo(cue);
     }
 
@@ -59,6 +60,7 @@ public sealed class PhaseBgmController(IShowControlBus bus)
     {
         if (!string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
             || cue.IsSpoilerCue
+            || cue.IsPrivateCue
             || string.IsNullOrWhiteSpace(cue.RelativePath))
         {
             return false;

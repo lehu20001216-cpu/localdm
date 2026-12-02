@@ -14,6 +14,8 @@ const snapshot={
 describe('生产宿主快照契约',()=>{
   it('接受当前完整宿主快照，并拒绝未知字段和错误类型',()=>{
     expect(isShellSnapshot(snapshot)).toBe(true)
+    expect(isShellSnapshot({...snapshot,session:{...snapshot.session,submissionProgress:[{submissionId:'s1',title:'秘密抉择',submittedCount:2,requiredCount:2,allCollected:true,revealed:false,unlockMaterialIds:['M1']}]}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,session:{...snapshot.session,submissionProgress:[{submissionId:'s1',title:'秘密抉择',submittedCount:'2',requiredCount:2,allCollected:true,revealed:false,unlockMaterialIds:['M1']}]}})).toBe(false)
     expect(isShellSnapshot({...snapshot,host:{...snapshot.host,countdownStatus:'倒计时 04:59'}})).toBe(true)
     expect(isShellSnapshot({...snapshot,host:{...snapshot.host,countdownStatus:5}})).toBe(false)
     expect(isShellSnapshot({...snapshot,tablet:{running:true,summary:'1 / 2',status:'ok',error:null,localUrl:'http://127.0.0.1:5188/',joinedRoles:['甲'],addresses:[],selectedAddress:null,roles:[],grantStatus:'',floorQueue:['甲']}})).toBe(true)
