@@ -193,6 +193,15 @@ function isHostAuthor(author: string) {
   return !isPlayerAuthor(author) && !isEventAuthor(author)
 }
 
+function resolveSentenceRange(text: string, start: number | null | undefined, sentence: string | null | undefined) {
+  if (!sentence) return null
+  const startIndex = typeof start === 'number' && Number.isSafeInteger(start) && start >= 0 && text.startsWith(sentence, start)
+    ? start
+    : text.indexOf(sentence)
+  if (startIndex < 0) return null
+  return { before: text.slice(0, startIndex), current: text.slice(startIndex, startIndex + sentence.length), after: text.slice(startIndex + sentence.length) }
+}
+
 function parseTotalSeats(summary: string, joinedCount: number): number {
   const m = summary.match(/\d+\s*\/\s*(\d+)/)
   if (m) {
@@ -589,6 +598,9 @@ function ProductionHost({
 
   const [renderedSub, setRenderedSub] = useState<{ key: string; text: string }>({ key: subtitleKey, text: subtitleText })
   const [exitingSub, setExitingSub] = useState<string | null>(null)
+  const sentenceCursor = !session.revealedText?.trim() && host.isSpeaking
+    ? resolveSentenceRange(renderedSub.text, host.currentSpeechSentenceStart, host.currentSpeechSentenceText)
+    : null
 
   useEffect(() => {
     if (subtitleKey !== renderedSub.key) {
@@ -894,8 +906,20 @@ function ProductionHost({
                       {exitingSub}
                     </div>
                   )}
-                  <div key={renderedSub.key} className={'fy-now fy-now-enter ' + subSizeClass}>
-                    {renderedSub.text || (openingAction ? '等待主持人开场' : '按住空格或点下方呼叫主持人')}
+                  <div key={renderedSub.key} data-testid="current-subtitle" className={'fy-now fy-now-enter ' + subSizeClass}>
+                    {sentenceCursor ? (
+                      <>
+                        {sentenceCursor.before}
+                        <span
+                          key={host.currentSpeechSentenceIndex ?? 'active'}
+                          data-testid="current-speech-sentence"
+                          className="fy-subtitle-sentence is-current"
+                        >
+                          {sentenceCursor.current}
+                        </span>
+                        {sentenceCursor.after}
+                      </>
+                    ) : (renderedSub.text || (openingAction ? '等待主持人开场' : '按住空格或点下方呼叫主持人'))}
                     {host.isGenerating && <span className="fy-caret" aria-hidden="true" />}
                     {!host.isGenerating && host.isSpeaking && <span className="fy-caret speaking" aria-hidden="true" />}
                   </div>

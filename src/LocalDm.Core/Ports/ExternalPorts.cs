@@ -112,6 +112,21 @@ public interface ITtsService
 public interface ITtsStreamSession : IAsyncDisposable
 {
     Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken);
+
+    Task EnqueueSentenceAsync(string rawText, string? voiceId, CancellationToken cancellationToken, Action? onPlaybackStarted = null)
+    {
+        onPlaybackStarted?.Invoke();
+        return EnqueueSentenceAsync(rawText, cancellationToken);
+    }
+
+    Task EnqueueSentenceAsync(
+        string rawText,
+        string? voiceId,
+        CancellationToken cancellationToken,
+        Action? onPlaybackStarted,
+        bool isExplicitVoiceCue) =>
+        EnqueueSentenceAsync(rawText, voiceId, cancellationToken, onPlaybackStarted);
+
     Task CompleteAsync(CancellationToken cancellationToken);
 }
 
@@ -120,7 +135,14 @@ internal sealed class FallbackTtsStreamSession(ITtsService tts, string? voiceId)
     private readonly List<string> _pending = [];
     private int _seq;
 
-    public async Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken)
+    public Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken) =>
+        EnqueueSentenceAsync(rawText, voiceId, cancellationToken);
+
+    public async Task EnqueueSentenceAsync(
+        string rawText,
+        string? sentenceVoiceId,
+        CancellationToken cancellationToken,
+        Action? onPlaybackStarted = null)
     {
         if (string.IsNullOrWhiteSpace(rawText))
         {
@@ -136,7 +158,8 @@ internal sealed class FallbackTtsStreamSession(ITtsService tts, string? voiceId)
             GenerationId = $"gen-{seq}",
             SafeText = rawText,
         };
-        await tts.SpeakAsync(item, voiceId, cancellationToken);
+        onPlaybackStarted?.Invoke();
+        await tts.SpeakAsync(item, sentenceVoiceId ?? voiceId, cancellationToken);
     }
 
     public Task CompleteAsync(CancellationToken cancellationToken) => Task.CompletedTask;

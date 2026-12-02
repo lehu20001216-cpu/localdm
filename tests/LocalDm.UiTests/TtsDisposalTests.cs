@@ -13,7 +13,7 @@ public sealed class TtsDisposalTests
         // 独立 STA：若回归再次死锁，不污染其他测试共享的 WpfRunner。
         var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var edge = new DispatcherPlayback();
+        var playback = new DispatcherPlayback();
         var thread = new Thread(() =>
         {
             var dispatcher = Dispatcher.CurrentDispatcher;
@@ -22,7 +22,12 @@ public sealed class TtsDisposalTests
             {
                 try
                 {
-                    var tts = new TtsService(edge);
+                    using var mixer = new AudioMixerHost(openOutputDevice: false);
+                    var tts = new TtsService(
+                        new AvailableEdge(),
+                        new EmptySynthesizer(),
+                        mixer,
+                        playback.PlayAsync);
                     var playing = tts.SpeakAsync(new SpeechItem
                     {
                         SpeechId = "synthetic-speech", RequestId = "synthetic-request",
@@ -30,7 +35,7 @@ public sealed class TtsDisposalTests
                     }, "zh-CN-YunxiNeural", CancellationToken.None);
                     try
                     {
-                        await edge.Entered.Task;
+                        await playback.Entered.Task;
                         Assert.True(tts.IsSpeaking);
                         tts.Dispose();
                         Assert.False(tts.IsSpeaking);
@@ -39,8 +44,15 @@ public sealed class TtsDisposalTests
                     }
                     finally
                     {
-                        edge.Release.TrySetResult();
-                        await playing;
+                        playback.Release.TrySetResult();
+                        try
+                        {
+                            await playing;
+                        }
+                        catch (DomainRuleException ex)
+                        {
+                            Assert.Equal(DomainErrorCode.REQUEST_CANCELLED, ex.Code);
+                        }
                         await tts.DisposeAsync();
                     }
                     finished.TrySetResult();
@@ -62,17 +74,31 @@ public sealed class TtsDisposalTests
         await finished.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
     }
 
-    private sealed class DispatcherPlayback : IEdgeTtsEngine
+    private sealed class AvailableEdge : IEdgeTtsEngine
+    {
+        public bool IsAvailable() => true;
+        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) => Task.FromResult(false);
+        public void Stop() { }
+    }
+
+    private sealed class EmptySynthesizer : IEdgeTtsSynthesizer
+    {
+        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken) =>
+            Task.FromResult<byte[]?>(null);
+
+        public void Reset() { }
+    }
+
+    private sealed class DispatcherPlayback
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool IsAvailable() => true;
-        public async Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken)
+
+        public async Task PlayAsync(string text, string? voiceId, CancellationToken cancellationToken, Action? onPlaybackStarted)
         {
+            onPlaybackStarted?.Invoke();
             Entered.TrySetResult();
             await Release.Task; // 回调必须回到 Dispatcher；不产生任何声音。
-            return true;
         }
-        public void Stop() { }
     }
 }

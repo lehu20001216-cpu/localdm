@@ -26,7 +26,7 @@ public sealed class StreamingPcmTurn : IDisposable
 
     public StreamingPcmTurn(IPcmSpeechSynthesizer synth, IPcmPlaybackSink sink) { _synth = synth; _sink = sink; }
 
-    public async Task PlaySentenceAsync(string text, float speed, CancellationToken token)
+    public async Task PlaySentenceAsync(string text, float speed, CancellationToken token, Action? onPlaybackStarted = null)
     {
         if (!float.IsFinite(speed) || speed is < 0.8f or > 1.5f) throw new ArgumentOutOfRangeException(nameof(speed));
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -37,9 +37,14 @@ public sealed class StreamingPcmTurn : IDisposable
             linked.Token.ThrowIfCancellationRequested();
             var safe = TtsSpokenText.Normalize(text);
             if (string.IsNullOrWhiteSpace(safe)) return;
+            var playbackStarted = 0;
             await _synth.SynthesizeAsync(safe, speed, samples =>
             {
                 lock (_gate) { if (_stopped || _disposed || linked.IsCancellationRequested) return; }
+                if (Interlocked.Exchange(ref playbackStarted, 1) == 0)
+                {
+                    onPlaybackStarted?.Invoke();
+                }
                 _sink.Write(samples, linked.Token);
             }, linked.Token);
             linked.Token.ThrowIfCancellationRequested();

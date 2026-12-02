@@ -596,6 +596,18 @@ p { overflow-wrap: anywhere; }
 .fy-now.sz-36 { font-size: clamp(24px, 4vh, 52px); }
 .fy-now.sz-30 { font-size: clamp(20px, 3.2vh, 42px); }
 .fy-now.sz-22 { font-size: clamp(17px, 2.4vh, 32px); line-height: 1.7; }
+.fy-subtitle-sentence.is-current {
+  color: var(--brass);
+  border-radius: .18em;
+  background: color-mix(in srgb, var(--brass) 10%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: fySentenceHighlight 240ms ease-out;
+}
+@keyframes fySentenceHighlight {
+  from { background-color: transparent; color: var(--ink); }
+  to { background-color: color-mix(in srgb, var(--brass) 10%, transparent); color: var(--brass); }
+}
 
 .fy-host-status {
   flex: none;

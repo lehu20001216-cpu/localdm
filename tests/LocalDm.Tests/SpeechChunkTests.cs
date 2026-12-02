@@ -5,19 +5,24 @@ namespace LocalDm.Tests;
 
 public sealed class SpeechChunkTests
 {
-    private sealed class RecordingEdge : IEdgeTtsEngine
+    private sealed class AvailableEdge : IEdgeTtsEngine
+    {
+        public bool IsAvailable() => true;
+        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken) => Task.FromResult(false);
+        public void Stop() { }
+    }
+
+    private sealed class RecordingSynthesizer : IEdgeTtsSynthesizer
     {
         public List<string> Texts { get; } = new();
 
-        public bool IsAvailable() => true;
-
-        public Task<bool> TrySpeakAsync(string text, string voice, CancellationToken cancellationToken)
+        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken)
         {
             Texts.Add(text);
-            return Task.FromResult(true);
+            return Task.FromResult<byte[]?>(null);
         }
 
-        public void Stop() { }
+        public void Reset() { }
     }
 
     [Fact]
@@ -49,7 +54,8 @@ public sealed class SpeechChunkTests
         var paragraph = string.Concat(Enumerable.Repeat("这是一句用来测试的长句子。", 8));
         var longText = string.Join("\n", Enumerable.Repeat(paragraph, 30)) + "\n" + new string('字', 1200);
 
-        var edge = new RecordingEdge();
+        var edge = new RecordingSynthesizer();
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
         var item = new SpeechItem
         {
             SpeechId = "sp-chunk",
@@ -58,7 +64,15 @@ public sealed class SpeechChunkTests
             SafeText = longText
         };
 
-        using var tts = new TtsService(edge);
+        using var tts = new TtsService(
+            new AvailableEdge(),
+            edge,
+            mixer,
+            (_, _, _, onPlaybackStarted) =>
+            {
+                onPlaybackStarted?.Invoke();
+                return Task.CompletedTask;
+            });
         await tts.SpeakAsync(item, "zh-CN-YunxiNeural", CancellationToken.None);
 
         Assert.Equal(SpeechChunks.Split(item.SafeText), edge.Texts);

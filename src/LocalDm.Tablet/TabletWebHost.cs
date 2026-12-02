@@ -778,7 +778,7 @@ public static partial class TabletWebHost
 
         MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>, imageScaler);
         MapActionAndVoteEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
-        MapWhisperEndpoints(app);
+        MapWhisperEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);
         app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));

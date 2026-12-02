@@ -8,15 +8,21 @@ namespace LocalDm.Tablet;
 
 public static partial class TabletWebHost
 {
-    private static void MapWhisperEndpoints(WebApplication app)
+    private static void MapWhisperEndpoints(
+        WebApplication app,
+        Func<IPublicFeedSource, Func<string, TabletTaskIdentity>, CancellationToken, Task<TabletTaskIdentity>> invokeWithAuthoritativeSessionAsync)
     {
         app.MapGet("/tablet/whisper", async (
             TabletWhisperService service,
             TabletSpikeState state,
+            IPublicFeedSource source,
             HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
-            var identity = state.CaptureCurrentTaskIdentity(key);
+            var identity = key is not null && source is IAuthoritativeSessionSource
+                ? await invokeWithAuthoritativeSessionAsync(source,
+                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
+                : state.CaptureCurrentTaskIdentity(key);
             var result = await service.ReadAsync(key, identity, context.RequestAborted);
             return Results.Json(new
             {
@@ -33,10 +39,14 @@ public static partial class TabletWebHost
         app.MapPost("/tablet/whisper", async (
             TabletWhisperService service,
             TabletSpikeState state,
+            IPublicFeedSource source,
             HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
-            var identity = state.CaptureCurrentTaskIdentity(key);
+            var identity = key is not null && source is IAuthoritativeSessionSource
+                ? await invokeWithAuthoritativeSessionAsync(source,
+                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
+                : state.CaptureCurrentTaskIdentity(key);
             WhisperRequest? request = null;
             try
             {

@@ -70,6 +70,52 @@ public sealed class TtsServiceTests
         public void Dispose() => Disposed = true;
     }
 
+    private sealed class ReturningMp3Synthesizer(byte[] mp3) : IEdgeTtsSynthesizer
+    {
+        public List<string> Voices { get; } = [];
+        public TaskCompletionSource SynthesisStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<byte[]?> SynthesizeMp3Async(string text, string voice, CancellationToken cancellationToken)
+        {
+            Voices.Add(voice);
+            SynthesisStarted.TrySetResult();
+            return Task.FromResult<byte[]?>(mp3);
+        }
+
+        public void Reset() { }
+    }
+
+    [Fact]
+    public async Task Local_voice_does_not_disable_a_later_explicit_edge_voice()
+    {
+        var synthesizer = new ReturningMp3Synthesizer([0x00]);
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
+        var localSpeechCalls = 0;
+        var localSpeechStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tts = new TtsService(
+            new SilentEdge(),
+            synthesizer,
+            mixer,
+            (_, _, _, onPlaybackStarted) =>
+            {
+                localSpeechCalls++;
+                onPlaybackStarted?.Invoke();
+                localSpeechStarted.TrySetResult();
+                return Task.CompletedTask;
+            });
+
+        await using var stream = tts.BeginStream("Microsoft Kangkang");
+        await stream.EnqueueSentenceAsync("本地音色先播这一句。", "Microsoft Kangkang", TestContext.Current.CancellationToken);
+        await stream.EnqueueSentenceAsync("Cue 指定神经音色播这一句。", "zh-CN-XiaoxiaoNeural", TestContext.Current.CancellationToken);
+        await Task.WhenAll(localSpeechStarted.Task, synthesizer.SynthesisStarted.Task)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await stream.CompleteAsync(TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, localSpeechCalls);
+        Assert.Equal(["zh-CN-XiaoxiaoNeural"], synthesizer.Voices);
+    }
+
     [Fact]
     public void Enumerates_installed_chinese_voices_on_this_machine()
     {

@@ -14,15 +14,17 @@ public sealed class HostDirector
 {
     private readonly IMagpieGateway _gateway;
     private readonly ITtsService _tts;
+    private readonly IShowControlBus? _showControlBus;
     private readonly ConcurrentDictionary<string, byte> _liveRequests = new(StringComparer.Ordinal);
     private readonly object _stateLock = new();
     private CancellationTokenSource? _requestCts;
     private SpeechState _state = SpeechState.Idle;
 
-    public HostDirector(IMagpieGateway gateway, ITtsService tts)
+    public HostDirector(IMagpieGateway gateway, ITtsService tts, IShowControlBus? showControlBus = null)
     {
         _gateway = gateway;
         _tts = tts;
+        _showControlBus = showControlBus;
     }
 
     public SpeechState State
@@ -134,13 +136,15 @@ public sealed class HostDirector
         string? voiceId,
         Action<string>? onAccumulatedText,
         CancellationToken cancellationToken = default,
-        string? modelProvider = null, string? reasoningEffort = null)
+        string? modelProvider = null, string? reasoningEffort = null,
+        Action<SentencePlaybackProgress>? onSentencePlaybackStarted = null)
     {
         var timing = new TurnTimingRecorder();
         var status = "error";
         var (context, linked) = StartRequest(cancellationToken, SpeechState.GeneratingText);
         ITtsStreamSession? ttsStream = autoRead ? _tts.BeginStream(voiceId, timing) : null;
-        var splitter = new StreamingSentenceSplitter();
+        var splitter = new StreamingSentenceSplitter(_showControlBus, voiceId);
+        var sentenceIndex = 0;
         var full = new StringBuilder();
         MagpieUsage? usage = null;
 
@@ -182,12 +186,19 @@ public sealed class HostDirector
                 full.Append(chunk.Delta);
                 onAccumulatedText?.Invoke(full.ToString());
 
+                var sentences = splitter.PushSentences(chunk.Delta);
                 if (ttsStream is not null)
                 {
-                    foreach (var sentence in splitter.Push(chunk.Delta))
+                    foreach (var sentence in sentences)
                     {
-                        timing.MarkFirstSentence(sentence.Length, duringStream: true);
-                        await ttsStream.EnqueueSentenceAsync(sentence, linked.Token);
+                        timing.MarkFirstSentence(sentence.Text.Length, duringStream: true);
+                        var progress = new SentencePlaybackProgress(sentenceIndex++, sentence.Text, sentence.StartOffset);
+                        await ttsStream.EnqueueSentenceAsync(
+                            sentence.Text,
+                            sentence.VoiceId,
+                            linked.Token,
+                            () => onSentencePlaybackStarted?.Invoke(progress),
+                            sentence.IsExplicitVoiceCue);
                     }
                 }
             }
@@ -215,6 +226,7 @@ public sealed class HostDirector
                 }
             }
 
+            var trailingSentences = splitter.FlushSentences();
             if (ttsStream is null)
             {
                 TrySetStateIfLive(context.RequestId, SpeechState.Idle);
@@ -228,10 +240,16 @@ public sealed class HostDirector
             try
             {
                 TrySetStateIfLive(context.RequestId, SpeechState.Speaking);
-                foreach (var tail in splitter.Flush())
+                foreach (var tail in trailingSentences)
                 {
-                    timing.MarkFirstSentence(tail.Length, duringStream: false);
-                    await ttsStream.EnqueueSentenceAsync(tail, linked.Token);
+                    timing.MarkFirstSentence(tail.Text.Length, duringStream: false);
+                    var progress = new SentencePlaybackProgress(sentenceIndex++, tail.Text, tail.StartOffset);
+                    await ttsStream.EnqueueSentenceAsync(
+                        tail.Text,
+                        tail.VoiceId,
+                        linked.Token,
+                        () => onSentencePlaybackStarted?.Invoke(progress),
+                        tail.IsExplicitVoiceCue);
                 }
 
                 await ttsStream.CompleteAsync(linked.Token);
