@@ -406,7 +406,7 @@ export function BookView({
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const topPad = insets.top > 0 ? insets.top : 24;
 
-  const metrics = computeBookStage(width, height);
+  const metrics = computeBookStage(width, height, topPad);
   const s = metrics.scale;
   const r = Math.max(2, Math.round(4 * s));
 
@@ -507,7 +507,8 @@ export function BookView({
   });
 
   const swipe = Gesture.Pan()
-    .activeOffsetX([-16, 16])
+    .activeOffsetX([-24, 24])
+    .failOffsetY([-18, 18])
     .onUpdate((e) => {
       'worklet';
       bookDragX.value = Math.max(-120, Math.min(120, e.translationX * 0.42));

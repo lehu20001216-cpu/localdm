@@ -1,0 +1,71 @@
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import type { ClueCard } from '../data/models';
+import { useTheme } from '../theme/ThemeContext';
+
+/**
+ * 单面线索卡（!hasBack）未翻面时展示的通用卡背占位面，遮住正文图。
+ */
+export function SingleSideCardCover({
+  card,
+  compact = false,
+  mini = false,
+}: {
+  card: Pick<ClueCard, 'cardId' | 'displayName' | 'groupName'>;
+  compact?: boolean;
+  mini?: boolean;
+}) {
+  const palette = useTheme();
+  return (
+    <View
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          backgroundColor: '#1E1115',
+          borderWidth: 1,
+          borderColor: 'rgba(232,204,153,0.34)',
+          borderRadius: mini ? 6 : compact ? 10 : 14,
+          padding: mini ? 4 : compact ? 10 : 20,
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: mini ? 2 : compact ? 6 : 10,
+        },
+      ]}
+    >
+      {!mini ? (
+        <Text
+          numberOfLines={1}
+          style={{
+            color: palette.brass,
+            fontSize: compact ? 11 : 13,
+            letterSpacing: 1,
+            opacity: 0.9,
+          }}
+        >
+          {card.groupName || '线索卡'}
+        </Text>
+      ) : null}
+      <Text
+        numberOfLines={mini ? 2 : compact ? 2 : 3}
+        style={{
+          color: palette.ink,
+          fontSize: mini ? 10 : compact ? 14 : 20,
+          fontWeight: '600',
+          textAlign: 'center',
+        }}
+      >
+        {card.displayName || card.cardId}
+      </Text>
+      {!mini ? (
+        <Text
+          style={{
+            color: palette.ink3,
+            fontSize: compact ? 11 : 13,
+          }}
+        >
+          点击翻面查看线索
+        </Text>
+      ) : null}
+    </View>
+  );
+}

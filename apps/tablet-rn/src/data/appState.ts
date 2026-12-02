@@ -1957,7 +1957,7 @@ export class AppState {
     const prev = this.cardView(cardId);
     const next: CardViewState = {
       seen: opts.seen ?? prev.seen,
-      showBack: card.hasBack && (opts.showBack ?? prev.showBack),
+      showBack: opts.showBack ?? prev.showBack,
       version: prev.version,
     };
     if (next.seen === prev.seen && next.showBack === prev.showBack) return;
@@ -2558,6 +2558,7 @@ export class AppState {
       }
     }
     if (!current()) return;
+    this.downloadFailed = false;
     await this.readerCache.prepare(
       async (path) => {
         if (!current() || !this.readerCachePaths.has(path)) return null;

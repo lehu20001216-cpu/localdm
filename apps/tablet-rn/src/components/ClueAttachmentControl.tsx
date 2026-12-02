@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AppIcon } from './AppIcon';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
+import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
@@ -114,12 +115,16 @@ export function ClueAttachmentTray({
                   ]}
                 >
                   <View style={styles.miniThumb}>
-                    <NightFilterImage
-                      source={src}
-                      nightMode={app.night}
-                      contentFit="cover"
-                      style={StyleSheet.absoluteFill}
-                    />
+                    {!card.hasBack && !app.cardView(card.cardId).showBack ? (
+                      <SingleSideCardCover card={card} mini />
+                    ) : (
+                      <NightFilterImage
+                        source={src}
+                        nightMode={app.night}
+                        contentFit="cover"
+                        style={StyleSheet.absoluteFill}
+                      />
+                    )}
                   </View>
                   <View style={styles.pickerItemText}>
                     <Text style={[styles.pickerName, { color: palette.ink }]} numberOfLines={1}>

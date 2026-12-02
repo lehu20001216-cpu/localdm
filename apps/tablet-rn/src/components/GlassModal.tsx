@@ -43,7 +43,8 @@ export function GlassModal({
   }, [visible, progress, dragY]);
 
   const sheetPan = Gesture.Pan()
-    .activeOffsetY([10, 10])
+    .activeOffsetY(14)
+    .failOffsetY(-10)
     .onUpdate((e) => {
       'worklet';
       dragY.value = Math.max(0, e.translationY);
@@ -86,28 +87,28 @@ export function GlassModal({
         pointerEvents="box-none"
       >
         {variant === 'sheet' ? (
-          <Animated.View style={[styles.sheetBox, sheetAnim]}>
-            <GlassSurface
-              borderRadius={SHAPE.sheet}
-              style={[
-                styles.sheetGlass,
-                {
-                  backgroundColor: palette.isDark
-                    ? 'rgba(26, 10, 14, 0.72)'
-                    : 'rgba(255, 250, 244, 0.82)',
-                },
-              ]}
-            >
-              <View style={styles.sheetInner}>
-                <GestureDetector gesture={sheetPan}>
+          <GestureDetector gesture={sheetPan}>
+            <Animated.View style={[styles.sheetBox, sheetAnim]}>
+              <GlassSurface
+                borderRadius={SHAPE.sheet}
+                style={[
+                  styles.sheetGlass,
+                  {
+                    backgroundColor: palette.isDark
+                      ? 'rgba(26, 10, 14, 0.72)'
+                      : 'rgba(255, 250, 244, 0.82)',
+                  },
+                ]}
+              >
+                <View style={styles.sheetInner}>
                   <View style={{ paddingVertical: 8, marginTop: -8, alignItems: 'center' }}>
                     <View style={[styles.handle, { backgroundColor: palette.line, marginBottom: 4 }]} />
                   </View>
-                </GestureDetector>
-                {children}
-              </View>
-            </GlassSurface>
-          </Animated.View>
+                  {children}
+                </View>
+              </GlassSurface>
+            </Animated.View>
+          </GestureDetector>
         ) : (
           <Animated.View style={[styles.dialogBox, dialogAnim]}>
             <GlassSurface

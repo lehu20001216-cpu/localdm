@@ -1,4 +1,5 @@
 import { describeLinkFailure, TabletApi } from '../src/data/api';
+import { AppState } from '../src/data/appState';
 import { OfflineReaderCache, ReaderCacheScope, type ReaderCacheStorage } from '../src/data/offlineReaderCache';
 import { estimateReaderCacheSeconds, formatCoarseEta, readerCacheProgress } from '../src/data/readerCacheProgress';
 
@@ -106,4 +107,27 @@ test('单张资源下载失败不中断后续资源，仍继续存完其余项',
   expect(written.length).toBe(1);
   expect(cache.has('/tablet/cards/good/front')).toBe(true);
   expect(cache.lastError).toContain('HTTP 404');
+});
+
+test('单面线索卡调用 recordCardView({ showBack: true }) 可正常翻面与合回', async () => {
+  const state = new AppState();
+  state.catalog = {
+    ...state.catalog,
+    cards: [
+      {
+        cardId: 'single-1',
+        displayName: '单面线索',
+        groupName: '地点',
+        sourceOrder: 1,
+        isAvailable: true,
+        hasBack: false,
+      },
+    ],
+  };
+  expect(state.cardView('single-1').showBack).toBe(false);
+  await state.recordCardView('single-1', { showBack: true });
+  expect(state.cardView('single-1').showBack).toBe(true);
+  await state.recordCardView('single-1', { showBack: false });
+  expect(state.cardView('single-1').showBack).toBe(false);
+  state.dispose();
 });

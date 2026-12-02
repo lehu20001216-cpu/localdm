@@ -23,6 +23,7 @@ import {
   type EntityLinkChatBlock,
 } from '../data/models';
 import { cardImageSource } from '../data/pageImages';
+import { SingleSideCardCover } from './SingleSideCardCover';
 import { useTheme } from '../theme/ThemeContext';
 
 export interface ChatClueAlbum {
@@ -239,14 +240,20 @@ function ClueCardGalleryBlock({
   };
   const borderColor = palette.isDark ? '#6d564f' : palette.line;
   const panelColor = palette.isDark ? '#292428' : palette.panel;
-  const renderPreview = (item: ResolvedCardItem, fit: 'contain' | 'cover') => (
-    <NightFilterImage
-      source={resolveImageSource(cardImageSource(app, item.card.cardId, item.side))}
-      nightMode={app.night}
-      contentFit={fit}
-      style={StyleSheet.absoluteFill}
-    />
-  );
+  const renderPreview = (item: ResolvedCardItem, fit: 'contain' | 'cover') => {
+    const showFront = item.card.hasBack || app.cardView(item.card.cardId).showBack;
+    if (!showFront) {
+      return <SingleSideCardCover card={item.card} compact />;
+    }
+    return (
+      <NightFilterImage
+        source={resolveImageSource(cardImageSource(app, item.card.cardId, item.side))}
+        nightMode={app.night}
+        contentFit={fit}
+        style={StyleSheet.absoluteFill}
+      />
+    );
+  };
 
   if (items.length === 1) {
     return (

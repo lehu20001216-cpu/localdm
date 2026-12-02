@@ -31,6 +31,7 @@ import { AppIcon } from '../components/AppIcon';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { NightFilterImage } from '../components/NightFilterImage';
+import { SingleSideCardCover } from '../components/SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardImageSource } from '../data/pageImages';
@@ -738,12 +739,16 @@ export function CardsScreen() {
                         },
                       ]}
                     >
-                      <NightFilterImage
-                        source={resolveImageSource(cardImageSource(app, c.cardId, 'front'))}
-                        nightMode={app.night}
-                        contentFit="contain"
-                        style={StyleSheet.absoluteFill}
-                      />
+                      {!c.hasBack && !v.showBack ? (
+                        <SingleSideCardCover card={c} mini />
+                      ) : (
+                        <NightFilterImage
+                          source={resolveImageSource(cardImageSource(app, c.cardId, 'front'))}
+                          nightMode={app.night}
+                          contentFit="contain"
+                          style={StyleSheet.absoluteFill}
+                        />
+                      )}
                       {v.seen ? <SeenDim /> : null}
                     </Pressable>
                   );
@@ -788,58 +793,6 @@ export function CardsScreen() {
 }
 
 /** 正反面 3D 翻转（rotateY），两面叠放在父容器内 */
-function SingleSideCardCover({ card, compact }: { card: ClueCard; compact?: boolean }) {
-  const palette = useTheme();
-  return (
-    <View
-      style={[
-        StyleSheet.absoluteFill,
-        {
-          backgroundColor: '#1E1115',
-          borderWidth: 1,
-          borderColor: 'rgba(232,204,153,0.34)',
-          borderRadius: compact ? 10 : 14,
-          padding: compact ? 10 : 20,
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: compact ? 6 : 10,
-        },
-      ]}
-    >
-      <Text
-        numberOfLines={1}
-        style={{
-          color: palette.brass,
-          fontSize: compact ? 11 : 13,
-          letterSpacing: 1,
-          opacity: 0.9,
-        }}
-      >
-        {card.groupName || '线索卡'}
-      </Text>
-      <Text
-        numberOfLines={compact ? 2 : 3}
-        style={{
-          color: palette.ink,
-          fontSize: compact ? 14 : 20,
-          fontWeight: '600',
-          textAlign: 'center',
-        }}
-      >
-        {card.displayName || card.cardId}
-      </Text>
-      <Text
-        style={{
-          color: palette.ink3,
-          fontSize: compact ? 11 : 13,
-        }}
-      >
-        点击翻面查看线索
-      </Text>
-    </View>
-  );
-}
-
 function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
   const app = useAppState();
   const flipVal = useSharedValue(showBack ? 1 : 0);

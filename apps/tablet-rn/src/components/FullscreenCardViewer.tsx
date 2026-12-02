@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from './AppIcon';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
+import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAndroidBack } from './androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
@@ -74,7 +75,7 @@ export function FullscreenCardViewer({
   const activeCard = gallery[activeIdx];
   const [sideOverrides, setSideOverrides] = useState(initialSides);
   const localSide = activeCard ? sideOverrides?.get(activeCard.cardId) : undefined;
-  const showBack = Boolean(activeCard?.hasBack && (
+  const showBack = Boolean(activeCard && (
     localSide ? localSide === 'back' : app.cardView(activeCard.cardId).showBack
   ));
   const hasMultiple = gallery.length > 1;
@@ -141,7 +142,6 @@ export function FullscreenCardViewer({
       onFlip(activeCard);
       return;
     }
-    if (!activeCard.hasBack) return;
     if (sideOverrides) {
       setSideOverrides(new Map(sideOverrides).set(activeCard.cardId, showBack ? 'front' : 'back'));
     }
@@ -231,7 +231,12 @@ export function FullscreenCardViewer({
 
   if (!activeCard) return null;
 
-  const src = resolveImageSource(cardImageSource(app, activeCard.cardId, showBack ? 'back' : 'front'));
+  const isSingleSideCover = Boolean(!activeCard.hasBack && !showBack);
+  const src = isSingleSideCover
+    ? null
+    : resolveImageSource(
+        cardImageSource(app, activeCard.cardId, activeCard.hasBack && showBack ? 'back' : 'front'),
+      );
   const topOffset = Math.max(20, insets.top + 12);
 
   return (
@@ -246,12 +251,18 @@ export function FullscreenCardViewer({
         <Animated.View style={[styles.viewerRoot, presentationStyle]}>
       <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(longPress, tap))}>
         <Animated.View style={[styles.viewerStage, imgStyle]}>
-          <NightFilterImage
-            source={src}
-            nightMode={app.night}
-            contentFit="contain"
-            style={styles.viewerImg}
-          />
+          {isSingleSideCover ? (
+            <View style={{ width: '78%', aspectRatio: 0.68, maxHeight: '76%' }}>
+              <SingleSideCardCover card={activeCard} />
+            </View>
+          ) : (
+            <NightFilterImage
+              source={src}
+              nightMode={app.night}
+              contentFit="contain"
+              style={styles.viewerImg}
+            />
+          )}
         </Animated.View>
       </GestureDetector>
 
@@ -302,20 +313,28 @@ export function FullscreenCardViewer({
               </GlassSurface>
             </Pressable>
           ) : null}
-          {activeCard.hasBack ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={showBack ? '看正面' : '翻面'}
-              onPress={triggerFlip}
-            >
-              <GlassSurface borderRadius={18} style={styles.flipBtn}>
-                <AppIcon name="flip" size={16} color={palette.ink} />
-                <Text style={[styles.flipText, { color: palette.ink }]}>
-                  {showBack ? '正面' : '背面'}
-                </Text>
-              </GlassSurface>
-            </Pressable>
-          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              !activeCard.hasBack
+                ? (showBack ? '合上卡背' : '翻面')
+                : showBack
+                  ? '看正面'
+                  : '翻面'
+            }
+            onPress={triggerFlip}
+          >
+            <GlassSurface borderRadius={18} style={styles.flipBtn}>
+              <AppIcon name="flip" size={16} color={palette.ink} />
+              <Text style={[styles.flipText, { color: palette.ink }]}>
+                {!activeCard.hasBack
+                  ? (showBack ? '合上卡背' : '翻面')
+                  : showBack
+                    ? '正面'
+                    : '背面'}
+              </Text>
+            </GlassSurface>
+          </Pressable>
 
           <Pressable
             accessibilityRole="button"

@@ -41,9 +41,10 @@ public static class LibraryPreviewProjection
             if (introductions is not null && introductions.TryGetValue(role.RoleId, out var entry) &&
                 !string.IsNullOrWhiteSpace(entry.Description))
                 description = entry.Description;
-            return new PcPreviewRole($"角色 {index + 1:00}", description);
+            return new PcPreviewRole(string.IsNullOrWhiteSpace(role.RoleId) ? $"角色 {index + 1:00}" : role.RoleId, description);
         }).ToArray();
-        var phases = package.Phases.Select((_, index) => new PcPreviewPhase($"流程环节 {index + 1}")).ToArray();
+        var phases = package.Phases.Select((phase, index) =>
+            new PcPreviewPhase(string.IsNullOrWhiteSpace(phase.Title) ? $"流程环节 {index + 1}" : phase.Title)).ToArray();
         return new PcLibraryPreview(new PcPackageKey(package.PackageId, package.Version, package.Identity),
             package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases);
     }
