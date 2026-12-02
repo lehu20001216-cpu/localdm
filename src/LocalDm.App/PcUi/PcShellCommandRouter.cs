@@ -86,6 +86,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         Add(hostActions, host.ShowOpeningSpeech, host.OpeningSpeechCommand.CanExecute(null), "host.opening", "请主持人开场");
         Add(hostActions, host.ShowSuggestions, host.AskStatusCommand.CanExecute(null), "host.ask-status", "询问状态");
         Add(hostActions, host.ShowSuggestions, host.AskRulesCommand.CanExecute(null), "host.ask-rules", "询问规则");
+        Add(hostActions, host.CanRequestHint, host.RequestHintCommand.CanExecute(null), "host.request-hint", "要一条提示");
         Add(hostActions, true, host.CanCompact, "host.compact", "整理上下文");
         Add(hostActions, host.HasPendingCorrection, host.ConfirmCorrectionCommand.CanExecute(null), "host.confirm-correction", "确认更正");
         Add(hostActions, host.HasPendingCorrection, host.DismissCorrectionCommand.CanExecute(null), "host.dismiss-correction", "取消更正");
@@ -172,6 +173,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostStop => Run(host.StopCommand, host.IsBusy),
             PcCommand.HostAskStatus => Run(host.AskStatusCommand, host.ShowSuggestions),
             PcCommand.HostAskRules => Run(host.AskRulesCommand, host.ShowSuggestions),
+            PcCommand.HostRequestHint => Run(host.RequestHintCommand, host.CanRequestHint),
             PcCommand.HostOpening => Run(host.OpeningSpeechCommand, host.ShowOpeningSpeech),
             PcCommand.HostCompact => Run(host.CompactCommand, host.CanCompact),
             PcCommand.HostReplay => Replay(request.Text),

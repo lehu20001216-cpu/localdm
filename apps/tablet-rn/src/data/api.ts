@@ -111,6 +111,12 @@ export interface SayRequestPayload {
   recordingSeq?: number;
 }
 
+export interface HintRequestPayload {
+  sessionId?: string;
+  generation?: number;
+  roleId?: string;
+}
+
 export interface WhisperRequestPayload {
   text: string;
   sessionId: string;
@@ -269,6 +275,10 @@ export class TabletApi {
 
   async say(payload: SayRequestPayload): Promise<HttpResponseLike> {
     return this.post('/tablet/say', payload);
+  }
+
+  async requestHint(payload?: HintRequestPayload): Promise<HttpResponseLike> {
+    return this.post('/tablet/hint', payload ?? {});
   }
 
   async whisper(payload: WhisperRequestPayload): Promise<HttpResponseLike> {

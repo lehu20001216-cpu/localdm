@@ -225,7 +225,8 @@ public static class HostNarration
         Session session,
         CheckpointHintSelection selection,
         DmConversation? conversation = null,
-        string? modelId = null)
+        string? modelId = null,
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(session);
@@ -239,7 +240,7 @@ public static class HostNarration
         builder.AppendLine($"【本轮唯一提示｜第 {selection.HintLevel.ToString(CultureInfo.InvariantCulture)} 档】");
         builder.AppendLine(selection.Hint);
 
-        return BuildConversation(package, session, builder.ToString().TrimEnd(), conversation, modelId, checkpointProgress: null);
+        return BuildConversation(package, session, builder.ToString().TrimEnd(), conversation, modelId, checkpointProgress);
     }
 
     private static string FormatAskTask(string userText, IReadOnlyList<ClueCardRef>? attachedCards)

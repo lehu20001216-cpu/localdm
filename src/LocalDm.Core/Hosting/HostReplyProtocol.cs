@@ -18,6 +18,9 @@ public sealed record HostReplyExtraction(
     /// 这些更新只落库，不进正文、朗读与记忆。
     /// </summary>
     public IReadOnlyList<CheckpointProgressUpdate> ProgressUpdates { get; init; } = [];
+
+    /// <summary>本轮回复中是否包含独立的 〔提议：…〕 行（即使格式非法被丢弃）。</summary>
+    public bool HadProposalLine { get; init; }
 }
 
 /// <summary>一次暗表进度更新：哪个节点、变成什么状态。</summary>
@@ -67,6 +70,7 @@ public static class HostReplyProtocol
         HostProposal? proposal = null;
         var proposalCount = 0;
         var removedProtocolLine = false;
+        var hadProposalLine = false;
 
         var cards = new List<ClueCardRef>();
         var seenCardIds = new HashSet<string>(StringComparer.Ordinal);
@@ -107,6 +111,7 @@ public static class HostReplyProtocol
 
             if (isProposal)
             {
+                hadProposalLine = true;
                 if (HostProposal.TryParse(trimmed, out var parsedProposal))
                 {
                     proposal = parsedProposal;
@@ -166,6 +171,7 @@ public static class HostReplyProtocol
             removedProtocolLine)
         {
             ProgressUpdates = progressUpdates,
+            HadProposalLine = hadProposalLine,
         };
     }
 

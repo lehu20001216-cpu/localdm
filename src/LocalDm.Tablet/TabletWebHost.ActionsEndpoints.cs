@@ -61,6 +61,42 @@ public static partial class TabletWebHost
                 statusCode: result.HttpStatus);
         });
 
+        // 平板玩家主动要一条当前环节提示：沿用 /tablet/say 的权威会话捕获、角色校验与防连点/忙碌门禁。
+        app.MapPost("/tablet/hint", async (TabletSpeechService service, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            var identity = key is not null && source is IAuthoritativeSessionSource
+                ? await invokeWithAuthoritativeSessionAsync(source,
+                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
+                : state.CaptureCurrentTaskIdentity(key);
+            HintRequest? request = null;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<HintRequest>(UiJson, context.RequestAborted);
+            }
+            catch
+            {
+                // body 缺失或不是 JSON → 当作 null
+            }
+
+            if (key is not null && request is not null &&
+                (request.SessionId is not null || request.Generation is not null || request.RoleId is not null) &&
+                (request.SessionId != identity.SessionId || request.Generation != identity.Generation || request.RoleId != identity.RoleId))
+            {
+                return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步后再试。" }, statusCode: 409);
+            }
+
+            var result = await service.RequestHintAsync(key, identity);
+            return Results.Json(
+                new
+                {
+                    ok = result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed,
+                    code = result.CodeText,
+                    message = result.Message,
+                },
+                statusCode: result.HttpStatus);
+        });
+
         app.MapPost("/tablet/say/started", async (
             ITabletSpeech speech,
             TabletFloorQueue floor,
@@ -352,6 +388,7 @@ public static partial class TabletWebHost
         int? ExpectedRevision,
         string? VoteRoundId);
 
+    private sealed record HintRequest(string? SessionId, int? Generation, string? RoleId);
     private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null, long? RecordingSeq = null);
     private sealed record RecordingEndedRequest(string? RecordingId, long? RecordingSeq = null);
 }

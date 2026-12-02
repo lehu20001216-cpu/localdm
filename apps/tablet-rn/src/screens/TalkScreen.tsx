@@ -94,6 +94,7 @@ export function TalkScreen() {
 
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [requestingHint, setRequestingHint] = useState(false);
   const [attachedCardId, setAttachedCardId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [viewerState, setViewerState] = useState<{ cards: readonly ClueCard[]; initialIndex: number } | null>(null);
@@ -160,7 +161,8 @@ export function TalkScreen() {
     }
   }, []);
 
-  const locked = app.hostBusy || sending;
+  const locked = app.hostBusy || sending || requestingHint;
+  const hintDisabled = !app.myRoleId || locked || voiceActive || voiceBusy;
   const availableCards = useMemo(
     () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
     [app.catalog.cards],
@@ -239,6 +241,19 @@ export function TalkScreen() {
     } else {
       showTip(res.message);
     }
+  };
+
+  const handleRequestHint = async () => {
+    if (hintDisabled) return;
+    const identity = captureTaskIdentity(app);
+    setRequestingHint(true);
+    const res = await app.requestHint();
+    setRequestingHint(false);
+    if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
+    if (res.ok && Platform.OS !== 'web') {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
+    showTip(res.message || (res.ok ? '已请求提示' : '暂时无法要提示'));
   };
 
   const startHoldToTalk = async () => {
@@ -544,6 +559,18 @@ export function TalkScreen() {
               onPress={() => setPickerOpen((v) => !v)}
             />
           ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="要提示"
+            disabled={hintDisabled}
+            onPress={() => void handleRequestHint()}
+            style={hintDisabled ? { opacity: 0.45 } : undefined}
+          >
+            <GlassSurface borderRadius={22} style={styles.hintBtn}>
+              <Text style={[styles.hintBtnText, { color: palette.ink }]}>要提示</Text>
+            </GlassSurface>
+          </Pressable>
 
           <GlassSurface borderRadius={26} style={styles.fieldGlass}>
             <View style={styles.fieldInner} onLayout={(e) => setFieldW(e.nativeEvent.layout.width)}>
@@ -914,5 +941,15 @@ const styles = StyleSheet.create({
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  hintBtn: {
+    height: 44,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hintBtnText: {
+    fontSize: 13,
+    fontWeight: '500',
   },
 });

@@ -63,6 +63,10 @@ public interface ITabletSpeech
         Func<string?, bool> isCurrent) =>
         SubmitAsync(roleName, text, isCurrent);
 
+    /// <summary>向主持人要一条当前环节的渐进提示（与发言同一串行权威边界）。</summary>
+    Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent) =>
+        Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.NoSession));
+
     /// <summary>玩家开始开口时取消后台主动生成。</summary>
     void PlayerStartedSpeaking() { }
 

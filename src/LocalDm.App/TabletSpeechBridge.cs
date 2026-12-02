@@ -45,6 +45,16 @@ public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher
         }).Task;
     }
 
+    public Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent)
+    {
+        return dispatcher.InvokeAsync(() =>
+        {
+            if (!isCurrent(host.Session.Session?.SessionId))
+                return TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession);
+            return host.SubmitTabletHint(roleName);
+        }).Task;
+    }
+
     public void PlayerStartedSpeaking() => host.CancelProactiveForTabletSpeech();
 
     public bool StopSpeaking()

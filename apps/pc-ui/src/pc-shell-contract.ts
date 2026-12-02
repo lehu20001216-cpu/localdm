@@ -1,6 +1,6 @@
 import type { PcPackageKey } from './webview2-adapter'
 export const emptyCommands=[
-  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.compact',
+  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.request-hint','host.opening','host.compact',
   'host.confirm-correction','host.dismiss-correction','session.start','session.advance','session.release','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','settings.refresh-models',
   'settings.check-voices','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',

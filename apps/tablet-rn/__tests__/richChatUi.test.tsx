@@ -221,6 +221,7 @@ function createAppMock(overrides: Record<string, unknown> = {}) {
     })),
     adminAction: jest.fn(async () => ({ ok: true, message: '已执行' })),
     say: jest.fn(async () => ({ ok: true, message: '已发送' })),
+    requestHint: jest.fn(async () => ({ ok: true, message: '已请求提示' })),
     whisper: jest.fn(async () => ({ ok: true, message: '已发送私聊' })),
     setSpeakerAll: jest.fn(),
     stopSpeaking: jest.fn(),
@@ -428,5 +429,38 @@ describe('Rich Chat UI 组件与页面', () => {
       attachedCardId: 'card-1',
     });
     expect(container.textContent).not.toContain('引用：书房记事');
+  }));
+
+  test('TalkScreen 「要提示」按钮在认领且空闲时触发并提示反馈，忙碌或未认领时禁用', withDom(async (container, root) => {
+    mockApp = createAppMock({ myRoleId: 'role-1', hostBusy: false });
+    await act(async () => {
+      root.render(<TalkScreen />);
+    });
+
+    const hintBtn = container.querySelector('button[aria-label="要提示"]') as HTMLButtonElement;
+    expect(hintBtn).not.toBeNull();
+    expect(hintBtn.disabled).toBe(false);
+
+    await act(async () => {
+      hintBtn.click();
+    });
+    expect(mockApp.requestHint).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('已请求提示');
+
+    // 忙碌时禁用
+    mockApp = createAppMock({ myRoleId: 'role-1', hostBusy: true });
+    await act(async () => {
+      root.render(<TalkScreen />);
+    });
+    const busyHintBtn = container.querySelector('button[aria-label="要提示"]') as HTMLButtonElement;
+    expect(busyHintBtn.disabled).toBe(true);
+
+    // 未认领角色时禁用
+    mockApp = createAppMock({ myRoleId: null, hostBusy: false });
+    await act(async () => {
+      root.render(<TalkScreen />);
+    });
+    const unClaimedHintBtn = container.querySelector('button[aria-label="要提示"]') as HTMLButtonElement;
+    expect(unClaimedHintBtn.disabled).toBe(true);
   }));
 });

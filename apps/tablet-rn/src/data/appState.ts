@@ -1302,6 +1302,43 @@ export class AppState {
     }
   }
 
+  async requestHint(): Promise<{ ok: boolean; message: string }> {
+    if (!this.myRoleId) {
+      return { ok: false, message: '请先认领角色' };
+    }
+    if (this.hostBusy) {
+      return { ok: false, message: '主持正在回应' };
+    }
+    const api = this.api;
+    if (!api) {
+      return { ok: true, message: '已请求提示' };
+    }
+    const identity = captureTaskIdentity(this);
+    if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
+      return { ok: false, message: '连上主持电脑并认领角色后可要提示' };
+    }
+    try {
+      const response = await api.requestHint({
+        sessionId: identity.sessionId,
+        generation: identity.generation,
+        roleId: identity.roleId,
+      });
+      const j = JSON.parse(await response.text()) as Record<string, unknown>;
+      if (!isTaskIdentityCurrent(this, identity)) {
+        return { ok: false, message: '对局或角色已变化，请重新同步后再试' };
+      }
+      if (j.code === 'STALE_SESSION') this.requestTableResync();
+      const ok = j.ok === true;
+      if (ok) {
+        this.hostBusy = true;
+        this.notify();
+      }
+      return { ok, message: typeof j.message === 'string' ? j.message : ok ? '已请求提示' : '暂时无法要提示，请稍后再试' };
+    } catch {
+      return { ok: false, message: '没连上电脑，请稍后再试' };
+    }
+  }
+
   async whisper(
     text: string,
     options?: { attachedCardId?: string },

@@ -8,7 +8,7 @@ namespace LocalDm.App.PcUi;
 public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
-    HostSend, HostStop, HostAskStatus, HostAskRules, HostOpening, HostCompact, HostReplay,
+    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostCompact, HostReplay,
     SessionStart, SessionAdvance, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
@@ -38,7 +38,8 @@ public sealed class PcIpcGuard
         ["state.get"] = PcCommand.StateGet,
         ["nav.library"] = PcCommand.NavLibrary, ["nav.host"] = PcCommand.NavHost, ["nav.settings"] = PcCommand.NavSettings,
         ["host.stop"] = PcCommand.HostStop, ["host.ask-status"] = PcCommand.HostAskStatus,
-        ["host.ask-rules"] = PcCommand.HostAskRules, ["host.opening"] = PcCommand.HostOpening,
+        ["host.ask-rules"] = PcCommand.HostAskRules, ["host.request-hint"] = PcCommand.HostRequestHint,
+        ["host.opening"] = PcCommand.HostOpening,
         ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
         ["host.dismiss-correction"] = PcCommand.HostDismissCorrection,
         ["session.start"] = PcCommand.SessionStart, ["session.advance"] = PcCommand.SessionAdvance,

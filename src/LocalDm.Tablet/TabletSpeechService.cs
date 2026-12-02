@@ -197,6 +197,112 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
         };
     }
 
+    /// <summary>
+    /// 校验角色、会话与忙碌/防连点门禁后，向主持人请求一条渐进提示。
+    /// </summary>
+    public async Task<TabletSayResult> RequestHintAsync(
+        string? sessionKey,
+        TabletTaskIdentity? capturedIdentity = null)
+    {
+        if (string.IsNullOrEmpty(sessionKey))
+        {
+            return new TabletSayResult(TabletSayCode.NoSessionKey, 401, "NO_SESSION_KEY", "请先从电脑上的二维码或网址重新打开本页。", Task.CompletedTask);
+        }
+
+        var identity = capturedIdentity ?? state.CaptureCurrentTaskIdentity(sessionKey);
+        var roleId = identity.RoleId;
+        if (string.IsNullOrEmpty(roleId))
+        {
+            return new TabletSayResult(TabletSayCode.NoRole, 403, "NO_ROLE", "请先认领角色", Task.CompletedTask);
+        }
+
+        if (!state.IsTaskIdentityCurrent(identity, sessionKey))
+        {
+            return Stale();
+        }
+
+        var role = state.Roles.FirstOrDefault(r => string.Equals(r.RoleId, roleId, StringComparison.Ordinal));
+        if (role is null)
+        {
+            return new TabletSayResult(TabletSayCode.NoRole, 403, "NO_ROLE", "请先认领角色", Task.CompletedTask);
+        }
+
+        if (speech.IsBusy)
+        {
+            return new TabletSayResult(TabletSayCode.Busy, 409, "BUSY", "主持正在回应", Task.CompletedTask);
+        }
+
+        DateTimeOffset? previous = null;
+        var now = time.GetUtcNow();
+        lock (_gate)
+        {
+            if (_last.TryGetValue(sessionKey, out var prev))
+            {
+                if (now - prev < MinInterval)
+                {
+                    return new TabletSayResult(TabletSayCode.TooFast, 429, "TOO_FAST", "操作太快了，请稍等一下。", Task.CompletedTask);
+                }
+
+                previous = prev;
+            }
+
+            _last[sessionKey] = now;
+        }
+
+        TabletSpeechAck ack;
+        try
+        {
+            bool IsCurrentSession(string? liveSessionId) => state.IsTaskIdentityCurrent(
+                identity,
+                sessionKey,
+                liveSessionId,
+                requireLiveSession: source is IAuthoritativeSessionSource);
+
+            ack = await speech.RequestHintAsync(role.DisplayName, IsCurrentSession);
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                if (previous.HasValue)
+                {
+                    _last[sessionKey] = previous.Value;
+                }
+                else
+                {
+                    _last.Remove(sessionKey);
+                }
+            }
+
+            throw;
+        }
+
+        if (ack.Outcome is not (TabletSpeechOutcome.Accepted or TabletSpeechOutcome.Proposed))
+        {
+            lock (_gate)
+            {
+                if (previous.HasValue)
+                {
+                    _last[sessionKey] = previous.Value;
+                }
+                else
+                {
+                    _last.Remove(sessionKey);
+                }
+            }
+        }
+
+        return ack.Outcome switch
+        {
+            TabletSpeechOutcome.Accepted => new TabletSayResult(TabletSayCode.Accepted, 202, "ACCEPTED", "已请求提示", ack.Completion),
+            TabletSpeechOutcome.Busy => new TabletSayResult(TabletSayCode.Busy, 409, "BUSY", "主持正在回应", Task.CompletedTask),
+            TabletSpeechOutcome.NoSession => new TabletSayResult(TabletSayCode.NotReady, 409, "NOT_READY", "电脑还没有开始本局。", Task.CompletedTask),
+            TabletSpeechOutcome.NoModel => new TabletSayResult(TabletSayCode.NotReady, 409, "NOT_READY", "电脑还没有选好主持模型。", Task.CompletedTask),
+            TabletSpeechOutcome.StaleSession => Stale(),
+            _ => new TabletSayResult(TabletSayCode.NotReady, 409, "NOT_READY", "电脑还没有开始本局。", Task.CompletedTask),
+        };
+    }
+
     private static TabletSayResult Stale() => new(TabletSayCode.StaleSession, 409, "STALE_SESSION",
         "对局或角色已变化，请重新同步后再发言。", Task.CompletedTask);
 

@@ -287,4 +287,72 @@ describe('Rich Chat Blocks 数据契约、SSE 与 AppState 状态', () => {
     expect(state.page).toBe(5);
     state.dispose();
   });
+
+  test('requestHint 向 /tablet/hint 提交权威身份并在未认领或忙碌时拒绝', async () => {
+    const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      const url = new URL(input);
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      if (init?.method === 'POST') posted.push({ path: url.pathname, body });
+
+      if (url.pathname === '/tablet/catalog') {
+        return jsonResponse({
+          storyTitle: '测试本',
+          storyState: 'Ready',
+          generation: 2,
+          sessionId: 's-hint',
+          roles: [{ roleId: 'role-1', displayName: '角色1' }],
+          cards: [],
+          claimedRoles: ['role-1'],
+          mine: 'role-1',
+          isAdmin: false,
+        });
+      }
+      if (url.pathname === '/tablet/role/book') {
+        return jsonResponse({ roleId: 'role-1', storyTitle: '测试本', chapters: [], sourcePageCount: 1, openedPages: 1 });
+      }
+      if (url.pathname === '/tablet/role/progress') return jsonResponse({});
+      if (url.pathname === '/tablet/public') {
+        return jsonResponse({ sessionId: 's-hint', generation: 2, messages: [], nextSequence: 0, host: { busy: false, speaking: false } });
+      }
+      if (url.pathname === '/tablet/ui') {
+        return jsonResponse({ sessionId: 's-hint', contentGeneration: 2, phaseId: 'p1', revision: 1, phaseTitle: '第一幕', phases: [], controls: [] });
+      }
+      if (url.pathname === '/tablet/floor') return jsonResponse({ generation: 2, version: 1, queue: [] });
+      if (url.pathname === '/tablet/whisper') {
+        return jsonResponse({ sessionId: 's-hint', generation: 2, roleId: 'role-1', messages: [] });
+      }
+      if (url.pathname === '/tablet/hint') {
+        return jsonResponse({ ok: true, code: 'ACCEPTED', message: '已请求提示' }, 202);
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const state = new AppState();
+    state.api = new TabletApi('http://pc:5188/', 'dev-1', fetchImpl, 'sec-1');
+
+    // 未认领角色时直接拦截
+    const noRole = await state.requestHint();
+    expect(noRole.ok).toBe(false);
+    expect(posted).toHaveLength(0);
+
+    state.stage = 'waitingStory';
+    await state.poll();
+
+    const okRes = await state.requestHint();
+    expect(okRes).toEqual({ ok: true, message: '已请求提示' });
+    expect(state.hostBusy).toBe(true);
+    expect(posted).toEqual([
+      {
+        path: '/tablet/hint',
+        body: { sessionId: 's-hint', generation: 2, roleId: 'role-1' },
+      },
+    ]);
+
+    // 忙碌期间再次点击被拦截
+    const busyRes = await state.requestHint();
+    expect(busyRes.ok).toBe(false);
+    expect(posted).toHaveLength(1);
+    state.dispose();
+  });
 });

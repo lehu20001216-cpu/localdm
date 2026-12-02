@@ -1,8 +1,17 @@
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
 using System.Text.Json;
+using LocalDm.App.PcUi;
+using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
+using LocalDm.Core.Ports;
+using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
+using LocalDm.Tablet;
 using Microsoft.Data.Sqlite;
 
 namespace LocalDm.Tests;
@@ -441,5 +450,480 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         {
             Phases = [actOne, actTwo, .. basePackage.Phases.Skip(2)],
         };
+    }
+
+    // ── ⑤ 端到端接线：HostViewModel + PC 路由 + 平板 /tablet/hint ──
+
+    [Fact]
+    public async Task HostViewModel_injects_current_phase_progress_and_persists_silent_updates()
+    {
+        var package = TwoActPackage();
+        using var fixture = await CreateHostFixtureAsync(package, autoRead: true);
+        var host = fixture.Host;
+        var sessionId = host.Session.Session!.SessionId;
+        var ct = TestContext.Current.CancellationToken;
+
+        // 预先在第一幕节点放一条 1 档提示记录；第二幕放一条同类型记录以验证隔离
+        await fixture.Store.UpsertCheckpointProgressAsync(
+            sessionId,
+            new CheckpointProgress("phase-read", "act1-cp1", CheckpointStatus.Untouched, 1, DateTimeOffset.UtcNow),
+            ct);
+
+        // 先放一个待确认提议，验证后续只带〔记进度：…〕的回复不会误清它
+        fixture.Gateway.NextReply = "可以先倒计时。\n〔提议：倒计时|分钟=2〕";
+        host.InputText = "先开两分钟倒计时";
+        await host.SendAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.True(host.HasPendingCorrection);
+
+        // 第二轮玩家汇报进度：模型回复带〔记进度：id=act1-cp1|state=off_track〕
+        fixture.Tts.SpokenTexts.Clear();
+        fixture.Gateway.NextReply = "好的，我记下你们目前的思路了。\n〔记进度：id=act1-cp1|state=off_track〕";
+        host.InputText = "我们怀疑凶手在花园里";
+        await host.SendAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+
+        // 1) 上下文仅含当前阶段暗表与进度，不含第二幕
+        var lastPrompt = string.Join("\n", fixture.Gateway.Requests[^1].Messages.Select(m => m.Content));
+        Assert.Contains("ACT1-RULE", lastPrompt, StringComparison.Ordinal);
+        Assert.Contains("已给提示：1 档", lastPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("ACT2-RULE", lastPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("act2-spoiler", lastPrompt, StringComparison.Ordinal);
+
+        // 2) 〔记进度：…〕静默落盘且保留已有 HintLevelGiven=1，不弹确认卡、不上屏、不进 TTS/记忆、不误清未确认提议
+        Assert.True(host.HasPendingCorrection);
+        Assert.Equal(["好的，我记下你们目前的思路了。"], fixture.Tts.SpokenTexts);
+        var latestReply = host.Messages.Last(m => m.IsModelReply);
+        Assert.Equal("好的，我记下你们目前的思路了。", latestReply.Text);
+        Assert.DoesNotContain("记进度", latestReply.Text, StringComparison.Ordinal);
+
+        var stored = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
+        Assert.Equal("phase-read", stored.PhaseId);
+        Assert.Equal("act1-cp1", stored.CheckpointId);
+        Assert.Equal(CheckpointStatus.OffTrack, stored.Status);
+        Assert.Equal(1, stored.HintLevelGiven);
+
+        var conversation = await fixture.Store.LoadDmConversationAsync(sessionId, ct);
+        Assert.NotNull(conversation);
+        Assert.DoesNotContain(conversation!.Turns, t => t.Content.Contains("记进度", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RequestProgressiveHintAsync_walks_tiers_persists_level_and_handles_exhaustion_and_failure()
+    {
+        var package = TwoActPackage();
+        using var fixture = await CreateHostFixtureAsync(package, autoRead: true);
+        var host = fixture.Host;
+        var sessionId = host.Session.Session!.SessionId;
+        var ct = TestContext.Current.CancellationToken;
+
+        // 先模拟一次模型失败：失败时 HintLevelGiven 不能递增
+        fixture.Gateway.FailNext = true;
+        await host.RequestProgressiveHintAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Empty(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
+
+        // 第 1 档（轻提示）
+        fixture.Gateway.NextReply = "可以留意门边留下的脚印。";
+        await host.RequestProgressiveHintAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Contains("ACT1-LIGHT", fixture.Gateway.Requests[^1].Messages.Last().Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("ACT1-MEDIUM", fixture.Gateway.Requests[^1].Messages.Last().Content, StringComparison.Ordinal);
+        Assert.Contains("可以留意门边留下的脚印。", fixture.Tts.SpokenTexts);
+        var after1 = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
+        Assert.Equal(1, after1.HintLevelGiven);
+
+        // 第 2 档（中提示）
+        fixture.Gateway.NextReply = "脚印指向书房窗口。";
+        await host.RequestProgressiveHintAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Contains("ACT1-MEDIUM", fixture.Gateway.Requests[^1].Messages.Last().Content, StringComparison.Ordinal);
+        var after2 = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
+        Assert.Equal(2, after2.HintLevelGiven);
+
+        // 第 3 档（重提示）
+        fixture.Gateway.NextReply = "窗锁是从里面反锁的。";
+        await host.RequestProgressiveHintAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Contains("ACT1-HEAVY", fixture.Gateway.Requests[^1].Messages.Last().Content, StringComparison.Ordinal);
+        var after3 = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
+        Assert.Equal(3, after3.HintLevelGiven);
+
+        // 已无可用提示：不再调模型，给出中性回复
+        var requestsBefore = fixture.Gateway.Requests.Count;
+        await host.RequestProgressiveHintAsync();
+        Assert.Equal(requestsBefore, fixture.Gateway.Requests.Count);
+        Assert.Contains(host.Messages, m => m.Text == "当前环节暂时没有更多提示");
+    }
+
+    [Fact]
+    public async Task PlaySpoilerCue_requires_manual_confirmation_and_handles_missing_cue_neutrally()
+    {
+        var package = TwoActPackage();
+        var actOneWithSpoiler = package.Phases[0] with
+        {
+            AudioCues =
+            [
+                new PhaseAudioCue("act1-bgm", "bgm", "audio/act1-bgm.mp3"),
+                new PhaseAudioCue("act1-spoiler", "spoiler", "audio/act1-spoiler.mp3", "确认后播放"),
+            ],
+        };
+        package = package with { Phases = [actOneWithSpoiler, .. package.Phases.Skip(1)] };
+
+        using var fixture = await CreateHostFixtureAsync(package, autoRead: false);
+        var host = fixture.Host;
+
+        fixture.Gateway.NextReply = "这段录音可以放给玩家听。\n〔提议：播音频|id=act1-spoiler〕";
+        host.InputText = "可以放真相录音了吗";
+        await host.SendAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+
+        // 确认前绝不自动投递到 ShowControlBus
+        Assert.True(host.HasPendingCorrection);
+        Assert.Empty(fixture.Bus.Published);
+
+        host.ConfirmCorrectionCommand.Execute(null);
+        var published = Assert.Single(fixture.Bus.Published);
+        Assert.Equal(ShowControlCueKind.Sfx, published.Kind);
+        Assert.Equal("audio/act1-spoiler.mp3", published.Target);
+        Assert.False(host.HasPendingCorrection);
+
+        // 找不到 cueId 时中性提示，不崩溃也不投递
+        fixture.Gateway.NextReply = "尝试播放未知音频。\n〔提议：播音频|id=unknown-cue〕";
+        host.InputText = "放不存在的音频";
+        await host.SendAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.True(host.HasPendingCorrection);
+
+        host.ConfirmCorrectionCommand.Execute(null);
+        Assert.Single(fixture.Bus.Published);
+        Assert.Contains("未找到", host.Status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PcShellCommandRouter_and_PcIpcGuard_expose_and_dispatch_request_hint()
+    {
+        var package = TwoActPackage();
+        using var fixture = await CreateHostFixtureAsync(package, autoRead: false, startSession: false);
+        var library = new LibraryViewModel(Path.Combine(_root, "packages"));
+        var settingsStore = new SettingsStore(Path.Combine(_root, "settings.json"), _root);
+        var setup = new SetupViewModel(settingsStore, fixture.Gateway, fixture.Tts, fixture.Director);
+        var shell = new ShellViewModel(library, setup, fixture.Host);
+        var router = new PcShellCommandRouter(shell);
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+
+        // 未开始（Prepared）时不暴露 host.request-hint
+        var prepared = router.Snapshot();
+        Assert.DoesNotContain(prepared.Host.Actions, a => a.Command == "host.request-hint");
+
+        // 开始对局后暴露「要一条提示」
+        await fixture.Host.Session.ExecuteAsync(GameCommandType.Start);
+        await WaitUntilAsync(() => !fixture.Host.IsBusy);
+
+        var playing = router.Snapshot();
+        var hintAction = Assert.Single(playing.Host.Actions, a => a.Command == "host.request-hint");
+        Assert.Equal("要一条提示", hintAction.Label);
+        Assert.True(hintAction.Enabled);
+
+        var ipcOk = guard.TryAccept(
+            PcIpcGuard.DocumentUri,
+            PcIpcGuard.DocumentUri,
+            playing.Session.Revision,
+            JsonSerializer.Serialize(new
+            {
+                version = 1,
+                requestId = Guid.NewGuid(),
+                epoch,
+                revision = playing.Session.Revision,
+                command = "host.request-hint",
+                payload = new { },
+            }),
+            out var request,
+            out _);
+        Assert.True(ipcOk);
+        Assert.Equal(PcCommand.HostRequestHint, request!.Command);
+
+        fixture.Gateway.NextReply = "PC 端触发的轻提示。";
+        var receipt = router.Dispatch(request);
+        Assert.NotNull(receipt);
+        await WaitUntilAsync(() => !fixture.Host.IsBusy);
+        Assert.Contains(fixture.Host.Messages, m => m.Text == "PC 端触发的轻提示。");
+    }
+
+    [Fact]
+    public async Task Tablet_hint_endpoint_enforces_role_cooldown_and_broadcasts_to_public_and_tts()
+    {
+        var package = TwoActPackage();
+        using var fixture = await CreateHostFixtureAsync(package, autoRead: true);
+        var host = fixture.Host;
+        var sessionId = host.Session.Session!.SessionId;
+        var ct = TestContext.Current.CancellationToken;
+
+        var content = new HintTestTabletContent(package);
+        var feedSource = new HintTestPublicFeedSource(fixture.Store, host);
+        var speechBridge = new HintTestTabletSpeechBridge(host);
+        var time = new SteppingTimeProvider();
+        var contentRoot = Path.Combine(_root, "tablet-hint");
+        Directory.CreateDirectory(contentRoot);
+
+        await using var app = TabletWebHost.Create(
+            content,
+            feedSource,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            contentRoot,
+            speech: speechBridge,
+            time: time);
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        using var client = new HttpClient(new HttpClientHandler { UseCookies = true })
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+        };
+        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "hinttabletdevice123456");
+
+        // 未认领角色请求 /tablet/hint -> 403 NO_ROLE
+        var noRoleResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
+        Assert.Equal(HttpStatusCode.Forbidden, noRoleResp.StatusCode);
+
+        // 认领角色后请求 /tablet/hint -> 202 ACCEPTED，且提示上公屏并朗读
+        var roleId = package.Roles[0].RoleId;
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(roleId)}", null, ct)).StatusCode);
+
+        fixture.Gateway.NextReply = "平板请求的轻提示内容。";
+        var okResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
+        Assert.Equal(HttpStatusCode.Accepted, okResp.StatusCode);
+
+        // 冷却期内防连点 -> 429 TOO_FAST（不触发第二次请求）
+        var fastResp = await client.PostAsJsonAsync("/tablet/hint", new { }, ct);
+        Assert.True(fastResp.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Conflict);
+
+        await WaitUntilAsync(() => !host.IsBusy);
+        await WaitUntilAsync(async () =>
+            (await fixture.Store.ReadPublicMessagesAsync(sessionId, 0, 50, ct)).Any(m => m.Text == "平板请求的轻提示内容。"));
+
+        Assert.Contains("平板请求的轻提示内容。", fixture.Tts.SpokenTexts);
+        var stored = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
+        Assert.Equal(1, stored.HintLevelGiven);
+    }
+
+    private async Task<HintHostFixture> CreateHostFixtureAsync(
+        ScriptPackage package,
+        bool autoRead,
+        bool startSession = true)
+    {
+        var dbRoot = Path.Combine(_root, "host-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dbRoot);
+        var store = new SessionStore(Path.Combine(dbRoot, "sessions.db"));
+        var ct = TestContext.Current.CancellationToken;
+        await store.InitializeAsync(ct);
+
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = autoRead };
+        var gateway = new RecordingGateway();
+        var tts = new RecordingSilentTts();
+        var bus = new RecordingShowControlBus();
+        var director = new HostDirector(gateway, tts, bus);
+        var host = new HostViewModel(
+            director,
+            () => settings,
+            new HostIntentRouter(),
+            new CommandDispatcher(store),
+            store,
+            tts,
+            showControlBus: bus);
+
+        await host.LoadPackageAsync(package);
+        if (startSession)
+        {
+            await host.Session.ExecuteAsync(GameCommandType.Start);
+            await WaitUntilAsync(() => !host.IsBusy);
+            // 清空开场自动播报产生的记忆/TTS，专注测当前断言
+            tts.SpokenTexts.Clear();
+            gateway.Requests.Clear();
+        }
+
+        return new HintHostFixture(dbRoot, host, store, gateway, tts, bus, director);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 150 && !condition(); i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(condition(), "等待异步状态变化超时。");
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        for (var i = 0; i < 150 && !await condition(); i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(await condition(), "等待异步条件超时。");
+    }
+
+    private sealed class HintHostFixture(
+        string root,
+        HostViewModel host,
+        SessionStore store,
+        RecordingGateway gateway,
+        RecordingSilentTts tts,
+        RecordingShowControlBus bus,
+        HostDirector director) : IDisposable
+    {
+        public HostViewModel Host { get; } = host;
+        public SessionStore Store { get; } = store;
+        public RecordingGateway Gateway { get; } = gateway;
+        public RecordingSilentTts Tts { get; } = tts;
+        public RecordingShowControlBus Bus { get; } = bus;
+        public HostDirector Director { get; } = director;
+
+        public void Dispose()
+        {
+            Host.Dispose();
+            Store.Dispose();
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    private sealed class RecordingShowControlBus : IShowControlBus
+    {
+        public List<ShowControlCue> Published { get; } = [];
+        public bool TryPublish(ShowControlCue cue) { Published.Add(cue); return true; }
+        public IDisposable Subscribe(Action<ShowControlCue> subscriber) => new NoopDisposable();
+        private sealed class NoopDisposable : IDisposable { public void Dispose() { } }
+    }
+
+    private sealed class RecordingGateway : IMagpieGateway
+    {
+        public List<MagpieCompletionRequest> Requests { get; } = [];
+        public string NextReply { get; set; } = "默认测试回复。";
+        public bool FailNext { get; set; }
+
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["test-model"]);
+
+        public async IAsyncEnumerable<MagpieStreamChunk> StreamAsync(
+            MagpieCompletionRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            await Task.Yield();
+            if (FailNext)
+            {
+                FailNext = false;
+                yield return new MagpieStreamChunk(string.Empty);
+                yield break;
+            }
+
+            yield return new MagpieStreamChunk(NextReply);
+        }
+
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(NextReply);
+        }
+    }
+
+    private sealed class RecordingSilentTts : ITtsService
+    {
+        public bool IsSpeaking => false;
+        public List<string> SpokenTexts { get; } = [];
+        public IReadOnlyList<TtsVoice> GetChineseVoices() => [new TtsVoice { Name = "测试音色", Culture = "zh-CN" }];
+        public Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
+        {
+            SpokenTexts.Add(item.SafeText);
+            return Task.CompletedTask;
+        }
+        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public void Stop() { }
+    }
+
+    private sealed class HintTestTabletContent(ScriptPackage package) : ITabletContent
+    {
+        public string StoryTitle => package.Title;
+        public IReadOnlyList<TabletRole> Roles { get; } = package.Roles
+            .Select(r => new TabletRole(r.RoleId, r.RoleId))
+            .ToArray();
+        public IReadOnlyList<TabletCatalogItem> Cards => [];
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } = package.Roles.ToDictionary(
+            r => r.RoleId,
+            r => new RoleBookText
+            {
+                RoleId = r.RoleId,
+                Chapters = [],
+                SourcePageAssetIds = [],
+                Confidence = new RoleBookTextConfidence { TotalBlocks = 0, EmptyOrSuspectBlocks = 0, HasSourcePages = false },
+            },
+            StringComparer.Ordinal);
+
+        public bool TryGetCardImage(string cardId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure)
+        {
+            bytes = [];
+            contentType = "application/octet-stream";
+            failure = TabletQueryFailure.NotFound;
+            return false;
+        }
+
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType)
+        {
+            bytes = [];
+            contentType = "application/octet-stream";
+            return false;
+        }
+    }
+
+    private sealed class HintTestPublicFeedSource(IPublicMessageFeed feed, HostViewModel host) : IPublicFeedSource, IAuthoritativeSessionSource
+    {
+        public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken) =>
+            Task.FromResult(action(host.Session.Session?.SessionId ?? string.Empty));
+
+        public async Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken)
+        {
+            var session = host.Session.Session;
+            if (session is null)
+            {
+                return new PublicFeedSnapshot { SessionId = string.Empty, Messages = [], NextSequence = after };
+            }
+
+            var messages = await feed.ReadPublicMessagesAsync(session.SessionId, after, 200, cancellationToken);
+            var next = messages.Count > 0 ? messages[^1].Sequence : after;
+            return new PublicFeedSnapshot
+            {
+                SessionId = session.SessionId,
+                PhaseId = session.CurrentPhaseId ?? string.Empty,
+                PhaseTitle = host.Session.PhaseTitle,
+                Messages = messages,
+                NextSequence = next,
+            };
+        }
+    }
+
+    private sealed class HintTestTabletSpeechBridge(HostViewModel host) : ITabletSpeech
+    {
+        public bool IsBusy => host.IsBusy;
+        public bool IsSpeaking => host.IsSpeaking;
+        public Task<TabletSpeechAck> SubmitAsync(string roleName, string text) =>
+            Task.FromResult(host.SubmitTabletSpeech(roleName, text));
+        public Task<TabletSpeechAck> SubmitAsync(string roleName, string text, Func<string?, bool> isCurrent) =>
+            Task.FromResult(isCurrent(host.Session.Session?.SessionId)
+                ? host.SubmitTabletSpeech(roleName, text)
+                : TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession));
+        public Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent) =>
+            Task.FromResult(isCurrent(host.Session.Session?.SessionId)
+                ? host.SubmitTabletHint(roleName)
+                : TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession));
+        public bool StopSpeaking() => host.StopSpeakingForTablet();
+    }
+
+    private sealed class SteppingTimeProvider : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now += delta;
     }
 }

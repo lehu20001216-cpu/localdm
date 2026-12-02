@@ -36,6 +36,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly ISessionStore? _store;
     private readonly SessionViewModel _session;
     private readonly ITtsService? _tts;
+    private readonly IShowControlBus? _showControlBus;
     private readonly IDisposable? _showControlSubscription;
     private readonly SemaphoreSlim _conversationSaveGate = new(1, 1);
     private readonly ProactiveDirector? _proactiveDirector;
@@ -91,6 +92,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         { Kind: HostProposalKind.AdvancePhase } => "DM 提议：推进到下一环节。",
         { Kind: HostProposalKind.ReleaseMaterial, MaterialId: { } id } => $"DM 提议：发放材料「{id}」。",
         { Kind: HostProposalKind.StartCountdown, Minutes: { } minutes } => $"DM 提议：开始 {minutes} 分钟倒计时。",
+        { Kind: HostProposalKind.PlaySpoilerCue, CueId: { } cueId } => $"DM 提议：播放剧透音频「{cueId}」。",
         _ => string.Empty,
     };
     public string CountdownStatus
@@ -131,6 +133,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _dispatcher = dispatcher;
         _store = store;
         _tts = tts;
+        _showControlBus = showControlBus;
         _onVoiceChanged = onVoiceChanged;
         _dictation = dictation;
         if (showControlBus is not null && tts is IShowControlCueConsumer cueConsumer)
@@ -224,6 +227,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         AskRulesCommand = new RelayCommand(
             () => AskAsync("请再说明一次当前环节的规则。"),
             () => !IsBusy && ShowSuggestions,
+            allowReentry: true);
+        RequestHintCommand = new RelayCommand(
+            RequestProgressiveHintAsync,
+            () => !IsBusy && CanRequestHint,
             allowReentry: true);
         ShowMaterialsCommand = new RelayCommand(() => { ShowPublicHandbook = false; ShowMaterials = true; return Task.CompletedTask; });
         ShowPublicHandbookCommand = new RelayCommand(() => { ShowMaterials = false; ShowPublicHandbook = true; return Task.CompletedTask; });
@@ -484,6 +491,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         && _session.Projection is not null
         && _session.SessionStateText != nameof(SessionState.Prepared);
 
+    /// <summary>是否处于可要提示的对局中（不限忙碌状态，供按钮显隐使用）。</summary>
+    public bool CanRequestHint =>
+        _session.Projection is not null
+        && _session.SessionStateText != nameof(SessionState.Prepared);
+
     private bool _showPublicHandbook;
 
     /// <summary>主区当前显示哪一屏：对话、公开材料/复盘或公开流程手册。</summary>
@@ -560,6 +572,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public RelayCommand AskStatusCommand { get; }
 
     public RelayCommand AskRulesCommand { get; }
+
+    public RelayCommand RequestHintCommand { get; }
 
     public RelayCommand ShowMaterialsCommand { get; }
 
@@ -645,6 +659,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         OpeningSpeechCommand.RaiseCanExecuteChanged();
         AskStatusCommand.RaiseCanExecuteChanged();
         AskRulesCommand.RaiseCanExecuteChanged();
+        RequestHintCommand.RaiseCanExecuteChanged();
         CompactCommand.RaiseCanExecuteChanged();
         foreach (var message in Messages)
         {
@@ -1032,6 +1047,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasPublicHandbook));
         OnPropertyChanged(nameof(ShowOpeningSpeech));
         OnPropertyChanged(nameof(ShowSuggestions));
+        OnPropertyChanged(nameof(CanRequestHint));
+        RequestHintCommand.RaiseCanExecuteChanged();
         OnPropertyChanged(nameof(HasConversation));
     }
 
@@ -1336,6 +1353,137 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return new TabletSpeechAck(TabletSpeechOutcome.Accepted, AskCoreAsync(signed, attachedCards: verifiedCards));
     }
 
+    /// <summary>平板玩家请求一条渐进提示：同步接单并占住忙碌闸，不等整轮生成结束。</summary>
+    public TabletSpeechAck SubmitTabletHint(string roleName)
+    {
+        CancelProactiveAndYield();
+
+        if (IsBusy)
+        {
+            return TabletSpeechAck.Rejected(TabletSpeechOutcome.Busy);
+        }
+
+        if (_session.Package is null || _session.Session is null || _session.SessionStateText == nameof(SessionState.Prepared))
+        {
+            return TabletSpeechAck.Rejected(TabletSpeechOutcome.NoSession);
+        }
+
+        var settings = _settingsProvider();
+        if (string.IsNullOrWhiteSpace(settings.ModelId))
+        {
+            return TabletSpeechAck.Rejected(TabletSpeechOutcome.NoModel);
+        }
+
+        return new TabletSpeechAck(TabletSpeechOutcome.Accepted, RequestProgressiveHintAsync());
+    }
+
+    /// <summary>
+    /// 显式「要一条提示」：从当前阶段暗表按必过优先、轻→中→重逐档选 1 条提示；
+    /// 没有可用提示时给出中性回复「当前环节暂时没有更多提示」；命中并成功生成后持久化该节点 HintLevelGiven。
+    /// </summary>
+    public async Task RequestProgressiveHintAsync()
+    {
+        CancelProactiveAndYield();
+
+        if (IsBusy)
+        {
+            Status = "上一段播报还没结束，暂时不能要提示。";
+            AppendLocalHint("上一段播报还没结束，这一轮要提示跳过了；文字与进度都已保留。");
+            return;
+        }
+
+        var package = _session.Package;
+        var session = _session.Session;
+        if (package is null || session is null)
+        {
+            AppendHost("还没有装载剧本。请先从剧本库选一本。", fromModel: false);
+            Status = "还没有装载剧本。";
+            return;
+        }
+
+        if (_session.SessionStateText == nameof(SessionState.Prepared))
+        {
+            AppendLocalHint("请先开始这一局，再要提示。");
+            return;
+        }
+
+        var currentPhase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
+        if (currentPhase is null)
+        {
+            Status = "当前环节暂时没有更多提示";
+            AppendHost("当前环节暂时没有更多提示", fromModel: false);
+            return;
+        }
+
+        var token = ++_generation;
+        IsGenerating = true;
+        _session.SetNarrationBusy(true);
+        var enteredTurn = false;
+        try
+        {
+            var progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, currentPhase.PhaseId, CancellationToken.None);
+            if (token != _generation)
+            {
+                return;
+            }
+
+            var selection = PhaseHintSelector.SelectNextHint(currentPhase, progressMap);
+            if (selection is null)
+            {
+                Status = "当前环节暂时没有更多提示";
+                AppendHost("当前环节暂时没有更多提示", fromModel: false);
+                return;
+            }
+
+            var settings = _settingsProvider();
+            if (string.IsNullOrWhiteSpace(settings.ModelId))
+            {
+                AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
+                Status = "未选择 model ID。";
+                return;
+            }
+
+            var system = HostNarration.BuildSystemPrompt(package);
+            var messages = HostNarration.BuildHintMessages(package, session, selection, _conversation, settings.ModelId, progressMap);
+            if (ContextBudget.UsageRatio(_conversation, system, messages[^1].Content, settings.ContextWindowTokens) >= ContextBudget.AutoCompactRatio)
+            {
+                if (!await CompactAsync(package, system, messages[^1].Content, settings.ContextWindowTokens, manual: false, token: token, selectedSettings: settings))
+                {
+                    return;
+                }
+
+                session = _session.Session ?? session;
+                currentPhase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId) ?? currentPhase;
+                messages = HostNarration.BuildHintMessages(package, session, selection, _conversation, settings.ModelId, progressMap);
+                IsGenerating = true;
+                _session.SetNarrationBusy(true);
+            }
+
+            if (token != _generation)
+            {
+                return;
+            }
+
+            enteredTurn = true;
+            await RunTurnAsync(
+                messages,
+                "正在请本机模型组织提示…",
+                AskPipeline,
+                $"【要一条提示】环节「{currentPhase.Title}」",
+                token,
+                settings,
+                onReplyPersisted: () => PersistCheckpointHintLevelAsync(session.SessionId, selection));
+        }
+        finally
+        {
+            if (!enteredTurn && token == _generation)
+            {
+                IsGenerating = false;
+                _session.SetNarrationBusy(false);
+            }
+        }
+    }
+
     /// <summary>读取指定角色自己的私聊历史，不接触公屏消息与备忘。</summary>
     public async Task<IReadOnlyList<PrivateMessage>> ReadWhispersAsync(
         string sessionId,
@@ -1635,7 +1783,16 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         MagpieCompletion? completion = null;
         try
         {
-            var messages = HostNarration.BuildAskMessages(package, session, prompt, _conversation, settings.ModelId);
+            var currentPhase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
+            var progressMap = currentPhase?.Checkpoints is { Count: > 0 }
+                ? await ReadCheckpointProgressMapAsync(session.SessionId, session.CurrentPhaseId, run.Token)
+                : null;
+            if (run.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var messages = HostNarration.BuildAskMessages(package, session, prompt, _conversation, settings.ModelId, checkpointProgress: progressMap);
             completion = await _thoughtReservoir.ForecastAsync(
                 token => _director.GenerateProactiveAsync(
                     settings.ModelId,
@@ -2074,24 +2231,34 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var settings = selectedSettings ?? _settingsProvider();
         var window = settings.ContextWindowTokens;
         var system = HostNarration.BuildSystemPrompt(package);
-
-        string NextUserMessage() => intent is { } asked
-            ? HostNarration.BuildIntentUserMessage(package, session, asked, _conversation.Memo, settings.ModelId)
-            : HostNarration.BuildAskUserMessage(package, session, userText!, _conversation.Memo, settings.ModelId, attachedCards);
-
-        if (ContextBudget.UsageRatio(_conversation, system, NextUserMessage(), window) >= ContextBudget.AutoCompactRatio)
+        var progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, session.CurrentPhaseId, CancellationToken.None);
+        if (token != _generation)
         {
-            if (!await CompactAsync(package, system, NextUserMessage(), window, manual: false, token: token, selectedSettings: settings, reasoningEffort: reasoningEffort))
+            return null;
+        }
+
+        string NextUserMessage(Session currentSession, IReadOnlyDictionary<string, CheckpointProgress>? currentProgress) => intent is { } asked
+            ? HostNarration.BuildIntentUserMessage(package, currentSession, asked, _conversation.Memo, settings.ModelId, currentProgress)
+            : HostNarration.BuildAskUserMessage(package, currentSession, userText!, _conversation.Memo, settings.ModelId, attachedCards, currentProgress);
+
+        if (ContextBudget.UsageRatio(_conversation, system, NextUserMessage(session, progressMap), window) >= ContextBudget.AutoCompactRatio)
+        {
+            if (!await CompactAsync(package, system, NextUserMessage(session, progressMap), window, manual: false, token: token, selectedSettings: settings, reasoningEffort: reasoningEffort))
             {
                 return null;
             }
 
             session = _session.Session ?? session;
+            progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, session.CurrentPhaseId, CancellationToken.None);
+            if (token != _generation)
+            {
+                return null;
+            }
         }
 
         return intent is { } asked
-            ? HostNarration.BuildMessages(package, session, asked, _conversation, settings.ModelId)
-            : HostNarration.BuildAskMessages(package, session, userText!, _conversation, settings.ModelId, attachedCards);
+            ? HostNarration.BuildMessages(package, session, asked, _conversation, settings.ModelId, progressMap)
+            : HostNarration.BuildAskMessages(package, session, userText!, _conversation, settings.ModelId, attachedCards, progressMap);
     }
 
     /// <summary>
@@ -2266,7 +2433,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string thinkingTitle,
         string[] pipeline,
         string memoryUserText,
-        int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null)
+        int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null,
+        Func<Task>? onReplyPersisted = null)
     {
         var settings = selectedSettings ?? _settingsProvider();
 
@@ -2379,12 +2547,23 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             var extraction = HostReplyProtocol.Extract(streamResult.FullText);
+            if (extraction.ProgressUpdates.Count > 0
+                && _session.Package is { } activePackage
+                && _session.Session is { } activeSession)
+            {
+                await PersistCheckpointProgressUpdatesAsync(activePackage, activeSession, extraction.ProgressUpdates);
+                if (token != _generation)
+                {
+                    return;
+                }
+            }
+
             var shown = StreamingSentenceSplitter.StripControlTags(extraction.Text);
             var proposal = extraction.Proposal;
-            var hadProtocolLine = extraction.HadProtocolLine;
-            if (string.IsNullOrWhiteSpace(shown) && proposal is null && extraction.Blocks.Count == 0 && hadProtocolLine)
+            var hadProposalLine = extraction.HadProposalLine;
+            if (string.IsNullOrWhiteSpace(shown) && proposal is null && extraction.Blocks.Count == 0 && extraction.HadProtocolLine)
             {
-                OfferProposal(null, hadProtocolLine);
+                OfferProposal(null, hadProposalLine);
                 if (streamingMessage is not null)
                 {
                     Messages.Remove(streamingMessage);
@@ -2395,7 +2574,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var reply = string.IsNullOrWhiteSpace(shown)
                 ? (proposal is not null ? "好的，请在电脑上确认。" : "请查看以下线索。")
                 : shown;
-            var proposalAccepted = OfferProposal(proposal, hadProtocolLine);
+            var proposalAccepted = OfferProposal(proposal, hadProposalLine);
 
             var rawRichBlocks = new List<ChatMessageBlock>(extraction.Blocks);
             if (proposal is not null && proposalAccepted)
@@ -2446,6 +2625,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             if (token != _generation)
             {
                 return;
+            }
+
+            if (onReplyPersisted is not null)
+            {
+                await onReplyPersisted();
+                if (token != _generation)
+                {
+                    return;
+                }
             }
 
             if (!settings.AutoRead)
@@ -2529,6 +2717,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             && proposal.MaterialId is { } materialId
             && _session.PendingMaterials.Any(pending => string.Equals(pending, materialId, StringComparison.Ordinal)),
         HostProposalKind.StartCountdown => proposal.Minutes is >= 1 and <= 120,
+        HostProposalKind.PlaySpoilerCue => _session.Session is not null
+            && !string.IsNullOrWhiteSpace(proposal.CueId),
         _ => false,
     };
 
@@ -2571,6 +2761,41 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 StartCountdown(minutes);
                 Status = "本机倒计时已启动；主持流程可继续。";
                 break;
+            case HostProposalKind.PlaySpoilerCue when proposal.CueId is { } cueId:
+                PlaySpoilerCue(cueId);
+                break;
+        }
+    }
+
+    private void PlaySpoilerCue(string cueId)
+    {
+        var currentPhase = _session.Package?.Phases.FirstOrDefault(p => p.PhaseId == _session.Session?.CurrentPhaseId);
+        var cue = currentPhase?.AudioCues?.FirstOrDefault(c => string.Equals(c.CueId, cueId, StringComparison.Ordinal));
+        if (cue is null || string.IsNullOrWhiteSpace(cue.RelativePath))
+        {
+            Status = $"当前环节未找到音频「{cueId}」。";
+            AppendLocalHint($"当前环节未找到可播放的音频「{cueId}」。");
+            return;
+        }
+
+        if (_showControlBus is null)
+        {
+            Status = $"当前音频通道未就绪，未能播放「{cueId}」。";
+            AppendLocalHint($"当前音频通道未就绪，未能播放「{cueId}」。");
+            return;
+        }
+
+        var kind = string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
+            ? ShowControlCueKind.Bgm
+            : ShowControlCueKind.Sfx;
+        if (_showControlBus.TryPublish(new ShowControlCue(kind, cue.RelativePath)))
+        {
+            Status = $"已触发播放音频「{cueId}」。";
+        }
+        else
+        {
+            Status = $"当前音频队列已关闭，未能播放「{cueId}」。";
+            AppendLocalHint(Status);
         }
     }
 
@@ -3082,9 +3307,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(SessionSummary));
             OnPropertyChanged(nameof(ShowOpeningSpeech));
             OnPropertyChanged(nameof(ShowSuggestions));
+            OnPropertyChanged(nameof(CanRequestHint));
             OpeningSpeechCommand.RaiseCanExecuteChanged();
             AskStatusCommand.RaiseCanExecuteChanged();
             AskRulesCommand.RaiseCanExecuteChanged();
+            RequestHintCommand.RaiseCanExecuteChanged();
             CompactCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(CanCompact));
             SyncIdleActivity();
@@ -3268,6 +3495,127 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
         _dictationPartials.Clear();
         _dictationWrittenText = "";
+    }
+
+    // ===== 暗表进度读写（绝不在状态锁或 UI 锁内做 SQLite 写入） =====
+
+    private async Task<IReadOnlyDictionary<string, CheckpointProgress>?> ReadCheckpointProgressMapAsync(
+        string sessionId,
+        string? phaseId,
+        CancellationToken cancellationToken)
+    {
+        if (_store is null || string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(phaseId))
+        {
+            return null;
+        }
+
+        var rows = await _store.ReadCheckpointProgressAsync(sessionId, cancellationToken);
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+
+        var map = new Dictionary<string, CheckpointProgress>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (string.Equals(row.PhaseId, phaseId, StringComparison.Ordinal))
+            {
+                map[row.CheckpointId] = row;
+            }
+        }
+
+        return map.Count == 0 ? null : map;
+    }
+
+    private async Task PersistCheckpointProgressUpdatesAsync(
+        ScriptPackage package,
+        Session session,
+        IReadOnlyList<CheckpointProgressUpdate> updates)
+    {
+        if (_store is null || updates.Count == 0 || string.IsNullOrWhiteSpace(session.CurrentPhaseId))
+        {
+            return;
+        }
+
+        var phaseId = session.CurrentPhaseId;
+        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == phaseId);
+        if (phase?.Checkpoints is not { Count: > 0 } checkpoints)
+        {
+            return;
+        }
+
+        var validIds = new HashSet<string>(
+            checkpoints.Select(c => c.CheckpointId).Where(id => !string.IsNullOrWhiteSpace(id)),
+            StringComparer.Ordinal);
+        if (validIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var existingMap = await ReadCheckpointProgressMapAsync(session.SessionId, phaseId, CancellationToken.None);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var update in updates)
+            {
+                if (!validIds.Contains(update.CheckpointId))
+                {
+                    continue;
+                }
+
+                var hintLevel = existingMap is not null && existingMap.TryGetValue(update.CheckpointId, out var existing)
+                    ? existing.HintLevelGiven
+                    : 0;
+                await _store.UpsertCheckpointProgressAsync(
+                    session.SessionId,
+                    new CheckpointProgress(
+                        phaseId,
+                        update.CheckpointId,
+                        update.Status,
+                        hintLevel,
+                        now),
+                    CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Host",
+                "暗表进度静默落盘失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+        }
+    }
+
+    private async Task PersistCheckpointHintLevelAsync(string sessionId, CheckpointHintSelection selection)
+    {
+        if (_store is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var existingMap = await ReadCheckpointProgressMapAsync(sessionId, selection.PhaseId, CancellationToken.None);
+            var existing = existingMap is not null && existingMap.TryGetValue(selection.CheckpointId, out var found)
+                ? found
+                : null;
+            var status = existing?.Status ?? selection.Status;
+            var nextLevel = Math.Max((existing?.HintLevelGiven ?? 0) + 1, selection.HintLevel);
+            await _store.UpsertCheckpointProgressAsync(
+                sessionId,
+                new CheckpointProgress(
+                    selection.PhaseId,
+                    selection.CheckpointId,
+                    status,
+                    Math.Min(3, nextLevel),
+                    DateTimeOffset.UtcNow),
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Host",
+                "提示档位持久化失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+        }
     }
 
     /// <summary>
