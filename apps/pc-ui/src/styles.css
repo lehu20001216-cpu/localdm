@@ -461,62 +461,21 @@ p { overflow-wrap: anywhere; }
 
 .app-main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
 
-/* 主持台与流程预览的 PC 专用配色 */
-:root:has(.fy-shell[data-page=host]),
-.library-preview:has(.preview-flow-layout) {
-  --bg: #0e0d10;
-  --panel: #151418;
-  --high: rgb(255 255 255 / 4.5%);
-  --ink: #f3efea;
-  --ink2: #b4aca3;
-  --ink3: #78726c;
-  --line: rgb(255 255 255 / 8%);
-  --theater-line-strong: rgb(255 255 255 / 14%);
-  --brass: #dfc18a;
-  --on-brass: #17130d;
-  --theater-accent-soft: rgb(223 193 138 / 12%);
-  --theater-glow: radial-gradient(ellipse 68% 48% at 50% 18%, rgb(138 38 58 / 22%), transparent 72%);
-  --theater-composer: #19181d;
-  --theater-composer-shadow: 0 12px 32px rgb(0 0 0 / 45%), inset 0 1px 0 rgb(255 255 255 / 7%);
-  --theater-display: "Songti SC", STSong, "Noto Serif SC", "ZCOOL XiaoWei", Georgia, serif;
+/* 主持台输入框与时间轴的派生令牌（完全沿用放映厅夜场/日场原主题配色） */
+:root {
+  --theater-line-strong: color-mix(in srgb, var(--line) 75%, var(--ink3));
+  --theater-accent-soft: color-mix(in srgb, var(--brass) 14%, transparent);
+  --theater-composer: color-mix(in srgb, var(--panel) 88%, var(--deep));
+  --theater-composer-shadow: var(--elev-2), var(--glass-inset);
+  --theater-display: "ZCOOL XiaoWei", "Noto Sans SC", serif;
 }
 
-:root[data-theme=light]:has(.fy-shell[data-page=host]),
-:root[data-theme=light] .library-preview:has(.preview-flow-layout) {
-  --bg: #f7f5f2;
-  --panel: #fff;
-  --high: rgb(24 22 20 / 4%);
-  --ink: #1a1817;
-  --ink2: #5a544e;
-  --ink3: #8e867e;
-  --line: rgb(26 24 23 / 8%);
-  --theater-line-strong: rgb(26 24 23 / 15%);
-  --brass: #8f2e37;
-  --on-brass: #fff;
-  --theater-accent-soft: rgb(143 46 55 / 9%);
-  --theater-glow: radial-gradient(ellipse 68% 48% at 50% 16%, rgb(185 130 95 / 11%), transparent 70%);
-  --theater-composer: #fff;
-  --theater-composer-shadow: 0 10px 28px rgb(26 24 23 / 7%), 0 1px 2px rgb(26 24 23 / 5%);
+:root[data-theme=light] {
+  --theater-line-strong: color-mix(in srgb, var(--line) 80%, var(--ink3));
+  --theater-accent-soft: color-mix(in srgb, var(--brass) 10%, transparent);
+  --theater-composer: color-mix(in srgb, var(--panel) 94%, var(--bg));
+  --theater-composer-shadow: var(--elev-2);
 }
-
-.fy-shell[data-page=host] { background: var(--bg) var(--theater-glow); }
-.fy-shell[data-page=host] .app-bar {
-  padding-inline: 20px;
-  gap: 18px;
-  border-bottom: 1px solid var(--line);
-}
-.fy-shell[data-page=host] .fy-mark,
-.fy-shell[data-page=host] .fy-pill,
-.fy-shell[data-page=host] .nav-button {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  font-size: 13px;
-}
-.fy-shell[data-page=host] .nav-button[aria-current=page],
-.fy-shell[data-page=host] .fy-pill.is-active { color: var(--ink); }
-.fy-shell[data-page=host] .fy-pill:hover:not(:disabled) { background: var(--high); }
-.fy-shell[data-page=host] .fy-pill-badge { background: var(--high); color: var(--ink2); }
 
 /* ================= 生产端 · 主持台（放映厅） ================= */
 .fy-host {
@@ -562,16 +521,18 @@ p { overflow-wrap: anywhere; }
   max-width: min(68vw, 100%);
 }
 .fy-chapter-k {
-  color: var(--ink3);
-  font-size: 13px;
+  color: var(--brass);
+  font-size: 14px;
   line-height: 20px;
+  letter-spacing: .4em;
 }
 .fy-chapter h1 {
   font-family: var(--theater-display);
-  font-size: 27px;
-  line-height: 1.3;
+  font-size: clamp(30px, 5.1vh, 66px);
+  line-height: 1.25;
   font-weight: 400;
-  letter-spacing: .06em;
+  margin-top: 8px;
+  letter-spacing: .08em;
   color: var(--ink);
 }
 
