@@ -11,7 +11,7 @@ public static partial class TabletWebHost
         Func<IPublicFeedSource, Func<string, TabletTaskIdentity>, CancellationToken, Task<TabletTaskIdentity>> invokeWithAuthoritativeSessionAsync)
     {
         // 平板发言：支持管理员切换「全体」身份（非管理员伪造 speakerMode=all 一律 403）。
-        app.MapPost("/tablet/say", async (TabletSpeechService service, TabletSpikeState state, TabletFloorQueue floor, IPublicFeedSource source, HttpContext context) =>
+        app.MapPost("/tablet/say", async (TabletSpeechService service, TabletSpikeState state, TabletFloorQueue floor, TabletRecordingCache recordings, IPublicFeedSource source, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             // 认领后可能还没有轮询目录或公开消息，不能把尚未同步的空会话 ID 当作请求身份。
@@ -44,7 +44,8 @@ public static partial class TabletWebHost
             }
 
             var attachedCardIds = NormalizeAttachedCards(request?.AttachedCardIds, request?.AttachedCardId);
-            var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity, attachedCardIds);
+            var audio = ResolvePlayerAudio(state, identity, recordings, request?.RecordingId);
+            var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity, attachedCardIds, audio);
             if ((result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed) &&
                 state.IsTaskIdentityCurrent(identity, key))
             {
@@ -388,7 +389,30 @@ public static partial class TabletWebHost
         int? ExpectedRevision,
         string? VoteRoundId);
 
-    private sealed record HintRequest(string? SessionId, int? Generation, string? RoleId);
-    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null, long? RecordingSeq = null);
+    /// <summary>
+    /// 把上传时留下的 <c>recordingId</c> 换成消息顶部的音频块引用。
+    ///
+    /// 只认「这台设备、这个角色、这一局」存下的那一段：拿别人的编号来冒充，或者拿上一局的编号，
+    /// 一律当作没带原声，消息照常发出去。
+    /// </summary>
+    private static PlayerAudioClip? ResolvePlayerAudio(
+        TabletSpikeState state,
+        TabletTaskIdentity identity,
+        TabletRecordingCache recordings,
+        string? recordingId)
+    {
+        if (string.IsNullOrEmpty(recordingId) || identity.RoleId is null) return null;
+        if (!recordings.TryFind(state.ContentGeneration, recordingId, out var recording)) return null;
+        if (!string.Equals(recording.RoleId, identity.RoleId, StringComparison.Ordinal)) return null;
+        var roleName = state.Roles.FirstOrDefault(r => string.Equals(r.RoleId, recording.RoleId, StringComparison.Ordinal))?.DisplayName
+            ?? "玩家";
+        return new PlayerAudioClip(
+            recording.RecordingId,
+            $"/tablet/audio/recording/{Uri.EscapeDataString(recording.RecordingId)}",
+            recording.DurationSeconds,
+            $"{roleName} 的原声");
+    }
+
+    private sealed record HintRequest(string? SessionId, int? Generation, string? RoleId);    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null, long? RecordingSeq = null);
     private sealed record RecordingEndedRequest(string? RecordingId, long? RecordingSeq = null);
 }

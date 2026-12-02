@@ -48,14 +48,15 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     /// </summary>
     public Task<TabletSayResult> SayAsync(string? sessionKey, string? text, string? speakerMode = null,
         TabletTaskIdentity? capturedIdentity = null) =>
-        SayAsync(sessionKey, text, speakerMode, capturedIdentity, attachedCardIds: null);
+        SayAsync(sessionKey, text, speakerMode, capturedIdentity, attachedCardIds: null, audio: null);
 
     public async Task<TabletSayResult> SayAsync(
         string? sessionKey,
         string? text,
         string? speakerMode,
         TabletTaskIdentity? capturedIdentity,
-        IReadOnlyList<string>? attachedCardIds)
+        IReadOnlyList<string>? attachedCardIds,
+        PlayerAudioClip? audio = null)
     {
         if (string.IsNullOrEmpty(sessionKey))
         {
@@ -148,9 +149,7 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
                 requireLiveSession: source is IAuthoritativeSessionSource,
                 requiresAdmin: useAllSpeaker);
 
-            ack = attachment.Cards.Count > 0
-                ? await speech.SubmitAsync(speakerName, trimmed, attachment.Cards, IsCurrentSession)
-                : await speech.SubmitAsync(speakerName, trimmed, IsCurrentSession);
+            ack = await speech.SubmitAsync(speakerName, trimmed, attachment.Cards, IsCurrentSession, audio);
         }
         catch
         {

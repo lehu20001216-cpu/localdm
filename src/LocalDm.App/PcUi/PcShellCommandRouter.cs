@@ -1,6 +1,7 @@
 using System.Windows;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.NativeCli;
 using Microsoft.Win32;
@@ -16,7 +17,10 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string? RevealedText, string? RestartWarning, IReadOnlyList<PcAction> Actions,
     string PrivateAudio = "",
     IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null);
-public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay);
+public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
+public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
+    PcMessageAudio? Audio = null);
+public sealed record PcDictationClip(string Id, string Url, double DurationSeconds);
 public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking, bool CanSend, bool DictationAvailable,
     bool IsListening, string DictationHint, string InputText, string Status, string ContextUsage,
     string? PendingCorrection, IReadOnlyList<PcHostMessage> Messages,
@@ -24,7 +28,8 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     bool DictationProcessing = false, string CountdownStatus = "",
     int? CurrentSpeechSentenceIndex = null, string? CurrentSpeechSentenceText = null, int? CurrentSpeechSentenceStart = null,
     string? CurrentBgmName = null, bool BgmMuted = false, bool ScriptedPerformanceActive = false,
-    bool CanReplayScript = false, bool CanSkipScript = false, bool CanToggleBgmMute = false);
+    bool CanReplayScript = false, bool CanSkipScript = false, bool CanToggleBgmMute = false,
+    PcDictationClip? DictationClip = null);
 public sealed record PcModel(string Id, string Provider, string Label, string Availability, IReadOnlyList<string>? SupportedReasoningEfforts = null);
 public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
@@ -144,11 +149,15 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
                 host.Messages.Select(m => new PcHostMessage(m.Id, m.AuthorName, m.Text,
-                    m.SpeechState.ToString(), m.SpeechNote, m.CanReplay && m.ReplayCommand?.CanExecute(null) == true)).ToArray(),
+                    m.SpeechState.ToString(), m.SpeechNote, m.CanReplay && m.ReplayCommand?.CanExecute(null) == true,
+                    MessageAudio(m))).ToArray(),
                 hostActions, host.DictationPartial, host.DictationLevel, host.DictationProcessing, host.CountdownStatus,
                 host.CurrentSpeechSentenceIndex, host.CurrentSpeechSentenceText, host.CurrentSpeechSentenceStart,
                 host.CurrentBgmName, host.IsBgmMuted, host.IsScriptedPerformanceActive,
-                host.CanReplayPhaseScript, host.IsScriptedPerformanceActive, host.CanToggleBgmMute),
+                host.CanReplayPhaseScript, host.IsScriptedPerformanceActive, host.CanToggleBgmMute,
+                host.HasDictationClip && host.DictationClipId is { } clipId
+                    ? new PcDictationClip(clipId, $"/audio/dictation/{Uri.EscapeDataString(clipId)}", host.DictationClipSeconds)
+                    : null),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -170,6 +179,24 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
     { if (visible) list.Add(new(command, label, enabled)); }
+
+    /// <summary>
+    /// 一条消息顶部该放什么声音：
+    /// - 玩家原声（公屏里的 audio_clip 块）→ 真实音频，走同源的 <c>/audio/recording/…</c>；
+    /// - 主持回复还没有落地的音频文件 → 只给重播指令，点一下让宿主重新开口。
+    /// 两者在界面上是同一种单行胶囊，只有「能不能拖动」不同。
+    /// </summary>
+    private static PcMessageAudio? MessageAudio(ChatMessage message)
+    {
+        if (message.Blocks is { } blocks
+            && blocks.OfType<AudioClipChatBlock>().LastOrDefault(c => !string.IsNullOrWhiteSpace(c.CueId)) is { } clip)
+        {
+            return new PcMessageAudio("recording", clip.Label, $"/audio/recording/{Uri.EscapeDataString(clip.CueId)}",
+                clip.DurationSeconds ?? 0);
+        }
+
+        return message.CanReplay ? new PcMessageAudio("replay", "主持语音", "", 0) : null;
+    }
 
     public object? Dispatch(PcRequest request)
     {
@@ -242,6 +269,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.VoiceToggle => Run(host.ToggleDictationCommand, host.DictationAvailable),
             PcCommand.VoiceCancel => CancelVoice(),
             PcCommand.VoiceStopReading => host.StopReadingOnly(),
+            PcCommand.VoiceDiscardClip => DiscardDictationClip(),
             PcCommand.WindowZoom or PcCommand.WindowMinimize or PcCommand.WindowMaximize or PcCommand.WindowClose or PcCommand.WindowDrag =>
                 windowCommands?.Invoke(request) == true,
             _ => false
@@ -289,6 +317,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         shell.Library.ReplacePackageRow(updatedRow);
         return LibraryPreviewProjection.CreateIntroReview(updatedRow);
     }
+    /// <summary>丢掉输入栏上方那段试听原声；已经填进去的文字不动。</summary>
+    private bool DiscardDictationClip()
+    {
+        if (!shell.Host.HasDictationClip) return false;
+        shell.Host.DiscardDictationClip();
+        return true;
+    }
+
     private bool Send(PcRequest request)
     {
         if (!shell.Host.CanSendWithModel || request.Text is null || request.ModelId is null || request.Effort is null ||

@@ -23,6 +23,7 @@ public sealed class PcWebViewWindow : Window
     private readonly Func<long> _revision;
     private readonly Func<IReadOnlyList<LibraryPackageRow>> _catalog;
     private readonly Func<IReadOnlyDictionary<string, long>>? _lastPlayedLookup;
+    private readonly Func<string, PcAudioPayload?>? _audio;
     private PcLibraryEndpoint? _endpoint;
     private readonly TextBlock _diagnostic = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24) };
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -54,13 +55,15 @@ public sealed class PcWebViewWindow : Window
     public Task DocumentReady => _ready.Task;
 
     public PcWebViewWindow(string assets, string profile, Func<IReadOnlyList<LibraryPackageRow>> catalog, Func<long> revision,
-        Func<IReadOnlyDictionary<string, long>>? lastPlayedLookup = null)
+        Func<IReadOnlyDictionary<string, long>>? lastPlayedLookup = null,
+        Func<string, PcAudioPayload?>? audio = null)
     {
         _assets = Path.GetFullPath(assets);
         _profile = Path.GetFullPath(profile);
         _catalog = catalog;
         _revision = revision;
         _lastPlayedLookup = lastPlayedLookup;
+        _audio = audio;
         Title = "绘合 Paletale";
         Width = 1200; Height = 800; MinWidth = 320; MinHeight = 220;
         WindowStyle = WindowStyle.None;
@@ -180,6 +183,23 @@ public sealed class PcWebViewWindow : Window
         public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         public static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    }
+
+    /// <summary>同源白名单以外的请求一律封掉，不返回任何内容。</summary>
+    private static void Forbid(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment) =>
+        e.Response = environment.CreateWebResourceResponse(null, 403, "Forbidden", "Content-Type: text/plain");
+
+    /// <summary>取播放器发来的 Range 头（拖动进度用）；没有就是整段。</summary>
+    private static string? ReadRangeHeader(CoreWebView2WebResourceRequest request)
+    {
+        try
+        {
+            return request.Headers.Contains("Range") ? request.Headers.GetHeader("Range") : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static void AddChromeButton(Panel parent, string text, string name, Action action)
@@ -320,9 +340,41 @@ public sealed class PcWebViewWindow : Window
             {
                 if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) ||
                     uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
-                    uri.UserInfo.Length != 0 || uri.Query.Length != 0 ||
-                    !(uri.AbsolutePath == "/index.html" || uri.AbsolutePath.StartsWith("/assets/", StringComparison.Ordinal)))
-                    e.Response = environment.CreateWebResourceResponse(null, 403, "Forbidden", "Content-Type: text/plain");
+                    uri.UserInfo.Length != 0 || uri.Query.Length != 0)
+                {
+                    Forbid(e, environment);
+                    return;
+                }
+
+                // 页面与打包资源由虚拟目录映射直接提供。
+                if (uri.AbsolutePath == "/index.html" || uri.AbsolutePath.StartsWith("/assets/", StringComparison.Ordinal)) return;
+
+                // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
+                if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+                {
+                    var payload = _audio?.Invoke(uri.AbsolutePath);
+                    if (payload is null)
+                    {
+                        e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain");
+                        return;
+                    }
+
+                    var response = PcAudioResource.Build(payload, ReadRangeHeader(e.Request));
+                    var headers = new System.Text.StringBuilder();
+                    foreach (var (name, value) in response.Headers)
+                    {
+                        // Content-Length 交给 WebView2 按流长度自己算，免得两者对不上导致拖动失效。
+                        if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
+                        headers.Append(name).Append(": ").Append(value).Append("\r\n");
+                    }
+
+                    e.Response = environment.CreateWebResourceResponse(
+                        new System.IO.MemoryStream(response.Body, writable: false),
+                        response.StatusCode, response.ReasonPhrase, headers.ToString());
+                    return;
+                }
+
+                Forbid(e, environment);
             };
             _epoch = Guid.NewGuid();
             _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);

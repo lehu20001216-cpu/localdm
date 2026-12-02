@@ -55,4 +55,10 @@ public interface IDictationService : IDisposable
 
     /// <summary>放弃本次录音，什么都不识别。</summary>
     void Cancel();
+
+    /// <summary>
+    /// 刚结束这一轮的原声（WAV 容器的字节）；没录到、已发送或实现不支持时为 null。
+    /// 只在输入栏给人试听用，不落盘、不进消息，也不参与识别。
+    /// </summary>
+    byte[]? LastUtteranceWav => null;
 }

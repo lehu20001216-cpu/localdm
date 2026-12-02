@@ -1931,3 +1931,133 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
   padding-block: 4px;
 }
 .app-shell[data-keyboard-open=true] .fy-timeline { padding-block: 4px; gap: 4px; }
+
+/* ================= 单行语音胶囊（本局记录 / 输入栏试听） =================
+   只新增胶囊自己的类：颜色一律复用既有 --brass / --panel / --ink，
+   不碰背景、主题色板、顶栏、右侧场控卡与放映厅大字幕。 */
+.fy-audio-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 100%;
+  height: 34px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  overflow: hidden;
+  isolation: isolate;
+}
+.fy-audio-pill-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  width: 0;
+  background: color-mix(in srgb, var(--brass) 24%, transparent);
+  transition: width 120ms linear;
+  pointer-events: none;
+  z-index: 0;
+}
+.fy-audio-pill.is-playing .fy-audio-pill-fill {
+  background: color-mix(in srgb, var(--brass) 32%, transparent);
+}
+.fy-audio-pill-fill.is-sweep {
+  width: 100%;
+  opacity: 0;
+}
+.fy-audio-pill.is-playing .fy-audio-pill-fill.is-sweep {
+  opacity: 1;
+  animation: fyAudioPillSweep 1.6s ease-in-out infinite;
+}
+@keyframes fyAudioPillSweep {
+  0%, 100% { opacity: .12; }
+  50% { opacity: .38; }
+}
+.fy-audio-pill-seek {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.fy-audio-pill-seek:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brass) 55%, transparent);
+  outline-offset: -2px;
+}
+.fy-audio-pill-row {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0 8px 0 4px;
+  pointer-events: none;
+}
+.fy-audio-pill-row button {
+  pointer-events: auto;
+}
+.fy-audio-pill-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid color-mix(in srgb, var(--brass) 45%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--brass) 16%, transparent);
+  color: var(--brass);
+  cursor: pointer;
+}
+.fy-audio-pill-btn:hover {
+  background: color-mix(in srgb, var(--brass) 26%, transparent);
+}
+.fy-audio-pill-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: var(--ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fy-audio-pill-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  letter-spacing: .01em;
+  color: var(--ink2);
+}
+.fy-audio-pill-clock {
+  flex: none;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  color: var(--ink3);
+}
+.fy-audio-pill-remove {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink3);
+  cursor: pointer;
+}
+.fy-audio-pill-remove:hover {
+  color: var(--ink);
+  background: var(--high);
+}
+.fy-log-m .fy-audio-pill {
+  margin: 6px 0 2px;
+}

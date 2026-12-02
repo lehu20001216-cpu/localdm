@@ -5,6 +5,7 @@ import {
   Mic, Minus, Moon, MoreHorizontal, Plus, QrCode, RotateCw, SlidersHorizontal, Square, Sun, Tablet, Volume2, X
 } from 'lucide-react'
 import { Button, Choice, Hint, Status, Toggle } from './components/ui'
+import { AudioProgressPill } from './AudioProgressPill'
 import { Input } from './components/primitives/input'
 import { Textarea } from './components/primitives/textarea'
 import { ScrollArea } from './components/primitives/scroll-area'
@@ -731,7 +732,7 @@ function ProductionHost({
   }, [copiedId])
 
   useEffect(() => {
-    if (logOpen && logEndRef.current) logEndRef.current.scrollIntoView({ block: 'end' })
+    if (logOpen && logEndRef.current) logEndRef.current.scrollIntoView?.({ block: 'end' })
   }, [logOpen, host.messages.length])
 
   const handleVoiceToggle = useCallback(async (manual = false) => {
@@ -904,6 +905,19 @@ function ProductionHost({
                   return (
                     <div key={m.id} className={'fy-log-m' + (player ? '' : ' dm')}>
                       <b>{player ? '玩家' : '主持'}</b>
+                      {m.audio && (
+                        <AudioProgressPill
+                          testId={`log-audio-${m.id}`}
+                          ariaLabel={player ? '玩家原声' : '主持语音'}
+                          title={m.audio.label || (player ? '玩家原声' : '主持语音')}
+                          url={m.audio.kind === 'recording' ? m.audio.url : undefined}
+                          durationSeconds={m.audio.durationSeconds}
+                          speaking={!player && host.isSpeaking && m.speechState === 'Speaking'}
+                          onReplay={m.canReplay
+                            ? () => void run({ command: 'host.replay', payload: { text: m.id } })
+                            : undefined}
+                        />
+                      )}
                       <div>{m.text}</div>
                       {!player && (m.speechNote || m.canReplay || m.text) && (
                         <div className="fy-log-tools">
@@ -1066,6 +1080,16 @@ function ProductionHost({
               )}
 
               <div data-testid="composer" className="fy-composer">
+                {host.dictationClip && (
+                  <AudioProgressPill
+                    testId="dictation-clip"
+                    ariaLabel="刚录好的语音，可试听后发送"
+                    title="刚录好的语音"
+                    url={host.dictationClip.url}
+                    durationSeconds={host.dictationClip.durationSeconds}
+                    onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
+                  />
+                )}
                 <textarea
                   ref={textareaRef}
                   className="fy-composer-input"

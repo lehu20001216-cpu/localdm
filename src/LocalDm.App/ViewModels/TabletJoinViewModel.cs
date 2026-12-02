@@ -58,6 +58,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private DictationRecognizer? _dictationRecognizer;
     private TabletFloorQueue? _floorQueue;
     private readonly ITabletAudioLibrary _audioLibrary;
+
+    /// <summary>本局临时语音缓存：玩家原声留存与回放。散局 / 换本时清空。</summary>
+    private readonly TabletRecordingCache _recordingCache = new();
     private TabletAudioReceipts? _audioReceipts;
     private IPrivateWhisperPusher? _whisperPusher;
 
@@ -305,7 +308,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 {
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
                         transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper,
-                        audioLibrary: _audioLibrary);
+                        audioLibrary: _audioLibrary, recordingCache: _recordingCache);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;
@@ -355,6 +358,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     }
 
     public ITabletAudioLibrary AudioLibrary => _audioLibrary;
+
+    /// <summary>本局临时语音缓存：平板回放与电脑「本局记录」共用这一份。</summary>
+    public TabletRecordingCache RecordingCache => _recordingCache;
 
     /// <summary>DM 主动私发的推送出口；服务未启动时为 null（只落库，不实时推送）。</summary>
     public IPrivateWhisperPusher? WhisperPusher => _whisperPusher;
@@ -509,6 +515,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             _server = null;
             _whisperPusher = null;
             _audioReceipts = null;
+            // 这一局的声音随服务一起作废：再开一局不能听到上一局的原声。
+            _recordingCache.Clear();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try { await server.StopAsync(timeout.Token); }
             finally { await server.DisposeAsync(); }

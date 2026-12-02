@@ -6,11 +6,15 @@ namespace LocalDm.Infrastructure.Voice.Dictation;
 /// <summary>Push-to-talk capture with generation-owned native resources and bounded PCM input.</summary>
 public sealed class OnlineDictationService(string dataRoot) : IDictationService
 {
+    /// <summary>单次推说最多存 60 秒原声，跟听写上限对齐。</summary>
+    private const int MaxClipPcmBytes = LocalDm.Core.Domain.Pcm16Wav.SampleRate * 2 * 60;
+
     private readonly object _gate = new();
     private Capture? _current;
     private DictationOptions _options = new();
     private bool _disposed;
     private DictationState _state;
+    private byte[]? _lastUtteranceWav;
     private sealed class Capture
     {
         public StreamingRecognitionSession? Session;
@@ -18,6 +22,9 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
         public WaveInEvent? Mic;
 #pragma warning restore CS0618
         public RecognitionPartial Latest = new("", 0, false);
+
+        /// <summary>本轮原声：送给识别的同时留一份，停下来后给人试听。</summary>
+        public readonly MemoryStream Pcm = new();
     }
     private static string[] ModelFiles(string root)
     {
@@ -32,6 +39,9 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
     public event Action<string>? Progress;
     event Action<string>? IDictationService.PartialResult { add { } remove { } }
     public event Action<double>? InputLevelChanged;
+
+    /// <summary>刚结束这一轮的原声（WAV）；取消或没录到时为 null。</summary>
+    public byte[]? LastUtteranceWav { get { lock (_gate) return _lastUtteranceWav; } }
 
     public void Configure(DictationOptions options)
     {
@@ -59,6 +69,8 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
             if (_current is not null) return "正在处理上一段语音，请稍等。";
             _current = capture = new Capture();
             _state = DictationState.Preparing;
+            // 新的一轮开始：上一段的试听件作废，不让人把两段声音弄混。
+            _lastUtteranceWav = null;
         }
         StateChanged?.Invoke(DictationState.Preparing);
         Progress?.Invoke("正在准备流式语音模型…");
@@ -85,7 +97,20 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
                 var mic = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 100 };
 #pragma warning restore CS0618
                 capture.Mic = mic;
-                mic.DataAvailable += (_, e) => { if (e.BytesRecorded > 0) session.TryAccept(e.Buffer.AsSpan(0,e.BytesRecorded).ToArray()); };
+                mic.DataAvailable += (_, e) =>
+                {
+                    if (e.BytesRecorded <= 0) return;
+                    var chunk = e.Buffer.AsSpan(0, e.BytesRecorded).ToArray();
+                    session.TryAccept(chunk);
+                    lock (_gate)
+                    {
+                        try
+                        {
+                            if (capture.Pcm.Length < MaxClipPcmBytes) capture.Pcm.Write(chunk, 0, chunk.Length);
+                        }
+                        catch (ObjectDisposedException) { }
+                    }
+                };
                 mic.StartRecording();
                 _state = DictationState.Listening;
             }
@@ -113,7 +138,14 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
         try
         {
             var result = await capture.Session!.CompleteAsync().WaitAsync(cancellationToken);
-            lock (_gate) return ReferenceEquals(_current, capture) ? result : new("", null);
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_current, capture)) return new("", null);
+                _lastUtteranceWav = capture.Pcm.Length > 0
+                    ? LocalDm.Core.Domain.Pcm16Wav.Build(capture.Pcm.GetBuffer().AsSpan(0, (int)capture.Pcm.Length))
+                    : null;
+                return result;
+            }
         }
         finally { Release(capture, cancel:true); }
     }
@@ -136,6 +168,7 @@ public sealed class OnlineDictationService(string dataRoot) : IDictationService
         if (cancel) capture.Session?.Cancel();
         StopMic(capture);
         capture.Session?.Dispose();
+        capture.Pcm.Dispose();
         if (changed) StateChanged?.Invoke(DictationState.Idle);
     }
     public void Cancel()

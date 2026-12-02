@@ -30,6 +30,10 @@ public sealed class DictationService : IDictationService
     private string? _hotwords;
     private long _lastLevelTicks;
     private bool _disposed;
+    private byte[]? _lastUtteranceWav;
+
+    /// <summary>单次录入最多保留 60 秒原声给人试听。</summary>
+    private const int MaxPreviewPcmBytes = LocalDm.Core.Domain.Pcm16Wav.SampleRate * 2 * 60;
 
     public DictationState State
     {
@@ -46,6 +50,9 @@ public sealed class DictationService : IDictationService
     public event Action<string>? Progress;
     public event Action<string>? PartialResult;
     public event Action<double>? InputLevelChanged;
+
+    /// <summary>刚结束这一轮的原声（WAV）；取消或没录到时为 null。</summary>
+    public byte[]? LastUtteranceWav { get { lock (_gate) return _lastUtteranceWav; } }
 
     public DictationService(DictationModelStore store)
         : this(
@@ -219,6 +226,7 @@ public sealed class DictationService : IDictationService
                 }
 
                 _pcm = new MemoryStream();
+                _lastUtteranceWav = null;
                 _vadSegments.Clear();
                 _sessionUseVad = useVad;
                 _activeVad = vad;
@@ -392,6 +400,11 @@ public sealed class DictationService : IDictationService
                 _pcm.Dispose();
                 _pcm = null;
             }
+
+            // 整轮原声留一份给人试听；没有 speaker 的静音轮次不生片段。
+            _lastUtteranceWav = bytes is { Length: > 0 }
+                ? LocalDm.Core.Domain.Pcm16Wav.Build(bytes.AsSpan(0, Math.Min(bytes.Length, MaxPreviewPcmBytes)))
+                : null;
         }
 
         SetState(DictationState.Recognizing);
@@ -657,6 +670,9 @@ public sealed class DictationService : IDictationService
                     _pcm.Dispose();
                     _pcm = null;
                 }
+
+                // 取消的那一轮不算「刚录好的」，不给人试听。
+                _lastUtteranceWav = null;
             }
         }
 

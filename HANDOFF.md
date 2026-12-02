@@ -23,9 +23,13 @@
   - 真实桌面 WebView2 硬件麦克风实测。
 
 ## 当前 worktree 分支
-- `t3/scripted-phase-audio` 增加进环节自动切换 BGM、固定台词直读、可取消的串联演出、多音色回退，以及 PC 端重播、跳过和静音控制。
-- 定向验证：`LocalDm.Tests` 41/41、`LocalDm.UiTests` 定向用例 1/1、PC UI 类型检查与快照契约测试通过。
-- `visual-evidence.spec.ts` 要求干净工作区。实音设备上的 BGM、音效和多音色尚未验证。
+- `t3/a1828e6b` 把 T3 风格的「气泡内嵌单行填充进度语音胶囊」接进 PC 与平板两条链路，并让玩家录音的原声留在本局里可回听。
+  - 后端：`TabletRecordingCache`（按 `ContentGeneration` 隔离、单段 ≤61 秒、本局 ≤64 段 / 48 MB、只在本机内存）；`POST /tablet/say/audio` 识别成功即留存原声并以 `recordingId` 回执；`GET /tablet/audio/recording/{id}` 校验设备会话与当前局次、支持 Range，`recordingId` 只收安全字符集（不参与拼路径）；`POST /tablet/say` 带同一 `recordingId` 时把 `AudioClipChatBlock` 放到公屏消息最前（`PlayerMessageBlocks.Build`，同一份块定义给平板公屏和 PC「本局记录」用）。
+  - PC：`PcHostMessage.audio` / `PcHostState.dictationClip` 进契约；`AudioProgressPill`（单行胶囊，`--brass` 半透明填充，点任意水平位置 seek，多条互斥）；「本局记录」顶部渲染胶囊（玩家原声真播、主持回复走 `host.replay`）；输入栏上方展示刚录好的原声，可试听、`×` 移除（`voice.discard-clip`）；音频走 `https://paletale.local/audio/…` 同源出口，不经快照 JSON、不开新端口、支持 Range。
+  - 平板 RN：`AudioProgressPill` 抽出单组件，私聊专属音频卡由多行大卡瘦身为同款单行胶囊（保留 `🎧 仅你可听`、戴耳机副标题、`/tablet/audio/{cueId}/played` 回执、可点跳转与无障碍加减动作），公屏玩家原声走同一组件。
+  - 不改动：放映厅大字幕、背景/主题色板、顶栏按钮样式（胶囊类名用 `fy-audio-pill*`，避免与顶栏既有 `.fy-pill` 撞车）、右侧场控卡、平板整体主题。
+- 定向验证：`LocalDm.Tests` 平板/富内容相关 226 项、`PlayerRecordingAudioTests` 3 项；`LocalDm.UiTests` 的 `PcAudioRangeTests` 11 项、`PcRebuildShellRuntimeTests` 5 项；PC 前端 59 项（含 3 项新胶囊用例）与 typecheck/lint；RN 平板 `privateAudio`/`richChatUi` 18 项与 typecheck。
+- 未验证（pending）：真实麦克风下「刚录好即可试听」的手感与回声、iOS/安卓真机上胶囊的拖动精度、WebView2 真实拖动进度的观感；播放器拖动只在单段 Range 上验证过。
 
 ## 遗留架构与已知项
 - 旧 WPF 界面（**未删**）：正式启动不经过它，但约 6,400 行 UI 测试借它测，拆干净需单独派活。

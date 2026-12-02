@@ -473,6 +473,65 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public string DictationPartial => (_dictation as LocalDm.Infrastructure.Voice.Dictation.OnlineDictationService)?.Latest.Text ?? "";
     public double DictationLevel => (_dictation as LocalDm.Infrastructure.Voice.Dictation.OnlineDictationService)?.Latest.Level ?? 0;
     public bool DictationProcessing => _dictationBusy && !IsListening;
+
+    // ===== 刚录好那一段原声：让人在发送前自己听一遍 =====
+    private byte[]? _dictationClipWav;
+    private string? _dictationClipId;
+    private int _dictationClipSerial;
+
+    /// <summary>输入栏上方那段可试听原声的编号；没有时为 null。</summary>
+    public string? DictationClipId => _dictationClipId;
+
+    /// <summary>这段原声的时长（秒），时长未知时为 0。</summary>
+    public double DictationClipSeconds =>
+        _dictationClipWav is null ? 0 : LocalDm.Core.Domain.Pcm16Wav.DurationSeconds(_dictationClipWav.Length - 44);
+
+    public bool HasDictationClip => _dictationClipWav is not null && _dictationClipId is not null;
+
+    /// <summary>按编号取刚录好的原声字节（给电脑端同源音频接口用，不外泄其它片段）。</summary>
+    public bool TryReadDictationClip(string? id, out byte[] wav)
+    {
+        wav = [];
+        if (_dictationClipWav is null || string.IsNullOrEmpty(id) || !string.Equals(id, _dictationClipId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        wav = _dictationClipWav;
+        return true;
+    }
+
+    /// <summary>
+    /// 丢掉这段原声（已经发出去 / 人点了 × / 本次开局作废）。
+    /// 只影响试听，不影响已经填进输入框的文字。
+    /// </summary>
+    public void DiscardDictationClip()
+    {
+        if (_dictationClipWav is null && _dictationClipId is null) return;
+        _dictationClipWav = null;
+        _dictationClipId = null;
+        NotifyDictationClipChanged();
+    }
+
+    private void RememberDictationClip()
+    {
+        var wav = _dictation?.LastUtteranceWav;
+        if (wav is null || wav.Length <= 44)
+        {
+            return;
+        }
+
+        _dictationClipWav = wav;
+        _dictationClipId = $"clip-{++_dictationClipSerial}-{Guid.NewGuid().ToString("N")[..8]}";
+        NotifyDictationClipChanged();
+    }
+
+    private void NotifyDictationClipChanged()
+    {
+        OnPropertyChanged(nameof(DictationClipId));
+        OnPropertyChanged(nameof(DictationClipSeconds));
+        OnPropertyChanged(nameof(HasDictationClip));
+    }
     private long _dictationGeneration;
     public bool StopReadingOnly()
     {
@@ -1272,6 +1331,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         InputText = string.Empty;
+        DiscardDictationClip();
         await AskCoreAsync(text);
     }
 
@@ -1292,6 +1352,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             await ManualCompactAsync(settings, effort);
             return;
         }
+        DiscardDictationClip();
         await AskCoreAsync(text, settings, effort);
     }
 
@@ -1446,9 +1507,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// 平板发言：同步接单，不等整轮结束。必须在 UI 线程调用。
     /// </summary>
     public TabletSpeechAck SubmitTabletSpeech(string roleName, string text) =>
-        SubmitTabletSpeech(roleName, text, attachedCards: null);
+        SubmitTabletSpeech(roleName, text, attachedCards: null, audio: null);
 
-    public TabletSpeechAck SubmitTabletSpeech(string roleName, string text, IReadOnlyList<ClueCardRef>? attachedCards)
+    public TabletSpeechAck SubmitTabletSpeech(string roleName, string text, IReadOnlyList<ClueCardRef>? attachedCards) =>
+        SubmitTabletSpeech(roleName, text, attachedCards, audio: null);
+
+    /// <summary>
+    /// 平板发言（可带本机原声）。<paramref name="audio"/> 是服务端本局临时缓存的引用，
+    /// 原声会作为消息顶部的音频块进入公屏与本局记录，正文照旧。
+    /// </summary>
+    public TabletSpeechAck SubmitTabletSpeech(string roleName, string text, IReadOnlyList<ClueCardRef>? attachedCards,
+        PlayerAudioClip? audio)
     {
         var trimmed = text?.Trim() ?? string.Empty;
         if (trimmed.Length == 0)
@@ -1505,7 +1574,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var route = _router.Route(trimmed);
         if (route.Kind == HostIntentKind.ProposeCommand)
         {
-            AppendPlayer(signed, BuildPlayerMessageBlocks(signed, verifiedCards));
+            AppendPlayer(signed, BuildPlayerMessageBlocks(signed, verifiedCards, audio));
             var hint = route.ProposedAction switch
             {
                 PublicAction.Advance => $"{roleName} 提议：进入下一环节。请在电脑上确认后再推进。",
@@ -3864,22 +3933,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private static IReadOnlyList<ChatMessageBlock>? BuildPlayerMessageBlocks(
         string text,
-        IReadOnlyList<ClueCardRef>? attachedCards)
-    {
-        if (attachedCards is null || attachedCards.Count == 0)
-        {
-            return null;
-        }
-
-        var blocks = new List<ChatMessageBlock>();
-        if (!string.IsNullOrWhiteSpace(text))
-        {
-            blocks.Add(new TextChatBlock { Text = text });
-        }
-
-        blocks.Add(new ClueCardChatBlock { Cards = attachedCards });
-        return blocks;
-    }
+        IReadOnlyList<ClueCardRef>? attachedCards,
+        PlayerAudioClip? audio = null) =>
+        PlayerMessageBlocks.Build(text, attachedCards, audio);
 
     private static string FormatUserMemoryText(string text, IReadOnlyList<ClueCardRef>? attachedCards)
     {
@@ -4276,6 +4332,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             ApplyDictationText(result.Text);
             DictationHint = "";
+            // 刚说出口的这段原声留在输入栏上方，发送前可以先听一遍。
+            RememberDictationClip();
         }
         else if (!string.IsNullOrEmpty(_dictationWrittenText))
         {
