@@ -52,6 +52,7 @@ export function GlassSurface({
   const app = useAppState();
   const glassPref = overrideGlassStyle ?? app.glassStyle;
   const alpha = 0.62;
+  const baseRgb = palette.isDark ? '21, 20, 24' : '255, 255, 255';
   // Android SDK 58 的真实背景模糊要求 BlurTargetView，不能直接沿用旧 experimentalBlurMethod。
   // 先统一使用较不透明的渐变兜底，避免不同 GPU 上的模糊失效及滚动掉帧。
   const androidFallback = Platform.OS === 'android' && glassPref !== 'solid';
@@ -87,9 +88,7 @@ export function GlassSurface({
     const effectStyle = glassPref === 'clear' ? 'clear' : 'regular';
     const resolvedTint =
       tintColor ??
-      (palette.isDark
-        ? `rgba(42, 16, 22, ${(0.22 * alpha).toFixed(2)})`
-        : `rgba(255, 251, 245, ${(0.45 * alpha).toFixed(2)})`);
+      `rgba(${baseRgb}, ${((palette.isDark ? 0.22 : 0.45) * alpha).toFixed(2)})`;
     return (
       <GlassComp
         glassEffectStyle={effectStyle}
@@ -121,14 +120,6 @@ export function GlassSurface({
   const [resolvedTop, resolvedBottom] = androidFallback
     ? androidGlassAlpha(glassPref, palette.isDark, topAlpha, bottomAlpha)
     : [topAlpha, bottomAlpha];
-
-  const baseRgb = palette.isDark
-    ? glassPref === 'solid'
-      ? '42, 16, 22'
-      : '30, 12, 16'
-    : glassPref === 'solid'
-      ? '255, 251, 245'
-      : '255, 250, 244';
 
   const webBackdropStyle: ViewStyle =
     Platform.OS === 'web' && glassPref !== 'solid'

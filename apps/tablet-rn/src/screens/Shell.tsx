@@ -42,6 +42,7 @@ import { TalkScreen } from '../screens/TalkScreen';
 import { WhisperScreen } from '../screens/WhisperScreen';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
+import { getPhaseProgress } from '../utils/phaseGroups';
 
 interface NavTab {
   key: Section;
@@ -330,7 +331,11 @@ export function Shell() {
           </Pressable>
         ) : null}
 
-        <Pressable onPress={() => { app.phaseSheetOpen = true; app.notify(); }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: app.phaseSheetOpen }}
+          onPress={() => { app.phaseSheetOpen = true; app.notify(); }}
+        >
           <GlassSurface borderRadius={18} style={styles.chip}>
             <View style={styles.chipInnerPhase}>
               <Text style={[styles.chipText, { color: palette.ink2 }]}>
@@ -339,6 +344,17 @@ export function Shell() {
               <Text style={[styles.chipSub, { color: palette.ink3 }]}>
                 {app.ui.phaseIndex} / {app.ui.phaseCount}
               </Text>
+            </View>
+            <View style={[styles.phaseRail, { backgroundColor: palette.line }]} pointerEvents="none">
+              <View
+                style={[
+                  styles.phaseRailFill,
+                  {
+                    width: `${100 * getPhaseProgress(app.ui.phaseIndex, app.ui.phaseCount)}%`,
+                    backgroundColor: palette.brass,
+                  },
+                ]}
+              />
             </View>
           </GlassSurface>
         </Pressable>
@@ -661,6 +677,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 14,
+  },
+  phaseRail: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 2,
+    height: 2,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  phaseRailFill: {
+    height: '100%',
+    borderRadius: 2,
   },
   chipInnerAdmin: {
     flexDirection: 'row',

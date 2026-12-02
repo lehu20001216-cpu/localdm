@@ -12,7 +12,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
 
 /**
- * 统一玻璃模态容器：sheet（底部弹出抽屉）或 dialog（居中二次确认框）。
+ * 统一玻璃模态容器：底部抽屉、居中面板或二次确认框。
  * 动效遵循 gen6.py：抽屉弹出回弹曲线，背景遮罩淡入。
  */
 export function GlassModal({
@@ -23,7 +23,7 @@ export function GlassModal({
 }: {
   visible: boolean;
   onClose: () => void;
-  variant?: 'sheet' | 'dialog';
+  variant?: 'sheet' | 'panel' | 'dialog';
   children: React.ReactNode;
 }) {
   const palette = useTheme();
@@ -69,14 +69,7 @@ export function GlassModal({
           <Animated.View style={[styles.sheetBox, sheetAnim]}>
             <GlassSurface
               borderRadius={SHAPE.sheet}
-              style={[
-                styles.sheetGlass,
-                {
-                  backgroundColor: palette.isDark
-                    ? 'rgba(26, 10, 14, 0.72)'
-                    : 'rgba(255, 250, 244, 0.82)',
-                },
-              ]}
+              style={[styles.sheetGlass, { backgroundColor: palette.glassBackdrop }]}
             >
               <View style={styles.sheetInner}>
                 <View style={[styles.handle, { backgroundColor: palette.line }]} />
@@ -85,19 +78,12 @@ export function GlassModal({
             </GlassSurface>
           </Animated.View>
         ) : (
-          <Animated.View style={[styles.dialogBox, dialogAnim]}>
+          <Animated.View style={[styles.dialogBox, variant === 'panel' && styles.panelBox, dialogAnim]}>
             <GlassSurface
               borderRadius={SHAPE.dialog}
-              style={[
-                styles.dialogGlass,
-                {
-                  backgroundColor: palette.isDark
-                    ? 'rgba(26, 10, 14, 0.78)'
-                    : 'rgba(255, 250, 244, 0.88)',
-                },
-              ]}
+              style={{ backgroundColor: palette.glassBackdrop }}
             >
-              <View style={styles.dialogInner}>{children}</View>
+              <View style={variant === 'panel' ? styles.panelInner : styles.dialogInner}>{children}</View>
             </GlassSurface>
           </Animated.View>
         )}
@@ -157,7 +143,14 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
   },
-  dialogGlass: {},
+  panelBox: {
+    maxWidth: 520,
+  },
+  panelInner: {
+    paddingHorizontal: 22,
+    paddingTop: 20,
+    paddingBottom: 18,
+  },
   dialogInner: {
     padding: 26,
   },
