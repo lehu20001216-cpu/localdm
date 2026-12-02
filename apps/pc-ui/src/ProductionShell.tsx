@@ -148,6 +148,7 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
   )
   return (
     !!state.tablet ||
+    (session.submissionProgress?.length ?? 0) > 0 ||
     session.pendingMaterials.length > 0 ||
     session.releasedMaterials.length > 0 ||
     !!session.guidance ||
@@ -503,6 +504,7 @@ function StageControlBody({
 }) {
   const session = state.session
   const tablet = state.tablet
+  const submissionProgress = session.submissionProgress ?? []
   const floorQueue = tablet?.floorQueue ?? []
   return (
     <>
@@ -546,6 +548,36 @@ function StageControlBody({
             <div key={`r-${i}`} className="fy-clue">
               <span>{m}</span>
               <em>已发</em>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {submissionProgress.length > 0 && (
+        <div data-testid="submission-progress">
+          <h3><span>私密提交</span></h3>
+          {submissionProgress.map(item => (
+            <div key={item.submissionId} className="fy-clue">
+              <span>{item.title}</span>
+              <em>已提交 {item.submittedCount}/{item.requiredCount} 人</em>
+              {(item.allCollected || item.revealed) && item.unlockMaterialIds.length > 0 && (
+                <p className="muted">达成后可发：{item.unlockMaterialIds.join('、')}</p>
+              )}
+              {item.revealed ? (
+                <em>已揭晓</em>
+              ) : item.allCollected ? (
+                <Button
+                  size="sm"
+                  disabled={state.host.isBusy || !state.host.canSend
+                    || (state.session.state !== 'Playing' && state.session.state !== 'Paused')}
+                  onClick={() => void run({
+                    command: 'session.reveal-submission',
+                    payload: { submissionId: item.submissionId },
+                  })}
+                >
+                  揭晓并让 DM 播报
+                </Button>
+              ) : null}
             </div>
           ))}
         </div>

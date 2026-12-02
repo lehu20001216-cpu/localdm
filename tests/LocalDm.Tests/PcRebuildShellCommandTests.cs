@@ -23,6 +23,11 @@ public sealed class PcRebuildShellCommandTests
         Assert.True(Check("session.start", new { }, out var start));
         Assert.Equal(PcCommand.SessionStart, start!.Command);
         Assert.False(Check("session.start", new { revision = 99 }, out _));
+        Assert.True(Check("session.reveal-submission", new { submissionId = "door-code" }, out var reveal));
+        Assert.Equal(PcCommand.SessionRevealSubmission, reveal!.Command);
+        Assert.Equal("door-code", reveal.SubmissionId);
+        Assert.False(Check("session.reveal-submission", new { submissionId = " " }, out _));
+        Assert.False(Check("session.reveal-submission", new { submissionId = "door-code", roleId = "role-a" }, out _));
         Assert.False(Check("file.read", new { path = "synthetic" }, out _));
         Assert.True(Check("window.zoom", new { zoom = 2.0 }, out var zoom));
         Assert.Equal(2.0, zoom!.Zoom);

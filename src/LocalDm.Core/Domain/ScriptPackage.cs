@@ -152,6 +152,13 @@ public sealed record ScriptPhase
     public string? SourceRef { get; init; }
 
     /// <summary>
+    /// 本环节的私密提交配置。为 null 的旧包不写入该字段，读取后行为保持不变。
+    /// AcceptedAnswers 仅用于服务端校验，不得复制到任何玩家投影。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseSubmissionPrompt>? Submissions { get; init; }
+
+    /// <summary>
     /// 本环节的暗表节点（主持人专用的卡点清单）。
     /// 为 null 表示这一环节没有暗表：旧包读出来就是 null，行为与加这个字段之前完全一样。
     /// 绝不出现在平板投影、公共消息与任何公开接口里。

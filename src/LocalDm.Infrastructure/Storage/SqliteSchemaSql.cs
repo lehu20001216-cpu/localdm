@@ -132,5 +132,18 @@ internal static class SqliteSchemaSql
             updated_at       TEXT NOT NULL,
             PRIMARY KEY (session_id, phase_id, checkpoint_id)
         );
+
+        -- 私密提交：每局/环节/提交项/角色最多一条，重交覆盖；公开投影只能读取服务端汇总。
+        CREATE TABLE IF NOT EXISTS secret_submissions (
+            session_id    TEXT NOT NULL,
+            phase_id      TEXT NOT NULL,
+            submission_id TEXT NOT NULL,
+            role_id       TEXT NOT NULL,
+            values_json   TEXT NOT NULL,
+            submitted_at  TEXT NOT NULL,
+            revealed      INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (session_id, phase_id, submission_id, role_id),
+            FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+        );
         """;
 }

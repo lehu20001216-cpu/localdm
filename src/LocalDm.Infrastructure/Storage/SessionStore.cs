@@ -11,7 +11,8 @@ namespace LocalDm.Infrastructure.Storage;
 /// 单文件 SQLite 存档。event、receipt 与 session projection 在同一事务提交；
 /// 事务失败时三者均不改变。单进程串行处理写操作（同一 SemaphoreSlim）。
 /// </summary>
-public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMessageStore, IDisposable
+public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMessageStore,
+    ISecretSubmissionStore, IDisposable
 {
     private readonly string _databasePath;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -392,7 +393,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         {
             await using var connection = await OpenAsync(cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var table in new[] { "checkpoint_progress", "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
+            foreach (var table in new[] { "secret_submissions", "checkpoint_progress", "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
             {
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
@@ -631,6 +632,220 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
             out var parsed)
             ? parsed
             : DateTimeOffset.UnixEpoch;
+
+    public event Action<SecretSubmissionsChanged>? SecretSubmissionsChanged;
+
+    public async Task<IReadOnlyList<SecretSubmissionRecord>> ReadSecretSubmissionsAsync(
+        string sessionId,
+        string phaseId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(phaseId);
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT submission_id, role_id, values_json, submitted_at, revealed FROM secret_submissions " +
+            "WHERE session_id = $session AND phase_id = $phase ORDER BY submission_id, role_id";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$phase", phaseId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var records = new List<SecretSubmissionRecord>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            records.Add(new SecretSubmissionRecord
+            {
+                SessionId = sessionId,
+                PhaseId = phaseId,
+                SubmissionId = reader.GetString(0),
+                RoleId = reader.GetString(1),
+                Values = JsonSerializer.Deserialize<string[]>(reader.GetString(2)) ?? [],
+                SubmittedAt = DateTimeOffset.Parse(
+                    reader.GetString(3),
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind),
+                Revealed = reader.GetInt32(4) != 0,
+            });
+        }
+
+        return records;
+    }
+
+    public async Task<bool> TryUpsertSecretSubmissionAsync(
+        SecretSubmissionRecord submission,
+        int expectedRevision,
+        Func<bool> isCurrent,
+        ConditionalSecretSubmissionCommit commitIfCurrent,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(submission.SessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(submission.PhaseId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(submission.SubmissionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(submission.RoleId);
+        ArgumentNullException.ThrowIfNull(isCurrent);
+        ArgumentNullException.ThrowIfNull(commitIfCurrent);
+        ArgumentNullException.ThrowIfNull(submission.Values);
+        if (submission.Values.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私密提交不能为空。");
+        }
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        var committed = false;
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            if (!isCurrent() || !await IsSubmissionContextCurrentAsync(
+                    connection, transaction, submission.SessionId, submission.PhaseId, expectedRevision, cancellationToken))
+            {
+                return false;
+            }
+
+            await using (var revealed = connection.CreateCommand())
+            {
+                revealed.Transaction = transaction;
+                revealed.CommandText =
+                    "SELECT EXISTS (SELECT 1 FROM secret_submissions WHERE session_id = $session " +
+                    "AND phase_id = $phase AND submission_id = $submission AND revealed = 1)";
+                revealed.Parameters.AddWithValue("$session", submission.SessionId);
+                revealed.Parameters.AddWithValue("$phase", submission.PhaseId);
+                revealed.Parameters.AddWithValue("$submission", submission.SubmissionId);
+                if (Convert.ToInt32(await revealed.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) != 0)
+                {
+                    return false;
+                }
+            }
+
+            await using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    "INSERT INTO secret_submissions " +
+                    "(session_id, phase_id, submission_id, role_id, values_json, submitted_at, revealed) " +
+                    "VALUES ($session, $phase, $submission, $role, $values, $at, 0) " +
+                    "ON CONFLICT (session_id, phase_id, submission_id, role_id) DO UPDATE SET " +
+                    "values_json = excluded.values_json, submitted_at = excluded.submitted_at, revealed = 0";
+                command.Parameters.AddWithValue("$session", submission.SessionId);
+                command.Parameters.AddWithValue("$phase", submission.PhaseId);
+                command.Parameters.AddWithValue("$submission", submission.SubmissionId);
+                command.Parameters.AddWithValue("$role", submission.RoleId);
+                command.Parameters.AddWithValue("$values", JsonSerializer.Serialize(submission.Values));
+                command.Parameters.AddWithValue("$at", submission.SubmittedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            if (!await IsSubmissionContextCurrentAsync(
+                    connection, transaction, submission.SessionId, submission.PhaseId, expectedRevision, cancellationToken))
+            {
+                return false;
+            }
+
+            committed = commitIfCurrent(isCurrent, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
+                transaction.Commit();
+            });
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+
+        if (committed)
+        {
+            SecretSubmissionsChanged?.Invoke(new SecretSubmissionsChanged(submission.SessionId, submission.PhaseId));
+        }
+        return committed;
+    }
+
+    public async Task<bool> TryRevealSecretSubmissionsAsync(
+        string sessionId,
+        string phaseId,
+        string submissionId,
+        int expectedRevision,
+        Func<bool> isCurrent,
+        ConditionalSecretSubmissionCommit commitIfCurrent,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(phaseId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(submissionId);
+        ArgumentNullException.ThrowIfNull(isCurrent);
+        ArgumentNullException.ThrowIfNull(commitIfCurrent);
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        var committed = false;
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            if (!isCurrent() || !await IsSubmissionContextCurrentAsync(
+                    connection, transaction, sessionId, phaseId, expectedRevision, cancellationToken))
+            {
+                return false;
+            }
+
+            await using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    "UPDATE secret_submissions SET revealed = 1 " +
+                    "WHERE session_id = $session AND phase_id = $phase AND submission_id = $submission";
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$phase", phaseId);
+                command.Parameters.AddWithValue("$submission", submissionId);
+                if (await command.ExecuteNonQueryAsync(cancellationToken) == 0) return false;
+            }
+
+            if (!await IsSubmissionContextCurrentAsync(
+                    connection, transaction, sessionId, phaseId, expectedRevision, cancellationToken))
+            {
+                return false;
+            }
+
+            committed = commitIfCurrent(isCurrent, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
+                transaction.Commit();
+            });
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+
+        if (committed)
+        {
+            SecretSubmissionsChanged?.Invoke(new SecretSubmissionsChanged(sessionId, phaseId));
+        }
+        return committed;
+    }
+
+    private static async Task<bool> IsSubmissionContextCurrentAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string sessionId,
+        string phaseId,
+        int expectedRevision,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            "SELECT COUNT(*) FROM sessions WHERE session_id = $session AND current_phase_id = $phase " +
+            "AND revision = $revision AND state IN ($playing, $paused)";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$phase", phaseId);
+        command.Parameters.AddWithValue("$revision", expectedRevision);
+        command.Parameters.AddWithValue("$playing", (int)SessionState.Playing);
+        command.Parameters.AddWithValue("$paused", (int)SessionState.Paused);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) == 1;
+    }
 
     public Task<PrivateMessage> AppendPrivateTurnAsync(
         string sessionId,

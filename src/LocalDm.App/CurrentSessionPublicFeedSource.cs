@@ -15,7 +15,7 @@ namespace LocalDm.App;
 /// 当前环节取主持台现在的投影。平板只读这一份，不碰模型记忆。
 /// </summary>
 public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthoritativeSessionSource,
-    IEpistemicLedgerReader, IEpistemicLedgerWriter, ISessionSnapshotReader
+    IEpistemicLedgerReader, IEpistemicLedgerWriter, ISessionSnapshotReader, ISecretSubmissionStore
 {
     /// <summary>一次最多给多少条。平板按序号补发，不需要一次拿全。</summary>
     public const int PageSize = 200;
@@ -298,4 +298,43 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
 
         return _dispatcher.InvokeAsync(Read, DispatcherPriority.Normal, cancellationToken).Task;
     }
+
+    public event Action<SecretSubmissionsChanged>? SecretSubmissionsChanged
+    {
+        add
+        {
+            if (_feed is ISecretSubmissionStore store) store.SecretSubmissionsChanged += value;
+        }
+        remove
+        {
+            if (_feed is ISecretSubmissionStore store) store.SecretSubmissionsChanged -= value;
+        }
+    }
+
+    public Task<IReadOnlyList<SecretSubmissionRecord>> ReadSecretSubmissionsAsync(
+        string sessionId,
+        string phaseId,
+        CancellationToken cancellationToken) => _feed is ISecretSubmissionStore store
+            ? store.ReadSecretSubmissionsAsync(sessionId, phaseId, cancellationToken)
+            : Task.FromResult<IReadOnlyList<SecretSubmissionRecord>>([]);
+
+    public Task<bool> TryUpsertSecretSubmissionAsync(
+        SecretSubmissionRecord submission,
+        int expectedRevision,
+        Func<bool> isCurrent,
+        ConditionalSecretSubmissionCommit commitIfCurrent,
+        CancellationToken cancellationToken) => _feed is ISecretSubmissionStore store
+            ? store.TryUpsertSecretSubmissionAsync(submission, expectedRevision, isCurrent, commitIfCurrent, cancellationToken)
+            : Task.FromResult(false);
+
+    public Task<bool> TryRevealSecretSubmissionsAsync(
+        string sessionId,
+        string phaseId,
+        string submissionId,
+        int expectedRevision,
+        Func<bool> isCurrent,
+        ConditionalSecretSubmissionCommit commitIfCurrent,
+        CancellationToken cancellationToken) => _feed is ISecretSubmissionStore store
+            ? store.TryRevealSecretSubmissionsAsync(sessionId, phaseId, submissionId, expectedRevision, isCurrent, commitIfCurrent, cancellationToken)
+            : Task.FromResult(false);
 }

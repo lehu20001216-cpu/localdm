@@ -13,7 +13,8 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string Title, string PhaseTitle, string Guidance, string Status, bool StatusIsSuccess,
     IReadOnlyList<PcPhaseRow> Phases, IReadOnlyList<string> Conditions,
     IReadOnlyList<string> PendingMaterials, IReadOnlyList<string> ReleasedMaterials,
-    string? RevealedText, string? RestartWarning, IReadOnlyList<PcAction> Actions);
+    string? RevealedText, string? RestartWarning, IReadOnlyList<PcAction> Actions,
+    IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay);
 public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking, bool CanSend, bool DictationAvailable,
     bool IsListening, string DictationHint, string InputText, string Status, string ContextUsage,
@@ -127,7 +128,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 session.SessionStateLabel, session.PublicTitle, session.PhaseTitle, session.Hint, session.Status, session.StatusIsSuccess,
                 session.PhaseRail.Select(p => new PcPhaseRow(p.Number, p.Title, p.IsCurrent, p.IsPast, p.Status)).ToArray(),
                 session.PhaseConditions.ToArray(), session.PendingMaterials.ToArray(), session.ReleasedMaterials.ToArray(),
-                session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null, flow),
+                session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null,
+                flow, session.SubmissionProgress.ToArray()),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -186,6 +188,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SessionRelease => Run(session.ReleaseMaterialsCommand, session.CanReleaseMaterials),
             PcCommand.SessionPauseResume => Run(session.PauseResumeCommand, session.CanPauseResume),
             PcCommand.SessionReveal => Run(session.RevealCommand, session.CanReveal),
+            PcCommand.SessionRevealSubmission => RevealSubmission(request.SubmissionId),
             PcCommand.SessionComplete => Run(session.CompleteCommand, session.CanComplete),
             PcCommand.SessionVote => Vote(request.Text),
             PcCommand.SessionRestart => Run(session.RestartCommand, session.IsRestartVisible && session.CanRestart),
@@ -299,6 +302,30 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (text is null || !session.IsVoteVisible || session.Busy) return false;
         session.VoteInput = text;
         return Run(session.SubmitVoteCommand, session.CanSubmitVote);
+    }
+
+    private bool RevealSubmission(string? submissionId)
+    {
+        var host = shell.Host;
+        var session = host.Session;
+        if (string.IsNullOrWhiteSpace(submissionId) || host.IsBusy || session.Busy || !host.CanSendWithModel
+            || session.SessionStateText is not (nameof(SessionState.Playing) or nameof(SessionState.Paused)))
+            return false;
+        if (!session.SubmissionProgress.Any(item => item.SubmissionId == submissionId
+            && item.AllCollected && !item.Revealed))
+        {
+            return false;
+        }
+
+        _ = ObserveRevealSubmissionAsync(submissionId);
+        return true;
+    }
+
+    private async Task ObserveRevealSubmissionAsync(string submissionId)
+    {
+        try { await shell.Host.RevealSecretSubmissionAsync(submissionId); }
+        catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
+        catch (Exception) { shell.Host.ReportProblem("私密提交揭晓未完成，请同步后重试。"); }
     }
     private bool Save(PcSettingsInput? input)
     {

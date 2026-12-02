@@ -9,7 +9,7 @@ public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
     HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostCompact, HostReplay,
-    SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionPauseResume, SessionReveal, SessionComplete,
+    SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
@@ -26,7 +26,8 @@ public sealed record PcTabletEdit(string Operation, int Row, int Column, bool De
 public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
-    PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null);
+    PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
+    string? SubmissionId = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -108,6 +109,7 @@ public sealed class PcIpcGuard
             PcTabletEdit? tabletEdit = null;
             PcSourcePreviewInput? sourcePreview = null;
             PcConfirmIntroInput? confirmIntro = null;
+            string? submissionId = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -165,6 +167,11 @@ public sealed class PcIpcGuard
                     command = root.GetProperty("command").GetString() == "host.replay" ? PcCommand.HostReplay : PcCommand.SessionVote;
                     if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"),
                         command == PcCommand.HostReplay ? 128 : 4096, out text)) return false;
+                    break;
+                case "session.reveal-submission":
+                    command = PcCommand.SessionRevealSubmission;
+                    if (!ExactKeys(payload, "submissionId")
+                        || !ReadText(payload.GetProperty("submissionId"), 256, out submissionId)) return false;
                     break;
                 case "window.zoom":
                     command = PcCommand.WindowZoom;
@@ -251,7 +258,8 @@ public sealed class PcIpcGuard
                 error = "replay-or-capacity";
                 if (_accepted.Count >= ReplayCapacity || !_accepted.Add(id)) return false;
             }
-            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit, tabletEdit, sourcePreview, confirmIntro, themeLight);
+            request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
+                tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId);
             error = "";
             return true;
         }

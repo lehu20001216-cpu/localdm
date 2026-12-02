@@ -4,6 +4,7 @@ using Microsoft.Net.Http.Headers;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.FileProviders;
@@ -50,6 +51,9 @@ public static partial class TabletWebHost
         builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath));
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton(source);
+        builder.Services.AddSingleton<ISecretSubmissionStore>(source is ISecretSubmissionStore submissionStore
+            ? submissionStore
+            : new EmptySecretSubmissionStore());
         builder.Services.AddSingleton(speech ?? new NoTabletSpeech());
         builder.Services.AddSingleton(whisper ?? new NoTabletWhisper());
         builder.Services.AddSingleton(time ?? TimeProvider.System);
@@ -60,6 +64,7 @@ public static partial class TabletWebHost
         builder.Services.AddSingleton<TabletVoteCoordinator>();
         builder.Services.AddSingleton<TabletSpeechService>();
         builder.Services.AddSingleton<TabletWhisperService>();
+        builder.Services.AddSingleton<TabletSubmissionService>();
         builder.Services.AddSingleton<TabletFloorQueue>();
         builder.Services.AddSingleton<TabletEventStream>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<TabletEventStream>());
@@ -779,6 +784,7 @@ public static partial class TabletWebHost
         MapHandbookAndTruthEndpoints(app, InvokeWithAuthoritativeSessionAsync<(TabletTaskIdentity Identity, ITabletContent? Content)>, imageScaler);
         MapActionAndVoteEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapWhisperEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
+        MapSubmissionEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);
         app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));

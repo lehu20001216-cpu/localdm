@@ -1,4 +1,10 @@
 import { getSecurePref, removeSecurePref, setSecurePref } from './storage';
+import {
+  parseTabletSubmissionResponse,
+  parseTabletSubmissionsSnapshot,
+  type TabletSubmissionResponse,
+  type TabletSubmissionsSnapshot,
+} from './models';
 
 export type LinkFailure = 'timeout' | 'refused' | 'unreachable' | 'notLocalDm' | 'other';
 
@@ -7,6 +13,23 @@ export interface HttpResponseLike {
   headers: { get(name: string): string | null };
   arrayBuffer(): Promise<ArrayBufferLike>;
   text(): Promise<string>;
+}
+
+export interface TabletSubmissionContext {
+  sessionId: string;
+  generation: number;
+  phaseId: string;
+  revision: number;
+  roleId: string;
+}
+
+export interface TabletSubmissionClient {
+  readSubmissions(): Promise<{ status: number; body: TabletSubmissionsSnapshot | null }>;
+  submitSubmission(
+    submissionId: string,
+    context: TabletSubmissionContext,
+    values: readonly string[],
+  ): Promise<{ status: number; body: TabletSubmissionResponse | null }>;
 }
 
 export type FetchLike = (
@@ -131,7 +154,7 @@ export interface CardInspectContext {
   generation?: number;
 }
 
-export class TabletApi {
+export class TabletApi implements TabletSubmissionClient {
   readonly base: string;
   readonly device: string;
   readonly secret: string | null;
@@ -285,6 +308,23 @@ export class TabletApi {
     return this.post('/tablet/whisper', payload);
   }
 
+  async readSubmissions(): Promise<{ status: number; body: TabletSubmissionsSnapshot | null }> {
+    const response = await this.get('/tablet/submissions');
+    return { status: response.status, body: parseTabletSubmissionsSnapshot(await this.readJson(response)) };
+  }
+
+  async submitSubmission(
+    submissionId: string,
+    context: TabletSubmissionContext,
+    values: readonly string[],
+  ): Promise<{ status: number; body: TabletSubmissionResponse | null }> {
+    const response = await this.post(`/tablet/submissions/${encodeURIComponent(submissionId)}`, {
+      values,
+      ...context,
+    });
+    return { status: response.status, body: parseTabletSubmissionResponse(await this.readJson(response)) };
+  }
+
   async inspectCard(
     cardId: string,
     source: CardInspectSource,
@@ -317,6 +357,15 @@ export class TabletApi {
     if (response.status !== 200) return null;
     const text = await response.text();
     return JSON.parse(text) as T;
+  }
+
+  private async readJson(response: HttpResponseLike): Promise<unknown> {
+    try {
+      const parsed: unknown = JSON.parse(await response.text());
+      return parsed;
+    } catch {
+      return null;
+    }
   }
 
   async imageBytes(path: string): Promise<Uint8Array | null> {
