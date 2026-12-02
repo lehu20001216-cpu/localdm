@@ -33,8 +33,10 @@ export interface FullscreenCardViewerProps {
   card?: ClueCard;
   cards?: readonly ClueCard[];
   initialIndex?: number;
+  initialSides?: ReadonlyMap<string, 'front' | 'back'>;
   onFlip?: (card: ClueCard) => void;
   onClose: () => void;
+  onJumpToCard?: (cardId: string) => void;
   onCardViewed?: (cardId: string) => void;
 }
 
@@ -51,8 +53,10 @@ export function FullscreenCardViewer({
   card,
   cards,
   initialIndex = 0,
+  initialSides,
   onFlip,
   onClose,
+  onJumpToCard,
   onCardViewed,
 }: FullscreenCardViewerProps) {
   const app = useAppState();
@@ -68,6 +72,11 @@ export function FullscreenCardViewer({
   const [index, setIndex] = useState(() => clampIndex(initialIndex, gallery.length));
   const activeIdx = clampIndex(index, gallery.length);
   const activeCard = gallery[activeIdx];
+  const [sideOverrides, setSideOverrides] = useState(initialSides);
+  const localSide = activeCard ? sideOverrides?.get(activeCard.cardId) : undefined;
+  const showBack = Boolean(activeCard?.hasBack && (
+    localSide ? localSide === 'back' : app.cardView(activeCard.cardId).showBack
+  ));
   const hasMultiple = gallery.length > 1;
   const canPrev = activeIdx > 0;
   const canNext = activeIdx < gallery.length - 1;
@@ -133,8 +142,10 @@ export function FullscreenCardViewer({
       return;
     }
     if (!activeCard.hasBack) return;
-    const cur = app.cardView(activeCard.cardId).showBack;
-    void app.recordCardView(activeCard.cardId, { showBack: !cur });
+    if (sideOverrides) {
+      setSideOverrides(new Map(sideOverrides).set(activeCard.cardId, showBack ? 'front' : 'back'));
+    }
+    void app.recordCardView(activeCard.cardId, { showBack: !showBack });
   };
 
   const closeStyle = useAnimatedStyle(() => ({
@@ -220,7 +231,6 @@ export function FullscreenCardViewer({
 
   if (!activeCard) return null;
 
-  const showBack = activeCard.hasBack && app.cardView(activeCard.cardId).showBack;
   const src = resolveImageSource(cardImageSource(app, activeCard.cardId, showBack ? 'back' : 'front'));
   const topOffset = Math.max(20, insets.top + 12);
 
@@ -281,6 +291,17 @@ export function FullscreenCardViewer({
         ) : null}
 
         <View style={styles.topRight}>
+          {onJumpToCard ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`去线索页 ${activeCard.displayName}`}
+              onPress={() => onJumpToCard(activeCard.cardId)}
+            >
+              <GlassSurface borderRadius={18} style={styles.viewerCloseGlass}>
+                <AppIcon name="cards" size={17} color={palette.ink} />
+              </GlassSurface>
+            </Pressable>
+          ) : null}
           {activeCard.hasBack ? (
             <Pressable
               accessibilityRole="button"

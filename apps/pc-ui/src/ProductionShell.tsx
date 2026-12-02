@@ -679,6 +679,7 @@ function ProductionHost({
   const tablet = state.tablet
   const prepared = !session.hasSession || session.state === 'Prepared'
   const canSend = host.canSend && !!draft.trim() && !!model && model !== 'none' && !submitting
+  const contextNeedsAttention = Number(host.contextUsage.match(/(\d+)\s*%/)?.[1] ?? 0) >= 80
 
   const isListeningRef = useRef(host.isListening)
   isListeningRef.current = host.isListening
@@ -762,6 +763,7 @@ function ProductionHost({
       return false
     }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target as HTMLElement | null)?.closest('[role="menu"]')) return
       const tag = (e.target as HTMLElement | null)?.tagName
       const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable
       if (inField) return
@@ -1079,140 +1081,140 @@ function ProductionHost({
                 </p>
               )}
 
-              <div data-testid="composer" className="fy-composer">
-                {host.dictationClip && (
-                  <AudioProgressPill
-                    testId="dictation-clip"
-                    ariaLabel="刚录好的语音，可试听后发送"
-                    title="刚录好的语音"
-                    url={host.dictationClip.url}
-                    durationSeconds={host.dictationClip.durationSeconds}
-                    onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
-                  />
-                )}
-                <textarea
-                  ref={textareaRef}
-                  className="fy-composer-input"
-                  aria-label="主持输入"
-                  placeholder="对主持人说点什么，或按住空格直接语音…"
-                  value={draft}
-                  rows={1}
-                  onChange={e => setDraft(e.target.value)}
-                  onKeyDown={onTextareaKey}
-                  onCompositionStart={() => { composing.current = true }}
-                  onCompositionEnd={() => { composing.current = false }}
-                />
-                {host.isListening && host.dictationPartial && (
-                  <p className="fy-partial" aria-live="polite">{host.dictationPartial}</p>
-                )}
-
-                {(host.isListening || host.dictationProcessing) && (
-                  <div className="fy-dictation-bar">
-                    <span>{host.dictationProcessing ? '正在识别…' : '正在聆听…'}</span>
-                    <button type="button" className="fy-composer-action" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>
-                      取消听写
+              <div className="fy-composer-dock">
+                {host.isSpeaking && (
+                  <div className="fy-reading-strip" role="group" aria-label="主持人正在朗读">
+                    <Volume2 className="fy-reading-icon" size={15} aria-hidden="true" />
+                    <span className="fy-reading-wave" aria-hidden="true">
+                      <i /><i /><i /><i /><i /><i />
+                    </span>
+                    <button type="button" className="fy-reading-stop" title="正在朗读，点击停止"
+                      aria-label="停止朗读" onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
+                      <Square size={11} fill="currentColor" aria-hidden="true" />
                     </button>
                   </div>
                 )}
-
-                {host.dictationHint && !host.isListening && !host.dictationProcessing && (
-                  <p role="status" className="fy-composer-context">{host.dictationHint}</p>
-                )}
-
-                {host.inputText && host.inputText !== dictationUsed && (
-                  <div>
-                    <button
-                      type="button"
-                      className="fy-composer-action"
-                      onClick={() => {
+                <div data-testid="composer" className="fy-composer">
+                  {host.dictationClip && (
+                    <AudioProgressPill
+                      testId="dictation-clip"
+                      ariaLabel="刚录好的语音，可试听后发送"
+                      title="刚录好的语音"
+                      url={host.dictationClip.url}
+                      durationSeconds={host.dictationClip.durationSeconds}
+                      onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
+                    />
+                  )}
+                  {host.isListening && host.dictationPartial && (
+                    <p className="fy-partial" aria-live="polite">{host.dictationPartial}</p>
+                  )}
+                  {(host.isListening || host.dictationProcessing) && (
+                    <div className="fy-dictation-bar">
+                      <span role="status">{host.dictationProcessing ? '正在识别…' : '正在聆听…'}</span>
+                      <button type="button" className="fy-composer-action" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>
+                        取消听写
+                      </button>
+                    </div>
+                  )}
+                  {host.dictationHint && !host.isListening && !host.dictationProcessing && (
+                    <p role="status" className="fy-composer-context">{host.dictationHint}</p>
+                  )}
+                  {host.inputText && host.inputText !== dictationUsed && (
+                    <div>
+                      <button type="button" className="fy-composer-action" onClick={() => {
                         setDraft(old => (old ? old.trimEnd() + ' ' + host.inputText : host.inputText))
                         setDictationUsed(host.inputText)
                         textareaRef.current?.focus()
-                      }}
-                    >
-                      填入听写结果
-                    </button>
-                  </div>
-                )}
-                <div className="fy-composer-footer">
-                  <div className="fy-composer-actions">
-                    <button type="button" className="fy-composer-action" disabled={!hintAction?.enabled}
-                      onClick={() => void run({ command: 'host.request-hint', payload: {} })}>
-                      <Lightbulb size={14} />{hintAction?.label || '要一条提示'}
-                    </button>
-                    <button type="button" className="fy-composer-action" disabled={!replayableMessage || host.isBusy}
-                      onClick={() => {
-                        if (replayableMessage) void run({ command: 'host.replay', payload: { text: replayableMessage.id } })
                       }}>
-                      <Volume2 size={14} />重播
-                    </button>
-                    {host.currentBgmName && (
-                      <button type="button" className="fy-composer-action" disabled={!host.canToggleBgmMute} onClick={() => void run({ command: 'host.toggle-bgm', payload: {} })}>
-                        {host.bgmMuted ? '恢复背景音乐' : '静音背景音乐'}
+                        填入听写结果
                       </button>
-                    )}
-                    {host.canReplayScript && (
-                      <button type="button" className="fy-composer-action" onClick={() => void run({ command: 'host.replay-script', payload: {} })}>
-                        重播本幕台词
-                      </button>
-                    )}
-                    {host.scriptedPerformanceActive && (
-                      <button type="button" className="fy-composer-action" onClick={() => void run({ command: 'host.skip-script', payload: {} })}>
-                        跳过直读
-                      </button>
-                    )}
-                    {quickHostActions.length > 0 && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button type="button" className="fy-composer-action" aria-label="快捷主持指令">
-                            <MoreHorizontal size={16} />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent side="top" align="start">
-                          {quickHostActions.map(a => (
-                            <DropdownMenuItem key={a.command} disabled={!a.enabled} onSelect={() => {
-                              if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
-                            }}>
-                              {a.label}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                    {host.contextUsage && (() => {
-                      const pctMatch = host.contextUsage.match(/(\d+)\s*%/)
-                      const pct = pctMatch ? Number(pctMatch[1]) : 0
-                      return (
-                        <span className="fy-composer-context" role={pct >= 80 ? 'status' : undefined}>
-                          {host.contextUsage}{pct >= 80 ? ' · 建议点 ⋯ 整理' : ''}
-                        </span>
-                      )
-                    })()}
-                  </div>
-                  <div className="fy-composer-actions">
-                    {host.isSpeaking && (
-                      <button type="button" className="fy-composer-action" title="正在朗读，点击停止"
-                        onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
-                        停止朗读
-                      </button>
-                    )}
+                    </div>
+                  )}
+                  <div className="fy-composer-row">
+                    <textarea
+                      ref={textareaRef}
+                      className="fy-composer-input"
+                      aria-label="主持输入"
+                      placeholder="对主持人说点什么…"
+                      value={draft}
+                      rows={1}
+                      onChange={e => setDraft(e.target.value)}
+                      onKeyDown={onTextareaKey}
+                      onCompositionStart={() => { composing.current = true }}
+                      onCompositionEnd={() => { composing.current = false }}
+                    />
                     <button type="button" className={'fy-voice-hold' + (host.isListening ? ' is-listening' : '')}
                       aria-label={host.isListening ? '停止录音' : (host.isSpeaking ? '打断播报并语音输入' : '语音输入')}
+                      title={host.isListening ? '停止录音' : (host.isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格')}
                       disabled={!host.dictationAvailable}
                       onClick={() => void handleVoiceToggle(true)}>
-                      {host.isListening ? <i aria-hidden="true" style={{ transform: `scale(${1 + (host.dictationLevel ?? 0) * 0.42})` }} /> : <Mic size={13} />}
-                      <span>{host.isListening ? '聆听中…' : '按住空格'}</span>
+                      {host.isListening
+                        ? <i aria-hidden="true" style={{ transform: `scale(${1 + (host.dictationLevel ?? 0) * 0.42})` }} />
+                        : <Mic size={16} aria-hidden="true" />}
                     </button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" className="fy-composer-more" aria-label="更多主持操作"
+                          aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
+                          title={contextNeedsAttention ? `更多主持操作 · ${host.contextUsage}` : '更多主持操作'}>
+                          <MoreHorizontal size={17} aria-hidden="true" />
+                          {contextNeedsAttention && <i className="fy-composer-context-dot" aria-hidden="true" />}
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent side="top" align="end" sideOffset={8} className="fy-composer-menu">
+                        <DropdownMenuItem disabled={!hintAction?.enabled} onSelect={() => void run({ command: 'host.request-hint', payload: {} })}>
+                          <Lightbulb size={14} />{hintAction?.label || '要一条提示'}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={!replayableMessage || host.isBusy} onSelect={() => {
+                          if (replayableMessage) void run({ command: 'host.replay', payload: { text: replayableMessage.id } })
+                        }}>
+                          <Volume2 size={14} />重播
+                        </DropdownMenuItem>
+                        {host.currentBgmName && (
+                          <DropdownMenuItem disabled={!host.canToggleBgmMute} onSelect={() => void run({ command: 'host.toggle-bgm', payload: {} })}>
+                            {host.bgmMuted ? '恢复背景音乐' : '静音背景音乐'}
+                          </DropdownMenuItem>
+                        )}
+                        {host.canReplayScript && (
+                          <DropdownMenuItem onSelect={() => void run({ command: 'host.replay-script', payload: {} })}>
+                            重播本幕台词
+                          </DropdownMenuItem>
+                        )}
+                        {host.scriptedPerformanceActive && (
+                          <DropdownMenuItem onSelect={() => void run({ command: 'host.skip-script', payload: {} })}>
+                            跳过直读
+                          </DropdownMenuItem>
+                        )}
+                        {quickHostActions.map(a => (
+                          <DropdownMenuItem key={a.command} disabled={!a.enabled} onSelect={() => {
+                            if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
+                          }}>
+                            {a.label}
+                          </DropdownMenuItem>
+                        ))}
+                        {host.contextUsage && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuLabel className="fy-composer-context">{host.contextUsage}</DropdownMenuLabel>
+                          </>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    {contextNeedsAttention && (
+                      <span role="status" id="composer-context-warning" className="sr-only">
+                        {host.contextUsage}，可通过更多主持操作整理。
+                      </span>
+                    )}
                     {host.isBusy ? (
-                      <button type="button" className="fy-send-circle" aria-label="停止"
+                      <button type="button" className="fy-send-circle" aria-label="停止" title="停止生成"
                         onClick={() => void run({ command: 'host.stop', payload: {} })}>
-                        <Square size={13} fill="currentColor" />
+                        <Square size={13} fill="currentColor" aria-hidden="true" />
                       </button>
                     ) : (
                       <Hint label="Enter 发送 · Shift + Enter 换行">
                         <button type="button" className="fy-send-circle" aria-label="发送"
                           disabled={!canSend} onClick={() => void send()}>
-                          <ArrowUp size={15} />
+                          <ArrowUp size={16} aria-hidden="true" />
                         </button>
                       </Hint>
                     )}

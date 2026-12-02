@@ -438,7 +438,7 @@ describe('Rich Chat UI 组件与页面', () => {
             {
               kind: 'clue_card',
               cards: [
-                { cardId: 'card-1', label: '书房记事' },
+                { cardId: 'card-1', label: '书房记事', side: 'back' },
                 { cardId: 'card-2', label: '窗台水迹' },
               ],
             },
@@ -460,12 +460,17 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(mockApp.jumpToPage).toHaveBeenCalledWith('role', 2);
 
     // 点缩略图打开多图看图器并上报 inspectCard('card-1', 'chat')
-    const cardBtn = container.querySelector('button[aria-label="查看线索卡 书房记事"]') as HTMLButtonElement;
+    const cardBtn = container.querySelector('button[aria-label="查看 2 张公开线索"]') as HTMLButtonElement;
     await act(async () => {
       cardBtn.click();
     });
     expect(mockApp.inspectCard).toHaveBeenCalledWith('card-1', 'chat');
     expect(container.textContent).toContain('1 / 2');
+    const showFront = container.querySelector<HTMLButtonElement>('button[aria-label="看正面"]');
+    expect(showFront).not.toBeNull();
+    await act(async () => { showFront?.click(); });
+    expect(mockApp.recordCardView).toHaveBeenCalledWith('card-1', { showBack: false });
+    expect(container.querySelector('button[aria-label="翻面"]')).not.toBeNull();
 
     // 关闭看图器
     const closeViewerBtn = container.querySelector('button[aria-label="关闭看图"]') as HTMLButtonElement;
@@ -500,6 +505,67 @@ describe('Rich Chat UI 组件与页面', () => {
       attachedCardId: 'card-2',
     });
     expect(container.textContent).not.toContain('引用：窗台水迹');
+  }));
+
+  test('私聊 8 张线索合并成一组，只统计已发放卡，最后一张也可查看和回到线索页', withDom(async (container, root) => {
+    const cards: ClueCard[] = Array.from({ length: 8 }, (_, i) => ({
+      cardId: `received-${i}`, displayName: `便笺 ${i + 1}`, groupName: '地点', sourceOrder: i + 1,
+      isAvailable: true, hasBack: false,
+    }));
+    const locked = SAMPLE_CARDS[2]!;
+    const refs = cards.map(({ cardId, displayName }) => ({ cardId, label: displayName }));
+    mockApp = createAppMock({
+      catalog: { cards: [...cards, locked], roles: [] },
+      whisperMessages: [{
+        sequence: 1, role: 'assistant', text: '找到一组留给你的线索。', createdAt: new Date(),
+        blocks: [
+          { kind: 'text', text: '找到一组留给你的线索。' },
+          { kind: 'clue_card', cards: refs.slice(0, 3) },
+          { kind: 'clue_card', cards: [...refs.slice(3), refs[0], { cardId: locked.cardId, label: locked.displayName }] },
+        ],
+      }],
+    });
+    await act(async () => { root.render(<WhisperScreen />); });
+
+    const albums = container.querySelectorAll<HTMLButtonElement>('button[aria-label="查看 8 张私聊线索"]');
+    expect(albums).toHaveLength(1);
+    expect(albums[0]?.textContent).toContain('+5');
+    expect(albums[0]?.textContent).toContain('8 张');
+    expect(container.textContent).not.toContain(locked.displayName);
+    await act(async () => { albums[0]?.click(); });
+    expect(mockApp.inspectCard).toHaveBeenLastCalledWith('received-0', 'whisper');
+    expect(container.textContent).toContain('1 / 8');
+
+    for (let i = 1; i < 8; i++) {
+      const next = container.querySelector<HTMLButtonElement>('button[aria-label="下一张"]');
+      expect(next?.disabled).toBe(false);
+      await act(async () => { next?.click(); });
+      expect(mockApp.inspectCard).toHaveBeenLastCalledWith(`received-${i}`, 'whisper');
+    }
+    expect(container.textContent).toContain('8 / 8');
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="下一张"]')?.disabled).toBe(true);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="去线索页 便笺 8"]')?.click();
+    });
+    expect(mockApp.jumpToCard).toHaveBeenCalledWith('received-7');
+    expect(container.textContent).not.toContain('8 / 8');
+  }));
+
+  test('单张线索是带缩略图的消息内引用，不显示相册计数', withDom(async (container, root) => {
+    mockApp = createAppMock();
+    const open = jest.fn();
+    await act(async () => {
+      root.render(<ChatMessageBlocks
+        blocks={[{ kind: 'clue_card', cards: [{ cardId: 'card-1', label: '随手记', side: 'back' }] }]}
+        source="chat" isHost={false} textColor="#F6EBDD" onOpenCards={open}
+      />);
+    });
+    expect(container.textContent).toContain('随手记 · 背面');
+    expect(container.textContent).not.toContain('1 张');
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="查看线索卡 随手记"]')?.click();
+    });
+    expect(open).toHaveBeenCalledWith({ cards: [SAMPLE_CARDS[0]], initialSides: new Map([['card-1', 'back']]) });
   }));
 
   test('WhisperScreen 支持引用线索提问并在发送成功后清空胶囊', withDom(async (container, root) => {

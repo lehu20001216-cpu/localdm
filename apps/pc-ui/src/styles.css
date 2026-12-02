@@ -691,26 +691,40 @@ p { overflow-wrap: anywhere; }
 .fy-ready-row:first-child { border-top: 0; }
 .fy-ready-acts { display: flex; justify-content: center; gap: 12px; margin-top: 8px; }
 
-/* 悬浮输入框 */
+/* 听说分轨：朗读控制独立于常驻输入，朗读结束后只留输入。 */
+.fy-composer-dock {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 9px;
+  width: min(596px, 100%);
+}
 .fy-composer {
-  width: min(490px, 100%);
+  flex: 1;
+  min-width: 0;
   border: 1px solid var(--theater-line-strong);
   border-radius: 16px;
   background: var(--theater-composer);
   box-shadow: var(--theater-composer-shadow);
-  padding: 12px 14px 10px;
+  padding: 6px;
   display: flex;
-  flex: none;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   transition: border-color var(--transition);
 }
 .fy-composer:focus-within { border-color: color-mix(in srgb, var(--ink) 45%, transparent); }
+.fy-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
 .fy-composer-input {
-  width: 100%;
-  min-height: 24px;
-  max-height: 76px;
-  padding: 0;
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  max-height: 86px;
+  padding: 7px 8px;
   field-sizing: content;
   resize: none;
   border: 0;
@@ -718,19 +732,11 @@ p { overflow-wrap: anywhere; }
   background: transparent;
   color: var(--ink);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 20px;
 }
 .fy-composer-input:focus-visible { outline: none; }
 .fy-composer-input::placeholder { color: var(--ink3); }
-.fy-composer-footer, .fy-composer-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.fy-composer-footer { justify-content: space-between; gap: 8px; }
-.fy-composer-actions:last-child { gap: 6px; margin-left: auto; }
-.fy-composer-action, .fy-voice-hold {
+.fy-composer-action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -740,18 +746,31 @@ p { overflow-wrap: anywhere; }
   font-size: 13px;
   white-space: nowrap;
 }
-.fy-composer-action:hover:not(:disabled) { background: var(--high); color: var(--ink); }
 .fy-composer-context { color: var(--ink3); font-size: 12px; }
-.fy-voice-hold {
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--theater-line-strong);
-  border-radius: 999px;
+.fy-composer > .fy-partial, .fy-composer > .fy-composer-context { padding-inline: 8px; }
+.fy-composer-menu { min-width: 168px; }
+.fy-composer-more, .fy-voice-hold, .fy-send-circle {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
 }
-.fy-voice-hold:hover:not(:disabled) { color: var(--ink); border-color: var(--ink3); }
+.fy-composer-more, .fy-voice-hold { color: var(--ink2); }
+.fy-composer-more { position: relative; }
+.fy-composer-context-dot { position: absolute; top: 5px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--brass); }
+.fy-voice-hold { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.fy-composer-action:hover:not(:disabled),
+.fy-composer-more:hover,
+.fy-voice-hold:hover:not(:disabled) { background: var(--high); color: var(--ink); }
+.fy-composer-more:focus-visible, .fy-voice-hold:focus-visible,
+.fy-reading-stop:focus-visible, .fy-send-circle:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
 .fy-voice-hold.is-listening {
   color: var(--brass);
-  border-color: var(--brass);
   background: var(--theater-accent-soft);
 }
 .fy-voice-hold i, .fy-step-index i {
@@ -762,17 +781,53 @@ p { overflow-wrap: anywhere; }
   background: var(--brass);
   box-shadow: 0 0 0 4px var(--theater-accent-soft);
 }
-.fy-send-circle {
+.fy-send-circle { background: var(--brass); color: var(--on-brass); }
+.fy-send-circle:hover:not(:disabled), .fy-step-next:hover:not(:disabled) { opacity: .9; }
+.fy-composer button:disabled, .fy-step-next:disabled { opacity: .4; cursor: default; }
+.fy-reading-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 5px 4px 10px;
+  margin-bottom: 2px;
+  border: 1px solid var(--theater-line-strong);
+  border-radius: 999px;
+  color: var(--brass);
+  background: var(--theater-composer);
+  box-shadow: var(--theater-composer-shadow);
+}
+.fy-reading-wave { display: flex; align-items: center; gap: 3px; height: 16px; }
+.fy-reading-wave i {
+  height: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: fyReadingWave 720ms ease-in-out infinite alternate;
+}
+.fy-reading-wave i:nth-child(2n) { height: 13px; animation-delay: -410ms; }
+.fy-reading-wave i:nth-child(3n) { height: 6px; animation-delay: -260ms; }
+.fy-reading-wave i:nth-child(4n) { height: 16px; animation-delay: -110ms; }
+@keyframes fyReadingWave { from { transform: scaleY(.55); } to { transform: scaleY(1); } }
+.fy-reading-stop {
+  display: grid;
+  place-items: center;
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--brass);
-  color: var(--on-brass);
+  color: var(--brass);
+  background: var(--theater-accent-soft);
 }
-.fy-send-circle:hover:not(:disabled), .fy-step-next:hover:not(:disabled) { opacity: .9; }
-.fy-composer button:disabled, .fy-step-next:disabled { opacity: .4; cursor: default; }
+.fy-reading-stop:hover { color: var(--on-brass); background: var(--brass); }
+@media (max-width: 420px) {
+  .fy-composer-dock { gap: 6px; }
+  .fy-reading-strip { padding-inline: 5px; }
+  .fy-reading-icon, .fy-reading-wave { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-reading-wave i { animation: none; }
+}
 
 /* 记录抽屉（左侧 440 宽） */
 .fy-log {
@@ -1906,8 +1961,8 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
   .fy-stage-scroll { min-height: 140px; padding: 4px 6px; }
   .fy-chapter h1 { font-size: 18px; line-height: 1.2; margin-top: 0; }
   .fy-chapter-k { font-size: 11px; line-height: 16px; }
-  .fy-composer { padding: 6px 10px; gap: 4px; }
-  .fy-composer-action, .fy-voice-hold { padding: 3px 7px; font-size: 12px; height: 26px; }
+  .fy-composer { padding: 5px; gap: 4px; }
+  .fy-composer-action { padding: 3px 7px; font-size: 12px; }
   .fy-timeline { padding: 4px 12px; gap: 4px; }
   .fy-phase-rail { display: none; }
   .fy-shelf-slot { height: clamp(130px, 38vh, 176px); }

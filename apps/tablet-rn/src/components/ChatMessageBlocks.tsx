@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -9,14 +8,13 @@ import {
   type TextStyle,
 } from 'react-native';
 import { AppIcon } from './AppIcon';
-import { GlassSurface } from './GlassSurface'
+import { GlassSurface } from './GlassSurface';
 import { AudioProgressPill } from './AudioProgressPill';
 import { NightFilterImage } from './NightFilterImage';
 import { renderMarkdownBold } from './markdownText';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import {
-  cardFrontAspectRatio,
   type ActionCardChatBlock,
   type AudioClipChatBlock,
   type ChatMessageBlock,
@@ -27,20 +25,26 @@ import {
 import { cardImageSource } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 
+export interface ChatClueAlbum {
+  cards: readonly ClueCard[];
+  initialSides: ReadonlyMap<string, 'front' | 'back'>;
+}
+
 export interface ChatMessageBlocksProps {
   blocks: readonly ChatMessageBlock[];
   source: 'chat' | 'whisper';
   isHost: boolean;
   textStyle?: StyleProp<TextStyle>;
   textColor: string;
-  onOpenCards?: (cards: readonly ClueCard[], initialIndex: number) => void;
+  onOpenCards?: (album: ChatClueAlbum) => void;
 }
 
 type RenderGroup =
-  | { type: 'block'; block: ChatMessageBlock; key: string }
+  | { type: 'block'; block: Exclude<ChatMessageBlock, ClueCardChatBlock>; key: string }
+  | { type: 'clues'; refs: ClueCardChatBlock['cards']; key: string }
   | { type: 'links'; links: EntityLinkChatBlock[]; key: string };
 
-const GALLERY_THUMB_H = 122;
+const ALBUM_PREVIEW_COUNT = 3;
 
 /**
  * 富内容消息块渲染器：支持 text / clue_card / entity_link / action_card。
@@ -55,22 +59,31 @@ export function ChatMessageBlocks({
 }: ChatMessageBlocksProps) {
   const groups = useMemo<RenderGroup[]>(() => {
     const out: RenderGroup[] = [];
-    let linkBuf: EntityLinkChatBlock[] = [];
-    const flushLinks = (idx: number) => {
-      if (linkBuf.length > 0) {
-        out.push({ type: 'links', links: linkBuf, key: `links-${idx}` });
-        linkBuf = [];
+    let links: EntityLinkChatBlock[] = [];
+    let refs: ClueCardChatBlock['cards'][number][] = [];
+    const flush = (idx: number) => {
+      if (links.length > 0) {
+        out.push({ type: 'links', links, key: `links-${idx}` });
+        links = [];
+      }
+      if (refs.length > 0) {
+        out.push({ type: 'clues', refs, key: `clues-${idx}` });
+        refs = [];
       }
     };
     blocks.forEach((block, idx) => {
       if (block.kind === 'entity_link') {
-        linkBuf.push(block);
+        if (refs.length > 0) flush(idx);
+        links.push(block);
+      } else if (block.kind === 'clue_card') {
+        if (links.length > 0) flush(idx);
+        refs.push(...block.cards);
       } else {
-        flushLinks(idx);
+        flush(idx);
         out.push({ type: 'block', block, key: `${block.kind}-${idx}` });
       }
     });
-    flushLinks(blocks.length);
+    flush(blocks.length);
     return out;
   }, [blocks]);
 
@@ -86,22 +99,23 @@ export function ChatMessageBlocks({
             </View>
           );
         }
+        if (item.type === 'clues') {
+          return (
+            <ClueCardGalleryBlock
+              key={item.key}
+              refs={item.refs}
+              source={source}
+              isHost={isHost}
+              onOpenCards={onOpenCards}
+            />
+          );
+        }
         const { block } = item;
         if (block.kind === 'text') {
           return (
             <Text key={item.key} style={textStyle}>
               {renderMarkdownBold(block.text, textColor)}
             </Text>
-          );
-        }
-        if (block.kind === 'clue_card') {
-          return (
-            <ClueCardGalleryBlock
-              key={item.key}
-              block={block}
-              isHost={isHost}
-              onOpenCards={onOpenCards}
-            />
           );
         }
         if (block.kind === 'action_card') {
@@ -181,108 +195,122 @@ interface ResolvedCardItem {
   side: 'front' | 'back';
 }
 function ClueCardGalleryBlock({
-  block,
+  refs,
+  source,
   isHost,
   onOpenCards,
 }: {
-  block: ClueCardChatBlock;
+  refs: ClueCardChatBlock['cards'];
+  source: ChatMessageBlocksProps['source'];
   isHost: boolean;
-  onOpenCards?: (cards: readonly ClueCard[], initialIndex: number) => void;
+  onOpenCards: ChatMessageBlocksProps['onOpenCards'];
 }) {
   const app = useAppState();
   const palette = useTheme();
-
   const items = useMemo<ResolvedCardItem[]>(() => {
+    const available = new Map(app.catalog.cards.filter((card) => card.isAvailable).map((card) => [card.cardId, card]));
     const out: ResolvedCardItem[] = [];
     const seen = new Set<string>();
-    for (const ref of block.cards) {
-      if (seen.has(ref.cardId)) continue;
-      const card = app.catalog.cards.find((c) => c.cardId === ref.cardId);
-      if (!card || !card.isAvailable) continue;
+    for (const ref of refs) {
+      const card = available.get(ref.cardId);
+      if (!card || seen.has(ref.cardId)) continue;
       seen.add(ref.cardId);
-      const side: 'front' | 'back' = ref.side === 'back' && card.hasBack ? 'back' : 'front';
       out.push({
         card,
         label: ref.label || card.displayName,
-        side,
+        side: ref.side === 'back' && card.hasBack ? 'back' : 'front',
       });
     }
     return out;
-  }, [block.cards, app.catalog.cards]);
+  }, [refs, app.catalog.cards]);
 
   if (items.length === 0) return null;
 
-  const cardsList = items.map((x) => x.card);
+  const first = items[0]!;
+  const open = () => {
+    if (onOpenCards) {
+      onOpenCards({
+        cards: items.map(({ card }) => card),
+        initialSides: new Map(items.map(({ card, side }) => [card.cardId, side])),
+      });
+    } else {
+      app.jumpToCard(first.card.cardId);
+    }
+  };
+  const borderColor = palette.isDark ? '#6d564f' : palette.line;
+  const panelColor = palette.isDark ? '#292428' : palette.panel;
+  const renderPreview = (item: ResolvedCardItem, fit: 'contain' | 'cover') => (
+    <NightFilterImage
+      source={resolveImageSource(cardImageSource(app, item.card.cardId, item.side))}
+      nightMode={app.night}
+      contentFit={fit}
+      style={StyleSheet.absoluteFill}
+    />
+  );
+
+  if (items.length === 1) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`查看线索卡 ${first.label}`}
+        onPress={open}
+        style={({ pressed }) => [
+          styles.singleClue, !isHost && styles.playerClue, { backgroundColor: panelColor, borderColor }, pressed && styles.galleryPressed,
+        ]}
+      >
+        <View style={[styles.singlePreview, { backgroundColor: palette.deep }]}>
+          {renderPreview(first, 'contain')}
+        </View>
+        <Text style={[styles.albumTitle, { color: palette.ink }]} numberOfLines={1}>
+          {first.label}{first.side === 'back' ? ' · 背面' : ''}
+        </Text>
+        <AppIcon name="chevRight" size={15} color={palette.brass} />
+      </Pressable>
+    );
+  }
+
+  const preview = items.slice(0, ALBUM_PREVIEW_COUNT);
+  const remaining = items.length - preview.length;
+  const label = isHost ? (source === 'whisper' ? '私聊线索' : '公开线索') : '引用线索';
 
   return (
-    <View style={styles.galleryBlock}>
-      {items.length > 1 ? (
-        <Text style={[styles.galleryHint, { color: palette.ink3 }, !isHost && styles.playerTextAlign]}>
-          共 {items.length} 张线索卡 · 点图可左右连看
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`查看 ${items.length} 张${label}`}
+      accessibilityHint="打开后可逐张查看"
+      onPress={open}
+      style={({ pressed }) => [
+        styles.album, !isHost && styles.playerClue, { backgroundColor: panelColor, borderColor }, pressed && styles.galleryPressed,
+      ]}
+    >
+      <View style={[styles.albumPreview, { backgroundColor: palette.isDark ? '#433638' : '#E5D6C6' }]}>
+        {preview.map((item, index) => (
+          <View
+            key={item.card.cardId}
+            style={[
+              styles.albumSheet,
+              index === 0 ? styles.albumSheetCenter : index === 1 ? styles.albumSheetLeft : styles.albumSheetRight,
+              { backgroundColor: palette.deep, borderColor },
+            ]}
+          >
+            {renderPreview(item, 'cover')}
+          </View>
+        ))}
+        {remaining > 0 ? (
+          <View style={styles.albumRemainder}>
+            <Text style={styles.albumRemainderText}>+{remaining}</Text>
+          </View>
+        ) : null}
+      </View>
+      <View style={[styles.albumCaption, { borderTopColor: borderColor }]}>
+        <AppIcon name="cards" size={15} color={palette.brass} />
+        <Text style={[styles.albumTitle, { color: palette.ink }]} numberOfLines={1}>{label}</Text>
+        <Text style={[styles.albumCount, { color: palette.ink2 }]} numberOfLines={1}>
+          {items.length} 张
         </Text>
-      ) : null}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.galleryRow}
-      >
-        {items.map((item, idx) => {
-          const ratio = cardFrontAspectRatio(item.card) ?? 1.45;
-          const clampedRatio = Math.max(0.68, Math.min(1.85, ratio));
-          const thumbW = Math.max(132, Math.round(GALLERY_THUMB_H * clampedRatio));
-          const src = resolveImageSource(cardImageSource(app, item.card.cardId, item.side));
-          return (
-            <GlassSurface
-              key={item.card.cardId}
-              borderRadius={14}
-              style={[
-                styles.cardTile,
-                {
-                  width: thumbW,
-                  borderColor: palette.line,
-                  backgroundColor: palette.isDark ? 'rgba(26, 10, 14, 0.54)' : 'rgba(255, 251, 245, 0.72)',
-                },
-              ]}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`查看线索卡 ${item.label}`}
-                onPress={() => onOpenCards?.(cardsList, idx)}
-                style={styles.cardThumbPress}
-              >
-                <View style={styles.cardThumbBox}>
-                  <NightFilterImage
-                    source={src}
-                    nightMode={app.night}
-                    contentFit="contain"
-                    style={StyleSheet.absoluteFill}
-                  />
-                  {item.side === 'back' ? (
-                    <View style={[styles.sideTag, { backgroundColor: palette.panel }]}>
-                      <Text style={[styles.sideTagText, { color: palette.ink2 }]}>背面</Text>
-                    </View>
-                  ) : null}
-                </View>
-              </Pressable>
-
-              <View style={[styles.cardFooter, { borderTopColor: palette.line }]}>
-                <Text style={[styles.cardName, { color: palette.ink }]} numberOfLines={1}>
-                  {item.label}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`去线索页 ${item.label}`}
-                  onPress={() => app.jumpToCard(item.card.cardId)}
-                  style={styles.jumpBtn}
-                >
-                  <Text style={[styles.jumpBtnText, { color: palette.brass }]}>去线索页 ›</Text>
-                </Pressable>
-              </View>
-            </GlassSurface>
-          );
-        })}
-      </ScrollView>
-    </View>
+        <AppIcon name="chevRight" size={15} color={palette.brass} />
+      </View>
+    </Pressable>
   );
 }
 
@@ -471,62 +499,97 @@ const styles = StyleSheet.create({
   playerStack: {
     alignItems: 'flex-end',
   },
-  galleryBlock: {
-    gap: 6,
+  galleryPressed: {
+    opacity: 0.78,
+  },
+  singleClue: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
     maxWidth: '100%',
-  },
-  galleryHint: {
-    fontSize: 12,
-    letterSpacing: 0.4,
-  },
-  playerTextAlign: {
-    textAlign: 'right',
-  },
-  galleryRow: {
-    gap: 10,
-    paddingVertical: 2,
-  },
-  cardTile: {
+    minHeight: 44,
+    padding: 5,
+    paddingRight: 9,
+    gap: 8,
+    borderRadius: 9,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  playerClue: {
+    alignSelf: 'flex-end',
+  },
+  singlePreview: {
+    width: 52,
+    height: 34,
+    borderRadius: 4,
     overflow: 'hidden',
   },
-  cardThumbPress: {
-    width: '100%',
-    height: GALLERY_THUMB_H,
+  album: {
+    alignSelf: 'flex-start',
+    width: 384,
+    maxWidth: '100%',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 15,
+    overflow: 'hidden',
   },
-  cardThumbBox: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.42)',
+  albumPreview: {
+    height: 146,
+    alignItems: 'center',
+    overflow: 'hidden',
   },
-  sideTag: {
+  albumSheet: {
     position: 'absolute',
-    right: 6,
-    top: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
+    width: '52%',
+    height: 116,
+    top: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 5,
+    overflow: 'hidden',
   },
-  sideTagText: {
-    fontSize: 10,
-    fontWeight: '600',
+  albumSheetCenter: {
+    top: 11,
+    zIndex: 2,
   },
-  cardFooter: {
+  albumSheetLeft: {
+    left: '8%',
+    transform: [{ rotate: '-9deg' }],
+  },
+  albumSheetRight: {
+    right: '8%',
+    transform: [{ rotate: '9deg' }],
+  },
+  albumRemainder: {
+    position: 'absolute',
+    right: 9,
+    bottom: 8,
+    zIndex: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: 'rgba(25, 20, 23, 0.92)',
+    borderRadius: 8,
+  },
+  albumRemainderText: {
+    color: '#FFF2DF',
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  albumCaption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 39,
     paddingHorizontal: 10,
-    paddingVertical: 7,
     borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 3,
   },
-  cardName: {
+  albumTitle: {
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: '600',
   },
-  jumpBtn: {
-    alignSelf: 'flex-start',
-    paddingVertical: 1,
-  },
-  jumpBtnText: {
+  albumCount: {
+    flex: 1,
     fontSize: 12,
-    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   linksWrap: {
     flexDirection: 'row',

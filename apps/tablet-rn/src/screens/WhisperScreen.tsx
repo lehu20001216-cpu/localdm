@@ -20,7 +20,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
-import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
+import { ChatMessageBlocks, type ChatClueAlbum } from '../components/ChatMessageBlocks';
 import { ClueAttachButton, ClueAttachmentTray } from '../components/ClueAttachmentControl';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
@@ -29,7 +29,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
-import type { ClueCard, PrivateMessage } from '../data/models';
+import type { PrivateMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
@@ -69,7 +69,7 @@ export function WhisperScreen() {
   const [error, setError] = useState<string | null>(null);
   const [attachedCardId, setAttachedCardId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [viewerState, setViewerState] = useState<{ cards: readonly ClueCard[]; initialIndex: number } | null>(null);
+  const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const mountedRef = useRef(true);
 
   const availableCards = useMemo(
@@ -184,7 +184,7 @@ export function WhisperScreen() {
           <WhisperMessageRow
             key={message.sequence}
             message={message}
-            onOpenCards={(cards, initialIndex) => setViewerState({ cards, initialIndex })}
+            onOpenCards={setViewerState}
           />
         ))}
       </ScrollView>
@@ -258,8 +258,12 @@ export function WhisperScreen() {
       {viewerState ? (
         <FullscreenCardViewer
           cards={viewerState.cards}
-          initialIndex={viewerState.initialIndex}
+          initialSides={viewerState.initialSides}
           onClose={() => setViewerState(null)}
+          onJumpToCard={(cardId) => {
+            setViewerState(null);
+            app.jumpToCard(cardId);
+          }}
           onCardViewed={(cardId) => {
             void app.inspectCard(cardId, 'whisper');
           }}
@@ -274,7 +278,7 @@ function WhisperMessageRow({
   onOpenCards,
 }: {
   message: PrivateMessage;
-  onOpenCards: (cards: readonly ClueCard[], initialIndex: number) => void;
+  onOpenCards: (album: ChatClueAlbum) => void;
 }) {
   const palette = useTheme();
   const enter = useSharedValue(0);

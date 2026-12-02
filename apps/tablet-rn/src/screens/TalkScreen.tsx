@@ -34,7 +34,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
-import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
+import { ChatMessageBlocks, type ChatClueAlbum } from '../components/ChatMessageBlocks';
 import { ClueAttachButton, ClueAttachmentTray } from '../components/ClueAttachmentControl';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
@@ -46,7 +46,7 @@ import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
 import { nextRecordingSequence } from '../data/api';
-import type { ClueCard, PublicMessage } from '../data/models';
+import type { PublicMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
 import { finishVoiceInputTask } from '../data/voiceInputTask';
 import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
@@ -98,7 +98,7 @@ export function TalkScreen() {
   const [requestingHint, setRequestingHint] = useState(false);
   const [attachedCardId, setAttachedCardId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [viewerState, setViewerState] = useState<{ cards: readonly ClueCard[]; initialIndex: number } | null>(null);
+  const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceInsertion, setVoiceInsertion] = useState<{ before: string; after: string } | null>(null);
@@ -523,7 +523,7 @@ export function TalkScreen() {
           <MessageRow
             key={`${m.sequence}-${m.text.slice(0, 8)}`}
             message={m}
-            onOpenCards={(cards, initialIndex) => setViewerState({ cards, initialIndex })}
+            onOpenCards={setViewerState}
           />
         ))}
       </ScrollView>
@@ -699,8 +699,12 @@ export function TalkScreen() {
       {viewerState ? (
         <FullscreenCardViewer
           cards={viewerState.cards}
-          initialIndex={viewerState.initialIndex}
+          initialSides={viewerState.initialSides}
           onClose={() => setViewerState(null)}
+          onJumpToCard={(cardId) => {
+            setViewerState(null);
+            app.jumpToCard(cardId);
+          }}
           onCardViewed={(cardId) => {
             void app.inspectCard(cardId, 'chat');
           }}
@@ -747,7 +751,7 @@ function MessageRow({
   onOpenCards,
 }: {
   message: PublicMessage;
-  onOpenCards: (cards: readonly ClueCard[], initialIndex: number) => void;
+  onOpenCards: (album: ChatClueAlbum) => void;
 }) {
   const palette = useTheme();
   const enter = useSharedValue(0);
