@@ -231,7 +231,7 @@ public static class RealScriptPackageBuilder
             })
             .ToArray();
 
-        var (phases, referenceIssues) = BuildPhases(flow, publicSegments, materialItems);
+        var (phases, referenceIssues) = BuildPhases(flow, publicSegments, materialItems, roleGroups.Select(role => role.RoleId).ToArray());
         var manifestHash = ManifestHash(sourceFiles);
 
         // 内容身份：来源 + 玩法配置 + 规范化流程 + 可选的平板清单。
@@ -592,7 +592,8 @@ public static class RealScriptPackageBuilder
     private static (IReadOnlyList<ScriptPhase> Phases, IReadOnlyList<string> Issues) BuildPhases(
         ScriptFlow? flow,
         IReadOnlyList<CanonicalSegment> publicSegments,
-        IReadOnlyList<Material> materials)
+        IReadOnlyList<Material> materials,
+        IReadOnlyList<string> roleIds)
     {
         if (flow is null || flow.Steps.Count == 0)
         {
@@ -673,7 +674,9 @@ public static class RealScriptPackageBuilder
                 Checkpoints = step.Checkpoints,
                 PhaseErrata = step.PhaseErrata,
                 PhaseRules = step.PhaseRules,
-                AudioCues = step.AudioCues,
+                // 音频索引里只修一件事：本剧本里恰好一个角色名出现在文件名中时预填 TargetRoleId，
+                // 让「专属音频」不用手写；其余字段与播放时机仍由流程声明决定。
+                AudioCues = AudioCueRoleBinder.Bind(step.AudioCues, roleIds),
             });
         }
 

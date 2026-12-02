@@ -12,6 +12,7 @@ namespace LocalDm.Core.Tablet;
 [JsonDerivedType(typeof(ClueCardChatBlock), "clue_card")]
 [JsonDerivedType(typeof(EntityLinkChatBlock), "entity_link")]
 [JsonDerivedType(typeof(ActionCardChatBlock), "action_card")]
+[JsonDerivedType(typeof(AudioClipChatBlock), "audio_clip")]
 public abstract record ChatMessageBlock
 {
     [JsonIgnore]
@@ -70,6 +71,35 @@ public sealed record EntityLinkChatBlock : ChatMessageBlock
     [JsonPropertyName("page")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? Page { get; init; }
+}
+
+/// <summary>
+/// 私聊里的专属音频卡片：语音片段只在收到它的那台平板播放。
+///
+/// <see cref="Url"/> 是相对路径（<c>/tablet/audio/{cueId}</c>），由平板带着设备会话去取；
+/// 绝不写本机物理路径，也不进公屏或电脑音箱。
+/// </summary>
+public sealed record AudioClipChatBlock : ChatMessageBlock
+{
+    [JsonIgnore]
+    public override string Kind => "audio_clip";
+
+    [JsonPropertyName("cueId")]
+    public required string CueId { get; init; }
+
+    [JsonPropertyName("label")]
+    public required string Label { get; init; }
+
+    [JsonPropertyName("url")]
+    public required string Url { get; init; }
+
+    [JsonPropertyName("durationSeconds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? DurationSeconds { get; init; }
+
+    [JsonPropertyName("targetRoleId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetRoleId { get; init; }
 }
 
 public sealed record ActionCardChatBlock : ChatMessageBlock

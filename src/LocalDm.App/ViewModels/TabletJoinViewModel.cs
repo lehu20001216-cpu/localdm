@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.Voice.Dictation;
@@ -56,6 +57,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private readonly object _dictationGate = new();
     private DictationRecognizer? _dictationRecognizer;
     private TabletFloorQueue? _floorQueue;
+    private readonly ITabletAudioLibrary _audioLibrary;
+    private TabletAudioReceipts? _audioReceipts;
+    private IPrivateWhisperPusher? _whisperPusher;
 
     public TabletJoinViewModel(
         IPublicFeedSource feed,
@@ -75,6 +79,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _whisper = whisper;
         _ui = ui;
         _flow = flow;
+        _audioLibrary = new CurrentPackageAudioLibrary(
+            () => _package,
+            string.IsNullOrEmpty(grantStorePath) ? null : Path.GetDirectoryName(grantStorePath));
         ToggleCommand = new RelayCommand(() => IsRunning ? StopAsync() : StartAsync());
         OpenCommand = new RelayCommand(() =>
         {
@@ -297,7 +304,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 try
                 {
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
-                        transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper);
+                        transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper,
+                        audioLibrary: _audioLibrary);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;
@@ -322,6 +330,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             }
 
             _server = started;
+            _audioReceipts = started.Services.GetRequiredService<TabletAudioReceipts>();
+            var audioState = started.Services.GetRequiredService<TabletSpikeState>();
+            _whisperPusher = new TabletPrivateWhisperPusher(audioState, started.Services.GetRequiredService<TabletEventStream>());
             _floorQueue = started.Services.GetRequiredService<TabletFloorQueue>();
             _floorQueue.Changed += OnFloorChanged;
             _floorQueue.PrioritySpeakerChanged += OnPrioritySpeakerChanged;
@@ -341,6 +352,18 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             NotifyRunning();
         }
         finally { _gate.Release(); }
+    }
+
+    public ITabletAudioLibrary AudioLibrary => _audioLibrary;
+
+    /// <summary>DM 主动私发的推送出口；服务未启动时为 null（只落库，不实时推送）。</summary>
+    public IPrivateWhisperPusher? WhisperPusher => _whisperPusher;
+
+    /// <summary>某段音频已经听完的角色（未启动服务时为空）。</summary>
+    public IReadOnlyList<string> PlayedRoles(string cueId)
+    {
+        if (_audioReceipts is null || _server is null) return [];
+        return _audioReceipts.PlayedRoles(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration, cueId);
     }
 
     public async Task StopAsync()
@@ -484,6 +507,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         if (_server is { } server)
         {
             _server = null;
+            _whisperPusher = null;
+            _audioReceipts = null;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try { await server.StopAsync(timeout.Token); }
             finally { await server.DisposeAsync(); }

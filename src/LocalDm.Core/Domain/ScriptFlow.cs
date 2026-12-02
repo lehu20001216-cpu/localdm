@@ -198,11 +198,25 @@ public sealed record PhaseCheckpoint(
 /// 一段与环节绑定的音频索引。<see cref="Kind"/> 取 <c>bgm</c> / <c>sfx</c> / <c>spoiler</c>：
 /// <c>spoiler</c> 是含剧透的音频，只能由主持人显式播放，不随环节自动播。
 /// </summary>
-public sealed record PhaseAudioCue(string CueId, string Kind, string RelativePath, string? TriggerNote = null)
+public sealed record PhaseAudioCue(
+    string CueId,
+    string Kind,
+    string RelativePath,
+    string? TriggerNote = null,
+    string? TargetRoleId = null)
 {
     /// <summary>是否为含剧透的音频（只能主持人显式触发）。</summary>
     [JsonIgnore]
     public bool IsSpoilerCue => string.Equals(Kind, "spoiler", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 是否为某个角色的专属私有音频。
+    ///
+    /// 私有音频只走平板私聊定向推送，绝不经过电脑公放通道（<c>PlaySpoilerCue</c> 与
+    /// <c>ShowControlBus</c> 必须拦截）。为空表示全桌公放。
+    /// </summary>
+    [JsonIgnore]
+    public bool IsPrivateCue => !string.IsNullOrWhiteSpace(TargetRoleId);
 }
 
 /// <summary>按分组、文件与页号精确定位一页（兼容散图多文件各自页号为 0/1 的情况）。</summary>

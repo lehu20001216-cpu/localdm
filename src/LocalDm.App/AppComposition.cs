@@ -157,6 +157,8 @@ public sealed class AppComposition : IDisposable
             whisper: new TabletWhisperBridge(host, System.Windows.Application.Current.Dispatcher));
         host.TabletContent = tablet.TabletContent;
         host.HasCardGrant = tablet.HasCardGrant;
+        host.SetPrivateWhisperPusherSource(() => tablet.WhisperPusher);
+        host.SetPrivateAudioReceiptSource(tablet.PlayedRoles);
         tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
         host.SetPrioritySpeakerSource(() => tablet.CurrentPrioritySpeaker);
         host.SetTabletRecordingSource(() => tablet.IsTabletRecording, tablet.TryRunIfNoTabletRecording);

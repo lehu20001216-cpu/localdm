@@ -590,6 +590,27 @@ public sealed class TabletSpikeState
 
     public enum ClaimResult { Claimed, NotFound, Taken }
 
+    /// <summary>
+    /// 认领了某个角色的设备（设备标识 + 当时身份快照），供定向私聊推送使用。
+    ///
+    /// 在认领锁内一次性取出，不在锁外分开读角色与设备；锁内不读盘、不发网络请求。
+    /// </summary>
+    public IReadOnlyList<(string DeviceKey, TabletTaskIdentity Identity)> DevicesForRole(string roleId)
+    {
+        if (string.IsNullOrWhiteSpace(roleId)) return [];
+        lock (_claimGate)
+        {
+            var targets = new List<(string DeviceKey, TabletTaskIdentity Identity)>();
+            foreach (var pair in _sessions)
+            {
+                if (!string.Equals(pair.Value.RoleId, roleId, StringComparison.Ordinal)) continue;
+                targets.Add((pair.Key, CaptureCurrentTaskIdentityLocked(pair.Key)));
+            }
+
+            return targets;
+        }
+    }
+
     /// <summary>认领角色：锁内校验剧本 Ready 与角色存在；被别人抢先认领时返回 Taken。</summary>
     private (TabletStoryState StoryState, ITabletContent? Content) ResolveActiveContent()
     {

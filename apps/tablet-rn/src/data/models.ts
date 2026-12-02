@@ -124,11 +124,25 @@ export interface ActionCardChatBlock {
   minutes?: number;
 }
 
+/**
+ * 私聊里的专属音频卡：只在收到它的平板播放。
+ * url 是相对路径（/tablet/audio/{cueId}），播放时带设备会话去取。
+ */
+export interface AudioClipChatBlock {
+  kind: 'audio_clip';
+  cueId: string;
+  label: string;
+  url: string;
+  durationSeconds?: number;
+  targetRoleId?: string;
+}
+
 export type ChatMessageBlock =
   | TextChatBlock
   | ClueCardChatBlock
   | EntityLinkChatBlock
-  | ActionCardChatBlock;
+  | ActionCardChatBlock
+  | AudioClipChatBlock;
 
 export interface PublicMessage {
   sequence: number;
@@ -226,6 +240,34 @@ export function parseChatMessageBlock(raw: unknown): ChatMessageBlock | null {
         label: raw.label,
         ...(materialId !== undefined ? { materialId } : {}),
         ...(minutes !== undefined ? { minutes } : {}),
+      };
+    }
+    case 'audio_clip': {
+      if (
+        typeof raw.cueId !== 'string' ||
+        raw.cueId.trim().length === 0 ||
+        typeof raw.label !== 'string' ||
+        raw.label.trim().length === 0 ||
+        typeof raw.url !== 'string' ||
+        raw.url.trim().length === 0
+      ) {
+        return null;
+      }
+      const durationSeconds =
+        typeof raw.durationSeconds === 'number' && Number.isFinite(raw.durationSeconds) && raw.durationSeconds > 0
+          ? raw.durationSeconds
+          : undefined;
+      const targetRoleId =
+        typeof raw.targetRoleId === 'string' && raw.targetRoleId.trim().length > 0
+          ? raw.targetRoleId
+          : undefined;
+      return {
+        kind: 'audio_clip',
+        cueId: raw.cueId,
+        label: raw.label,
+        url: raw.url,
+        ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+        ...(targetRoleId !== undefined ? { targetRoleId } : {}),
       };
     }
     default:

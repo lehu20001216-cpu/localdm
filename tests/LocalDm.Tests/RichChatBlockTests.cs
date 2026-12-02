@@ -16,6 +16,7 @@ using LocalDm.Infrastructure.Storage;
 using LocalDm.Infrastructure.Voice;
 using LocalDm.Tablet;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LocalDm.Tests;
 
@@ -541,6 +542,141 @@ public sealed class RichChatBlockTests : IDisposable
             await app.StopAsync(ct);
             await app.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task Audio_endpoint_blocks_cross_role_access_supports_range_and_records_idempotent_receipts()
+    {
+        using var fixture = await CreateRichHostAsync(autoRead: false, releasedMaterials: []);
+        var package = fixture.Host.Session.Package!;
+        var content = new RichTestTabletContent(package);
+        var feedSource = new HostTestPublicFeedSource(fixture.Store, fixture.Host);
+
+        var audioRoot = Path.Combine(_root, "audio-cues");
+        Directory.CreateDirectory(audioRoot);
+        var privateFile = Path.Combine(audioRoot, "role-a-only.mp3");
+        // 1 秒静音 WAV 内容即可：端点只测鉴权、Range 与回执，不解码音频。
+        await File.WriteAllBytesAsync(privateFile, new byte[2048], TestContext.Current.CancellationToken);
+        var publicFile = Path.Combine(audioRoot, "all-table.mp3");
+        await File.WriteAllBytesAsync(publicFile, new byte[1024], TestContext.Current.CancellationToken);
+        var library = new FakeAudioLibrary(
+            new TabletAudioCue("cue-a", privateFile, "audio/mpeg", "role-a", "只给甲"),
+            new TabletAudioCue("cue-all", publicFile, "audio/mpeg"));
+
+        var contentRoot = Path.Combine(_root, "tablet-audio");
+        Directory.CreateDirectory(contentRoot);
+        await using var app = TabletWebHost.Create(
+            content,
+            feedSource,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            contentRoot,
+            audioLibrary: library);
+        var port = await TabletTestEndpoint.StartAsync(app, TestContext.Current.CancellationToken);
+        var baseUri = new Uri($"http://127.0.0.1:{port}");
+        var ct = TestContext.Current.CancellationToken;
+        using var anonymous = new HttpClient { BaseAddress = baseUri };
+        using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
+        using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
+
+        // 没有设备会话：401，不泄露音频是否存在。
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, ct)).StatusCode);
+
+        // 目标角色自己：200，且支持 Range。
+        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
+        using (var ranged = new HttpRequestMessage(HttpMethod.Get, "/tablet/audio/cue-a"))
+        {
+            ranged.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1);
+            var response = await clientA.SendAsync(ranged, ct);
+            Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+            Assert.Equal(2, (await response.Content.ReadAsByteArrayAsync(ct)).Length);
+        }
+
+        // 别的角色：403（防串号）；公放音频不绑定角色，任设备可读。
+        Assert.Equal(HttpStatusCode.Forbidden, (await clientB.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/tablet/audio/cue-all", ct)).StatusCode);
+
+        // 回执幂等：重复上报不重复计数，也不接受别的角色替别人报。
+        Assert.Equal(HttpStatusCode.Forbidden, (await clientB.PostAsync("/tablet/audio/cue-a/played", null, ct)).StatusCode);
+        using (var firstResponse = await clientA.PostAsync("/tablet/audio/cue-a/played", null, ct))
+        using (var first = JsonDocument.Parse(await firstResponse.Content.ReadAsStringAsync(ct)))
+        {
+            Assert.Equal(1, first.RootElement.GetProperty("done").GetInt32());
+            Assert.Equal(1, first.RootElement.GetProperty("total").GetInt32());
+        }
+
+        using (var secondResponse = await clientA.PostAsync("/tablet/audio/cue-a/played", null, ct))
+        using (var second = JsonDocument.Parse(await secondResponse.Content.ReadAsStringAsync(ct)))
+        {
+            Assert.Equal(1, second.RootElement.GetProperty("done").GetInt32());
+            Assert.Equal(["role-a"], second.RootElement.GetProperty("played").EnumerateArray().Select(e => e.GetString()).ToArray());
+        }
+    }
+
+    [Fact]
+    public async Task Dm_private_audio_push_reaches_only_the_target_role_device_over_sse()
+    {
+        using var fixture = await CreateRichHostAsync(autoRead: false, releasedMaterials: []);
+        var package = fixture.Host.Session.Package!;
+        var content = new RichTestTabletContent(package);
+        var feedSource = new HostTestPublicFeedSource(fixture.Store, fixture.Host);
+
+        var contentRoot = Path.Combine(_root, "tablet-push");
+        Directory.CreateDirectory(contentRoot);
+        await using var app = TabletWebHost.Create(
+            content,
+            feedSource,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            contentRoot);
+        var port = await TabletTestEndpoint.StartAsync(app, TestContext.Current.CancellationToken);
+        var baseUri = new Uri($"http://127.0.0.1:{port}");
+        var ct = TestContext.Current.CancellationToken;
+        using var clientA = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
+        using var clientB = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = baseUri };
+        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, ct)).StatusCode);
+
+        using var eventsA = await clientA.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
+        using var eventsB = await clientB.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, ct);
+        using var readerA = new StreamReader(await eventsA.Content.ReadAsStreamAsync(ct));
+        using var readerB = new StreamReader(await eventsB.Content.ReadAsStreamAsync(ct));
+
+        var state = app.Services.GetRequiredService<TabletSpikeState>();
+        var stream = app.Services.GetRequiredService<TabletEventStream>();
+        var pusher = new TabletPrivateWhisperPusher(state, stream);
+        var sessionId = state.CaptureCurrentTaskIdentity("app-placeholder").SessionId;
+        pusher.Publish(sessionId, "role-a", new PrivateMessage
+        {
+            Sequence = 1,
+            Role = PrivateMessageRole.Assistant,
+            Content = "只给甲的录音",
+            CreatedAt = DateTimeOffset.UtcNow,
+            Blocks = [new AudioClipChatBlock
+            {
+                CueId = "cue-a",
+                Label = "只给甲",
+                Url = "/tablet/audio/cue-a",
+                TargetRoleId = "role-a",
+            }],
+        });
+
+        var chunkA = await ReadUntilAsync(readerA, "cue-a", TimeSpan.FromSeconds(5), ct);
+        Assert.Contains("event: whisper", chunkA, StringComparison.Ordinal);
+        Assert.Contains("audio_clip", chunkA, StringComparison.Ordinal);
+
+        // 另一个角色的设备不应该收到这条私发事件。
+        var chunkB = await ReadUntilAsync(readerB, "NEVER-APPEARS", TimeSpan.FromSeconds(1), ct);
+        Assert.DoesNotContain("cue-a", chunkB, StringComparison.Ordinal);
+        Assert.DoesNotContain("whisper", chunkB, StringComparison.Ordinal);
+    }
+
+    private sealed class FakeAudioLibrary(params TabletAudioCue[] cues) : ITabletAudioLibrary
+    {
+        private readonly Dictionary<string, TabletAudioCue> _cues = cues.ToDictionary(cue => cue.CueId, StringComparer.Ordinal);
+
+        public bool TryFind(string cueId, out TabletAudioCue cue) => _cues.TryGetValue(cueId, out cue!);
     }
 
     private async Task<RichHostFixture> CreateRichHostAsync(bool autoRead, IReadOnlyList<string> releasedMaterials)

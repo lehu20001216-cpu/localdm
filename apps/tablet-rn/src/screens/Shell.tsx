@@ -461,6 +461,7 @@ export function Shell() {
           active={activeSection}
           hasNewCards={app.hasNewCards}
           unreadTalk={app.unreadTalk}
+          unreadWhisper={app.unreadWhisper}
           onSelect={(s) => {
             if (Platform.OS !== 'web') void Haptics.selectionAsync();
             app.select(s);
@@ -541,12 +542,14 @@ function BottomCapsule({
   active,
   hasNewCards,
   unreadTalk,
+  unreadWhisper,
   onSelect,
 }: {
   tabs: NavTab[];
   active: Section;
   hasNewCards: boolean;
   unreadTalk: number;
+  unreadWhisper: number;
   onSelect: (s: Section) => void;
 }) {
   const palette = useTheme();
@@ -596,6 +599,7 @@ function BottomCapsule({
           const on = tab.key === active;
           const showCardDot = tab.key === 'cards' && hasNewCards && !on;
           const showTalkDot = tab.key === 'talk' && unreadTalk > 0 && !on;
+          const showWhisperDot = tab.key === 'whisper' && unreadWhisper > 0 && !on;
 
           return (
             <Pressable
@@ -620,7 +624,7 @@ function BottomCapsule({
               >
                 {tab.label}
               </Text>
-              {showCardDot || showTalkDot ? (
+              {showCardDot || showTalkDot || showWhisperDot ? (
                 <View style={[styles.badgeDot, { backgroundColor: palette.brass }]} />
               ) : null}
             </Pressable>

@@ -144,6 +144,7 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
     a.command === 'session.reveal' ||
     a.command === 'session.complete' ||
     a.command === 'session.vote' ||
+    a.command === 'session.dispatch-private-audio' ||
     a.command === 'session.restart'
   )
   return (
@@ -153,6 +154,7 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
     !!session.guidance ||
     session.conditions.length > 0 ||
     hasAnyAction ||
+    !!session.privateAudio ||
     (!session.statusIsSuccess && !!session.status)
   )
 }
@@ -484,7 +486,7 @@ function PhaseTimeline({ phases, advanceAction, revertAction, run }: {
 }
 
 function StageControlBody({
-  state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, restartAction,
+  state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, restartAction, privateAudioAction,
   joinedRoles, totalSeats, unjoinedCount, onOpenQr
 }: {
   state: PcShellSnapshot
@@ -496,6 +498,7 @@ function StageControlBody({
   completeAction?: PcAction
   voteAction?: PcAction
   restartAction?: PcAction
+  privateAudioAction?: PcAction
   joinedRoles: readonly string[]
   totalSeats: number
   unjoinedCount: number
@@ -554,6 +557,10 @@ function StageControlBody({
       {releaseAction && <ActionButton action={releaseAction} run={run} variant="default" />}
       {revealAction && <ActionButton action={revealAction} run={run} variant="default" />}
       {completeAction && <ActionButton action={completeAction} run={run} variant="default" />}
+      {privateAudioAction && <ActionButton action={privateAudioAction} run={run} variant="default" />}
+      {session.privateAudio ? (
+        <p className="muted" data-testid="private-audio-progress">{session.privateAudio}</p>
+      ) : null}
 
       {voteAction && (
         <div style={{ display: 'flex', gap: 8 }}>
@@ -792,6 +799,7 @@ function ProductionHost({
   const restartAction = session.actions.find(a => a.command === 'session.restart')
   const confirmRestart = session.actions.find(a => a.command === 'session.confirm-restart')
   const cancelRestart = session.actions.find(a => a.command === 'session.cancel-restart')
+  const privateAudioAction = session.actions.find(a => a.command === 'session.dispatch-private-audio')
 
   const confirmCorrection = host.actions.find(a => a.command === 'host.confirm-correction')
   const dismissCorrection = host.actions.find(a => a.command === 'host.dismiss-correction')
@@ -828,6 +836,7 @@ function ProductionHost({
       setVote={setVote}
       releaseAction={releaseAction}
       revealAction={revealAction}
+      privateAudioAction={privateAudioAction}
       completeAction={completeAction}
       voteAction={voteAction}
       restartAction={restartAction}

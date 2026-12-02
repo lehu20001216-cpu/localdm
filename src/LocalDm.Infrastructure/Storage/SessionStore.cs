@@ -745,6 +745,56 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         }
     }
 
+    /// <summary>
+    /// 主持主动私发：只插一条 assistant 记录。
+    ///
+    /// 不走「一个往返两条」的写入：这里没有玩家发言，伪造一条反而会污染私聊历史。
+    /// </summary>
+    public async Task<PrivateMessage> AppendPrivateHostMessageAsync(
+        string sessionId,
+        string roleId,
+        string text,
+        IReadOnlyList<ChatMessageBlock>? blocks,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId) || string.IsNullOrWhiteSpace(text))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私发消息缺少对局、角色或文本。");
+        }
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+            await using var latest = connection.CreateCommand();
+            latest.Transaction = transaction;
+            latest.CommandText = "SELECT COALESCE(MAX(sequence), 0) FROM private_messages WHERE session_id = $session AND role_id = $role";
+            latest.Parameters.AddWithValue("$session", sessionId);
+            latest.Parameters.AddWithValue("$role", roleId);
+            var sequence = Convert.ToInt64(await latest.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture) + 1;
+            var createdAt = DateTimeOffset.UtcNow;
+            await InsertPrivateMessageAsync(connection, transaction, sessionId, roleId, sequence, "assistant", text.Trim(),
+                ChatMessageBlockJson.Serialize(blocks), createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture), cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return new PrivateMessage
+            {
+                Sequence = sequence,
+                Role = PrivateMessageRole.Assistant,
+                Content = text.Trim(),
+                CreatedAt = createdAt,
+                Blocks = blocks is { Count: > 0 } ? blocks : null,
+            };
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
         string sessionId,
         string roleId,

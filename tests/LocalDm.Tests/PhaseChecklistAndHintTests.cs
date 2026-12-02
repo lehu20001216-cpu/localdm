@@ -601,6 +601,112 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
     }
 
     [Fact]
+    public async Task Private_audio_cue_never_reaches_the_show_bus_and_only_lands_in_the_target_role_chat()
+    {
+        var twoAct = TwoActPackage();
+        var withSecondRole = twoAct with
+        {
+            Roles =
+            [
+                .. twoAct.Roles,
+                new RoleIndex { RoleId = "role-2", PrivateMaterialRef = "合成角色2材料", SourceSpanIds = [] },
+            ],
+        };
+        var actOne = withSecondRole.Phases[0] with
+        {
+            AudioCues =
+            [
+                new PhaseAudioCue("act1-bgm", "bgm", "audio/act1-bgm.mp3"),
+                new PhaseAudioCue("act1-private", "sfx", "audio/act1-role-1.mp3", "只给 role-1", "role-1"),
+            ],
+        };
+        var package = withSecondRole with { Phases = [actOne, .. withSecondRole.Phases.Skip(1)] };
+
+        using var fixture = await CreateHostFixtureAsync(package, autoRead: false);
+        var host = fixture.Host;
+        var pusher = new RecordingPrivateWhisperPusher();
+        host.SetPrivateWhisperPusher(pusher);
+        var sessionId = host.Session.Session!.SessionId;
+        var ct = TestContext.Current.CancellationToken;
+
+        // DM 提议播这段专属音频：确认后同样不能进电脑公放。
+        fixture.Gateway.NextReply = "我准备放一段只给 role-1 的录音。\n〔提议：播音频|id=act1-private〕";
+        host.InputText = "放录音";
+        await host.SendAsync();
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.True(host.HasPendingCorrection);
+
+        host.ConfirmCorrectionCommand.Execute(null);
+        await WaitUntilAsync(() => pusher.Messages.Count == 1);
+
+        // 关键断言：电脑音箱一次都没响。
+        Assert.Empty(fixture.Bus.Published);
+
+        var delivered = Assert.Single(pusher.Messages);
+        Assert.Equal("role-1", delivered.RoleId);
+        var audio = Assert.IsType<AudioClipChatBlock>(Assert.Single(delivered.Message.Blocks!));
+        Assert.Equal("act1-private", audio.CueId);
+        Assert.Equal("/tablet/audio/act1-private", audio.Url);
+        Assert.Equal("role-1", audio.TargetRoleId);
+
+        // 定向隔离：另一个角色拉自己的私聊看不到；目标角色自己拉得到。
+        Assert.Empty(await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-2", ct));
+        var own = await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-1", ct);
+        Assert.Contains(own, message =>
+            message.Blocks?.OfType<AudioClipChatBlock>().Any(block => block.CueId == "act1-private") == true);
+    }
+
+    [Fact]
+    public async Task One_click_private_audio_dispatch_is_idempotent_and_private_clue_push_stays_private()
+    {
+        var twoAct = TwoActPackage();
+        var withSecondRole = twoAct with
+        {
+            Roles =
+            [
+                .. twoAct.Roles,
+                new RoleIndex { RoleId = "role-2", PrivateMaterialRef = "合成角色2材料", SourceSpanIds = [] },
+            ],
+        };
+        var actOne = withSecondRole.Phases[0] with
+        {
+            AudioCues =
+            [
+                new PhaseAudioCue("act1-bgm", "bgm", "audio/act1-bgm.mp3"),
+                new PhaseAudioCue("act1-private", "sfx", "audio/act1-role-1.mp3", "只给 role-1", "role-1"),
+            ],
+        };
+        var package = withSecondRole with { Phases = [actOne, .. withSecondRole.Phases.Skip(1)] };
+
+        using var fixture = await CreateHostFixtureAsync(package, autoRead: false);
+        var host = fixture.Host;
+        var pusher = new RecordingPrivateWhisperPusher();
+        host.SetPrivateWhisperPusher(pusher);
+        var sessionId = host.Session.Session!.SessionId;
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.True(host.HasUndispatchedPrivateAudio);
+        Assert.Equal(1, await host.DispatchPhasePrivateAudioAsync(ct));
+        // 幂等：再点一次不重发。
+        Assert.False(host.HasUndispatchedPrivateAudio);
+        Assert.Equal(0, await host.DispatchPhasePrivateAudioAsync(ct));
+        Assert.Single(pusher.Messages);
+        Assert.Empty(fixture.Bus.Published);
+
+        var own = await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-1", ct);
+        Assert.Single(own, message =>
+            message.Blocks?.OfType<AudioClipChatBlock>().Any(block => block.CueId == "act1-private") == true);
+
+        // 定向推送线索卡：只进目标角色私聊，不进公屏。
+        await host.SendPrivateClueAsync("role-1", "card-secret-1", ct);
+        var afterClue = await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-1", ct);
+        Assert.Contains(afterClue, message =>
+            message.Blocks?.OfType<ClueCardChatBlock>().Any(block => block.Cards.Any(card => card.CardId == "card-secret-1")) == true);
+        Assert.Empty(await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-2", ct));
+        Assert.Equal(2, pusher.Messages.Count);
+    }
+
+    [Fact]
     public async Task PcShellCommandRouter_and_PcIpcGuard_expose_and_dispatch_request_hint()
     {
         var package = TwoActPackage();
@@ -787,6 +893,14 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
             SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
+    }
+
+    private sealed class RecordingPrivateWhisperPusher : IPrivateWhisperPusher
+    {
+        public List<(string SessionId, string RoleId, PrivateMessage Message)> Messages { get; } = [];
+
+        public void Publish(string sessionId, string roleId, PrivateMessage message) =>
+            Messages.Add((sessionId, roleId, message));
     }
 
     private sealed class RecordingShowControlBus : IShowControlBus

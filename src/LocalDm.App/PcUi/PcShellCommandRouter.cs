@@ -13,7 +13,7 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string Title, string PhaseTitle, string Guidance, string Status, bool StatusIsSuccess,
     IReadOnlyList<PcPhaseRow> Phases, IReadOnlyList<string> Conditions,
     IReadOnlyList<string> PendingMaterials, IReadOnlyList<string> ReleasedMaterials,
-    string? RevealedText, string? RestartWarning, IReadOnlyList<PcAction> Actions);
+    string? RevealedText, string? RestartWarning, IReadOnlyList<PcAction> Actions, string PrivateAudio = "");
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay);
 public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking, bool CanSend, bool DictationAvailable,
     bool IsListening, string DictationHint, string InputText, string Status, string ContextUsage,
@@ -83,6 +83,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         Add(flow, session.IsRestartVisible, session.CanRestart, "session.restart", "重新开始");
         Add(flow, session.IsRestartConfirming, session.CanRestart, "session.confirm-restart", "确认重新开始");
         Add(flow, session.IsRestartConfirming, true, "session.cancel-restart", "取消重新开始");
+        Add(flow, host.HasUndispatchedPrivateAudio, host.HasUndispatchedPrivateAudio, "session.dispatch-private-audio", "发本幕专属音频");
         List<PcAction> hostActions = [];
         Add(hostActions, host.ShowOpeningSpeech, host.OpeningSpeechCommand.CanExecute(null), "host.opening", "请主持人开场");
         Add(hostActions, host.ShowSuggestions, host.AskStatusCommand.CanExecute(null), "host.ask-status", "询问状态");
@@ -127,7 +128,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 session.SessionStateLabel, session.PublicTitle, session.PhaseTitle, session.Hint, session.Status, session.StatusIsSuccess,
                 session.PhaseRail.Select(p => new PcPhaseRow(p.Number, p.Title, p.IsCurrent, p.IsPast, p.Status)).ToArray(),
                 session.PhaseConditions.ToArray(), session.PendingMaterials.ToArray(), session.ReleasedMaterials.ToArray(),
-                session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null, flow),
+                session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null, flow,
+                host.PrivateAudioProgressText),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -191,6 +193,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SessionRestart => Run(session.RestartCommand, session.IsRestartVisible && session.CanRestart),
             PcCommand.SessionConfirmRestart => Run(session.ConfirmRestartCommand, session.IsRestartConfirming && session.CanRestart),
             PcCommand.SessionCancelRestart => Run(session.CancelRestartCommand, session.IsRestartConfirming),
+            PcCommand.SessionDispatchPrivateAudio => DispatchPrivateAudio(),
             PcCommand.SettingsRefreshModels => Run(setup.CheckConnectionCommand, !setup.Busy),
             PcCommand.SettingsCheckVoices => Run(setup.CheckVoicesCommand, !setup.Busy),
             PcCommand.SettingsPreviewVoice => Run(setup.PreviewVoiceCommand, !setup.Busy && !host.IsBusy),
@@ -288,6 +291,26 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
         catch (Exception) { shell.Host.ReportProblem("主持请求未完成，请重试。"); }
     }
+    /// <summary>一键分发本幕专属音频：只在还有未发出的私有音频时生效。</summary>
+    private bool DispatchPrivateAudio()
+    {
+        if (!shell.Host.HasUndispatchedPrivateAudio) return false;
+        _ = ObservePrivateAudioDispatchAsync();
+        return true;
+    }
+
+    private async Task ObservePrivateAudioDispatchAsync()
+    {
+        try
+        {
+            await shell.Host.DispatchPhasePrivateAudioAsync(CancellationToken.None);
+        }
+        catch (DomainRuleException ex)
+        {
+            shell.Host.ReportProblem(ex.PublicReason);
+        }
+    }
+
     private bool Replay(string? id)
     {
         var match = shell.Host.Messages.SingleOrDefault(m => m.Id == id);

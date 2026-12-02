@@ -215,6 +215,18 @@ public static class HostReplyProtocol
                 // 不为一个还没落地的动作扩协议。
                 MaterialId = proposal.CueId,
             },
+            HostProposalKind.SendPrivateCue => new ActionCardChatBlock
+            {
+                ProposalKind = nameof(HostProposalKind.SendPrivateCue),
+                Label = $"私发给 {proposal.RoleId}：音频 {proposal.CueId}",
+                MaterialId = proposal.CueId,
+            },
+            HostProposalKind.SendPrivateClue => new ActionCardChatBlock
+            {
+                ProposalKind = nameof(HostProposalKind.SendPrivateClue),
+                Label = $"私发给 {proposal.RoleId}：线索 {proposal.CardId}",
+                MaterialId = proposal.CardId,
+            },
             _ => new ActionCardChatBlock
             {
                 ProposalKind = proposal.Kind.ToString(),

@@ -151,6 +151,40 @@ public sealed class WhisperIsolationTests : IDisposable
     }
 
     [Fact]
+    public void Private_whisper_context_carries_current_phase_rules_and_errata_without_leaking_other_secrets()
+    {
+        // 当前环节带主持规则与勘误；另有一条真相段与别的角色本，都不该出现在私聊上下文里。
+        var basePackage = SyntheticPackageWithTwoRoles();
+        var truthSegment = new CanonicalSegment
+        {
+            SegmentId = "seg-truth-secret",
+            OriginalText = "TRUTH-SECRET 真正的凶手是谁",
+            SourceSpanIds = [basePackage.Spans[0].SpanId],
+            Visibility = SegmentVisibility.Truth,
+        };
+        var currentPhase = basePackage.Phases[0] with
+        {
+            PhaseRules = ["WHISPER-RULE 这一环只答自己的事"],
+            PhaseErrata = ["WHISPER-ERRATA 资料把年份印错了"],
+        };
+        var package = basePackage with
+        {
+            Segments = [.. basePackage.Segments, truthSegment],
+            Phases = [currentPhase, .. basePackage.Phases.Skip(1)],
+        };
+        var session = PhaseFlowTests.Started() with { CurrentPhaseId = currentPhase.PhaseId };
+
+        var whisper = BuildPrivateWhisperMessages(package, session, "role-a", [], "这一环我该干嘛？");
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(whisper, RelaxedJson);
+
+        AssertContains(bytes, "WHISPER-RULE");
+        AssertContains(bytes, "WHISPER-ERRATA");
+        // 别的角色的角色本、真相段都不得进入这个角色的私聊上下文。
+        AssertDoesNotContain(bytes, RoleBBook);
+        AssertDoesNotContain(bytes, "TRUTH-SECRET");
+    }
+
+    [Fact]
     public async Task Legacy_sqlite_archive_gets_private_messages_table_without_losing_existing_tables()
     {
         var dbPath = Path.Combine(_root, "legacy.db");

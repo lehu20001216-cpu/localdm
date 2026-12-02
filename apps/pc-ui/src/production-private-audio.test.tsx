@@ -1,0 +1,92 @@
+import '@testing-library/jest-dom/vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { ProductionShell } from './ProductionShell'
+import type { PcAction, PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
+import type { WebView2Adapter } from './webview2-adapter'
+
+afterEach(cleanup)
+
+function createSnapshot(actions: PcAction[], privateAudio?: string): PcShellSnapshot {
+  return {
+    page: 'host',
+    session: {
+      hasSession: true,
+      sessionId: 'session-1',
+      revision: 1,
+      state: 'Playing',
+      label: '进行中',
+      title: '合成剧本',
+      phaseTitle: '搜证',
+      guidance: '',
+      status: '',
+      statusIsSuccess: true,
+      phases: [{ number: 1, title: '搜证', isCurrent: true, isPast: false, status: '' }],
+      conditions: [],
+      pendingMaterials: [],
+      releasedMaterials: [],
+      revealedText: null,
+      restartWarning: null,
+      actions,
+      ...(privateAudio !== undefined ? { privateAudio } : {}),
+    },
+    host: {
+      isBusy: false,
+      isGenerating: false,
+      isSpeaking: false,
+      canSend: true,
+      dictationAvailable: false,
+      isListening: false,
+      dictationHint: '',
+      inputText: '',
+      status: '就绪',
+      contextUsage: '',
+      pendingCorrection: null,
+      messages: [],
+      actions: [],
+    },
+    setup: {
+      modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
+      busy: false, discovering: false, status: '', models: [], voices: [],
+    },
+    wizard: null,
+    tablet: null,
+  }
+}
+
+function renderHost(snapshot: PcShellSnapshot) {
+  const sent: PcActionRequest[] = []
+  const adapter = {
+    getShellState: () => snapshot,
+    subscribeShell: () => () => {},
+    readShellState: async () => snapshot,
+    dispose: () => {},
+    command: vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return { accepted: true, command: req.command }
+    }),
+  } as unknown as WebView2Adapter
+  render(<ProductionShell adapter={adapter} />)
+  return { sent }
+}
+
+describe('生产主持台本幕专属音频', () => {
+  it('显示收听进度并点击后发送定向分发指令', () => {
+    const { sent } = renderHost(createSnapshot(
+      [{ command: 'session.dispatch-private-audio', label: '发本幕专属音频', enabled: true }],
+      '只给甲的录音：已听完 0/1',
+    ))
+
+    expect(screen.getByTestId('private-audio-progress').textContent).toContain('已听完 0/1')
+    const button = screen.getByRole('button', { name: '发本幕专属音频' })
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    expect(sent).toContainEqual({ command: 'session.dispatch-private-audio', payload: {} })
+  })
+
+  it('没有专属音频时不显示按钮与进度行', () => {
+    renderHost(createSnapshot([]))
+    expect(screen.queryByRole('button', { name: '发本幕专属音频' })).toBeNull()
+    expect(screen.queryByTestId('private-audio-progress')).toBeNull()
+  })
+})

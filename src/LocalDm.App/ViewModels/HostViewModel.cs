@@ -48,6 +48,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private DateTimeOffset? _proactiveRetryAfter;
     private TabletRole? _pendingPrioritySpeaker;
     private Func<TabletRole?>? _prioritySpeakerSource;
+    private IPrivateWhisperPusher? _privateWhisperPusher;
+    private Func<IPrivateWhisperPusher?>? _privateWhisperPusherSource;
+    private Func<string, IReadOnlyList<string>>? _privateAudioPlayedRoles;
+
+    /// <summary>本局已分发过的本幕专属音频（sessionId|phaseId|cueId|roleId），重复点不重发。</summary>
+    private readonly HashSet<string> _dispatchedPrivateAudio = new(StringComparer.Ordinal);
+    private readonly object _privateAudioGate = new();
     private Func<bool>? _tabletRecordingSource;
     private Func<Action, bool>? _tabletRecordingPublicationGate;
     private bool _proactiveSpeaking;
@@ -93,6 +100,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         { Kind: HostProposalKind.ReleaseMaterial, MaterialId: { } id } => $"DM 提议：发放材料「{id}」。",
         { Kind: HostProposalKind.StartCountdown, Minutes: { } minutes } => $"DM 提议：开始 {minutes} 分钟倒计时。",
         { Kind: HostProposalKind.PlaySpoilerCue, CueId: { } cueId } => $"DM 提议：播放剧透音频「{cueId}」。",
+        { Kind: HostProposalKind.SendPrivateCue, CueId: { } privateCue, RoleId: { } cueRole } => $"DM 提议：把音频「{privateCue}」私发给 {cueRole}。",
+        { Kind: HostProposalKind.SendPrivateClue, CardId: { } clueCard, RoleId: { } clueRole } => $"DM 提议：把线索「{clueCard}」私发给 {clueRole}。",
         _ => string.Empty,
     };
     public string CountdownStatus
@@ -1667,8 +1676,182 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return (package, session);
     }
 
+    /// <summary>
+    /// DM 主动私发：把一条消息（可带音频块/线索卡块）只送进指定角色的私聊。
+    ///
+    /// 不进公屏字幕、不进电脑 TTS、不污染其他角色的私聊与备忘；
+    /// 认领该角色的平板在线时通过定向 SSE 立即收到，不在线则重连后从 /tablet/whisper 拉回。
+    /// </summary>
+    public async Task<PrivateMessage> SendPrivateWhisperAsync(
+        string roleId,
+        string text,
+        IReadOnlyList<ChatMessageBlock>? blocks,
+        CancellationToken cancellationToken)
+    {
+        var package = _session.Package;
+        var session = _session.Session;
+        if (package is null || session is null)
+        {
+            throw new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有开始本局。");
+        }
+
+        var (_, validated) = RequireWhisperSession(session.SessionId, roleId);
+        if (_store is not IPrivateMessageStore privateStore)
+        {
+            throw new DomainRuleException(DomainErrorCode.STORAGE_FAILED, "本局存档不支持私聊记录。");
+        }
+
+        var message = await privateStore.AppendPrivateHostMessageAsync(validated.SessionId, roleId, text, blocks, cancellationToken)
+            .ConfigureAwait(false);
+        PrivateWhisperPusher?.Publish(validated.SessionId, roleId, message);
+        return message;
+    }
+
+    /// <summary>把本环节一段专属音频私发给它绑定的那个角色（不进电脑公放）。</summary>
+    public async Task<PrivateMessage> SendPrivateAudioCueAsync(string cueId, CancellationToken cancellationToken)
+    {
+        var package = _session.Package;
+        var session = _session.Session;
+        if (package is null || session is null)
+        {
+            throw new DomainRuleException(DomainErrorCode.NOT_READY, "电脑还没有开始本局。");
+        }
+
+        var cue = FindPhaseCue(package, session, cueId)
+            ?? throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"当前环节未找到音频「{cueId}」。");
+        if (!cue.IsPrivateCue)
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"音频「{cueId}」不是某个角色的专属音频。");
+        }
+
+        return await SendPrivateWhisperAsync(cue.TargetRoleId!, AudioCueBlockText(cue), [BuildAudioClipBlock(cue)], cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>把一张线索卡推送进指定角色的私聊（线索页本身仍对所有人开放，这里只是递到眼前）。</summary>
+    public Task<PrivateMessage> SendPrivateClueAsync(string roleId, string cardId, CancellationToken cancellationToken) =>
+        SendPrivateWhisperAsync(
+            roleId,
+            $"给你一张线索卡：{cardId}",
+            [new ClueCardChatBlock { Cards = [new ClueCardRef { CardId = cardId, Label = cardId }] }],
+            cancellationToken);
+
+    /// <summary>
+    /// 一键把本环节所有「带 TargetRoleId」的专属音频按角色分发到各自私聊。
+    ///
+    /// 幂等：同一局同一环节同一段音频对同一角色只发一次，重复点不会刷屏。
+    /// 返回本轮实际新发出的条数。
+    /// </summary>
+    public async Task<int> DispatchPhasePrivateAudioAsync(CancellationToken cancellationToken)
+    {
+        var package = _session.Package;
+        var session = _session.Session;
+        if (package is null || session is null) return 0;
+
+        var phase = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal));
+        var cues = phase?.AudioCues?.Where(cue => cue.IsPrivateCue).ToArray() ?? [];
+        var sent = 0;
+        foreach (var cue in cues)
+        {
+            var key = $"{session.SessionId}|{phase!.PhaseId}|{cue.CueId}|{cue.TargetRoleId}";
+            lock (_privateAudioGate)
+            {
+                if (!_dispatchedPrivateAudio.Add(key)) continue;
+            }
+
+            try
+            {
+                await SendPrivateAudioCueAsync(cue.CueId, cancellationToken).ConfigureAwait(false);
+                sent++;
+            }
+            catch (DomainRuleException)
+            {
+                // 发送不成立（角色已变、音频缺失）时把占位撤掉，下次还能重试。
+                lock (_privateAudioGate) _dispatchedPrivateAudio.Remove(key);
+                throw;
+            }
+        }
+
+        return sent;
+    }
+
+    /// <summary>本环节是否还有未分发的专属音频（供界面决定按钮可用与文案）。</summary>
+    public bool HasUndispatchedPrivateAudio
+    {
+        get
+        {
+            var package = _session.Package;
+            var session = _session.Session;
+            if (package is null || session is null) return false;
+            var phase = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal));
+            return phase?.AudioCues?.Any(cue => cue.IsPrivateCue
+                && !IsPrivateAudioDispatched(session.SessionId, phase.PhaseId, cue)) == true;
+        }
+    }
+
+    private bool IsPrivateAudioDispatched(string sessionId, string phaseId, PhaseAudioCue cue)
+    {
+        var key = $"{sessionId}|{phaseId}|{cue.CueId}|{cue.TargetRoleId}";
+        lock (_privateAudioGate) return _dispatchedPrivateAudio.Contains(key);
+    }
+
+    private static PhaseAudioCue? FindPhaseCue(ScriptPackage package, Session session, string cueId)
+    {
+        var phase = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal));
+        return phase?.AudioCues?.FirstOrDefault(cue => string.Equals(cue.CueId, cueId, StringComparison.Ordinal));
+    }
+
+    /// <summary>私聊里显示的音频卡：只带相对路径，平板带自己的设备会话去取。</summary>
+    private static AudioClipChatBlock BuildAudioClipBlock(PhaseAudioCue cue) => new()
+    {
+        CueId = cue.CueId,
+        Label = string.IsNullOrWhiteSpace(cue.TriggerNote) ? cue.CueId : cue.TriggerNote,
+        Url = $"/tablet/audio/{Uri.EscapeDataString(cue.CueId)}",
+        TargetRoleId = cue.TargetRoleId,
+    };
+
+    private static string AudioCueBlockText(PhaseAudioCue cue) =>
+        $"给你一段只有你能听到的音频：{(string.IsNullOrWhiteSpace(cue.TriggerNote) ? cue.CueId : cue.TriggerNote)}";
+
     /// <summary>平板举手队首变更时优先邀请该角色发言。</summary>
     public void SetPrioritySpeakerSource(Func<TabletRole?> source) => _prioritySpeakerSource = source;
+
+    /// <summary>接上平板私聊实时推送；未接上时只落库，私聊历史照旧可拉。</summary>
+    public void SetPrivateWhisperPusher(IPrivateWhisperPusher pusher) => _privateWhisperPusher = pusher;
+
+    /// <summary>延迟取推送出口：平板服务晚于主持台启动时也能马上用。</summary>
+    public void SetPrivateWhisperPusherSource(Func<IPrivateWhisperPusher?> source) => _privateWhisperPusherSource = source;
+
+    private IPrivateWhisperPusher? PrivateWhisperPusher => _privateWhisperPusherSource?.Invoke() ?? _privateWhisperPusher;
+
+    /// <summary>接上平板收听回执：传 cueId，返回已听完它的角色。</summary>
+    public void SetPrivateAudioReceiptSource(Func<string, IReadOnlyList<string>> source) => _privateAudioPlayedRoles = source;
+
+    /// <summary>
+    /// 本幕专属音频的收听进度（例：“只给 r2 的录音：已听完 0/1”）。
+    ///
+    /// 只统计带 TargetRoleId 的私有音频；没有任何专属音频时为空串，界面不显示这一行。
+    /// </summary>
+    public string PrivateAudioProgressText
+    {
+        get
+        {
+            var package = _session.Package;
+            var session = _session.Session;
+            if (package is null || session is null) return string.Empty;
+            var phase = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal));
+            var cues = phase?.AudioCues?.Where(cue => cue.IsPrivateCue).ToArray() ?? [];
+            if (cues.Length == 0) return string.Empty;
+
+            return string.Join("；", cues.Select(cue =>
+            {
+                var label = string.IsNullOrWhiteSpace(cue.TriggerNote) ? cue.CueId : cue.TriggerNote;
+                var played = _privateAudioPlayedRoles?.Invoke(cue.CueId) ?? [];
+                var done = played.Count(role => string.Equals(role, cue.TargetRoleId, StringComparison.Ordinal));
+                return $"{label}：已听完 {(done > 0 ? 1 : 0)}/1";
+            }));
+        }
+    }
 
     public void SetTabletRecordingSource(Func<bool> source, Func<Action, bool> publicationGate)
     {
@@ -2719,6 +2902,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         HostProposalKind.StartCountdown => proposal.Minutes is >= 1 and <= 120,
         HostProposalKind.PlaySpoilerCue => _session.Session is not null
             && !string.IsNullOrWhiteSpace(proposal.CueId),
+        HostProposalKind.SendPrivateCue => _session.Session is not null
+            && !string.IsNullOrWhiteSpace(proposal.CueId)
+            && !string.IsNullOrWhiteSpace(proposal.RoleId)
+            && _session.Package?.Phases.FirstOrDefault(p => p.PhaseId == _session.Session?.CurrentPhaseId)
+                ?.AudioCues?.Any(cue => string.Equals(cue.CueId, proposal.CueId, StringComparison.Ordinal)
+                    && cue.IsPrivateCue
+                    && string.Equals(cue.TargetRoleId, proposal.RoleId, StringComparison.Ordinal)) == true,
+        HostProposalKind.SendPrivateClue => _session.Session is not null
+            && !string.IsNullOrWhiteSpace(proposal.CardId)
+            && !string.IsNullOrWhiteSpace(proposal.RoleId)
+            && _session.Package?.Roles.Any(role => string.Equals(role.RoleId, proposal.RoleId, StringComparison.Ordinal)) == true,
         _ => false,
     };
 
@@ -2764,6 +2958,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             case HostProposalKind.PlaySpoilerCue when proposal.CueId is { } cueId:
                 PlaySpoilerCue(cueId);
                 break;
+            case HostProposalKind.SendPrivateCue when proposal.CueId is { } privateCueId:
+                _ = SendPrivateAudioCueSafeAsync(privateCueId);
+                break;
+            case HostProposalKind.SendPrivateClue when proposal.CardId is { } cardId && proposal.RoleId is { } clueRoleId:
+                _ = SendPrivateClueSafeAsync(clueRoleId, cardId);
+                break;
         }
     }
 
@@ -2775,6 +2975,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             Status = $"当前环节未找到音频「{cueId}」。";
             AppendLocalHint($"当前环节未找到可播放的音频「{cueId}」。");
+            return;
+        }
+
+        // 带 TargetRoleId 的是某个角色的专属音频：只能私聊定向推送，
+        // 绝不经过 ShowControlBus（那是电脑音箱的公放通道）。
+        if (cue.IsPrivateCue)
+        {
+            Status = $"本幕专属音频「{cue.CueId}」只发给该角色平板，不进电脑公放。";
+            _ = SendPrivateAudioCueSafeAsync(cue.CueId);
             return;
         }
 
@@ -2796,6 +3005,43 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             Status = $"当前音频队列已关闭，未能播放「{cueId}」。";
             AppendLocalHint(Status);
+        }
+    }
+
+    /// <summary>私发专属音频的后台执行：失败只回到主持台状态，不影响主持流程。</summary>
+    private async Task SendPrivateAudioCueSafeAsync(string cueId)
+    {
+        try
+        {
+            var message = await SendPrivateAudioCueAsync(cueId, CancellationToken.None).ConfigureAwait(false);
+            DispatchToUi(() => Status = $"音频「{cueId}」已私发到该角色平板（不进电脑公放）。");
+            _ = message;
+        }
+        catch (DomainRuleException ex)
+        {
+            DispatchToUi(() =>
+            {
+                Status = ex.PublicReason;
+                AppendLocalHint(ex.PublicReason);
+            });
+        }
+    }
+
+    /// <summary>私发线索卡的后台执行。</summary>
+    private async Task SendPrivateClueSafeAsync(string roleId, string cardId)
+    {
+        try
+        {
+            await SendPrivateClueAsync(roleId, cardId, CancellationToken.None).ConfigureAwait(false);
+            DispatchToUi(() => Status = $"线索「{cardId}」已私发给 {roleId}。");
+        }
+        catch (DomainRuleException ex)
+        {
+            DispatchToUi(() =>
+            {
+                Status = ex.PublicReason;
+                AppendLocalHint(ex.PublicReason);
+            });
         }
     }
 

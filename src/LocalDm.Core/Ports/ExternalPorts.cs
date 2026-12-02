@@ -390,6 +390,19 @@ public interface IPrivateMessageStore
         string sessionId,
         string roleId,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// DM 主动私发的一条消息：只落一条 assistant 记录，不伪造玩家发言、不调模型。
+    ///
+    /// 尚未支持这能力的数据源默认报「未就绪」，而不是默默丢掉这条私发。
+    /// </summary>
+    Task<PrivateMessage> AppendPrivateHostMessageAsync(
+        string sessionId,
+        string roleId,
+        string text,
+        IReadOnlyList<ChatMessageBlock>? blocks,
+        CancellationToken cancellationToken) =>
+        Task.FromException<PrivateMessage>(new DomainRuleException(DomainErrorCode.NOT_READY, "本局存档还不支持主持主动私发。"));
 }
 
 /// <summary>一个存档绑定了哪份冻结包。只有标识与进度，没有任何剧情文本。</summary>

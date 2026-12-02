@@ -10,12 +10,21 @@ let latestOnChangeText: ((v: string) => void) | undefined;
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
+const mockAudioPlayerSpies = {
+  play: jest.fn(),
+  pause: jest.fn(),
+  seekTo: jest.fn(async () => {}),
+};
+let mockAudioStatus = { playing: false, currentTime: 0, duration: 12, didJustFinish: false };
+
 jest.mock('expo-audio', () => ({
   IOSOutputFormat: { LINEARPCM: 'lpcm' },
   RecordingPresets: { HIGH_QUALITY: { extension: '.m4a', ios: {} } },
   requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: false })),
   setAudioModeAsync: jest.fn(async () => {}),
   useAudioRecorder: () => ({ uri: null, prepareToRecordAsync: jest.fn(), record: jest.fn(), stop: jest.fn() }),
+  useAudioPlayer: () => mockAudioPlayerSpies,
+  useAudioPlayerStatus: () => mockAudioStatus,
 }));
 jest.mock('expo-file-system', () => ({ File: class { exists = false; } }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'test-uuid' }));
@@ -255,6 +264,67 @@ function withDom(fn: (container: HTMLElement, root: any) => Promise<void>) {
 }
 
 describe('Rich Chat UI 组件与页面', () => {
+  test('私聊专属音频卡显示标签与戴耳机提示，点击播放调用播放器', withDom(async (container, root) => {
+    const post = jest.fn(async (_path: string) => ({ status: 200, headers: { get: () => null }, text: async () => '{}' }));
+    mockApp = createAppMock({
+      api: { audioSource: (path: string) => ({ uri: `http://pc${path}`, headers: {} }), post },
+    });
+    mockAudioStatus = { playing: false, currentTime: 0, duration: 12, didJustFinish: false };
+    mockAudioPlayerSpies.play.mockClear();
+    await act(async () => {
+      root.render(
+        <ChatMessageBlocks
+          blocks={[
+            {
+              kind: 'audio_clip',
+              cueId: 'cue-a',
+              label: '只给甲的录音',
+              url: '/tablet/audio/cue-a',
+              durationSeconds: 12,
+              targetRoleId: 'role-1',
+            },
+          ]}
+          source="whisper"
+          isHost={false}
+          textColor="#F6EBDD"
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain('只给甲的录音');
+    expect(container.textContent).toContain('请戴耳机收听');
+    const play = container.querySelector('button[aria-label="播放这段音频"]') as HTMLButtonElement | null;
+    expect(play).not.toBeNull();
+    await act(async () => {
+      play!.click();
+    });
+    expect(mockAudioPlayerSpies.play).toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  }));
+
+  test('听完后回报一次已听完，重复渲染不重复回报', withDom(async (container, root) => {
+    const post = jest.fn(async (_path: string) => ({ status: 200, headers: { get: () => null }, text: async () => '{}' }));
+    mockApp = createAppMock({
+      api: { audioSource: (path: string) => ({ uri: `http://pc${path}`, headers: {} }), post },
+    });
+    mockAudioStatus = { playing: false, currentTime: 12, duration: 12, didJustFinish: true };
+    await act(async () => {
+      root.render(
+        <ChatMessageBlocks
+          blocks={[{ kind: 'audio_clip', cueId: 'cue-a', label: '只给甲的录音', url: '/tablet/audio/cue-a' }]}
+          source="whisper"
+          isHost={false}
+          textColor="#F6EBDD"
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]?.[0]).toBe('/tablet/audio/cue-a/played');
+  }));
+
   test('FullscreenCardViewer 多图画廊显示 1 / N、左右切换并触发 onCardViewed 回执', withDom(async (container, root) => {
     mockApp = createAppMock();
     const viewed: string[] = [];

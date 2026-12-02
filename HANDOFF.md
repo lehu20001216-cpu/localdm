@@ -1,5 +1,14 @@
 # HANDOFF · 2026-12-02 · 核心链路、长流程 UI 与防退化门禁已合入 main，待真机联调与推送
 
+## 本分支新增（定向私发音频 / DM 主动私推 / 私聊补齐当前环节规则）
+- **数据模型**：`PhaseAudioCue.TargetRoleId`（空=全桌公放，非空=角色专属，旧包缺省为 null 完全兼容）；新消息块 `audio_clip`（`cueId/label/url/durationSeconds/targetRoleId`）。
+- **导入通用识别**：`AudioCueRoleBinder` 在构建剧本包时按「文件名里恰好出现一个已识别角色名」预填 `TargetRoleId`；多个或没有匹配则留空，不猜。不写任何剧本专属规则。
+- **绝不公放**：主持确认播放 `TargetRoleId` 音频时不进 `ShowControlBus`，改为私聊定向推送；确认条与提议协议新增 `〔提议：私发音频|角色=…|id=…〕`、`〔提议：私发线索|角色=…|id=…〕`。
+- **后端**：`GET /tablet/audio/{cueId}`（设备会话 + 认领角色校验，非目标角色 403、未认领 403、无会话 401，支持 Range）；`POST /tablet/audio/{cueId}/played` 幂等回执；`TabletPrivateWhisperPusher` 只推给认领该角色的设备；`IPrivateMessageStore.AppendPrivateHostMessageAsync` 只落一条 assistant 记录（不伪造玩家发言）。
+- **私聊上下文**：`BuildPrivateWhisperMessages` 经既有 `BuildCurrentSituation` 已带当前环节 `PhaseRules`/`PhaseErrata`，本次补系统提示约束并用测试锁住（不泄露其他角色本与未揭秘真相）。
+- **界面增量**：PC 场控新增「发本幕专属音频」按钮与「已听完 X/N」进度行（`session.dispatch-private-audio`）；平板私聊新增音频卡（播放/暂停/进度/戴耳机提示）与底部「私聊」未读红点。未改任何未点名的既有视觉风格。
+- **未验证**：真机（iPad / 安卓）耳机播放与 Range 拖动、多台平板同时收听的回执刷新、真实 6 人局里的分发节奏；Expo 原生播放器带自定义请求头的实测。
+
 ## 现在
 - **代码基线**：本地 `main` 已同步推送至 `origin/main`；历史功能分支、双端长流程 UI 改造、白名单外 UI 还原与复盘环境加固（`a170bc1`）均已合入。
 - **已合入核心能力**：

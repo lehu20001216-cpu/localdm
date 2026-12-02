@@ -32,7 +32,8 @@ public static partial class TabletWebHost
         Func<float[], string>? transcribe = null,
         ITabletAdministration? administration = null,
         ITabletImageScaler? imageScaler = null,
-        ITabletWhisper? whisper = null)
+        ITabletWhisper? whisper = null,
+        ITabletAudioLibrary? audioLibrary = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -52,6 +53,8 @@ public static partial class TabletWebHost
         builder.Services.AddSingleton(source);
         builder.Services.AddSingleton(speech ?? new NoTabletSpeech());
         builder.Services.AddSingleton(whisper ?? new NoTabletWhisper());
+        builder.Services.AddSingleton(audioLibrary ?? new NoTabletAudioLibrary());
+        builder.Services.AddSingleton<TabletAudioReceipts>();
         builder.Services.AddSingleton(time ?? TimeProvider.System);
         builder.Services.AddSingleton<ITabletUiSource>(ui ?? new EmptyTabletUiSource());
         builder.Services.AddSingleton<ITabletFlow>(flow ?? new NoTabletFlow());
@@ -781,6 +784,7 @@ public static partial class TabletWebHost
         MapWhisperEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapFloorEndpoints(app);
         MapAudioEndpoint(app, transcribe);
+        MapAudioCueEndpoints(app);
         app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));
         if (administration is not null) MapAdministrationEndpoints(app);
 

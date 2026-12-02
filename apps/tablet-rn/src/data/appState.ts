@@ -155,6 +155,7 @@ export class AppState {
     if (role !== this._myRoleId) {
       this.taskRoleEpoch += 1;
       this.whisperMessages = [];
+      this.unreadWhisper = 0;
     }
     this._myRoleId = role;
     if (!role && this.section === 'whisper') {
@@ -282,6 +283,8 @@ export class AppState {
     this._demoCardsToPrepare = v;
   }
   unreadTalk = 0;
+  /** 私聊里的未读条数：DM 主动私发时只点红点，不强弹遮住当前阅读。 */
+  unreadWhisper = 0;
   hasNewCards = false;
   nextClaimTaken = false;
   pendingToast: string | null = null;
@@ -601,6 +604,7 @@ export class AppState {
           const parsed = parsePrivateMessage(decoded.message);
           if (parsed) {
             this.whisperMessages = mergePrivateMessages(this.whisperMessages, [parsed]);
+            if (this.section !== 'whisper' && parsed.role === 'assistant') this.unreadWhisper += 1;
             this.notify();
           }
         }
@@ -1022,6 +1026,7 @@ export class AppState {
         this.messages = [];
         this.whisperMessages = [];
         this.unreadTalk = 0;
+        this.unreadWhisper = 0;
         this.nextSequence = 0;
         return true;
       }
@@ -1043,6 +1048,7 @@ export class AppState {
       this.messages = [];
       this.whisperMessages = [];
       this.unreadTalk = 0;
+      this.unreadWhisper = 0;
       this.nextSequence = 0;
       return true;
     }
@@ -1055,6 +1061,7 @@ export class AppState {
     this.whisperMessages = [];
     this.nextSequence = 0;
     this.unreadTalk = 0;
+    this.unreadWhisper = 0;
     this.ui = waitingTableUi();
     this.floorQueue = [];
     this.hostBusy = false;
@@ -1647,6 +1654,7 @@ export class AppState {
     this.nextSequence = 0;
     this.resetScratchpad();
     this.unreadTalk = 0;
+    this.unreadWhisper = 0;
     this.hasNewCards = false;
     this.hostBusy = false;
     this.hostSpeaking = false;
@@ -1661,6 +1669,7 @@ export class AppState {
     this.immersive = false;
     this.bookViewOpen = false;
     if (next === 'talk') this.unreadTalk = 0;
+    if (next === 'whisper') this.unreadWhisper = 0;
     if (next === 'cards') this.hasNewCards = false;
     this.notify();
   }

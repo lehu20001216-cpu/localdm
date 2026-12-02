@@ -344,6 +344,14 @@ export class TabletApi {
     };
   }
 
+  /** 音频源：与图片同一套设备会话与凭据，原生播放器不会自带 Cookie。 */
+  audioSource(path: string): { uri: string; headers: Record<string, string> } {
+    return {
+      uri: this.resolve(path),
+      headers: this.headers,
+    };
+  }
+
   close(): void {
     this.closed = true;
     for (const c of this.controllers) {
