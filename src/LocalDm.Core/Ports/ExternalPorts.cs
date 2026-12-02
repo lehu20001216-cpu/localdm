@@ -296,6 +296,26 @@ public interface ISessionStore
 
     /// <summary>读取本局 DM 对话记忆；没有记录返回 null。</summary>
     Task<DmConversationSnapshot?> LoadDmConversationAsync(string sessionId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 读取本局暗表进度：每个环节每个卡点一行，按环节与节点 ID 排序。
+    ///
+    /// 默认返回空集合：没实现暗表存储的旧测试替身与旧存档照旧能用，
+    /// 主持上下文把它当「所有节点都还没动过」。
+    /// </summary>
+    Task<IReadOnlyList<CheckpointProgress>> ReadCheckpointProgressAsync(
+        string sessionId,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<CheckpointProgress>>([]);
+
+    /// <summary>
+    /// 写入或覆盖一个卡点的进展（同一 session + 环节 + 节点只有一行）。
+    /// 默认什么都不做，理由同 <see cref="ReadCheckpointProgressAsync"/>。
+    /// </summary>
+    Task UpsertCheckpointProgressAsync(
+        string sessionId,
+        CheckpointProgress progress,
+        CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>

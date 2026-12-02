@@ -150,6 +150,26 @@ public sealed record ScriptPhase
     /// 准备器据此把整包标为 NeedsReview，而不是补一个默认流程。
     /// </summary>
     public string? SourceRef { get; init; }
+
+    /// <summary>
+    /// 本环节的暗表节点（主持人专用的卡点清单）。
+    /// 为 null 表示这一环节没有暗表：旧包读出来就是 null，行为与加这个字段之前完全一样。
+    /// 绝不出现在平板投影、公共消息与任何公开接口里。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseCheckpoint>? Checkpoints { get; init; }
+
+    /// <summary>本环节的勘误（印错、来源写错之处）；只在当前环节的主持上下文里注入。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? PhaseErrata { get; init; }
+
+    /// <summary>本环节的主持规则；只在当前环节的主持上下文里注入，不提前注入后续环节。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? PhaseRules { get; init; }
+
+    /// <summary>本环节的音频索引；是否播放由主持人决定，不自动播。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseAudioCue>? AudioCues { get; init; }
 }
 
 public sealed record Material

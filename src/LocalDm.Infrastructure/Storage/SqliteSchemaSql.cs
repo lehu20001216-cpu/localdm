@@ -119,5 +119,18 @@ internal static class SqliteSchemaSql
             created_at  TEXT NOT NULL,
             PRIMARY KEY (session_id, role_id, sequence)
         );
+
+        -- 暗表进度：一局里每个环节的每个卡点一行。
+        -- 只存状态与已给到第几档提示，不存提示原文：提示文本随剧本包走，
+        -- 旧存档不会把新版本的提示措辞带偏。
+        CREATE TABLE IF NOT EXISTS checkpoint_progress (
+            session_id       TEXT NOT NULL,
+            phase_id         TEXT NOT NULL,
+            checkpoint_id    TEXT NOT NULL,
+            status           INTEGER NOT NULL,
+            hint_level_given INTEGER NOT NULL,
+            updated_at       TEXT NOT NULL,
+            PRIMARY KEY (session_id, phase_id, checkpoint_id)
+        );
         """;
 }
