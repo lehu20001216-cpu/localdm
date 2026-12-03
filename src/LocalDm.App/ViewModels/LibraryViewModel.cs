@@ -16,6 +16,7 @@ public sealed class LibraryViewModel : ObservableObject
     private bool _hasPackages;
     private string _status = string.Empty;
     private LibraryPackageRow? _selected;
+    private int _loadGeneration;
 
     public LibraryViewModel(string packagesDir)
     {
@@ -142,55 +143,89 @@ public sealed class LibraryViewModel : ObservableObject
 
     public RelayCommand OpenCommand { get; }
 
-    public Task LoadAsync(CancellationToken cancellationToken)
+    public async Task LoadAsync(CancellationToken cancellationToken)
     {
-        Packages.Clear();
-        AllPackages = [];
+        var loadGen = ++_loadGeneration;
         if (!Directory.Exists(_packagesDir))
         {
+            Packages.Clear();
+            AllPackages = [];
             HasPackages = false;
-            return Task.CompletedTask;
+            Selected = null;
+            OpenCommand.RaiseCanExecuteChanged();
+            return;
         }
 
-        var all = new List<LibraryPackageRow>();
+        var files = Directory.GetFiles(_packagesDir, "*.json")
+            .Where(file => !file.EndsWith(".flow.json", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .ToArray();
 
-        foreach (var file in Directory.GetFiles(_packagesDir, "*.json").OrderBy(f => f, StringComparer.Ordinal))
+        var loaded = new LibraryPackageRow?[files.Length];
+        try
         {
-            // 流程声明与包放在同一个目录，但它不是剧本包：跳过，别把它当成坏包。
-            if (file.EndsWith(".flow.json", StringComparison.OrdinalIgnoreCase))
+            await Task.Run(async () =>
             {
-                continue;
-            }
+                await Parallel.ForEachAsync(
+                    Enumerable.Range(0, files.Length),
+                    new ParallelOptions
+                    {
+                        CancellationToken = cancellationToken,
+                        MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount),
+                    },
+                    async (index, ct) =>
+                    {
+                        var file = files[index];
+                        ScriptPackage? package;
+                        try
+                        {
+                            await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+                            package = await JsonSerializer.DeserializeAsync<ScriptPackage>(stream, cancellationToken: ct).ConfigureAwait(false);
+                        }
+                        catch (JsonException)
+                        {
+                            return;
+                        }
 
-            ScriptPackage? package;
-            try
-            {
-                package = JsonSerializer.Deserialize<ScriptPackage>(File.ReadAllText(file));
-            }
-            catch (JsonException)
-            {
-                // 损坏的包不进入列表，也不静默当成可用
-                continue;
-            }
+                        if (package is null)
+                        {
+                            return;
+                        }
 
-            if (package is null)
-            {
-                continue;
-            }
-
-            all.Add(new LibraryPackageRow(
-                package.PackageId,
-                package.Title,
-                package.PlayerCount,
-                package.Version,
-                package.Validation == PackageValidationState.Ready ? "可以开局" : "需要复核",
-                package.Validation == PackageValidationState.Ready,
-                package.Spans.Count,
-                file,
-                package));
+                        loaded[index] = new LibraryPackageRow(
+                            package.PackageId,
+                            package.Title,
+                            package.PlayerCount,
+                            package.Version,
+                            package.Validation == PackageValidationState.Ready ? "可以开局" : "需要复核",
+                            package.Validation == PackageValidationState.Ready,
+                            package.Spans.Count,
+                            file,
+                            package);
+                    }).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+            // 取消加载时保持现有列表与状态一致，不清空或半途覆写
+            HasPackages = Packages.Count > 0;
+            if (Selected is not null && !Packages.Contains(Selected))
+            {
+                Selected = Packages.FirstOrDefault();
+            }
+            OpenCommand.RaiseCanExecuteChanged();
+            return;
+        }
+
+        if (loadGen != _loadGeneration || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var all = loaded.Where(row => row is not null).Cast<LibraryPackageRow>().ToList();
 
         // 重新整理流程、准备平板材料都会生成新版本：同一本剧本只列最新一版，别让人面对 v1 v2 v3 三条。
+        Packages.Clear();
         AllPackages = all;
         foreach (var row in all
                      .GroupBy(r => (r.Title, r.PlayerCount))
@@ -204,10 +239,10 @@ public sealed class LibraryViewModel : ObservableObject
 
         HasPackages = Packages.Count > 0;
         Selected = Packages.FirstOrDefault(p => p.CanStart) ?? Packages.FirstOrDefault();
+        OpenCommand.RaiseCanExecuteChanged();
         Status = HasPackages
             ? $"已注册 {Packages.Count} 个剧本包。"
             : "还没有可用的冻结剧本包。";
-        return Task.CompletedTask;
     }
 
     private Task OpenSelectedAsync()

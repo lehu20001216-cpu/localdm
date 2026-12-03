@@ -988,18 +988,31 @@ public static partial class TabletWebHost
                         recoveryAggregation = coordinator.TryBeginAggregation(roundKey, allRoles);
                         currentIdentity = identity;
                     }
+                    var voteProgress = coordinator.GetProgress(enrichedBase, allRoles);
+                    var isAdmin = state.IsAdmin(key);
                     var enriched = enrichedBase with
                     {
-                        Controls = state.IsAdmin(key) ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
-                        HostActions = state.IsAdmin(key) ? projection.HostActions : null,
-                        VoteProgress = coordinator.GetProgress(enrichedBase, allRoles),
+                        Controls = isAdmin ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
+                        HostActions = isAdmin ? projection.HostActions : null,
+                        VoteProgress = voteProgress,
                         PublicGuideCount = innerContent.PublicHandbookPageCount,
                         ReviewUnlocked = true,
                         ReviewPageCount = innerContent.TruthPageCount,
                     };
-                    return identity == state.CaptureTaskIdentity(liveId)
-                        ? Results.Json(enriched, UiJson)
-                        : Results.Json(new { resyncRequired = true });
+                    if (identity != state.CaptureTaskIdentity(liveId))
+                    {
+                        return Results.Json(new { resyncRequired = true });
+                    }
+
+                    var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(enriched, UiJson);
+                    var etag = $"\"ui:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payloadBytes))}\"";
+                    context.Response.Headers.ETag = etag;
+                    if (context.Request.Headers.IfNoneMatch.Contains(etag, StringComparer.Ordinal))
+                    {
+                        return Results.StatusCode(StatusCodes.Status304NotModified);
+                    }
+
+                    return Results.Bytes(payloadBytes, "application/json; charset=utf-8");
                 },
                 context.RequestAborted);
 

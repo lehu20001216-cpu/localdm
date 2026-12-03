@@ -40,74 +40,79 @@ public sealed class HostNarrationSecretTests
             SyntheticPackage.Create(), session, HostNarrationIntent.RevealTruth).Select(m => m.Content));
 
     [Fact]
-    public void Role_book_text_reaches_the_dm_labelled_with_its_role_in_any_state()
+    public void Role_book_text_is_retrieved_on_demand_for_dm_when_role_is_queried()
     {
-        // 角色本给 DM 读，按角色标出；不外说靠提示词第 4 条。
         foreach (var session in AllStates())
         {
-            var prompt = Prompt(session);
+            // 默认不无条件塞入全部角色本；玩家/操作者提及该角色时按需检索进 DM 上下文。
+            var askPrompt = string.Join("\n", HostNarration.BuildAskMessages(
+                SyntheticPackage.Create(), session, "请核对 role-1 的角色本").Select(m => m.Content));
 
-            Assert.Contains(SyntheticPackage.RoleBookText, prompt, StringComparison.Ordinal);
-            Assert.Contains("类别=角色本（角色 role-1）", prompt, StringComparison.Ordinal);
+            Assert.Contains(SyntheticPackage.RoleBookText, askPrompt, StringComparison.Ordinal);
         }
     }
 
     [Fact]
-    public void Truth_clue_cards_and_host_only_pages_reach_the_dm_in_any_state()
+    public void Truth_is_isolated_before_reveal_and_injected_after_reveal()
     {
         foreach (var session in AllStates())
         {
             var prompt = Prompt(session);
-
-            Assert.Contains(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
-            Assert.Contains(SyntheticPackage.ClueCardText, prompt, StringComparison.Ordinal);
-            Assert.Contains(SyntheticPackage.HostOnlyText, prompt, StringComparison.Ordinal);
+            if (TruthAccess.IsUnlocked(session))
+            {
+                Assert.Contains(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.DoesNotContain(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
+            }
         }
     }
 
     [Fact]
-    public void Uncovered_role_book_source_text_is_appended_like_any_other_source()
+    public void Uncovered_role_book_source_text_stays_out_of_default_system_prompt()
     {
         var prompt = Prompt(Revealed() with { State = SessionState.Playing });
 
-        var section = Section(prompt, "【未被规范文段完整覆盖的来源原文】");
-
-        Assert.Contains("合成页 7", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("【未被规范文段完整覆盖的来源原文】", prompt, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Clue_card_segment_is_labelled_with_its_material_group()
+    public void Clue_card_segment_enters_context_when_released_or_retrieved_on_demand()
     {
-        var prompt = Prompt(Revealed() with { State = SessionState.Playing });
+        var released = Revealed() with { State = SessionState.Playing, ReleasedMaterialIds = ["M1"] };
+        var prompt = Prompt(released);
 
-        Assert.Contains("类别=线索卡", prompt, StringComparison.Ordinal);
-        Assert.Contains("分组：M1", prompt, StringComparison.Ordinal);
+        Assert.Contains("线索卡 M1", prompt, StringComparison.Ordinal);
+        Assert.Contains(SyntheticPackage.ClueCardText, prompt, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Locked_session_keeps_public_grounding_filtered()
+    public void Locked_session_keeps_truth_and_public_grounding_filtered()
     {
         var playing = Revealed() with { State = SessionState.Playing };
 
         var prompt = Prompt(playing);
         var grounding = HostNarration.BuildGroundingText(SyntheticPackage.Create(), playing);
 
-        Assert.Contains(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
         Assert.DoesNotContain(SyntheticPackage.PublicTruth, grounding, StringComparison.Ordinal);
         Assert.DoesNotContain(SyntheticPackage.RoleBookText, grounding, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Revealed_session_gives_dm_truth_and_role_book()
+    public void Revealed_session_gives_dm_truth_and_supports_role_book_retrieval()
     {
         var revealed = Revealed();
 
         var prompt = Prompt(revealed);
         var grounding = HostNarration.BuildGroundingText(SyntheticPackage.Create(), revealed);
+        var askRolePrompt = string.Join("\n", HostNarration.BuildAskMessages(
+            SyntheticPackage.Create(), revealed, "复盘 role-1 的内容").Select(m => m.Content));
 
         Assert.Contains(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
         Assert.Contains(SyntheticPackage.PublicTruth, grounding, StringComparison.Ordinal);
-        Assert.Contains(SyntheticPackage.RoleBookText, prompt, StringComparison.Ordinal);
+        Assert.Contains(SyntheticPackage.RoleBookText, askRolePrompt, StringComparison.Ordinal);
         Assert.DoesNotContain(SyntheticPackage.RoleBookText, grounding, StringComparison.Ordinal);
     }
 
@@ -137,8 +142,8 @@ public sealed class HostNarrationSecretTests
 
         var prompt = Prompt(paused);
 
-        Assert.Contains(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
-        Assert.Contains(SyntheticPackage.RoleBookText, prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain(SyntheticPackage.RoleBookText, prompt, StringComparison.Ordinal);
         Assert.DoesNotContain(SyntheticPackage.PublicTruth, HostNarration.BuildGroundingText(SyntheticPackage.Create(), paused), StringComparison.Ordinal);
     }
 

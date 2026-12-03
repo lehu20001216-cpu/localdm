@@ -202,7 +202,7 @@ public sealed class DmAdversarialRehearsalTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, false, false, 1, 15, 0)]
+    [InlineData(true, false, false, 0, 0, 0)]
     [InlineData(false, true, false, 1, 6, 0)]
     [InlineData(false, false, true, 1, 0, 1)]
     [InlineData(false, false, false, 0, 0, 0)]

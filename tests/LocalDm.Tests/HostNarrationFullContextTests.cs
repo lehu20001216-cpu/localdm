@@ -16,12 +16,10 @@ public sealed class HostNarrationFullContextTests
             .Select(message => message.Content));
 
         Assert.Contains(SyntheticPackage.PublicIntro, prompt, StringComparison.Ordinal);
-        Assert.Contains(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
-        Assert.Contains(SyntheticPackage.ClueCardText, prompt, StringComparison.Ordinal);
-        // 角色本也进 DM 上下文，按角色标出。
-        Assert.Contains(SyntheticPackage.RoleBookText, prompt, StringComparison.Ordinal);
-        Assert.Contains("Visibility=Private", prompt, StringComparison.Ordinal);
-        Assert.Contains("p.5", prompt, StringComparison.Ordinal);
+        // 未揭秘时真相与未发线索卡、角色本不无条件塞进提示词；按需检索与揭秘后再注入。
+        Assert.DoesNotContain(SyntheticPackage.PublicTruth, prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain(SyntheticPackage.RoleBookText, prompt, StringComparison.Ordinal);
+        Assert.Contains("M1：", prompt, StringComparison.Ordinal);
         Assert.Contains("投票", prompt, StringComparison.Ordinal);
         Assert.Contains("当前环节：第 1/5 环「阅本」", prompt, StringComparison.Ordinal);
     }
@@ -51,11 +49,14 @@ public sealed class HostNarrationFullContextTests
             .BuildMessages(package, session, HostNarrationIntent.AnnouncePhase)
             .Select(message => message.Content));
 
-        var first = prompt.IndexOf("段落-001-", StringComparison.Ordinal);
-        var last = prompt.IndexOf("段落-178-", StringComparison.Ordinal);
-        Assert.True(first >= 0 && last > first, "All script segments should be sent in source order.");
-        Assert.Contains(new string('合', 360), prompt, StringComparison.Ordinal);
-        Assert.True(prompt.Length > 65_000, "The full source context must not be silently truncated.");
+        // 完整剧本留在本地索引，普通主持不再把 178 段全量（>65k）塞进上下文。
+        Assert.True(prompt.Length < 55_000, "Full script segments should stay indexed locally instead of inflating prompt.");
+
+        // 玩家追问特定段落关键词时，按需检索能精准命中对应原文。
+        var retrieved = string.Join("\n", HostNarration
+            .BuildAskMessages(package, session, "请核对 段落-178- 的内容")
+            .Select(message => message.Content));
+        Assert.Contains("段落-178-", retrieved, StringComparison.Ordinal);
     }
 
     [Fact]

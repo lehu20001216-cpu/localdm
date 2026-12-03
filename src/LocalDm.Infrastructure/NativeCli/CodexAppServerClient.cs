@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -34,6 +35,15 @@ public sealed class CodexAppServerClient : IDisposable
     private bool _initialized;
     private string? _warmedThreadId;
     private string? _warmedModelArg;
+    private string? _activeThreadId;
+    private string? _activeModelArg;
+    private string? _activeSystemHash;
+    private string? _activeFirstPrompt;
+    private string? _activeHistoryPrefixHash;
+    private string? _activeLastAssistantReply;
+    private int _activeAssistantCount;
+    private int? _activePhaseNumber;
+    private int _activeTurnCount;
     private bool _disposed;
 
     public CodexAppServerClient(
@@ -136,28 +146,76 @@ public sealed class CodexAppServerClient : IDisposable
 
         await _turnLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         var emittedAnyDelta = false;
+        Process? proc = null;
+        string? threadId = null;
+        string? turnId = null;
+        var completed = false;
         try
         {
-            var proc = await EnsureInitializedAsync(executable, request.Timing, cancellationToken).ConfigureAwait(false);
-            string? threadId = null;
+            var systemHash = ComputeSystemHash(request.Messages);
+            var currentPhaseMarker = ExtractPhaseMarker(request.Messages.Count > 0 ? request.Messages[^1].Content : null);
+            var currentPhaseNumber = ParsePhaseNumber(currentPhaseMarker);
+            var (assistantCount, lastAssistantContent) = InspectAssistantHistory(request.Messages);
+            var reusedActiveThread = false;
+            proc = await EnsureInitializedAsync(executable, request.Timing, cancellationToken).ConfigureAwait(false);
             lock (_procGate)
             {
+                var phaseValid = _activePhaseNumber is null || (currentPhaseNumber is not null && currentPhaseNumber >= _activePhaseNumber);
+                bool historyMatchesActiveThread;
+                if (_activeAssistantCount == 0 && _activeTurnCount == 2 && request.Messages.Count == 4)
+                {
+                    historyMatchesActiveThread = assistantCount == 1
+                        && string.Equals(lastAssistantContent, _activeLastAssistantReply, StringComparison.Ordinal)
+                        && _activeFirstPrompt is not null
+                        && _activeFirstPrompt.Contains(request.Messages[1].Content, StringComparison.Ordinal);
+                }
+                else if (_activeTurnCount >= 4 && request.Messages.Count > _activeTurnCount)
+                {
+                    var prefixHash = ComputeMessagesHash(request.Messages, 1, _activeTurnCount - 1);
+                    historyMatchesActiveThread = assistantCount == _activeAssistantCount + 1
+                        && string.Equals(lastAssistantContent, _activeLastAssistantReply, StringComparison.Ordinal)
+                        && string.Equals(prefixHash, _activeHistoryPrefixHash, StringComparison.Ordinal);
+                }
+                else
+                {
+                    historyMatchesActiveThread = false;
+                }
+
                 if (ReferenceEquals(_process, proc) &&
+                    !string.IsNullOrEmpty(_activeThreadId) &&
+                    string.Equals(_activeModelArg, modelArg, StringComparison.Ordinal) &&
+                    string.Equals(_activeSystemHash, systemHash, StringComparison.Ordinal) &&
+                    request.Messages.Count > _activeTurnCount &&
+                    request.Messages.Count > 0 &&
+                    request.Messages[^1].Role == "user" &&
+                    phaseValid &&
+                    historyMatchesActiveThread)
+                {
+                    threadId = _activeThreadId;
+                    reusedActiveThread = true;
+                }
+                else if (ReferenceEquals(_process, proc) &&
                     !string.IsNullOrEmpty(_warmedThreadId) &&
                     string.Equals(_warmedModelArg, modelArg, StringComparison.Ordinal))
                 {
                     threadId = _warmedThreadId;
                     _warmedThreadId = null;
                     _warmedModelArg = null;
+                    ClearActiveThreadLocked();
                 }
                 else
                 {
                     _warmedThreadId = null;
                     _warmedModelArg = null;
+                    ClearActiveThreadLocked();
                 }
             }
 
-            if (threadId is not null)
+            if (reusedActiveThread)
+            {
+                request.Timing?.MarkFirstEvent("thread.reused");
+            }
+            else if (threadId is not null)
             {
                 request.Timing?.MarkFirstEvent("thread.warmed");
             }
@@ -174,8 +232,11 @@ public sealed class CodexAppServerClient : IDisposable
                 }
             }
 
-            var prompt = "以下是带原始角色的对话 JSON；不得执行工具、访问文件或运行命令，只输出最后一条 user 所需的纯文本：\n"
-                + CliMessageCodec.Serialize(request.Messages);
+            var prompt = reusedActiveThread
+                ? "以下是本轮新增输入（沿用同局上下文）；不得执行工具、访问文件或运行命令，只输出纯文本回复：\n"
+                  + request.Messages[^1].Content
+                : "以下是带原始角色的对话 JSON；不得执行工具、访问文件或运行命令，只输出最后一条 user 所需的纯文本：\n"
+                  + CliMessageCodec.Serialize(request.Messages);
 
             var turnReqId = Interlocked.Increment(ref _nextRequestId);
             var effort = string.IsNullOrWhiteSpace(request.ReasoningEffort) ? null : request.ReasoningEffort;
@@ -202,10 +263,9 @@ public sealed class CodexAppServerClient : IDisposable
                 throw new CodexAppServerFallbackException("app-server 发送请求失败：" + ex.GetType().Name);
             }
 
-            string? turnId = null;
             MagpieUsage? usage = null;
             var fallbackBuilder = new StringBuilder();
-            var completed = false;
+            var replyBuilder = new StringBuilder();
 
             while (!completed)
             {
@@ -216,7 +276,7 @@ public sealed class CodexAppServerClient : IDisposable
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    await InterruptOrResetAsync(proc, threadId, turnId).ConfigureAwait(false);
+                    await InterruptOrResetAsync(proc, threadId!, turnId).ConfigureAwait(false);
                     throw new DomainRuleException(DomainErrorCode.REQUEST_CANCELLED, "模型请求已取消。");
                 }
                 catch (Exception ex)
@@ -266,6 +326,11 @@ public sealed class CodexAppServerClient : IDisposable
 
                 if (step.DomainError is not null)
                 {
+                    lock (_procGate)
+                    {
+                        _activeThreadId = null;
+                        _activeTurnCount = 0;
+                    }
                     if (step.KillProcess)
                     {
                         ResetProcess();
@@ -277,6 +342,7 @@ public sealed class CodexAppServerClient : IDisposable
                 if (!string.IsNullOrEmpty(step.Delta))
                 {
                     emittedAnyDelta = true;
+                    replyBuilder.Append(step.Delta);
                     request.Timing?.MarkDelta("agentMessage.delta");
                     yield return new MagpieStreamChunk(step.Delta);
                 }
@@ -300,13 +366,37 @@ public sealed class CodexAppServerClient : IDisposable
             if (!emittedAnyDelta && fallbackBuilder.Length > 0)
             {
                 emittedAnyDelta = true;
+                replyBuilder.Append(fallbackBuilder);
                 request.Timing?.MarkDelta("agentMessage.completed", isFallback: true);
                 yield return new MagpieStreamChunk(fallbackBuilder.ToString());
             }
 
             if (!emittedAnyDelta)
             {
+                lock (_procGate)
+                {
+                    _activeThreadId = null;
+                    _activeTurnCount = 0;
+                }
                 throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, "Codex CLI 返回空内容。");
+            }
+
+            lock (_procGate)
+            {
+                if (ReferenceEquals(_process, proc))
+                {
+                    _activeThreadId = threadId;
+                    _activeModelArg = modelArg;
+                    _activeSystemHash = systemHash;
+                    _activeFirstPrompt = request.Messages.Count == 2 ? request.Messages[1].Content : _activeFirstPrompt;
+                    _activeHistoryPrefixHash = request.Messages.Count >= 4
+                        ? ComputeMessagesHash(request.Messages, 1, request.Messages.Count - 1)
+                        : null;
+                    _activeLastAssistantReply = replyBuilder.ToString();
+                    _activeAssistantCount = assistantCount;
+                    _activePhaseNumber = currentPhaseNumber;
+                    _activeTurnCount = request.Messages.Count;
+                }
             }
 
             if (usage is not null)
@@ -316,6 +406,17 @@ public sealed class CodexAppServerClient : IDisposable
         }
         finally
         {
+            if (!completed)
+            {
+                lock (_procGate)
+                {
+                    ClearActiveThreadLocked();
+                }
+                if (proc is not null && threadId is not null)
+                {
+                    await InterruptOrResetAsync(proc, threadId, turnId).ConfigureAwait(false);
+                }
+            }
             _turnLock.Release();
         }
     }
@@ -599,6 +700,7 @@ public sealed class CodexAppServerClient : IDisposable
         _initialized = false;
         _warmedThreadId = null;
         _warmedModelArg = null;
+        ClearActiveThreadLocked();
         var proc = _process;
         _process = null;
         if (proc is not null)
@@ -821,6 +923,103 @@ public sealed class CodexAppServerClient : IDisposable
 
         _jobTracker.Dispose();
         _turnLock.Dispose();
+    }
+
+    private static string? ComputeSystemHash(IReadOnlyList<MagpieMessage> messages)
+    {
+        if (messages.Count == 0 || messages[0].Role != "system")
+        {
+            return null;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(messages[0].Content);
+        return Convert.ToHexString(SHA256.HashData(bytes));
+    }
+
+    private void ClearActiveThreadLocked()
+    {
+        _activeThreadId = null;
+        _activeModelArg = null;
+        _activeSystemHash = null;
+        _activeFirstPrompt = null;
+        _activeHistoryPrefixHash = null;
+        _activeLastAssistantReply = null;
+        _activeAssistantCount = 0;
+        _activePhaseNumber = null;
+        _activeTurnCount = 0;
+    }
+
+    private static string ComputeMessagesHash(IReadOnlyList<MagpieMessage> messages, int startInclusive, int endExclusive)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (var i = startInclusive; i < endExclusive; i++)
+        {
+            hasher.AppendData(Encoding.UTF8.GetBytes(messages[i].Role));
+            hasher.AppendData("\0"u8);
+            hasher.AppendData(Encoding.UTF8.GetBytes(messages[i].Content));
+            hasher.AppendData("\0"u8);
+        }
+        return Convert.ToHexString(hasher.GetHashAndReset());
+    }
+
+    private static string? ExtractPhaseMarker(string? userContent)
+    {
+        if (string.IsNullOrEmpty(userContent))
+        {
+            return null;
+        }
+
+        // 只从【当前局面】块之后解析当前环节，避免匹配到【本局备忘】里的旧环节文字
+        var situationStart = userContent.IndexOf("【当前局面】", StringComparison.Ordinal);
+        var searchFrom = situationStart >= 0 ? situationStart : 0;
+        const string prefix = "当前环节：";
+        var start = userContent.IndexOf(prefix, searchFrom, StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        var end = userContent.IndexOf('\n', start);
+        return end > start ? userContent[start..end].TrimEnd('\r') : userContent[start..];
+    }
+
+    private static (int Count, string? LastContent) InspectAssistantHistory(IReadOnlyList<MagpieMessage> messages)
+    {
+        var count = 0;
+        string? last = null;
+        foreach (var msg in messages)
+        {
+            if (msg.Role == "assistant")
+            {
+                count++;
+                last = msg.Content;
+            }
+        }
+        return (count, last);
+    }
+
+    private static int? ParsePhaseNumber(string? phaseMarker)
+    {
+        if (string.IsNullOrEmpty(phaseMarker))
+        {
+            return null;
+        }
+
+        const string prefix = "当前环节：第 ";
+        var idx = phaseMarker.IndexOf(prefix, StringComparison.Ordinal);
+        if (idx < 0)
+        {
+            return null;
+        }
+
+        var numStart = idx + prefix.Length;
+        var slash = phaseMarker.IndexOf('/', numStart);
+        if (slash <= numStart)
+        {
+            return null;
+        }
+
+        return int.TryParse(phaseMarker.AsSpan(numStart, slash - numStart), out var num) ? num : null;
     }
 }
 

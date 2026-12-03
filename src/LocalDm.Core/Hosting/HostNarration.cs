@@ -117,7 +117,8 @@ public static class HostNarration
     {
         var task = FormatAskTask(userText, attachedCards);
 
-        return BuildConversation(package, session, task, conversation, modelId, checkpointProgress, secretSubmissions);
+        return BuildConversation(package, session, task, conversation, modelId, checkpointProgress, secretSubmissions,
+            retrievalQuery: userText, attachedCards: attachedCards);
     }
 
     /// <summary>为单个角色的私聊生成上下文，只包含公开手册、公开局面和该角色自己的角色本。</summary>
@@ -216,7 +217,8 @@ public static class HostNarration
         IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
     {
         var task = FormatAskTask(userText, attachedCards);
-        return BuildFinalUserMessage(package, session, task, memo, modelId, checkpointProgress, secretSubmissions);
+        return BuildFinalUserMessage(package, session, task, memo, modelId, checkpointProgress, secretSubmissions,
+            retrievalQuery: userText, attachedCards: attachedCards);
     }
 
     /// <summary>
@@ -356,11 +358,11 @@ public static class HostNarration
     }
 
     /// <summary>
-    /// 固定提示词 + 主持资料。这一段整局不变：同一个剧本包里逐字相同，
-    /// 模型端的前缀缓存才能一直命中。
+    /// 固定提示词 + 剧本轻量目录索引。整局不变且经 <see cref="ScriptPackageIndex"/> 缓存，
+    /// 完整原文留在本机按当前环节与玩家提问按需注入，避免每轮重发整本剧本。
     /// </summary>
     public static string BuildSystemPrompt(ScriptPackage package) =>
-        $"{SystemPrompt(package)}\n\n{BuildHostMaterials(package)}";
+        ScriptPackageIndex.For(package).CompactSystemPrompt;
 
     /// <summary>
     /// 角色本段判定：按剧本包里已有的事实（RoleIndex / Material 的来源 span），不按目录名或段 ID 猜。主持资料用它给段标类别。
@@ -373,13 +375,9 @@ public static class HostNarration
             return false;
         }
 
-        var roleSpans = RoleSpans(package);
-        var materialSpans = MaterialSpans(package);
-
-        // 落在某个角色的来源 span 里、又不属于任何材料分组，才算角色本。
-        // 线索卡也是私有段，但卡归玩家自己翻，DM 仍然要读。
-        return segment.SourceSpanIds.Any(id => roleSpans.Contains(id))
-            && !segment.SourceSpanIds.Any(id => materialSpans.Contains(id));
+        var index = ScriptPackageIndex.For(package);
+        return segment.SourceSpanIds.Any(id => index.RoleSpanIds.Contains(id))
+            && !segment.SourceSpanIds.Any(id => index.MaterialSpanIds.Contains(id));
     }
 
     /// <summary>
@@ -388,12 +386,11 @@ public static class HostNarration
     /// </summary>
     public static IReadOnlyList<SourceFile> HandbookFiles(ScriptPackage package)
     {
-        var claimed = RoleSpans(package);
-        claimed.UnionWith(MaterialSpans(package));
+        var index = ScriptPackageIndex.For(package);
         var spansByFile = package.Spans.ToLookup(span => span.FileId, StringComparer.Ordinal);
         return package.SourceFiles
             .Where(file => spansByFile[file.FileId].Any()
-                && !spansByFile[file.FileId].Any(span => claimed.Contains(span.SpanId)))
+                && !spansByFile[file.FileId].Any(span => index.RoleSpanIds.Contains(span.SpanId) || index.MaterialSpanIds.Contains(span.SpanId)))
             .ToArray();
     }
 
@@ -432,7 +429,9 @@ public static class HostNarration
         DmConversation? conversation,
         string? modelId,
         IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
-        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null,
+        string? retrievalQuery = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
         var messages = new List<MagpieMessage>
         {
@@ -456,7 +455,7 @@ public static class HostNarration
         {
             Role = "user",
             Content = BuildFinalUserMessage(package, session, task, conversation?.Memo, modelId,
-                checkpointProgress, secretSubmissions),
+                checkpointProgress, secretSubmissions, retrievalQuery, attachedCards),
         });
 
         return MergeAdjacent(messages);
@@ -500,7 +499,9 @@ public static class HostNarration
         string? memo,
         string? modelId,
         IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
-        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null,
+        string? retrievalQuery = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
         var builder = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(memo))
@@ -511,7 +512,8 @@ public static class HostNarration
         }
 
         builder.Append(BuildCurrentSituation(package, session, modelId,
-            checkpointProgress: checkpointProgress, secretSubmissions: secretSubmissions));
+            checkpointProgress: checkpointProgress, secretSubmissions: secretSubmissions,
+            retrievalQuery: retrievalQuery, attachedCards: attachedCards));
         builder.AppendLine();
         builder.Append(task);
         return builder.ToString();
@@ -527,10 +529,16 @@ public static class HostNarration
         string? modelId,
         string? privateRoleId = null,
         IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null,
-        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null)
+        IReadOnlyList<SecretSubmissionRecord>? secretSubmissions = null,
+        string? retrievalQuery = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null)
     {
+        var index = ScriptPackageIndex.For(package);
         var builder = new StringBuilder();
-        var currentPhaseIndex = package.Phases.ToList().FindIndex(p => p.PhaseId == session.CurrentPhaseId);
+        var currentPhaseIndex = session.CurrentPhaseId is not null
+            && index.PhaseIndexById.TryGetValue(session.CurrentPhaseId, out var foundPhaseIndex)
+            ? foundPhaseIndex
+            : -1;
 
         builder.AppendLine("【当前局面】");
         builder.AppendLine(currentPhaseIndex >= 0
@@ -547,9 +555,14 @@ public static class HostNarration
         {
             builder.AppendLine($"当前投票汇总：{string.Join("；", session.VoteSummary.Counts.Select(vote => $"{vote.Option} {vote.Count} 票"))}");
         }
+        if (session.VoteHistory.Count > 0)
+        {
+            builder.AppendLine($"历次投票记录：{session.VoteHistory.Count} 轮");
+        }
 
         // 真相是否解锁只有 TruthAccess 一个判据：这里不再另写一套。
-        builder.AppendLine(TruthAccess.IsUnlocked(session)
+        var truthUnlocked = TruthAccess.IsUnlocked(session);
+        builder.AppendLine(truthUnlocked
             ? "真相状态：已揭秘 —— 可以完整讲解真相并复盘。"
             : "真相状态：未揭秘 —— 不得说出或暗示真相。");
         builder.AppendLine($"软件配置的模型：{(string.IsNullOrWhiteSpace(modelId) ? "未配置" : modelId.Trim())}");
@@ -570,12 +583,138 @@ public static class HostNarration
         builder.AppendLine($"当前环节已进行：{ledger.PhaseElapsedSeconds.ToString(CultureInfo.InvariantCulture)} 秒");
         builder.AppendLine($"桌上明确事实：{(ledger.DeclaredFacts.IsDefaultOrEmpty ? "无" : string.Join("；", ledger.DeclaredFacts))}");
 
-        // 阶段切片只放当前环节：后续环节的规则、勘误、暗表与音频一律不提前注入。
-        // 放在最后一条 user 消息而不是 system：换环节就换这一段，前缀缓存不失效。
+        var includedSegmentIds = new HashSet<string>(StringComparer.Ordinal);
         if (currentPhaseIndex >= 0)
         {
+            var currentPhase = package.Phases[currentPhaseIndex];
             builder.AppendLine();
-            AppendCurrentPhaseSlice(builder, package, package.Phases[currentPhaseIndex], checkpointProgress, secretSubmissions);
+            AppendLabeledValue(builder, "当前环节提示", currentPhase.Hint);
+            AppendList(builder, "当前环节推进条件", currentPhase.Conditions);
+            if (currentPhase.MaterialIds.Count > 0)
+            {
+                builder.AppendLine($"本环节待发材料：{string.Join("、", currentPhase.MaterialIds)}");
+            }
+            if (currentPhaseIndex + 1 < package.Phases.Count)
+            {
+                var nextPhase = package.Phases[currentPhaseIndex + 1];
+                builder.AppendLine($"下一环节：{nextPhase.Title}" +
+                    (string.IsNullOrWhiteSpace(currentPhase.AdvanceLabel) ? string.Empty : $"（动作：{currentPhase.AdvanceLabel}）"));
+            }
+
+            AppendCurrentPhaseSlice(builder, package, currentPhase, checkpointProgress, secretSubmissions);
+        }
+
+        // 已发材料（只注入当前局面已发放的线索卡原文，未发卡仅保留目录编号；截断的段不标记为已注入，确保按需检索仍可命中）
+        if (string.IsNullOrEmpty(privateRoleId) && session.ReleasedMaterialIds.Count > 0)
+        {
+            var releasedSegments = new List<(string MatId, IndexedSegment Seg)>();
+            var seenReleased = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var matId in session.ReleasedMaterialIds)
+            {
+                if (index.ClueSegmentsByMaterialId.TryGetValue(matId, out var segs))
+                {
+                    foreach (var s in segs)
+                    {
+                        if (seenReleased.Add(s.Segment.SegmentId))
+                        {
+                            releasedSegments.Add((matId, s));
+                        }
+                    }
+                }
+            }
+
+            if (releasedSegments.Count > 0)
+            {
+                builder.AppendLine();
+                builder.AppendLine("【已发放材料原文（玩家自读，切勿替读卡面）】");
+                var chars = 0;
+                foreach (var (matId, seg) in releasedSegments)
+                {
+                    if (chars > 4000)
+                    {
+                        break;
+                    }
+                    includedSegmentIds.Add(seg.Segment.SegmentId);
+                    builder.AppendLine($"[线索卡 {matId}] {seg.Segment.OriginalText}");
+                    chars += seg.Segment.OriginalText.Length;
+                }
+            }
+        }
+
+        // 仅在揭秘后注入完整真相及各角色本关键内容，未揭秘时物理隔离
+        if (string.IsNullOrEmpty(privateRoleId) && truthUnlocked)
+        {
+            builder.AppendLine();
+            builder.AppendLine("【完整真相（已揭秘）】");
+            if (index.TruthSegments.Count > 0)
+            {
+                foreach (var seg in index.TruthSegments)
+                {
+                    includedSegmentIds.Add(seg.Segment.SegmentId);
+                    builder.AppendLine(seg.Segment.OriginalText);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(package.Truth.PrivateText))
+            {
+                builder.AppendLine(package.Truth.PrivateText);
+            }
+
+            if (index.RoleBookSegmentsByRoleId.Count > 0)
+            {
+                builder.AppendLine();
+                builder.AppendLine("【各角色本依据（已揭秘复盘用，含首尾关键段落）】");
+                foreach (var role in package.Roles)
+                {
+                    if (!index.RoleBookSegmentsByRoleId.TryGetValue(role.RoleId, out var roleSegs) || roleSegs.Count == 0)
+                    {
+                        continue;
+                    }
+                    var headEnd = 0;
+                    var headChars = 0;
+                    while (headEnd < roleSegs.Count && headChars < 600)
+                    {
+                        var seg = roleSegs[headEnd++];
+                        includedSegmentIds.Add(seg.Segment.SegmentId);
+                        builder.AppendLine($"[角色 {role.RoleId}] {seg.Segment.OriginalText}");
+                        headChars += seg.Segment.OriginalText.Length;
+                    }
+
+                    var tailStart = roleSegs.Count;
+                    var tailChars = 0;
+                    while (tailStart > headEnd && tailChars < 1200)
+                    {
+                        tailChars += roleSegs[--tailStart].Segment.OriginalText.Length;
+                    }
+                    for (var i = tailStart; i < roleSegs.Count; i++)
+                    {
+                        var seg = roleSegs[i];
+                        includedSegmentIds.Add(seg.Segment.SegmentId);
+                        builder.AppendLine($"[角色 {role.RoleId} 末段] {seg.Segment.OriginalText}");
+                    }
+                }
+            }
+        }
+
+        // 本地按需检索：玩家提及具体卡名/编号/角色或规则细节时，从完整剧本中精准捞出原文片段
+        if (string.IsNullOrEmpty(privateRoleId))
+        {
+            var retrieved = index.RetrieveRelevantSegments(session, retrievalQuery, attachedCards, includedSegmentIds);
+            if (retrieved.Count > 0)
+            {
+                builder.AppendLine();
+                builder.AppendLine("【按需检索参考原文】");
+                foreach (var item in retrieved)
+                {
+                    var label = item.Category switch
+                    {
+                        SegmentCategory.Clue => $"线索卡 {string.Join("/", item.MaterialIds)}",
+                        SegmentCategory.RoleBook => $"角色本（角色 {item.RoleId}，私密参考勿外泄）",
+                        SegmentCategory.Truth => "真相",
+                        _ => "组织者手册",
+                    };
+                    builder.AppendLine($"[{label} | Visibility={item.Segment.Visibility}] {item.Segment.OriginalText}");
+                }
+            }
         }
 
         return builder.ToString();

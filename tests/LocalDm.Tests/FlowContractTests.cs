@@ -504,8 +504,8 @@ public sealed class FlowContractTests
             .Select(m => m.Content));
         Assert.Contains("这一环节只写了一句提示", prompt, StringComparison.Ordinal);
 
-        // DM 的内部资料包含真相，即使当前公共 grounding 仍保持未揭秘。
-        Assert.Contains("合成结局", prompt, StringComparison.Ordinal);
+        // 未揭秘时真相被物理隔离；进入揭秘后才向 DM 注入完整真相，公共 grounding 在未揭秘前仍保持过滤。
+        Assert.DoesNotContain("合成结局", prompt, StringComparison.Ordinal);
         Assert.DoesNotContain("合成结局", grounding, StringComparison.Ordinal);
     }
 
