@@ -7,7 +7,7 @@ import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
-import { cardImageSource } from '../data/pageImages';
+import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 
 /**
@@ -115,7 +115,7 @@ export function ClueAttachmentTray({
                   ]}
                 >
                   <View style={styles.miniThumb}>
-                    {!card.hasBack && !app.cardView(card.cardId).showBack ? (
+                    {!isCardFaceVisible(card, app.cardView(card.cardId).showBack) ? (
                       <SingleSideCardCover card={card} mini />
                     ) : (
                       <NightFilterImage

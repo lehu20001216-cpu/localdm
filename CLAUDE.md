@@ -5,6 +5,7 @@ Windows 单电脑剧本杀 AI 主持软件（.NET 10 + WPF），通过本机已�
 **接手前先读根目录 `HANDOFF.md`，再跑 `pwsh -File scripts/worktree-status.ps1`**查未合并分支与待合并改动（它比 `git worktree list` 多两样关键信息：worktree 脏不脏、相对 main 多出多少行——派活执行者常把改动留在 worktree 里没提交）；用户已确认的需求和旧记录在 `docs/handoff-archive.md`，踩过的坑在 `LESSONS.md`。
 
 - 查构建产物直接看 `artifacts/` 与 `%LOCALAPPDATA%\Programs\LocalDm\`，查源码用 `rg --files`（自动跳过忽略目录），不在仓库根做无过滤递归扫描。
+- 修改任何 `.json` 文件（含 `packages/`、`assets/`）严禁使用纯文本查找替换（中文常为 `\uXXXX` 转义，替换会静默失效），必须反序列化为对象修改后再写回，并对每个目标字段做回读断言。
 
 - 用户说的剧本名，先对 `stories/` 下的目录名（只列名字）。软件真正在用的数据在 `%LOCALAPPDATA%\LocalDm\packages`，`.appdata/` 是测试数据；只确认是哪一本时 grep `"Title"` 字段即可（值是 `\u` 转义的）。
 - 全量构建与测试直接跑 `pwsh -File scripts/check.ps1`（它会自动杀残留进程、构建并分项目跑 .NET 单测/UI 测试、PC 前端、RN 平板与 Flutter 检查，跑完再汇总失败项）。

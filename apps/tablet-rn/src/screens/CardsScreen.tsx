@@ -34,7 +34,7 @@ import { NightFilterImage } from '../components/NightFilterImage';
 import { SingleSideCardCover } from '../components/SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
-import { cardImageSource } from '../data/pageImages';
+import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
 import { cardFrontAspectRatio, type ClueCard } from '../data/models';
 import { getPref, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
@@ -570,7 +570,7 @@ export function CardsScreen() {
                             ]}
                           >
                             <View style={styles.gridCardClip}>
-                              {!item.hasBack && !view.showBack ? (
+                              {!isCardFaceVisible(item, view.showBack) ? (
                                 <SingleSideCardCover card={item} compact />
                               ) : (
                                 <>
@@ -739,7 +739,7 @@ export function CardsScreen() {
                         },
                       ]}
                     >
-                      {!c.hasBack && !v.showBack ? (
+                      {!isCardFaceVisible(c, v.showBack) ? (
                         <SingleSideCardCover card={c} mini />
                       ) : (
                         <NightFilterImage

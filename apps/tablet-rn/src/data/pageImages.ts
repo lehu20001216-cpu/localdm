@@ -105,6 +105,11 @@ export function cardImageSource(
   return { kind: 'uri', uri: resolved.uri, headers: resolved.headers };
 }
 
+/** 线索卡是否可展示真实图面：双面卡默认展示封面，单面卡仅翻面后才展示正文。 */
+export function isCardFaceVisible(card: { hasBack?: boolean }, showBack: boolean): boolean {
+  return card.hasBack === true || showBack;
+}
+
 /** 选角公开人物图片统一入口。 */
 export function roleIntroImageSource(
   app: ImageLookupState,

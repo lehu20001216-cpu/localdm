@@ -26,7 +26,7 @@ import { useAndroidBack } from './androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
-import { cardImageSource } from '../data/pageImages';
+import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
 
@@ -231,7 +231,7 @@ export function FullscreenCardViewer({
 
   if (!activeCard) return null;
 
-  const isSingleSideCover = Boolean(!activeCard.hasBack && !showBack);
+  const isSingleSideCover = Boolean(!isCardFaceVisible(activeCard, showBack));
   const src = isSingleSideCover
     ? null
     : resolveImageSource(

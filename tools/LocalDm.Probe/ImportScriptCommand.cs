@@ -165,6 +165,10 @@ public static class ImportScriptCommand
         {
             Console.WriteLine($"  {group.Key}：{group.Count()} 张，可用 {group.Count(Ready)}，专属 {group.Count(c => c.RequiresGrant)}");
         }
+        if (string.IsNullOrWhiteSpace(package.PublicSynopsis?.Text) || (tablet.PublicRoleIntroductions?.Count ?? 0) == 0)
+        {
+            Console.WriteLine("! 注意：本包尚无公开简介或角色介绍，请运行 --backfill-intros --package " + package.PackageId + " 补抽。");
+        }
 
         Console.WriteLine(replaced.PackageIds.Count == 0
             ? "替换：剧本库里没有同名旧包"

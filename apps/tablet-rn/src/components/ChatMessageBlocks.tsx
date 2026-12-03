@@ -22,7 +22,7 @@ import {
   type ClueCardChatBlock,
   type EntityLinkChatBlock,
 } from '../data/models';
-import { cardImageSource } from '../data/pageImages';
+import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
 import { SingleSideCardCover } from './SingleSideCardCover';
 import { useTheme } from '../theme/ThemeContext';
 
@@ -241,8 +241,7 @@ function ClueCardGalleryBlock({
   const borderColor = palette.isDark ? '#6d564f' : palette.line;
   const panelColor = palette.isDark ? '#292428' : palette.panel;
   const renderPreview = (item: ResolvedCardItem, fit: 'contain' | 'cover') => {
-    const showFront = item.card.hasBack || app.cardView(item.card.cardId).showBack;
-    if (!showFront) {
+    if (!isCardFaceVisible(item.card, app.cardView(item.card.cardId).showBack)) {
       return <SingleSideCardCover card={item.card} compact />;
     }
     return (

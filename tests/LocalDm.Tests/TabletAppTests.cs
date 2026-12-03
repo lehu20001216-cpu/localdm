@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
 
 namespace LocalDm.Tests;
@@ -589,6 +590,74 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict,
             (await Device("otherdevice0123456789").PostAsync($"/tablet/claim?roleId={roleId}", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Device("short").GetAsync("/tablet/role/book", ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task CardImage_SupportsSlashInCardId()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var cardId = "2.线索/上 15/人物线索-1";
+        var content = new SlashCardTabletContent(cardId);
+        var host = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], Path.GetTempPath());
+        var port = await TabletTestEndpoint.StartAsync(host, ct);
+        try
+        {
+            using var handler = new HttpClientHandler { UseCookies = true };
+            using var client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            using var root = await client.GetAsync("/", ct);
+            Assert.True(root.IsSuccessStatusCode);
+            using var claim = await client.PostAsync("/tablet/claim?roleId=r1", null, ct);
+            Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+
+            var encoded = Uri.EscapeDataString(cardId);
+            using var img = await client.GetAsync($"/tablet/cards/{encoded}/front", ct);
+            Assert.Equal(HttpStatusCode.OK, img.StatusCode);
+            Assert.Equal([1, 2, 3, 4], await img.Content.ReadAsByteArrayAsync(ct));
+        }
+        finally
+        {
+            await host.StopAsync(ct);
+            await host.DisposeAsync();
+        }
+    }
+
+    private sealed class SlashCardTabletContent(string cardId) : ITabletContent
+    {
+        private static readonly byte[] PngStub = [1, 2, 3, 4];
+        public string StoryTitle => "含斜杠卡测试";
+        public IReadOnlyList<TabletRole> Roles { get; } = [new TabletRole("r1", "角色一")];
+        public IReadOnlyList<TabletCatalogItem> Cards { get; } =
+        [
+            new TabletCatalogItem
+            {
+                CardId = cardId,
+                DisplayName = "角色一",
+                Label = "角色一",
+                GroupName = "第一幕",
+                SourceOrder = 1,
+                IsAvailable = true,
+                HasBack = false,
+            },
+        ];
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } = new Dictionary<string, RoleBookText>
+        {
+            ["r1"] = new RoleBookText { RoleId = "r1", Chapters = [] },
+        };
+        public bool TryGetCardImage(string cId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure)
+        {
+            if (cId == cardId && side == TabletCardSide.Front)
+            {
+                bytes = PngStub;
+                contentType = "image/png";
+                failure = TabletQueryFailure.None;
+                return true;
+            }
+            bytes = [];
+            contentType = "application/octet-stream";
+            failure = TabletQueryFailure.NotFound;
+            return false;
+        }
+        public bool TryGetRoleSourcePage(string roleId, int page, out byte[] bytes, out string contentType) { bytes = []; contentType = ""; return false; }
     }
 
     private static int PortOf(TabletBlazorHost host) => host.Port;

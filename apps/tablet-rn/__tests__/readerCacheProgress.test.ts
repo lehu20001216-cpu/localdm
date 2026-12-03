@@ -1,5 +1,6 @@
 import { describeLinkFailure, TabletApi } from '../src/data/api';
 import { AppState } from '../src/data/appState';
+import { isCardFaceVisible } from '../src/data/pageImages';
 import { OfflineReaderCache, ReaderCacheScope, type ReaderCacheStorage } from '../src/data/offlineReaderCache';
 import { estimateReaderCacheSeconds, formatCoarseEta, readerCacheProgress } from '../src/data/readerCacheProgress';
 
@@ -130,4 +131,11 @@ test('单面线索卡调用 recordCardView({ showBack: true }) 可正常翻面�
   await state.recordCardView('single-1', { showBack: false });
   expect(state.cardView('single-1').showBack).toBe(false);
   state.dispose();
+});
+
+test('isCardFaceVisible 统一守卫单面卡未翻面遮罩', () => {
+  expect(isCardFaceVisible({ hasBack: false }, false)).toBe(false);
+  expect(isCardFaceVisible({ hasBack: false }, true)).toBe(true);
+  expect(isCardFaceVisible({ hasBack: true }, false)).toBe(true);
+  expect(isCardFaceVisible({ hasBack: true }, true)).toBe(true);
 });
