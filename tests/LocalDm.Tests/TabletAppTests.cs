@@ -381,6 +381,8 @@ public sealed class TabletAppTests : IDisposable
 
         // 起始进度是位置 0：第一页开头，不是「没有进度」。
         var initial = await client.GetStringAsync("/tablet/role/progress", ct);
+        using var initialJson = JsonDocument.Parse(initial);
+        var identity = initialJson.RootElement.GetProperty("identity").Clone();
         Assert.Contains("\"characterOffset\":0", initial, StringComparison.Ordinal);
         Assert.Contains("\"preferText\":false", initial, StringComparison.Ordinal);
         Assert.Contains("\"sourcePageNumber\":1", initial, StringComparison.Ordinal);
@@ -389,7 +391,7 @@ public sealed class TabletAppTests : IDisposable
         // 读了一段之后保存：偏移量与设置都要原样回来。
         var saved = await client.PostAsync(
             "/tablet/role/progress",
-            JsonContent.Create(new { characterOffset = 480L, fontSize = 22, lineSpacing = "2.2", focusMode = true, preferText = true, sourcePageNumber = 2, columns = 1 }),
+            JsonContent.Create(new { characterOffset = 480L, fontSize = 22, lineSpacing = "2.2", focusMode = true, preferText = true, sourcePageNumber = 2, columns = 1, identity }),
             ct);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
 
@@ -405,7 +407,7 @@ public sealed class TabletAppTests : IDisposable
         // 越界设置被钳制：不信任客户端传来的任意值。
         await client.PostAsync(
             "/tablet/role/progress",
-            JsonContent.Create(new { characterOffset = 10L, fontSize = 99, lineSpacing = "9", focusMode = false }),
+            JsonContent.Create(new { characterOffset = 10L, fontSize = 99, lineSpacing = "9", focusMode = false, identity }),
             ct);
         var clamped = await client.GetStringAsync("/tablet/role/progress", ct);
         Assert.Contains("\"fontSize\":26", clamped, StringComparison.Ordinal);
@@ -418,6 +420,36 @@ public sealed class TabletAppTests : IDisposable
             (await other.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
         var otherProgress = await other.GetStringAsync("/tablet/role/progress", ct);
         Assert.Contains("\"characterOffset\":0", otherProgress, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Stale_reading_progress_identity_cannot_write_after_role_change()
+    {
+        using var host = TabletBlazorHost.Start(RepoRoot("LocalDm.Tablet.csproj"));
+        var client = NewClient(new Uri($"http://127.0.0.1:{host.Port}"));
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
+
+        using var first = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/progress", ct));
+        var oldIdentity = first.RootElement.GetProperty("identity").Clone();
+        Assert.Equal("role-1", oldIdentity.GetProperty("roleId").GetString());
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-2", null, ct)).StatusCode);
+        using var stale = await client.PostAsync("/tablet/role/progress", JsonContent.Create(new
+        {
+            characterOffset = 777L,
+            fontSize = 25,
+            lineSpacing = "2.2",
+            focusMode = true,
+            identity = oldIdentity,
+        }), ct);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        using var current = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/progress", ct));
+        Assert.Equal("role-2", current.RootElement.GetProperty("roleId").GetString());
+        Assert.Equal(0, current.RootElement.GetProperty("characterOffset").GetInt32());
+        Assert.Equal(19, current.RootElement.GetProperty("settings").GetProperty("fontSize").GetInt32());
+        Assert.Equal(1, current.RootElement.GetProperty("settings").GetProperty("sourcePageNumber").GetInt32());
     }
 
     [Fact]
@@ -493,9 +525,11 @@ public sealed class TabletAppTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/2", null, ct)).StatusCode);
+        using var initialProgress = JsonDocument.Parse(await client.GetStringAsync("/tablet/role/progress", ct));
         await client.PostAsync("/tablet/role/progress", JsonContent.Create(new
         {
             characterOffset = 480, fontSize = 22, lineSpacing = "2.2", focusMode = false,
+            identity = initialProgress.RootElement.GetProperty("identity").Clone(),
         }), ct);
         var firstSource = await client.GetByteArrayAsync("/tablet/role/source/1", ct);
         using var sourceResponse = await client.GetAsync("/tablet/role/source/1", ct);

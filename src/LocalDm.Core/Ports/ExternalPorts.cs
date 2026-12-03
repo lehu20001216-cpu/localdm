@@ -318,6 +318,40 @@ public interface ISessionStore
         CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
+/// <summary>已确认的单张平板选票；VoteRoundId 在同一存档的重开/回退时区分新一轮。</summary>
+public sealed record TabletVoteBallot(
+    string SessionId,
+    string VoteRoundId,
+    string PhaseId,
+    string VoterRoleId,
+    string TargetRoleId,
+    string OperationId);
+
+public enum TabletVoteBallotWriteStatus
+{
+    Accepted = 0,
+    Duplicate = 1,
+    AlreadyVoted = 2,
+    OperationConflict = 3,
+}
+
+public sealed record TabletVoteBallotWriteResult(
+    TabletVoteBallotWriteStatus Status,
+    IReadOnlyList<TabletVoteBallot> Ballots);
+
+/// <summary>SQLite 持久化的平板逐票记录。落票接口先提交，再允许端点确认成功。</summary>
+public interface ITabletVoteStore
+{
+    Task<IReadOnlyList<TabletVoteBallot>> ReadTabletVoteBallotsAsync(
+        string sessionId,
+        string voteRoundId,
+        CancellationToken cancellationToken);
+
+    Task<TabletVoteBallotWriteResult> RecordTabletVoteBallotAsync(
+        TabletVoteBallot ballot,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// 公开消息的读写契约：桌上公开说过的话按本局顺序落盘，再按序号交给平板同步。
 ///
@@ -342,6 +376,23 @@ public interface IPublicMessageFeed
         int limit,
         CancellationToken cancellationToken);
 }
+
+/// <summary>主持台按需回看较早记录；平板仍使用 <see cref="IPublicMessageFeed"/> 的增量读取。</summary>
+public interface IPublicMessageHistory
+{
+    Task<PublicMessageHistoryPage> ReadLatestPublicMessagesAsync(
+        string sessionId,
+        int limit,
+        CancellationToken cancellationToken);
+
+    Task<PublicMessageHistoryPage> ReadEarlierPublicMessagesAsync(
+        string sessionId,
+        long beforeSequence,
+        int limit,
+        CancellationToken cancellationToken);
+}
+
+public sealed record PublicMessageHistoryPage(IReadOnlyList<PublicMessage> Messages, bool HasEarlierMessages);
 
 /// <summary>按对局与角色隔离的私聊历史；这类消息不进入公开消息流或 DM 备忘。</summary>
 public interface IPrivateMessageStore

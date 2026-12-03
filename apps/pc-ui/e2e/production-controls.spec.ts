@@ -27,6 +27,7 @@ async function bootProductionHost(page: Page) {
     const commands: string[] = []
     let autoSetListeningDelayMs = 0
     let staleNext: string | null = null
+    let rejectNext: string | null = null
 
     const state = {
       page: 'host',
@@ -73,6 +74,8 @@ async function bootProductionHost(page: Page) {
         messages: [
           { id: 'h1', author: 'DM', text: '请先发放本环现场线索。', speechState: 'Done', speechNote: '', canReplay: true }
         ],
+        hasEarlierMessages: false,
+        isLoadingEarlierMessages: false,
         actions: [],
         dictationPartial: '',
         dictationLevel: 0,
@@ -128,6 +131,13 @@ async function bootProductionHost(page: Page) {
         commands: () => [...commands],
         clearCommands: () => { commands.length = 0 },
         setListeningDelayMs: (ms: number) => { autoSetListeningDelayMs = ms },
+        rejectNext: (command: string) => { rejectNext = command },
+        replaceMessages: (messages: typeof state.host.messages) => { state.host.messages = messages; emitSnapshot() },
+        appendMessage: (id: string, text: string) => {
+          state.host.messages.push({ id, author: 'DM', text, speechState: 'Done', speechNote: '', canReplay: false })
+          emitSnapshot()
+        },
+        setEarlierMessages: () => { state.host.hasEarlierMessages = true; emitSnapshot() },
         setHostStatus: (text: string) => { state.host.status = text; emitSnapshot() },
         setSessionStatus: (text: string, isSuccess: boolean) => {
           state.session.status = text
@@ -161,6 +171,16 @@ async function bootProductionHost(page: Page) {
           removeEventListener: (_type: string, fn: (event: MessageEvent) => void) => listeners.delete(fn),
           postMessage: (req: { requestId: string; epoch: string; revision: number; command: string }) => {
             commands.push(req.command)
+            if (rejectNext === req.command) {
+              rejectNext = null
+              queueMicrotask(() => {
+                const msg = new MessageEvent('message', {
+                  data: { version: 1, requestId: req.requestId, epoch: req.epoch, revision: req.revision, ok: false, error: 'host-rejected' }
+                })
+                listeners.forEach(fn => fn(msg))
+              })
+              return
+            }
             // 同真宿主：版本号已过期的命令不执行、不回复，随后推送新状态
             if (staleNext === req.command) { staleNext = null; setTimeout(emitSnapshot, 0); return }
             if (req.command === 'session.release' && state.session.pendingMaterials.length > 0) {
@@ -178,6 +198,11 @@ async function bootProductionHost(page: Page) {
               state.page = 'library'
             } else if (req.command === 'nav.host') {
               state.page = 'host'
+            } else if (req.command === 'nav.settings') {
+              state.page = 'settings'
+            } else if (req.command === 'host.load-earlier-messages') {
+              state.host.messages.unshift({ id: 'history-older', author: 'DM', text: '合成更早记录', speechState: 'Done', speechNote: '', canReplay: false })
+              state.host.hasEarlierMessages = false
             } else if (req.command === 'voice.toggle') {
               if (!state.host.isListening && autoSetListeningDelayMs > 0) {
                 const delay = autoSetListeningDelayMs
@@ -426,20 +451,18 @@ test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区',
   await expect(page.getByTestId('production-app')).not.toHaveAttribute('data-keyboard-open', 'true')
 })
 
-test('28 环在高缩放等效视口保留双行时间轴、完整目录和常驻输入', async ({ page }) => {
+test('28 环 640×360 矮窗口收起分段轨但保留环、完整目录和常驻输入', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 360 })
   await bootProductionHost(page)
   await page.evaluate(() => (window as unknown as { __testBridge: { setLongFlow: () => void } }).__testBridge.setLongFlow())
 
+  const timeline = page.getByRole('navigation', { name: '流程章节' })
   const rail = page.getByTestId('phase-rail-segment')
   await expect(rail).toHaveCount(5)
-  for (const segment of await rail.all()) {
-    await expect(segment).toHaveCSS('height', '2px')
-    expect((await segment.boundingBox())?.width).toBeGreaterThan(80)
-  }
-  const timeline = page.getByRole('navigation', { name: '流程章节' })
-  await expect(timeline.getByRole('button', { name: '进入测试环节 15' })).toBeDisabled()
-  await timeline.getByRole('button', { name: /测试环节 14.*14 \/ 28/ }).click()
+  await expect(rail.first()).not.toBeVisible()
+  const phaseRing = timeline.getByRole('button', { name: /测试环节 14.*14 \/ 28/ })
+  await expect(phaseRing).toBeInViewport()
+  await phaseRing.click()
   const directory = timeline.getByRole('region', { name: '全部环节目录' })
   await expect(directory.getByTestId('phase-directory-item')).toHaveCount(28)
   await directory.getByText('测试环节 28', { exact: true }).scrollIntoViewIfNeeded()
@@ -448,4 +471,81 @@ test('28 环在高缩放等效视口保留双行时间轴、完整目录和常�
   await expect(directory).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: '主持输入' })).toBeInViewport()
   await expect(page.getByTestId('composer')).toHaveCSS('border-radius', '16px')
+})
+
+test('主题保存被拒绝后回到宿主主题，设置页与顶栏都适用', async ({ page }) => {
+  await bootProductionHost(page)
+  const bridge = page.evaluate(() => (window as unknown as { __testBridge: { rejectNext: (command: string) => void } }).__testBridge.rejectNext('settings.save'))
+  await bridge
+  await page.getByRole('button', { name: '切换主题' }).click()
+  await expect(page.getByTestId('production-app')).toHaveAttribute('data-theme', 'dark')
+
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const theme = page.getByRole('group', { name: '主题' })
+  await expect(theme).toBeVisible()
+  await page.evaluate(() => (window as unknown as { __testBridge: { rejectNext: (command: string) => void } }).__testBridge.rejectNext('settings.save'))
+  await theme.getByRole('button', { name: '日场' }).click()
+  await expect(page.getByTestId('production-app')).toHaveAttribute('data-theme', 'dark')
+  await expect(theme.getByRole('button', { name: '夜场' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(theme.getByRole('button', { name: '日场' })).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('本局记录在回看位置时不自动滚动，贴底时继续跟随新消息', async ({ page }) => {
+  await bootProductionHost(page)
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { __testBridge: { replaceMessages: (messages: unknown[]) => void } }).__testBridge
+    bridge.replaceMessages(Array.from({ length: 36 }, (_, index) => ({
+      id: `history-${index}`,
+      author: 'DM',
+      text: `合成记录 ${index}`,
+      speechState: 'Done',
+      speechNote: '',
+      canReplay: false,
+    })))
+  })
+  await page.getByRole('button', { name: '记录', exact: true }).click()
+  const log = page.getByRole('complementary', { name: '本局记录' })
+  const viewport = page.getByTestId('history-scroll')
+  const gap = () => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
+  await expect.poll(gap).toBeLessThanOrEqual(1)
+
+  await viewport.evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')) })
+  await expect.poll(async () => viewport.evaluate(el => el.scrollTop)).toBe(0)
+  await page.evaluate(() => (window as unknown as { __testBridge: { appendMessage: (id: string, text: string) => void } }).__testBridge.appendMessage('history-new-a', '合成新增记录甲'))
+  await expect(log.getByText('合成新增记录甲')).toHaveCount(1)
+  await expect.poll(async () => viewport.evaluate(el => el.scrollTop)).toBe(0)
+
+  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')) })
+  await expect.poll(gap).toBeLessThanOrEqual(1)
+  await page.evaluate(() => (window as unknown as { __testBridge: { appendMessage: (id: string, text: string) => void } }).__testBridge.appendMessage('history-new-b', '合成新增记录乙'))
+  await expect(log.getByText('合成新增记录乙')).toHaveCount(1)
+  await expect.poll(gap).toBeLessThanOrEqual(1)
+})
+
+test('本局记录显示读取更早记录入口并在读取完成后移除入口', async ({ page }) => {
+  await bootProductionHost(page)
+  await page.evaluate(() => {
+    const bridge = (window as unknown as {
+      __testBridge: {
+        replaceMessages: (messages: Array<{ id: string; author: string; text: string; speechState: string; speechNote: string; canReplay: boolean }>) => void
+        setEarlierMessages: () => void
+      }
+    }).__testBridge
+    bridge.replaceMessages(Array.from({ length: 30 }, (_, index) => ({
+      id: `page-${index}`,
+      author: 'DM',
+      text: `合成记录页 ${index}`,
+      speechState: 'Done',
+      speechNote: '',
+      canReplay: false,
+    })))
+    bridge.setEarlierMessages()
+  })
+  await page.getByRole('button', { name: '记录', exact: true }).click()
+  const loadEarlier = page.getByRole('button', { name: '读取更早记录' })
+  await expect(loadEarlier).toBeVisible()
+  await loadEarlier.scrollIntoViewIfNeeded()
+  await loadEarlier.click()
+  await expect(page.getByText('合成更早记录')).toHaveCount(1)
+  await expect(loadEarlier).toHaveCount(0)
 })

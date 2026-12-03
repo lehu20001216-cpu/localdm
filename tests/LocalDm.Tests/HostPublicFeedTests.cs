@@ -1,4 +1,5 @@
 using System.IO;
+using LocalDm.App;
 using LocalDm.App.Demo;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
@@ -172,6 +173,62 @@ public sealed class HostPublicFeedTests : IDisposable
         Assert.All(first, m => Assert.Equal("session-demo", m.SessionId));
         Assert.All(second, m => Assert.Equal("session-other-script", m.SessionId));
         Assert.DoesNotContain(first, m => m.Text == "另一局说的话。");
+    }
+
+    [Fact]
+    public async Task Resumed_host_starts_at_the_latest_page_and_can_prepend_earlier_messages()
+    {
+        using var store = await NewStoreAsync();
+        var package = DemoPackage.Create();
+        var sessionId = SessionIds.For(package);
+        await store.SaveSessionAsync(new Session
+        {
+            SessionId = sessionId,
+            PackageId = package.PackageId,
+            PackageVersion = package.Version,
+            ManifestHash = package.ManifestHash,
+            State = SessionState.Prepared,
+            CurrentPhaseId = package.Phases[0].PhaseId,
+            Revision = 0,
+            ReleasedMaterialIds = [],
+        }, TestContext.Current.CancellationToken);
+        var started = await new CommandDispatcher(store).DispatchAsync(new GameCommand
+        {
+            SessionId = sessionId,
+            OperationId = "start-history-test",
+            ExpectedRevision = 0,
+            Type = GameCommandType.Start,
+        }, package, TestContext.Current.CancellationToken);
+        Assert.Equal(DispatchOutcome.Committed, started.Outcome);
+
+        for (var index = 1; index <= 510; index++)
+        {
+            await store.AppendPublicMessageAsync(new PublicMessage
+            {
+                SessionId = sessionId,
+                MessageId = $"history-{index}",
+                Author = PublicMessageAuthor.Host,
+                Text = $"合成存档消息 {index}",
+                CreatedAt = DateTimeOffset.UnixEpoch,
+                Kind = PublicMessageKind.HostReply,
+            }, TestContext.Current.CancellationToken);
+        }
+
+        var saved = await store.ReadPublicMessagesAsync(sessionId, 0, 1000, TestContext.Current.CancellationToken);
+        var latestPageFirst = saved[^500].Text;
+        var earlierPageLast = saved[^501].Text;
+        var resumedHost = NewHost(store, out _);
+        await resumedHost.LoadPackageAsync(package);
+
+        Assert.True(resumedHost.HasEarlierMessages);
+        Assert.Contains(resumedHost.Messages, message => message.Text == latestPageFirst);
+        Assert.DoesNotContain(resumedHost.Messages, message => message.Text == earlierPageLast);
+
+        await resumedHost.LoadEarlierPublicMessagesAsync();
+
+        Assert.Contains(resumedHost.Messages, message => message.Text == earlierPageLast);
+        Assert.False(resumedHost.HasEarlierMessages);
+        resumedHost.Dispose();
     }
 
     [Fact]

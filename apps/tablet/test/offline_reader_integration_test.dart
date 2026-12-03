@@ -25,6 +25,8 @@ void main() {
     app.stage = Stage.waitingStory;
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC';
     final requests = <String>[];
+    final progressWrites = <Map<String, dynamic>>[];
+    final progressWritten = Completer<void>();
     var mine = 'role-a';
     Completer<http.Response>? pendingBook;
     final bookRequested = Completer<void>();
@@ -44,6 +46,20 @@ void main() {
           return mine.isEmpty ? http.Response('', 404) : json({'storyTitle': '合成项目', 'roleId': 'role-a',
             'chapters': [], 'sourcePageCount': 12, 'openedPages': 9, 'publicHandbookPageCount': 1,
             'truthUnlocked': false, 'truthPageCount': 0});
+        case '/tablet/role/progress':
+          if (r.method == 'POST') {
+            progressWrites.add(jsonDecode(r.body) as Map<String, dynamic>);
+            if (!progressWritten.isCompleted) progressWritten.complete();
+            return json({'saved': true});
+          }
+          return json({
+            'identity': {
+              'sessionId': 'session', 'generation': 3, 'roleId': 'role-a',
+              'claimEpoch': 4, 'transitionEpoch': 0, 'instanceId': 'server-instance',
+            },
+            'characterOffset': 0,
+            'settings': {'sourcePageNumber': 1, 'preferText': false, 'fontSize': 19, 'lineSpacing': '1.95'},
+          });
         case '/tablet/public':
           return json({'sessionId': 'session', 'messages': [], 'nextSequence': 0, 'host': {'busy': false, 'speaking': false}});
         case '/tablet/ui':
@@ -59,6 +75,12 @@ void main() {
     }));
     await app.poll();
     expect(app.stage, Stage.inGame);
+    app.setPage(2);
+    await progressWritten.future;
+    expect(progressWrites.single['identity'], {
+      'sessionId': 'session', 'generation': 3, 'roleId': 'role-a',
+      'claimEpoch': 4, 'transitionEpoch': 0, 'instanceId': 'server-instance',
+    });
     await app.prepareReaderCache();
     expect(requests, contains('/tablet/role/source/9'));
     expect(requests, contains('/tablet/handbook/source/1'));

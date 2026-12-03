@@ -4,7 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Crypto from 'expo-crypto';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Image } from 'expo-image';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -38,8 +38,8 @@ import { getPref, removePref, setPref } from '../data/storage';
 import type { Section } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
 import { ReaderScreen } from '../screens/ReaderScreen';
-import { TalkScreen } from '../screens/TalkScreen';
-import { WhisperScreen } from '../screens/WhisperScreen';
+import { TalkScreen, type TalkDraftState } from '../screens/TalkScreen';
+import { WhisperScreen, type WhisperDraftState } from '../screens/WhisperScreen';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
 import { getPhaseProgress } from '../utils/phaseGroups';
@@ -48,6 +48,20 @@ interface NavTab {
   key: Section;
   icon: IconName;
   label: string;
+}
+
+interface ConversationDrafts {
+  identity: string;
+  talk: TalkDraftState;
+  whisper: WhisperDraftState;
+}
+
+function emptyConversationDrafts(identity: string): ConversationDrafts {
+  return {
+    identity,
+    talk: { text: '', attachedCardId: null, voiceInsertion: null, pendingVoice: null },
+    whisper: { text: '', attachedCardId: null },
+  };
 }
 
 /**
@@ -60,6 +74,45 @@ interface NavTab {
 export function Shell() {
   useKeepAwake();
   const app = useAppState();
+  const conversationIdentity = JSON.stringify([
+    app.serverAddress,
+    app.sessionId,
+    app.generation,
+    app.myRoleId,
+  ]);
+  const [savedConversationDrafts, setSavedConversationDrafts] = useState<ConversationDrafts>(
+    () => emptyConversationDrafts(conversationIdentity),
+  );
+  const conversationDrafts = savedConversationDrafts.identity === conversationIdentity
+    ? savedConversationDrafts
+    : emptyConversationDrafts(conversationIdentity);
+  useEffect(() => {
+    setSavedConversationDrafts((previous) => previous.identity === conversationIdentity
+      ? previous
+      : emptyConversationDrafts(conversationIdentity));
+  }, [conversationIdentity]);
+  const updateTalkDraft: React.Dispatch<React.SetStateAction<TalkDraftState>> = useCallback((action) => {
+    setSavedConversationDrafts((previous) => {
+      const current = previous.identity === conversationIdentity
+        ? previous
+        : emptyConversationDrafts(conversationIdentity);
+      return {
+        ...current,
+        talk: typeof action === 'function' ? action(current.talk) : action,
+      };
+    });
+  }, [conversationIdentity]);
+  const updateWhisperDraft: React.Dispatch<React.SetStateAction<WhisperDraftState>> = useCallback((action) => {
+    setSavedConversationDrafts((previous) => {
+      const current = previous.identity === conversationIdentity
+        ? previous
+        : emptyConversationDrafts(conversationIdentity);
+      return {
+        ...current,
+        whisper: typeof action === 'function' ? action(current.whisper) : action,
+      };
+    });
+  }, [conversationIdentity]);
   useAndroidBack(70, app.scratchPanelOpen || app.readerNotes.notebookVisible, () => {
     setDrawerTab(app, null);
     return true;
@@ -286,9 +339,15 @@ export function Shell() {
         ) : activeSection === 'cards' ? (
           <CardsScreen />
         ) : activeSection === 'whisper' ? (
-          <WhisperScreen />
+          <WhisperScreen
+            draftState={conversationDrafts.whisper}
+            onDraftStateChange={updateWhisperDraft}
+          />
         ) : (
-          <TalkScreen />
+          <TalkScreen
+            draftState={conversationDrafts.talk}
+            onDraftStateChange={updateTalkDraft}
+          />
         )}
       </Animated.View>
 
@@ -429,11 +488,13 @@ export function Shell() {
       >
         <ToolButton
           icon="note"
+          label="打开笔记"
           active={app.readerNotes.notebookVisible}
           onPress={() => toggleDrawerTab(app, 'note')}
         />
         <ToolButton
           icon="draft"
+          label="打开草稿"
           active={app.scratchPanelOpen}
           onPress={() => toggleDrawerTab(app, 'draft')}
         />
@@ -443,6 +504,7 @@ export function Shell() {
         >
           <ToolButton
             icon="set"
+            label="打开设置"
             onPress={() => {
               app.readingSheetOpen = true;
               app.notify();
@@ -512,16 +574,23 @@ export function Shell() {
 
 function ToolButton({
   icon,
+  label,
   active = false,
   onPress,
 }: {
   icon: IconName;
+  label: string;
   active?: boolean;
   onPress: () => void;
 }) {
   const palette = useTheme();
   return (
-    <Pressable onPress={onPress}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+    >
       <GlassSurface
         borderRadius={18}
         tintColor={active ? palette.brass : undefined}

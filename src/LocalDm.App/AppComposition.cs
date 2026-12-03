@@ -170,6 +170,7 @@ public sealed class AppComposition : IDisposable
         host.SetTabletRecordingSource(() => tablet.IsTabletRecording, tablet.TryRunIfNoTabletRecording);
         setup.Tablet = tablet;
         setup.Store = _context.Store as SessionStore;
+        setup.ActiveSessionIdProvider = () => host.Session.Session?.SessionId;
         _tablet = tablet;
         library.Tablet = tablet;
         _library = library;

@@ -3,10 +3,13 @@ import { ChatMessageBlocks } from '../src/components/ChatMessageBlocks';
 import { FullscreenCardViewer } from '../src/components/FullscreenCardViewer';
 import { TalkScreen } from '../src/screens/TalkScreen';
 import { WhisperScreen } from '../src/screens/WhisperScreen';
+import type { TalkDraftState } from '../src/screens/TalkScreen';
+import type { WhisperDraftState } from '../src/screens/WhisperScreen';
 import type { ClueCard } from '../src/data/models';
 
 let mockApp: any;
 let latestOnChangeText: ((v: string) => void) | undefined;
+const mockScrollTo = jest.fn();
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
@@ -15,18 +18,43 @@ const mockAudioPlayerSpies = {
   pause: jest.fn(),
   seekTo: jest.fn(async () => {}),
 };
-let mockAudioStatus = { playing: false, currentTime: 0, duration: 12, didJustFinish: false };
+const mockAudioRecorder = {
+  uri: null as string | null,
+  prepareToRecordAsync: jest.fn(async () => {}),
+  record: jest.fn(),
+  stop: jest.fn(async () => {}),
+};
+let mockAudioStatus: {
+  playing: boolean;
+  currentTime: number;
+  duration: number;
+  didJustFinish: boolean;
+  isLoaded?: boolean;
+  error?: string | null;
+} = { playing: false, currentTime: 0, duration: 12, didJustFinish: false };
 
 jest.mock('expo-audio', () => ({
   IOSOutputFormat: { LINEARPCM: 'lpcm' },
   RecordingPresets: { HIGH_QUALITY: { extension: '.m4a', ios: {} } },
   requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: false })),
   setAudioModeAsync: jest.fn(async () => {}),
-  useAudioRecorder: () => ({ uri: null, prepareToRecordAsync: jest.fn(), record: jest.fn(), stop: jest.fn() }),
+  useAudioRecorder: () => mockAudioRecorder,
   useAudioPlayer: () => mockAudioPlayerSpies,
   useAudioPlayerStatus: () => mockAudioStatus,
 }));
-jest.mock('expo-file-system', () => ({ File: class { exists = false; } }));
+jest.mock('expo-file-system', () => ({
+  File: class {
+    exists = false;
+    bytes = async () => {
+      const wav = new Uint8Array(48);
+      wav.set([82, 73, 70, 70], 0);
+      wav.set([87, 65, 86, 69], 8);
+      return wav;
+    };
+    delete = jest.fn();
+  },
+}));
+jest.mock('../src/data/api', () => ({ nextRecordingSequence: jest.fn(async () => 42) }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'test-uuid' }));
 jest.mock('expo-haptics', () => ({
   selectionAsync: jest.fn(),
@@ -93,13 +121,18 @@ jest.mock('react-native', () => {
       absoluteFill: {},
       hairlineWidth: 1,
     },
-    View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    View: ({ children, onLayout }: { children?: React.ReactNode; onLayout?: (event: any) => void }) => {
+      React.useEffect(() => {
+        onLayout?.({ nativeEvent: { layout: { x: 0, y: 100, width: 320, height: 44 } } });
+      }, [onLayout]);
+      return React.createElement('div', null, children);
+    },
     Modal: ({ visible = true, children }: { visible?: boolean; children?: React.ReactNode }) =>
       visible ? React.createElement('div', null, children) : null,
     Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
     ScrollView: React.forwardRef(({ children }: { children?: React.ReactNode }, ref: any) => {
       if (ref && typeof ref === 'object') {
-        ref.current = { scrollToEnd: () => {} };
+        ref.current = { scrollToEnd: () => {}, scrollTo: mockScrollTo };
       }
       return React.createElement('div', null, children);
     }),
@@ -108,16 +141,19 @@ jest.mock('react-native', () => {
       onChangeText,
       placeholder,
       editable = true,
+      accessibilityLabel,
     }: {
       value?: string;
       onChangeText?: (v: string) => void;
       placeholder?: string;
       editable?: boolean;
+      accessibilityLabel?: string;
     }) => {
       latestOnChangeText = onChangeText;
       return React.createElement('input', {
         value: value ?? '',
         placeholder,
+        'aria-label': accessibilityLabel,
         disabled: !editable,
         readOnly: true,
       });
@@ -142,6 +178,7 @@ jest.mock('../src/components/NightFilterImage', () => ({
 }));
 jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: () => null }));
 jest.mock('../src/data/pageImages', () => ({
+  ...jest.requireActual('../src/data/pageImages'),
   cardImageSource: () => ({ kind: 'fake', fakeKey: 'card-1_front' }),
 }));
 jest.mock('../src/data/useAndroidPcmRecorder', () => ({
@@ -256,6 +293,12 @@ function withDom(fn: (container: HTMLElement, root: any) => Promise<void>) {
       await act(async () => root.unmount());
       mockApp = undefined;
       latestOnChangeText = undefined;
+      mockAudioRecorder.uri = null;
+      mockAudioRecorder.prepareToRecordAsync.mockClear();
+      mockAudioRecorder.record.mockClear();
+      mockAudioRecorder.stop.mockClear();
+      (jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock)
+        .mockResolvedValue({ granted: false });
       globalThis.window = originalWindow;
       globalThis.document = originalDocument;
       actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
@@ -304,15 +347,18 @@ describe('Rich Chat UI 组件与页面', () => {
 
   test('听完后回报一次已听完，重复渲染不重复回报', withDom(async (container, root) => {
     const post = jest.fn(async (_path: string) => ({ status: 200, headers: { get: () => null }, text: async () => '{}' }));
+    const audioSource = jest.fn((path: string) => ({ uri: `http://pc${path}`, headers: {} }));
     mockApp = createAppMock({
-      api: { audioSource: (path: string) => ({ uri: `http://pc${path}`, headers: {} }), post },
+      api: { audioSource, post },
     });
-    mockAudioStatus = { playing: false, currentTime: 12, duration: 12, didJustFinish: true };
+    const blocks = [{ kind: 'audio_clip' as const, cueId: 'cue-a', label: '只给甲的录音', url: '/tablet/audio/cue-a', targetRoleId: 'role-a' }];
+    mockAudioStatus = { playing: false, currentTime: 11.9, duration: 12, didJustFinish: false, isLoaded: true };
     await act(async () => {
       root.render(
         <ChatMessageBlocks
-          blocks={[{ kind: 'audio_clip', cueId: 'cue-a', label: '只给甲的录音', url: '/tablet/audio/cue-a' }]}
+          blocks={blocks}
           source="whisper"
+          deliveryId={42}
           isHost={false}
           textColor="#F6EBDD"
         />,
@@ -321,8 +367,73 @@ describe('Rich Chat UI 组件与页面', () => {
     await act(async () => {
       await Promise.resolve();
     });
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="播放这段音频"]')?.click();
+    });
+    expect(post).not.toHaveBeenCalled();
+
+    mockAudioStatus = { playing: false, currentTime: 12, duration: 12, didJustFinish: true, isLoaded: true };
+    await act(async () => {
+      root.render(<ChatMessageBlocks blocks={blocks} source="whisper" deliveryId={42} isHost={false} textColor="#F6EBDD" />);
+      await Promise.resolve();
+    });
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0]?.[0]).toBe('/tablet/audio/cue-a/played');
+    expect(audioSource).toHaveBeenCalledWith('/tablet/audio/cue-a?deliveryId=42');
+    expect(post.mock.calls[0]?.[0]).toBe('/tablet/audio/cue-a/played?deliveryId=42');
+
+    await act(async () => {
+      root.render(<ChatMessageBlocks blocks={blocks} source="whisper" deliveryId={42} isHost={false} textColor="#F6EBDD" />);
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+  }));
+
+  test('音频回执检查 HTTP 成功状态，并在失败后提供补报入口', withDom(async (container, root) => {
+    const post = jest.fn()
+      .mockResolvedValueOnce({ status: 503, headers: { get: () => null }, text: async () => '' })
+      .mockResolvedValueOnce({ status: 200, headers: { get: () => null }, text: async () => '' });
+    const blocks = [{ kind: 'audio_clip' as const, cueId: 'cue-retry', label: '阶段语音', url: '/tablet/audio/cue-retry' }];
+    mockApp = createAppMock({
+      api: { audioSource: (path: string) => ({ uri: `http://pc${path}`, headers: {} }), post },
+    });
+    mockAudioStatus = { playing: false, currentTime: 0, duration: 12, didJustFinish: false, isLoaded: true };
+    await act(async () => {
+      root.render(<ChatMessageBlocks blocks={blocks} source="whisper" isHost={false} textColor="#F6EBDD" />);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="播放这段音频"]')?.click();
+    });
+    mockAudioStatus = { playing: false, currentTime: 12, duration: 12, didJustFinish: true, isLoaded: true };
+    await act(async () => {
+      root.render(<ChatMessageBlocks blocks={blocks} source="whisper" isHost={false} textColor="#F6EBDD" />);
+      await Promise.resolve();
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('回执未发送');
+    const retry = container.querySelector<HTMLButtonElement>('button[aria-label="重新发送收听回执"]');
+    expect(retry).not.toBeNull();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain('回执未发送');
+  }));
+
+  test('音频加载失败或链接过期时显示可读状态', withDom(async (container, root) => {
+    mockApp = createAppMock({ api: null });
+    mockAudioStatus = { playing: false, currentTime: 0, duration: 0, didJustFinish: false, isLoaded: false, error: 'HTTP 404 Not Found' };
+    await act(async () => {
+      root.render(
+        <ChatMessageBlocks
+          blocks={[{ kind: 'audio_clip', cueId: 'expired', label: '过期语音', url: '/tablet/audio/expired' }]}
+          source="chat"
+          isHost={false}
+          textColor="#F6EBDD"
+        />,
+      );
+    });
+    expect(container.textContent).toContain('已过期或无法读取');
   }));
 
   test('公屏玩家原声渲染同款胶囊，但不提示戴耳机也不回报已听完', withDom(async (container, root) => {
@@ -507,6 +618,107 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(container.textContent).not.toContain('引用：窗台水迹');
   }));
 
+  test('只有识别成功的待发送原声会附加，发送失败可重试且成功后清理', withDom(async (container, root) => {
+    (jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock)
+      .mockResolvedValue({ granted: true });
+    mockAudioRecorder.uri = 'file:///voice.wav';
+    const postAudio = jest.fn()
+      .mockResolvedValueOnce({ status: 503, text: async () => '' })
+      .mockResolvedValueOnce({ status: 200, text: async () => JSON.stringify({ text: '识别稿' }) })
+      .mockResolvedValueOnce({ status: 200, text: async () => JSON.stringify({ text: '识别稿' }) })
+      .mockResolvedValueOnce({ status: 200, text: async () => JSON.stringify({ text: '识别稿' }) });
+    const api = {
+      notifySpeechStarted: jest.fn(async () => ({ status: 200 })),
+      notifySpeechEnded: jest.fn(async () => ({ status: 200 })),
+      postAudio,
+    };
+    const say = jest.fn()
+      .mockResolvedValueOnce({ ok: false, message: '发送失败' })
+      .mockResolvedValueOnce({ ok: false, message: '发送失败' })
+      .mockResolvedValueOnce({ ok: true, message: '已发送' })
+      .mockResolvedValueOnce({ ok: true, message: '已发送' })
+      .mockResolvedValueOnce({ ok: true, message: '已发送' })
+      .mockResolvedValueOnce({ ok: true, message: '已发送' });
+    mockApp = createAppMock({ api, say, talkMode: 'tap' });
+
+    const record = async () => {
+      const start = container.querySelector<HTMLButtonElement>('button[aria-label="按住说话"]');
+      expect(start).not.toBeNull();
+      await act(async () => {
+        start?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const stop = container.querySelector<HTMLButtonElement>('button[aria-label="结束录音"]');
+      expect(stop).not.toBeNull();
+      await act(async () => {
+        stop?.click();
+        await new Promise((resolve) => setTimeout(resolve, 240));
+      });
+    };
+    const send = async () => {
+      const button = container.querySelector<HTMLButtonElement>('button[aria-label="发送"]');
+      expect(button).not.toBeNull();
+      await act(async () => {
+        button?.click();
+        await Promise.resolve();
+      });
+    };
+
+    await act(async () => { root.render(<TalkScreen />); });
+    await record();
+    expect(postAudio).toHaveBeenCalledTimes(1);
+    expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('');
+
+    await act(async () => { latestOnChangeText?.('手写草稿'); });
+    await send();
+    expect(say).toHaveBeenNthCalledWith(1, '手写草稿', expect.objectContaining({
+      recordingId: undefined,
+      recordingSeq: undefined,
+    }));
+    expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('手写草稿');
+
+    await record();
+    expect(postAudio).toHaveBeenCalledTimes(2);
+    expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('手写草稿识别稿');
+    await send();
+    const pendingVoiceOptions = say.mock.calls[1]?.[1] as Record<string, unknown> | undefined;
+    expect(pendingVoiceOptions?.recordingId).toBe('test-uuid');
+    expect(pendingVoiceOptions?.recordingSeq).toBe(42);
+    expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('手写草稿识别稿');
+
+    await send();
+    const retriedVoiceOptions = say.mock.calls[2]?.[1] as Record<string, unknown> | undefined;
+    expect(retriedVoiceOptions?.recordingId).toBe('test-uuid');
+    expect(retriedVoiceOptions?.recordingSeq).toBe(42);
+    expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('');
+
+    await act(async () => { latestOnChangeText?.('下一条普通消息'); });
+    await send();
+    const nextOptions = say.mock.calls[3]?.[1] as Record<string, unknown> | undefined;
+    expect(nextOptions?.recordingId).toBeUndefined();
+    expect(nextOptions?.recordingSeq).toBeUndefined();
+
+    await record();
+    const retract = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '撤回');
+    expect(retract).not.toBeNull();
+    await act(async () => { retract?.click(); });
+    expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('');
+    await act(async () => { latestOnChangeText?.('撤回后的消息'); });
+    await send();
+    const retractedOptions = say.mock.calls[4]?.[1] as Record<string, unknown> | undefined;
+    expect(retractedOptions?.recordingId).toBeUndefined();
+    expect(retractedOptions?.recordingSeq).toBeUndefined();
+
+    await record();
+    await act(async () => { latestOnChangeText?.(''); });
+    await act(async () => { latestOnChangeText?.('清空后的消息'); });
+    await send();
+    const clearedOptions = say.mock.calls[5]?.[1] as Record<string, unknown> | undefined;
+    expect(clearedOptions?.recordingId).toBeUndefined();
+    expect(clearedOptions?.recordingSeq).toBeUndefined();
+  }));
+
   test('私聊 8 张线索合并成一组，只统计已发放卡，最后一张也可查看和回到线索页', withDom(async (container, root) => {
     const cards: ClueCard[] = Array.from({ length: 8 }, (_, i) => ({
       cardId: `received-${i}`, displayName: `便笺 ${i + 1}`, groupName: '地点', sourceOrder: i + 1,
@@ -598,6 +810,90 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(container.textContent).not.toContain('引用：书房记事');
   }));
 
+  test('公私聊草稿和各自线索引用在切到资料页后保留', withDom(async (container, root) => {
+    mockApp = createAppMock();
+    function DraftHarness({ section }: { section: 'talk' | 'whisper' | 'info' }) {
+      const [talkDraft, setTalkDraft] = React.useState<TalkDraftState>({
+        text: '', attachedCardId: null, voiceInsertion: null, pendingVoice: null,
+      });
+      const [whisperDraft, setWhisperDraft] = React.useState<WhisperDraftState>({
+        text: '', attachedCardId: null,
+      });
+      if (section === 'talk') {
+        return <TalkScreen draftState={talkDraft} onDraftStateChange={setTalkDraft} />;
+      }
+      if (section === 'whisper') {
+        return <WhisperScreen draftState={whisperDraft} onDraftStateChange={setWhisperDraft} />;
+      }
+      return null;
+    }
+
+    await act(async () => { root.render(<DraftHarness section="talk" />); });
+    await act(async () => { latestOnChangeText?.('公聊草稿'); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="引用线索"]')?.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="引用 窗台水迹"]')?.click(); });
+
+    await act(async () => { root.render(<DraftHarness section="info" />); });
+    await act(async () => { root.render(<DraftHarness section="whisper" />); });
+    await act(async () => { latestOnChangeText?.('私聊草稿'); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="引用线索"]')?.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="引用 书房记事"]')?.click(); });
+
+    await act(async () => { root.render(<DraftHarness section="info" />); });
+    await act(async () => { root.render(<DraftHarness section="talk" />); });
+    expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('公聊草稿');
+    expect(container.textContent).toContain('引用：窗台水迹');
+
+    await act(async () => { root.render(<DraftHarness section="whisper" />); });
+    expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('私聊草稿');
+    expect(container.textContent).toContain('引用：书房记事');
+  }));
+
+  test('私聊离线时保留输入并禁用发送', withDom(async (container, root) => {
+    mockApp = createAppMock({ online: false });
+    await act(async () => { root.render(<WhisperScreen />); });
+    await act(async () => { latestOnChangeText?.('离线私聊草稿'); });
+
+    const input = container.querySelector<HTMLInputElement>('input');
+    const send = container.querySelector<HTMLButtonElement>('button[aria-label="发送私聊"]');
+    expect(input?.disabled).toBe(false);
+    expect(input?.value).toBe('离线私聊草稿');
+    expect(send?.disabled).toBe(true);
+    expect(container.textContent).toContain('离线草稿，连接恢复后可发送');
+    await act(async () => { send?.click(); });
+    expect(mockApp.whisper).not.toHaveBeenCalled();
+  }));
+
+  test('长公聊底部提供跳转到私密提交的入口', withDom(async (container, root) => {
+    const base = createAppMock();
+    const api = {
+      readSubmissions: jest.fn(async () => ({
+        status: 200,
+        body: {
+          sessionId: 's1', generation: 1, phaseId: 'p1', revision: 1,
+          items: [{
+            submissionId: 'secret-1', title: '秘密回答', kind: 'SecretText', options: [], allowMultiple: false,
+            mySubmission: null, submittedCount: 0, requiredCount: 2, allCollected: false, revealed: false,
+          }],
+        },
+      })),
+      submitSubmission: jest.fn(),
+    };
+    mockApp = createAppMock({
+      ui: { ...base.ui, sessionId: 's1', contentGeneration: 1, phaseId: 'p1', revision: 1 },
+      api,
+    });
+    mockScrollTo.mockClear();
+    await act(async () => {
+      root.render(<TalkScreen />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const shortcut = container.querySelector<HTMLButtonElement>('button[aria-label="跳转到私密提交"]');
+    expect(shortcut).not.toBeNull();
+    await act(async () => { shortcut?.click(); });
+    expect(mockScrollTo).toHaveBeenCalledWith({ y: 88, animated: true });
+  }));
+
   test('TalkScreen 「要提示」按钮在认领且空闲时触发并提示反馈，忙碌或未认领时禁用', withDom(async (container, root) => {
     mockApp = createAppMock({ myRoleId: 'role-1', hostBusy: false });
     await act(async () => {
@@ -621,6 +917,12 @@ describe('Rich Chat UI 组件与页面', () => {
     });
     const busyHintBtn = container.querySelector('button[aria-label="要提示"]') as HTMLButtonElement;
     expect(busyHintBtn.disabled).toBe(true);
+    const busyInput = container.querySelector<HTMLInputElement>('input');
+    expect(busyInput?.disabled).toBe(false);
+    await act(async () => { latestOnChangeText?.('主持忙碌时写下的草稿'); });
+    const busySend = container.querySelector<HTMLButtonElement>('button[aria-label="发送"]');
+    expect(busySend?.disabled).toBe(true);
+    expect(mockApp.say).not.toHaveBeenCalled();
 
     // 未认领角色时禁用
     mockApp = createAppMock({ myRoleId: null, hostBusy: false });

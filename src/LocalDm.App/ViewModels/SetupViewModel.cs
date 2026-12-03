@@ -270,12 +270,14 @@ public sealed class SetupViewModel : ObservableObject
 
     public TabletJoinViewModel? Tablet { get; set; }
 
-    /// <summary>存档：由组装处设置，导出日志时要用它导出每一局。</summary>
+    /// <summary>存档：用于写入运行日志，并在用户选择时导出指定局的原文。</summary>
     public SessionStore? Store { get; set; }
+
+    public Func<string?>? ActiveSessionIdProvider { get; set; }
 
     public RelayCommand ExportLogsCommand { get; }
 
-    /// <summary>运行日志、试玩归档和每一局的记录打成 zip 放到桌面，方便交给开发者查问题。</summary>
+    /// <summary>先说明导出范围；默认只含运行日志，附加当前局原文需用户明确选择。</summary>
     private async Task ExportLogsAsync()
     {
         if (Store is not { } store)
@@ -288,8 +290,39 @@ public sealed class SetupViewModel : ObservableObject
             $"LocalDm-日志-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
         try
         {
-            await DiagnosticsBundle.CreateAsync(store, path, CancellationToken.None);
-            Status = $"日志已导出到桌面：{System.IO.Path.GetFileName(path)}。里面有对话原文（含剧情），只发给帮你查问题的人。";
+            var sessionId = ActiveSessionIdProvider?.Invoke();
+            string? includeSessionId = null;
+            if (sessionId is not null)
+            {
+                var choice = MessageBox.Show(
+                    "默认范围：仅运行日志，不含设置、剧本原文或对局记录。\n\n是否附加当前这局的对话原文和公开时间线？其中可能含剧情，只在确实相关时选择“是”。",
+                    "确认诊断包范围",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Information,
+                    MessageBoxResult.No);
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+                if (choice == MessageBoxResult.Yes)
+                {
+                    includeSessionId = sessionId;
+                }
+            }
+            else if (MessageBox.Show(
+                "将只导出运行日志，不含设置、剧本原文或对局记录。当前没有可供选择的活动局原文。是否继续？",
+                "确认诊断包范围",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Information,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
+            {
+                return;
+            }
+
+            await DiagnosticsBundle.CreateAsync(store, path, CancellationToken.None, includeSessionId);
+            Status = includeSessionId is null
+                ? $"日志已导出到桌面：{System.IO.Path.GetFileName(path)}。仅含运行日志，没有设置或对局原文。"
+                : $"日志已导出到桌面：{System.IO.Path.GetFileName(path)}。包含当前局对话原文（含剧情），只发给帮助查问题的人。";
             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
         }
         catch (Exception ex)

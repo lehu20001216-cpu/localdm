@@ -189,11 +189,12 @@ public sealed partial class SecretSubmissionBoundaryTests
             CurrentPhaseId = firstPhase.PhaseId,
             Revision = 1,
         };
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.Zero));
         using var store = new SessionStore(Path.Combine(root, "sessions.db"));
         await store.SaveSessionAsync(session, ct);
         var source = new SubmissionFeed(package, session, store);
         var app = TabletWebHost.Create(new SubmissionContent("role-a", "role-b"), source,
-            ["--urls", TabletTestEndpoint.ListenUrl], root);
+            ["--urls", TabletTestEndpoint.ListenUrl], root, time: clock);
         var port = await TabletTestEndpoint.StartAsync(app, ct);
         try
         {
@@ -223,9 +224,26 @@ public sealed partial class SecretSubmissionBoundaryTests
                 Assert.Equal("INCORRECT_PASSCODE", wrongJson.RootElement.GetProperty("code").GetString());
                 Assert.DoesNotContain("canonical code 739", wrongJson.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
             }
+
+            for (var attempt = 2; attempt <= 5; attempt++)
+            {
+                using var failedAttempt = await PostSubmissionAsync(roleA, "door-code", "wrong", requestContext, ct);
+                Assert.Equal(attempt == 5 ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK, failedAttempt.StatusCode);
+                if (attempt == 5)
+                {
+                    using var cooldown = JsonDocument.Parse(await failedAttempt.Content.ReadAsStringAsync(ct));
+                    Assert.Equal("PASSCODE_COOLDOWN", cooldown.RootElement.GetProperty("code").GetString());
+                }
+            }
+            using (var duringCooldown = await PostSubmissionAsync(roleA, "door-code", "wrong", requestContext, ct))
+                Assert.Equal(HttpStatusCode.TooManyRequests, duringCooldown.StatusCode);
+            using (var otherRole = await PostSubmissionAsync(roleB, "door-code", "wrong", requestContext with { RoleId = "role-b" }, ct))
+                Assert.Equal(HttpStatusCode.OK, otherRole.StatusCode);
+
             using var afterWrong = JsonDocument.Parse(await roleB.GetStringAsync("/tablet/submissions", ct));
             Assert.Equal(0, afterWrong.RootElement.GetProperty("items")[0].GetProperty("submittedCount").GetInt32());
 
+            clock.Advance(TimeSpan.FromSeconds(30));
             using var accepted = await PostSubmissionAsync(roleA, "door-code", "CaNoNiCal CODE 739", requestContext, ct);
             Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
             using (var acceptedJson = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync(ct)))
@@ -386,6 +404,13 @@ public sealed partial class SecretSubmissionBoundaryTests
         var path = Path.Combine(Path.GetTempPath(), "localdm-secret-submissions-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private sealed class ManualTimeProvider(DateTimeOffset initial) : TimeProvider
+    {
+        private DateTimeOffset _now = initial;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now += delta;
     }
 
     private static bool Commit(Func<bool> isCurrent, Action commit)

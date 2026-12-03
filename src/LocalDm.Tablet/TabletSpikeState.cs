@@ -29,6 +29,11 @@ public enum AdminChangeFailure
 /// </summary>
 public sealed class TabletSpikeState
 {
+    public sealed record ReadingProgressSnapshot(
+        TabletTaskIdentity Identity,
+        long CharacterOffset,
+        ReadingSettings Settings);
+
     public sealed record TabletCardViewState(bool Seen, long Version = 1);
 
     public enum CardViewUpdateStatus
@@ -174,6 +179,26 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             return IsTaskIdentityCurrentLocked(identity, sessionKey, liveSessionId, requireLiveSession, requiresAdmin);
+        }
+    }
+
+    /// <summary>在当前局次与认领身份仍匹配时，原子提交音频缓存或收听回执。</summary>
+    public bool TryCommitAudioIdentity(
+        TabletTaskIdentity identity,
+        string sessionKey,
+        string authoritativeSessionId,
+        bool requireLiveSession,
+        Func<bool> commit)
+    {
+        lock (_claimGate)
+        {
+            SyncSessionLocked(authoritativeSessionId);
+            if (!IsTaskIdentityCurrentLocked(identity, sessionKey, authoritativeSessionId, requireLiveSession))
+            {
+                return false;
+            }
+
+            return commit();
         }
     }
 
@@ -607,6 +632,87 @@ public sealed class TabletSpikeState
     public SessionEntry Session(string key) =>
         _sessions.GetOrAdd(key, _ => new SessionEntry());
 
+    public ReadingProgressSnapshot? ReadReadingProgress(string key)
+    {
+        lock (_claimGate)
+        {
+            if (Content is SwitchableTabletContent switching && switching.IsTransitioning
+                || !_sessions.TryGetValue(key, out var session)
+                || session.RoleId is not { } roleId)
+            {
+                return null;
+            }
+
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready
+                || activeContent is null
+                || !activeContent.RoleBooks.ContainsKey(roleId))
+            {
+                return null;
+            }
+
+            return new ReadingProgressSnapshot(
+                CaptureCurrentTaskIdentityLocked(key),
+                session.ReadingOffset,
+                session.Settings);
+        }
+    }
+
+    public bool TryUpdateReadingProgress(
+        string key,
+        TabletTaskIdentity expectedIdentity,
+        long characterOffset,
+        int fontSize,
+        string lineSpacing,
+        bool focusMode,
+        bool? preferText,
+        int? sourcePageNumber,
+        int? columns,
+        out long savedOffset)
+    {
+        savedOffset = 0;
+        lock (_claimGate)
+        {
+            if (Content is SwitchableTabletContent switching && switching.IsTransitioning
+                || !_sessions.TryGetValue(key, out var session)
+                || expectedIdentity != CaptureCurrentTaskIdentityLocked(key)
+                || session.RoleId is not { } roleId)
+            {
+                return false;
+            }
+
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready
+                || activeContent is null
+                || !activeContent.RoleBooks.TryGetValue(roleId, out var book))
+            {
+                return false;
+            }
+
+            var nextSettings = ReadingSettings.Clamp(new ReadingSettings
+            {
+                FontSize = fontSize,
+                LineSpacing = lineSpacing,
+                FocusMode = focusMode,
+                PreferText = preferText ?? session.Settings.PreferText,
+                SourcePageNumber = Math.Clamp(sourcePageNumber ?? session.Settings.SourcePageNumber, 1,
+                    Math.Max(1, book.SourcePageAssetIds.Count)),
+                Columns = columns ?? session.Settings.Columns,
+            });
+            var nextOffset = Math.Max(0, characterOffset);
+            if (Content is SwitchableTabletContent activeSwitch && activeSwitch.IsTransitioning
+                || expectedIdentity != CaptureCurrentTaskIdentityLocked(key))
+            {
+                return false;
+            }
+
+            session.ReadingOffset = nextOffset;
+            session.Settings = nextSettings;
+            savedOffset = nextOffset;
+            return true;
+        }
+    }
+
     /// <summary>已被别人认领的角色 ID 集合。</summary>
     public IReadOnlyList<string> ClaimedRoles
     {
@@ -784,29 +890,6 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>Explicit device join, not a polling request. First authenticated device wins atomically.</summary>
-    public bool TryGrantFirstAdmin(string key)
-    {
-        bool persisted;
-        lock (_adminPersistenceGate)
-        {
-            Dictionary<string, string> snapshot;
-            Dictionary<string, string> previous;
-            lock (_claimGate)
-            {
-                if (_adminCredentials.Count != 0 ||
-                    !_sessions.TryGetValue(key, out var session) || session.CredentialHash is null)
-                    return false;
-                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
-                _adminCredentials[HashCredential(key)] = session.CredentialHash;
-                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
-            }
-            persisted = CommitAdmins(snapshot, previous);
-        }
-        RaiseChanged();
-        return persisted;
-    }
-
     public sealed record ConnectedDevice(
         string Id,
         string Label,
@@ -834,6 +917,7 @@ public sealed class TabletSpikeState
         lock (_claimGate)
         {
             var now = _timeProvider.GetUtcNow();
+            ReclaimExpiredTemporarySessionsLocked(now);
             var roles = Content.Roles.ToDictionary(r => r.RoleId, r => r.DisplayName, StringComparer.Ordinal);
             return _sessions.Where(pair => pair.Value.CredentialHash is not null)
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal)
@@ -1077,7 +1161,24 @@ public sealed class TabletSpikeState
                 session.CredentialHash = credential;
             }
 
+            session.LastSeen = _timeProvider.GetUtcNow();
             return true;
+        }
+    }
+
+    private void ReclaimExpiredTemporarySessionsLocked(DateTimeOffset now)
+    {
+        foreach (var (key, session) in _sessions)
+        {
+            if (session.CredentialHash is null
+                || now - session.LastSeen <= PresenceTimeout
+                || session.RoleId is not null
+                || _adminCredentials.ContainsKey(HashCredential(key)))
+            {
+                continue;
+            }
+
+            _sessions.TryRemove(key, out _);
         }
     }
 

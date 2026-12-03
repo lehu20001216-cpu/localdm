@@ -57,6 +57,7 @@ public static class GameEngine
         {
             State = SessionState.Playing,
             CurrentPhaseId = first.PhaseId,
+            ReleasedMaterialIds = ReleasePassiveMaterialsForEntry(first, current.ReleasedMaterialIds),
             ResumeState = null,
             VoteRoundSequence = first.IsVotePhase ? current.VoteRoundSequence + 1 : current.VoteRoundSequence,
         };
@@ -116,12 +117,7 @@ public static class GameEngine
             }
         }
 
-        // 进入下一阶段：若下一阶段不允许手动发放（如被动随阶段公开的材料包），
-        // 则在进入时自动释放。
-        if (next.MaterialIds.Count > 0 && !next.AllowedActions.Contains(PublicAction.ReleaseMaterials))
-        {
-            released = [.. released.Union(next.MaterialIds, StringComparer.Ordinal)];
-        }
+        released = ReleasePassiveMaterialsForEntry(next, released);
 
         return current with
         {
@@ -129,6 +125,16 @@ public static class GameEngine
             ReleasedMaterialIds = released,
             VoteRoundSequence = next.IsVotePhase ? current.VoteRoundSequence + 1 : current.VoteRoundSequence,
         };
+    }
+
+    private static IReadOnlyList<string> ReleasePassiveMaterialsForEntry(
+        ScriptPhase phase,
+        IReadOnlyList<string> released)
+    {
+        // 无手动发放动作的阶段，其材料随进入阶段公开；手动发放阶段保留逐条发放。
+        return phase.MaterialIds.Count > 0 && !phase.AllowedActions.Contains(PublicAction.ReleaseMaterials)
+            ? [.. released.Union(phase.MaterialIds, StringComparer.Ordinal)]
+            : released;
     }
 
     /// <summary>

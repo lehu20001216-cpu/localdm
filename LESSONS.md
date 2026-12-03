@@ -2,6 +2,8 @@
 
 一条一行：坑 → 怎么认出来 → 怎么绕。决定在 `docs/decisions/`，当前进度在 `HANDOFF.md`。
 
+- 运行 `npm ci` 时命令工作目录落在用户目录，会按用户目录的锁文件重建 `node_modules` → 执行前在同一工作目录用 `npm prefix` 核对它与目标工作区包目录完全一致，再检查 `node_modules` 是否为共享链接。
+
 - 派活卡 Risk 首词必须等于 `--risk` → lint 报 `Risk 'x' does not match` → 改卡用 Edit；high 的计划审查同一张卡最多两轮。
 - 卡里只读路径写整目录（`src/LocalDm.App/`、`tests/`）→ 基线 Check 编译改 `bin/obj`，判 `readonly_violated`（lint 现已拒绝含 `.csproj` 的只读目录）→ 只列源码文件或无项目的子目录。
 - 手写派活卡会漏 Don't 里的「Reuse existing functions」→ 一律从 `card-template.md` 复制。

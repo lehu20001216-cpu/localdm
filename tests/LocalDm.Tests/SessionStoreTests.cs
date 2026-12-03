@@ -1,6 +1,7 @@
 using System.IO;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
+using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
 using Microsoft.Data.Sqlite;
 
@@ -105,27 +106,77 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Diagnostics_bundle_has_logs_archives_and_every_session_but_no_secrets()
+    public async Task Diagnostics_bundle_defaults_to_logs_and_includes_only_an_explicitly_selected_session()
     {
         var ct = TestContext.Current.CancellationToken;
         using var store = NewStore();
         await store.InitializeAsync(ct);
         await SeedPlayedSessionAsync(store, "s1", ct);
+        await SeedPlayedSessionAsync(store, "s2", ct);
         Directory.CreateDirectory(Path.Combine(_root, "logs"));
         await File.WriteAllTextAsync(Path.Combine(_root, "logs", "run-20261025.log"), "[12:00:00] App: 软件启动", ct);
+        await File.WriteAllTextAsync(Path.Combine(_root, "settings.json"), "{\"lightTheme\":false}", ct);
         Directory.CreateDirectory(Path.Combine(_root, "secrets"));
         await File.WriteAllTextAsync(Path.Combine(_root, "secrets", "key"), "secret", ct);
         await SessionExport.ArchiveAsync(store, "s1", "剧本", ct);
 
-        var zipPath = Path.Combine(_root, "bundle.zip");
-        await DiagnosticsBundle.CreateAsync(store, zipPath, ct);
+        var defaultPath = Path.Combine(_root, "bundle.zip");
+        await DiagnosticsBundle.CreateAsync(store, defaultPath, ct);
 
-        using var zip = System.IO.Compression.ZipFile.OpenRead(zipPath);
-        var names = zip.Entries.Select(e => e.FullName).ToArray();
-        Assert.Contains("logs/run-20261025.log", names);
-        Assert.Contains("sessions/s1.md", names);
-        Assert.Contains(names, n => n.StartsWith("playlogs/剧本-", StringComparison.Ordinal));
-        Assert.DoesNotContain(names, n => n.Contains("secret", StringComparison.OrdinalIgnoreCase));
+        using (var zip = System.IO.Compression.ZipFile.OpenRead(defaultPath))
+        {
+            var names = zip.Entries.Select(e => e.FullName).ToArray();
+            Assert.Contains("logs/run-20261025.log", names);
+            Assert.DoesNotContain("settings.json", names);
+            Assert.DoesNotContain(names, n => n.StartsWith("sessions/", StringComparison.Ordinal));
+            Assert.DoesNotContain(names, n => n.StartsWith("playlogs/", StringComparison.Ordinal));
+            Assert.DoesNotContain(names, n => n.Contains("secret", StringComparison.OrdinalIgnoreCase));
+        }
+
+        var selectedPath = Path.Combine(_root, "selected-bundle.zip");
+        await DiagnosticsBundle.CreateAsync(store, selectedPath, ct, "s1");
+        using var selected = System.IO.Compression.ZipFile.OpenRead(selectedPath);
+        var selectedNames = selected.Entries.Select(e => e.FullName).ToArray();
+        Assert.Contains("sessions/s1.md", selectedNames);
+        Assert.DoesNotContain("sessions/s2.md", selectedNames);
+        Assert.DoesNotContain(selectedNames, n => n.StartsWith("playlogs/", StringComparison.Ordinal));
+        using var reader = new StreamReader(selected.GetEntry("sessions/s1.md")!.Open());
+        Assert.Contains("玩家问题甲", await reader.ReadToEndAsync(ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Public_message_history_reads_latest_and_earlier_pages_in_display_order_without_changing_incremental_reads()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = NewStore();
+        await store.InitializeAsync(ct);
+        for (var index = 1; index <= 11; index++)
+        {
+            await store.AppendPublicMessageAsync(new PublicMessage
+            {
+                SessionId = "s1",
+                MessageId = $"m{index}",
+                Author = PublicMessageAuthor.Host,
+                Text = $"合成消息 {index}",
+                CreatedAt = DateTimeOffset.UnixEpoch,
+                Kind = PublicMessageKind.HostReply,
+            }, ct);
+        }
+
+        var latest = await store.ReadLatestPublicMessagesAsync("s1", 4, ct);
+        Assert.Equal(new long[] { 8, 9, 10, 11 }, latest.Messages.Select(m => m.Sequence));
+        Assert.True(latest.HasEarlierMessages);
+
+        var earlier = await store.ReadEarlierPublicMessagesAsync("s1", 8, 4, ct);
+        Assert.Equal(new long[] { 4, 5, 6, 7 }, earlier.Messages.Select(m => m.Sequence));
+        Assert.True(earlier.HasEarlierMessages);
+
+        var first = await store.ReadEarlierPublicMessagesAsync("s1", 4, 4, ct);
+        Assert.Equal(new long[] { 1, 2, 3 }, first.Messages.Select(m => m.Sequence));
+        Assert.False(first.HasEarlierMessages);
+
+        var incremental = await store.ReadPublicMessagesAsync("s1", 9, 10, ct);
+        Assert.Equal(new long[] { 10, 11 }, incremental.Select(m => m.Sequence));
     }
 
     [Fact]
@@ -383,6 +434,47 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Tablet_vote_ballots_are_durable_idempotent_and_isolated_by_round()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-tablet-votes-{Guid.NewGuid():N}.db");
+        var firstRound = new TabletVoteBallot("s1", "s1:vote:7", "vote", "role-1", "role-2", "op-1");
+        try
+        {
+            using (var store = new SessionStore(dbPath))
+            {
+                await store.SaveSessionAsync(NewSession(), ct);
+                var votes = Assert.IsAssignableFrom<ITabletVoteStore>(store);
+
+                var first = await votes.RecordTabletVoteBallotAsync(firstRound, ct);
+                Assert.Equal(TabletVoteBallotWriteStatus.Accepted, first.Status);
+                Assert.Equal(TabletVoteBallotWriteStatus.Duplicate,
+                    (await votes.RecordTabletVoteBallotAsync(firstRound, ct)).Status);
+                Assert.Equal(TabletVoteBallotWriteStatus.OperationConflict,
+                    (await votes.RecordTabletVoteBallotAsync(firstRound with { TargetRoleId = "role-3" }, ct)).Status);
+                Assert.Equal(TabletVoteBallotWriteStatus.AlreadyVoted,
+                    (await votes.RecordTabletVoteBallotAsync(firstRound with { OperationId = "op-new" }, ct)).Status);
+
+                var secondRound = firstRound with { VoteRoundId = "s1:vote:8", TargetRoleId = "role-3" };
+                Assert.Equal(TabletVoteBallotWriteStatus.Accepted,
+                    (await votes.RecordTabletVoteBallotAsync(secondRound, ct)).Status);
+            }
+
+            using var reopened = new SessionStore(dbPath);
+            var restored = Assert.IsAssignableFrom<ITabletVoteStore>(reopened);
+            var roundSeven = await restored.ReadTabletVoteBallotsAsync("s1", "s1:vote:7", ct);
+            var roundEight = await restored.ReadTabletVoteBallotsAsync("s1", "s1:vote:8", ct);
+            Assert.Equal(firstRound, Assert.Single(roundSeven));
+            Assert.Equal("role-3", Assert.Single(roundEight).TargetRoleId);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath)) File.Delete(dbPath);
+        }
+    }
+
+    [Fact]
     public async Task Old_sessions_database_adds_vote_round_sequence_without_losing_progress()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -421,6 +513,12 @@ public sealed class SessionStoreTests : IDisposable
             Assert.Equal(7, loaded.Revision);
             Assert.Equal(0, loaded.VoteRoundSequence);
             Assert.Equal(["m1"], loaded.ReleasedMaterialIds);
+
+            await using var verify = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+            await verify.OpenAsync(ct);
+            await using var table = verify.CreateCommand();
+            table.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'tablet_vote_ballots'";
+            Assert.Equal(1L, (long)(await table.ExecuteScalarAsync(ct))!);
 
             await store.SaveSessionAsync(loaded with { VoteRoundSequence = 2 }, ct);
             var reloaded = await store.LoadSessionAsync("s-legacy", ct);

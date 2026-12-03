@@ -29,7 +29,7 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     int? CurrentSpeechSentenceIndex = null, string? CurrentSpeechSentenceText = null, int? CurrentSpeechSentenceStart = null,
     string? CurrentBgmName = null, bool BgmMuted = false, bool ScriptedPerformanceActive = false,
     bool CanReplayScript = false, bool CanSkipScript = false, bool CanToggleBgmMute = false,
-    PcDictationClip? DictationClip = null);
+    PcDictationClip? DictationClip = null, bool HasEarlierMessages = false, bool IsLoadingEarlierMessages = false);
 public sealed record PcModel(string Id, string Provider, string Label, string Availability, IReadOnlyList<string>? SupportedReasoningEfforts = null);
 public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
@@ -157,7 +157,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.CanReplayPhaseScript, host.IsScriptedPerformanceActive, host.CanToggleBgmMute,
                 host.HasDictationClip && host.DictationClipId is { } clipId
                     ? new PcDictationClip(clipId, $"/audio/dictation/{Uri.EscapeDataString(clipId)}", host.DictationClipSeconds)
-                    : null),
+                    : null,
+                host.HasEarlierMessages,
+                host.IsLoadingEarlierMessages),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -222,6 +224,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostSkipScript => Run(host.SkipPhaseScriptCommand, host.IsScriptedPerformanceActive),
             PcCommand.HostCompact => Run(host.CompactCommand, host.CanCompact),
             PcCommand.HostReplay => Replay(request.Text),
+            PcCommand.HostLoadEarlierMessages => Run(host.LoadEarlierMessagesCommand, host.CanLoadEarlierMessages),
             PcCommand.HostConfirmCorrection => Run(host.ConfirmCorrectionCommand, host.HasPendingCorrection),
             PcCommand.HostDismissCorrection => Run(host.DismissCorrectionCommand, host.HasPendingCorrection),
             PcCommand.SessionStart => Run(session.StartCommand, session.CanStart),

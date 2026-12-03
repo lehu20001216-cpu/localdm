@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, type LayoutChangeEvent } from 'react-native';
 import { GlassSurface } from './GlassSurface';
 import type { TabletSubmissionClient, TabletSubmissionContext } from '../data/api';
 import type { TabletSubmissionItem, TabletSubmissionsSnapshot } from '../data/models';
@@ -13,6 +13,8 @@ interface Props {
   phaseId: string;
   revision: number;
   roleId: string | null;
+  onAvailabilityChange?: (available: boolean) => void;
+  onLayout?: (y: number) => void;
 }
 
 function identityKey(context: TabletSubmissionContext | null): string {
@@ -29,6 +31,8 @@ export function SecretSubmissionCard({
   phaseId,
   revision,
   roleId,
+  onAvailabilityChange,
+  onLayout,
 }: Props) {
   const palette = useTheme();
   const [snapshot, setSnapshot] = useState<TabletSubmissionsSnapshot | null>(null);
@@ -36,18 +40,38 @@ export function SecretSubmissionCard({
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const scopeIdentity = JSON.stringify([sessionId, generation, phaseId, roleId]);
+  const scopeIdentityRef = useRef(scopeIdentity);
+  const requestEpochRef = useRef(0);
   const currentIdentity = identityKey(api && online && sessionId && generation !== null && roleId
     ? { sessionId, generation, phaseId, revision, roleId }
     : null);
   const currentIdentityRef = useRef(currentIdentity);
   currentIdentityRef.current = currentIdentity;
+  const snapshotMatches = snapshot !== null && snapshot.sessionId === sessionId && snapshot.generation === generation
+    && snapshot.phaseId === phaseId && snapshot.revision === revision;
+  const hasVisibleItems = Boolean(snapshotMatches && snapshot?.items.length);
 
   useEffect(() => {
+    if (scopeIdentityRef.current === scopeIdentity) return;
+    scopeIdentityRef.current = scopeIdentity;
     setSnapshot(null);
     setDrafts({});
     setSelections({});
     setSendingId(null);
     setMessage(null);
+  }, [scopeIdentity]);
+
+  useEffect(() => {
+    onAvailabilityChange?.(hasVisibleItems);
+  }, [hasVisibleItems, onAvailabilityChange]);
+
+  useEffect(() => {
+    requestEpochRef.current += 1;
+    setSendingId(null);
+  }, [api, online, currentIdentity]);
+
+  useEffect(() => {
     if (!api || !online || !sessionId || generation === null || !phaseId || !roleId) return;
 
     let active = true;
@@ -109,6 +133,7 @@ export function SecretSubmissionCard({
   const submit = async (item: TabletSubmissionItem, values: readonly string[]) => {
     if (!api || !sessionId || generation === null || !roleId || values.length === 0 || sendingId !== null) return;
     const identity = currentIdentity;
+    const requestEpoch = requestEpochRef.current;
     const context: TabletSubmissionContext = {
       sessionId,
       generation,
@@ -120,29 +145,42 @@ export function SecretSubmissionCard({
     setMessage(null);
     try {
       const result = await api.submitSubmission(item.submissionId, context, values);
-      if (currentIdentityRef.current !== identity) return;
+      if (currentIdentityRef.current !== identity || requestEpochRef.current !== requestEpoch) return;
       setMessage(result.body?.message ?? '提交没有完成，请重新同步后再试。');
       if (result.status === 200 && result.body?.ok) {
         const refreshed = await api.readSubmissions();
-        if (currentIdentityRef.current === identity && refreshed.status === 200 && refreshed.body
+        if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch
+          && refreshed.status === 200 && refreshed.body
           && refreshed.body.sessionId === sessionId && refreshed.body.generation === generation
           && refreshed.body.phaseId === phaseId && refreshed.body.revision === revision) {
           setSnapshot(refreshed.body);
         }
       }
     } catch {
-      if (currentIdentityRef.current === identity) setMessage('连接中断，提交状态正在重新同步。');
+      if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch) {
+        setMessage('连接中断，提交状态正在重新同步。');
+      }
     } finally {
-      if (currentIdentityRef.current === identity) setSendingId(null);
+      if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch) {
+        setSendingId(null);
+      }
     }
   };
 
-  if (!snapshot || snapshot.items.length === 0) return null;
+  if (!hasVisibleItems || !snapshot) return null;
 
   return (
-    <View style={styles.wrap}>
+    <View
+      style={styles.wrap}
+      onLayout={(event: LayoutChangeEvent) => onLayout?.(event.nativeEvent.layout.y)}
+    >
       <GlassSurface borderRadius={20} style={[styles.surface, { backgroundColor: palette.panel }]}>
         <Text style={[styles.sectionTitle, { color: palette.ink }]}>私密提交</Text>
+        {!online ? (
+          <Text accessibilityRole="status" style={[styles.message, { color: palette.ink2 }]}>
+            离线草稿会保留，连接恢复后可提交。
+          </Text>
+        ) : null}
         {snapshot.items.map((item) => {
           const selected = selections[item.submissionId] ?? item.mySubmission?.values ?? [];
           const value = drafts[item.submissionId] ?? item.mySubmission?.values[0] ?? '';
@@ -167,7 +205,7 @@ export function SecretSubmissionCard({
                         accessibilityRole={item.allowMultiple ? 'checkbox' : 'radio'}
                         accessibilityState={{ checked }}
                         onPress={() => updateSelection(item, option)}
-                        disabled={item.revealed || !online}
+                        disabled={item.revealed}
                         style={[
                           styles.option,
                           { borderColor: checked ? palette.brass : palette.ink3 },
@@ -184,7 +222,7 @@ export function SecretSubmissionCard({
                   accessibilityLabel={item.kind === 'Passcode' ? '输入密码' : '秘密回答'}
                   value={value}
                   onChangeText={(text) => setDrafts((previous) => ({ ...previous, [item.submissionId]: text }))}
-                  editable={!item.revealed && online && !isSending}
+                  editable={!item.revealed && !isSending}
                   secureTextEntry={item.kind === 'Passcode'}
                   maxLength={item.kind === 'Passcode' ? 128 : 500}
                   placeholder={item.kind === 'Passcode' ? '输入密码或暗号' : '输入简短回答'}

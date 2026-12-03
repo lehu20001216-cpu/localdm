@@ -53,8 +53,10 @@ export function AudioProgressPill({
   const [playing, setPlaying] = useState(false)
   const [current, setCurrent] = useState(0)
   const [measured, setMeasured] = useState(0)
+  const [unavailable, setUnavailable] = useState(false)
 
   useEffect(() => {
+    setUnavailable(false)
     if (!url) {
       audioRef.current = null
       setPlaying(false)
@@ -68,8 +70,15 @@ export function AudioProgressPill({
     audioRef.current = element
     const onTime = () => setCurrent(element.currentTime || 0)
     const onMeta = () => setMeasured(Number.isFinite(element.duration) ? element.duration : 0)
-    const onPlay = () => setPlaying(true)
+    const onPlay = () => {
+      setPlaying(true)
+      setUnavailable(false)
+    }
     const onPause = () => setPlaying(false)
+    const onError = () => {
+      setPlaying(false)
+      setUnavailable(true)
+    }
     const onEnded = () => {
       setPlaying(false)
       setCurrent(Number.isFinite(element.duration) ? element.duration : 0)
@@ -90,6 +99,7 @@ export function AudioProgressPill({
     element.addEventListener('play', onPlay)
     element.addEventListener('pause', onPause)
     element.addEventListener('ended', onEnded)
+    element.addEventListener('error', onError)
     return () => {
       live.delete(stop)
       stop()
@@ -99,6 +109,7 @@ export function AudioProgressPill({
       element.removeEventListener('play', onPlay)
       element.removeEventListener('pause', onPause)
       element.removeEventListener('ended', onEnded)
+      element.removeEventListener('error', onError)
       audioRef.current = null
     }
   }, [url])
@@ -112,10 +123,15 @@ export function AudioProgressPill({
     for (const stop of live) {
       if (stop !== stopRef.current) stop()
     }
+    const onFailure = () => {
+      if (audioRef.current !== element) return
+      setPlaying(false)
+      setUnavailable(true)
+    }
     try {
-      void element.play()
+      void Promise.resolve(element.play()).catch(onFailure)
     } catch {
-      // 播放被拦下时保持静止，不影响阅读。
+      onFailure()
     }
   }, [])
 
@@ -202,8 +218,8 @@ export function AudioProgressPill({
         >
           {playing || replaying ? <Pause size={13} /> : <Play size={13} />}
         </button>
-        <span className="fy-audio-pill-title" title={title}>
-          {title}
+        <span className="fy-audio-pill-title" title={title} aria-live="polite">
+          {url && unavailable ? '语音已过期或无法播放' : title}
         </span>
         {badge ? (
           <span className="fy-audio-pill-badge" aria-label={badge}>

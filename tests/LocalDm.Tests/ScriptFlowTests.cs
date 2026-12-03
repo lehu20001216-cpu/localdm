@@ -148,6 +148,21 @@ public sealed class ScriptFlowTests : IDisposable
     }
 
     [Fact]
+    public void Start_releases_materials_for_first_passive_phase_only()
+    {
+        var package = DoubleRoundPackage();
+        var first = package.Phases[0] with { MaterialIds = ["opening-note"] };
+        package = package with { Phases = [first, .. package.Phases.Skip(1)] };
+
+        var started = GameEngine.Apply(
+            NewSessionFor(package), package, Command(GameCommandType.Start, 0, "op-start"));
+
+        Assert.Equal(first.PhaseId, started.CurrentPhaseId);
+        Assert.Contains("opening-note", started.ReleasedMaterialIds);
+        Assert.DoesNotContain("A01", started.ReleasedMaterialIds);
+    }
+
+    [Fact]
     public void Flow_without_vote_can_reveal_without_any_vote_summary()
     {
         var package = DoubleRoundPackage();

@@ -308,7 +308,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 {
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
                         transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper,
-                        audioLibrary: _audioLibrary, recordingCache: _recordingCache);
+                        audioLibrary: _audioLibrary, recordingCache: _recordingCache,
+                        voteStore: (_feed as CurrentSessionPublicFeedSource)?.VoteStore);
                     await server.StartAsync();
                     started = server;
                     fellBack = port == 0;
@@ -362,6 +363,17 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     /// <summary>本局临时语音缓存：平板回放与电脑「本局记录」共用这一份。</summary>
     public TabletRecordingCache RecordingCache => _recordingCache;
 
+    /// <summary>电脑本机回放也按服务端当前局次与内容代次核验原声引用。</summary>
+    public bool TryFindCurrentRecording(string? sessionId, string? recordingId, out TabletRecording recording)
+    {
+        recording = null!;
+        if (_server is null || string.IsNullOrEmpty(sessionId)) return false;
+        var state = _server.Services.GetRequiredService<TabletSpikeState>();
+        var identity = state.CaptureCurrentTaskIdentity();
+        return string.Equals(identity.SessionId, sessionId, StringComparison.Ordinal)
+            && _recordingCache.TryFind(identity.Generation, identity.SessionId, recordingId, out recording);
+    }
+
     /// <summary>DM 主动私发的推送出口；服务未启动时为 null（只落库，不实时推送）。</summary>
     public IPrivateWhisperPusher? WhisperPusher => _whisperPusher;
 
@@ -369,7 +381,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public IReadOnlyList<string> PlayedRoles(string cueId)
     {
         if (_audioReceipts is null || _server is null) return [];
-        return _audioReceipts.PlayedRoles(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration, cueId);
+        var identity = _server.Services.GetRequiredService<TabletSpikeState>().CaptureCurrentTaskIdentity();
+        return _audioReceipts.PlayedRoles(identity.Generation, identity.SessionId, cueId);
     }
 
     public async Task StopAsync()

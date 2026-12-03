@@ -49,12 +49,21 @@ export function AudioProgressPill({
   const { player, status } = useAudioClipPlayback(source);
   const stopRef = useRef<() => void>(() => {});
   const finishedRef = useRef(false);
+  const playbackStartedRef = useRef(false);
+  const previousDidJustFinishRef = useRef(status.didJustFinish);
   const [width, setWidth] = useState(0);
 
   const duration = status.duration > 0 ? status.duration : (durationSeconds ?? 0);
   const current = Math.max(0, status.currentTime ?? 0);
   const fraction = duration > 0 ? Math.min(1, current / duration) : 0;
-  const finished = status.didJustFinish || (duration > 0 && current >= duration - 0.3);
+  const finished = status.didJustFinish;
+  const statusMessage = status.error
+    ? /(?:\b404\b|\b410\b|expired|not found|gone)/i.test(status.error)
+      ? '这段音频已过期或无法读取，请联系主持人重新发送。'
+      : '音频加载失败，请检查连接后重试。'
+    : status.isLoaded === false
+      ? '正在加载音频…'
+      : null;
 
   useEffect(() => {
     const stop = () => {
@@ -72,14 +81,14 @@ export function AudioProgressPill({
   }, [player]);
 
   useEffect(() => {
-    if (!finished) {
-      finishedRef.current = false;
-      return;
-    }
-    if (finishedRef.current) return;
+    const justFinished = status.didJustFinish && !previousDidJustFinishRef.current;
+    previousDidJustFinishRef.current = status.didJustFinish;
+    if (!status.didJustFinish) finishedRef.current = false;
+    if (!justFinished || !playbackStartedRef.current || finishedRef.current) return;
     finishedRef.current = true;
+    playbackStartedRef.current = false;
     onPlaybackFinished?.();
-  }, [finished, onPlaybackFinished]);
+  }, [status.didJustFinish, onPlaybackFinished]);
 
   const start = () => {
     for (const stop of live) {
@@ -87,6 +96,7 @@ export function AudioProgressPill({
     }
     try {
       player.play();
+      playbackStartedRef.current = true;
     } catch {
       // 播放器未就绪时不报错。
     }
@@ -185,6 +195,11 @@ export function AudioProgressPill({
           </Text>
         </View>
       </View>
+      {statusMessage ? (
+        <Text accessibilityRole="status" style={[styles.status, { color: status.error ? palette.warn : palette.ink2 }]}>
+          {statusMessage}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -193,6 +208,10 @@ const styles = StyleSheet.create({
   wrap: {
     width: '100%',
     maxWidth: '100%',
+  },
+  status: {
+    marginTop: 4,
+    fontSize: 11,
   },
   pill: {
     position: 'relative',

@@ -34,12 +34,29 @@ import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
 
+export interface WhisperDraftState {
+  text: string;
+  attachedCardId: string | null;
+}
+
+const EMPTY_WHISPER_DRAFT: WhisperDraftState = { text: '', attachedCardId: null };
+
 /**
  * 独立私聊页：视觉与公开对话页保持一致（居中流式消息、悬浮玻璃输入栏），
  * 仅当前角色与主持人可见，不进入公屏与电脑播音。
  */
-export function WhisperScreen() {
+export function WhisperScreen({
+  draftState: sharedDraftState,
+  onDraftStateChange: onSharedDraftStateChange,
+}: {
+  draftState?: WhisperDraftState;
+  onDraftStateChange?: React.Dispatch<React.SetStateAction<WhisperDraftState>>;
+} = {}) {
   const app = useAppState();
+  const [localDraftState, setLocalDraftState] = useState<WhisperDraftState>(EMPTY_WHISPER_DRAFT);
+  const draftState = sharedDraftState ?? localDraftState;
+  const setDraftState = onSharedDraftStateChange ?? setLocalDraftState;
+  const isDraftControlled = sharedDraftState !== undefined && onSharedDraftStateChange !== undefined;
   const palette = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -64,10 +81,10 @@ export function WhisperScreen() {
 
   const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
   const isNearBottomRef = useRef(true);
-  const [draft, setDraft] = useState('');
+  const draft = draftState.text;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [attachedCardId, setAttachedCardId] = useState<string | null>(null);
+  const attachedCardId = draftState.attachedCardId;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const mountedRef = useRef(true);
@@ -92,17 +109,23 @@ export function WhisperScreen() {
   }, []);
 
   useEffect(() => {
-    setDraft('');
+    if (!isDraftControlled) setDraftState(EMPTY_WHISPER_DRAFT);
     setError(null);
     setSending(false);
-    setAttachedCardId(null);
     setPickerOpen(false);
     isNearBottomRef.current = true;
   }, [app.sessionId, app.generation, app.myRoleId]);
 
+  const updateDraft = (text: string) => {
+    setDraftState((previous) => ({ ...previous, text }));
+  };
+  const updateAttachedCardId = (cardId: string | null) => {
+    setDraftState((previous) => ({ ...previous, attachedCardId: cardId }));
+  };
+
   useEffect(() => {
     if (attachedCardId && !selectedCard) {
-      setAttachedCardId(null);
+      setDraftState((previous) => ({ ...previous, attachedCardId: null }));
     }
   }, [attachedCardId, selectedCard]);
 
@@ -120,7 +143,7 @@ export function WhisperScreen() {
 
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || !app.online || sending) return;
     const identity = captureTaskIdentity(app);
     setSending(true);
     setError(null);
@@ -131,8 +154,7 @@ export function WhisperScreen() {
     setSending(false);
     if (result.ok) {
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      setDraft('');
-      setAttachedCardId(null);
+      setDraftState(EMPTY_WHISPER_DRAFT);
       setPickerOpen(false);
       isNearBottomRef.current = true;
       scrollRef.current?.scrollToEnd({ animated: true });
@@ -191,6 +213,11 @@ export function WhisperScreen() {
 
       {/* 底部悬浮玻璃输入栏（在底部胶囊上方，不加语音按钮） */}
       <Animated.View style={[styles.inputWrap, inputLiftStyle]}>
+        {!app.online ? (
+          <Text accessibilityRole="status" style={[styles.offlineHint, { color: palette.ink2 }]}>
+            离线草稿，连接恢复后可发送。
+          </Text>
+        ) : null}
         {error ? (
           <View style={[styles.errorPill, { backgroundColor: palette.panel, borderColor: palette.line }]}>
             <Text style={[styles.errorText, { color: palette.warn }]}>{error}</Text>
@@ -202,8 +229,8 @@ export function WhisperScreen() {
             cards={availableCards}
             selectedCard={selectedCard}
             pickerOpen={pickerOpen}
-            onSelectCard={setAttachedCardId}
-            onClearCard={() => setAttachedCardId(null)}
+            onSelectCard={updateAttachedCardId}
+            onClearCard={() => updateAttachedCardId(null)}
             onClosePicker={() => setPickerOpen(false)}
           />
         ) : null}
@@ -222,7 +249,7 @@ export function WhisperScreen() {
               <TextInput
                 value={draft}
                 onChangeText={(text) => {
-                  setDraft(text);
+                  updateDraft(text);
                   if (error) setError(null);
                 }}
                 editable={!sending}
@@ -239,14 +266,14 @@ export function WhisperScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="发送私聊"
-            disabled={sending || draft.trim().length === 0}
+            disabled={!app.online || sending || draft.trim().length === 0}
             onPress={() => void handleSend()}
             style={[
               styles.circleBtn,
               {
                 backgroundColor: palette.brass,
                 borderRadius: 22,
-                opacity: sending || draft.trim().length === 0 ? 0.5 : 1,
+                opacity: !app.online || sending || draft.trim().length === 0 ? 0.5 : 1,
               },
             ]}
           >
@@ -302,6 +329,7 @@ function WhisperMessageRow({
           <ChatMessageBlocks
             blocks={message.blocks!}
             source="whisper"
+            deliveryId={message.sequence}
             isHost
             textStyle={[styles.hostMsgText, { color: palette.ink }]}
             textColor={palette.ink}
@@ -324,6 +352,7 @@ function WhisperMessageRow({
           <ChatMessageBlocks
             blocks={message.blocks!}
             source="whisper"
+            deliveryId={message.sequence}
             isHost={false}
             textStyle={[styles.meText, { color: palette.ink }]}
             textColor={palette.ink}
@@ -420,6 +449,12 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  offlineHint: {
+    maxWidth: 860,
+    marginBottom: 8,
+    fontSize: 12,
+    textAlign: 'center',
   },
   errorText: {
     fontSize: 12,

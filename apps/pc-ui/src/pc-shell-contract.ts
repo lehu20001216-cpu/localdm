@@ -1,7 +1,7 @@
 import type { PcPackageKey } from './webview2-adapter'
 export const emptyCommands=[
   'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.request-hint','host.opening','host.toggle-bgm','host.replay-script','host.skip-script','host.compact',
-  'host.confirm-correction','host.dismiss-correction','session.start','session.advance','session.revert','session.release','session.pause-resume',
+  'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.release','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.check-voices','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
@@ -30,7 +30,7 @@ export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:nu
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio}
-export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;currentBgmName?:string|null;bgmMuted?:boolean;scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null}
+export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;currentBgmName?:string|null;bgmMuted?:boolean;scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]}
 export type PcVoice={id:string;label:string}
 export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null}
@@ -100,6 +100,8 @@ const host:Validator=strictObject(hostFields,{
   canSkipScript:bool,
   canToggleBgmMute:bool,
   dictationClip:nullable(object({id:str,url:str,durationSeconds:num})),
+  hasEarlierMessages:bool,
+  isLoadingEarlierMessages:bool,
 })
 const qrDataUrl:Validator=v=>typeof v==='string'&&v.startsWith('data:image/png;base64,')
 const tabletFields={running:bool,summary:str,status:str,error:nullable(str),localUrl:str,joinedRoles:array(str)}

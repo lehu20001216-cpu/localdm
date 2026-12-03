@@ -136,6 +136,22 @@ describe('生产主持台单行语音胶囊', () => {
     play.mockRestore()
   })
 
+  it('本局记录无法回放玩家原声时显示原因', async () => {
+    const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockRejectedValue(new Error('Unavailable'))
+    try {
+      renderHost(createHostSnapshot([{
+        id: 'expired', author: '玩家', text: '公屏发言', speechState: 'Idle', speechNote: '', canReplay: false,
+        audio: { kind: 'recording', label: '玩家原声', url: '/audio/recording/expired', durationSeconds: 3 },
+      }]))
+      openLog()
+      const pill = within(screen.getByTestId('log-audio-expired'))
+      fireEvent.click(pill.getByRole('button', { name: '播放这段语音' }))
+      expect(await pill.findByText('语音已过期或无法播放')).toBeVisible()
+    } finally {
+      play.mockRestore()
+    }
+  })
+
   it('输入栏上方的听写胶囊可试听、可移除，且不影响直接打字发送', async () => {
     const { sent } = renderHost(createHostSnapshot([], {
       id: 'clip-1',

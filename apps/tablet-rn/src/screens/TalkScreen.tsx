@@ -8,7 +8,7 @@ import {
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import * as Crypto from 'expo-crypto';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Keyboard,
@@ -53,6 +53,26 @@ import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
 
+export interface PendingVoiceRecording {
+  identity: TabletTaskIdentity;
+  recordingId: string;
+  recordingSeq: number;
+}
+
+export interface TalkDraftState {
+  text: string;
+  attachedCardId: string | null;
+  voiceInsertion: { before: string; after: string } | null;
+  pendingVoice: PendingVoiceRecording | null;
+}
+
+const EMPTY_TALK_DRAFT: TalkDraftState = {
+  text: '',
+  attachedCardId: null,
+  voiceInsertion: null,
+  pendingVoice: null,
+};
+
 const PCM_16K_PRESET = {
   ...RecordingPresets.HIGH_QUALITY,
   extension: Platform.OS === 'ios' ? '.wav' : RecordingPresets.HIGH_QUALITY.extension,
@@ -73,8 +93,18 @@ const PCM_16K_PRESET = {
  * 公开对话页（对照 a-glass/12.png、13.png）：
  * 剧场大字幕式主持人回应、输入框旁同尺寸麦克风按钮。
  */
-export function TalkScreen() {
+export function TalkScreen({
+  draftState: sharedDraftState,
+  onDraftStateChange: onSharedDraftStateChange,
+}: {
+  draftState?: TalkDraftState;
+  onDraftStateChange?: React.Dispatch<React.SetStateAction<TalkDraftState>>;
+} = {}) {
   const app = useAppState();
+  const [localDraftState, setLocalDraftState] = useState<TalkDraftState>(EMPTY_TALK_DRAFT);
+  const draftState = sharedDraftState ?? localDraftState;
+  const setDraftState = onSharedDraftStateChange ?? setLocalDraftState;
+  const isDraftControlled = sharedDraftState !== undefined && onSharedDraftStateChange !== undefined;
   const keyboardInset = useKeyboardInset();
   const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   useEffect(() => {
@@ -90,24 +120,35 @@ export function TalkScreen() {
   const palette = useTheme();
   const { width } = useWindowDimensions();
   const horizontalPad = Math.max(24, (width - 860) / 2);
-  const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
+  const scrollRef = useRef<{
+    scrollToEnd: (options?: { animated?: boolean }) => void;
+    scrollTo: (options: { x?: number; y?: number; animated?: boolean }) => void;
+  } | null>(null);
   const isNearBottomRef = useRef(true);
+  const [hasPrivateSubmissions, setHasPrivateSubmissions] = useState(false);
+  const [privateSubmissionY, setPrivateSubmissionY] = useState<number | null>(null);
 
-  const [draft, setDraft] = useState('');
+  const draft = draftState.text;
   const [sending, setSending] = useState(false);
   const [requestingHint, setRequestingHint] = useState(false);
-  const [attachedCardId, setAttachedCardId] = useState<string | null>(null);
+  const attachedCardId = draftState.attachedCardId;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
-  const [voiceInsertion, setVoiceInsertion] = useState<{ before: string; after: string } | null>(null);
+  const voiceInsertion = draftState.voiceInsertion;
   const [statusTip, setStatusTip] = useState<string | null>(null);
   const [secs, setSecs] = useState(0);
   const [fieldW, setFieldW] = useState(0);
   const [reveal, setReveal] = useState<{ before: string; added: string; count: number } | null>(null);
   const tapMode = app.talkMode === 'tap';
   const stopRef = useRef<() => Promise<void>>(async () => {});
+  const onSubmissionAvailabilityChange = useCallback((available: boolean) => {
+    setHasPrivateSubmissions(available);
+  }, []);
+  const onSubmissionLayout = useCallback((y: number) => {
+    setPrivateSubmissionY(y);
+  }, []);
 
   const expoRecorder = useAudioRecorder(PCM_16K_PRESET);
   const androidRecorder = useAndroidPcmRecorder();
@@ -118,16 +159,23 @@ export function TalkScreen() {
   const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
   const recordingIdRef = useRef<string | null>(null);
   const recordingSeqRef = useRef<number | null>(null);
-  const lastVoiceRecordingRef = useRef<{ identity: TabletTaskIdentity; recordingId: string; recordingSeq: number } | null>(null);
   const recordingStartSignalRef = useRef<Promise<unknown> | null>(null);
-  const draftRef = useRef('');
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const isPreparing = () => recordingRef.current === 'preparing';
   const wasCancelled = () => recordingRef.current === 'cancelled';
   const updateDraft = (value: string) => {
     draftRef.current = value;
-    setDraft(value);
+    setDraftState((previous) => ({
+      ...previous,
+      text: value,
+      ...(value.trim().length === 0 ? { voiceInsertion: null, pendingVoice: null } : {}),
+    }));
+  };
+  const updateAttachedCardId = (cardId: string | null) => {
+    setDraftState((previous) => ({ ...previous, attachedCardId: cardId }));
   };
   const finishServerRecording = async (identity: TabletTaskIdentity | null) => {
     const recordingId = recordingIdRef.current;
@@ -163,6 +211,7 @@ export function TalkScreen() {
   }, []);
 
   const locked = app.hostBusy || sending || requestingHint;
+  const inputLocked = sending || requestingHint || voiceBusy;
   const hintDisabled = !app.myRoleId || locked || voiceActive || voiceBusy;
   const availableCards = useMemo(
     () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
@@ -180,13 +229,15 @@ export function TalkScreen() {
   });
 
   useEffect(() => {
-    setAttachedCardId(null);
+    if (!isDraftControlled) setDraftState(EMPTY_TALK_DRAFT);
     setPickerOpen(false);
+    setHasPrivateSubmissions(false);
+    setPrivateSubmissionY(null);
   }, [app.sessionId, app.generation, app.myRoleId]);
 
   useEffect(() => {
     if (attachedCardId && !selectedCard) {
-      setAttachedCardId(null);
+      updateAttachedCardId(null);
     }
   }, [attachedCardId, selectedCard]);
 
@@ -213,10 +264,10 @@ export function TalkScreen() {
 
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || locked || voiceActive || voiceBusy) return;
+    if (!trimmed || !app.online || locked || voiceActive || voiceBusy) return;
     const identity = captureTaskIdentity(app);
     setSending(true);
-    const voiceRecording = lastVoiceRecordingRef.current;
+    const voiceRecording = draftState.pendingVoice;
     const recordingId = voiceRecording && isTaskIdentityCurrent(app, voiceRecording.identity)
       ? voiceRecording.recordingId
       : undefined;
@@ -233,9 +284,8 @@ export function TalkScreen() {
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
     if (res.ok) {
       if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      updateDraft('');
-      setVoiceInsertion(null);
-      setAttachedCardId(null);
+      draftRef.current = '';
+      setDraftState(EMPTY_TALK_DRAFT);
       setPickerOpen(false);
       isNearBottomRef.current = true;
       scrollRef.current?.scrollToEnd({ animated: true });
@@ -310,7 +360,6 @@ export function TalkScreen() {
       const recordingId = Crypto.randomUUID();
       recordingIdRef.current = recordingId;
       recordingSeqRef.current = recordingSeq;
-      lastVoiceRecordingRef.current = { identity, recordingId, recordingSeq };
       recordingStartSignalRef.current = identity.api.notifySpeechStarted({
         sessionId: identity.sessionId,
         generation: identity.generation,
@@ -411,8 +460,17 @@ export function TalkScreen() {
         reveal: ({ before, after }) => playReveal(before, after.slice(before.length), current),
         commit: ({ before, after }) => {
           setReveal(null);
-          setVoiceInsertion({ before, after });
-          updateDraft(after);
+          draftRef.current = after;
+          const recordingId = recordingIdRef.current;
+          const recordingSeq = recordingSeqRef.current;
+          setDraftState((previous) => ({
+            ...previous,
+            text: after,
+            voiceInsertion: { before, after },
+            ...(identity && recordingId && recordingSeq !== null
+              ? { pendingVoice: { identity, recordingId, recordingSeq } }
+              : {}),
+          }));
           if (Platform.OS !== 'web') {
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           }
@@ -495,8 +553,16 @@ export function TalkScreen() {
   }));
 
   const retractVoice = () => {
-    if (voiceInsertion && draftRef.current === voiceInsertion.after) updateDraft(voiceInsertion.before);
-    setVoiceInsertion(null);
+    const text = voiceInsertion && draftRef.current === voiceInsertion.after
+      ? voiceInsertion.before
+      : draftRef.current;
+    draftRef.current = text;
+    setDraftState((previous) => ({
+      ...previous,
+      text,
+      voiceInsertion: null,
+      pendingVoice: null,
+    }));
   };
 
   return (
@@ -511,6 +577,7 @@ export function TalkScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <SecretSubmissionCard
+          key={JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.myRoleId])}
           api={app.api}
           online={app.online}
           sessionId={app.ui.sessionId}
@@ -518,6 +585,8 @@ export function TalkScreen() {
           phaseId={app.ui.phaseId}
           revision={app.ui.revision}
           roleId={app.myRoleId}
+          onAvailabilityChange={onSubmissionAvailabilityChange}
+          onLayout={onSubmissionLayout}
         />
         {app.messages.map((m) => (
           <MessageRow
@@ -536,13 +605,26 @@ export function TalkScreen() {
 
       {/* 输入栏（在底部胶囊正上方） */}
       <Animated.View style={[styles.inputWrap, inputLiftStyle]}>
+        {hasPrivateSubmissions && privateSubmissionY !== null ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="跳转到私密提交"
+            onPress={() => scrollRef.current?.scrollTo({ y: Math.max(0, privateSubmissionY - 12), animated: true })}
+            style={styles.submissionShortcut}
+          >
+            <GlassSurface borderRadius={16} style={[styles.submissionShortcutGlass, { borderColor: palette.line }]}>
+              <AppIcon name="seal" size={13} color={palette.brass} />
+              <Text style={{ color: palette.ink, fontSize: 12, fontWeight: '600' }}>私密提交</Text>
+            </GlassSurface>
+          </Pressable>
+        ) : null}
         {canAttachCard ? (
           <ClueAttachmentTray
             cards={availableCards}
             selectedCard={selectedCard}
             pickerOpen={pickerOpen}
-            onSelectCard={setAttachedCardId}
-            onClearCard={() => setAttachedCardId(null)}
+            onSelectCard={updateAttachedCardId}
+            onClearCard={() => updateAttachedCardId(null)}
             onClosePicker={() => setPickerOpen(false)}
           />
         ) : null}
@@ -587,15 +669,17 @@ export function TalkScreen() {
               <TextInput
                 value={draft}
                 onChangeText={updateDraft}
-                editable={!locked && !voiceBusy}
+                editable={!inputLocked}
                 maxLength={300}
                 placeholder={
                   voiceActive
                     ? tapMode ? '正在听… 再点一下结束' : '正在听… 松开识别'
                     : voiceBusy
                       ? '正在识别语音…'
-                      : locked
-                        ? '主持正在回应…'
+                      : !app.online
+                        ? '离线草稿，连接恢复后发送…'
+                        : app.hostBusy
+                          ? '主持正在回应，可先起草…'
                         : app.isAdmin && app.speakerAll
                           ? '以「全体」身份对大家说…'
                           : '对大家说…'
@@ -617,7 +701,7 @@ export function TalkScreen() {
                   </Text>
                 </View>
               ) : null}
-              {voiceInsertion && voiceInsertion.after === draft ? (
+              {voiceInsertion ? (
                 <Pressable onPress={retractVoice} style={styles.retractBtn}>
                   <Text style={{ color: palette.brass, fontSize: 13 }}>撤回</Text>
                 </Pressable>
@@ -642,6 +726,8 @@ export function TalkScreen() {
             <Text style={{ color: palette.warn, fontSize: 14, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
           ) : null}
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={voiceActive ? '结束录音' : '按住说话'}
             {...(tapMode
               ? {
                   onPress: () => {
@@ -679,14 +765,14 @@ export function TalkScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="发送"
-              disabled={locked || voiceActive || voiceBusy || draft.trim().length === 0}
+              disabled={!app.online || locked || voiceActive || voiceBusy || draft.trim().length === 0}
               onPress={() => void handleSend()}
               style={[
                 styles.circleBtn,
                 {
                   backgroundColor: palette.brass,
                   borderRadius: 22,
-                  opacity: locked || draft.trim().length === 0 ? 0.5 : 1,
+                  opacity: !app.online || locked || draft.trim().length === 0 ? 0.5 : 1,
                 },
               ]}
             >
@@ -893,6 +979,18 @@ const styles = StyleSheet.create({
     right: 0,
     alignItems: 'center',
     paddingHorizontal: 24,
+  },
+  submissionShortcut: {
+    alignSelf: 'flex-start',
+    marginBottom: 8,
+  },
+  submissionShortcutGlass: {
+    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   inputRow: {
     width: '100%',

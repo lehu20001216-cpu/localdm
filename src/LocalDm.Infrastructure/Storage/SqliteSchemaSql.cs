@@ -37,6 +37,23 @@ internal static class SqliteSchemaSql
             updated_at          INTEGER NOT NULL
         );
 
+        -- 独立平板投票逐票落盘；复用当前存档 ID 和稳定的轮次 ID，重开/回退后不会串轮。
+        CREATE TABLE IF NOT EXISTS tablet_vote_ballots (
+            session_id    TEXT NOT NULL,
+            vote_round_id TEXT NOT NULL,
+            phase_id      TEXT NOT NULL,
+            voter_role_id TEXT NOT NULL,
+            target_role_id TEXT NOT NULL,
+            operation_id  TEXT NOT NULL,
+            recorded_at   INTEGER NOT NULL,
+            PRIMARY KEY (session_id, vote_round_id, voter_role_id),
+            UNIQUE (session_id, vote_round_id, operation_id),
+            FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_tablet_vote_ballots_round
+            ON tablet_vote_ballots (session_id, vote_round_id);
+
         CREATE TABLE IF NOT EXISTS epistemic_ledger (
             session_id  TEXT NOT NULL PRIMARY KEY,
             ledger_json TEXT NOT NULL

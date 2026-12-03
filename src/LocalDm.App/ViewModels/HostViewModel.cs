@@ -21,6 +21,8 @@ namespace LocalDm.App.ViewModels;
 /// </summary>
 public sealed class HostViewModel : ObservableObject, IDisposable
 {
+    private const int PublicHistoryPageSize = 500;
+
     private readonly HostDirector _director;
     private readonly Func<ToolSettings> _settingsProvider;
     private readonly HostIntentRouter _router;
@@ -297,6 +299,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             },
             () => HasPublicSyncError);
 
+        LoadEarlierMessagesCommand = new RelayCommand(
+            LoadEarlierPublicMessagesAsync,
+            () => CanLoadEarlierMessages,
+            allowReentry: true);
+
         ToggleDictationCommand = new RelayCommand(
             ToggleDictationAsync,
             () => _dictation is not null,
@@ -367,6 +374,38 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     /// <summary>本局对话：玩家、主持与阶段事件按时间顺序在同一条线上。</summary>
     public ObservableCollection<ChatMessage> Messages { get; } = [];
+
+    private long? _oldestPublicMessageSequence;
+    private bool _hasEarlierMessages;
+    private bool _isLoadingEarlierMessages;
+
+    public bool HasEarlierMessages
+    {
+        get => _hasEarlierMessages;
+        private set
+        {
+            if (SetProperty(ref _hasEarlierMessages, value))
+            {
+                OnPropertyChanged(nameof(CanLoadEarlierMessages));
+                LoadEarlierMessagesCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool IsLoadingEarlierMessages
+    {
+        get => _isLoadingEarlierMessages;
+        private set
+        {
+            if (SetProperty(ref _isLoadingEarlierMessages, value))
+            {
+                OnPropertyChanged(nameof(CanLoadEarlierMessages));
+                LoadEarlierMessagesCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool CanLoadEarlierMessages => HasEarlierMessages && !IsLoadingEarlierMessages;
 
     /// <summary>
     /// 正在进行的这件事：现在在做什么、走到第几步、已经等了多久。
@@ -1006,11 +1045,27 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             IReadOnlyList<PublicMessage> savedPublic = [];
-            if (session.State != SessionState.Prepared && _store is IPublicMessageFeed feed)
+            PublicMessageHistoryPage? savedHistory = null;
+            if (session.State != SessionState.Prepared)
             {
                 try
                 {
-                    savedPublic = await feed.ReadPublicMessagesAsync(session.SessionId, 0, 500, CancellationToken.None);
+                    if (_store is IPublicMessageHistory history)
+                    {
+                        savedHistory = await history.ReadLatestPublicMessagesAsync(
+                            session.SessionId,
+                            PublicHistoryPageSize,
+                            CancellationToken.None);
+                        savedPublic = savedHistory.Messages;
+                    }
+                    else if (_store is IPublicMessageFeed feed)
+                    {
+                        savedPublic = await feed.ReadPublicMessagesAsync(
+                            session.SessionId,
+                            0,
+                            PublicHistoryPageSize,
+                            CancellationToken.None);
+                    }
                 }
                 catch (Exception)
                 {
@@ -1032,6 +1087,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 $"已装载「{package.Title}」。全员就位后，点左侧「开始这一局」。",
                 suppressFallbackHostNotice: savedPublic.Any(m => m.Kind == PublicMessageKind.HostReply));
 
+            _oldestPublicMessageSequence = savedPublic.Count > 0 ? savedPublic[0].Sequence : null;
+            HasEarlierMessages = savedHistory?.HasEarlierMessages == true;
+
             if (savedPublic.Count > 0)
             {
                 RestorePublicMessages(savedPublic);
@@ -1042,6 +1100,56 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         catch (DomainRuleException ex)
         {
             Status = ex.PublicReason;
+        }
+    }
+
+    public async Task LoadEarlierPublicMessagesAsync()
+    {
+        if (!CanLoadEarlierMessages || _store is not IPublicMessageHistory history ||
+            _oldestPublicMessageSequence is not { } beforeSequence || _session.Session is not { } session)
+        {
+            return;
+        }
+
+        var sessionId = session.SessionId;
+        IsLoadingEarlierMessages = true;
+        try
+        {
+            var page = await history.ReadEarlierPublicMessagesAsync(
+                sessionId,
+                beforeSequence,
+                PublicHistoryPageSize,
+                CancellationToken.None);
+            if (_session.Session?.SessionId != sessionId)
+            {
+                return;
+            }
+
+            for (var index = page.Messages.Count - 1; index >= 0; index--)
+            {
+                var message = CreateRestoredPublicMessage(page.Messages[index]);
+                Messages.Insert(0, message);
+                MessageAppended?.Invoke(this, message);
+            }
+
+            if (page.Messages.Count > 0)
+            {
+                _oldestPublicMessageSequence = page.Messages[0].Sequence;
+            }
+            HasEarlierMessages = page.HasEarlierMessages;
+            OnPropertyChanged(nameof(HasConversation));
+            OnPropertyChanged(nameof(ShowSuggestions));
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Host",
+                "读取较早公开消息失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+            Status = "更早的本局记录暂时无法读取，请稍后重试。";
+        }
+        finally
+        {
+            IsLoadingEarlierMessages = false;
         }
     }
 
@@ -1076,6 +1184,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _activePendingPackage = null;
             _session.Detach();
             Messages.Clear();
+            ResetPublicHistory();
             InputText = string.Empty;
             ShowPublicHandbook = false;
             ShowMaterials = false;
@@ -1214,8 +1323,16 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         Messages.Clear();
+        ResetPublicHistory();
         _conversation = new DmConversation();
         _conversationSessionId = sessionId;
+    }
+
+    private void ResetPublicHistory()
+    {
+        _oldestPublicMessageSequence = null;
+        HasEarlierMessages = false;
+        IsLoadingEarlierMessages = false;
     }
 
     /// <summary>装载演示剧本并建立/恢复一局；不自动开始、不自动播音。</summary>
@@ -3895,12 +4012,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         foreach (var item in saved)
         {
-            ChatMessage message = item.Kind switch
-            {
-                PublicMessageKind.PlayerSpeech => new ChatMessage(ChatAuthor.Player, item.Text) { Blocks = item.Blocks },
-                PublicMessageKind.FlowEvent => new ChatMessage(ChatAuthor.Event, item.Text) { Blocks = item.Blocks },
-                _ => CreateRestoredHostMessage(item.Text, item.Blocks),
-            };
+            var message = CreateRestoredPublicMessage(item);
             Messages.Add(message);
             MessageAppended?.Invoke(this, message);
         }
@@ -3908,6 +4020,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowSuggestions));
     }
+
+    private ChatMessage CreateRestoredPublicMessage(PublicMessage item) => item.Kind switch
+    {
+        PublicMessageKind.PlayerSpeech => new ChatMessage(ChatAuthor.Player, item.Text) { Blocks = item.Blocks },
+        PublicMessageKind.FlowEvent => new ChatMessage(ChatAuthor.Event, item.Text) { Blocks = item.Blocks },
+        _ => CreateRestoredHostMessage(item.Text, item.Blocks),
+    };
 
     private ChatMessage CreateRestoredHostMessage(string text, IReadOnlyList<ChatMessageBlock>? blocks = null)
     {
@@ -4040,6 +4159,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     /// <summary>重试把没写成功的公开消息写回去。</summary>
     public RelayCommand RetryPublicSyncCommand { get; }
+
+    public RelayCommand LoadEarlierMessagesCommand { get; }
 
     /// <summary>一条公开消息真的落盘之后触发：网页据此通知平板刷新。</summary>
     public event EventHandler<PublicMessage>? PublicMessageCommitted;

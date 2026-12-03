@@ -27,6 +27,8 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
     private readonly SessionStore? _store;
     private readonly SemaphoreSlim _ledgerUpdateGate = new(1, 1);
 
+    public ITabletVoteStore? VoteStore => _store;
+
     /// <summary>
     /// 生产环境推荐构造：直接绑定固定 <see cref="SessionViewModel"/> 实例，
     /// 全部平板读路径直接读取其无锁原子快照，不再经 WPF Dispatcher 排队。

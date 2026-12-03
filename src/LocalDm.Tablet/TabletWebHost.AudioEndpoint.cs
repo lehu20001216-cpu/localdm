@@ -1,18 +1,35 @@
 using LocalDm.Core.Domain;
+using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Http;
 
 namespace LocalDm.Tablet;
 
 public static partial class TabletWebHost
 {
-    private static void MapAudioEndpoint(WebApplication app, Func<float[], string>? transcribe)
+    private static void MapAudioEndpoint(
+        WebApplication app,
+        Func<IPublicFeedSource, Func<string, TabletTaskIdentity>, CancellationToken, Task<TabletTaskIdentity>> captureIdentity,
+        Func<IPublicFeedSource, Func<string, bool>, CancellationToken, Task<bool>> invokeWithCurrentSession,
+        Func<float[], string>? transcribe)
     {
         var gate = new SemaphoreSlim(1, 1);
         var admission = new TabletAudioAdmission();
-        app.MapPost("/tablet/say/audio", async (HttpContext context, TabletSpikeState state, TabletFloorQueue floor, TabletRecordingCache recordings) =>
+        app.MapPost("/tablet/say/audio", async (
+            HttpContext context,
+            TabletSpikeState state,
+            TabletFloorQueue floor,
+            TabletRecordingCache recordings,
+            IPublicFeedSource source) =>
         {
             var device = TabletSessions.KeyFor(context);
             if (device is null) return Results.Unauthorized();
+            var identity = await captureIdentity(source,
+                liveId => state.CaptureTaskIdentity(liveId, device), context.RequestAborted);
+            if (identity.RoleId is not { } roleId)
+            {
+                return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色" }, statusCode: 403);
+            }
+
             var recordingId = context.Request.Query.TryGetValue("recordingId", out var value) ? value.ToString() : null;
             long? recordingSeq = null;
             if (context.Request.Query.TryGetValue("recordingSeq", out var sequenceValue))
@@ -23,8 +40,7 @@ public static partial class TabletWebHost
                 }
                 recordingSeq = parsedSequence;
             }
-            floor.EndTabletRecording(device, state.ContentGeneration, recordingId, recordingSeq);
-            if (SessionRole(state, context) is not { } role) return Results.Json(new { ok = false, code = "NO_ROLE", message = "请先认领角色" }, statusCode: 403);
+            floor.EndTabletRecording(device, identity.Generation, recordingId, recordingSeq);
             if (transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
             const int maximumBytes = 16000 * 2 * 60;
             if (context.Request.ContentLength is > maximumBytes) return Results.StatusCode(413);
@@ -69,8 +85,16 @@ public static partial class TabletWebHost
                 var text = await Task.Run(() => transcribe(samples), token);
                 token.ThrowIfCancellationRequested();
                 // 识别成功才留存原声：这段录音确实说出口了，才值得让人回听。
-                // 留存失败（过大 / 没有 recordingId / 已换局）不影响识别结果。
-                var stored = recordings.TryStore(state.ContentGeneration, role.RoleId, device, recordingId, Pcm16Wav.Build(bytes));
+                // 留存失败（过大 / 没有 recordingId / 已换局或认领变化）不影响识别结果。
+                var wav = Pcm16Wav.Build(bytes);
+                var stored = !string.IsNullOrEmpty(identity.SessionId) && await invokeWithCurrentSession(source,
+                    liveId => state.TryCommitAudioIdentity(
+                        identity,
+                        device,
+                        liveId,
+                        requireLiveSession: true,
+                        commit: () => recordings.TryStore(identity.Generation, identity.SessionId, roleId, device, recordingId, wav)),
+                    token);
                 return Results.Ok(new { text, recordingId = stored ? recordingId : null });
             }
             catch (InvalidOperationException ex) { return Results.Problem(ex.Message, statusCode: 503); }

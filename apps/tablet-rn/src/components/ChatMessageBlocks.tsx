@@ -34,6 +34,7 @@ export interface ChatClueAlbum {
 export interface ChatMessageBlocksProps {
   blocks: readonly ChatMessageBlock[];
   source: 'chat' | 'whisper';
+  deliveryId?: number;
   isHost: boolean;
   textStyle?: StyleProp<TextStyle>;
   textColor: string;
@@ -53,6 +54,7 @@ const ALBUM_PREVIEW_COUNT = 3;
 export function ChatMessageBlocks({
   blocks,
   source,
+  deliveryId,
   isHost,
   textStyle,
   textColor,
@@ -124,7 +126,7 @@ export function ChatMessageBlocks({
           return <ActionProposalCard key={item.key} block={block} />;
         }
         if (block.kind === 'audio_clip') {
-          return <AudioClipCard key={item.key} block={block} />;
+          return <AudioClipCard key={item.key} block={block} deliveryId={deliveryId} />;
         }
         return null;
       })}
@@ -138,16 +140,24 @@ export function ChatMessageBlocks({
  * - 播放/暂停、进度与时长；私聊那段放完会回报一次「已听完」，电脑场控据此显示 X/N；
  * - 私聊那段额外提醒戴耳机：从电脑音箱出来就变成全桌公放，串了别的角色的内容。
  */
-function AudioClipCard({ block }: { block: AudioClipChatBlock }) {
+function AudioClipCard({ block, deliveryId }: { block: AudioClipChatBlock; deliveryId?: number }) {
   const app = useAppState();
   const palette = useTheme();
+  const isPrivate = Boolean(block.targetRoleId);
+  const deliveryParameter = isPrivate && deliveryId !== undefined
+    ? `deliveryId=${encodeURIComponent(String(deliveryId))}`
+    : '';
+  const audioUrl = deliveryParameter
+    ? `${block.url}${block.url.includes('?') ? '&' : '?'}${deliveryParameter}`
+    : block.url;
   const source = useMemo(
-    () => (app.api ? app.api.audioSource(block.url) : block.url),
-    [app.api, block.url],
+    () => (app.api ? app.api.audioSource(audioUrl) : audioUrl),
+    [app.api, audioUrl],
   );
   const reported = useRef(false);
+  const reporting = useRef(false);
   const [reportFailed, setReportFailed] = useState(false);
-  const isPrivate = Boolean(block.targetRoleId);
+  const [reportingView, setReportingView] = useState(false);
   // 回执只针对 DM 分发的 Cue 音频；玩家自己那段原声的地址是 /tablet/audio/recording/…，没有分发项可回。
   const reportsPlayed = !block.url.startsWith('/tablet/audio/recording/');
 
@@ -157,17 +167,33 @@ function AudioClipCard({ block }: { block: AudioClipChatBlock }) {
     setReportFailed(false);
   }, []);
 
-  const onPlaybackFinished = useCallback(() => {
-    if (reported.current) return;
+  const reportPlayed = useCallback(async () => {
+    if (reported.current || reporting.current) return;
     const api = app.api;
-    if (!api) return;
-    reported.current = true;
-    void api.post(`/tablet/audio/${encodeURIComponent(block.cueId)}/played`).catch(() => {
-      // 回执失败不挡收听：允许下次再报一次。
+    if (!api) {
+      setReportFailed(true);
+      return;
+    }
+    reporting.current = true;
+    setReportingView(true);
+    try {
+      const response = await api.post(`/tablet/audio/${encodeURIComponent(block.cueId)}/played${deliveryParameter ? `?${deliveryParameter}` : ''}`);
+      if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
+      reported.current = true;
+      setReportFailed(false);
+    } catch {
+      // 回执失败不挡收听，可用下方按钮补报。
       reported.current = false;
       setReportFailed(true);
-    });
-  }, [app.api, block.cueId]);
+    } finally {
+      reporting.current = false;
+      setReportingView(false);
+    }
+  }, [app.api, block.cueId, deliveryParameter]);
+
+  const onPlaybackFinished = useCallback(() => {
+    void reportPlayed();
+  }, [reportPlayed]);
 
   return (
     <View style={styles.audioClip}>
@@ -183,8 +209,25 @@ function AudioClipCard({ block }: { block: AudioClipChatBlock }) {
       />
       {isPrivate ? (
         <Text style={[styles.audioHint, { color: palette.ink2 }]} numberOfLines={1}>
-          {reportFailed ? '这段音频只给你，请戴耳机收听（回执稍后重试）。' : '这段音频只给你，请戴耳机收听。'}
+          这段音频只给你，请戴耳机收听。
         </Text>
+      ) : null}
+      {reportFailed && reportsPlayed ? (
+        <View style={styles.audioReceiptError}>
+          <Text accessibilityRole="status" style={[styles.audioHint, { color: palette.warn }]}>
+            收听完成，但回执未发送。
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="重新发送收听回执"
+            disabled={reportingView || !app.api}
+            onPress={() => void reportPlayed()}
+          >
+            <Text style={[styles.audioRetry, { color: palette.brass }]}>
+              {reportingView ? '正在补报…' : '重试'}
+            </Text>
+          </Pressable>
+        </View>
       ) : null}
     </View>
   );
@@ -498,6 +541,15 @@ const styles = StyleSheet.create({
   audioHint: {
     fontSize: 11.5,
     letterSpacing: 0.2,
+  },
+  audioReceiptError: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  audioRetry: {
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   stack: {
     gap: 10,

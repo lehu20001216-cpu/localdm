@@ -570,6 +570,7 @@ public sealed class RichChatBlockTests : IDisposable
             feedSource,
             ["--urls", TabletTestEndpoint.ListenUrl],
             contentRoot,
+            whisper: new StoreTabletWhisper(fixture.Store),
             audioLibrary: library);
         var port = await TabletTestEndpoint.StartAsync(app, TestContext.Current.CancellationToken);
         var baseUri = new Uri($"http://127.0.0.1:{port}");
@@ -584,9 +585,30 @@ public sealed class RichChatBlockTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await clientB.PostAsync("/tablet/claim?roleId=role-b", null, ct)).StatusCode);
 
-        // 目标角色自己：200，且支持 Range。
-        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
-        using (var ranged = new HttpRequestMessage(HttpMethod.Get, "/tablet/audio/cue-a"))
+        // 仅知道 cueId 不构成实际私发记录：没有成功投递消息时，播放与完成回执都不可用。
+        Assert.Equal(HttpStatusCode.NotFound, (await clientA.GetAsync("/tablet/audio/cue-a", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientA.PostAsync("/tablet/audio/cue-a/played", null, ct)).StatusCode);
+
+        AudioClipChatBlock PrivateAudio() => new()
+        {
+            CueId = "cue-a",
+            Label = "只给甲",
+            Url = "/tablet/audio/cue-a",
+            TargetRoleId = "role-a",
+        };
+        var firstDelivery = await fixture.Host.SendPrivateWhisperAsync("role-a", "第一条私发", [PrivateAudio()], ct);
+        var secondDelivery = await fixture.Host.SendPrivateWhisperAsync("role-a", "再次私发", [PrivateAudio()], ct);
+
+        // 投递序号来自已落库的私聊消息；同一个 cue 的两次投递可分别读取。
+        Assert.Equal(HttpStatusCode.OK,
+            (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={firstDelivery.Sequence}", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={secondDelivery.Sequence}", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await clientA.GetAsync($"/tablet/audio/cue-a?deliveryId={secondDelivery.Sequence + 100}", ct)).StatusCode);
+
+        using (var ranged = new HttpRequestMessage(HttpMethod.Get,
+                   $"/tablet/audio/cue-a?deliveryId={firstDelivery.Sequence}"))
         {
             ranged.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1);
             var response = await clientA.SendAsync(ranged, ct);
@@ -599,20 +621,26 @@ public sealed class RichChatBlockTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/tablet/audio/cue-all", ct)).StatusCode);
 
         // 回执幂等：重复上报不重复计数，也不接受别的角色替别人报。
-        Assert.Equal(HttpStatusCode.Forbidden, (await clientB.PostAsync("/tablet/audio/cue-a/played", null, ct)).StatusCode);
-        using (var firstResponse = await clientA.PostAsync("/tablet/audio/cue-a/played", null, ct))
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await clientB.PostAsync($"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct)).StatusCode);
+        using (var firstResponse = await clientA.PostAsync(
+                   $"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct))
         using (var first = JsonDocument.Parse(await firstResponse.Content.ReadAsStringAsync(ct)))
         {
             Assert.Equal(1, first.RootElement.GetProperty("done").GetInt32());
             Assert.Equal(1, first.RootElement.GetProperty("total").GetInt32());
         }
 
-        using (var secondResponse = await clientA.PostAsync("/tablet/audio/cue-a/played", null, ct))
+        using (var secondResponse = await clientA.PostAsync(
+                   $"/tablet/audio/cue-a/played?deliveryId={firstDelivery.Sequence}", null, ct))
         using (var second = JsonDocument.Parse(await secondResponse.Content.ReadAsStringAsync(ct)))
         {
             Assert.Equal(1, second.RootElement.GetProperty("done").GetInt32());
             Assert.Equal(["role-a"], second.RootElement.GetProperty("played").EnumerateArray().Select(e => e.GetString()).ToArray());
         }
+
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await clientA.PostAsync($"/tablet/audio/cue-a/played?deliveryId={secondDelivery.Sequence + 100}", null, ct)).StatusCode);
     }
 
     [Fact]
@@ -677,6 +705,23 @@ public sealed class RichChatBlockTests : IDisposable
         private readonly Dictionary<string, TabletAudioCue> _cues = cues.ToDictionary(cue => cue.CueId, StringComparer.Ordinal);
 
         public bool TryFind(string cueId, out TabletAudioCue cue) => _cues.TryGetValue(cueId, out cue!);
+    }
+
+    private sealed class StoreTabletWhisper(IPrivateMessageStore store) : ITabletWhisper
+    {
+        public Task<IReadOnlyList<PrivateMessage>> ReadAsync(
+            string sessionId,
+            string roleId,
+            CancellationToken cancellationToken) =>
+            store.ReadPrivateMessagesAsync(sessionId, roleId, cancellationToken);
+
+        public Task<PrivateMessage?> ReplyAsync(
+            string sessionId,
+            string roleId,
+            string text,
+            ConditionalWhisperCommit commitIfCurrent,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private async Task<RichHostFixture> CreateRichHostAsync(bool autoRead, IReadOnlyList<string> releasedMaterials)

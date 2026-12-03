@@ -672,7 +672,9 @@ function ProductionHost({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const composing = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const logEndRef = useRef<HTMLDivElement>(null)
+  const logScrollRef = useRef<HTMLDivElement>(null)
+  const logWasOpenRef = useRef(false)
+  const followLogRef = useRef(true)
 
   const session = state.session
   const host = state.host
@@ -732,9 +734,31 @@ function ProductionHost({
     return () => window.clearTimeout(timer)
   }, [copiedId])
 
-  useEffect(() => {
-    if (logOpen && logEndRef.current) logEndRef.current.scrollIntoView?.({ block: 'end' })
+  useLayoutEffect(() => {
+    if (!logOpen) {
+      logWasOpenRef.current = false
+      return
+    }
+    const viewport = logScrollRef.current
+    if (!viewport) return
+    if (!logWasOpenRef.current) {
+      logWasOpenRef.current = true
+      followLogRef.current = true
+    }
+    if (followLogRef.current) viewport.scrollTop = viewport.scrollHeight
   }, [logOpen, host.messages.length])
+
+  useEffect(() => {
+    if (!logOpen) return
+    const viewport = logScrollRef.current
+    if (!viewport) return
+    const updateFollow = () => {
+      followLogRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48
+    }
+    viewport.addEventListener('scroll', updateFollow, { passive: true })
+    updateFollow()
+    return () => viewport.removeEventListener('scroll', updateFollow)
+  }, [logOpen])
 
   const handleVoiceToggle = useCallback(async (manual = false) => {
     if (manual) {
@@ -897,8 +921,18 @@ function ProductionHost({
               <span>本局记录</span>
               <span>{session.label}</span>
             </h3>
-            <ScrollArea className="fy-log-scroll">
+            <ScrollArea className="fy-log-scroll" viewportRef={logScrollRef} viewportTestId="history-scroll">
               <div>
+                {host.hasEarlierMessages && (
+                  <button
+                    type="button"
+                    className="fy-text-link fy-history-more"
+                    disabled={host.isLoadingEarlierMessages}
+                    onClick={() => void run({ command: 'host.load-earlier-messages', payload: {} })}
+                  >
+                    {host.isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
+                  </button>
+                )}
                 {host.messages.map(m => {
                   if (isEventAuthor(m.author)) {
                     return <div key={m.id} className="fy-log-ev">{m.text}</div>
@@ -941,7 +975,6 @@ function ProductionHost({
                     </div>
                   )
                 })}
-                <div ref={logEndRef} />
               </div>
             </ScrollArea>
           </aside>
@@ -1734,12 +1767,12 @@ export function ProductionSettings({
   state,
   run,
   effectiveLight,
-  onThemePreview,
+  onThemeChange,
 }: {
   state: PcShellSnapshot
   run: Run
   effectiveLight?: boolean
-  onThemePreview?: (light: boolean) => void
+  onThemeChange?: (light: boolean, save: () => Promise<boolean>, onRejected: () => void) => void
 }) {
   const autoReadLabelId = useId()
   const s = state.setup
@@ -1809,26 +1842,38 @@ export function ProductionSettings({
       Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
   }
 
-  function persist(next: PcSettingsInput, fallbackTheme?: boolean) {
+  function persist(next: PcSettingsInput, fallbackTheme?: boolean): Promise<boolean> {
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
     }
     if (!isValidInput(next)) {
       if (fallbackTheme !== undefined && !s.busy) {
-        void run({ command: 'settings.theme', payload: { lightTheme: fallbackTheme } })
+        return run({ command: 'settings.theme', payload: { lightTheme: fallbackTheme } })
       }
-      return
+      return Promise.resolve(false)
     }
     const mic = micOptions.includes(next.dictationDevice ?? '') ? (next.dictationDevice ?? '系统默认') : micOptions[0]
-    void run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } })
+    return run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } })
   }
 
   function updateImmediate<K extends keyof PcSettingsInput>(k: K, v: PcSettingsInput[K]) {
     const next = { ...latestRef.current, [k]: v }
     latestRef.current = next
     setValue(next)
-    persist(next, k === 'lightTheme' ? Boolean(v) : undefined)
+    if (k === 'lightTheme') {
+      const restoreTheme = () => {
+        const restored = { ...latestRef.current, lightTheme: s.lightTheme }
+        latestRef.current = restored
+        setValue(restored)
+      }
+      const light = Boolean(v)
+      const save = () => persist(next, light)
+      if (onThemeChange) onThemeChange(light, save, restoreTheme)
+      else void save().then(saved => { if (!saved) restoreTheme() })
+      return
+    }
+    void persist(next)
   }
 
   function updateNumber(k: 'contextTokens' | 'dictationVadSilenceMs', v: number) {
@@ -1842,7 +1887,7 @@ export function ProductionSettings({
     if (isValidInput(next)) {
       numTimerRef.current = window.setTimeout(() => {
         numTimerRef.current = null
-        persist(latestRef.current)
+        void persist(latestRef.current)
       }, 350)
     }
   }
@@ -1851,13 +1896,13 @@ export function ProductionSettings({
     if (numTimerRef.current !== null) {
       window.clearTimeout(numTimerRef.current)
       numTimerRef.current = null
-      persist(latestRef.current)
+      void persist(latestRef.current)
       return
     }
     const cur = latestRef.current[k]
     const savedVal = k === 'contextTokens' ? s.contextTokens : (s.dictationVadSilenceMs ?? 700)
     if (cur !== savedVal) {
-      persist(latestRef.current)
+      void persist(latestRef.current)
     }
   }
 
@@ -1869,7 +1914,7 @@ export function ProductionSettings({
         <section className="fy-grp fy-glass">
           <h2>主持人</h2>
           <div className="fy-row">
-            <SettingTip label="模型" tip="选定后可通过刷新探测本机 CLI 实际可用性。" />
+            <SettingTip label="模型" tip="刷新可检查本机 CLI。公屏主持会向所选 CLI 提交完整剧本、局况和对话。私聊会提交公开手册、本人角色本、局况和该角色的私聊。是否发往在线服务由 CLI 配置决定。" />
             <div className="fy-row-ctrl">
               <Button type="button" variant="outline" size="sm" disabled={s.busy || s.discovering} onClick={() => void run({ command: 'settings.refresh-models', payload: {} })}>
                 <RotateCw size={14} />刷新模型
@@ -2011,8 +2056,8 @@ export function ProductionSettings({
             <SettingTip label="主题" tip="在夜场深色与日场浅色之间切换。" />
             <div className="fy-row-ctrl">
               <div className="fy-seg" role="group" aria-label="主题">
-                <button type="button" aria-pressed={!activeLightTheme} onClick={() => { onThemePreview?.(false); updateImmediate('lightTheme', false) }}>夜场</button>
-                <button type="button" aria-pressed={activeLightTheme} onClick={() => { onThemePreview?.(true); updateImmediate('lightTheme', true) }}>日场</button>
+                <button type="button" aria-pressed={!activeLightTheme} onClick={() => updateImmediate('lightTheme', false)}>夜场</button>
+                <button type="button" aria-pressed={activeLightTheme} onClick={() => updateImmediate('lightTheme', true)}>日场</button>
               </div>
             </div>
           </div>
@@ -2332,6 +2377,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [error, setError] = useState('')
   const [optimisticPage, setOptimisticPage] = useState<PcShellSnapshot['page'] | null>(null)
   const [optimisticLight, setOptimisticLight] = useState<boolean | null>(null)
+  const themeRequestRef = useRef(0)
   const [logOpen, setLogOpen] = useState(false)
   const [stageControlOpen, setStageControlOpen] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
@@ -2451,16 +2497,26 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     setOptimisticPage(id)
     void run({ command: ('nav.' + id) as 'nav.library' | 'nav.host' | 'nav.settings', payload: {} })
   }
+  const commitThemeChange = useCallback((lightTheme: boolean, save: () => Promise<boolean>, onRejected?: () => void) => {
+    const requestId = ++themeRequestRef.current
+    setOptimisticLight(lightTheme)
+    void save().then(saved => {
+      if (!saved && themeRequestRef.current === requestId) {
+        setOptimisticLight(null)
+        onRejected?.()
+      }
+    })
+  }, [])
+
   function toggleTheme() {
     if (!state) return
     const next = !effectiveLight
-    setOptimisticLight(next)
     const s = state.setup
     if (!s.modelId || s.modelId === 'none' || !s.voiceId || s.voiceId === 'none') {
-      void run({ command: 'settings.theme', payload: { lightTheme: next } })
+      commitThemeChange(next, () => run({ command: 'settings.theme', payload: { lightTheme: next } }))
       return
     }
-    void run({
+    commitThemeChange(next, () => run({
       command: 'settings.save',
       payload: {
         modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: next,
@@ -2469,7 +2525,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         ...(s.dictationVadSilenceMs !== undefined ? { dictationVadSilenceMs: s.dictationVadSilenceMs } : {}),
         ...(s.dictationDevice?.trim() ? { dictationDevice: s.dictationDevice } : {}),
       }
-    })
+    }))
   }
 
   if (!state) return <div className="app-shell fy-shell" data-keyboard-open={keyboardOpen ? 'true' : undefined}><p role="status" style={{ padding: 24 }}>正在连接宿主服务…</p></div>
@@ -2659,7 +2715,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               state={state}
               run={run}
               effectiveLight={effectiveLight}
-              onThemePreview={setOptimisticLight}
+              onThemeChange={(light, save, onRejected) => commitThemeChange(light, save, onRejected)}
             />
           ) : effectivePage === 'wizard' ? (
             <ProductionWizard state={state} run={run} />

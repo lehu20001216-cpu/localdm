@@ -114,6 +114,7 @@ public sealed record ReadingProgressRequest(
     string LineSpacing,
     bool FocusMode)
 {
+    public TabletTaskIdentity? Identity { get; init; }
     public bool? PreferText { get; init; }
     public int? SourcePageNumber { get; init; }
     public int? Columns { get; init; }

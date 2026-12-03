@@ -46,8 +46,9 @@ public static class PcAudioResource
         if (absolutePath.StartsWith(RecordingPrefix, StringComparison.Ordinal))
         {
             var id = Unescape(absolutePath[RecordingPrefix.Length..]);
-            var cache = shell.Library.Tablet?.RecordingCache;
-            return id is not null && cache is not null && cache.TryFindCurrent(id, out var recording)
+            var tablet = shell.Library.Tablet;
+            return id is not null && tablet is not null &&
+                tablet.TryFindCurrentRecording(shell.Host.Session.Session?.SessionId, id, out var recording)
                 ? new PcAudioPayload(Pcm16Wav.ContentType, recording.Wav)
                 : null;
         }

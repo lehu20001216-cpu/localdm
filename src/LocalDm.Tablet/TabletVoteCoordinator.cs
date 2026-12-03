@@ -1,4 +1,5 @@
 using LocalDm.Core.Tablet;
+using LocalDm.Core.Ports;
 
 namespace LocalDm.Tablet;
 
@@ -29,6 +30,11 @@ public sealed class TabletVoteCoordinator
         string? SummaryOperationId,
         IReadOnlyDictionary<string, int>? AggregatedCounts);
 
+    public sealed record AggregationRequest(
+        string RoundKey,
+        string SummaryOperationId,
+        IReadOnlyDictionary<string, int> Counts);
+
     private readonly object _gate = new();
     private string? _roundKey;
     private AggregationState _aggState = AggregationState.NotReady;
@@ -48,6 +54,66 @@ public sealed class TabletVoteCoordinator
         {
             EnsureRoundLocked(roundKey);
             return new TabletVoteProgress(_ballots.Count, allRoles.Count, CanVote: allRoles.Count > 0, allRoles);
+        }
+    }
+
+    public void RestoreBallots(
+        string roundKey,
+        string sessionId,
+        string voteRoundId,
+        string phaseId,
+        IReadOnlyList<TabletVoteBallot> ballots,
+        IReadOnlyList<string> allRoles)
+    {
+        var knownRoles = allRoles.ToHashSet(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            EnsureRoundLocked(roundKey);
+            foreach (var ballot in ballots)
+            {
+                if (!string.Equals(ballot.SessionId, sessionId, StringComparison.Ordinal)
+                    || !string.Equals(ballot.VoteRoundId, voteRoundId, StringComparison.Ordinal)
+                    || !string.Equals(ballot.PhaseId, phaseId, StringComparison.Ordinal)
+                    || !knownRoles.Contains(ballot.VoterRoleId)
+                    || !knownRoles.Contains(ballot.TargetRoleId))
+                {
+                    continue;
+                }
+
+                if (_ballots.TryGetValue(ballot.VoterRoleId, out var existingTarget)
+                    && !string.Equals(existingTarget, ballot.TargetRoleId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var operation = (roundKey, ballot.VoterRoleId, ballot.TargetRoleId);
+                if (_seenOperations.TryGetValue(ballot.OperationId, out var existingOperation)
+                    && existingOperation != operation)
+                {
+                    continue;
+                }
+
+                _ballots[ballot.VoterRoleId] = ballot.TargetRoleId;
+                _seenOperations[ballot.OperationId] = operation;
+            }
+        }
+    }
+
+    public AggregationRequest? TryBeginAggregation(string roundKey, IReadOnlyList<string> allRoles)
+    {
+        lock (_gate)
+        {
+            EnsureRoundLocked(roundKey);
+            if (allRoles.Count == 0
+                || _ballots.Count != allRoles.Count
+                || allRoles.Any(role => !_ballots.ContainsKey(role))
+                || _aggState is not (AggregationState.NotReady or AggregationState.Failed))
+            {
+                return null;
+            }
+
+            _aggState = AggregationState.Pending;
+            return new AggregationRequest(roundKey, SummaryOpId(roundKey), AggregateLocked(allRoles));
         }
     }
 
@@ -74,7 +140,7 @@ public sealed class TabletVoteCoordinator
 
                 var retryAggregate = _ballots.Count >= allRoles.Count
                     && allRoles.Count > 0
-                    && _aggState == AggregationState.Failed;
+                    && _aggState is AggregationState.NotReady or AggregationState.Failed;
                 if (retryAggregate)
                 {
                     _aggState = AggregationState.Pending;
@@ -183,4 +249,9 @@ public sealed class TabletVoteCoordinator
         !string.IsNullOrWhiteSpace(projection.VoteRoundId)
             ? $"{projection.ContentGeneration}::{projection.VoteRoundId}"
             : $"{projection.ContentGeneration}::{projection.SessionId}::{projection.PhaseId}::{projection.Revision}";
+
+    public static string PersistentRoundIdOf(TabletUiProjection projection) =>
+        !string.IsNullOrWhiteSpace(projection.VoteRoundId)
+            ? projection.VoteRoundId
+            : $"{projection.SessionId}::{projection.PhaseId}::{projection.Revision}";
 }

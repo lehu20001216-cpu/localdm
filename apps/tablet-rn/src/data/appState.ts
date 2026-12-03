@@ -66,6 +66,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+interface ReadingProgressIdentity {
+  readonly sessionId: string;
+  readonly generation: number;
+  readonly roleId: string;
+  readonly claimEpoch: number;
+  readonly transitionEpoch: number;
+  readonly instanceId: string;
+}
+
+function parseReadingProgressIdentity(value: unknown): ReadingProgressIdentity | null {
+  if (!isRecord(value) || typeof value.sessionId !== 'string' || typeof value.generation !== 'number' ||
+      typeof value.roleId !== 'string' || typeof value.claimEpoch !== 'number' ||
+      typeof value.transitionEpoch !== 'number' || typeof value.instanceId !== 'string') return null;
+  return Object.freeze({
+    sessionId: value.sessionId,
+    generation: value.generation,
+    roleId: value.roleId,
+    claimEpoch: value.claimEpoch,
+    transitionEpoch: value.transitionEpoch,
+    instanceId: value.instanceId,
+  });
+}
+
 function isDraftPaperStyle(value: unknown): value is DraftPaperStyle {
   return value === 'blank' || value === 'lined' || value === 'grid';
 }
@@ -133,6 +156,7 @@ export class AppState {
   private nextSequence = 0;
   private _sessionId: string | null = null;
   private _generation: number | null = null;
+  private _readingProgressIdentity: ReadingProgressIdentity | null = null;
 
   pencilToolPickerVisible = false;
 
@@ -157,6 +181,7 @@ export class AppState {
       this.taskRoleEpoch += 1;
       this.whisperMessages = [];
       this.unreadWhisper = 0;
+      this._readingProgressIdentity = null;
     }
     this._myRoleId = role;
     if (!role && this.section === 'whisper') {
@@ -1152,8 +1177,15 @@ export class AppState {
         typeof j.roleId !== 'string' || j.roleId.length === 0) return false;
     const progress = await api.json<Record<string, unknown>>('/tablet/role/progress').catch(() => null);
     if (!isTaskIdentityCurrent(this, identity)) return false;
+    const progressIdentity = parseReadingProgressIdentity(progress?.identity);
     this.book = parseRoleBook(j);
     this.myRoleId = j.roleId;
+    this._readingProgressIdentity = progressIdentity &&
+      progressIdentity.roleId === j.roleId &&
+      progressIdentity.sessionId === (this._sessionId ?? '') &&
+      progressIdentity.generation === this._generation
+      ? progressIdentity
+      : null;
     void this.bindReaderNotes();
     this.rolePageCount = Number(j.sourcePageCount ?? 0);
     this.handbookPageCount = Number(j.publicHandbookPageCount ?? j.handbookPageCount ?? 0);
@@ -1717,7 +1749,9 @@ export class AppState {
   }
 
   private saveProgress(): void {
-    if (!this.api) return;
+    const identity = this._readingProgressIdentity;
+    if (!this.api || !identity || identity.roleId !== this.myRoleId ||
+        identity.sessionId !== (this._sessionId ?? '') || identity.generation !== this._generation) return;
     void this.api
       .post('/tablet/role/progress', {
         characterOffset: 0,
@@ -1726,6 +1760,7 @@ export class AppState {
         focusMode: false,
         preferText: false,
         sourcePageNumber: this.page,
+        identity,
       })
       .catch(() => {});
   }

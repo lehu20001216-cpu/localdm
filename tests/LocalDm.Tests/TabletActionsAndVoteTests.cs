@@ -5,7 +5,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
+using LocalDm.Infrastructure.Storage;
 using LocalDm.Tablet;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -108,7 +110,7 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
-    public async Task First_explicit_join_grants_admin_persists_and_clear_allows_next_join()
+    public async Task First_join_requires_PC_authorization_and_existing_admins_persist()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-first-admin-" + Guid.NewGuid().ToString("N"));
@@ -130,11 +132,25 @@ public sealed class TabletActionsAndVoteTests
             first.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, firstSecret);
             next.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, nextKey[4..]);
             next.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, nextSecret);
-            Assert.Equal(HttpStatusCode.OK, (await first.PostAsync("/tablet/join", null, ct)).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await next.PostAsync("/tablet/join", null, ct)).StatusCode);
+            using (var firstJoin = await first.PostAsync("/tablet/join", null, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, firstJoin.StatusCode);
+                using var result = JsonDocument.Parse(await firstJoin.Content.ReadAsStringAsync(ct));
+                Assert.False(result.RootElement.GetProperty("isAdmin").GetBoolean());
+            }
+            using (var nextJoin = await next.PostAsync("/tablet/join", null, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, nextJoin.StatusCode);
+                using var result = JsonDocument.Parse(await nextJoin.Content.ReadAsStringAsync(ct));
+                Assert.False(result.RootElement.GetProperty("isAdmin").GetBoolean());
+            }
             var state = app.Services.GetRequiredService<TabletSpikeState>();
-            Assert.True(state.IsAdmin(firstKey));
+            Assert.False(state.IsAdmin(firstKey));
             Assert.False(state.IsAdmin(nextKey));
+            Assert.Equal(0, state.AdminCount);
+            var firstDevice = Assert.Single(state.ConnectedDevices(), device => device.Label.EndsWith("firstd", StringComparison.Ordinal));
+            Assert.True(state.SetDeviceAdmin(firstDevice.Id, true));
+            Assert.True(state.IsAdmin(firstKey));
             Assert.Equal(1, state.AdminCount);
             // Existing dictionary format remains readable by a newly started host.
             var oldFormat = await File.ReadAllTextAsync(Path.Combine(root, "tablet-admins.json"), ct);
@@ -145,7 +161,6 @@ public sealed class TabletActionsAndVoteTests
             Assert.True(restored.AuthenticateDevice(firstKey, firstSecret));
             Assert.True(restored.IsAdmin(firstKey));
             Assert.True(restored.AuthenticateDevice(nextKey, nextSecret));
-            Assert.False(restored.TryGrantFirstAdmin(nextKey));
             var target = Assert.Single(state.ConnectedDevices(firstKey), d => !d.IsSelf);
             Assert.Equal("还没选角色", target.RoleName);
             Assert.True(target.Online);
@@ -163,9 +178,17 @@ public sealed class TabletActionsAndVoteTests
             Assert.True(state.ClearAdmins());
             await first.GetAsync("/tablet/catalog", ct);
             Assert.Equal(0, state.AdminCount);
-            Assert.Equal(HttpStatusCode.OK, (await next.PostAsync("/tablet/join", null, ct)).StatusCode);
-            Assert.True(state.IsAdmin(nextKey));
+            using (var nextJoin = await next.PostAsync("/tablet/join", null, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, nextJoin.StatusCode);
+                using var result = JsonDocument.Parse(await nextJoin.Content.ReadAsStringAsync(ct));
+                Assert.False(result.RootElement.GetProperty("isAdmin").GetBoolean());
+            }
+            Assert.False(state.IsAdmin(nextKey));
             Assert.False(state.IsAdmin(firstKey));
+            var nextDevice = Assert.Single(state.ConnectedDevices(), device => device.Label.EndsWith("nextde", StringComparison.Ordinal));
+            Assert.True(state.SetDeviceAdmin(nextDevice.Id, true));
+            Assert.True(state.IsAdmin(nextKey));
         }
         finally
         {
@@ -198,7 +221,14 @@ public sealed class TabletActionsAndVoteTests
             using var client = new HttpClient { BaseAddress = anonymous.BaseAddress };
             client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "lobbyadmindevice12345");
             client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, "lobbyadminsecret0123456789abcdef0123456789abcdef");
-            (await client.PostAsync("/tablet/join", null, ct)).EnsureSuccessStatusCode();
+            using (var join = await client.PostAsync("/tablet/join", null, ct))
+            {
+                join.EnsureSuccessStatusCode();
+                using var joinResult = JsonDocument.Parse(await join.Content.ReadAsStringAsync(ct));
+                Assert.False(joinResult.RootElement.GetProperty("isAdmin").GetBoolean());
+            }
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            Assert.True(state.SetDeviceAdmin(Assert.Single(state.ConnectedDevices()).Id, true));
             using var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
             var cat = catalog.RootElement;
             Assert.Equal("None", cat.GetProperty("storyState").GetString());
@@ -762,6 +792,214 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
+    public async Task Confirmed_vote_ballots_restore_after_host_restart_and_retry_idempotently()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-vote-restart-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var dbPath = Path.Combine(root, "sessions.db");
+        try
+        {
+            var content = new FakeTabletContent();
+            var roles = content.Roles;
+            var projection = new TabletUiProjection
+            {
+                SessionId = "s-vote-restart",
+                Title = "合成测试本",
+                State = "Playing",
+                Revision = 4,
+                PhaseId = "vote",
+                PhaseTitle = "投票",
+                VoteRoundId = "s-vote-restart:vote:7",
+                PhaseIndex = 4,
+                PhaseCount = 5,
+                Phases = [],
+                Controls = [new TabletUiControl { Kind = TabletUiControlKind.SubmitVote, Label = "投票", Visible = true, Enabled = true }],
+                ControlsNote = "可在平板或电脑上操作",
+                PendingMaterialCount = 0,
+                ReleasedMaterialCount = 0,
+                Messages = [],
+                NextSequence = 0,
+                HostBusy = false,
+                HostSpeaking = false,
+            };
+            var session = SyntheticPackage.NewSession() with
+            {
+                SessionId = projection.SessionId,
+                State = SessionState.Playing,
+                CurrentPhaseId = projection.PhaseId,
+                Revision = projection.Revision,
+                VoteRoundSequence = 7,
+            };
+
+            using (var firstStore = new SessionStore(dbPath))
+            {
+                await firstStore.SaveSessionAsync(session, ct);
+                var firstApp = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
+                    ["--urls", TabletTestEndpoint.ListenUrl], root,
+                    ui: new FakeUiSource(projection), flow: new RecordingFlow(), voteStore: firstStore);
+                var firstPort = await TabletTestEndpoint.StartAsync(firstApp, ct);
+                try
+                {
+                    using var firstClient = NewVoteClient(firstPort, 0);
+                    Assert.Equal(HttpStatusCode.OK, (await firstClient.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+                    Assert.Equal(HttpStatusCode.OK, (await firstClient.PostAsJsonAsync("/tablet/vote", VoteBody("r1", "op-r1"), ct)).StatusCode);
+                }
+                finally
+                {
+                    await firstApp.StopAsync(ct);
+                    await firstApp.DisposeAsync();
+                }
+            }
+
+            using var reopenedStore = new SessionStore(dbPath);
+            var flow = new RecordingFlow();
+            var reopenedApp = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
+                ["--urls", TabletTestEndpoint.ListenUrl], root,
+                ui: new FakeUiSource(projection), flow: flow, voteStore: reopenedStore);
+            var reopenedPort = await TabletTestEndpoint.StartAsync(reopenedApp, ct);
+            try
+            {
+                var clients = Enumerable.Range(0, roles.Count).Select(i => NewVoteClient(reopenedPort, i)).ToArray();
+                try
+                {
+                    for (var i = 0; i < clients.Length; i++)
+                        Assert.Equal(HttpStatusCode.OK, (await clients[i].PostAsync($"/tablet/claim?roleId={roles[i].RoleId}", null, ct)).StatusCode);
+
+                    using var restoredUi = JsonDocument.Parse(await clients[1].GetStringAsync("/tablet/ui", ct));
+                    Assert.Equal(1, restoredUi.RootElement.GetProperty("voteProgress").GetProperty("submittedCount").GetInt32());
+
+                    Assert.Equal(HttpStatusCode.OK, (await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody("r1", "op-r1"), ct)).StatusCode);
+                    Assert.Equal(HttpStatusCode.Conflict, (await clients[0].PostAsJsonAsync("/tablet/vote", VoteBody("r2", "op-r1"), ct)).StatusCode);
+                    Assert.Equal(HttpStatusCode.OK, (await clients[1].PostAsJsonAsync("/tablet/vote", VoteBody("r2", "op-r2"), ct)).StatusCode);
+                    Assert.Equal(HttpStatusCode.OK, (await clients[2].PostAsJsonAsync("/tablet/vote", VoteBody("r3", "op-r3"), ct)).StatusCode);
+
+                    Assert.Single(flow.VoteCalls);
+                    var ballots = await reopenedStore.ReadTabletVoteBallotsAsync(projection.SessionId, projection.VoteRoundId!, ct);
+                    Assert.Equal(roles.Count, ballots.Count);
+                }
+                finally
+                {
+                    foreach (var client in clients) client.Dispose();
+                }
+            }
+            finally
+            {
+                await reopenedApp.StopAsync(ct);
+                await reopenedApp.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+
+        HttpClient NewVoteClient(int port, int index)
+        {
+            var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, $"vote-restart-{index:D10}");
+            return client;
+        }
+
+        object VoteBody(string target, string operationId) => new
+        {
+            targetRoleId = target,
+            operationId,
+            sessionId = "s-vote-restart",
+            contentGeneration = 0,
+            phaseId = "vote",
+            expectedRevision = 4,
+            voteRoundId = "s-vote-restart:vote:7",
+        };
+    }
+
+    [Fact]
+    public async Task Fully_persisted_ballots_resume_summary_once_after_host_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "localdm-vote-recovery-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var dbPath = Path.Combine(root, "sessions.db");
+        try
+        {
+            var content = new FakeTabletContent();
+            var projection = new TabletUiProjection
+            {
+                SessionId = "s-vote-recovery",
+                Title = "合成测试本",
+                State = "Playing",
+                Revision = 4,
+                PhaseId = "vote",
+                PhaseTitle = "投票",
+                VoteRoundId = "s-vote-recovery:vote:7",
+                PhaseIndex = 4,
+                PhaseCount = 5,
+                Phases = [],
+                Controls = [new TabletUiControl { Kind = TabletUiControlKind.SubmitVote, Label = "投票", Visible = true, Enabled = true }],
+                ControlsNote = "可在平板或电脑上操作",
+                PendingMaterialCount = 0,
+                ReleasedMaterialCount = 0,
+                Messages = [],
+                NextSequence = 0,
+                HostBusy = false,
+                HostSpeaking = false,
+            };
+            var session = SyntheticPackage.NewSession() with
+            {
+                SessionId = projection.SessionId,
+                State = SessionState.Playing,
+                CurrentPhaseId = projection.PhaseId,
+                Revision = projection.Revision,
+                VoteRoundSequence = 7,
+            };
+            using (var original = new SessionStore(dbPath))
+            {
+                await original.SaveSessionAsync(session, ct);
+                var store = Assert.IsAssignableFrom<ITabletVoteStore>(original);
+                foreach (var role in content.Roles)
+                {
+                    var written = await store.RecordTabletVoteBallotAsync(
+                        new TabletVoteBallot(session.SessionId, projection.VoteRoundId!, projection.PhaseId,
+                            role.RoleId, "r1", "op-" + role.RoleId), ct);
+                    Assert.Equal(TabletVoteBallotWriteStatus.Accepted, written.Status);
+                }
+            }
+
+            using var reopened = new SessionStore(dbPath);
+            var flow = new RecordingFlow();
+            var app = TabletWebHost.Create(content, new EmptyPublicFeedSource(),
+                ["--urls", TabletTestEndpoint.ListenUrl], root,
+                ui: new FakeUiSource(projection), flow: flow, voteStore: reopened);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "vote-recovery-device1");
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+                using var firstUi = JsonDocument.Parse(await client.GetStringAsync("/tablet/ui", ct));
+                Assert.Equal(3, firstUi.RootElement.GetProperty("voteProgress").GetProperty("submittedCount").GetInt32());
+                Assert.Single(flow.VoteCalls);
+                Assert.Equal(3, flow.VoteCalls[0].Counts.Values.Sum());
+
+                await client.GetAsync("/tablet/ui", ct);
+                Assert.Single(flow.VoteCalls);
+            }
+            finally
+            {
+                await app.StopAsync(ct);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Operation_id_reused_by_other_voter_and_concurrent_final_ballot_enforce_strict_idempotency()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -950,6 +1188,38 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
+    public void Reclaims_only_expired_temporary_devices()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.Zero));
+        var state = new TabletSpikeState(new FakeTabletContent(), null, (_, _) => { }, clock);
+        const string temporaryKey = "app-temporarydevice001";
+        const string temporarySecret = "temporarysecret0123456789abcdef01234567";
+        const string claimedKey = "app-claimeddevice0001";
+        const string claimedSecret = "claimedsecret0123456789abcdef0123456789";
+        const string adminKey = "app-admindevice000001";
+        const string adminSecret = "adminsecret0123456789abcdef0123456789";
+
+        Assert.True(state.AuthenticateDevice(temporaryKey, temporarySecret));
+        Assert.True(state.AuthenticateDevice(claimedKey, claimedSecret));
+        Assert.True(state.AuthenticateDevice(adminKey, adminSecret));
+        state.TouchDevice(temporaryKey);
+        state.TouchDevice(claimedKey);
+        state.TouchDevice(adminKey);
+        Assert.True(state.TryClaim(claimedKey, "r1"));
+        var administrator = Assert.Single(state.ConnectedDevices(adminKey), device => device.IsSelf);
+        Assert.True(state.SetDeviceAdmin(administrator.Id, true));
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var devices = state.ConnectedDevices();
+
+        Assert.Equal(2, devices.Count);
+        Assert.Contains(devices, device => device.RoleName == "角色一");
+        Assert.Contains(devices, device => device.IsAdmin);
+        Assert.Contains("r1", state.ClaimedRoles);
+        Assert.True(state.IsAdmin(adminKey));
+    }
+
+    [Fact]
     public void Multi_admin_allows_zero_admins_keeps_offline_flag_and_rejects_offline_toggle()
     {
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.Zero));
@@ -964,7 +1234,8 @@ public sealed class TabletActionsAndVoteTests
         Assert.True(state.AuthenticateDevice(key2, sec2));
         state.TouchDevice(key1);
         state.TouchDevice(key2);
-        Assert.True(state.TryGrantFirstAdmin(key1));
+        var onlineFirst = Assert.Single(state.ConnectedDevices(key1), d => d.IsSelf);
+        Assert.True(state.SetDeviceAdmin(onlineFirst.Id, true));
         Assert.True(state.TryClaim(key1, "r1"));
 
         var dev2 = Assert.Single(state.ConnectedDevices(key1), d => !d.IsSelf);

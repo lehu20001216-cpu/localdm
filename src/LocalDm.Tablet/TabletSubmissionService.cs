@@ -12,6 +12,13 @@ public sealed class TabletSubmissionService(
     TimeProvider timeProvider)
 {
     private sealed record SubmissionContext(ScriptPackage Package, Session Session, ScriptPhase Phase);
+    private readonly record struct PasscodeAttemptKey(string SessionId, string RoleId, string SubmissionId);
+    private sealed record PasscodeAttemptState(int FailedAttempts, DateTimeOffset LastAttempt, DateTimeOffset? CooldownUntil);
+    private enum PasscodeCheckResult { Accepted, Incorrect, CoolingDown }
+    private const int PasscodeFailureLimit = 5;
+    private static readonly TimeSpan PasscodeCooldown = TimeSpan.FromSeconds(30);
+    private readonly object _passcodeGate = new();
+    private readonly Dictionary<PasscodeAttemptKey, PasscodeAttemptState> _passcodeAttempts = [];
 
     public async Task<TabletSubmissionHttpResult> ReadAsync(
         string? deviceKey,
@@ -67,19 +74,39 @@ public sealed class TabletSubmissionService(
             context.Session.SessionId, context.Phase.PhaseId, cancellationToken);
         if (records.Any(record => record.SubmissionId == prompt.SubmissionId && record.Revealed))
             return Failure(409, "ALREADY_REVEALED", "这项提交已经揭晓，不能再修改。");
-        if (prompt.Kind == PhaseSubmissionKind.Passcode && HasAcceptedAnswers(prompt)
-            && !IsAcceptedPasscode(prompt, normalizedValues[0]))
+        if (prompt.Kind == PhaseSubmissionKind.Passcode && HasAcceptedAnswers(prompt))
         {
             if (!IsCurrent(identity, deviceKey, context)) return Stale();
-            return new TabletSubmissionHttpResult(200, new TabletSubmissionsView(
-                false,
-                "INCORRECT_PASSCODE",
-                "密码不对，请再试一次。",
+            var check = CheckPasscode(
                 context.Session.SessionId,
-                identity.Generation,
-                context.Phase.PhaseId,
-                context.Session.Revision,
-                Item: BuildItem(prompt, context.Package.PlayerCount, identity.RoleId!, records)));
+                identity.RoleId!,
+                prompt,
+                normalizedValues[0]);
+            if (check is PasscodeCheckResult.CoolingDown)
+            {
+                return new TabletSubmissionHttpResult(429, new TabletSubmissionsView(
+                    false,
+                    "PASSCODE_COOLDOWN",
+                    "尝试次数较多，请 30 秒后再试。",
+                    context.Session.SessionId,
+                    identity.Generation,
+                    context.Phase.PhaseId,
+                    context.Session.Revision,
+                    Item: BuildItem(prompt, context.Package.PlayerCount, identity.RoleId!, records)));
+            }
+
+            if (check is PasscodeCheckResult.Incorrect)
+            {
+                return new TabletSubmissionHttpResult(200, new TabletSubmissionsView(
+                    false,
+                    "INCORRECT_PASSCODE",
+                    "密码不对，请再试一次。",
+                    context.Session.SessionId,
+                    identity.Generation,
+                    context.Phase.PhaseId,
+                    context.Session.Revision,
+                    Item: BuildItem(prompt, context.Package.PlayerCount, identity.RoleId!, records)));
+            }
         }
 
         var submission = new SecretSubmissionRecord
@@ -283,6 +310,48 @@ public sealed class TabletSubmissionService(
 
     private static string NormalizePasscode(string? value) =>
         string.Concat((value ?? string.Empty).Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();
+
+    private PasscodeCheckResult CheckPasscode(string sessionId, string roleId, PhaseSubmissionPrompt prompt, string value)
+    {
+        var key = new PasscodeAttemptKey(sessionId, roleId, prompt.SubmissionId);
+        var now = timeProvider.GetUtcNow();
+        lock (_passcodeGate)
+        {
+            foreach (var stale in _passcodeAttempts
+                .Where(pair => now - pair.Value.LastAttempt > TimeSpan.FromMinutes(5))
+                .Select(pair => pair.Key)
+                .ToArray())
+            {
+                _passcodeAttempts.Remove(stale);
+            }
+
+            if (_passcodeAttempts.TryGetValue(key, out var previous)
+                && previous.CooldownUntil is { } cooldownUntil
+                && now < cooldownUntil)
+            {
+                return PasscodeCheckResult.CoolingDown;
+            }
+
+            if (IsAcceptedPasscode(prompt, value))
+            {
+                _passcodeAttempts.Remove(key);
+                return PasscodeCheckResult.Accepted;
+            }
+
+            var failures = previous?.CooldownUntil is not null
+                ? 0
+                : previous?.FailedAttempts ?? 0;
+            failures++;
+            if (failures >= PasscodeFailureLimit)
+            {
+                _passcodeAttempts[key] = new PasscodeAttemptState(0, now, now + PasscodeCooldown);
+                return PasscodeCheckResult.CoolingDown;
+            }
+
+            _passcodeAttempts[key] = new PasscodeAttemptState(failures, now, null);
+            return PasscodeCheckResult.Incorrect;
+        }
+    }
 
     private static TabletSubmissionHttpResult InvalidConfiguration() =>
         Failure(409, "INVALID_CONFIGURATION", "本环节的私密提交配置无效，请检查剧本包。");

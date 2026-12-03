@@ -9,32 +9,35 @@ namespace LocalDm.Tablet;
 public sealed class TabletAudioReceipts
 {
     private readonly object _gate = new();
-    private readonly Dictionary<(int Generation, string CueId), HashSet<string>> _played = new();
+    private readonly HashSet<(int Generation, string SessionId, string CueId, string RoleId, long DeliveryId)> _played = [];
+    private int _generation = int.MinValue;
+    private string? _sessionId;
 
-    /// <summary>记一次听完；返回 true 表示这是第一次记到（重复上报不改变状态）。</summary>
-    public bool MarkPlayed(int generation, string cueId, string roleId)
+    /// <summary>按本局、角色、投递记一次听完；重复上报同一次投递不改变状态。</summary>
+    public bool MarkPlayed(int generation, string sessionId, string cueId, string roleId, long deliveryId)
     {
-        if (string.IsNullOrWhiteSpace(cueId) || string.IsNullOrWhiteSpace(roleId)) return false;
+        if (string.IsNullOrWhiteSpace(cueId) || string.IsNullOrWhiteSpace(roleId) || deliveryId < 0) return false;
         lock (_gate)
         {
-            var key = (generation, cueId);
-            if (!_played.TryGetValue(key, out var roles))
+            if (_generation != generation || !string.Equals(_sessionId, sessionId, StringComparison.Ordinal))
             {
-                roles = new HashSet<string>(StringComparer.Ordinal);
-                _played[key] = roles;
+                _played.Clear();
+                _generation = generation;
+                _sessionId = sessionId;
             }
 
-            return roles.Add(roleId);
+            return _played.Add((generation, sessionId, cueId, roleId, deliveryId));
         }
     }
 
-    /// <summary>已经听完该音频的角色快照。</summary>
-    public IReadOnlyList<string> PlayedRoles(int generation, string cueId)
+    /// <summary>已经听完该局该音频至少一次投递的角色快照。</summary>
+    public IReadOnlyList<string> PlayedRoles(int generation, string sessionId, string cueId)
     {
         lock (_gate)
         {
-            return _played.TryGetValue((generation, cueId), out var roles)
-                ? roles.OrderBy(role => role, StringComparer.Ordinal).ToArray()
+            return _generation == generation && string.Equals(_sessionId, sessionId, StringComparison.Ordinal)
+                ? _played.Where(item => item.CueId == cueId).Select(item => item.RoleId)
+                    .Distinct(StringComparer.Ordinal).OrderBy(role => role, StringComparer.Ordinal).ToArray()
                 : [];
         }
     }

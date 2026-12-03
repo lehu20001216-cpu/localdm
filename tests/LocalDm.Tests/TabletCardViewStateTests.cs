@@ -102,9 +102,12 @@ public sealed class TabletCardViewStateTests : IDisposable
             const string secret = "abcdef0123456789abcdef0123456789";
             Assert.True(state.AuthenticateDevice(firstKey, secret));
             Assert.True(state.AuthenticateDevice(secondKey, secret));
+            state.TouchDevice(firstKey);
+            state.TouchDevice(secondKey);
             Assert.True(state.TryClaim(firstKey, "role-1"));
             Assert.True(state.TryClaim(secondKey, "role-2"));
-            Assert.True(state.TryGrantFirstAdmin(firstKey));
+            var firstDevice = Assert.Single(state.ConnectedDevices(firstKey), device => device.IsSelf);
+            Assert.True(state.SetDeviceAdmin(firstDevice.Id, true));
             Assert.True(state.IsAdmin(firstKey));
 
             // 之后每一次写盘都失败：内存改动必须回退，对外报失败。

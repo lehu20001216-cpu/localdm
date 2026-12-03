@@ -26,6 +26,55 @@ enum NightMode { off, dim, invert }
 
 enum Section { book, cards, talk, handbook, scratchpad }
 
+class _ReadingProgressIdentity {
+  const _ReadingProgressIdentity({
+    required this.sessionId,
+    required this.generation,
+    required this.roleId,
+    required this.claimEpoch,
+    required this.transitionEpoch,
+    required this.instanceId,
+  });
+
+  static _ReadingProgressIdentity? parse(Object? raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final sessionId = raw['sessionId'];
+    final generation = raw['generation'];
+    final roleId = raw['roleId'];
+    final claimEpoch = raw['claimEpoch'];
+    final transitionEpoch = raw['transitionEpoch'];
+    final instanceId = raw['instanceId'];
+    if (sessionId is! String || generation is! int || roleId is! String ||
+        claimEpoch is! int || transitionEpoch is! int || instanceId is! String) {
+      return null;
+    }
+    return _ReadingProgressIdentity(
+      sessionId: sessionId,
+      generation: generation,
+      roleId: roleId,
+      claimEpoch: claimEpoch,
+      transitionEpoch: transitionEpoch,
+      instanceId: instanceId,
+    );
+  }
+
+  final String sessionId;
+  final int generation;
+  final String roleId;
+  final int claimEpoch;
+  final int transitionEpoch;
+  final String instanceId;
+
+  Map<String, Object?> toJson() => {
+        'sessionId': sessionId,
+        'generation': generation,
+        'roleId': roleId,
+        'claimEpoch': claimEpoch,
+        'transitionEpoch': transitionEpoch,
+        'instanceId': instanceId,
+      };
+}
+
 /// 离线缺失资源由现有图片错误界面显示，不访问网络或原型假图。
 class _OfflineUnavailableImage extends ImageProvider<_OfflineUnavailableImage> {
   const _OfflineUnavailableImage();
@@ -92,6 +141,7 @@ class AppState extends ChangeNotifier {
   int _nextSequence = 0;
   String? _sessionId;
   int? _generation;
+  _ReadingProgressIdentity? _readingProgressIdentity;
 
   String? get sessionId => _sessionId;
 
@@ -630,6 +680,7 @@ class AppState extends ChangeNotifier {
     _readerAuthorizationPending = false;
     _resetReaderAuthorization();
     myRoleId = null;
+    _readingProgressIdentity = null;
     openedPages = 0;
     page = 1;
     handbookPage = 1;
@@ -642,6 +693,7 @@ class AppState extends ChangeNotifier {
 
   /// 取本人角色本和阅读进度；没认领（404）返回 false。
   Future<bool> _loadBook(TabletApi api) async {
+    _readingProgressIdentity = null;
     final j = await api.json('/tablet/role/book');
     if (j == null || !identical(api, this.api)) return false;
     book = RoleBook.fromJson(j);
@@ -663,6 +715,13 @@ class AppState extends ChangeNotifier {
     final progress = await api.json('/tablet/role/progress');
     final settings = progress?['settings'] as Map<String, dynamic>?;
     if (!identical(api, this.api)) return false;
+    final progressIdentity = _ReadingProgressIdentity.parse(progress?['identity']);
+    _readingProgressIdentity = progressIdentity != null &&
+            progressIdentity.roleId == myRoleId &&
+            progressIdentity.sessionId == (_sessionId ?? '') &&
+            progressIdentity.generation == _generation
+        ? progressIdentity
+        : null;
     textOffset = (progress?['characterOffset'] as num?)?.toInt() ?? 0;
     if (settings != null) {
       fontSize = (settings['fontSize'] as num).toDouble();
@@ -973,13 +1032,20 @@ class AppState extends ChangeNotifier {
 
   /// 阅读进度存到电脑上：杀掉 App 再开，从 /tablet/role/progress 取回。
   void _saveProgress() {
-    api?.post('/tablet/role/progress', {
+    final api = this.api;
+    final identity = _readingProgressIdentity;
+    if (api == null || identity == null || identity.roleId != myRoleId ||
+        identity.sessionId != (_sessionId ?? '') || identity.generation != _generation) {
+      return;
+    }
+    api.post('/tablet/role/progress', {
       'characterOffset': textOffset,
       'fontSize': fontSize.round(),
       'lineSpacing': lineSpacing.toString(),
       'focusMode': false,
       'preferText': textMode,
       'sourcePageNumber': page,
+      'identity': identity.toJson(),
     }).ignore();
   }
 

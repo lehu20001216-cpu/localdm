@@ -106,17 +106,79 @@ test('提交后只展示本人回执与匿名进度，重连读取已保存答�
     });
     expect(container.textContent).toContain('已提交 0/2 人');
 
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]');
-    const submit = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+    let input = document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]');
+    let submit = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === '私密提交');
     if (!input || !submit) throw new Error('submission controls missing');
+    const initialInput = input;
     await act(async () => {
-      const prototype = Object.getPrototypeOf(input);
+      const prototype = Object.getPrototypeOf(initialInput);
       const valueSetter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
-      valueSetter?.call(input, 'private answer');
-      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      valueSetter?.call(initialInput, 'private answer');
+      initialInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
-    expect(input.value).toBe('private answer');
+    expect(initialInput.value).toBe('private answer');
+
+    await act(async () => {
+      root.render(<SecretSubmissionCard
+        api={null}
+        online={false}
+        sessionId="session-1"
+        generation={4}
+        phaseId="phase-discuss"
+        revision={7}
+        roleId="role-a"
+      />);
+    });
+    const offlineInput = document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]');
+    const offlineSubmit = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '私密提交');
+    const offlineChoice = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'A');
+    if (!offlineInput || !offlineSubmit || !offlineChoice) throw new Error('offline draft controls missing');
+    expect(container.textContent).toContain('离线草稿会保留');
+    expect(offlineInput.disabled).toBe(false);
+    expect(offlineInput.value).toBe('private answer');
+    expect(offlineSubmit.disabled).toBe(true);
+    expect(offlineChoice.disabled).toBe(false);
+
+    await act(async () => {
+      const prototype = Object.getPrototypeOf(offlineInput);
+      const valueSetter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+      valueSetter?.call(offlineInput, 'offline draft');
+      offlineInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    expect(offlineInput.value).toBe('offline draft');
+
+    const reconnectedApi: TabletSubmissionClient = {
+      readSubmissions: jest.fn(async () => ({ status: 200, body: after })),
+      submitSubmission: api.submitSubmission,
+    };
+    await act(async () => {
+      root.render(<SecretSubmissionCard
+        api={reconnectedApi}
+        online
+        sessionId="session-1"
+        generation={4}
+        phaseId="phase-discuss"
+        revision={7}
+        roleId="role-a"
+      />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const reconnectedInput = document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]');
+    submit = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '私密提交');
+    if (!reconnectedInput || !submit) throw new Error('reconnected submission controls missing');
+    expect(reconnectedInput.value).toBe('offline draft');
+    input = reconnectedInput;
+    await act(async () => {
+      const prototype = Object.getPrototypeOf(reconnectedInput);
+      const valueSetter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+      valueSetter?.call(reconnectedInput, 'private answer');
+      reconnectedInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+
     expect(submit.disabled).toBe(false);
     await act(async () => {
       submit.click();

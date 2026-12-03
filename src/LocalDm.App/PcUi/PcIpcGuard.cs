@@ -8,7 +8,7 @@ namespace LocalDm.App.PcUi;
 public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
-    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostToggleBgm, HostReplayScript, HostSkipScript, HostCompact, HostReplay,
+    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostToggleBgm, HostReplayScript, HostSkipScript, HostCompact, HostReplay, HostLoadEarlierMessages,
     SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
@@ -46,6 +46,7 @@ public sealed class PcIpcGuard
         ["host.skip-script"] = PcCommand.HostSkipScript,
         ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
         ["host.dismiss-correction"] = PcCommand.HostDismissCorrection,
+        ["host.load-earlier-messages"] = PcCommand.HostLoadEarlierMessages,
         ["session.start"] = PcCommand.SessionStart, ["session.advance"] = PcCommand.SessionAdvance,
         ["session.revert"] = PcCommand.SessionRevert,
         ["session.release"] = PcCommand.SessionRelease, ["session.pause-resume"] = PcCommand.SessionPauseResume,

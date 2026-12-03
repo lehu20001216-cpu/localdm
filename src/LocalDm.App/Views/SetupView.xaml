@@ -116,6 +116,8 @@
                             </ComboBox.ItemTemplate>
                         </ComboBox></WrapPanel>
                         </controls:SettingRowGrid>
+                        <TextBlock Text="外发范围：公屏请求包含完整剧本主持资料（手册、全部角色本、线索卡、真相补充）、本局状态/公开认知账本、当前环节规则/勘误/暗表/音频索引、主持对话历史/备忘和玩家原话；收齐或揭晓后的私密提交也会进入上下文。私聊请求包含公开手册、目标角色本、本局状态/当前环节规则/勘误/暗表/音频索引、该角色私聊历史和玩家原话，不含真相补充或其他角色本。内容交给所选 CLI，再由其当前登录/模型配置处理。LocalDm 不自动脱敏或裁剪剧本正文。"
+                                   Style="{StaticResource ChatMeta}" Margin="0,4,0,12" TextWrapping="Wrap" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12"
                                     Visibility="{Binding Discovering, Converter={StaticResource BoolToVisibility}}">
                             <controls:ActivityDots VerticalAlignment="Center" Margin="0,0,10,0"
@@ -478,13 +480,13 @@
 
                         <Border Style="{StaticResource RowDivider}" Margin="8,0" />
 
-                        <!-- 导出日志：试玩后把运行日志和对话记录交给开发者查问题 -->
+                        <!-- 导出诊断日志：原文只在导出前明确选择后附加 -->
                         <Expander Padding="0,4,0,12">
                             <Expander.Header><HeaderedContentControl Header="导出日志" Style="{StaticResource FlatSectionHeader}">
                     <Path Data="M2,3 L14,3 M2,8 L14,8 M2,13 L14,13" Style="{StaticResource LinearIcon}" />
                 </HeaderedContentControl></Expander.Header>
                             <Button x:Name="ExportLogsButton" Content="导出日志到桌面" Command="{Binding ExportLogsCommand}"
-                                    ToolTip="把运行日志与对话记录打成 zip 放到桌面（不含密钥）"
+                                    ToolTip="默认只导出运行日志；是否附加当前局原文会在导出前询问。"
                                     Style="{StaticResource QuietButton}" HorizontalAlignment="Left"
                                     MinHeight="36" Height="36" Padding="14,0" Margin="0,4,0,0" />
                         </Expander>

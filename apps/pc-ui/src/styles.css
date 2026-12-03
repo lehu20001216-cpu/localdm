@@ -857,6 +857,7 @@ p { overflow-wrap: anywhere; }
   flex: none;
 }
 .fy-log-scroll { flex: 1; min-height: 0; }
+.fy-history-more { display: block; padding: 8px 0; }
 .fy-log-m { padding: 12px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.75; color: var(--ink); }
 .fy-log-m b { display: block; font-size: 12px; font-weight: 500; color: var(--ink3); margin-bottom: 2px; }
 .fy-log-m.dm b { color: var(--brass); }

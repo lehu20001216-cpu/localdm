@@ -13,6 +13,10 @@ function jsonRes(body: unknown, status = 200): HttpResponseLike {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 class FakePc {
   storyState = 'Ready';
   title = '甲';
@@ -27,6 +31,7 @@ class FakePc {
   phaseIndex = 1;
   phaseCount = 3;
   messages: Array<Record<string, unknown>> = [];
+  readingProgressWrites: Array<Record<string, unknown>> = [];
   speechRequests: Array<Record<string, unknown>> = [];
   captureSpeechRequests = false;
   pendingCatalog: { promise: Promise<HttpResponseLike>; resolve: (r: HttpResponseLike) => void } | null = null;
@@ -91,7 +96,25 @@ class FakePc {
       });
     }
     if (path === '/tablet/role/progress') {
-      return jsonRes({}, 404);
+      if (init?.method === 'POST') {
+        if (typeof init.body === 'string') {
+          const body: unknown = JSON.parse(init.body);
+          if (isRecord(body)) this.readingProgressWrites.push(body);
+        }
+        return jsonRes({ saved: true });
+      }
+      return jsonRes({
+        identity: {
+          sessionId: this.sessionId,
+          generation: this.generation,
+          roleId: this.mine,
+          claimEpoch: 1,
+          transitionEpoch: 0,
+          instanceId: 'server-instance',
+        },
+        characterOffset: 0,
+        settings: { sourcePageNumber: 1 },
+      });
     }
     if (path === '/tablet/public') {
       this.publicCalls++;
@@ -198,6 +221,31 @@ describe('轮询容错与加载不卡死', () => {
       recordingId: 'recording-1',
       recordingSeq: 42,
     }]);
+  });
+
+  test('阅读进度上报回传读取时的完整服务端身份', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const state = await connectFake(pc);
+
+    state.setPage(2);
+    for (let i = 0; i < 10 && pc.readingProgressWrites.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(pc.readingProgressWrites).toHaveLength(1);
+    expect(pc.readingProgressWrites[0]?.identity).toEqual({
+      sessionId: 's1',
+      generation: 0,
+      roleId: 'role-1',
+      claimEpoch: 1,
+      transitionEpoch: 0,
+      instanceId: 'server-instance',
+    });
+
+    state.myRoleId = 'role-2';
+    state.setPage(3);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pc.readingProgressWrites).toHaveLength(1);
+    state.dispose();
   });
 
   test('normalizeAddress 自动补全端口 5188 并保留 IPv6', () => {

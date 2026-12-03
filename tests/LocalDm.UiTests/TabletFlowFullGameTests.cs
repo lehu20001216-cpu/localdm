@@ -133,6 +133,10 @@ public sealed class TabletFlowFullGameTests
                 client.DefaultRequestHeaders.Add("X-LocalDm-Device", "lobbyfullgameadmin12345");
                 client.DefaultRequestHeaders.Add("X-LocalDm-Secret", "lobbyfullgameadminsecret0123456789abcdef0123456789");
                 (await client.PostAsync("tablet/join", null)).EnsureSuccessStatusCode();
+                var tabletState = app.Services.GetRequiredService<TabletSpikeState>();
+                var device = Assert.Single(tabletState.ConnectedDevices());
+                Assert.False(device.IsAdmin);
+                Assert.True(tabletState.SetDeviceAdmin(device.Id, true));
                 (await client.PostAsync("tablet/claim?roleId=role-1", null)).EnsureSuccessStatusCode();
                 async Task<object> Body(string action, bool lobby = false, string? target = null)
                 {

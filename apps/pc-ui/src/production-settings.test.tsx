@@ -81,7 +81,11 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     const { rerender } = render(
       <TooltipProvider>
-        <ProductionSettings state={withTablet} run={run} onThemePreview={onThemePreview} />
+        <ProductionSettings
+          state={withTablet}
+          run={run}
+          onThemeChange={(light, save) => { onThemePreview(light); void save() }}
+        />
       </TooltipProvider>
     )
 
@@ -136,6 +140,40 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
     expect(screen.getByRole('alert').textContent).toContain('300 至 3000')
     expect(sent.some(r => r.command === 'settings.save')).toBe(false)
+  })
+
+  it('没有管理员时电脑仍可明确授权首台在线平板', () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
+    const snapshot = createSnapshot()
+    snapshot.tablet = {
+      running: true,
+      summary: '',
+      status: '已开启',
+      error: null,
+      localUrl: 'http://127.0.0.1:5188/',
+      joinedRoles: [],
+      roles: [],
+      grantStatus: '',
+      floorQueue: [],
+      adminCount: 0,
+      devices: [{ id: 'd1', label: '待授权平板', roleName: '还没选角色', admin: false, online: true }],
+    }
+
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '设为管理员' }))
+    expect(sent).toContainEqual({
+      command: 'tablet.edit',
+      payload: { operation: 'device-admin', row: 0, column: 0, desired: true },
+    })
   })
 
   it('按设备展示在线、离线与多管理员授权列表，不渲染旧角色管理员开关', () => {

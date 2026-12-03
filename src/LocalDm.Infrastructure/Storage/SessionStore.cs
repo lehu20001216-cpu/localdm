@@ -11,8 +11,8 @@ namespace LocalDm.Infrastructure.Storage;
 /// 单文件 SQLite 存档。event、receipt 与 session projection 在同一事务提交；
 /// 事务失败时三者均不改变。单进程串行处理写操作（同一 SemaphoreSlim）。
 /// </summary>
-public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMessageStore,
-    ISecretSubmissionStore, IDisposable
+public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMessageHistory, IPrivateMessageStore,
+    ISecretSubmissionStore, ITabletVoteStore, IDisposable
 {
     private readonly string _databasePath;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -79,6 +79,148 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         await wal.ExecuteNonQueryAsync(cancellationToken);
 
         _initialized = true;
+    }
+
+    public async Task<IReadOnlyList<TabletVoteBallot>> ReadTabletVoteBallotsAsync(
+        string sessionId,
+        string voteRoundId,
+        CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        return await ReadTabletVoteBallotsAsync(connection, transaction: null, sessionId, voteRoundId, cancellationToken);
+    }
+
+    public async Task<TabletVoteBallotWriteResult> RecordTabletVoteBallotAsync(
+        TabletVoteBallot ballot,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ballot);
+        if (string.IsNullOrWhiteSpace(ballot.SessionId)
+            || string.IsNullOrWhiteSpace(ballot.VoteRoundId)
+            || string.IsNullOrWhiteSpace(ballot.PhaseId)
+            || string.IsNullOrWhiteSpace(ballot.VoterRoleId)
+            || string.IsNullOrWhiteSpace(ballot.TargetRoleId)
+            || string.IsNullOrWhiteSpace(ballot.OperationId))
+        {
+            throw new ArgumentException("逐票记录缺少本局、轮次、角色或操作编号。", nameof(ballot));
+        }
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            var status = await FindTabletVoteBallotStatusAsync(connection, transaction, ballot, cancellationToken);
+            if (status is null)
+            {
+                await using var insert = connection.CreateCommand();
+                insert.Transaction = transaction;
+                insert.CommandText =
+                    "INSERT INTO tablet_vote_ballots " +
+                    "(session_id, vote_round_id, phase_id, voter_role_id, target_role_id, operation_id, recorded_at) " +
+                    "VALUES ($session, $round, $phase, $voter, $target, $operation, $at)";
+                AddTabletVoteBallotParameters(insert, ballot);
+                insert.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+                status = TabletVoteBallotWriteStatus.Accepted;
+            }
+            else if (status == TabletVoteBallotWriteStatus.OperationConflict)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return new TabletVoteBallotWriteResult(status.Value, []);
+            }
+
+            var ballots = await ReadTabletVoteBallotsAsync(
+                connection, transaction, ballot.SessionId, ballot.VoteRoundId, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new TabletVoteBallotWriteResult(status.Value, ballots);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private static async Task<TabletVoteBallotWriteStatus?> FindTabletVoteBallotStatusAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        TabletVoteBallot ballot,
+        CancellationToken cancellationToken)
+    {
+        await using (var byOperation = connection.CreateCommand())
+        {
+            byOperation.Transaction = transaction;
+            byOperation.CommandText =
+                "SELECT phase_id, voter_role_id, target_role_id FROM tablet_vote_ballots " +
+                "WHERE session_id = $session AND vote_round_id = $round AND operation_id = $operation";
+            byOperation.Parameters.AddWithValue("$session", ballot.SessionId);
+            byOperation.Parameters.AddWithValue("$round", ballot.VoteRoundId);
+            byOperation.Parameters.AddWithValue("$operation", ballot.OperationId);
+            await using var reader = await byOperation.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                var samePayload = string.Equals(reader.GetString(0), ballot.PhaseId, StringComparison.Ordinal)
+                    && string.Equals(reader.GetString(1), ballot.VoterRoleId, StringComparison.Ordinal)
+                    && string.Equals(reader.GetString(2), ballot.TargetRoleId, StringComparison.Ordinal);
+                return samePayload
+                    ? TabletVoteBallotWriteStatus.Duplicate
+                    : TabletVoteBallotWriteStatus.OperationConflict;
+            }
+        }
+
+        await using var byVoter = connection.CreateCommand();
+        byVoter.Transaction = transaction;
+        byVoter.CommandText =
+            "SELECT 1 FROM tablet_vote_ballots " +
+            "WHERE session_id = $session AND vote_round_id = $round AND voter_role_id = $voter";
+        byVoter.Parameters.AddWithValue("$session", ballot.SessionId);
+        byVoter.Parameters.AddWithValue("$round", ballot.VoteRoundId);
+        byVoter.Parameters.AddWithValue("$voter", ballot.VoterRoleId);
+        return await byVoter.ExecuteScalarAsync(cancellationToken) is null
+            ? null
+            : TabletVoteBallotWriteStatus.AlreadyVoted;
+    }
+
+    private static void AddTabletVoteBallotParameters(SqliteCommand command, TabletVoteBallot ballot)
+    {
+        command.Parameters.AddWithValue("$session", ballot.SessionId);
+        command.Parameters.AddWithValue("$round", ballot.VoteRoundId);
+        command.Parameters.AddWithValue("$phase", ballot.PhaseId);
+        command.Parameters.AddWithValue("$voter", ballot.VoterRoleId);
+        command.Parameters.AddWithValue("$target", ballot.TargetRoleId);
+        command.Parameters.AddWithValue("$operation", ballot.OperationId);
+    }
+
+    private static async Task<IReadOnlyList<TabletVoteBallot>> ReadTabletVoteBallotsAsync(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string sessionId,
+        string voteRoundId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            "SELECT phase_id, voter_role_id, target_role_id, operation_id FROM tablet_vote_ballots " +
+            "WHERE session_id = $session AND vote_round_id = $round ORDER BY voter_role_id";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$round", voteRoundId);
+        var ballots = new List<TabletVoteBallot>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            ballots.Add(new TabletVoteBallot(
+                sessionId,
+                voteRoundId,
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetString(3)));
+        }
+
+        return ballots;
     }
 
     public async Task<Session?> LoadSessionAsync(string sessionId, CancellationToken cancellationToken)
@@ -1253,6 +1395,110 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPrivateMe
         {
             throw new PublicMessageSyncException("公开消息没有读出来：同步不能报告已完成。", ex);
         }
+    }
+
+    public Task<PublicMessageHistoryPage> ReadLatestPublicMessagesAsync(
+        string sessionId,
+        int limit,
+        CancellationToken cancellationToken) =>
+        ReadPublicMessageHistoryPageAsync(sessionId, beforeSequence: null, limit, cancellationToken);
+
+    public Task<PublicMessageHistoryPage> ReadEarlierPublicMessagesAsync(
+        string sessionId,
+        long beforeSequence,
+        int limit,
+        CancellationToken cancellationToken) =>
+        ReadPublicMessageHistoryPageAsync(sessionId, beforeSequence, limit, cancellationToken);
+
+    private async Task<PublicMessageHistoryPage> ReadPublicMessageHistoryPageAsync(
+        string sessionId,
+        long? beforeSequence,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new PublicMessageSyncException("公开消息缺少本局 ID，没有读出来。");
+        }
+
+        if (limit <= 0)
+        {
+            limit = DefaultPublicMessagePageSize;
+        }
+
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        try
+        {
+            return await ReadPublicMessageHistoryPageCoreAsync(connection, sessionId, beforeSequence, limit, cancellationToken);
+        }
+        catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
+        {
+            try
+            {
+                await EnsureColumnAsync(
+                    connection,
+                    transaction: null,
+                    "public_messages",
+                    "blocks_json",
+                    "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
+                    cancellationToken);
+                return await ReadPublicMessageHistoryPageCoreAsync(connection, sessionId, beforeSequence, limit, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception retryEx)
+            {
+                throw new PublicMessageSyncException("公开消息没有读出来：同步不能报告已完成。", retryEx);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new PublicMessageSyncException("公开消息没有读出来：同步不能报告已完成。", ex);
+        }
+    }
+
+    private static async Task<PublicMessageHistoryPage> ReadPublicMessageHistoryPageCoreAsync(
+        SqliteConnection connection,
+        string sessionId,
+        long? beforeSequence,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = beforeSequence is null
+            ? "SELECT sequence, message_id, author, kind, body, created_at, blocks_json " +
+              "FROM public_messages WHERE session_id = $s " +
+              "ORDER BY sequence DESC LIMIT $limit"
+            : "SELECT sequence, message_id, author, kind, body, created_at, blocks_json " +
+              "FROM public_messages WHERE session_id = $s AND sequence < $before " +
+              "ORDER BY sequence DESC LIMIT $limit";
+        command.Parameters.AddWithValue("$s", sessionId);
+        if (beforeSequence is { } before)
+        {
+            command.Parameters.AddWithValue("$before", before);
+        }
+        command.Parameters.AddWithValue("$limit", limit + 1);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var messages = new List<PublicMessage>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            messages.Add(ReadPublicMessage(sessionId, reader));
+        }
+
+        var hasEarlierMessages = messages.Count > limit;
+        if (hasEarlierMessages)
+        {
+            messages.RemoveAt(messages.Count - 1);
+        }
+        messages.Reverse();
+        return new PublicMessageHistoryPage(messages, hasEarlierMessages);
     }
 
     private static async Task<IReadOnlyList<PublicMessage>> ReadPublicMessagesCoreAsync(

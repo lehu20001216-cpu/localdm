@@ -15,6 +15,20 @@ namespace LocalDm.Tests;
 /// </summary>
 public sealed class PlayerRecordingAudioTests
 {
+    private sealed class FixedSessionFeedSource(string sessionId) : IPublicFeedSource, IAuthoritativeSessionSource
+    {
+        public string SessionId { get; set; } = sessionId;
+
+        public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>
+            Task.FromResult(new PublicFeedSnapshot { SessionId = SessionId, Messages = [], NextSequence = after });
+
+        public Task<T> InvokeWithCurrentSessionAsync<T>(Func<string, T> action, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(action(SessionId));
+        }
+    }
+
     private sealed class FakeTabletContent : ITabletContent
     {
         public string StoryTitle => "测试";
@@ -75,37 +89,63 @@ public sealed class PlayerRecordingAudioTests
         var cache = new TabletRecordingCache();
         var wav = Pcm16Wav.Build(Pcm16(16000));
 
-        Assert.True(cache.TryStore(3, "r1", "dev-a", "rec-1", wav));
-        Assert.True(cache.TryFind(3, "rec-1", out var stored));
+        Assert.True(cache.TryStore(3, "session-3", "r1", "dev-a", "rec-1", wav));
+        Assert.True(cache.TryFind(3, "session-3", "rec-1", out var stored));
         Assert.Equal("r1", stored.RoleId);
         Assert.Equal(1d, stored.DurationSeconds, 2);
 
         // 换局之后旧片段一律取不到，也不再占着内存。
-        Assert.False(cache.TryFind(4, "rec-1", out _));
-        Assert.Single(new[] { cache.TryStore(4, "r1", "dev-a", "rec-2", wav) });
-        Assert.False(cache.TryFind(4, "rec-1", out _));
-        Assert.True(cache.TryFind(4, "rec-2", out _));
+        Assert.False(cache.TryFind(4, "session-4", "rec-1", out _));
+        Assert.False(cache.TryFind(4, "session-3", "rec-1", out _));
+        Assert.Single(new[] { cache.TryStore(4, "session-4", "r1", "dev-a", "rec-2", wav) });
+        Assert.False(cache.TryFind(4, "session-4", "rec-1", out _));
+        Assert.True(cache.TryFind(4, "session-4", "rec-2", out _));
+        Assert.False(cache.TryFind(4, "session-other", "rec-2", out _));
 
         // 不合法的编号与超长片段一律拒收，不抛异常。
         Assert.False(TabletRecordingIds.IsValid("../etc/passwd"));
         Assert.False(TabletRecordingIds.IsValid(new string('a', TabletRecordingIds.MaxLength + 1)));
-        Assert.False(cache.TryStore(4, "r1", "dev-a", "../bad", wav));
-        Assert.False(cache.TryStore(4, "r1", "dev-a", "rec-big", new byte[TabletRecordingCache.MaxClipBytes + 1]));
-        Assert.False(cache.TryStore(4, null, "dev-a", "rec-norole", wav));
+        Assert.False(cache.TryStore(4, "session-4", "r1", "dev-a", "../bad", wav));
+        Assert.False(cache.TryStore(4, "session-4", "r1", "dev-a", "rec-big", new byte[TabletRecordingCache.MaxClipBytes + 1]));
+        Assert.False(cache.TryStore(4, "session-4", null, "dev-a", "rec-norole", wav));
 
         // 条数超上限按先进先出淘汰，保留最新的。
         for (var i = 0; i < TabletRecordingCache.MaxClips + 4; i++)
         {
-            Assert.True(cache.TryStore(4, "r1", "dev-a", $"bulk-{i}", wav));
+            Assert.True(cache.TryStore(4, "session-4", "r1", "dev-a", $"bulk-{i}", wav));
         }
 
         Assert.True(cache.Count <= TabletRecordingCache.MaxClips);
-        Assert.False(cache.TryFind(4, "rec-2", out _));
-        Assert.True(cache.TryFind(4, $"bulk-{TabletRecordingCache.MaxClips + 3}", out _));
+        Assert.False(cache.TryFind(4, "session-4", "rec-2", out _));
+        Assert.True(cache.TryFind(4, "session-4", $"bulk-{TabletRecordingCache.MaxClips + 3}", out _));
 
         cache.Clear();
         Assert.Equal(0, cache.Count);
         Assert.Equal(0, cache.Bytes);
+    }
+
+    [Fact]
+    public void Rewriting_a_recording_id_keeps_its_latest_eviction_position()
+    {
+        var cache = new TabletRecordingCache();
+        var wav = Pcm16Wav.Build(Pcm16(16000));
+
+        Assert.True(cache.TryStore(3, "session-3", "r1", "dev-a", "shared", wav));
+        for (var i = 0; i < TabletRecordingCache.MaxClips - 1; i++)
+        {
+            Assert.True(cache.TryStore(3, "session-3", "r1", "dev-a", $"filler-{i}", wav));
+        }
+
+        for (var i = 0; i < TabletRecordingCache.MaxClips + 8; i++)
+        {
+            Assert.True(cache.TryStore(3, "session-3", "r1", "dev-a", "shared", wav));
+        }
+
+        Assert.True(cache.TryStore(3, "session-3", "r1", "dev-a", "newest", wav));
+
+        Assert.True(cache.TryFind(3, "session-3", "shared", out _));
+        Assert.False(cache.TryFind(3, "session-3", "filler-0", out _));
+        Assert.True(cache.Count <= TabletRecordingCache.MaxClips);
     }
 
     [Fact]
@@ -141,9 +181,10 @@ public sealed class PlayerRecordingAudioTests
         var root = Path.Combine(Path.GetTempPath(), "player-recording-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var speech = new RecordingSpeech();
+        var source = new FixedSessionFeedSource("session-recording");
         await using var app = TabletWebHost.Create(
             new FakeTabletContent(),
-            new EmptyPublicFeedSource(),
+            source,
             ["--urls", TabletTestEndpoint.ListenUrl],
             root,
             speech,
@@ -220,10 +261,110 @@ public sealed class PlayerRecordingAudioTests
         Assert.Null(speech.Audio);
         Assert.Equal("乙", speech.Speaker);
 
+        // 同一角色换到另一台设备后，旧设备上传的引用也不能挂到新设备的发言上。
+        state.ReleaseRole("r1");
+        using var replacement = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        replacement.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-replacement-device-123");
+        Assert.Equal(HttpStatusCode.OK, (await replacement.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+        using (var forgedByReplacement = await replacement.PostAsJsonAsync(
+                   "/tablet/say", new { text = "新设备不能附上旧设备录音", recordingId = "rec-owner-1" }, ct))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, forgedByReplacement.StatusCode);
+        }
+
+        Assert.Null(speech.Audio);
+        Assert.Equal("甲", speech.Speaker);
+
         // 换一局（代次变化）之后旧片段一律 404。
         var generation = state.ContentGeneration;
         recordings.Clear();
         Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync("/tablet/audio/recording/rec-owner-1", ct)).StatusCode);
         Assert.Equal(generation, state.ContentGeneration);
+    }
+
+    [Fact]
+    public async Task Audio_upload_does_not_retain_a_clip_after_the_role_changes_during_transcription()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "player-recording-race-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var source = new FixedSessionFeedSource("session-recording");
+        await using var app = TabletWebHost.Create(
+            new FakeTabletContent(),
+            source,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            root,
+            transcribe: _ =>
+            {
+                started.TrySetResult(true);
+                resume.Wait(ct);
+                return "识别文本仍保留";
+            });
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        var recordings = app.Services.GetRequiredService<TabletRecordingCache>();
+
+        using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        owner.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-race-device-1234");
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+        using var body = new ByteArrayContent(Pcm16());
+        body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/L16");
+        var uploadTask = owner.PostAsync("/tablet/say/audio?recordingId=rec-race", body, ct);
+        await started.Task.WaitAsync(ct);
+
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+        resume.Set();
+
+        using var uploaded = await uploadTask;
+        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+        using var uploadJson = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(ct));
+        Assert.Equal("识别文本仍保留", uploadJson.RootElement.GetProperty("text").GetString());
+        Assert.Equal(JsonValueKind.Null, uploadJson.RootElement.GetProperty("recordingId").ValueKind);
+        Assert.Equal(0, recordings.Count);
+    }
+
+    [Fact]
+    public async Task Audio_upload_does_not_retain_a_clip_after_the_authoritative_session_changes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "player-recording-session-race-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var source = new FixedSessionFeedSource("session-before");
+        await using var app = TabletWebHost.Create(
+            new FakeTabletContent(),
+            source,
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            root,
+            transcribe: _ =>
+            {
+                started.TrySetResult(true);
+                resume.Wait(ct);
+                return "识别文本仍保留";
+            });
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        var recordings = app.Services.GetRequiredService<TabletRecordingCache>();
+
+        using var owner = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        owner.DefaultRequestHeaders.Add("X-LocalDm-Device", "recording-session-device-1234");
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+        using var body = new ByteArrayContent(Pcm16());
+        body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/L16");
+        var uploadTask = owner.PostAsync("/tablet/say/audio?recordingId=rec-session-race", body, ct);
+        await started.Task.WaitAsync(ct);
+
+        source.SessionId = "session-after";
+        resume.Set();
+
+        using var uploaded = await uploadTask;
+        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+        using var uploadJson = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(ct));
+        Assert.Equal("识别文本仍保留", uploadJson.RootElement.GetProperty("text").GetString());
+        Assert.Equal(JsonValueKind.Null, uploadJson.RootElement.GetProperty("recordingId").ValueKind);
+        Assert.Equal(0, recordings.Count);
     }
 }

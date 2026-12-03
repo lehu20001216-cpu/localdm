@@ -1,3 +1,4 @@
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -44,7 +45,7 @@ public static partial class TabletWebHost
             }
 
             var attachedCardIds = NormalizeAttachedCards(request?.AttachedCardIds, request?.AttachedCardId);
-            var audio = ResolvePlayerAudio(state, identity, recordings, request?.RecordingId);
+            var audio = key is null ? null : ResolvePlayerAudio(key, state, identity, recordings, request?.RecordingId);
             var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity, attachedCardIds, audio);
             if ((result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed) &&
                 state.IsTaskIdentityCurrent(identity, key))
@@ -306,6 +307,64 @@ public static partial class TabletWebHost
             }
 
             var roundKey = TabletVoteCoordinator.RoundKeyOf(projection with { ContentGeneration = state.ContentGeneration });
+            var voteStore = context.RequestServices.GetService<ITabletVoteStore>();
+            if (voteStore is not null)
+            {
+                TabletVoteBallotWriteResult saved;
+                try
+                {
+                    saved = await voteStore.RecordTabletVoteBallotAsync(
+                        new TabletVoteBallot(
+                            projection.SessionId,
+                            TabletVoteCoordinator.PersistentRoundIdOf(projection),
+                            projection.PhaseId,
+                            role.RoleId,
+                            request.TargetRoleId,
+                            request.OperationId),
+                        cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception exception)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"独立投票落盘失败：{exception.GetType().Name}");
+                    return Results.Json(
+                        new { ok = false, code = "VOTE_SAVE_FAILED", message = "投票暂未保存，请重试。" },
+                        statusCode: 503);
+                }
+
+                if (saved.Status == TabletVoteBallotWriteStatus.OperationConflict)
+                {
+                    return Results.Json(
+                        new { ok = false, code = "OPERATION_CONFLICT", message = "操作编号与已有投票不一致。" },
+                        statusCode: 409);
+                }
+
+                if (saved.Status == TabletVoteBallotWriteStatus.AlreadyVoted)
+                {
+                    return Results.Json(
+                        new
+                        {
+                            ok = false,
+                            code = "ALREADY_VOTED",
+                            message = "你已经投过票了，每人每轮只能投一票。",
+                            submittedCount = saved.Ballots.Count,
+                            requiredCount = allRoles.Length,
+                        },
+                        statusCode: 409);
+                }
+
+                coordinator.RestoreBallots(
+                    roundKey,
+                    projection.SessionId,
+                    TabletVoteCoordinator.PersistentRoundIdOf(projection),
+                    projection.PhaseId,
+                    saved.Ballots,
+                    allRoles);
+            }
+
             var ballot = coordinator.SubmitBallot(
                 roundKey,
                 role.RoleId,
@@ -396,14 +455,16 @@ public static partial class TabletWebHost
     /// 一律当作没带原声，消息照常发出去。
     /// </summary>
     private static PlayerAudioClip? ResolvePlayerAudio(
+        string deviceKey,
         TabletSpikeState state,
         TabletTaskIdentity identity,
         TabletRecordingCache recordings,
         string? recordingId)
     {
         if (string.IsNullOrEmpty(recordingId) || identity.RoleId is null) return null;
-        if (!recordings.TryFind(state.ContentGeneration, recordingId, out var recording)) return null;
-        if (!string.Equals(recording.RoleId, identity.RoleId, StringComparison.Ordinal)) return null;
+        if (!recordings.TryFind(identity.Generation, identity.SessionId, recordingId, out var recording)) return null;
+        if (!string.Equals(recording.RoleId, identity.RoleId, StringComparison.Ordinal) ||
+            !string.Equals(recording.DeviceKey, deviceKey, StringComparison.Ordinal)) return null;
         var roleName = state.Roles.FirstOrDefault(r => string.Equals(r.RoleId, recording.RoleId, StringComparison.Ordinal))?.DisplayName
             ?? "玩家";
         return new PlayerAudioClip(

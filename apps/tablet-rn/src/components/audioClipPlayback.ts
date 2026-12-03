@@ -15,12 +15,21 @@ type AudioStatusLike = {
   currentTime: number;
   duration: number;
   didJustFinish: boolean;
+  isLoaded?: boolean;
+  error?: string | null;
 };
 
 type ExpoAudioModule = typeof import('expo-audio');
 
 const silentPlayer: AudioPlayerLike = { play() {}, pause() {}, seekTo() {} };
-const silentStatus: AudioStatusLike = { playing: false, currentTime: 0, duration: 0, didJustFinish: false };
+const silentStatus: AudioStatusLike = {
+  playing: false,
+  currentTime: 0,
+  duration: 0,
+  didJustFinish: false,
+  isLoaded: false,
+  error: '当前环境不支持音频播放',
+};
 
 let expoAudio: ExpoAudioModule | null = null;
 try {

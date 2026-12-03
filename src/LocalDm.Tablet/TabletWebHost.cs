@@ -35,7 +35,8 @@ public static partial class TabletWebHost
         ITabletImageScaler? imageScaler = null,
         ITabletWhisper? whisper = null,
         ITabletAudioLibrary? audioLibrary = null,
-        TabletRecordingCache? recordingCache = null)
+        TabletRecordingCache? recordingCache = null,
+        ITabletVoteStore? voteStore = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -67,6 +68,7 @@ public static partial class TabletWebHost
         if (administration is not null) builder.Services.AddSingleton(administration);
         if (imageScaler is not null) builder.Services.AddSingleton(imageScaler);
         builder.Services.AddSingleton<TabletVoteCoordinator>();
+        if (voteStore is not null) builder.Services.AddSingleton(voteStore);
         builder.Services.AddSingleton<TabletSpeechService>();
         builder.Services.AddSingleton<TabletWhisperService>();
         builder.Services.AddSingleton<TabletSubmissionService>();
@@ -147,6 +149,7 @@ public static partial class TabletWebHost
             }
             await next(context);
         });
+        // Public discovery marker only; it does not authenticate the computer identity.
         app.MapGet("/tablet/identify", () => Results.Json(new
         {
             app = "localdm",
@@ -679,25 +682,26 @@ public static partial class TabletWebHost
         // 阅读进度：按角色与会话保存，刷新、改字号、横竖屏切换后都能回到读到的位置。
         app.MapGet("/tablet/role/progress", (TabletSpikeState state, HttpContext context) =>
         {
-            var role = SessionRole(state, context);
-            if (role is null)
+            var key = TabletSessions.KeyFor(context);
+            var progress = key is null ? null : state.ReadReadingProgress(key);
+            if (progress is null)
             {
                 return Results.NotFound();
             }
 
-            var session = state.Session(TabletSessions.KeyFor(context)!);
             return Results.Json(new
             {
-                roleId = role.RoleId,
-                characterOffset = session.ReadingOffset,
+                roleId = progress.Identity.RoleId,
+                identity = progress.Identity,
+                characterOffset = progress.CharacterOffset,
                 settings = new
                 {
-                    fontSize = session.Settings.FontSize,
-                    lineSpacing = session.Settings.LineSpacing,
-                    focusMode = session.Settings.FocusMode,
-                    preferText = session.Settings.PreferText,
-                    sourcePageNumber = session.Settings.SourcePageNumber,
-                    columns = session.Settings.Columns,
+                    fontSize = progress.Settings.FontSize,
+                    lineSpacing = progress.Settings.LineSpacing,
+                    focusMode = progress.Settings.FocusMode,
+                    preferText = progress.Settings.PreferText,
+                    sourcePageNumber = progress.Settings.SourcePageNumber,
+                    columns = progress.Settings.Columns,
                 },
             });
         });
@@ -707,25 +711,30 @@ public static partial class TabletWebHost
             TabletSpikeState state,
             HttpContext context) =>
         {
-            var role = SessionRole(state, context);
-            if (role is null || request is null)
+            var key = TabletSessions.KeyFor(context);
+            if (key is null || state.ReadReadingProgress(key) is null)
             {
                 return Results.NotFound();
             }
 
-            var session = state.Session(TabletSessions.KeyFor(context)!);
-            session.ReadingOffset = Math.Max(0, request.CharacterOffset);
-            session.Settings = ReadingSettings.Clamp(new ReadingSettings
+            if (request?.Identity is not { } identity)
             {
-                FontSize = request.FontSize,
-                LineSpacing = request.LineSpacing,
-                FocusMode = request.FocusMode,
-                PreferText = request.PreferText ?? session.Settings.PreferText,
-                SourcePageNumber = Math.Clamp(request.SourcePageNumber ?? session.Settings.SourcePageNumber,
-                    1, Math.Max(1, state.Content.RoleBooks[role.RoleId].SourcePageAssetIds.Count)),
-                Columns = request.Columns ?? session.Settings.Columns,
-            });
-            return Results.Json(new { saved = true, characterOffset = session.ReadingOffset });
+                return Results.Json(new { saved = false, code = "STALE_CONTEXT", message = "阅读身份已变化，请重新同步。" }, statusCode: 409);
+            }
+
+            return state.TryUpdateReadingProgress(
+                key,
+                identity,
+                request.CharacterOffset,
+                request.FontSize,
+                request.LineSpacing,
+                request.FocusMode,
+                request.PreferText,
+                request.SourcePageNumber,
+                request.Columns,
+                out var savedOffset)
+                ? Results.Json(new { saved = true, characterOffset = savedOffset })
+                : Results.Json(new { saved = false, code = "STALE_CONTEXT", message = "阅读身份已变化，请重新同步。" }, statusCode: 409);
         });
 
         // 原稿页核对入口：返回本人角色的原稿图，不给别人的，也不给物理路径。
@@ -812,9 +821,11 @@ public static partial class TabletWebHost
         MapWhisperEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapSubmissionEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         MapFloorEndpoints(app);
-        MapAudioEndpoint(app, transcribe);
-        MapAudioCueEndpoints(app);
-        MapRecordingEndpoint(app);
+        MapAudioEndpoint(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>,
+            InvokeWithAuthoritativeSessionAsync<bool>, transcribe);
+        MapAudioCueEndpoints(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>,
+            InvokeWithAuthoritativeSessionAsync<bool>);
+        MapRecordingEndpoint(app, InvokeWithAuthoritativeSessionAsync<TabletTaskIdentity>);
         app.MapGet("/tablet/events", (TabletEventStream stream, HttpContext context) => stream.StreamAsync(context));
         if (administration is not null) MapAdministrationEndpoints(app);
 
@@ -907,6 +918,7 @@ public static partial class TabletWebHost
             ITabletContent activeRootContent,
             TabletSpikeState state,
             TabletVoteCoordinator coordinator,
+            ITabletFlow flow,
             TabletSpeechService speechService,
             HttpContext context) =>
         {
@@ -927,7 +939,19 @@ public static partial class TabletWebHost
                     liveId => state.CaptureTaskIdentity(liveId), context.RequestAborted)
                 : null;
             var projection = await ui.ReadAsync(after, speechService.HostBusy, speechService.HostSpeaking, context.RequestAborted);
-            return await InvokeWithAuthoritativeSessionAsync<IResult>(
+            var voteStore = context.RequestServices.GetService<ITabletVoteStore>();
+            var persistedBallots = voteStore is not null
+                && projection is not null
+                && projection.VoteSummary is null
+                && projection.Controls.Any(control => control.Kind == TabletUiControlKind.SubmitVote && control.Visible)
+                ? await voteStore.ReadTabletVoteBallotsAsync(
+                    projection.SessionId,
+                    TabletVoteCoordinator.PersistentRoundIdOf(projection),
+                    context.RequestAborted)
+                : null;
+            TabletTaskIdentity? currentIdentity = null;
+            TabletVoteCoordinator.AggregationRequest? recoveryAggregation = null;
+            var result = await InvokeWithAuthoritativeSessionAsync<IResult>(
                 source,
                 liveId =>
                 {
@@ -951,6 +975,19 @@ public static partial class TabletWebHost
                         : activeRootContent;
                     var allRoles = innerContent.Roles.Select(r => r.RoleId).ToArray();
                     var enrichedBase = projection with { ContentGeneration = identity.Generation };
+                    if (persistedBallots is not null && projection.VoteSummary is null)
+                    {
+                        var roundKey = TabletVoteCoordinator.RoundKeyOf(enrichedBase);
+                        coordinator.RestoreBallots(
+                            roundKey,
+                            projection.SessionId,
+                            TabletVoteCoordinator.PersistentRoundIdOf(enrichedBase),
+                            projection.PhaseId,
+                            persistedBallots,
+                            allRoles);
+                        recoveryAggregation = coordinator.TryBeginAggregation(roundKey, allRoles);
+                        currentIdentity = identity;
+                    }
                     var enriched = enrichedBase with
                     {
                         Controls = state.IsAdmin(key) ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
@@ -965,6 +1002,44 @@ public static partial class TabletWebHost
                         : Results.Json(new { resyncRequired = true });
                 },
                 context.RequestAborted);
+
+            if (recoveryAggregation is { } aggregate && currentIdentity is { } aggregateIdentity)
+            {
+                TabletFlowActionResult submitResult;
+                try
+                {
+                    submitResult = await flow.SubmitVoteAsync(
+                        aggregate.Counts,
+                        new TabletActionContext(
+                            projection!.SessionId,
+                            aggregateIdentity.Generation,
+                            projection.PhaseId,
+                            projection.Revision,
+                            aggregate.SummaryOperationId,
+                            aggregate.RoundKey),
+                        "平板投票恢复",
+                        CancellationToken.None);
+                }
+                catch
+                {
+                    coordinator.MarkAggregationFailed(aggregate.RoundKey);
+                    throw;
+                }
+
+                if (submitResult.Ok)
+                {
+                    coordinator.MarkAggregationCommitted(aggregate.RoundKey);
+                }
+                else
+                {
+                    coordinator.MarkAggregationFailed(aggregate.RoundKey);
+                    return Results.Json(
+                        new { ok = false, code = submitResult.Code, message = submitResult.Message },
+                        statusCode: submitResult.HttpStatus);
+                }
+            }
+
+            return result;
         });
 
         return app;
