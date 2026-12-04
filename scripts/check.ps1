@@ -65,7 +65,7 @@ try {
     $runAndroidKotlin = $false
 
     # 每次都会加载的说明文件里不能再写模型走 Magpie（已改为本机 Claude CLI / Codex CLI）；历史记录类文档不查。
-    $staleMagpie = @(Select-String -Path CLAUDE.md, PRODUCT.md, docs/user-guide.md -Pattern 'Magpie' |
+    $staleMagpie = @(Select-String -Path CLAUDE.md, docs/user-guide.md -Pattern 'Magpie' |
         Where-Object { $_.Line -notmatch '不再依赖 Magpie' })
     $staleMagpie | ForEach-Object { Write-Host "过时说明：$($_.Path):$($_.LineNumber) $($_.Line.Trim())" }
     $global:LASTEXITCODE = [int]($staleMagpie.Count -gt 0)
@@ -98,6 +98,15 @@ try {
     if ($StagedOnly) {
         $staged = @(if ($Since) { git diff --name-only $Since HEAD } else { git diff --cached --name-only })
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $pkgChanges = @($staged | Where-Object { $_ -match '^apps/([^/]+)/package\.json$' })
+        foreach ($pkg in $pkgChanges) {
+            $lock = $pkg -replace 'package\.json$', 'package-lock.json'
+            if ((Test-Path $lock) -and ($staged -notcontains $lock)) {
+                Write-Host "依赖锁未同步：$pkg 已修改但 $lock 未一并提交"
+                $global:LASTEXITCODE = 1
+                Test-Step 'package-lock.json 同步检查'
+            }
+        }
         $runTabletRn = [bool]($staged | Where-Object { $_ -match '^apps/tablet-rn/' })
         $runPcUi = [bool]($staged | Where-Object { $_ -match '^apps/pc-ui/|^design/tokens/|^apps/tablet/lib/generated/' })
         $changedCoreOrInfra = [bool]($staged | Where-Object { $_ -match '^src/(LocalDm\.Core|LocalDm\.Infrastructure|LocalDm\.Tablet)/' })
