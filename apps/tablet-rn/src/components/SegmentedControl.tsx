@@ -1,9 +1,15 @@
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeContext';
-import { MOTION } from '../theme/tokens';
+import { useAppReducedMotion } from '../theme/motion';
+import { FONT } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
+import { designTransition } from '../theme/designAnimation';
+import { easingSpec, timing } from '../theme/designEasing';
+import { APP_COLORS } from '../theme/appColors';
+import { alpha as designAlpha } from '../theme/design';
+import { MotionView } from '../theme/cssMotion';
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -15,28 +21,45 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   compact = false,
+  size,
+  glassy = false,
+  indicatorShadow = true,
+  testIdPrefix,
 }: {
   options: readonly SegmentOption<T>[];
   value: T;
   onChange: (v: T) => void;
   compact?: boolean;
+  size?: 'compact' | 'regular' | 'tall' | 'sheet';
+  glassy?: boolean;
+  indicatorShadow?: boolean;
+  testIdPrefix?: string;
 }) {
+  const resolvedSize = size ?? (compact ? 'compact' : 'regular');
+  const isCompact = resolvedSize === 'compact';
+  const isTall = resolvedSize === 'tall';
+  const isSheet = resolvedSize === 'sheet';
+  const trackHeight = isTall ? 56 : isSheet ? 34 : isCompact ? 36 : 40;
+  const trackPadding = isTall ? 4 : 3;
+  const indicatorHeight = isTall ? 46 : isSheet ? 28 : isCompact ? 30 : 34;
+  const itemHeight = isTall ? 46 : isSheet ? 28 : isCompact ? 30 : 34;
+  const itemPadH = isTall ? 16 : isSheet ? 14 : isCompact ? 12 : 14;
+  const itemFontSize = isTall ? 14 : isSheet ? 13 : isCompact ? 12 : 13;
   const palette = useTheme();
+  const reducedMotion = useAppReducedMotion();
   const [layouts, setLayouts] = useState<Record<string, { x: number; w: number }>>({});
-  const indX = useSharedValue(0);
-  const indW = useSharedValue(0);
+  const [indicatorInitialized, setIndicatorInitialized] = useState(false);
 
   const activeLayout = layouts[value];
   useEffect(() => {
     if (!activeLayout) return;
-    indX.value = withSpring(activeLayout.x, MOTION.bounceSpring);
-    indW.value = withSpring(activeLayout.w, MOTION.bounceSpring);
-  }, [activeLayout?.x, activeLayout?.w]);
-
-  const indicatorStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: indX.value }],
-    width: indW.value,
-  }));
+    setIndicatorInitialized(true);
+  }, [activeLayout]);
+  const indicatorMotion = designTransition(['left', 'width'], {
+    duration: [timing('common.spring380').duration, timing('common.spring380').duration],
+    timingFunction: [easingSpec('common.spring380'), easingSpec('common.spring380')],
+    reducedMotion: reducedMotion || !indicatorInitialized,
+  });
 
   const onItemLayout = (key: string) => (e: LayoutChangeEvent) => {
     const { x, width } = e.nativeEvent.layout;
@@ -52,28 +75,48 @@ export function SegmentedControl<T extends string>({
       style={[
         styles.track,
         {
-          backgroundColor: palette.high,
-          height: compact ? 36 : 40,
-          borderRadius: compact ? 18 : 20,
+          backgroundColor: isSheet ? palette.inkFaint : glassy ? palette.glassFillTop : palette.high,
+          height: trackHeight,
+          borderRadius: trackHeight / 2,
+          padding: trackPadding,
+          borderWidth: isSheet ? 0 : 1,
           borderColor: palette.glassBorder,
         },
+        glassy && Platform.OS === 'web'
+          ? ({
+              backdropFilter: 'blur(22px) saturate(1.3)',
+              WebkitBackdropFilter: 'blur(22px) saturate(1.3)',
+              boxShadow: `0 18px 50px -18px ${designAlpha(APP_COLORS.black, 0.55)}, inset 0 1px 0 ${palette.glassHighlight}`,
+            } as unknown as Record<string, unknown>)
+          : null,
       ]}
     >
       {activeLayout ? (
-        <Animated.View
+        <MotionView
           pointerEvents="none"
           style={[
             styles.indicator,
             {
               backgroundColor: palette.brass,
-              height: compact ? 30 : 34,
-              borderRadius: compact ? 15 : 17,
-              shadowColor: palette.brass,
-              shadowOpacity: 0.38,
-              shadowRadius: 10,
-              shadowOffset: { width: 0, height: 3 },
+              left: activeLayout.x,
+              width: activeLayout.w,
+              height: indicatorHeight,
+              borderRadius: indicatorHeight / 2,
+              top: isTall ? 4 : isSheet ? 3 : 2,
+              ...(isSheet && indicatorShadow && Platform.OS === 'web'
+                ? ({ boxShadow: `0 4px 12px -4px ${palette.brass}` } as unknown as Record<string, unknown>)
+                : isSheet && !indicatorShadow
+                  ? null
+                  : Platform.OS === 'web'
+                    ? ({ boxShadow: `0 4px 14px -4px ${designAlpha(palette.brass, 0.75)}` } as unknown as Record<string, unknown>)
+                    : {
+                        shadowColor: palette.brass,
+                        shadowOpacity: 0.38,
+                        shadowRadius: 10,
+                        shadowOffset: { width: 0, height: 3 },
+                      }),
             },
-            indicatorStyle,
+            indicatorMotion,
           ]}
         />
       ) : null}
@@ -82,22 +125,25 @@ export function SegmentedControl<T extends string>({
         return (
           <Pressable
             key={opt.value}
+            testID={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
             onLayout={onItemLayout(opt.value)}
             onPress={() => {
+              playSfx('tap');
               if (Platform.OS !== 'web') {
                 void Haptics.selectionAsync();
               }
               onChange(opt.value);
             }}
-            style={[styles.item, { height: compact ? 30 : 34, paddingHorizontal: compact ? 12 : 14 }]}
+            style={[styles.item, { height: itemHeight, paddingHorizontal: itemPadH }]}
           >
             <Text
               style={[
                 styles.label,
                 {
+                  fontFamily: FONT.sans,
                   color: selected ? palette.on : palette.ink2,
                   fontWeight: selected ? '600' : '400',
-                  fontSize: compact ? 12 : 13,
+                  fontSize: itemFontSize,
                 },
               ]}
             >

@@ -6,6 +6,8 @@ import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { SHAPE } from '../theme/tokens';
 import { androidGlassAlpha } from './androidLayout';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { APP_COLORS } from '../theme/appColors';
 
 let NativeGlassView: React.ComponentType<{
   style?: StyleProp<ViewStyle>;
@@ -66,13 +68,17 @@ export function GlassSurface({
   const shadowStyle: ViewStyle =
     chrome === 'none'
       ? {}
-      : {
-          shadowColor: '#000000',
-          shadowOpacity: palette.glassShadowOpacity,
-          shadowRadius: 28,
-          shadowOffset: { width: 0, height: 14 },
-          elevation: 12,
-        };
+      : Platform.OS === 'web'
+        ? ({
+            boxShadow: `0 18px 50px -18px ${designAlpha(APP_COLORS.black, 0.55)}, inset 0 1px 0 ${palette.glassHighlight}`,
+          } as unknown as ViewStyle)
+        : {
+            shadowColor: APP_COLORS.black,
+            shadowOpacity: palette.isDark ? 0.42 : 0.14,
+            shadowRadius: 28,
+            shadowOffset: { width: 0, height: 14 },
+            elevation: 12,
+          };
 
   const containerBase: ViewStyle = {
     borderRadius,
@@ -88,8 +94,8 @@ export function GlassSurface({
     const resolvedTint =
       tintColor ??
       (palette.isDark
-        ? `rgba(42, 16, 22, ${(0.22 * alpha).toFixed(2)})`
-        : `rgba(255, 251, 245, ${(0.45 * alpha).toFixed(2)})`);
+        ? designAlpha(COLORS.night.panel, 0.22 * alpha)
+        : designAlpha(COLORS.day.panel, 0.45 * alpha));
     return (
       <GlassComp
         glassEffectStyle={effectStyle}
@@ -130,11 +136,35 @@ export function GlassSurface({
       ? '255, 251, 245'
       : '255, 250, 244';
 
+  const resolvedTopFill =
+    tintColor ??
+    (Platform.OS === 'web'
+      ? glassPref === 'solid'
+        ? palette.panel
+        : glassPref === 'clear'
+          ? palette.isDark
+            ? designAlpha(COLORS.night.panel, 0.54)
+            : designAlpha(COLORS.day.panel, 0.54)
+          : palette.glassFillTop
+      : `rgba(${baseRgb}, ${Math.min(1, resolvedTop).toFixed(2)})`);
+
+  const resolvedBottomFill =
+    tintColor ??
+    (Platform.OS === 'web'
+      ? glassPref === 'solid'
+        ? palette.panel
+        : glassPref === 'clear'
+          ? palette.isDark
+            ? designAlpha(COLORS.night.panel, 0.54)
+            : designAlpha(COLORS.day.panel, 0.54)
+          : palette.glassFillBottom
+      : `rgba(${baseRgb}, ${Math.min(1, resolvedBottom).toFixed(2)})`);
+
   const webBackdropStyle: ViewStyle =
     Platform.OS === 'web' && glassPref !== 'solid'
       ? ({
-          backdropFilter: `blur(${glassPref === 'clear' ? 16 : 28}px) saturate(1.8)`,
-          WebkitBackdropFilter: `blur(${glassPref === 'clear' ? 16 : 28}px) saturate(1.8)`,
+          backdropFilter: `blur(${glassPref === 'clear' ? 14 : 22}px) saturate(1.3)`,
+          WebkitBackdropFilter: `blur(${glassPref === 'clear' ? 14 : 22}px) saturate(1.3)`,
         } as unknown as ViewStyle)
       : {};
 
@@ -150,15 +180,12 @@ export function GlassSurface({
       ) : null}
       <LinearGradient
         pointerEvents="none"
-        colors={[
-          tintColor ?? `rgba(${baseRgb}, ${Math.min(1, resolvedTop).toFixed(2)})`,
-          `rgba(${baseRgb}, ${Math.min(1, resolvedBottom).toFixed(2)})`,
-        ]}
+        colors={[resolvedTopFill, resolvedBottomFill]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
-      {chrome !== 'none' ? (
+      {chrome !== 'none' && Platform.OS !== 'web' ? (
         <View
           pointerEvents="none"
           style={[

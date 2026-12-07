@@ -1,0 +1,12 @@
+import { createRequire } from 'node:module';
+const require = createRequire('D:/2/dev/dm/apps/pc-ui/package.json');
+const { chromium } = require('@playwright/test');
+const scene = process.argv[2] ?? 't7s6';
+const browser = await chromium.launch({ executablePath: 'D:/2/dev/dm/.tools/playwright-browsers/chromium-1248/chrome-win64/chrome.exe' });
+const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE', m.text().slice(0, 400)); });
+page.on('pageerror', (e) => console.log('PAGEERROR', String(e).slice(0, 300), '\nSTACK', (e.stack ?? '').slice(0, 1500)));
+await page.goto(`http://localhost:8095/?parity=${scene}&settled=1&theme=dark`, { waitUntil: 'domcontentloaded' });
+await page.waitForTimeout(6000);
+console.log('body:', (await page.evaluate(() => document.body.innerText)).slice(0, 200).replace(/\n/g, '|'));
+await browser.close();

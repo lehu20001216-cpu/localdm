@@ -153,6 +153,7 @@ export interface SayRequestPayload {
   generation?: number;
   roleId?: string;
   attachedCardId?: string;
+  attachedCardIds?: string[];
   recordingId?: string;
   recordingSeq?: number;
 }
@@ -169,6 +170,7 @@ export interface WhisperRequestPayload {
   generation: number;
   roleId: string;
   attachedCardId?: string;
+  attachedCardIds?: string[];
 }
 
 export interface CardInspectContext {

@@ -1,7 +1,10 @@
 import { getAllPrefKeys, getPref, setPref } from './storage';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { APP_COLORS } from '../theme/appColors';
 
 export type InkTool = 'off' | 'pen' | 'highlighter' | 'eraser';
 export type PenWidthPreset = 'thin' | 'medium' | 'thick';
+export type PenColorKey = 'ink' | 'brass' | 'warn';
 
 export interface InkPoint {
   x: number;
@@ -22,6 +25,7 @@ export interface NotebookEntry {
   blockId?: string | null;
   quote?: string | null;
   createdAt?: string;
+  phaseTitle?: string | null;
 }
 
 /**
@@ -37,14 +41,22 @@ export class ReaderNotes {
   private readonly redoByPage = new Map<number, InkStroke[]>();
   private _entries: NotebookEntry[] = [];
   private _draftText = '';
+  private showcaseInMemory = false;
   private pendingWrites: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
   private draft: InkStroke | null = null;
   private draftPage: number | null = null;
+  private readonly scratchStrokes = new Map<number, InkStroke[]>();
+  private scratchDraft: InkStroke | null = null;
+  private scratchDraftPage: number | null = null;
   tool: InkTool = 'off';
   widthPreset: PenWidthPreset = 'medium';
+  penColorKey: PenColorKey = 'ink';
+  penWidthRatio = 0.45;
   highlightedBlockId: string | null = null;
+  activeNoteEntryId: string | null = null;
+  flashRimTick = 0;
   notebookVisible = false;
 
   subscribe(listener: () => void): () => void {
@@ -83,8 +95,12 @@ export class ReaderNotes {
     }
   }
 
+  setShowcaseInMemory(on: boolean): void {
+    this.showcaseInMemory = on;
+  }
+
   get isBound(): boolean {
-    return this.sessionId !== null && this.roleId !== null;
+    return this.showcaseInMemory || (this.sessionId !== null && this.roleId !== null);
   }
 
   draftFor(page: number): InkStroke | null {
@@ -120,7 +136,7 @@ export class ReaderNotes {
   }
 
   async bind(sessionId: string | null, roleId: string | null): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || this.showcaseInMemory) return;
     const nextSession = sessionId && sessionId.length > 0 ? sessionId : null;
     const nextRole = roleId && roleId.length > 0 ? roleId : null;
     if (this.sessionId === nextSession && this.roleId === nextRole) return;
@@ -163,7 +179,7 @@ export class ReaderNotes {
             pageNum,
             parsed.map((item) => ({
               tool: (item.tool as InkTool) || 'pen',
-              color: String(item.color ?? '#C0392B'),
+              color: String(item.color ?? APP_COLORS.tintC0392B),
               width: Number(item.width ?? 0.004),
               points: Array.isArray(item.points)
                 ? item.points.map((pt: { x?: unknown; y?: unknown }) => ({
@@ -217,6 +233,19 @@ export class ReaderNotes {
 
   setWidthPreset(preset: PenWidthPreset): void {
     this.widthPreset = preset;
+    this.penWidthRatio = preset === 'thin' ? 0.2 : preset === 'thick' ? 0.85 : 0.48;
+    this.notify();
+  }
+
+  setPenColorKey(key: PenColorKey): void {
+    this.penColorKey = key;
+    this.notify();
+  }
+
+  setPenWidthRatio(ratio: number): void {
+    const clamped = Math.min(1, Math.max(0.05, ratio));
+    this.penWidthRatio = clamped;
+    this.widthPreset = clamped < 0.34 ? 'thin' : clamped > 0.68 ? 'thick' : 'medium';
     this.notify();
   }
 
@@ -230,6 +259,70 @@ export class ReaderNotes {
     this.notify();
   }
 
+  triggerNoteFlash(entryId: string | null): void {
+    this.activeNoteEntryId = entryId;
+    this.flashRimTick += 1;
+    this.notify();
+  }
+
+  setPageStrokes(page: number, strokes: InkStroke[]): void {
+    this.byPage.set(page, strokes.map((s) => ({ ...s, points: [...s.points] })));
+    this.redoByPage.delete(page);
+    this.notify();
+  }
+
+  scratchStrokesFor(page: number): readonly InkStroke[] {
+    return this.scratchStrokes.get(page) ?? [];
+  }
+
+  scratchDraftFor(page: number): InkStroke | null {
+    return this.scratchDraftPage === page ? this.scratchDraft : null;
+  }
+
+  setScratchStrokes(page: number, strokes: InkStroke[]): void {
+    this.scratchStrokes.set(page, strokes.map((s) => ({ ...s, points: [...s.points] })));
+    this.notify();
+  }
+
+  beginScratchStroke(page: number, x: number, y: number, width: number, height: number, color: string): void {
+    const pt = this.normalize(x, y, width, height);
+    this.scratchDraftPage = page;
+    this.scratchDraft = {
+      tool: 'pen',
+      color,
+      width: 0.0045,
+      points: [pt],
+    };
+    this.notify();
+  }
+
+  extendScratchStroke(x: number, y: number, width: number, height: number): void {
+    if (!this.scratchDraft) return;
+    const pt = this.normalize(x, y, width, height);
+    const last = this.scratchDraft.points[this.scratchDraft.points.length - 1]!;
+    if (Math.abs(pt.x - last.x) + Math.abs(pt.y - last.y) < 0.001) return;
+    this.scratchDraft = {
+      ...this.scratchDraft,
+      points: [...this.scratchDraft.points, pt],
+    };
+    this.notify();
+  }
+
+  endScratchStroke(): void {
+    if (!this.scratchDraft || this.scratchDraftPage == null) return;
+    const list = this.scratchStrokes.get(this.scratchDraftPage) ?? [];
+    list.push(this.scratchDraft);
+    this.scratchStrokes.set(this.scratchDraftPage, list);
+    this.scratchDraft = null;
+    this.scratchDraftPage = null;
+    this.notify();
+  }
+
+  seedEntries(entries: NotebookEntry[]): void {
+    this._entries = entries.map((e) => ({ ...e }));
+    this.notify();
+  }
+
   private normalize(x: number, y: number, width: number, height: number): InkPoint {
     const w = Math.max(width, 1);
     const h = Math.max(height, 1);
@@ -240,8 +333,19 @@ export class ReaderNotes {
   }
 
   private strokeWidthFactor(): number {
-    const base = this.widthPreset === 'thin' ? 0.0025 : this.widthPreset === 'thick' ? 0.007 : 0.0042;
-    return this.tool === 'highlighter' ? base * 5.0 : base;
+    const base = 0.0032 + this.penWidthRatio * 0.0068;
+    return this.tool === 'highlighter' ? base * 7.0 : base;
+  }
+
+  private strokeColorValue(): string {
+    if (this.tool === 'highlighter') {
+      if (this.penColorKey === 'brass') return designAlpha(COLORS.night.brass, 0.42);
+      if (this.penColorKey === 'warn') return designAlpha(APP_COLORS.tintE79A8B, 0.42);
+      return designAlpha(APP_COLORS.tintB48C50, 0.32);
+    }
+    if (this.penColorKey === 'brass') return APP_COLORS.tintC49545;
+    if (this.penColorKey === 'warn') return APP_COLORS.tintD96B5A;
+    return APP_COLORS.tint261718;
   }
 
   beginStroke(page: number, x: number, y: number, width: number, height: number): void {
@@ -254,7 +358,7 @@ export class ReaderNotes {
     this.draftPage = page;
     this.draft = {
       tool: this.tool,
-      color: this.tool === 'highlighter' ? 'rgba(244, 208, 63, 0.45)' : '#C0392B',
+      color: this.strokeColorValue(),
       width: this.strokeWidthFactor(),
       points: [pt],
     };
@@ -336,17 +440,21 @@ export class ReaderNotes {
   }
 
   private savePage(page: number): void {
-    if (!this.isBound) return;
+    if (!this.isBound || this.showcaseInMemory) return;
     this.scheduleWrite(this.pageKey(page), JSON.stringify(this.byPage.get(page) ?? []));
   }
 
-  addText(text: string, page: number): void {
+  addText(text: string, page: number, phaseTitle?: string | null): void {
     if (!this.isBound || text.trim().length === 0) return;
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
     const entry: NotebookEntry = {
       id: `${Date.now()}-${++this.entryIndex}`,
       page,
       text: text.trim(),
-      createdAt: new Date().toISOString(),
+      createdAt: `${hh}:${mm}`,
+      phaseTitle: phaseTitle ?? undefined,
     };
     this._entries = [entry, ...this._entries];
     this.notify();
@@ -376,7 +484,7 @@ export class ReaderNotes {
   }
 
   private saveNotebook(): void {
-    if (!this.isBound) return;
+    if (!this.isBound || this.showcaseInMemory) return;
     this.scheduleWrite(this.scopeKey('notebook'), JSON.stringify(this._entries));
   }
 }

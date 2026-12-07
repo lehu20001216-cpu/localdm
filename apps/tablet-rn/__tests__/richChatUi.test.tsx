@@ -108,6 +108,13 @@ jest.mock('react-native-reanimated', () => {
     cancelAnimation: () => {},
   };
 });
+jest.mock('react-native-svg', () => {
+  const React = require('react');
+  const box = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
+  const shape = () => React.createElement('div');
+  const Svg = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
+  return { __esModule: true, default: Svg, Circle: shape, Path: shape, Rect: shape, G: box };
+});
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
@@ -335,7 +342,7 @@ describe('Rich Chat UI 组件与页面', () => {
     });
 
     expect(container.textContent).toContain('只给甲的录音');
-    expect(container.textContent).toContain('请戴耳机收听');
+    expect(container.textContent).toContain('请佩戴耳机收听');
     const play = container.querySelector('button[aria-label="播放这段音频"]') as HTMLButtonElement | null;
     expect(play).not.toBeNull();
     await act(async () => {
@@ -433,7 +440,7 @@ describe('Rich Chat UI 组件与页面', () => {
         />,
       );
     });
-    expect(container.textContent).toContain('已过期或无法读取');
+    expect(container.textContent).toContain('语音已过期');
   }));
 
   test('公屏玩家原声渲染同款胶囊，但不提示戴耳机也不回报已听完', withDom(async (container, root) => {
@@ -462,7 +469,7 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(container.textContent).toContain('甲 的原声');
     expect(container.textContent).toContain('【甲】我先说一句');
     expect(container.textContent).toContain('0:13');
-    expect(container.textContent).not.toContain('请戴耳机收听');
+    expect(container.textContent).not.toContain('请佩戴耳机收听');
     expect(container.textContent).not.toContain('仅你可听');
     expect(post).not.toHaveBeenCalled();
   }));
@@ -590,6 +597,7 @@ describe('Rich Chat UI 组件与页面', () => {
     });
 
     // 打开线索引用选择器（只含可用线索，不含未分发卡）
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')?.click(); });
     const attachBtn = container.querySelector('button[aria-label="引用线索"]') as HTMLButtonElement;
     await act(async () => {
       attachBtn.click();
@@ -601,7 +609,11 @@ describe('Rich Chat UI 组件与页面', () => {
     await act(async () => {
       pickCard2.click();
     });
-    expect(container.textContent).toContain('引用：窗台水迹');
+    const confirmAttach = container.querySelector('button[aria-label="附上"]') as HTMLButtonElement;
+    await act(async () => {
+      confirmAttach.click();
+    });
+    expect(container.textContent).toContain('窗台水迹');
 
     await act(async () => {
       latestOnChangeText?.('这处水迹怎么解释？');
@@ -615,7 +627,7 @@ describe('Rich Chat UI 组件与页面', () => {
       asAll: false,
       attachedCardId: 'card-2',
     });
-    expect(container.textContent).not.toContain('引用：窗台水迹');
+    expect(container.querySelector('button[aria-label="移除引用 窗台水迹"]')).toBeNull();
   }));
 
   test('只有识别成功的待发送原声会附加，发送失败可重试且成功后清理', withDom(async (container, root) => {
@@ -652,7 +664,9 @@ describe('Rich Chat UI 组件与页面', () => {
       expect(stop).not.toBeNull();
       await act(async () => {
         stop?.click();
-        await new Promise((resolve) => setTimeout(resolve, 240));
+        // 识别结果的逐字淡入在 jsdom 里每 tick 的渲染开销约 32ms（原生 20ms），
+        // 7 tick 连同上传链约需 250ms，故留 600ms 余量；断言本身未放宽。
+        await new Promise((resolve) => setTimeout(resolve, 600));
       });
     };
     const send = async () => {
@@ -786,6 +800,7 @@ describe('Rich Chat UI 组件与页面', () => {
       root.render(<WhisperScreen />);
     });
 
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')?.click(); });
     const attachBtn = container.querySelector('button[aria-label="引用线索"]') as HTMLButtonElement;
     await act(async () => {
       attachBtn.click();
@@ -794,7 +809,10 @@ describe('Rich Chat UI 组件与页面', () => {
     await act(async () => {
       pickCard1.click();
     });
-    expect(container.textContent).toContain('引用：书房记事');
+    await act(async () => {
+      (container.querySelector('button[aria-label="附上"]') as HTMLButtonElement).click();
+    });
+    expect(container.textContent).toContain('书房记事');
 
     await act(async () => {
       latestOnChangeText?.('这张记事对我有什么含义？');
@@ -807,7 +825,7 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(mockApp.whisper).toHaveBeenCalledWith('这张记事对我有什么含义？', {
       attachedCardId: 'card-1',
     });
-    expect(container.textContent).not.toContain('引用：书房记事');
+    expect(container.querySelector('button[aria-label="移除引用 书房记事"]')).toBeNull();
   }));
 
   test('公私聊草稿和各自线索引用在切到资料页后保留', withDom(async (container, root) => {
@@ -830,23 +848,27 @@ describe('Rich Chat UI 组件与页面', () => {
 
     await act(async () => { root.render(<DraftHarness section="talk" />); });
     await act(async () => { latestOnChangeText?.('公聊草稿'); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')?.click(); });
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="引用线索"]')?.click(); });
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="引用 窗台水迹"]')?.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="附上"]')?.click(); });
 
     await act(async () => { root.render(<DraftHarness section="info" />); });
     await act(async () => { root.render(<DraftHarness section="whisper" />); });
     await act(async () => { latestOnChangeText?.('私聊草稿'); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')?.click(); });
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="引用线索"]')?.click(); });
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="引用 书房记事"]')?.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="附上"]')?.click(); });
 
     await act(async () => { root.render(<DraftHarness section="info" />); });
     await act(async () => { root.render(<DraftHarness section="talk" />); });
     expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('公聊草稿');
-    expect(container.textContent).toContain('引用：窗台水迹');
+    expect(container.textContent).toContain('窗台水迹');
 
     await act(async () => { root.render(<DraftHarness section="whisper" />); });
     expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('私聊草稿');
-    expect(container.textContent).toContain('引用：书房记事');
+    expect(container.textContent).toContain('书房记事');
   }));
 
   test('私聊离线时保留输入并禁用发送', withDom(async (container, root) => {
@@ -859,12 +881,14 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(input?.disabled).toBe(false);
     expect(input?.value).toBe('离线私聊草稿');
     expect(send?.disabled).toBe(true);
-    expect(container.textContent).toContain('离线草稿，连接恢复后可发送');
+    // 设计稿 t6s8 离线私聊：输入框占位仍是「只对主持人说…」，离线提示走输入栏上方的独立提示行。
+    expect(input?.placeholder).toBe('只对主持人说…');
+    expect(container.textContent).toContain('离线草稿');
     await act(async () => { send?.click(); });
     expect(mockApp.whisper).not.toHaveBeenCalled();
   }));
 
-  test('长公聊底部提供跳转到私密提交的入口', withDom(async (container, root) => {
+  test('私密提交以设计稿的聚焦半屏浮层展示，不再需要滚动跳转入口', withDom(async (container, root) => {
     const base = createAppMock();
     const api = {
       readSubmissions: jest.fn(async () => ({
@@ -888,10 +912,9 @@ describe('Rich Chat UI 组件与页面', () => {
       root.render(<TalkScreen />);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    const shortcut = container.querySelector<HTMLButtonElement>('button[aria-label="跳转到私密提交"]');
-    expect(shortcut).not.toBeNull();
-    await act(async () => { shortcut?.click(); });
-    expect(mockScrollTo).toHaveBeenCalledWith({ y: 88, animated: true });
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="跳转到私密提交"]')).toBeNull();
+    expect(container.textContent).toContain('私密简答');
+    expect(container.textContent).toContain('秘密回答');
   }));
 
   test('TalkScreen 「要提示」按钮在认领且空闲时触发并提示反馈，忙碌或未认领时禁用', withDom(async (container, root) => {
@@ -900,6 +923,7 @@ describe('Rich Chat UI 组件与页面', () => {
       root.render(<TalkScreen />);
     });
 
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')?.click(); });
     const hintBtn = container.querySelector('button[aria-label="要提示"]') as HTMLButtonElement;
     expect(hintBtn).not.toBeNull();
     expect(hintBtn.disabled).toBe(false);
@@ -915,6 +939,9 @@ describe('Rich Chat UI 组件与页面', () => {
     await act(async () => {
       root.render(<TalkScreen />);
     });
+    if (!container.querySelector('button[aria-label="要提示"]')) {
+      await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')?.click(); });
+    }
     const busyHintBtn = container.querySelector('button[aria-label="要提示"]') as HTMLButtonElement;
     expect(busyHintBtn.disabled).toBe(true);
     const busyInput = container.querySelector<HTMLInputElement>('input');
@@ -929,6 +956,9 @@ describe('Rich Chat UI 组件与页面', () => {
     await act(async () => {
       root.render(<TalkScreen />);
     });
+    if (!container.querySelector('button[aria-label="要提示"]')) {
+      await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')?.click(); });
+    }
     const unClaimedHintBtn = container.querySelector('button[aria-label="要提示"]') as HTMLButtonElement;
     expect(unClaimedHintBtn.disabled).toBe(true);
   }));

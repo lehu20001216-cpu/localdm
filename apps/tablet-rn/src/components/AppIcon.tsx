@@ -127,17 +127,19 @@ if (Platform.OS === 'ios') {
 export function AppIcon({
   name,
   size = 18,
-  color = '#F6EBDD',
+  color = COLORS.night.ink,
+  strokeWidth = 2,
   preferNativeSymbol = false,
 }: {
   name: IconName;
   size?: number;
   color?: string;
+  strokeWidth?: number;
   preferNativeSymbol?: boolean;
 }) {
   const symbol = SF_SYMBOLS[name];
   const androidName = Platform.OS === 'android' && symbol ? ANDROID_SF_SYMBOLS[symbol] ?? name : name;
-  const svgFallback = renderSvgIcon(androidName, size, color);
+  const svgFallback = renderSvgIcon(androidName, size, color, strokeWidth);
   if (preferNativeSymbol && Platform.OS === 'ios' && SymbolViewComp && SF_SYMBOLS[name]) {
     const Comp = SymbolViewComp;
     return <Comp name={SF_SYMBOLS[name]!} size={size} tintColor={color} fallback={svgFallback} />;
@@ -145,10 +147,10 @@ export function AppIcon({
   return svgFallback;
 }
 
-function renderSvgIcon(name: IconName, size: number, color: string) {
+function renderSvgIcon(name: IconName, size: number, color: string, strokeWidth = 2) {
   const common = {
     stroke: color,
-    strokeWidth: 2,
+    strokeWidth,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
     fill: 'none',
@@ -345,3 +347,5 @@ function renderSvgIcon(name: IconName, size: number, color: string) {
     </Svg>
   );
 }
+
+import { COLORS } from '../theme/design';

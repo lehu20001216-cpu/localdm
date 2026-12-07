@@ -35,8 +35,7 @@ export interface Ctx {
   cx: number;
   cy: number;
   paper: SkImage;
-  wax: SkImage;
-  r: { page: SkRect; paperSrc: SkRect; waxSrc: SkRect; waxDst: SkRect };
+  r: { page: SkRect; paperSrc: SkRect };
   p: Paints;
   mf: { b2: SkMaskFilter; b3: SkMaskFilter; b5: SkMaskFilter; b14: SkMaskFilter };
   white: Float32Array;
@@ -230,13 +229,12 @@ export function glowAt(canvas: SkCanvas, c: Ctx, sh: SkShader, x: number, y: num
   canvas.restore();
 }
 
-/** 封页（纸面 + 火漆印） */
-export function drawSeal(canvas: SkCanvas, c: Ctx, alpha: number, bright: boolean, wax: boolean) {
+/** 封页（纸面） */
+export function drawSeal(canvas: SkCanvas, c: Ctx, alpha: number, bright: boolean) {
   'worklet';
   const p = bright ? c.p.bright : c.p.img;
   p.setAlphaf(alpha);
   canvas.drawImageRect(c.paper, c.r.paperSrc, c.r.page, p);
-  if (wax) canvas.drawImageRect(c.wax, c.r.waxSrc, c.r.waxDst, p);
 }
 
 /** 粒子 / 泛光 / 冲击波，t 为有效时间轴 ms */

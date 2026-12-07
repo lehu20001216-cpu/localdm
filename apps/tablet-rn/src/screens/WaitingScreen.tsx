@@ -1,186 +1,837 @@
-import React, { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import Animated, {
   Easing,
+  useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import { AppIcon } from '../components/AppIcon';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Circle } from 'react-native-svg';
 import { GlassSurface } from '../components/GlassSurface';
+import { DesignSweepLayer } from '../components/DesignOverlayLayers';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
+import { designAnimation, designRuleFor, designTransition } from '../theme/designAnimation';
+import { designSweepAnimation } from '../theme/designEquivalents';
+import { MotionView } from '../theme/cssMotion';
+import { useAppReducedMotion } from '../theme/motion';
+import { FONT } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { easingSpec, timing } from '../theme/designEasing';
+import { APP_COLORS } from '../theme/appColors';
+import { APP_MOTION } from '../theme/appMotion';
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
+interface WaitingPeer {
+  id: string;
+  badge: string;
+  label: string;
+  isMe: boolean;
+}
+
+const PREP_CATEGORIES = ['角色本', '线索卡', '手册', '真相'] as const;
+const RING_R = 9;
+const RING_CIRC = 2 * Math.PI * RING_R; // ~56.55
 
 export function WaitingScreen() {
   const app = useAppState();
   const palette = useTheme();
+  const reducedMotion = useAppReducedMotion();
+  const { width: winW } = useWindowDimensions();
+  const isPortrait = winW < 900;
+
   const preparing = app.stage === 'preparing';
+  const [confirmSwap, setConfirmSwap] = useState(false);
 
-  const pulse = useSharedValue(0.65);
+  // sH 主持人开本揭晓态：由真实快照（storyState 变为 Ready）驱动
+  const [storyOpened, setStoryOpened] = useState(false);
+  const [prepReady, setPrepReady] = useState(() => app.showDemoMode && app.readerCache.complete);
+
+  const storyReady = app.catalog.storyState === 'Ready' && Boolean(app.catalog.storyTitle);
   useEffect(() => {
-    pulse.value = withRepeat(
-      withTiming(1, { duration: 2200, easing: Easing.inOut(Easing.ease) }),
-      -1,
-      true,
+    if (storyReady) setStoryOpened(true);
+  }, [storyReady]);
+
+  const isOpened = storyOpened;
+  const isPrepReady = prepReady;
+
+  // 左上角指示灯呼吸：设计稿 `#sH .conn i` 的 `b1tab_bre`（2.4s，50% 放大到 1.15）
+  const dotMotion = designAnimation('b1tab_bre', '#sH .conn i', { reducedMotion });
+
+  // 三圈波纹 + 中心光核：设计稿 `#sH .orb i` 的 `b1tab_wave2`（4s，延迟 0 / 1.33s / 2.66s）
+  // 与 `#sH .orb b` 的 `b1tab_bre`（3.2s），全部来自同一份 @keyframes 原文。
+  const ringMotion = [
+    designAnimation('b1tab_wave2', '#sH .orb i', { reducedMotion }),
+    designAnimation('b1tab_wave2', '#sH .orb i:nth-child(2)', { reducedMotion }),
+    designAnimation('b1tab_wave2', '#sH .orb i:nth-child(3)', { reducedMotion }),
+  ];
+  const orbCoreMotion = designAnimation('b1tab_bre', '#sH .orb b', { reducedMotion });
+
+  // 开本：设计稿 `#sH.open .orb` 的 `transition:transform 1.2s cubic-bezier(.6,0,.2,1),opacity 1.2s`
+  const orbExitMotion = designTransition(['transform', 'opacity'], {
+    duration: [1200, 1200],
+    timingFunction: [[0.6, 0, 0.2, 1], 'linear'],
+    reducedMotion,
+  });
+  // `#sH.open .msg, #sH.open .others { opacity:0; transform:translateY(-14px) }`（transition .5s）
+  const msgExitMotion = designTransition(['transform', 'opacity'], {
+    duration: [500, 500],
+    timingFunction: ['ease', 'ease'],
+    reducedMotion,
+  });
+
+  const orbExitStyle = isOpened
+    ? { opacity: 0, transform: [{ scale: 9 }], ...orbExitMotion }
+    : { opacity: 1, transform: [{ scale: 1 }], ...orbExitMotion };
+  const msgExitStyle = isOpened
+    ? { opacity: 0, transform: [{ translateY: -14 }], ...msgExitMotion }
+    : { opacity: 1, transform: [{ translateY: 0 }], ...msgExitMotion };
+
+  const revealTiming = timing('common.settle1200');
+  const revealDelay = APP_MOTION.ringEnter.duration;
+  const bookRevealMotion = isOpened
+    ? designTransition(['transform', 'opacity'], {
+        duration: [revealTiming.duration, revealTiming.duration],
+        timingFunction: [easingSpec('common.settle1200'), easingSpec('common.settle1200')],
+        delay: [revealDelay, revealDelay],
+        reducedMotion,
+      })
+    : null;
+  const bookBlurStyle =
+    Platform.OS === 'web' && !reducedMotion
+      ? ({
+          filter: isOpened ? 'blur(0px)' : 'blur(10px)',
+        } as unknown as Record<string, unknown>)
+      : null;
+  const bookBlurMotion = Platform.OS === 'web' && isOpened
+    ? designTransition(['filter'], {
+        duration: [revealTiming.duration],
+        timingFunction: [easingSpec('common.settle1200')],
+        delay: [revealDelay],
+        reducedMotion,
+      })
+    : null;
+
+  // 已连上的平板胶囊列表
+  const deviceList = app.catalog.devices ?? [];
+  const peers: WaitingPeer[] =
+    deviceList.length > 0
+      ? deviceList.slice(0, 6).map((d) => ({
+          id: d.id,
+          badge: d.isSelf ? '你' : d.label.replace(/^[0-9]+号\s*·\s*/, '').slice(0, 1) || '客',
+          label: d.label.replace(/^[0-9]+号\s*·\s*/, ''),
+          isMe: d.isSelf,
+        }))
+      : [{ id: 'self', badge: '你', label: '我的 iPad', isMe: true }];
+
+  // 已连上的同伴胶囊：按设计稿 500 + i*700ms 依次弹入（500ms cubic-bezier(.25,1.5,.4,1)）
+  const [visiblePeerCount, setVisiblePeerCount] = useState<number>(() =>
+    reducedMotion ? peers.length : 0);
+  useEffect(() => {
+    if (reducedMotion) {
+      setVisiblePeerCount(peers.length);
+      return undefined;
+    }
+    setVisiblePeerCount(0);
+    const timers = peers.map((_, index) =>
+      setTimeout(() => {
+        setVisiblePeerCount(index + 1);
+        if (index > 0) playSfx('tap');
+      }, 500 + index * 700));
+    return () => timers.forEach(clearTimeout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [peers.length, reducedMotion]);
+
+  const shownPeers = peers.slice(0, visiblePeerCount);
+
+  // t1s3 分类环进度（0..4 完成阶段）
+  const [prepStage, setPrepStage] = useState<number>(isPrepReady ? 4 : 0);
+  useEffect(() => {
+    if (!preparing) return;
+    if (reducedMotion || isPrepReady) {
+      setPrepStage(4);
+      setPrepReady(true);
+      return;
+    }
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const delays = [450, 1250, 2050, 2850];
+    delays.forEach((ms, i) => {
+      timers.push(
+        setTimeout(() => {
+          setPrepStage((prev) => Math.max(prev, i + 0.5));
+        }, ms),
+      );
+      timers.push(
+        setTimeout(() => {
+          setPrepStage(i + 1);
+          playSfx('tap');
+        }, ms + 820),
+      );
+    });
+    timers.push(
+      setTimeout(() => {
+        setPrepReady(true);
+        playSfx('done');
+      }, 4100),
     );
-  }, [pulse]);
+    return () => timers.forEach(clearTimeout);
+  }, [isPrepReady, preparing, reducedMotion]);
 
-  const lampStyle = useAnimatedStyle(() => ({
-    opacity: pulse.value,
-    transform: [{ scale: 0.92 + 0.1 * pulse.value }],
-  }));
+  const sidePad = isPortrait ? 24 : 36;
+  const topPad = isPortrait ? 24 : 36;
 
-  const statusText = app.online
-    ? `已连上 ${app.serverAddress}`
-    : `正在连接 ${app.serverAddress}…`;
+  if (preparing) {
+    const heroTop = isPrepReady ? 236 : 296;
+    const sweepRule = designRuleFor('t1Sweep');
+    const titleSweep = sweepRule
+      ? designSweepAnimation(1.1, -0.1, {
+          duration: sweepRule.duration,
+          easing: sweepRule.easing,
+          delay: sweepRule.delay,
+          iterations: sweepRule.iterations,
+          direction: sweepRule.direction,
+          fillMode: sweepRule.fillMode,
+          reducedMotion,
+        })
+      : null;
 
-  const titleText = !app.online
-    ? '正在连接主持电脑'
-    : preparing
-      ? `《${app.catalog.storyTitle}》材料准备中`
-      : '等主持人打开剧本';
+    return (
+      <View style={styles.root}>
+        <View style={[styles.t1Bar, { left: sidePad, right: sidePad, top: topPad, gap: 10 }]}>
+          <GlassSurface borderRadius={999} style={styles.connPill}>
+            <View style={styles.connInner}>
+              <MotionView style={[styles.connDot, { backgroundColor: palette.brass }, dotMotion]} />
+              <Text style={[styles.connText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                已连上 {(app.serverAddress || '192.168.1.20').replace(/:\d+$/, '')}
+              </Text>
+            </View>
+          </GlassSurface>
+          <Pressable onPress={() => { playSfx('tap'); void app.disconnect(); }}>
+            <GlassSurface borderRadius={999} style={styles.connPill}>
+              <View style={styles.connInner}>
+                <Text style={[styles.connText, { color: palette.ink2, fontFamily: FONT.sans }]}>换电脑</Text>
+              </View>
+            </GlassSurface>
+          </Pressable>
+        </View>
 
-  const detailText =
-    !app.online && app.reconnectAttempt === 0
-      ? `正在连 ${app.serverAddress}…`
-      : !app.online
-        ? app.linkFailureText
-        : preparing
-          ? '线索卡和角色本正在整理，几秒后自动进入选角色。'
-          : '电脑上一打开剧本，这里会自动变成选角色，不用做任何事。';
+        <View style={[styles.prepHero, { top: heroTop }]}>
+          <Text style={[styles.kicker, { color: palette.brass, fontFamily: FONT.sans }]}>
+            {isPrepReady ? '材料已齐' : '正在整理材料'}
+          </Text>
+          <View style={styles.btitleSweepWrap}>
+            <Text style={[styles.btitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+              {app.catalog.storyTitle || '雨停之前'}
+            </Text>
+            <DesignSweepLayer
+              animation={titleSweep}
+              colors={[
+                'transparent',
+                designAlpha(palette.brass, 0.18),
+                designAlpha(palette.brass, 0.58),
+                designAlpha(palette.brass, 0.18),
+                'transparent',
+              ]}
+              width="100%"
+              skew="-12deg"
+              style={[styles.btitleSweep, Platform.OS === 'web' && isPrepReady ? { opacity: 0 } : null]}
+            />
+          </View>
+
+          <View style={styles.catsRow}>
+            {PREP_CATEGORIES.map((cat, idx) => {
+              const catDone = prepStage >= idx + 1;
+              const catActive = !catDone && prepStage >= idx + 0.5;
+              return (
+                <CategoryRingPill
+                  key={cat}
+                  label={cat}
+                  active={catActive}
+                  done={catDone}
+                  reducedMotion={reducedMotion}
+                />
+              );
+            })}
+          </View>
+
+          {isPrepReady ? (
+            <Pressable
+              onPress={() => {
+                playSfx('tap');
+                app.enterRolePick();
+              }}
+              style={[
+                styles.heroCta,
+                {
+                  backgroundColor: palette.brass,
+                  marginTop: 44,
+                  paddingHorizontal: 36,
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      boxShadow: `0 6px 20px -6px ${palette.isDark ? designAlpha(COLORS.night.brass, 0.75) : designAlpha(COLORS.night.accent, 0.65)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
+                    } as unknown as Record<string, unknown>)
+                  : {},
+              ]}
+            >
+              <Text style={[styles.heroCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
+                去选角色
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
-        <GlassSurface borderRadius={18} style={styles.statusChip}>
-          <View style={styles.statusInner}>
-            <View
-              style={[
-                styles.dot,
-                { backgroundColor: app.online ? palette.ok : palette.brass },
-              ]}
-            />
-            <Text style={[styles.statusLabel, { color: palette.ink2 }]} numberOfLines={1}>
-              {statusText}
-            </Text>
-          </View>
-        </GlassSurface>
-
-        <Pressable onPress={() => void app.disconnect()}>
-          <GlassSurface borderRadius={18} style={styles.swapChip}>
-            <Text style={[styles.swapLabel, { color: palette.ink }]}>换电脑</Text>
+      {/* 左上连接小胶囊 */}
+      <View style={[styles.connWrap, { left: sidePad, top: topPad }]}>
+        <Pressable
+          onPress={() => {
+            playSfx('tap');
+            setConfirmSwap((v) => !v);
+          }}
+        >
+          <GlassSurface borderRadius={999} style={styles.connPill}>
+            <View style={styles.connInner}>
+              <MotionView
+                style={[
+                  styles.connDot,
+                  { backgroundColor: app.online ? palette.brass : palette.warn },
+                  dotMotion,
+                ]}
+              />
+              <Text style={[styles.connText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                {app.online ? '已连主持电脑' : `正在重连 ${app.serverAddress}`}
+              </Text>
+            </View>
           </GlassSurface>
         </Pressable>
-      </View>
-
-      <View style={styles.center}>
-        <Animated.View
-          style={[
-            styles.lampHalo,
-            {
-              backgroundColor: palette.glow,
-              borderColor: palette.brass,
-              shadowColor: palette.brass,
-            },
-            lampStyle,
-          ]}
-        >
-          <AppIcon name="book" size={38} color={palette.brass} />
-        </Animated.View>
-
-        <Text style={[styles.title, { color: palette.ink }]}>{titleText}</Text>
-        <Text style={[styles.detail, { color: palette.ink2 }]}>{detailText}</Text>
-
-        {preparing && app.online ? (
-          <View style={[styles.progressTrack, { backgroundColor: palette.line }]}>
-            <View style={[styles.progressFill, { backgroundColor: palette.brass }]} />
-          </View>
+        {confirmSwap ? (
+          <Pressable
+            onPress={() => {
+              playSfx('tap');
+              void app.disconnect();
+            }}
+          >
+            <GlassSurface borderRadius={999} style={[styles.connPill, { marginLeft: 8 }]}>
+              <View style={styles.connInner}>
+                <Text style={[styles.connText, { color: palette.ink, fontFamily: FONT.sans }]}>换电脑</Text>
+              </View>
+            </GlassSurface>
+          </Pressable>
         ) : null}
       </View>
+
+      {/* 等待态：三圈波纹 + 中心呼吸金光核 */}
+      <MotionView
+        pointerEvents="none"
+        style={[styles.orbWrap, orbExitStyle]}
+      >
+        <MotionView
+          style={[
+            styles.orbRing,
+            {
+              borderColor: palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.45),
+            },
+            ringMotion[0],
+          ]}
+        />
+        <MotionView
+          style={[
+            styles.orbRing,
+            {
+              borderColor: palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.45),
+            },
+            ringMotion[1],
+          ]}
+        />
+        <MotionView
+          style={[
+            styles.orbRing,
+            {
+              borderColor: palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.45),
+            },
+            ringMotion[2],
+          ]}
+        />
+        <MotionView
+          style={[
+            styles.orbCoreWrap,
+            orbCoreMotion,
+            Platform.OS === 'web'
+              ? ({
+                  boxShadow: `0 0 50px ${palette.isDark ? designAlpha(COLORS.night.brass, 0.70) : designAlpha(COLORS.night.accent, 0.55)}`,
+                } as unknown as Record<string, unknown>)
+              : {
+                  shadowColor: palette.brass,
+                  shadowOpacity: 0.7,
+                  shadowRadius: 25,
+                  shadowOffset: { width: 0, height: 0 },
+                },
+          ]}
+        >
+          <LinearGradient
+            colors={[APP_COLORS.tintFFF5DF, palette.brass, palette.isDark ? designAlpha(COLORS.night.brass, 0.35) : designAlpha(COLORS.night.accent, 0.35)]}
+            locations={[0, 0.45, 1]}
+            start={{ x: 0.35, y: 0.3 }}
+            end={{ x: 0.85, y: 0.9 }}
+            style={styles.orbCoreGrad}
+          />
+        </MotionView>
+      </MotionView>
+
+      {/* 等待标题 */}
+      <MotionView pointerEvents="none" style={[styles.msgWrap, msgExitStyle]}>
+        <Text style={[styles.msgTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+          {app.online ? '等主持人打开剧本' : '正在连接主持电脑'}
+        </Text>
+      </MotionView>
+
+      {/* 下方已连上同伴气泡 */}
+      <MotionView pointerEvents="none" style={[styles.peersWrap, msgExitStyle]}>
+        {shownPeers.map((peer) => (
+          <PeerPill key={peer.id} peer={peer} reducedMotion={reducedMotion} />
+        ))}
+      </MotionView>
+
+      {/* 主持人开本揭晓态（sH.open） */}
+      <MotionView
+        testID="waiting-book-reveal"
+        pointerEvents={isOpened ? 'auto' : 'none'}
+        style={[
+          styles.bookReveal,
+          { opacity: isOpened ? 1 : 0, transform: [{ scale: isOpened ? 1 : 0.94 }] },
+          bookRevealMotion,
+        ]}
+      >
+        <MotionView style={[styles.bookRevealInner, bookBlurStyle, bookBlurMotion]}>
+          <Text style={[styles.bookKicker, { color: palette.brass, fontFamily: FONT.sans }]}>
+            主持人打开了
+          </Text>
+          <Text style={[styles.bookTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+            {app.catalog.storyTitle || '雨停之前'}
+          </Text>
+          <Text style={[styles.bookMeta, { color: palette.ink3, fontFamily: FONT.sans }]}>
+            {app.catalog.roles.length || 6} 人 · 约 240 分钟
+          </Text>
+          <Pressable
+            testID="waiting-go-pick-role"
+            onPress={() => {
+              playSfx('tap');
+              setStoryOpened(false);
+              app.enterRolePick();
+            }}
+            style={({ pressed }) => [
+              styles.heroCta,
+              {
+                backgroundColor: palette.brass,
+                transform: [{ scale: pressed ? 0.95 : 1 }],
+              },
+              Platform.OS === 'web'
+                ? ({
+                    boxShadow: `0 6px 20px -6px ${palette.isDark ? designAlpha(COLORS.night.brass, 0.75) : designAlpha(COLORS.night.accent, 0.65)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
+                  } as unknown as Record<string, unknown>)
+                : {
+                    shadowColor: palette.brass,
+                    shadowOpacity: 0.65,
+                    shadowRadius: 16,
+                    shadowOffset: { width: 0, height: 6 },
+                  },
+            ]}
+          >
+            <Text style={[styles.heroCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
+              去选角色
+            </Text>
+          </Pressable>
+        </MotionView>
+      </MotionView>
     </View>
+  );
+}
+
+function PeerPill({ peer, reducedMotion }: { peer: WaitingPeer; reducedMotion: boolean }) {
+  const palette = useTheme();
+  const enter = useSharedValue(reducedMotion ? 1 : 0);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      enter.value = 1;
+      return;
+    }
+    enter.value = withTiming(1, timing('common.landSoft'));
+  }, [enter, reducedMotion]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: enter.value,
+    transform: [
+      { translateY: (1 - enter.value) * 10 },
+      { scale: 0.9 + 0.1 * enter.value },
+    ],
+  }));
+
+  return (
+    <Animated.View style={animStyle}>
+      <GlassSurface borderRadius={999} style={styles.peerPill}>
+        <View style={styles.peerInner}>
+          <View
+            style={[
+              styles.peerAvatar,
+              {
+                backgroundColor: peer.isMe
+                  ? palette.brass
+                  : palette.isDark
+                    ? designAlpha(COLORS.night.ink, 0.12)
+                    : designAlpha(COLORS.night.text, 0.12),
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.peerAvatarText,
+                {
+                  color: peer.isMe ? palette.on : palette.ink,
+                  fontFamily: FONT.sans,
+                },
+              ]}
+            >
+              {peer.badge}
+            </Text>
+          </View>
+          <Text style={[styles.peerName, { color: palette.ink2, fontFamily: FONT.sans }]}>
+            {peer.label}
+          </Text>
+        </View>
+      </GlassSurface>
+    </Animated.View>
+  );
+}
+
+function CategoryRingPill({
+  label,
+  active,
+  done,
+  reducedMotion,
+}: {
+  label: string;
+  active: boolean;
+  done: boolean;
+  reducedMotion: boolean;
+}) {
+  const palette = useTheme();
+  const ringProg = useSharedValue(done ? 1 : 0);
+  const dotScale = useSharedValue(done ? 1 : 0.4);
+
+  useEffect(() => {
+    const target = done ? 1 : active ? 0.68 : 0;
+    if (reducedMotion) {
+      ringProg.value = target;
+      dotScale.value = done ? 1 : 0.4;
+      return;
+    }
+    ringProg.value = withTiming(target, timing('common.settle850'));
+    dotScale.value = withTiming(done ? 1 : 0.4, timing('common.spring400'));
+  }, [active, done, dotScale, reducedMotion, ringProg]);
+
+  const circleProps = useAnimatedProps(() => ({
+    strokeDashoffset: RING_CIRC * (1 - ringProg.value),
+  }));
+
+  const dotStyle = useAnimatedStyle(() => ({
+    opacity: done ? 1 : 0,
+    transform: [{ scale: dotScale.value }],
+  }));
+
+  return (
+    <GlassSurface
+      borderRadius={999}
+      style={[
+        styles.catPill,
+        done
+          ? {
+              borderColor: palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.55),
+            }
+          : active
+            ? {
+                borderColor: palette.isDark ? designAlpha(COLORS.night.brass, 0.35) : designAlpha(COLORS.night.accent, 0.35),
+              }
+            : null,
+      ]}
+    >
+      <View style={styles.catInner}>
+        <View style={styles.catRingBox}>
+          <Svg width={24} height={24} viewBox="0 0 24 24" style={{ transform: [{ rotate: '-90deg' }] }}>
+            <Circle
+              cx={12}
+              cy={12}
+              r={RING_R}
+              stroke={palette.inkFaint}
+              strokeWidth={2}
+              fill="none"
+            />
+            <AnimatedCircle
+              cx={12}
+              cy={12}
+              r={RING_R}
+              stroke={palette.brass}
+              strokeWidth={2}
+              strokeDasharray={`${RING_CIRC}`}
+              strokeLinecap="round"
+              fill="none"
+              animatedProps={circleProps}
+            />
+          </Svg>
+          <Animated.View
+            style={[
+              styles.catCenterDot,
+              { backgroundColor: palette.brass },
+              dotStyle,
+            ]}
+          />
+        </View>
+        <Text
+          style={[
+            styles.catLabel,
+            {
+              color: done || active ? palette.ink : palette.ink2,
+              fontFamily: FONT.sans,
+            },
+          ]}
+        >
+          {label}
+        </Text>
+      </View>
+    </GlassSurface>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    paddingHorizontal: 28,
-    paddingTop: 20,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  topBar: {
+  t1Bar: {
+    position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    zIndex: 10,
   },
-  statusChip: {
-    height: 38,
+  connWrap: {
+    position: 'absolute',
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  connPill: {
+    height: 36,
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
-  statusInner: {
+  connInner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  dot: {
-    width: 8,
-    height: 8,
+  connDot: {
+    width: 7,
+    height: 7,
     borderRadius: 4,
   },
-  statusLabel: {
+  connText: {
     fontSize: 13,
   },
-  swapChip: {
-    height: 38,
-    paddingHorizontal: 16,
-    justifyContent: 'center',
-  },
-  swapLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  center: {
-    flex: 1,
+  orbWrap: {
+    position: 'absolute',
+    left: '50%',
+    top: 300,
+    width: 150,
+    height: 150,
+    marginLeft: -75,
+    marginTop: -75,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 40,
   },
-  lampHalo: {
-    width: 112,
-    height: 112,
-    borderRadius: 56,
+  orbRing: {
+    position: 'absolute',
+    width: 150,
+    height: 150,
+    borderRadius: 75,
     borderWidth: 1,
+  },
+  orbCoreWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    overflow: 'hidden',
+  },
+  orbCoreGrad: {
+    flex: 1,
+    borderRadius: 23,
+  },
+  msgWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 420,
+    alignItems: 'center',
+  },
+  msgTitle: {
+    fontSize: 28,
+    letterSpacing: 5.6,
+    fontWeight: '400',
+  },
+  peersWrap: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    top: 520,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  peerPill: {
+    height: 34,
+    justifyContent: 'center',
+    paddingLeft: 6,
+    paddingRight: 14,
+  },
+  peerInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  peerAvatar: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  peerAvatarText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  peerName: {
+    fontSize: 13,
+  },
+  bookReveal: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 260,
+    alignItems: 'center',
+  },
+  bookRevealInner: {
+    alignItems: 'center',
+  },
+  bookKicker: {
+    fontSize: 13,
+    lineHeight: 21,
+    letterSpacing: 6.5,
+    paddingLeft: 6.5,
+  },
+  bookTitle: {
+    fontSize: 64,
+    lineHeight: 102,
+    letterSpacing: 19.2,
+    paddingLeft: 19.2,
+    marginTop: 14,
     marginBottom: 30,
-    shadowOpacity: 0.35,
-    shadowRadius: 28,
-    shadowOffset: { width: 0, height: 0 },
-  },
-  title: {
-    fontSize: 30,
-    fontWeight: '500',
-    letterSpacing: 2,
+    fontWeight: '400',
     textAlign: 'center',
-    marginBottom: 12,
   },
-  detail: {
+  bookMeta: {
+    fontSize: 14,
+    lineHeight: 22,
+    letterSpacing: 2.8,
+    paddingLeft: 2.8,
+    marginBottom: 30,
+  },
+  heroCta: {
+    height: 52,
+    borderRadius: 999,
+    paddingHorizontal: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCtaText: {
     fontSize: 16,
-    lineHeight: 26,
+    fontWeight: '600',
+  },
+  prepHero: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    alignItems: 'center',
+  },
+  kicker: {
+    fontSize: 12,
+    letterSpacing: 5.4,
+    marginBottom: 14,
+  },
+  btitle: {
+    fontSize: 66,
+    letterSpacing: 17.2,
+    lineHeight: 76,
+    fontWeight: '400',
     textAlign: 'center',
-    maxWidth: 520,
   },
-  progressTrack: {
-    width: 260,
-    height: 4,
-    borderRadius: 2,
+  btitleSweepWrap: {
+    position: 'relative',
+    width: '100%',
     overflow: 'hidden',
-    marginTop: 28,
+    alignItems: 'center',
   },
-  progressFill: {
-    width: '55%',
-    height: '100%',
-    borderRadius: 2,
+  btitleSweep: {
+    opacity: 0.24,
+  },
+  catsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 14,
+    marginTop: 40,
+  },
+  catPill: {
+    height: 48,
+    justifyContent: 'center',
+    paddingLeft: 14,
+    paddingRight: 20,
+  },
+  catInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  catRingBox: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  catCenterDot: {
+    position: 'absolute',
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  catLabel: {
+    fontSize: 15,
   },
 });

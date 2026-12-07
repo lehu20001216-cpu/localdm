@@ -1,117 +1,266 @@
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
+import type { NotebookEntry } from '../data/readerNotes';
 import { useTheme } from '../theme/ThemeContext';
-import { SHAPE } from '../theme/tokens';
-import { AppIcon } from './AppIcon';
+import { FONT, SHAPE } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
 import { GlassModal } from './GlassModal';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { APP_COLORS } from '../theme/appColors';
+import { designAnimation } from '../theme/designAnimation';
+import { MotionView } from '../theme/cssMotion';
+import { useAppReducedMotion } from '../theme/motion';
 
-/** 抽屉里的「笔记」内容：按当前页记一条文字笔记，支持删掉历史记录。 */
+function formatNoteTime(raw?: string): string {
+  if (!raw) return '刚刚';
+  if (/^\d{1,2}:\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const h = String(parsed.getHours()).padStart(2, '0');
+    const m = String(parsed.getMinutes()).padStart(2, '0');
+    return `${h}:${m}`;
+  }
+  return raw;
+}
+
+/**
+ * 随记笔记面板（t4s3）：
+ * - 顶部快捷输入区：当前 · 第 N 页 + 记下按钮
+ * - 左侧贯穿竖线 + 阶段圆环分组时间线 + 卡片内可点击「• 第 N 页」回跳并点亮阅读页金光外框
+ */
 export function NotebookPanel() {
   const app = useAppState();
   const palette = useTheme();
+  const reducedMotion = useAppReducedMotion();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [newNoteId, setNewNoteId] = useState<string | null>(null);
 
   const currentPage = app.section === 'manual' ? app.handbookPage : app.page;
+  const fallbackPhase = app.ui.phaseTitle || '第一轮搜证';
 
-  const saveNote = () => {
+  const handleSubmit = () => {
     const trimmed = app.readerNotes.draftText.trim();
-    if (!trimmed) return;
+    if (trimmed.length === 0) return;
+    playSfx('tap');
     if (!app.readerNotes.isBound) {
       void app.bindReaderNotes().then(() => {
-        app.readerNotes.addText(trimmed, currentPage);
+        app.readerNotes.addText(trimmed, currentPage, fallbackPhase);
+        setNewNoteId(app.readerNotes.entries[0]?.id ?? null);
         app.readerNotes.setDraftText('');
       });
     } else {
-      app.readerNotes.addText(trimmed, currentPage);
+      app.readerNotes.addText(trimmed, currentPage, fallbackPhase);
+      setNewNoteId(app.readerNotes.entries[0]?.id ?? null);
       app.readerNotes.setDraftText('');
     }
   };
 
+  const noteDropMotion = useMemo(
+    () => newNoteId ? designAnimation('t4s3drop', '#t4s3 .ncard.spring', { reducedMotion }) : null,
+    [newNoteId, reducedMotion],
+  );
+
+  const groups = useMemo(() => {
+    const result: { label: string; items: NotebookEntry[] }[] = [];
+    for (const entry of app.readerNotes.entries) {
+      const label = entry.phaseTitle || fallbackPhase;
+      const tail = result[result.length - 1];
+      if (!tail || tail.label !== label) {
+        result.push({ label, items: [entry] });
+      } else {
+        tail.items.push(entry);
+      }
+    }
+    return result;
+  }, [app.readerNotes.entries, fallbackPhase]);
+
+  const hasText = app.readerNotes.draftText.trim().length > 0;
+  const nodeFill = palette.isDark ? APP_COLORS.tint241215 : palette.bg;
+
   return (
-    <View style={styles.inner}>
-          <View
+    <>
+      <View style={styles.root}>
+        <View
+          style={[
+            styles.compose,
+            {
+              borderColor: designAlpha(palette.ink, 0.14),
+              backgroundColor: palette.isDark
+                ? designAlpha(palette.deep ?? COLORS.night.deep, 0.4)
+                : designAlpha(palette.paper ?? COLORS.day.paper, 0.88),
+            },
+          ]}
+        >
+          <TextInput
+            value={app.readerNotes.draftText}
+            onChangeText={(text) => app.readerNotes.setDraftText(text)}
+            placeholder={`在第 ${currentPage} 页记一条…`}
+            placeholderTextColor={palette.ink3}
+            multiline
             style={[
-              styles.fieldBox,
-              { borderColor: palette.brass, backgroundColor: palette.glow },
+              styles.composeInput,
+              { color: palette.ink, fontFamily: FONT.sans },
+              Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null,
             ]}
-          >
-            <TextInput
-              value={app.readerNotes.draftText}
-              onChangeText={(text) => app.readerNotes.setDraftText(text)}
-              multiline
-              placeholder={`在第 ${currentPage} 页记一条…`}
-              placeholderTextColor={palette.ink3}
-              style={[styles.input, { color: palette.ink }]}
-            />
-            <View style={styles.fieldActions}>
-              <Pressable
-                onPress={saveNote}
-                disabled={app.readerNotes.draftText.trim().length === 0}
-                accessibilityRole="button"
-                accessibilityLabel="记下笔记"
-                hitSlop={8}
+          />
+          <View style={styles.composeFoot}>
+            <View
+              style={[
+                styles.curPageBadge,
+                { backgroundColor: designAlpha(palette.ink, 0.06) },
+              ]}
+            >
+              <Text style={[styles.curPageText, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
+                当前 · 第 {currentPage} 页
+              </Text>
+            </View>
+            <Pressable
+              testID="notebook-submit"
+              disabled={!hasText}
+              onPress={handleSubmit}
+              style={[
+                styles.submitBtn,
+                hasText
+                  ? { backgroundColor: palette.brass }
+                  : { backgroundColor: designAlpha(palette.ink, 0.1) },
+              ]}
+            >
+              <Text
                 style={[
-                  styles.saveBtn,
+                  styles.submitText,
                   {
-                    backgroundColor: app.readerNotes.draftText.trim().length > 0 ? palette.brass : palette.high,
+                    color: hasText ? palette.on : palette.ink3,
+                    fontWeight: hasText ? '600' : '400',
+                    fontFamily: FONT.sans,
                   },
                 ]}
               >
-                <Text
-                  style={{
-                    color: app.readerNotes.draftText.trim().length > 0 ? palette.on : palette.ink3,
-                    fontSize: 13,
-                    fontWeight: '600',
-                  }}
-                >
-                  记下
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            {app.readerNotes.entries.length === 0 ? (
-              <Text style={[styles.empty, { color: palette.ink3 }]}>
-                还没有笔记。阅读时随时把疑点记在这里。
+                记下
               </Text>
-            ) : (
-              app.readerNotes.entries.map((entry) => (
-                <View
-                  key={entry.id}
-                  style={[
-                    styles.noteCard,
-                    { backgroundColor: palette.glow, borderColor: palette.line },
-                  ]}
-                >
-                  <View style={styles.noteTop}>
-                    <Text style={[styles.notePage, { color: palette.ink3 }]}>
-                      第 {entry.page} 页
+            </Pressable>
+          </View>
+        </View>
+
+        <ScrollView
+          style={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {app.readerNotes.entries.length === 0 ? (
+            <Text style={[styles.empty, { color: palette.ink3, fontFamily: FONT.sans }]}>
+              还没有笔记，写一条记在当前页吧。
+            </Text>
+          ) : (
+            <View style={styles.timeline}>
+              <View style={[styles.timelineAxis, { backgroundColor: designAlpha(palette.ink, 0.14) }]} />
+              {groups.map((grp, gIdx) => (
+                <View key={`${grp.label}-${gIdx}`} style={gIdx > 0 ? styles.groupGap : undefined}>
+                  <View style={styles.ghd}>
+                    <View
+                      style={[
+                        styles.ghdRing,
+                        { borderColor: palette.brass, backgroundColor: nodeFill },
+                      ]}
+                    />
+                    <Text style={[styles.ghdText, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                      {grp.label}
                     </Text>
-                    <Pressable
-                      onPress={() => setConfirmDeleteId(entry.id)}
-                      accessibilityRole="button"
-                      accessibilityLabel="删除这条笔记"
-                      hitSlop={16}
-                    >
-                      <AppIcon name="trash" size={14} color={palette.ink3} />
-                    </Pressable>
+                    <View style={[styles.ghdRule, { backgroundColor: designAlpha(palette.ink, 0.1) }]} />
                   </View>
-                  {entry.quote ? (
-                    <Text style={[styles.noteQuote, { color: palette.ink2 }]}>
-                      {entry.quote}
-                    </Text>
-                  ) : null}
-                  {entry.text ? (
-                    <Text style={[styles.noteText, { color: palette.ink }]}>
-                      {entry.text}
-                    </Text>
-                  ) : null}
+
+                  {grp.items.map((entry) => {
+                    const isFocused = app.readerNotes.activeNoteEntryId === entry.id;
+                    return (
+                      <MotionView
+                        key={entry.id}
+                        testID={newNoteId === entry.id ? 'notebook-note-drop' : undefined}
+                        style={newNoteId === entry.id ? noteDropMotion : null}
+                      >
+                        <Pressable
+                          onLongPress={() => setConfirmDeleteId(entry.id)}
+                          style={[
+                            styles.ncard,
+                            {
+                              borderColor: designAlpha(palette.ink, 0.09),
+                              backgroundColor: designAlpha(palette.ink, 0.05),
+                            },
+                          ]}
+                        >
+                          {entry.quote ? (
+                            <Text style={[styles.noteQuote, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                              {entry.quote}
+                            </Text>
+                          ) : null}
+                          {entry.text ? (
+                            <Text style={[styles.noteText, { color: palette.ink, fontFamily: FONT.sans }]}>
+                              {entry.text}
+                            </Text>
+                          ) : null}
+                          <View style={styles.ncardFoot}>
+                            <Pressable
+                              testID={`note-jump-${entry.id}`}
+                              onPress={() => {
+                                playSfx('done');
+                                if (app.section === 'manual') {
+                                  app.setHandbookPage(entry.page);
+                                } else {
+                                  app.setPage(entry.page);
+                                }
+                                app.readerNotes.triggerNoteFlash(entry.id);
+                              }}
+                              style={[
+                                styles.pageChip,
+                                isFocused
+                                  ? {
+                                      borderColor: palette.brass,
+                                      backgroundColor: designAlpha(palette.brass, 0.14),
+                                    }
+                                  : {
+                                      borderColor: designAlpha(palette.ink, 0.15),
+                                      backgroundColor: designAlpha(palette.panel, 0.6),
+                                    },
+                              ]}
+                            >
+                              <View
+                                style={[
+                                  styles.pageChipDot,
+                                  { backgroundColor: isFocused ? palette.brass : palette.ink3 },
+                                ]}
+                              />
+                              <Text
+                                style={[
+                                  styles.pageChipText,
+                                  {
+                                    color: isFocused ? palette.brass : palette.ink2,
+                                    fontFamily: FONT.sans,
+                                  },
+                                  FONT.tabularNums,
+                                ]}
+                              >
+                                第 {entry.page} 页
+                              </Text>
+                            </Pressable>
+                            <Text
+                              style={[
+                                styles.noteTime,
+                                { color: palette.ink3, fontFamily: FONT.sans },
+                                FONT.tabularNums,
+                              ]}
+                            >
+                              {formatNoteTime(entry.createdAt)}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      </MotionView>
+                    );
+                  })}
                 </View>
-              ))
-            )}
-          </ScrollView>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      </View>
 
       <GlassModal
         visible={confirmDeleteId !== null}
@@ -138,76 +287,148 @@ export function NotebookPanel() {
             }}
             style={[styles.dlgBtn, { backgroundColor: palette.warn }]}
           >
-            <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '600' }}>删除</Text>
+            <Text style={{ color: APP_COLORS.white, fontSize: 15, fontWeight: '600' }}>删除</Text>
           </Pressable>
         </View>
       </GlassModal>
-    </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  inner: {
+  root: {
     flex: 1,
   },
-  fieldBox: {
-    borderRadius: 14,
+  compose: {
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 12,
-    minHeight: 108,
-    marginBottom: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 16,
   },
-  input: {
-    flex: 1,
+  composeInput: {
+    minHeight: 46,
     fontSize: 14,
-    lineHeight: 20,
-    minHeight: 62,
+    lineHeight: 21.7,
+    padding: 0,
     textAlignVertical: 'top',
   },
-  fieldActions: {
-    alignItems: 'flex-end',
-    marginTop: 6,
+  composeFoot: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
   },
-  saveBtn: {
-    height: 30,
+  curPageBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  curPageText: {
+    fontSize: 12,
+  },
+  submitBtn: {
+    height: 28,
     paddingHorizontal: 14,
-    borderRadius: 15,
+    borderRadius: 999,
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  list: {
+  submitText: {
+    fontSize: 12,
+  },
+  scroll: {
     flex: 1,
   },
-  listContent: {
-    gap: 10,
+  scrollContent: {
     paddingBottom: 20,
   },
   empty: {
-    textAlign: 'center',
     fontSize: 13,
+    textAlign: 'center',
     marginTop: 32,
   },
-  noteCard: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
+  timeline: {
+    paddingLeft: 18,
+    position: 'relative',
   },
-  noteTop: {
+  timelineAxis: {
+    position: 'absolute',
+    left: 5,
+    top: 8,
+    bottom: 8,
+    width: 1,
+  },
+  groupGap: {
+    marginTop: 6,
+  },
+  ghd: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 4,
+    marginBottom: 8,
+    position: 'relative',
   },
-  notePage: {
-    fontSize: 12,
+  ghdRing: {
+    position: 'absolute',
+    left: -16,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    borderWidth: 1.5,
+  },
+  ghdText: {
+    fontSize: 11,
+    letterSpacing: 1.98,
+    marginRight: 10,
+  },
+  ghdRule: {
+    flex: 1,
+    height: 1,
+  },
+  ncard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 11,
+    paddingHorizontal: 13,
+    marginBottom: 8,
   },
   noteQuote: {
     fontSize: 13,
-    fontStyle: 'italic',
+    lineHeight: 19,
     marginBottom: 4,
+    fontStyle: 'italic',
   },
   noteText: {
-    fontSize: 14,
+    fontSize: 13.5,
     lineHeight: 21,
+    marginBottom: 8,
+  },
+  ncardFoot: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 0,
+  },
+  pageChip: {
+    height: 24,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  pageChipDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  pageChipText: {
+    fontSize: 11.5,
+  },
+  noteTime: {
+    fontSize: 11,
   },
   dlgTitle: {
     fontSize: 21,

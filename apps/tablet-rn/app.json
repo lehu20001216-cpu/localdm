@@ -2,6 +2,7 @@
   "expo": {
     "name": "本局主持 · 平板端",
     "slug": "localdm-tablet",
+    "scheme": "localdm",
     "version": "1.0.0",
     "orientation": "landscape",
     "userInterfaceStyle": "automatic",

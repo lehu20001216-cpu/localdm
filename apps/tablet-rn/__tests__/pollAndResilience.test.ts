@@ -454,15 +454,21 @@ describe('轮询容错与加载不卡死', () => {
     oldApi.close();
   });
 
-  test('电脑未开剧本时等待，开了剧本后自动进入选角色', async () => {
+  test('电脑未开剧本时等待，开了剧本后先在本地停留开本揭晓，点「去选角色」再进入选角', async () => {
     const pc = new FakePc();
     pc.storyState = 'None';
     const state = await connectFake(pc);
     expect(state.stage).toBe('waitingStory');
     expect(state.online).toBe(true);
 
+    // 设计稿 sH：开本后平板本地停留揭晓（光点炸散 → 剧本名浮现 → 去选角色）
     pc.storyState = 'Ready';
     await state.poll();
+    expect(state.stage).toBe('waitingStory');
+    expect(state.catalog.storyState).toBe('Ready');
+    expect(state.catalog.storyTitle.length).toBeGreaterThan(0);
+
+    state.enterRolePick();
     expect(state.stage).toBe('pickRole');
     state.dispose();
   });

@@ -1,4 +1,7 @@
-import { Easing } from 'react-native-reanimated';
+import { COLORS, alpha, dur } from './design';
+import { EASE } from './designEasing';
+import { APP_GLASS } from './appColors';
+export { FONT } from './fonts';
 
 export interface Palette {
   isDark: boolean;
@@ -15,9 +18,7 @@ export interface Palette {
   brassHi: string;
   on: string;
   scrim: string;
-  ok: string;
   warn: string;
-  banner: string;
   blobA: string;
   blobB: string;
   blobC: string;
@@ -26,62 +27,72 @@ export interface Palette {
   glassBorder: string;
   glassHighlight: string;
   glassShadowOpacity: number;
+  paper: string;
+  paperInk: string;
+  shade: string;
+  inkFaint: string;
 }
 
+/** 夜色板：颜色全部来自 spec `night.tokens`（见 designSpec.generated.ts）。 */
 export const NIGHT_PALETTE: Palette = {
   isDark: true,
-  bg: '#1B0A0E',
-  deep: '#12060A',
-  glow: '#3A121B',
-  panel: '#2A1016',
-  high: '#3A1820',
-  ink: '#F6EBDD',
-  ink2: '#CDB9A8',
-  ink3: '#9A8274',
-  line: '#4A2229',
-  brass: '#D9B26F',
-  brassHi: '#E8CC99',
-  on: '#2A1405',
-  scrim: 'rgba(8, 3, 4, 0.62)',
-  ok: '#8FBF8A',
-  warn: '#C9503F',
-  banner: '#B8462F',
-  blobA: 'rgba(140, 40, 55, 0.55)',
-  blobB: 'rgba(217, 178, 111, 0.28)',
-  blobC: 'rgba(90, 30, 60, 0.50)',
-  glassFillTop: 'rgba(255, 255, 255, 0.13)',
-  glassFillBottom: 'rgba(255, 255, 255, 0.04)',
-  glassBorder: 'rgba(255, 255, 255, 0.16)',
-  glassHighlight: 'rgba(255, 255, 255, 0.32)',
-  glassShadowOpacity: 0.22,
+  bg: COLORS.night.bg,
+  deep: COLORS.night.deep,
+  glow: COLORS.night.glow,
+  panel: COLORS.night.panel,
+  high: COLORS.night.high,
+  ink: COLORS.night.ink,
+  ink2: COLORS.night.ink2,
+  ink3: COLORS.night.ink3,
+  line: COLORS.night.line,
+  brass: COLORS.night.brass,
+  brassHi: COLORS.night.brass,
+  on: COLORS.night.onBrass,
+  scrim: COLORS.night.shade,
+  warn: COLORS.night.warn,
+  blobA: COLORS.night.blobA,
+  blobB: COLORS.night.blobB,
+  blobC: COLORS.night.blobC,
+  glassFillTop: alpha(COLORS.night.panel, APP_GLASS.fill),
+  glassFillBottom: alpha(COLORS.night.panel, APP_GLASS.fill),
+  glassBorder: alpha(COLORS.night.ink, APP_GLASS.border),
+  glassHighlight: alpha(COLORS.night.ink, APP_GLASS.highlight),
+  glassShadowOpacity: APP_GLASS.shadow,
+  paper: COLORS.night.paper,
+  paperInk: COLORS.night.paperInk,
+  shade: COLORS.night.shade,
+  inkFaint: alpha(COLORS.night.ink, APP_GLASS.faint),
 };
 
+/** 日色板：颜色全部来自 spec `day.tokens`。 */
 export const DAY_PALETTE: Palette = {
   isDark: false,
-  bg: '#F3ECE2',
-  deep: '#E9DFD2',
-  glow: '#FBF6EE',
-  panel: '#FFFBF5',
-  high: '#EADCCB',
-  ink: '#2A1517',
-  ink2: '#5E4740',
-  ink3: '#8A7366',
-  line: '#DCCBBB',
-  brass: '#8E2B33',
-  brassHi: '#AA464E',
-  on: '#FFF6EC',
-  scrim: 'rgba(60, 30, 20, 0.28)',
-  ok: '#4E7A4A',
-  warn: '#B8462F',
-  banner: '#B8462F',
-  blobA: 'rgba(214, 150, 140, 0.45)',
-  blobB: 'rgba(217, 178, 111, 0.40)',
-  blobC: 'rgba(190, 120, 130, 0.35)',
-  glassFillTop: 'rgba(255, 255, 255, 0.62)',
-  glassFillBottom: 'rgba(255, 255, 255, 0.34)',
-  glassBorder: 'rgba(255, 255, 255, 0.75)',
-  glassHighlight: 'rgba(255, 255, 255, 0.95)',
-  glassShadowOpacity: 0.08,
+  bg: COLORS.day.bg,
+  deep: COLORS.day.deep,
+  glow: COLORS.day.glow,
+  panel: COLORS.day.panel,
+  high: COLORS.day.high,
+  ink: COLORS.day.ink,
+  ink2: COLORS.day.ink2,
+  ink3: COLORS.day.ink3,
+  line: COLORS.day.line,
+  brass: COLORS.day.brass,
+  brassHi: COLORS.day.brass,
+  on: COLORS.day.onBrass,
+  scrim: COLORS.day.shade,
+  warn: COLORS.day.warn,
+  blobA: COLORS.day.blobA,
+  blobB: COLORS.day.blobB,
+  blobC: COLORS.day.blobC,
+  glassFillTop: alpha(COLORS.day.panel, APP_GLASS.fill),
+  glassFillBottom: alpha(COLORS.day.panel, APP_GLASS.fill),
+  glassBorder: alpha(COLORS.day.ink, APP_GLASS.border),
+  glassHighlight: alpha(COLORS.day.ink, APP_GLASS.highlight),
+  glassShadowOpacity: APP_GLASS.shadow,
+  paper: COLORS.day.paper,
+  paperInk: COLORS.day.paperInk,
+  shade: COLORS.day.shade,
+  inkFaint: alpha(COLORS.day.ink, APP_GLASS.faint),
 };
 
 export const SHAPE = {
@@ -94,9 +105,19 @@ export const SHAPE = {
   card: 10,
 } as const;
 
+/**
+ * 缓动词汇与按住时长。缓动全部取自 spec 里真实存在的曲线（见 design.ts 的 EASE），
+ * 按住时长取自 spec mutations 里 holding → done 的间隔。
+ */
 export const MOTION = {
-  easeIos: Easing.bezier(0.32, 0.72, 0, 1),
-  easeBounce: Easing.bezier(0.34, 1.4, 0.64, 1),
+  easeIos: EASE.settle,
+  easeBounce: EASE.pop,
+  easeSettle: EASE.settle,
+  easeSpring: EASE.spring,
+  easeTab: EASE.tab,
+  easePress: EASE.press,
+  easeSeg: EASE.spring,
+  easeSnap: EASE.snap,
   springConfig: {
     damping: 18,
     stiffness: 220,
@@ -107,5 +128,10 @@ export const MOTION = {
     stiffness: 240,
     mass: 0.85,
   },
-  holdToOpenMs: 650,
+  holdToOpenMs: dur('t7s2.holdRevert'),
+  holdClaimMs: dur('sF.holdClaim'),
+  holdCastMs: dur('t7s1.holdCast'),
+  holdDangerMs: dur('t7s5.holdTruth'),
+  holdUnsealMs: dur('sK.holdUnseal'),
+  holdDecayMs: dur('common.holdDecay'),
 } as const;

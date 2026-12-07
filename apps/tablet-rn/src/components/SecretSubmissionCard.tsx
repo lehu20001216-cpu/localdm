@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View, type LayoutChangeEvent } from 'react-native';
-import { GlassSurface } from './GlassSurface';
+import type { OverlaySecretPanelProps } from './OverlaySecretPanel';
 import type { TabletSubmissionClient, TabletSubmissionContext } from '../data/api';
 import type { TabletSubmissionItem, TabletSubmissionsSnapshot } from '../data/models';
-import { useTheme } from '../theme/ThemeContext';
+import { playSfx } from '../utils/sfx';
 
 interface Props {
   api: TabletSubmissionClient | null;
@@ -13,8 +12,8 @@ interface Props {
   phaseId: string;
   revision: number;
   roleId: string | null;
+  demoMode?: boolean;
   onAvailabilityChange?: (available: boolean) => void;
-  onLayout?: (y: number) => void;
 }
 
 function identityKey(context: TabletSubmissionContext | null): string {
@@ -31,26 +30,37 @@ export function SecretSubmissionCard({
   phaseId,
   revision,
   roleId,
+  demoMode = false,
   onAvailabilityChange,
-  onLayout,
 }: Props) {
-  const palette = useTheme();
   const [snapshot, setSnapshot] = useState<TabletSubmissionsSnapshot | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [sendingId, setSendingId] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [maskedLen, setMaskedLen] = useState<Record<string, number>>({});
+  const maskTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
   const scopeIdentity = JSON.stringify([sessionId, generation, phaseId, roleId]);
   const scopeIdentityRef = useRef(scopeIdentity);
   const requestEpochRef = useRef(0);
-  const currentIdentity = identityKey(api && online && sessionId && generation !== null && roleId
-    ? { sessionId, generation, phaseId, revision, roleId }
-    : null);
+  const currentIdentity = identityKey(
+    api && online && sessionId && generation !== null && roleId
+      ? { sessionId, generation, phaseId, revision, roleId }
+      : null,
+  );
   const currentIdentityRef = useRef(currentIdentity);
   currentIdentityRef.current = currentIdentity;
-  const snapshotMatches = snapshot !== null && snapshot.sessionId === sessionId && snapshot.generation === generation
-    && snapshot.phaseId === phaseId && snapshot.revision === revision;
+  const snapshotMatches =
+    snapshot !== null &&
+    snapshot.sessionId === sessionId &&
+    snapshot.generation === generation &&
+    snapshot.phaseId === phaseId &&
+    snapshot.revision === revision;
   const hasVisibleItems = Boolean(snapshotMatches && snapshot?.items.length);
+
+  useEffect(() => () => {
+    maskTimersRef.current.forEach(clearTimeout);
+  }, []);
 
   useEffect(() => {
     if (scopeIdentityRef.current === scopeIdentity) return;
@@ -58,8 +68,8 @@ export function SecretSubmissionCard({
     setSnapshot(null);
     setDrafts({});
     setSelections({});
+    setMaskedLen({});
     setSendingId(null);
-    setMessage(null);
   }, [scopeIdentity]);
 
   useEffect(() => {
@@ -84,8 +94,13 @@ export function SecretSubmissionCard({
         if (!active) return;
         const next = result.body;
         if (result.status !== 200 || !next) return;
-        if (next.sessionId !== sessionId || next.generation !== generation
-          || next.phaseId !== phaseId || next.revision !== revision) return;
+        if (
+          next.sessionId !== sessionId ||
+          next.generation !== generation ||
+          next.phaseId !== phaseId ||
+          next.revision !== revision
+        )
+          return;
         setSnapshot(next);
         setDrafts((previous) => {
           const updated = { ...previous };
@@ -113,25 +128,45 @@ export function SecretSubmissionCard({
     };
 
     void refresh();
-    const timer = setInterval(() => void refresh(), 2000);
+    const timer = demoMode ? null : setInterval(() => void refresh(), 2000);
     return () => {
       active = false;
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
     };
-  }, [api, online, sessionId, generation, phaseId, revision, roleId]);
+  }, [api, demoMode, generation, online, phaseId, revision, roleId, sessionId]);
 
   const updateSelection = (item: Extract<TabletSubmissionItem, { kind: 'SecretChoice' }>, option: string) => {
+    playSfx('tap');
     setSelections((previous) => {
       const current = previous[item.submissionId] ?? item.mySubmission?.values ?? [];
       const next = item.allowMultiple
-        ? current.includes(option) ? current.filter((value) => value !== option) : [...current, option]
+        ? current.includes(option)
+          ? current.filter((value) => value !== option)
+          : [...current, option]
         : [option];
       return { ...previous, [item.submissionId]: next };
     });
   };
 
+  const handlePasscodeChange = (submissionId: string, rawText: string) => {
+    const clean = rawText.replace(/\s+/g, '').slice(0, 4);
+    const prevLen = (drafts[submissionId] ?? '').length;
+    setDrafts((previous) => ({ ...previous, [submissionId]: clean }));
+    if (clean.length < prevLen) {
+      setMaskedLen((p) => ({ ...p, [submissionId]: Math.min(p[submissionId] ?? 0, clean.length) }));
+    } else if (clean.length > prevLen) {
+      playSfx('tap');
+      const targetLen = clean.length;
+      const t = setTimeout(() => {
+        setMaskedLen((p) => ({ ...p, [submissionId]: Math.max(p[submissionId] ?? 0, targetLen) }));
+      }, 500);
+      maskTimersRef.current.push(t);
+    }
+  };
+
   const submit = async (item: TabletSubmissionItem, values: readonly string[]) => {
     if (!api || !sessionId || generation === null || !roleId || values.length === 0 || sendingId !== null) return;
+    playSfx('done');
     const identity = currentIdentity;
     const requestEpoch = requestEpochRef.current;
     const context: TabletSubmissionContext = {
@@ -142,24 +177,26 @@ export function SecretSubmissionCard({
       roleId,
     };
     setSendingId(item.submissionId);
-    setMessage(null);
     try {
       const result = await api.submitSubmission(item.submissionId, context, values);
       if (currentIdentityRef.current !== identity || requestEpochRef.current !== requestEpoch) return;
-      setMessage(result.body?.message ?? '提交没有完成，请重新同步后再试。');
       if (result.status === 200 && result.body?.ok) {
         const refreshed = await api.readSubmissions();
-        if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch
-          && refreshed.status === 200 && refreshed.body
-          && refreshed.body.sessionId === sessionId && refreshed.body.generation === generation
-          && refreshed.body.phaseId === phaseId && refreshed.body.revision === revision) {
+        if (
+          currentIdentityRef.current === identity &&
+          requestEpochRef.current === requestEpoch &&
+          refreshed.status === 200 &&
+          refreshed.body &&
+          refreshed.body.sessionId === sessionId &&
+          refreshed.body.generation === generation &&
+          refreshed.body.phaseId === phaseId &&
+          refreshed.body.revision === revision
+        ) {
           setSnapshot(refreshed.body);
         }
       }
     } catch {
-      if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch) {
-        setMessage('连接中断，提交状态正在重新同步。');
-      }
+      // 断线时保留本地草稿，下一次轮询会自动重新同步服务端状态。
     } finally {
       if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch) {
         setSendingId(null);
@@ -169,107 +206,48 @@ export function SecretSubmissionCard({
 
   if (!hasVisibleItems || !snapshot) return null;
 
+  // 设计稿 sM 把「选去向 + 4 位暗号」收进同一张浮层：选择项为主导，文字/暗号项为副。
+  const choiceItem = snapshot.items.find((item) => item.kind === 'SecretChoice') ?? null;
+  const textItem = snapshot.items.find((item) => item.kind !== 'SecretChoice') ?? null;
+  const primary = choiceItem ?? textItem;
+  if (!primary) return null;
+  const secondary = choiceItem ? textItem : null;
+  const selected = choiceItem
+    ? (selections[choiceItem.submissionId] ?? choiceItem.mySubmission?.values ?? [])
+    : [];
+  const draftVal =
+    drafts[textItem?.submissionId ?? primary.submissionId] ??
+    (textItem?.mySubmission?.values[0] ?? '');
+  const sent = snapshot.items.every((item) => Boolean(item.mySubmission));
+
+  // 延时才加载聚焦浮层（内含 Reanimated / Svg），保证轻量单测模块隔离。
+  const { OverlaySecretPanel } = require('./OverlaySecretPanel') as {
+    OverlaySecretPanel: React.ComponentType<OverlaySecretPanelProps>;
+  };
+
+  const submitAll = async () => {
+    if (choiceItem && selected.length > 0) await submit(choiceItem, [...selected]);
+    if (textItem && draftVal.trim().length > 0) await submit(textItem, [draftVal]);
+  };
+
   return (
-    <View
-      style={styles.wrap}
-      onLayout={(event: LayoutChangeEvent) => onLayout?.(event.nativeEvent.layout.y)}
-    >
-      <GlassSurface borderRadius={20} style={[styles.surface, { backgroundColor: palette.panel }]}>
-        <Text style={[styles.sectionTitle, { color: palette.ink }]}>私密提交</Text>
-        {!online ? (
-          <Text accessibilityRole="status" style={[styles.message, { color: palette.ink2 }]}>
-            离线草稿会保留，连接恢复后可提交。
-          </Text>
-        ) : null}
-        {snapshot.items.map((item) => {
-          const selected = selections[item.submissionId] ?? item.mySubmission?.values ?? [];
-          const value = drafts[item.submissionId] ?? item.mySubmission?.values[0] ?? '';
-          const isSending = sendingId === item.submissionId;
-          const canSubmit = !item.revealed && !isSending && online
-            && (item.kind === 'SecretChoice' ? selected.length > 0 : value.trim().length > 0);
-          return (
-            <View key={item.submissionId} style={[styles.item, { borderTopColor: palette.line }]}>
-              <View style={styles.itemHeader}>
-                <Text style={[styles.title, { color: palette.ink }]}>{item.title}</Text>
-                <Text style={[styles.progress, { color: palette.ink2 }]}>
-                  已提交 {item.submittedCount}/{item.requiredCount} 人
-                </Text>
-              </View>
-              {item.kind === 'SecretChoice' ? (
-                <View style={styles.options}>
-                  {item.options.map((option) => {
-                    const checked = selected.includes(option);
-                    return (
-                      <Pressable
-                        key={option}
-                        accessibilityRole={item.allowMultiple ? 'checkbox' : 'radio'}
-                        accessibilityState={{ checked }}
-                        onPress={() => updateSelection(item, option)}
-                        disabled={item.revealed}
-                        style={[
-                          styles.option,
-                          { borderColor: checked ? palette.brass : palette.ink3 },
-                          checked && { backgroundColor: palette.brass },
-                        ]}
-                      >
-                        <Text style={{ color: checked ? palette.on : palette.ink }}>{option}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ) : (
-                <TextInput
-                  accessibilityLabel={item.kind === 'Passcode' ? '输入密码' : '秘密回答'}
-                  value={value}
-                  onChangeText={(text) => setDrafts((previous) => ({ ...previous, [item.submissionId]: text }))}
-                  editable={!item.revealed && !isSending}
-                  secureTextEntry={item.kind === 'Passcode'}
-                  maxLength={item.kind === 'Passcode' ? 128 : 500}
-                  placeholder={item.kind === 'Passcode' ? '输入密码或暗号' : '输入简短回答'}
-                  placeholderTextColor={palette.ink3}
-                  style={[styles.input, { color: palette.ink, borderColor: palette.ink3 }]}
-                />
-              )}
-              {item.mySubmission && (
-                <Text style={[styles.waiting, { color: palette.ink2 }]}>
-                  {item.revealed
-                    ? '主持人已揭晓'
-                    : item.allCollected ? '已提交，等待主持人揭晓' : '已私密提交，等待其他玩家'}
-                </Text>
-              )}
-              {!item.revealed && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="提交私密答案"
-                  disabled={!canSubmit}
-                  onPress={() => void submit(item, item.kind === 'SecretChoice' ? selected : [value])}
-                  style={[styles.submit, { backgroundColor: palette.brass }, !canSubmit && styles.disabled]}
-                >
-                  <Text style={{ color: palette.on, fontWeight: '600' }}>{isSending ? '正在提交…' : '私密提交'}</Text>
-                </Pressable>
-              )}
-            </View>
-          );
-        })}
-        {message && <Text accessibilityRole="status" style={[styles.message, { color: palette.ink2 }]}>{message}</Text>}
-      </GlassSurface>
-    </View>
+    <OverlaySecretPanel
+      primary={primary}
+      secondary={secondary}
+      selected={selected}
+      draftVal={draftVal}
+      maskedCount={maskedLen[textItem?.submissionId ?? primary.submissionId] ?? (sent ? 4 : 0)}
+      sent={sent}
+      online={online}
+      sending={sendingId !== null}
+      onPickOption={(opt) => {
+        if (choiceItem) updateSelection(choiceItem, opt);
+      }}
+      onChangeCode={(txt) => handlePasscodeChange(textItem?.submissionId ?? primary.submissionId, txt)}
+      onChangeShort={(txt) =>
+        setDrafts((p) => ({ ...p, [textItem?.submissionId ?? primary.submissionId]: txt.slice(0, 60) }))
+      }
+      onSubmit={() => void submitAll()}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: { marginBottom: 14 },
-  surface: { paddingHorizontal: 18, paddingVertical: 16, gap: 12 },
-  sectionTitle: { fontSize: 15, fontWeight: '700' },
-  item: { gap: 10, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
-  itemHeader: { gap: 4 },
-  title: { fontSize: 15, fontWeight: '600' },
-  progress: { fontSize: 13 },
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  option: { minHeight: 40, borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 9, justifyContent: 'center' },
-  input: { minHeight: 44, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, fontSize: 15 },
-  waiting: { fontSize: 13 },
-  submit: { minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  disabled: { opacity: 0.45 },
-  message: { fontSize: 13 },
-});

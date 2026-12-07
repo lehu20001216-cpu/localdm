@@ -1,6 +1,7 @@
 import React, { useContext, useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
+  Extrapolation,
   interpolate,
   runOnJS,
   type SharedValue,
@@ -15,6 +16,8 @@ import { bookPair, type BookStageMetrics, computeBookStage } from '../data/bookL
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
 import { BookDotBarVisual, BookPageFace, BookStacksAndSpine } from './BookView';
+import { timing } from '../theme/designEasing';
+import { APP_COLORS } from '../theme/appColors';
 
 function MorphPage({
   pageNum,
@@ -52,7 +55,7 @@ function MorphPage({
   const wallW = centerWidth * wallScale;
   const wallH = centerHeight * wallScale;
   const wallLeft = width / 2 + delta * sideOffset - wallW / 2;
-  const wallTop = height / 2 - 14 - wallH / 2;
+  const wallTop = height / 2 - (width < 900 ? 30 : 24) - wallH / 2;
 
   const isLeft = pageNum === pair.left;
   const isRight = pageNum === pair.right;
@@ -70,20 +73,32 @@ function MorphPage({
   const targetH = metrics.pageHeight;
 
   const boxStyle = useAnimatedStyle(() => ({
-    left: interpolate(progress.value, [0, 1], [wallLeft, targetLeft]),
-    top: interpolate(progress.value, [0, 1], [wallTop, targetTop]),
-    width: interpolate(progress.value, [0, 1], [wallW, targetW]),
-    height: interpolate(progress.value, [0, 1], [wallH, targetH]),
+    left: inPair
+      ? interpolate(progress.value, [0, 1], [wallLeft, targetLeft], Extrapolation.CLAMP)
+      : wallLeft,
+    top: inPair
+      ? interpolate(progress.value, [0, 1], [wallTop, targetTop], Extrapolation.CLAMP)
+      : wallTop,
+    width: inPair
+      ? interpolate(progress.value, [0, 1], [wallW, targetW], Extrapolation.CLAMP)
+      : wallW,
+    height: inPair
+      ? interpolate(progress.value, [0, 1], [wallH, targetH], Extrapolation.CLAMP)
+      : wallH,
     opacity: inPair
       ? delta === 0
         ? 1
-        : interpolate(progress.value, [0, 1], [0.85, 1])
-      : interpolate(progress.value, [0, 0.7, 1], [0.85, 0, 0]),
+        : interpolate(progress.value, [0, 1], [0.56, 1], Extrapolation.CLAMP)
+      : interpolate(progress.value, [0, 0.74, 1], [0.56, 0, 0], Extrapolation.CLAMP),
     zIndex: delta === 0 ? 30 : inPair ? 25 : 10,
   }));
 
   const sideDimStyle = useAnimatedStyle(() => ({
-    opacity: delta === 0 ? 0 : interpolate(progress.value, [0, 0.85], [0.58, 0]),
+    opacity: delta === 0
+      ? 0
+      : inPair
+        ? interpolate(progress.value, [0, 0.8], [0.58, 0], Extrapolation.CLAMP)
+        : 0.58,
   }));
 
   return (
@@ -98,6 +113,7 @@ function MorphPage({
         scale={metrics.scale}
         app={app}
         palette={palette}
+        spineProgress={progress}
       />
       <Animated.View
         pointerEvents="none"
@@ -108,7 +124,7 @@ function MorphPage({
 }
 
 /**
- * 墙面三页 <-> 桌面摊开书本的 700ms 无缝形变过渡（stacks/spine/dots 500ms 渐显/渐隐）。
+ * 墙面三页 <-> 桌面摊开书本的连续形变过渡（支持双指跟手或 680ms 落位；中缝在 84%~100% 显现）。
  */
 export function BookTransition({
   entering,
@@ -122,6 +138,7 @@ export function BookTransition({
   centerWidth,
   centerHeight,
   sideOffset,
+  externalProgress,
   onDone,
 }: {
   entering: boolean;
@@ -135,74 +152,68 @@ export function BookTransition({
   centerWidth: number;
   centerHeight: number;
   sideOffset: number;
+  externalProgress?: SharedValue<number>;
   onDone: () => void;
 }) {
   const palette = useTheme();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  const topPad = insets.top > 0 ? insets.top : 24;
-  const metrics = computeBookStage(width, height);
+  const closeTop = Math.max(36, insets.top > 0 ? insets.top : 36);
+  const metrics = computeBookStage(width, height, insets.top);
   const pair = bookPair(page, count);
 
-  const progress = useSharedValue(entering ? 0 : 1);
-  const chromeFade = useSharedValue(entering ? 0 : 1);
+  const internalProgress = useSharedValue(entering ? 0 : 1);
+  const activeProgress = externalProgress ?? internalProgress;
 
   useEffect(() => {
-    chromeFade.value = withTiming(entering ? 1 : 0, {
-      duration: 500,
-      easing: MOTION.easeIos,
-    });
-    progress.value = withTiming(
+    if (externalProgress) return;
+    internalProgress.value = entering ? 0 : 1;
+    internalProgress.value = withTiming(
       entering ? 1 : 0,
-      { duration: 700, easing: MOTION.easeIos },
+      timing('common.deal'),
       (done) => {
         if (done) runOnJS(onDone)();
       },
     );
-  }, [entering, onDone, progress, chromeFade]);
+  }, [entering, externalProgress, internalProgress, onDone]);
 
-  const chromeStyle = useAnimatedStyle(() => ({
-    opacity: chromeFade.value,
+  const dimStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(activeProgress.value, [0, 1], [0, 0.76], Extrapolation.CLAMP),
+  }));
+
+  const stacksStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(activeProgress.value, [0.8, 1], [0, 1], Extrapolation.CLAMP),
+  }));
+
+  const dotBarStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(activeProgress.value, [0.82, 1], [0, 1], Extrapolation.CLAMP),
+    transform: [{ translateY: interpolate(activeProgress.value, [0.82, 1], [24, 0], Extrapolation.CLAMP) }],
+  }));
+
+  const exitBtnStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(activeProgress.value, [0.82, 1], [0, 1], Extrapolation.CLAMP),
+    transform: [{ translateY: interpolate(activeProgress.value, [0.82, 1], [-10, 0], Extrapolation.CLAMP) }],
   }));
 
   const pagesToMorph = [page - 1, page, page + 1].filter((n) => n >= 1 && n <= count);
 
   return (
     <View style={[styles.stage, { width, height }]} pointerEvents="none">
-      {/* 余页堆、中缝、底部页点条、右上「× 合上」随 500ms 淡入/淡出 */}
-      <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 15 }, chromeStyle]}>
+      {/* 对开深色衬底 .dim */}
+      <Animated.View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: palette.deep, zIndex: 5 }, dimStyle]}
+      />
+
+      {/* 余页堆与中缝 */}
+      <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 15 }, stacksStyle]}>
         <BookStacksAndSpine
           metrics={metrics}
           pair={pair}
           pageCount={count}
           opened={opened}
           isRole={isRole}
+          spineProgress={activeProgress}
         />
-
-        <View
-          style={{
-            position: 'absolute',
-            left: metrics.barX,
-            top: metrics.barTop,
-            width: metrics.barWidth,
-            height: metrics.barHeight,
-            zIndex: 45,
-          }}
-        >
-          <BookDotBarVisual
-            metrics={metrics}
-            page={page}
-            pageCount={count}
-            opened={opened}
-            isRole={isRole}
-            palette={palette}
-          />
-        </View>
-
-        <View style={[styles.closeBtnWrap, { top: topPad + 16 }]}>
-          <GlassSurface borderRadius={18} style={styles.closeBtnPill}>
-            <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
-          </GlassSurface>
-        </View>
       </Animated.View>
 
       {/* 各页从墙面位形变落入对开位 */}
@@ -221,9 +232,40 @@ export function BookTransition({
           centerHeight={centerHeight}
           sideOffset={sideOffset}
           metrics={metrics}
-          progress={progress}
+          progress={activeProgress}
         />
       ))}
+
+      {/* 底部页点条 */}
+      <Animated.View
+        style={[
+          {
+            position: 'absolute',
+            left: metrics.barX,
+            top: metrics.barTop,
+            width: metrics.barWidth,
+            height: metrics.barHeight,
+            zIndex: 45,
+          },
+          dotBarStyle,
+        ]}
+      >
+        <BookDotBarVisual
+          metrics={metrics}
+          page={page}
+          pageCount={count}
+          opened={opened}
+          isRole={isRole}
+          palette={palette}
+        />
+      </Animated.View>
+
+      {/* 右上「退出书页」按钮 */}
+      <Animated.View style={[styles.closeBtnWrap, { top: closeTop }, exitBtnStyle]}>
+        <GlassSurface borderRadius={19} style={styles.closeBtnPill}>
+          <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
+        </GlassSurface>
+      </Animated.View>
     </View>
   );
 }
@@ -237,17 +279,17 @@ const styles = StyleSheet.create({
     position: 'absolute',
   },
   wallSideDim: {
-    backgroundColor: '#000',
+    backgroundColor: APP_COLORS.black,
     borderRadius: 4,
   },
   closeBtnWrap: {
     position: 'absolute',
-    right: 20,
+    right: 36,
     zIndex: 50,
   },
   closeBtnPill: {
-    height: 36,
-    paddingHorizontal: 16,
+    height: 38,
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

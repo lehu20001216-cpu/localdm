@@ -167,6 +167,14 @@ export class AppState {
   private scratchpadBoundScope: string | null = null;
   scratchPanelOpen = false;
   scratchPanelFraction = 1 / 3;
+  releasedSeatNotice: string | null = null;
+  releasedRoleId: string | null = null;
+
+  setReleasedNotice(notice: string | null, roleId: string | null = null): void {
+    this.releasedSeatNotice = notice;
+    this.releasedRoleId = roleId;
+    this.notify();
+  }
 
   stage: Stage = 'connect';
   private _myRoleId: string | null = null;
@@ -200,11 +208,18 @@ export class AppState {
   openedPages = 0;
   immersive = false;
   bookViewOpen = false;
+  bookMorphProgress = 0;
+  readerJumpOpen = false;
+  readerPenOpen = false;
+  private bookMorphListeners = new Set<(p: number) => void>();
 
   night: NightMode = 'dim';
   themePref: ThemeModePref = 'dark';
   glassStyle: GlassStylePref = 'regular';
   talkMode: TalkMode = 'hold';
+  readingLayout: 'orig' | 'fit' | 'spread' = 'orig';
+  paperTone: 'orig' | 'eye' | 'dark' = 'orig';
+  flipMode: 'slide' | 'tap' = 'slide';
 
   online = true;
   reconnectAttempt = 0;
@@ -266,7 +281,7 @@ export class AppState {
       ...Array.from({ length: 15 }, (_, i) => `/tablet/role/role-3/page/${i + 1}`),
       ...Array.from({ length: 10 }, (_, i) => `/tablet/handbook/page/${i + 1}`),
       ...Array.from({ length: 8 }, (_, i) => `/tablet/truth/page/${i + 1}`),
-      ...Array.from({ length: 24 }, (_, i) => `/tablet/card/card-${i + 1}/front`),
+      ...Array.from({ length: 24 }, (_, i) => `/tablet/cards/card-${i + 1}/front`),
     ];
     const perItem = 512 * 1024;
     this.downloadTotalBytes = paths.length * perItem;
@@ -322,11 +337,14 @@ export class AppState {
   pendingToast: string | null = null;
   claiming = false;
   showDemoMode = false;
+  parityOfflineStrip = false;
+  parityPageCleared = false;
 
   // UI 抽屉开关状态
   readingSheetOpen = false;
   phaseSheetOpen = false;
   roleSheetOpen = false;
+  cardViewerOpen = false;
   fullscreenCardId: string | null = null;
   pendingFocusCardId: string | null = null;
   fullscreenReaderPage: { kind: 'role' | 'handbook' | 'truth'; page: number } | null = null;
@@ -434,6 +452,14 @@ export class AppState {
     if (!session || !role) return null;
     return `localdm.scratchpad.v1.${encodeURIComponent(session)}.${this._generation ?? this.catalog.generation}.${encodeURIComponent(role)}`;
   }
+
+  // 箭头属性：CardsScreen/TalkScreen/WhisperScreen 把它存进 ref 后当回调调（`ref.current?.(open)`），
+  // 方法写法会丢 `this` 导致整页白屏。
+  setCardViewerOpen = (open: boolean): void => {
+    if (this.cardViewerOpen === open) return;
+    this.cardViewerOpen = open;
+    this.notify();
+  };
 
   private async restoreScratchpad(): Promise<void> {
     const key = this.scratchpadStorageKey();
@@ -927,6 +953,13 @@ export class AppState {
       } else if (this.catalog.storyState === 'Preparing') {
         this.leaveRole('preparing');
       } else if (
+        (this.stage === 'waitingStory' || this.stage === 'preparing') &&
+        !this.catalog.mine
+      ) {
+        // sH：主持人一开本，平板先在本地停留「开本揭晓」（光点炸散 → 剧本名浮现 → 去选角色），
+        // 两步都留在前端，用户点「去选角色」才进入选角，避免真机上揭晓动画一闪而过。
+        this.notify();
+      } else if (
         this.stage === 'waitingStory' ||
         this.stage === 'preparing' ||
         previousTitle !== this.catalog.storyTitle ||
@@ -1156,6 +1189,13 @@ export class AppState {
     }
   }
 
+  /** sH 开本揭晓后的第二步：由用户点「去选角色」进入选角。 */
+  enterRolePick(): void {
+    if (this.stage !== 'waitingStory' && this.stage !== 'preparing') return;
+    this.leaveRole('pickRole');
+    this.notify();
+  }
+
   private leaveRole(next: Stage): void {
     if (this.stage === 'connect') return;
     this._readerAuthorizationPending = false;
@@ -1276,33 +1316,63 @@ export class AppState {
     }
   }
 
-  private buildAttachedCardBlocks(text: string, attachedCardId?: string): ChatMessageBlock[] | undefined {
-    if (!attachedCardId) return undefined;
-    const card = this.catalog.cards.find((c) => c.cardId === attachedCardId && c.isAvailable);
-    if (!card) return undefined;
+  private normalizeAttachedCardIds(attachedCardId?: string, attachedCardIds?: string[]): string[] {
+    const raw = [
+      ...(Array.isArray(attachedCardIds) ? attachedCardIds : []),
+      ...(attachedCardId ? [attachedCardId] : []),
+    ];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of raw) {
+      const id = item.trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  }
+
+  private buildAttachedCardBlocks(text: string, attachedCardIds?: string | string[]): ChatMessageBlock[] | undefined {
+    const ids = Array.isArray(attachedCardIds)
+      ? attachedCardIds
+      : attachedCardIds
+        ? [attachedCardIds]
+        : [];
+    if (ids.length === 0) return undefined;
+    const cards = ids
+      .map((id) => this.catalog.cards.find((c) => c.cardId === id && c.isAvailable))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c))
+      .map((card) => ({
+        cardId: card.cardId,
+        label: card.displayName,
+        hasBack: card.hasBack,
+      }));
+    if (cards.length === 0) return undefined;
     return [
       { kind: 'text', text },
       {
         kind: 'clue_card',
-        cards: [
-          {
-            cardId: card.cardId,
-            label: card.displayName,
-            hasBack: card.hasBack,
-          },
-        ],
+        cards,
       },
     ];
   }
 
   async say(
     text: string,
-    options?: { asAll?: boolean; attachedCardId?: string; recordingId?: string; recordingSeq?: number },
+    options?: {
+      asAll?: boolean;
+      attachedCardId?: string;
+      attachedCardIds?: string[];
+      recordingId?: string;
+      recordingSeq?: number;
+    },
   ): Promise<{ ok: boolean; message: string }> {
-    const attachedCardId = options?.attachedCardId?.trim() || undefined;
+    const cardIds = this.normalizeAttachedCardIds(options?.attachedCardId, options?.attachedCardIds);
+    const attachedCardId = cardIds[0];
     const api = this.api;
     if (!api) {
-      const blocks = this.buildAttachedCardBlocks(text, attachedCardId);
+      const blocks = this.buildAttachedCardBlocks(text, cardIds);
       this.messages = [
         ...this.messages,
         {
@@ -1328,7 +1398,10 @@ export class AppState {
       if (options?.asAll && this.isAdmin) {
         body.speakerMode = 'all';
       }
-      if (attachedCardId) {
+      if (cardIds.length > 1) {
+        body.attachedCardIds = cardIds;
+        body.attachedCardId = cardIds[0];
+      } else if (attachedCardId) {
         body.attachedCardId = attachedCardId;
       }
       if (options?.recordingId) body.recordingId = options.recordingId;
@@ -1389,15 +1462,16 @@ export class AppState {
 
   async whisper(
     text: string,
-    options?: { attachedCardId?: string },
+    options?: { attachedCardId?: string; attachedCardIds?: string[] },
   ): Promise<{ ok: boolean; message: string }> {
     const trimmed = text.trim();
     if (trimmed.length === 0) return { ok: false, message: '说点什么再发送。' };
     if (trimmed.length > 300) return { ok: false, message: '单条最多 300 字。' };
-    const attachedCardId = options?.attachedCardId?.trim() || undefined;
+    const cardIds = this.normalizeAttachedCardIds(options?.attachedCardId, options?.attachedCardIds);
+    const attachedCardId = cardIds[0];
     if (this.showDemoMode && !this.api && this.myRoleId) {
       const baseSeq = (this.whisperMessages[this.whisperMessages.length - 1]?.sequence ?? 0) + 1;
-      const blocks = this.buildAttachedCardBlocks(trimmed, attachedCardId);
+      const blocks = this.buildAttachedCardBlocks(trimmed, cardIds);
       const userMsg: PrivateMessage = {
         sequence: baseSeq,
         role: 'user',
@@ -1408,7 +1482,7 @@ export class AppState {
       const replyMsg: PrivateMessage = {
         sequence: baseSeq + 1,
         role: 'assistant',
-        text: attachedCardId
+        text: cardIds.length > 0
           ? '收到你引用的线索，这是仅对当前角色可见的私聊提示。'
           : '收到，这条私聊内容不会播报到公屏。',
         createdAt: new Date(),
@@ -1428,7 +1502,11 @@ export class AppState {
         sessionId: identity.sessionId,
         generation: identity.generation,
         roleId: identity.roleId,
-        ...(attachedCardId ? { attachedCardId } : {}),
+        ...(cardIds.length > 1
+          ? { attachedCardIds: cardIds, attachedCardId }
+          : attachedCardId
+            ? { attachedCardId }
+            : {}),
       });
       const payload: unknown = JSON.parse(await response.text());
       if (!isTaskIdentityCurrent(this, identity)) {
@@ -1444,7 +1522,7 @@ export class AppState {
       if (!reply || reply.role !== 'assistant' || reply.sequence < 2) {
         return { ok: false, message: '电脑没有返回有效的私聊回复。' };
       }
-      const userBlocks = this.buildAttachedCardBlocks(trimmed, attachedCardId);
+      const userBlocks = this.buildAttachedCardBlocks(trimmed, cardIds);
       const userMessage: PrivateMessage = {
         sequence: reply.sequence - 1,
         role: 'user',
@@ -1688,6 +1766,7 @@ export class AppState {
     this.roleSheetOpen = false;
     this.phaseSheetOpen = false;
     this.readingSheetOpen = false;
+    this.cardViewerOpen = false;
     this.bookReloadPending = false;
     this.messages = [];
     this.whisperMessages = [];
@@ -1772,25 +1851,40 @@ export class AppState {
 
   setNightMode(mode: NightMode): void {
     this.night = mode;
-    void setPref('localdm.nightMode', mode);
+    if (!this.showDemoMode) void setPref('localdm.nightMode', mode);
     this.notify();
   }
 
   setThemePref(pref: ThemeModePref): void {
     this.themePref = pref;
-    void setPref('localdm.themePref', pref);
+    if (!this.showDemoMode) void setPref('localdm.themePref', pref);
     this.notify();
   }
 
   setGlassStyle(style: GlassStylePref): void {
     this.glassStyle = style;
-    void setPref('localdm.glassStyle', style);
+    if (!this.showDemoMode) void setPref('localdm.glassStyle', style);
     this.notify();
   }
 
   setTalkMode(mode: TalkMode): void {
     this.talkMode = mode;
-    void setPref('localdm.talkMode', mode);
+    if (!this.showDemoMode) void setPref('localdm.talkMode', mode);
+    this.notify();
+  }
+
+  setReadingLayout(layout: 'orig' | 'fit' | 'spread'): void {
+    this.readingLayout = layout;
+    this.notify();
+  }
+
+  setPaperTone(tone: 'orig' | 'eye' | 'dark'): void {
+    this.paperTone = tone;
+    this.notify();
+  }
+
+  setFlipMode(mode: 'slide' | 'tap'): void {
+    this.flipMode = mode;
     this.notify();
   }
 
@@ -1806,6 +1900,36 @@ export class AppState {
   setBookViewOpen(open: boolean): void {
     if (this.bookViewOpen === open) return;
     this.bookViewOpen = open;
+    if (!open && this.bookMorphProgress !== 0) {
+      this.setBookMorphProgress(0);
+    }
+    this.notify();
+  }
+
+  setBookMorphProgress(progress: number): void {
+    const clamped = Math.max(0, Math.min(1, progress));
+    this.bookMorphProgress = clamped;
+    for (const listener of this.bookMorphListeners) {
+      listener(clamped);
+    }
+  }
+
+  subscribeBookMorph(listener: (p: number) => void): () => void {
+    this.bookMorphListeners.add(listener);
+    return () => {
+      this.bookMorphListeners.delete(listener);
+    };
+  }
+
+  setReaderJumpOpen(open: boolean): void {
+    if (this.readerJumpOpen === open) return;
+    this.readerJumpOpen = open;
+    this.notify();
+  }
+
+  setReaderPenOpen(open: boolean): void {
+    if (this.readerPenOpen === open) return;
+    this.readerPenOpen = open;
     this.notify();
   }
 

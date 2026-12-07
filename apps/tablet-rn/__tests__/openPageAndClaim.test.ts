@@ -133,6 +133,9 @@ describe('认领角色与长按逐页拆封', () => {
     state.api = new TabletApi('http://pc:5188/', 'dev', handler);
     state.stage = 'waitingStory';
     await state.poll();
+    // sH：开本后先在本地停留「开本揭晓」，点「去选角色」才进入选角
+    expect(state.stage).toBe('waitingStory');
+    state.enterRolePick();
     expect(state.stage).toBe('pickRole');
 
     conflict = true;

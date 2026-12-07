@@ -69,6 +69,9 @@ export function pageImageSource(
 
   const reqPath = options?.full ? `${apiPath}?full=1` : apiPath;
   const resolved = client.imageSource(appendQuery(reqPath, 'v', app.networkImageVersion));
+  if (!resolved?.uri) {
+    return { kind: 'unavailable' };
+  }
   logImageLookup(kind, page, 'network', started);
   return { kind: 'uri', uri: resolved.uri, headers: resolved.headers };
 }
@@ -101,6 +104,9 @@ export function cardImageSource(
   }
 
   const resolved = client.imageSource(appendQuery(apiPath, 'v', app.networkImageVersion));
+  if (!resolved?.uri) {
+    return { kind: 'unavailable' };
+  }
   logImageLookup('card', `${cardId}/${side}`, 'network', started);
   return { kind: 'uri', uri: resolved.uri, headers: resolved.headers };
 }
@@ -128,6 +134,9 @@ export function roleIntroImageSource(
     return { kind: 'unavailable' };
   }
   const resolved = client.imageSource(appendQuery(publicImageUrl, 'v', app.networkImageVersion));
+  if (!resolved?.uri) {
+    return { kind: 'unavailable' };
+  }
   logImageLookup('intro', roleId, 'network', started);
   return { kind: 'uri', uri: resolved.uri, headers: resolved.headers };
 }

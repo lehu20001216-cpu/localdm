@@ -14,6 +14,8 @@ jest.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light' },
 }));
 
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
+
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): any => ({
     activeOffsetX: () => chain(),

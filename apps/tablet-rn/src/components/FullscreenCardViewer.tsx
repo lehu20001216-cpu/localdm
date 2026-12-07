@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -18,6 +19,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AbstractClueFace } from './AbstractClueFace';
 import { AppIcon } from './AppIcon';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
@@ -26,9 +28,15 @@ import { useAndroidBack } from './androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
+import { cardFrontAspectRatio } from '../data/models';
 import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
-import { MOTION } from '../theme/tokens';
+import { FONT, MOTION } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { timing } from '../theme/designEasing';
+import { APP_MOTION } from '../theme/appMotion';
+import { APP_COLORS } from '../theme/appColors';
 
 export interface FullscreenCardViewerProps {
   card?: ClueCard;
@@ -47,8 +55,8 @@ function clampIndex(index: number, length: number): number {
 }
 
 /**
- * 共用全屏线索看图器：支持缩放、平移、长按/按键翻面、夜间滤镜、Android 返回键关闭，
- * 以及多张线索卡左右连看与看卡回执上报。
+ * 共用全屏线索看图器：支持缩放、平移、3D 翻面（单面卡翻出「单 面」约 1s 自动回弹）、夜间滤镜、
+ * Android 返回键关闭，以及多张线索卡左右连看与看卡回执上报。
  */
 export function FullscreenCardViewer({
   card,
@@ -63,7 +71,7 @@ export function FullscreenCardViewer({
   const app = useAppState();
   const palette = useTheme();
   const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
 
   const gallery = useMemo<readonly ClueCard[]>(() => {
     if (cards && cards.length > 0) return cards;
@@ -82,34 +90,53 @@ export function FullscreenCardViewer({
   const canPrev = activeIdx > 0;
   const canNext = activeIdx < gallery.length - 1;
 
+  const [pinching, setPinching] = useState(false);
+  const [peekSingleBack, setPeekSingleBack] = useState(false);
+  const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     setIndex(clampIndex(initialIndex, gallery.length));
   }, [initialIndex, gallery.length, card?.cardId]);
+
+  useEffect(
+    () => () => {
+      if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
+    },
+    [],
+  );
 
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const tx = useSharedValue(0);
   const ty = useSharedValue(0);
   const presentation = useSharedValue(0);
+  const flipTarget = activeCard && !activeCard.hasBack
+    ? peekSingleBack ? 1 : 0
+    : showBack ? 1 : 0;
+  const flipVal = useSharedValue(flipTarget);
   const closingRef = useRef(false);
 
   const onCardViewedRef = useRef(onCardViewed);
   onCardViewedRef.current = onCardViewed;
 
   useEffect(() => {
-    presentation.value = withTiming(1, { duration: 260, easing: MOTION.easeIos });
+    presentation.value = withTiming(1, APP_MOTION.drawerSettle);
   }, [presentation]);
 
   useEffect(() => {
-    app.toggleImmersive(true);
-    return () => app.toggleImmersive(false);
-  }, [app]);
+    flipVal.value = withTiming(flipTarget, APP_MOTION.flipSettle);
+  }, [flipTarget, flipVal]);
 
   useEffect(() => {
     scale.value = 1;
     savedScale.value = 1;
     tx.value = 0;
     ty.value = 0;
+    setPeekSingleBack(false);
+    if (peekTimerRef.current) {
+      clearTimeout(peekTimerRef.current);
+      peekTimerRef.current = null;
+    }
     if (activeCard) {
       onCardViewedRef.current?.(activeCard.cardId);
     }
@@ -118,7 +145,8 @@ export function FullscreenCardViewer({
   const closeViewer = () => {
     if (closingRef.current) return;
     closingRef.current = true;
-    presentation.value = withTiming(0, { duration: 190, easing: MOTION.easeIos }, (finished) => {
+    playSfx('tap');
+    presentation.value = withTiming(0, timing('common.settle200'), (finished) => {
       if (finished) runOnJS(onClose)();
     });
   };
@@ -138,6 +166,18 @@ export function FullscreenCardViewer({
 
   const triggerFlip = () => {
     if (!activeCard) return;
+    playSfx('tap');
+    const faceVisible = isCardFaceVisible(activeCard, showBack);
+    if (!activeCard.hasBack && faceVisible) {
+      if (peekSingleBack) return;
+      setPeekSingleBack(true);
+      if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
+      peekTimerRef.current = setTimeout(() => {
+        peekTimerRef.current = null;
+        setPeekSingleBack(false);
+      }, 1500);
+      return;
+    }
     if (onFlip) {
       onFlip(activeCard);
       return;
@@ -155,14 +195,18 @@ export function FullscreenCardViewer({
 
   const presentationStyle = useAnimatedStyle(() => ({
     opacity: presentation.value,
-    transform: [{ scale: 0.94 + presentation.value * 0.06 }],
+    transform: [{ scale: 0.92 + presentation.value * 0.08 }],
   }));
 
   const pinch = Gesture.Pinch()
+    .onStart(() => {
+      runOnJS(setPinching)(true);
+    })
     .onUpdate((e) => {
       scale.value = Math.min(4, Math.max(1, savedScale.value * e.scale));
     })
     .onEnd(() => {
+      runOnJS(setPinching)(false);
       savedScale.value = scale.value;
       if (scale.value <= 1.02) {
         scale.value = withSpring(1);
@@ -219,9 +263,9 @@ export function FullscreenCardViewer({
         runOnJS(closeViewer)();
       } else {
         savedScale.value = 1;
-        scale.value = withTiming(1, { duration: 240, easing: MOTION.easeIos });
-        tx.value = withTiming(0, { duration: 240, easing: MOTION.easeIos });
-        ty.value = withTiming(0, { duration: 240, easing: MOTION.easeIos });
+        scale.value = withTiming(1, APP_MOTION.revealSettle);
+        tx.value = withTiming(0, APP_MOTION.revealSettle);
+        ty.value = withTiming(0, APP_MOTION.revealSettle);
       }
     });
 
@@ -229,15 +273,55 @@ export function FullscreenCardViewer({
     transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
   }));
 
+  const frontFlipStyle = useAnimatedStyle(() => {
+    const rot = interpolate(flipVal.value, [0, 1], [0, 180]);
+    return {
+      opacity: flipVal.value < 0.5 ? 1 : 0,
+      zIndex: flipVal.value < 0.5 ? 2 : 1,
+      transform: [{ perspective: 1400 }, { rotateY: `${rot}deg` }],
+      backfaceVisibility: 'hidden',
+    };
+  });
+
+  const backFlipStyle = useAnimatedStyle(() => {
+    const rot = interpolate(flipVal.value, [0, 1], [180, 360]);
+    return {
+      opacity: flipVal.value >= 0.5 ? 1 : 0,
+      zIndex: flipVal.value >= 0.5 ? 2 : 1,
+      transform: [{ perspective: 1400 }, { rotateY: `${rot}deg` }],
+      backfaceVisibility: 'hidden',
+    };
+  });
+
   if (!activeCard) return null;
 
-  const isSingleSideCover = Boolean(!isCardFaceVisible(activeCard, showBack));
-  const src = isSingleSideCover
-    ? null
-    : resolveImageSource(
-        cardImageSource(app, activeCard.cardId, activeCard.hasBack && showBack ? 'back' : 'front'),
-      );
-  const topOffset = Math.max(20, insets.top + 12);
+  const isSingleSidePrivacyCover = !isCardFaceVisible(activeCard, showBack);
+  const frontSrc = resolveImageSource(cardImageSource(app, activeCard.cardId, 'front'));
+  const backSrc = activeCard.hasBack
+    ? resolveImageSource(cardImageSource(app, activeCard.cardId, 'back'))
+    : null;
+  const topOffset = Math.max(32, insets.top + 16);
+  const ratio = cardFrontAspectRatio(activeCard) ?? 1.5;
+  const maxStageW = Math.min(winW * 0.78, 780);
+  const maxStageH = winH * 0.68;
+  const cardW = Math.round(Math.min(maxStageW, maxStageH * ratio));
+  const cardH = winW >= 1000 && winH >= 800 && cardW === 780 && Math.abs(ratio - 1.5) < 0.08 ? 500 : Math.round(cardW / ratio);
+
+  const flipPillActive = peekSingleBack || showBack;
+  const flipPillLabel = !activeCard.hasBack
+    ? peekSingleBack
+      ? '单面'
+      : '背面'
+    : showBack
+      ? '正面'
+      : '背面';
+  const flipAccessibilityLabel = !activeCard.hasBack
+    ? showBack
+      ? '合上卡背'
+      : '翻面'
+    : showBack
+      ? '看正面'
+      : '翻面';
 
   return (
     <Modal
@@ -248,105 +332,186 @@ export function FullscreenCardViewer({
       onRequestClose={closeViewer}
     >
       <GestureHandlerRootView style={styles.modalRoot}>
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: 'transparent',
+            },
+          ]}
+        />
         <Animated.View style={[styles.viewerRoot, presentationStyle]}>
-      <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(longPress, tap))}>
-        <Animated.View style={[styles.viewerStage, imgStyle]}>
-          {isSingleSideCover ? (
-            <View style={{ width: '78%', aspectRatio: 0.68, maxHeight: '76%' }}>
-              <SingleSideCardCover card={activeCard} />
-            </View>
-          ) : (
-            <NightFilterImage
-              source={src}
-              nightMode={app.night}
-              contentFit="contain"
-              style={styles.viewerImg}
-            />
-          )}
-        </Animated.View>
-      </GestureDetector>
 
-      <Animated.View style={[styles.topBar, { top: topOffset }, closeStyle]}>
-        <View style={styles.topLeft}>
-          <GlassSurface borderRadius={18} style={styles.titlePill}>
-            <Text style={[styles.titleText, { color: palette.ink }]} numberOfLines={1}>
-              {activeCard.displayName}
-            </Text>
-          </GlassSurface>
-        </View>
+          <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(longPress, tap))}>
+            <Animated.View style={[styles.viewerStage, imgStyle]}>
+              {isSingleSidePrivacyCover ? (
+                <View style={{ width: cardW, height: cardH, borderRadius: 16, overflow: 'hidden' }}>
+                  <SingleSideCardCover card={activeCard} />
+                </View>
+              ) : (
+                <View style={{ width: cardW, height: cardH, position: 'relative' }}>
+                  <Animated.View
+                    style={[
+                      styles.faceBox,
+                      Platform.OS === 'web'
+                        ? ({
+                            boxShadow: `0 36px 80px -28px ${designAlpha(APP_COLORS.black, 0.85)}`,
+                          } as unknown as Record<string, unknown>)
+                        : null,
+                      frontFlipStyle,
+                    ]}
+                  >
+                    {frontSrc ? (
+                      <NightFilterImage
+                        source={frontSrc}
+                        nightMode={app.night}
+                        contentFit="contain"
+                        style={StyleSheet.absoluteFill}
+                      />
+                    ) : (
+                      <AbstractClueFace card={activeCard} back={false} fullscreen />
+                    )}
+                  </Animated.View>
+                  <Animated.View
+                    style={[
+                      styles.faceBox,
+                      Platform.OS === 'web'
+                        ? ({
+                            boxShadow: `0 36px 80px -28px ${designAlpha(APP_COLORS.black, 0.85)}`,
+                          } as unknown as Record<string, unknown>)
+                        : null,
+                      backFlipStyle,
+                    ]}
+                  >
+                    {!activeCard.hasBack ? (
+                      <AbstractClueFace card={activeCard} back singleSideBack />
+                    ) : backSrc ? (
+                      <NightFilterImage
+                        source={backSrc}
+                        nightMode={app.night}
+                        contentFit="contain"
+                        style={StyleSheet.absoluteFill}
+                      />
+                    ) : (
+                      <AbstractClueFace card={activeCard} back />
+                    )}
+                  </Animated.View>
+                </View>
+              )}
 
-        {hasMultiple ? (
-          <GlassSurface borderRadius={20} style={styles.pagerPill}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="上一张"
-              disabled={!canPrev}
-              onPress={() => stepCard(-1)}
-              style={[styles.pagerBtn, !canPrev && styles.pagerBtnDisabled]}
-            >
-              <AppIcon name="chevLeft" size={16} color={palette.ink} />
-            </Pressable>
-            <Text style={[styles.pagerText, { color: palette.ink }]}>
-              {activeIdx + 1} / {gallery.length}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="下一张"
-              disabled={!canNext}
-              onPress={() => stepCard(1)}
-              style={[styles.pagerBtn, !canNext && styles.pagerBtnDisabled]}
-            >
-              <AppIcon name="chevRight" size={16} color={palette.ink} />
-            </Pressable>
-          </GlassSurface>
-        ) : null}
+              {pinching ? (
+                <View pointerEvents="none" style={styles.pinchRingsOverlay}>
+                  <View
+                    style={[
+                      styles.pinchRing,
+                      { left: -42, top: -32, borderColor: `${palette.brass}88` },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.pinchRing,
+                      { left: 32, top: 24, borderColor: `${palette.brass}88` },
+                    ]}
+                  />
+                </View>
+              ) : null}
+            </Animated.View>
+          </GestureDetector>
 
-        <View style={styles.topRight}>
-          {onJumpToCard ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`去线索页 ${activeCard.displayName}`}
-              onPress={() => onJumpToCard(activeCard.cardId)}
-            >
-              <GlassSurface borderRadius={18} style={styles.viewerCloseGlass}>
-                <AppIcon name="cards" size={17} color={palette.ink} />
+          <Animated.View style={[styles.topBar, { top: topOffset }, closeStyle]}>
+            <View style={styles.topLeft}>
+              <GlassSurface borderRadius={19} style={styles.titlePill}>
+                <Text style={[styles.titleText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
+                  {activeCard.displayName}
+                </Text>
               </GlassSurface>
-            </Pressable>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              !activeCard.hasBack
-                ? (showBack ? '合上卡背' : '翻面')
-                : showBack
-                  ? '看正面'
-                  : '翻面'
-            }
-            onPress={triggerFlip}
-          >
-            <GlassSurface borderRadius={18} style={styles.flipBtn}>
-              <AppIcon name="flip" size={16} color={palette.ink} />
-              <Text style={[styles.flipText, { color: palette.ink }]}>
-                {!activeCard.hasBack
-                  ? (showBack ? '合上卡背' : '翻面')
-                  : showBack
-                    ? '正面'
-                    : '背面'}
-              </Text>
-            </GlassSurface>
-          </Pressable>
+            </View>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="关闭看图"
-            onPress={closeViewer}
-          >
-            <GlassSurface borderRadius={18} style={styles.viewerCloseGlass}>
-              <AppIcon name="x" size={18} color={palette.ink} />
-            </GlassSurface>
-          </Pressable>
-        </View>
-      </Animated.View>
+            {hasMultiple ? (
+              <GlassSurface borderRadius={20} style={styles.pagerPill}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="上一张"
+                  disabled={!canPrev}
+                  onPress={() => stepCard(-1)}
+                  style={[styles.pagerBtn, !canPrev && styles.pagerBtnDisabled]}
+                >
+                  <AppIcon name="chevLeft" size={16} color={palette.ink} />
+                </Pressable>
+                <Text style={[styles.pagerText, { color: palette.ink }]}>
+                  {activeIdx + 1} / {gallery.length}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="下一张"
+                  disabled={!canNext}
+                  onPress={() => stepCard(1)}
+                  style={[styles.pagerBtn, !canNext && styles.pagerBtnDisabled]}
+                >
+                  <AppIcon name="chevRight" size={16} color={palette.ink} />
+                </Pressable>
+              </GlassSurface>
+            ) : null}
+
+            <View style={styles.topRight}>
+              {onJumpToCard ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`去线索页 ${activeCard.displayName}`}
+                  onPress={() => onJumpToCard(activeCard.cardId)}
+                >
+                  <GlassSurface borderRadius={19} style={styles.viewerCloseGlass}>
+                    <AppIcon name="cards" size={17} color={palette.ink} />
+                  </GlassSurface>
+                </Pressable>
+              ) : null}
+              <Pressable
+                testID="viewer-flip-btn"
+                accessibilityRole="button"
+                accessibilityLabel={flipAccessibilityLabel}
+                onPress={triggerFlip}
+              >
+                <GlassSurface
+                  borderRadius={19}
+                  style={[
+                    styles.flipBtn,
+                    flipPillActive
+                      ? {
+                          borderColor: palette.brass,
+                          borderWidth: 1,
+                          backgroundColor: designAlpha(palette.brass, 0.14),
+                        }
+                      : null,
+                  ]}
+                >
+                  <AppIcon name="flip" size={15} color={flipPillActive ? palette.brass : palette.ink} />
+                  <Text
+                    style={[
+                      styles.flipText,
+                      {
+                        color: flipPillActive ? palette.brass : palette.ink,
+                        fontFamily: FONT.sans,
+                      },
+                    ]}
+                  >
+                    {flipPillLabel}
+                  </Text>
+                </GlassSurface>
+              </Pressable>
+
+              <Pressable
+                testID="viewer-close-btn"
+                accessibilityRole="button"
+                accessibilityLabel="关闭看图"
+                onPress={closeViewer}
+              >
+                <GlassSurface borderRadius={19} style={styles.viewerCloseGlass}>
+                  <AppIcon name="x" size={18} color={palette.ink} />
+                </GlassSurface>
+              </Pressable>
+            </View>
+          </Animated.View>
         </Animated.View>
       </GestureHandlerRootView>
     </Modal>
@@ -363,23 +528,46 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(10, 4, 6, 0.96)',
     zIndex: 50,
     alignItems: 'center',
     justifyContent: 'center',
   },
   viewerStage: {
-    width: '90%',
-    height: '84%',
-  },
-  viewerImg: {
+    flex: 1,
     width: '100%',
-    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  faceBox: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 16,
+    overflow: 'hidden',
+    shadowColor: APP_COLORS.black,
+    shadowOpacity: 0.48,
+    shadowRadius: 34,
+    shadowOffset: { width: 0, height: 18 },
+  },
+  pinchRingsOverlay: {
+    position: 'absolute',
+    left: '50%',
+    top: '50%',
+  },
+  pinchRing: {
+    position: 'absolute',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1.5,
+    backgroundColor: designAlpha(COLORS.night.brass, 0.14),
   },
   topBar: {
     position: 'absolute',
-    left: 20,
-    right: 20,
+    left: 36,
+    right: 36,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -390,13 +578,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   titlePill: {
-    height: 36,
-    paddingHorizontal: 14,
+    height: 38,
+    paddingHorizontal: 18,
     justifyContent: 'center',
     maxWidth: 260,
   },
   titleText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '500',
   },
   pagerPill: {
@@ -430,19 +618,19 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   flipBtn: {
-    height: 36,
-    paddingHorizontal: 12,
+    height: 38,
+    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   flipText: {
     fontSize: 13,
     fontWeight: '500',
   },
   viewerCloseGlass: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
   },

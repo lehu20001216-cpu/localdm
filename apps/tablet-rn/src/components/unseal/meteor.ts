@@ -1,5 +1,7 @@
 import { BlendMode, ClipOp, Skia, TileMode, type SkCanvas, type SkPaint, type SkShader } from '@shopify/react-native-skia';
 import { bez, clamp01, drawEvents, drawSeal, eff, EvBuilder, glowAt, pick, R, SHAPE, type Ctx, type Ev } from './core';
+import { alpha as designAlpha } from '../../theme/design';
+import { APP_COLORS } from '../../theme/appColors';
 
 const HIT = 380;
 const STOP = 80;
@@ -35,11 +37,11 @@ export function buildMeteor(c: Ctx): { d: MeteorData; total: number } {
   const trailL = h * 0.6;
 
   const b = new EvBuilder(c.K);
-  const trailCols = [b.color('#c9b8ff'), b.color('#ffffff'), b.color('#ffd27a')];
-  const sparkCols = [b.color('#ffffff'), b.color('#e3d9ff'), b.color('#ffd27a'), b.color('#ffb36b')];
-  const bloomC = b.color('#d6c8ff');
-  const ringC = b.color('#ece6ff');
-  const holeCols = [b.color('#ffd08a'), b.color('#ff8a3a'), b.color('#ffffff')];
+  const trailCols = [b.color(APP_COLORS.tintC9B8FF), b.color(APP_COLORS.white), b.color(APP_COLORS.tintFFD27A)];
+  const sparkCols = [b.color(APP_COLORS.white), b.color(APP_COLORS.tintE3D9FF), b.color(APP_COLORS.tintFFD27A), b.color(APP_COLORS.tintFFB36B)];
+  const bloomC = b.color(APP_COLORS.tintD6C8FF);
+  const ringC = b.color(APP_COLORS.tintECE6FF);
+  const holeCols = [b.color(APP_COLORS.tintFFD08A), b.color(APP_COLORS.tintFF8A3A), b.color(APP_COLORS.white)];
 
   for (let t = 0; t < HIT; t += 16) {
     const p = bez(0.6, 0, 0.95, 0.55, t / HIT);
@@ -79,7 +81,7 @@ export function buildMeteor(c: Ctx): { d: MeteorData; total: number } {
   trail.setShader(
     Skia.Shader.MakeLinearGradient(
       { x: -trailL, y: 0 }, { x: 0, y: 0 },
-      [col('rgba(141,107,255,0)'), col('rgba(141,107,255,.25)'), col('rgba(201,184,255,.8)'), col('#fff')],
+      [col(designAlpha(APP_COLORS.tint8D6BFF, 0)), col(designAlpha(APP_COLORS.tint8D6BFF, .25)), col(designAlpha(APP_COLORS.tintC9B8FF, .8)), col(APP_COLORS.white)],
       [0, 0.4, 0.85, 1], TileMode.Clamp,
     ),
   );
@@ -87,7 +89,7 @@ export function buildMeteor(c: Ctx): { d: MeteorData; total: number } {
   trail2.setAntiAlias(true);
   trail2.setBlendMode(BlendMode.Plus);
   trail2.setShader(
-    Skia.Shader.MakeLinearGradient({ x: -trailL * 0.6, y: 0 }, { x: 0, y: 0 }, [col('rgba(255,255,255,0)'), col('#fff')], null, TileMode.Clamp),
+    Skia.Shader.MakeLinearGradient({ x: -trailL * 0.6, y: 0 }, { x: 0, y: 0 }, [col(designAlpha(APP_COLORS.white, 0)), col(APP_COLORS.white)], null, TileMode.Clamp),
   );
   const mkGlow = (colors: string[], pos: number[]) =>
     Skia.Shader.MakeRadialGradient({ x: 0, y: 0 }, 1, colors.map(col), pos, TileMode.Clamp);
@@ -96,11 +98,11 @@ export function buildMeteor(c: Ctx): { d: MeteorData; total: number } {
   return {
     d: {
       ev: b.done(), sx, sy, ex, ey, ang, maxR, trailL, trail, trail2,
-      head: mkGlow(['#ffffff', '#d9ccff', 'rgba(160,130,255,.5)', 'rgba(160,130,255,0)'], [0, 0.18, 0.45, 1]),
-      headFar: mkGlow(['rgba(120,90,255,.35)', 'rgba(120,90,255,0)'], [0, 1]),
+      head: mkGlow([APP_COLORS.white, APP_COLORS.tintD9CCFF, designAlpha(APP_COLORS.tintA082FF, .5), designAlpha(APP_COLORS.tintA082FF, 0)], [0, 0.18, 0.45, 1]),
+      headFar: mkGlow([designAlpha(APP_COLORS.tint785AFF, .35), designAlpha(APP_COLORS.tint785AFF, 0)], [0, 1]),
       rimCols: [
-        'rgba(255,255,255,0)', 'rgba(255,255,255,.95)', '#ffd08a', '#ff6a1f', 'rgba(60,14,4,.9)', 'rgba(30,8,4,.55)',
-        'rgba(30,8,4,0)',
+        designAlpha(APP_COLORS.white, 0), designAlpha(APP_COLORS.white, .95), APP_COLORS.tintFFD08A, APP_COLORS.tintFF6A1F, designAlpha(APP_COLORS.tint3C0E04, .9), designAlpha(APP_COLORS.tint1E0804, .55),
+        designAlpha(APP_COLORS.tint1E0804, 0),
       ].map(col),
       rim,
     },
@@ -113,7 +115,7 @@ export function drawMeteor(canvas: SkCanvas, tm: number, c: Ctx, d: MeteorData) 
   const a = eff(tm, HIT, STOP);
   const full = tm < HIT + STOP;
   if (full) {
-    drawSeal(canvas, c, 1, tm >= HIT, false);
+    drawSeal(canvas, c, 1, tm >= HIT);
   } else {
     const t = clamp01((a - HIT) / HOLE);
     if (t < 1) {
@@ -121,7 +123,7 @@ export function drawMeteor(canvas: SkCanvas, tm: number, c: Ctx, d: MeteorData) 
       const hole = Skia.PathBuilder.Make().addCircle(d.ex, d.ey, rr).build();
       canvas.save();
       canvas.clipPath(hole, ClipOp.Difference, true);
-      drawSeal(canvas, c, 1, false, false);
+      drawSeal(canvas, c, 1, false);
       canvas.restore();
       // 熔边：白 - 金 - 橙 - 焦黑，只画在页面范围内
       const R2 = rr + 34;

@@ -99,11 +99,14 @@ export interface ClueCardRef {
   label: string;
   side?: 'front' | 'back';
   hasBack?: boolean;
+  badge?: string;
+  meta?: string;
 }
 
 export interface ClueCardChatBlock {
   kind: 'clue_card';
   cards: ClueCardRef[];
+  layout?: 'default' | 'fan' | 'photo' | 'clue';
 }
 
 export type EntityLinkTargetType = 'card' | 'role_page' | 'manual_page';
@@ -135,6 +138,11 @@ export interface AudioClipChatBlock {
   url: string;
   durationSeconds?: number;
   targetRoleId?: string;
+  metaLabel?: string;
+  isPrivate?: boolean;
+  isExpired?: boolean;
+  alignment?: 'left' | 'right';
+  demoFraction?: number;
 }
 
 export type ChatMessageBlock =
@@ -151,6 +159,14 @@ export interface PublicMessage {
   text: string;
   createdAt: Date;
   blocks?: ChatMessageBlock[];
+  speakerRoleId?: string;
+  speakerName?: string;
+  speakerSeat?: number;
+  isPeer?: boolean;
+  pending?: boolean;
+  settled?: boolean;
+  isGoldDivider?: boolean;
+  enterDelayMs?: number;
 }
 
 export interface PrivateMessage {
@@ -159,6 +175,9 @@ export interface PrivateMessage {
   text: string;
   createdAt: Date;
   blocks?: ChatMessageBlock[];
+  pending?: boolean;
+  settled?: boolean;
+  enterDelayMs?: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -261,6 +280,12 @@ export function parseChatMessageBlock(raw: unknown): ChatMessageBlock | null {
         typeof raw.targetRoleId === 'string' && raw.targetRoleId.trim().length > 0
           ? raw.targetRoleId
           : undefined;
+      const metaLabel =
+        typeof raw.metaLabel === 'string' && raw.metaLabel.trim().length > 0
+          ? raw.metaLabel
+          : undefined;
+      const isPrivate = typeof raw.isPrivate === 'boolean' ? raw.isPrivate : undefined;
+      const isExpired = typeof raw.isExpired === 'boolean' ? raw.isExpired : undefined;
       return {
         kind: 'audio_clip',
         cueId: raw.cueId,
@@ -268,6 +293,9 @@ export function parseChatMessageBlock(raw: unknown): ChatMessageBlock | null {
         url: raw.url,
         ...(durationSeconds !== undefined ? { durationSeconds } : {}),
         ...(targetRoleId !== undefined ? { targetRoleId } : {}),
+        ...(metaLabel !== undefined ? { metaLabel } : {}),
+        ...(isPrivate !== undefined ? { isPrivate } : {}),
+        ...(isExpired !== undefined ? { isExpired } : {}),
       };
     }
     default:
@@ -487,6 +515,18 @@ export function parseRoleBook(j: Record<string, unknown>): RoleBook {
 export function parsePublicMessage(j: Record<string, unknown>): PublicMessage {
   const created = typeof j.createdAt === 'string' ? new Date(j.createdAt) : new Date();
   const blocks = parseChatMessageBlocks(j.blocks);
+  const speakerRoleId =
+    typeof j.speakerRoleId === 'string' && j.speakerRoleId.trim().length > 0
+      ? j.speakerRoleId.trim()
+      : undefined;
+  const speakerName =
+    typeof j.speakerName === 'string' && j.speakerName.trim().length > 0
+      ? j.speakerName.trim()
+      : undefined;
+  const speakerSeat =
+    typeof j.speakerSeat === 'number' && Number.isInteger(j.speakerSeat) && j.speakerSeat >= 1
+      ? j.speakerSeat
+      : undefined;
   return {
     sequence: typeof j.sequence === 'number' ? Math.trunc(j.sequence) : 0,
     author: String(j.author ?? 'System'),
@@ -494,6 +534,9 @@ export function parsePublicMessage(j: Record<string, unknown>): PublicMessage {
     text: String(j.text ?? ''),
     createdAt: Number.isNaN(created.getTime()) ? new Date() : created,
     ...(blocks ? { blocks } : {}),
+    ...(speakerRoleId ? { speakerRoleId } : {}),
+    ...(speakerName ? { speakerName } : {}),
+    ...(speakerSeat !== undefined ? { speakerSeat } : {}),
   };
 }
 
