@@ -72,8 +72,8 @@ try {
     Test-Step '说明文件里的 Magpie 残留'
 
     # 比对专用外观开关（?parity= 刷分）只准减不准增，登记表 scripts/parity-flags-allow.json。
-    node scripts/check-parity-flags.mjs
-    Test-Step 'parity 开关只准减不准增'
+    node scripts/check-app-source.mjs
+    Test-Step 'app 源码机械规则（对号箭头、parity 开关、脚本换行）'
 
     # 交接文件里的 main 指向必须是个真提交；落后 HEAD 只提示不拦，交接本来就是事后回填的。
     $handoffFile = Join-Path $repoRoot 'HANDOFF.md'

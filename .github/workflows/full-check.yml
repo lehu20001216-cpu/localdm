@@ -63,9 +63,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: parity 开关只准减不准增
+      - name: app 源码机械规则（对号箭头、parity 开关、脚本换行）
         working-directory: .
-        run: node scripts/check-parity-flags.mjs
+        run: node scripts/check-app-source.mjs
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
