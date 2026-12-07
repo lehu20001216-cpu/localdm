@@ -250,6 +250,15 @@ try {
             Start-Sleep -Milliseconds 400
         }
 
+        # 下面一律 --no-restore 求快；新 worktree 没还原过时先补一次，否则报 NETSDK1004。
+        $unrestored = @(Get-ChildItem src, tests, tools -Recurse -Filter *.csproj |
+            Where-Object { -not (Test-Path (Join-Path $_.DirectoryName 'obj/project.assets.json')) })
+        if ($unrestored.Count) {
+            Write-Host "[dotnet] 还原 $($unrestored.Count) 个未还原项目：dotnet restore LocalDm.slnx"
+            dotnet restore LocalDm.slnx -v q
+            Test-Step 'dotnet restore LocalDm.slnx'
+        }
+
         if ($runDotnetFull) {
             Write-Host "[dotnet] dotnet build LocalDm.slnx"
             dotnet build LocalDm.slnx --no-restore -v q
