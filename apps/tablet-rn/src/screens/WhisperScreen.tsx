@@ -32,6 +32,7 @@ import { useAppState } from '../data/AppStateContext';
 import type { PrivateMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { useTheme } from '../theme/ThemeContext';
+import { alpha, dur } from '../theme/design';
 import { MOTION } from '../theme/tokens';
 
 export interface WhisperDraftState {
@@ -76,7 +77,8 @@ export function WhisperScreen({
   }, []);
 
   const inputLiftStyle = useAnimatedStyle(() => ({
-    bottom: talkInputBottom(androidKeyboardVisible, keyboardInset.value),
+    // 设计稿 .cmp-row{bottom:104px}（t6.html:171）；Android 键盘弹起时让位。
+    bottom: Math.max(104, talkInputBottom(androidKeyboardVisible, keyboardInset.value)),
   }));
 
   const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
@@ -103,6 +105,16 @@ export function WhisperScreen({
     setPickerOpen(false);
     return true;
   });
+
+  const setCardViewerOpenRef = useRef(app.setCardViewerOpen);
+  setCardViewerOpenRef.current = app.setCardViewerOpen;
+  const isViewerOpen = viewerState !== null;
+  useEffect(() => {
+    setCardViewerOpenRef.current?.(isViewerOpen);
+  }, [isViewerOpen]);
+  useEffect(() => () => {
+    setCardViewerOpenRef.current?.(false);
+  }, []);
 
   useEffect(() => () => {
     mountedRef.current = false;
@@ -163,20 +175,37 @@ export function WhisperScreen({
     }
   };
 
-  const roleLabel = app.myRole?.displayName ?? '当前角色';
   const hasMessages = app.whisperMessages.length > 0;
+  // 设计稿 #t6s6 .priv-hdr（frags/t6.html:44-59）= left/right 160px、top 88px，字号 12、字距 .16em；
+  // 竖屏 #t6s7 .priv-hdr（t6.html:49）= left/right 40px、top 96px（DOM 同一份，两者只差这三项）。
+  const whisperPortrait = width < 1000;
+  const privacyInset = whisperPortrait ? 40 : Math.max(24, (width - 860) / 2);
+  const privacyTop = topPad + (whisperPortrait ? 72 : 64);
 
   return (
     <View style={styles.root}>
-      {/* 顶部克制隐私提示，避开左上角色/阶段胶囊与右上三按钮 */}
-      <View style={[styles.privacyHeader, { marginTop: topPad + 62, paddingHorizontal: horizontalPad }]}>
-        <AppIcon name="seal" size={12} color={palette.ink3} />
-        <Text style={[styles.privacyText, { color: palette.ink3 }]}>
-          {roleLabel} · 仅你可见，不进入公屏，也不会从电脑播音
-        </Text>
+      {/* 私聊顶栏：细线锁徽章「私聊 · 主持人」+「仅你可见」 */}
+      <View
+        style={[
+          styles.privacyHeader,
+          { marginTop: privacyTop, marginHorizontal: privacyInset },
+        ]}
+      >
+        <View style={[styles.privacyRule, { backgroundColor: alpha(palette.brass, 0.26) }]} />
+        <View
+          style={[
+            styles.privacyBadge,
+            { borderColor: alpha(palette.brass, 0.42), backgroundColor: alpha(palette.brass, 0.08) },
+          ]}
+        >
+          <AppIcon name="seal" size={13} color={palette.brass} />
+          <Text style={[styles.privacyBadgeText, { color: palette.brass }]}>私聊 · 主持人</Text>
+        </View>
+        <Text style={[styles.privacyText, { color: palette.ink3 }]}>仅你可见</Text>
+        <View style={[styles.privacyRule, { backgroundColor: alpha(palette.brass, 0.26) }]} />
       </View>
 
-      {/* 居中流式私聊消息 */}
+      {/* 居中流式私聊消息（设计稿 .msgs：gap 12/14，底边 184） */}
       <ScrollView
         ref={scrollRef as never}
         style={styles.whisperScroll}
@@ -184,6 +213,7 @@ export function WhisperScreen({
           styles.whisperContent,
           {
             paddingHorizontal: horizontalPad,
+            gap: whisperPortrait ? 14 : 12,
             justifyContent: hasMessages ? 'flex-end' : 'center',
           },
         ]}
@@ -193,12 +223,7 @@ export function WhisperScreen({
       >
         {!hasMessages ? (
           <View style={styles.emptyWrap}>
-            <Text style={[styles.emptyTitle, { color: palette.ink2 }]}>
-              和主持人私聊
-            </Text>
-            <Text style={[styles.emptyDesc, { color: palette.ink3 }]}>
-              这里是你和主持人的单独对话，只发往当前平板。
-            </Text>
+            <Text style={[styles.emptyDesc, { color: palette.ink3 }]}>只对主持人说…</Text>
           </View>
         ) : null}
 
@@ -212,7 +237,7 @@ export function WhisperScreen({
       </ScrollView>
 
       {/* 底部悬浮玻璃输入栏（在底部胶囊上方，不加语音按钮） */}
-      <Animated.View style={[styles.inputWrap, inputLiftStyle]}>
+      <Animated.View style={[styles.inputWrap, inputLiftStyle, { left: privacyInset, right: privacyInset }]}>
         {!app.online ? (
           <Text accessibilityRole="status" style={[styles.offlineHint, { color: palette.ink2 }]}>
             离线草稿，连接恢复后可发送。
@@ -236,16 +261,17 @@ export function WhisperScreen({
         ) : null}
 
         <View style={styles.inputRow}>
-          {canAttachCard ? (
-            <ClueAttachButton
-              active={pickerOpen || selectedCard !== null}
-              disabled={sending}
-              onPress={() => setPickerOpen((v) => !v)}
-            />
-          ) : null}
-
-          <GlassSurface borderRadius={26} style={styles.fieldGlass}>
+          {/* 设计稿 .cmp（t6.html:174-190）：56px 高、999 圆囊、padding 0 8px 0 18px、gap 8，
+              引用钮与发送钮都在玻璃内（.cbtn 40×40），不是播在胶囊外。 */}
+          <GlassSurface borderRadius={999} style={styles.fieldGlass}>
             <View style={styles.fieldInner}>
+              {canAttachCard ? (
+                <ClueAttachButton
+                  active={pickerOpen || selectedCard !== null}
+                  disabled={sending}
+                  onPress={() => setPickerOpen((v) => !v)}
+                />
+              ) : null}
               <TextInput
                 value={draft}
                 onChangeText={(text) => {
@@ -260,25 +286,17 @@ export function WhisperScreen({
                 onSubmitEditing={() => void handleSend()}
                 style={[styles.textInput, { color: palette.ink }]}
               />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="发送私聊"
+                disabled={!app.online || sending || draft.trim().length === 0}
+                onPress={() => void handleSend()}
+                style={[styles.circleBtn, { backgroundColor: palette.brass }]}
+              >
+                <AppIcon name="send" size={16} color={palette.on} />
+              </Pressable>
             </View>
           </GlassSurface>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="发送私聊"
-            disabled={!app.online || sending || draft.trim().length === 0}
-            onPress={() => void handleSend()}
-            style={[
-              styles.circleBtn,
-              {
-                backgroundColor: palette.brass,
-                borderRadius: 22,
-                opacity: !app.online || sending || draft.trim().length === 0 ? 0.5 : 1,
-              },
-            ]}
-          >
-            <AppIcon name="send" size={18} color={palette.on} />
-          </Pressable>
         </View>
       </Animated.View>
 
@@ -311,7 +329,7 @@ function WhisperMessageRow({
   const enter = useSharedValue(0);
 
   useEffect(() => {
-    enter.value = withTiming(1, { duration: 420, easing: MOTION.easeIos });
+    enter.value = withTiming(1, { duration: dur('common.settle420'), easing: MOTION.easeIos });
   }, [enter]);
 
   const animStyle = useAnimatedStyle(() => ({
@@ -346,8 +364,12 @@ function WhisperMessageRow({
 
   return (
     <Animated.View style={[styles.meMsgWrap, animStyle]}>
-      <Text style={[styles.msgMeta, { color: palette.ink3, textAlign: 'right' }]}>我</Text>
-      <View style={[styles.meBubble, { backgroundColor: palette.high }]}>
+      <View
+        style={[
+          styles.meBubble,
+          { backgroundColor: alpha(palette.ink, 0.09), borderColor: alpha(palette.ink, 0.07) },
+        ]}
+      >
         {hasBlocks ? (
           <ChatMessageBlocks
             blocks={message.blocks!}
@@ -374,22 +396,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 10,
+  },
+  privacyRule: {
+    flex: 1,
+    height: 1,
+  },
+  privacyBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
-    paddingBottom: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  privacyBadgeText: {
+    fontSize: 12,
+    lineHeight: 19.2,
+    letterSpacing: 1.92,
   },
   privacyText: {
     fontSize: 12,
-    letterSpacing: 0.5,
+    lineHeight: 19.2,
+    letterSpacing: 1.92,
     textAlign: 'center',
   },
   whisperScroll: {
     flex: 1,
-    marginBottom: 162,
+    marginBottom: 160,
   },
   whisperContent: {
     flexGrow: 1,
-    gap: 18,
-    paddingTop: 12,
+    paddingTop: 0,
     paddingBottom: 24,
   },
   emptyWrap: {
@@ -410,37 +449,41 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   msgMeta: {
+    // 设计稿 .host small（t6.html:106-109）：12px，行高继承 .host 的 1.65，字距 .2em，margin-bottom 2px。
     fontSize: 12,
-    letterSpacing: 1,
-    marginBottom: 4,
+    lineHeight: 19.8,
+    letterSpacing: 2.4,
+    marginBottom: 2,
   },
   hostMsgText: {
-    fontSize: 19,
-    lineHeight: 30,
+    // 设计稿 .host（t6.html:105）：16px/1.65。
+    fontSize: 16,
+    lineHeight: 26.4,
   },
   meMsgWrap: {
     width: '100%',
     alignItems: 'flex-end',
   },
   meBubble: {
+    // 设计稿 .me（t6.html:67-72）：padding 12px 16px、圆角 18 18 4 18、max-width 500px、1px 墨 7% 描边。
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
+    borderWidth: 1,
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
     borderBottomLeftRadius: 18,
     borderBottomRightRadius: 4,
-    maxWidth: '75%',
+    maxWidth: 500,
   },
   meText: {
-    fontSize: 17,
-    lineHeight: 26,
+    // 设计稿 .me：15px/1.55。
+    fontSize: 15,
+    lineHeight: 23.25,
   },
   inputWrap: {
     position: 'absolute',
     left: 0,
     right: 0,
-    alignItems: 'center',
-    paddingHorizontal: 24,
   },
   errorPill: {
     maxWidth: 860,
@@ -465,26 +508,28 @@ const styles = StyleSheet.create({
     maxWidth: 860,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
   },
   fieldGlass: {
     flex: 1,
-    height: 52,
+    height: 56,
     justifyContent: 'center',
   },
   fieldInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 18,
+    gap: 8,
+    height: 56,
+    paddingLeft: 18,
+    paddingRight: 8,
   },
   textInput: {
     flex: 1,
     fontSize: 15,
-    height: 44,
   },
   circleBtn: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },

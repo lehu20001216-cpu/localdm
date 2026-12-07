@@ -8,6 +8,8 @@ import type { DraftPaperStyle, NightMode } from '../data/models';
 import type { InkStroke } from '../data/readerNotes';
 import { useTheme } from '../theme/ThemeContext';
 import { NightFilterImage } from './NightFilterImage';
+import { alpha as designAlpha } from '../theme/design';
+import { APP_COLORS } from '../theme/appColors';
 
 let NativePencilView: React.ComponentType<Record<string, unknown>> | null = null;
 if (Platform.OS === 'ios' && isNativePencilKitAvailable()) {
@@ -27,6 +29,8 @@ export interface NativePencilCanvasProps {
   secretHeader?: string | null;
   backgroundStyle?: DraftPaperStyle | null;
   nightMode: NightMode;
+  paperTone?: 'orig' | 'eye' | 'dark';
+  eraseProgress?: number;
   zoomEnabled?: boolean;
   tapEnabled?: boolean;
   longPressEnabled?: boolean;
@@ -57,6 +61,8 @@ export function NativePencilCanvas({
   secretHeader,
   backgroundStyle,
   nightMode,
+  paperTone = 'orig',
+  eraseProgress = 0,
   zoomEnabled = true,
   tapEnabled = false,
   longPressEnabled = false,
@@ -121,6 +127,15 @@ export function NativePencilCanvas({
 
   // Fallback：Expo Go / Web
   const strokes = fallbackDraftStroke ? [...fallbackStrokes, fallbackDraftStroke] : fallbackStrokes;
+  const eraseCut = Math.min(100, Math.round(eraseProgress * 116));
+  const eraseMaskStyle =
+    Platform.OS === 'web' && eraseProgress > 0
+      ? ({
+          WebkitMaskImage: `linear-gradient(to top, transparent ${Math.max(0, eraseCut - 14)}%, ${APP_COLORS.black} ${eraseCut}%)`,
+          maskImage: `linear-gradient(to top, transparent ${Math.max(0, eraseCut - 14)}%, ${APP_COLORS.black} ${eraseCut}%)`,
+        } as unknown as Record<string, unknown>)
+      : null;
+
   return (
     <View style={styles.fill}>
       {backgroundStyle ? (
@@ -129,35 +144,45 @@ export function NativePencilCanvas({
         <NightFilterImage
           source={placeholderSource}
           nightMode={nightMode}
+          paperTone={paperTone}
           contentFit="cover"
           style={StyleSheet.absoluteFill}
         />
       ) : null}
       {strokes.length > 0 ? (
-        <Svg
+        <View
           pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          viewBox="0 0 1000 1400"
-          preserveAspectRatio="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { opacity: Platform.OS !== 'web' ? Math.max(0, 1 - eraseProgress) : 1 },
+            eraseMaskStyle as never,
+          ]}
         >
-          {strokes.map((s, idx) => {
-            if (s.points.length === 0) return null;
-            const d = s.points
-              .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt.x * 1000).toFixed(1)} ${(pt.y * 1400).toFixed(1)}`)
-              .join(' ');
-            return (
-              <Path
-                key={idx}
-                d={d}
-                stroke={s.color}
-                strokeWidth={Math.max(2, s.width * 1000)}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                fill="none"
-              />
-            );
-          })}
-        </Svg>
+          <Svg
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+            viewBox="0 0 400 560"
+            preserveAspectRatio="none"
+          >
+            {strokes.map((s, idx) => {
+              if (!s.points || s.points.length === 0) return null;
+              const d = s.points
+                .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt.x * 400).toFixed(1)} ${(pt.y * 560).toFixed(1)}`)
+                .join(' ');
+              return (
+                <Path
+                  key={idx}
+                  d={d}
+                  stroke={s.color}
+                  strokeWidth={Math.max(1.5, s.width * 400)}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  fill="none"
+                />
+              );
+            })}
+          </Svg>
+        </View>
       ) : null}
     </View>
   );
@@ -170,7 +195,7 @@ function DraftPaperPattern({
   styleType: DraftPaperStyle;
   isDark: boolean;
 }) {
-  const lineColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(90,70,55,0.12)';
+  const lineColor = isDark ? designAlpha(APP_COLORS.white, 0.08) : designAlpha(APP_COLORS.tint5A4637, 0.12);
   const rows = Array.from({ length: 22 }, (_, i) => i);
   const cols = Array.from({ length: 16 }, (_, i) => i);
   return (
@@ -178,7 +203,7 @@ function DraftPaperPattern({
       pointerEvents="none"
       style={[
         StyleSheet.absoluteFill,
-        { backgroundColor: isDark ? 'rgba(24, 14, 17, 0.55)' : 'rgba(255, 252, 246, 0.85)' },
+        { backgroundColor: isDark ? designAlpha(APP_COLORS.tint180E11, 0.55) : designAlpha(APP_COLORS.tintFFFCF6, 0.85) },
       ]}
     >
       {styleType === 'lined' || styleType === 'grid'

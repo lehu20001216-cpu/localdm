@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { useAndroidBack } from './androidSystemUi';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -12,6 +12,9 @@ import Animated, {
 import { GlassSurface } from './GlassSurface';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION, SHAPE } from '../theme/tokens';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { timing } from '../theme/designEasing';
+import { APP_COLORS } from '../theme/appColors';
 
 /**
  * 统一玻璃模态容器：sheet（底部弹出抽屉）或 dialog（居中二次确认框）。
@@ -21,11 +24,34 @@ export function GlassModal({
   visible,
   onClose,
   variant = 'sheet',
+  dialogMaxWidth,
+  sheetMaxWidth,
+  sheetBottom = 0,
+  sheetHeight,
+  transparentDim = false,
+  dimBackground, dimBlurPx = 18, blurDim = false,
+  hideHandle = false,
+  sheetRoundAll = false,
+  sheetInnerStyle,
+  handleStyle,
+  sheetStyle,
   children,
 }: {
   visible: boolean;
   onClose: () => void;
   variant?: 'sheet' | 'dialog';
+  dialogMaxWidth?: number;
+  sheetMaxWidth?: number;
+  sheetBottom?: number;
+  /** 固定抽屉高度（设计稿用 top/bottom 夹出的定高面板时使用，如 `#t7s2 .sheet{top:96px;bottom:24px}`）。 */
+  sheetHeight?: number;
+  transparentDim?: boolean;
+  dimBackground?: string; dimBlurPx?: number; blurDim?: boolean;
+  hideHandle?: boolean;
+  sheetRoundAll?: boolean;
+  sheetInnerStyle?: StyleProp<ViewStyle>;
+  handleStyle?: StyleProp<ViewStyle>;
+  sheetStyle?: unknown;
   children: React.ReactNode;
 }) {
   const palette = useTheme();
@@ -36,9 +62,9 @@ export function GlassModal({
   useEffect(() => {
     if (visible) {
       dragY.value = 0;
-      progress.value = withSpring(1, MOTION.springConfig);
+      progress.value = withTiming(1, timing('common.sheetRise'));
     } else {
-      progress.value = withTiming(0, { duration: 180, easing: MOTION.easeIos });
+      progress.value = withTiming(0, timing('common.stackOut'));
     }
   }, [visible, progress, dragY]);
 
@@ -52,7 +78,7 @@ export function GlassModal({
     .onEnd((e) => {
       'worklet';
       if (e.translationY > 72 || e.velocityY > 500) {
-        dragY.value = withTiming(420, { duration: 160, easing: MOTION.easeIos });
+        dragY.value = withTiming(420, timing('common.fadeFast'));
         runOnJS(onClose)();
       } else {
         dragY.value = withSpring(0, MOTION.springConfig);
@@ -77,7 +103,27 @@ export function GlassModal({
 
   return (
     <View style={styles.overlay} pointerEvents="box-none">
-      <Animated.View style={[styles.dim, { backgroundColor: palette.scrim }, dimStyle]}>
+      <Animated.View
+        style={[
+          styles.dim,
+          {
+            backgroundColor: transparentDim
+              ? 'transparent'
+              : dimBackground ? dimBackground : blurDim
+                ? palette.isDark
+                  ? designAlpha(APP_COLORS.tint0A0306, 0.56)
+                  : designAlpha(COLORS.day.bg, 0.28)
+                : palette.shade,
+          },
+          blurDim && Platform.OS === 'web'
+            ? ({
+                backdropFilter: `blur(${dimBlurPx}px)`,
+                WebkitBackdropFilter: `blur(${dimBlurPx}px)`,
+              } as unknown as Record<string, unknown>)
+            : null,
+          dimStyle,
+        ]}
+      >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
       </Animated.View>
 
@@ -88,40 +134,40 @@ export function GlassModal({
       >
         {variant === 'sheet' ? (
           <GestureDetector gesture={sheetPan}>
-            <Animated.View style={[styles.sheetBox, sheetAnim]}>
+            <Animated.View
+              style={[
+                styles.sheetBox,
+                sheetMaxWidth ? { maxWidth: sheetMaxWidth } : null,
+                sheetBottom > 0 ? { marginBottom: sheetBottom } : null,
+                sheetHeight ? { height: sheetHeight } : null,
+                sheetAnim,
+                sheetStyle as Record<string, unknown>,
+              ]}
+            >
               <GlassSurface
                 borderRadius={SHAPE.sheet}
-                style={[
-                  styles.sheetGlass,
-                  {
-                    backgroundColor: palette.isDark
-                      ? 'rgba(26, 10, 14, 0.72)'
-                      : 'rgba(255, 250, 244, 0.82)',
-                  },
-                ]}
+                style={[styles.sheetGlass, sheetRoundAll ? { borderBottomLeftRadius: SHAPE.sheet, borderBottomRightRadius: SHAPE.sheet } : null, sheetHeight ? { flex: 1 } : null]}
               >
-                <View style={styles.sheetInner}>
-                  <View style={{ paddingVertical: 8, marginTop: -8, alignItems: 'center' }}>
-                    <View style={[styles.handle, { backgroundColor: palette.line, marginBottom: 4 }]} />
-                  </View>
+                <View style={[styles.sheetInner, hideHandle ? { paddingTop: 24, paddingBottom: 24 } : null, sheetHeight ? { flex: 1 } : null, sheetInnerStyle]}>
+                  {!hideHandle ? (
+                    <View style={handleStyle ? { alignItems: 'center' } : { paddingVertical: 8, marginTop: -8, alignItems: 'center' }}>
+                      <View style={[styles.handle, { backgroundColor: palette.line, marginBottom: 4 }, handleStyle]} />
+                    </View>
+                  ) : null}
                   {children}
                 </View>
               </GlassSurface>
             </Animated.View>
           </GestureDetector>
         ) : (
-          <Animated.View style={[styles.dialogBox, dialogAnim]}>
-            <GlassSurface
-              borderRadius={SHAPE.dialog}
-              style={[
-                styles.dialogGlass,
-                {
-                  backgroundColor: palette.isDark
-                    ? 'rgba(26, 10, 14, 0.78)'
-                    : 'rgba(255, 250, 244, 0.88)',
-                },
-              ]}
-            >
+          <Animated.View
+            style={[
+              styles.dialogBox,
+              dialogMaxWidth ? { maxWidth: dialogMaxWidth } : null,
+              dialogAnim,
+            ]}
+          >
+            <GlassSurface borderRadius={SHAPE.dialog} style={styles.dialogGlass}>
               <View style={styles.dialogInner}>{children}</View>
             </GlassSurface>
           </Animated.View>

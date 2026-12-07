@@ -2,9 +2,12 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  Extrapolation,
+  interpolate,
   runOnJS,
   type SharedValue,
   useAnimatedReaction,
@@ -14,8 +17,9 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { GlassSurface } from '../components/GlassSurface';
+import { NightFilterImage } from '../components/NightFilterImage';
 import { useAppState } from '../data/AppStateContext';
 import {
   bookLayers,
@@ -28,10 +32,38 @@ import {
 import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
-import type { Palette } from '../theme/tokens';
+import { FONT, type Palette } from '../theme/tokens';
 import { AppState } from '../data/appState';
+import { playSfx } from '../utils/sfx';
+import { alpha as designAlpha } from '../theme/design';
+import { DESIGN_TRANSITION_EXTRA, EASE } from '../theme/designEasing';
+import { APP_MOTION } from '../theme/appMotion';
+import { APP_COLORS } from '../theme/appColors';
+import { designAnimation, designRuleFor, designTransition } from '../theme/designAnimation';
+import { designDropShadowGlowAnimation } from '../theme/designEquivalents';
+import { MotionView } from '../theme/cssMotion';
+import { useAppReducedMotion } from '../theme/motion';
 
-const FLIP_EASING = Easing.bezier(0.45, 0.05, 0.35, 1);
+const FLIP_EASING = EASE.slide;
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3
+    ? clean.split('').map((c) => c + c).join('')
+    : clean.padEnd(6, '0').slice(0, 6);
+  const n = Number.parseInt(full, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixHex(a: string, b: string, weightB: number): string {
+  const [r1, g1, b1] = hexToRgb(a);
+  const [r2, g2, b2] = hexToRgb(b);
+  const t = Math.max(0, Math.min(1, weightB));
+  const r = Math.round(r1 + (r2 - r1) * t);
+  const g = Math.round(g1 + (g2 - g1) * t);
+  const bl = Math.round(b1 + (b2 - b1) * t);
+  return `#${((1 << 24) + (r << 16) + (g << 8) + bl).toString(16).slice(1)}`;
+}
 
 export interface BookFaceProps {
   pageNum: number | null;
@@ -43,25 +75,26 @@ export interface BookFaceProps {
   scale: number;
   app: AppState;
   palette: Palette;
+  spineProgress?: SharedValue<number>;
 }
 
 /**
  * 书本单页内容层（对照 reader-book-anim.html）：
  * 已拆封直接渲染真实页图；未拆封保留真实页图并叠加高斯模糊与 0.68 压暗蒙版；
- * 当前聚焦页外侧画出 #E8CC99 3px（外扩 3px）边框。
+ * 当前聚焦页外侧画出 brassHi 3px（外扩 3px）边框。
  */
 export function BookPageFace({
   pageNum,
   pageKind,
   opened,
   isRole,
-  focused,
   side,
   scale,
   app,
   palette,
+  spineProgress,
 }: BookFaceProps) {
-  const radius = Math.max(2, Math.round(4 * scale));
+  const radius = Math.max(2, Math.round(5 * scale));
   const cornerStyle =
     side === 'left'
       ? { borderTopLeftRadius: radius, borderBottomLeftRadius: radius }
@@ -69,7 +102,13 @@ export function BookPageFace({
 
   const src = pageNum !== null ? resolveImageSource(pageImageSource(app, pageKind, pageNum)) : null;
   const sealed = pageNum !== null && isRole && pageNum > opened;
-  const isNext = pageNum !== null && isRole && pageNum === opened + 1;
+  const paperBg = pageKind === 'truth' ? mixHex(palette.paper, palette.ink, 0.04) : palette.paper;
+  const cnumColor = mixHex(palette.paperInk, palette.paper, 0.52);
+  const spineStyle = useAnimatedStyle(() => ({
+    opacity: spineProgress
+      ? interpolate(spineProgress.value, [0, 0.84, 1], [0, 0, 1], Extrapolation.CLAMP)
+      : 1,
+  }));
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -78,25 +117,63 @@ export function BookPageFace({
           StyleSheet.absoluteFill,
           styles.faceClip,
           cornerStyle,
-          { backgroundColor: '#241418' },
+          { backgroundColor: paperBg },
         ]}
       >
         {pageNum !== null && src ? (
-          <Image
+          <NightFilterImage
             source={src}
-            style={StyleSheet.absoluteFill}
+            nightMode={app.night}
             contentFit="cover"
-            blurRadius={sealed ? (Platform.OS === 'ios' ? 12 : 6) : 0}
+            blurRadius={sealed ? (Platform.OS === 'ios' ? 12 : 7) : 0}
+            style={StyleSheet.absoluteFill}
           />
         ) : null}
 
+        {/* 靠中缝一侧的弯曲阴影（84%~100% 显现） */}
+        <Animated.View style={[StyleSheet.absoluteFill, spineStyle]} pointerEvents="none">
+          <LinearGradient
+            pointerEvents="none"
+            start={side === 'left' ? { x: 1, y: 0.5 } : { x: 0, y: 0.5 }}
+            end={side === 'left' ? { x: 0, y: 0.5 } : { x: 1, y: 0.5 }}
+            colors={[designAlpha(APP_COLORS.black, 0.18), designAlpha(APP_COLORS.black, 0)]}
+            style={[
+              styles.innerSpineShadow,
+              side === 'left' ? { right: 0 } : { left: 0 },
+              { width: 40 * scale },
+            ]}
+          />
+        </Animated.View>
+
         {sealed ? (
-          <View style={[StyleSheet.absoluteFill, styles.sealedScrim]}>
-            {isNext ? (
-              <View style={styles.sealedTag}>
-                <Text style={styles.sealedTagText}>长按拆封</Text>
-              </View>
-            ) : null}
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              styles.sealedScrim,
+              {
+                backgroundColor: `${palette.deep}8F`,
+              },
+              Platform.OS === 'web'
+                ? ({
+                    backdropFilter: 'blur(7px)',
+                    WebkitBackdropFilter: 'blur(7px)',
+                  } as unknown as Record<string, unknown>)
+                : {},
+            ]}
+          >
+            <Text
+              style={[
+                styles.sealedBigNum,
+                {
+                  fontFamily: FONT.serif,
+                  fontSize: Math.max(40, Math.round(68 * scale)),
+                  color: `${palette.ink}73`,
+                },
+                FONT.tabularNums,
+              ]}
+            >
+              {pageNum}
+            </Text>
           </View>
         ) : null}
 
@@ -105,41 +182,30 @@ export function BookPageFace({
             pointerEvents="none"
             style={[
               styles.pnoBadge,
-              side === 'left' ? { left: 10 * scale } : { right: 10 * scale },
-              { bottom: 8 * scale },
+              side === 'left' ? { left: 24 * scale } : { right: 24 * scale },
+              { bottom: 18 * scale },
             ]}
           >
-            <Text style={[styles.pnoText, { color: sealed ? 'rgba(232,204,153,0.5)' : 'rgba(130,112,96,0.9)', fontSize: Math.max(10, 11 * scale) }]}>
+            <Text
+              style={[
+                styles.pnoText,
+                {
+                  color: sealed ? `${palette.ink}55` : cnumColor,
+                  fontSize: Math.max(10, 11 * scale),
+                },
+              ]}
+            >
               {pageNum}
             </Text>
           </View>
         ) : null}
       </View>
-
-      {focused ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.focusOutline,
-            cornerStyle,
-            {
-              top: -6 * scale,
-              left: -6 * scale,
-              right: -6 * scale,
-              bottom: -6 * scale,
-              borderWidth: Math.max(2, 3 * scale),
-              borderColor: palette.brassHi,
-            },
-          ]}
-        />
-      ) : null}
     </View>
   );
 }
 
 /**
  * 左右余页整张页叠（#lst / #rst）与中缝阴影（#spine）。
- * 每层为整张 PW x PH 纸页，向左右各错开 4*k、向下错开 2*k，颜色逐层变深。
  */
 export function BookStacksAndSpine({
   metrics,
@@ -147,21 +213,35 @@ export function BookStacksAndSpine({
   pageCount,
   opened,
   isRole,
+  palette,
+  spineProgress,
 }: {
   metrics: BookStageMetrics;
   pair: { left: number | null; right: number | null };
   pageCount: number;
   opened: number;
   isRole: boolean;
+  palette?: Palette;
+  spineProgress?: SharedValue<number>;
 }) {
+  const ctxPalette = useTheme();
+  const activePalette = palette ?? ctxPalette;
   const layers = bookLayers(pair.left ?? pair.right ?? 1, pageCount);
+  const leftCount = Math.min(5, layers.left);
+  const rightCount = Math.min(6, layers.right);
   const s = metrics.scale;
-  const r = Math.max(2, Math.round(4 * s));
+  const r = Math.max(2, Math.round(5 * s));
+  const sealBase = mixHex(activePalette.deep, activePalette.warn, 0.3);
+  const spineLineStyle = useAnimatedStyle(() => ({
+    opacity: spineProgress
+      ? interpolate(spineProgress.value, [0, 0.84, 1], [0, 0, 1], Extrapolation.CLAMP)
+      : 1,
+  }));
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      {/* 左侧余页堆（1..layers.left，每张整页 PW x PH） */}
-      {Array.from({ length: layers.left }, (_, idx) => {
+      {/* 左侧余页堆（已翻页厚度，每张偏移 2px） */}
+      {Array.from({ length: leftCount }, (_, idx) => {
         const k = idx + 1;
         return (
           <View
@@ -169,13 +249,13 @@ export function BookStacksAndSpine({
             style={[
               styles.stackSheet,
               {
-                left: metrics.leftX - 4 * s * k,
+                left: metrics.leftX - 2 * s * k,
                 top: metrics.top + 2 * s * k,
                 width: metrics.pageWidth,
                 height: metrics.pageHeight,
                 borderTopLeftRadius: r,
                 borderBottomLeftRadius: r,
-                backgroundColor: darkenHex('#cfc2ab', 1 - 0.05 * k),
+                backgroundColor: mixHex(activePalette.paper, APP_COLORS.black, Math.min(0.45, 0.06 + (k - 1) * 0.05)),
                 zIndex: 20 - k,
               },
             ]}
@@ -183,24 +263,27 @@ export function BookStacksAndSpine({
         );
       })}
 
-      {/* 右侧余页堆（1..layers.right，未拆封余页使用 #3b2629 深褐暗色） */}
-      {Array.from({ length: layers.right }, (_, idx) => {
+      {/* 右侧余页堆（区分已拆封纸色与未拆封棕红暗色） */}
+      {Array.from({ length: rightCount }, (_, idx) => {
         const k = idx + 1;
         const afterRight = (pair.right ?? pageCount) + k;
         const unsealed = isRole && afterRight > opened;
+        const bg = unsealed
+          ? mixHex(sealBase, APP_COLORS.black, Math.min(0.45, (k - 1) * 0.05))
+          : mixHex(activePalette.paper, APP_COLORS.black, Math.min(0.45, 0.06 + (k - 1) * 0.05));
         return (
           <View
             key={`r-${k}`}
             style={[
               styles.stackSheet,
               {
-                left: metrics.rightX + 4 * s * k,
+                left: metrics.rightX + 2 * s * k,
                 top: metrics.top + 2 * s * k,
                 width: metrics.pageWidth,
                 height: metrics.pageHeight,
                 borderTopRightRadius: r,
                 borderBottomRightRadius: r,
-                backgroundColor: darkenHex(unsealed ? '#3b2629' : '#cfc2ab', 1 - 0.05 * k),
+                backgroundColor: bg,
                 zIndex: 20 - k,
               },
             ]}
@@ -208,37 +291,29 @@ export function BookStacksAndSpine({
         );
       })}
 
-      {/* 中缝垂直阴影 */}
-      <View
-        style={{
-          position: 'absolute',
-          left: metrics.spineX,
-          top: metrics.top,
-          width: metrics.spineWidth,
-          height: metrics.pageHeight,
-          zIndex: 40,
-        }}
-      >
-        <LinearGradient
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          colors={[
-            'transparent',
-            'rgba(0,0,0,0.32)',
-            'rgba(0,0,0,0.5)',
-            'rgba(0,0,0,0.32)',
-            'transparent',
-          ]}
-          locations={[0, 0.45, 0.5, 0.55, 1]}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
+      {/* 中缝垂直细线 */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          {
+            position: 'absolute',
+            left: metrics.rightX - 0.5,
+            top: metrics.top,
+            width: 1,
+            height: metrics.pageHeight,
+            backgroundColor: designAlpha(APP_COLORS.black, 0.28),
+            zIndex: 42,
+          },
+          spineLineStyle,
+        ]}
+      />
     </View>
   );
 }
 
 /**
  * 书本底部页点条静态视觉层（Transition 与 BookView 共用）。
+ * 当前对开跨页合并为一枚 brass 胶囊，下一张待拆封页显示呼吸金色光弧。
  */
 export function BookDotBarVisual({
   metrics,
@@ -258,9 +333,39 @@ export function BookDotBarVisual({
   shakeX?: SharedValue<number>;
 }) {
   const s = metrics.scale;
+  const reducedMotion = useAppReducedMotion();
+  const capsuleTransition = designTransition(['left', 'width'], {
+    ...DESIGN_TRANSITION_EXTRA.t3xs1DotCap,
+    reducedMotion,
+  });
+  const arcRule = designRuleFor('t3xArcBreath');
+  const arcMotion = designAnimation(
+    't3xArcBreath',
+    '#t3xs1 .dot-item.next .ring-arc',
+    { reducedMotion },
+  );
+  const glowMotion = arcRule
+    ? designDropShadowGlowAnimation(0.9, {
+        duration: arcRule.duration,
+        easing: arcRule.easing,
+        delay: arcRule.delay,
+        iterations: arcRule.iterations,
+        direction: arcRule.direction,
+        fillMode: arcRule.fillMode,
+        reducedMotion,
+      })
+    : null;
+
   const shakeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shakeX ? shakeX.value : 0 }],
   }));
+  const pair = bookPair(page, pageCount);
+  const capL = pair.left ?? pair.right ?? page;
+  const capR = pair.right ?? pair.left ?? page;
+  const x1 = metrics.dotCenterX(capL, pageCount);
+  const x2 = metrics.dotCenterX(capR, pageCount);
+  const cy = metrics.barHeight / 2;
+  const capH = 20 * s;
 
   return (
     <GlassSurface
@@ -272,43 +377,44 @@ export function BookDotBarVisual({
       }}
     >
       <View style={StyleSheet.absoluteFill}>
+        {/* 当前对开两页合并成一枚 brass 胶囊 */}
+        <MotionView
+          testID="book-dot-cap"
+          pointerEvents="none"
+          style={[
+            {
+              position: 'absolute',
+              left: x1 - 11 * s,
+              top: cy - capH / 2,
+              width: Math.max(22 * s, x2 - x1 + 22 * s),
+              height: capH,
+              borderRadius: capH / 2,
+              backgroundColor: palette.brass,
+              zIndex: 1,
+            },
+            Platform.OS === 'web'
+              ? ({
+                  boxShadow: `0 0 0 5px ${palette.brass}38, 0 4px 12px -2px ${palette.brass}8C`,
+                } as unknown as Record<string, unknown>)
+              : {
+                  shadowColor: palette.brass,
+                  shadowOpacity: 0.45,
+                  shadowRadius: 8,
+                  shadowOffset: { width: 0, height: 2 },
+                },
+            capsuleTransition,
+          ]}
+        />
+
         {Array.from({ length: pageCount }, (_, i) => {
           const n = i + 1;
           const cx = metrics.dotCenterX(n, pageCount);
-          const cy = metrics.barHeight / 2;
-          const current = n === page;
+          const inCap = n === capL || n === capR;
           const next = isRole && n === opened + 1;
           const locked = isRole && n > opened + 1;
 
-          if (current) {
-            const size = 22 * s;
-            const ring = 32 * s;
-            return (
-              <View
-                key={n}
-                pointerEvents="none"
-                style={{
-                  position: 'absolute',
-                  left: cx - ring / 2,
-                  top: cy - ring / 2,
-                  width: ring,
-                  height: ring,
-                  borderRadius: ring / 2,
-                  backgroundColor: 'rgba(232,204,153,0.22)',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <View
-                  style={{
-                    width: size,
-                    height: size,
-                    borderRadius: size / 2,
-                    backgroundColor: palette.brassHi,
-                  }}
-                />
-              </View>
-            );
+          if (inCap) {
+            return null;
           }
 
           if (next) {
@@ -324,40 +430,83 @@ export function BookDotBarVisual({
                     top: cy - size / 2,
                     width: size,
                     height: size,
+                    zIndex: 2,
                   },
                   shakeStyle,
                 ]}
               >
-                <Svg width={size} height={size} viewBox="0 0 14 14">
-                  <Defs>
-                    <RadialGradient id="waxDot" cx="38%" cy="35%" r="65%">
-                      <Stop offset="0%" stopColor="#c4453f" />
-                      <Stop offset="55%" stopColor="#9E2A2B" />
-                      <Stop offset="100%" stopColor="#5c1414" />
-                    </RadialGradient>
-                  </Defs>
-                  <Circle cx={7} cy={7} r={7} fill="url(#waxDot)" />
-                </Svg>
+                <MotionView
+                  testID="book-next-arc"
+                  pointerEvents="none"
+                  style={[StyleSheet.absoluteFill, { opacity: 0.4 }, arcMotion]}
+                >
+                  <Svg width={size} height={size} viewBox="0 0 16 16">
+                    <Circle
+                      cx={8}
+                      cy={8}
+                      r={5.5}
+                      stroke={palette.ink}
+                      strokeOpacity={0.42}
+                      strokeWidth={1.4}
+                      fill="none"
+                    />
+                    <Path
+                      d="M 8 2.5 A 5.5 5.5 0 0 1 13.2 6.3"
+                      stroke={palette.brass}
+                      strokeWidth={2.1}
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                  </Svg>
+                </MotionView>
+                <MotionView
+                  testID="book-next-arc-glow"
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    { opacity: 0 },
+                    Platform.OS === 'web'
+                      ? ({ filter: `drop-shadow(0 0 4px ${palette.brass})` } as unknown as ViewStyle)
+                      : {
+                          shadowColor: palette.brass,
+                          shadowOpacity: 0.55,
+                          shadowRadius: 4,
+                          shadowOffset: { width: 0, height: 0 },
+                        },
+                    glowMotion,
+                  ]}
+                >
+                  <Svg width={size} height={size} viewBox="0 0 16 16">
+                    <Path
+                      d="M 8 2.5 A 5.5 5.5 0 0 1 13.2 6.3"
+                      stroke={palette.brass}
+                      strokeWidth={2.1}
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                  </Svg>
+                </MotionView>
               </Animated.View>
             );
           }
 
-          const size = 12 * s;
+          const dotSize = locked ? 9 * s : 7 * s;
           return (
             <View
               key={n}
               pointerEvents="none"
               style={{
                 position: 'absolute',
-                left: cx - size / 2,
-                top: cy - size / 2,
-                width: size,
-                height: size,
-                borderRadius: size / 2,
+                left: cx - dotSize / 2,
+                top: cy - dotSize / 2,
+                width: dotSize,
+                height: dotSize,
+                borderRadius: dotSize / 2,
                 backgroundColor: locked ? 'transparent' : palette.brass,
                 opacity: locked ? 0.5 : 0.7,
                 borderWidth: locked ? 1.5 : 0,
-                borderColor: palette.ink3,
+                borderColor: palette.ink,
+                zIndex: 2,
               }}
             />
           );
@@ -389,6 +538,9 @@ export function BookView({
   setPage,
   onExit,
   onZoomPage,
+  morphProgressSV,
+  onLivePinchStart,
+  onLivePinchEnd,
 }: {
   page: number;
   pageCount: number;
@@ -400,13 +552,16 @@ export function BookView({
   setPage: (page: number) => void;
   onExit: () => void;
   onZoomPage?: (pageNum: number) => void;
+  morphProgressSV?: SharedValue<number>;
+  onLivePinchStart?: () => void;
+  onLivePinchEnd?: (shouldExit: boolean) => void;
 }) {
   const app = useAppState();
   const palette = useTheme();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  const topPad = insets.top > 0 ? insets.top : 24;
+  const closeTop = Math.max(36, insets.top > 0 ? insets.top : 36);
 
-  const metrics = computeBookStage(width, height, topPad);
+  const metrics = computeBookStage(width, height, insets.top);
   const s = metrics.scale;
   const r = Math.max(2, Math.round(4 * s));
 
@@ -438,11 +593,12 @@ export function BookView({
         leafDeg.value = 0;
         leafDeg.value = withTiming(
           -180,
-          { duration: 320, easing: FLIP_EASING },
+          APP_MOTION.bookSettle,
           (done) => {
             if (done) runOnJS(setFlip)(null);
           },
         );
+        playSfx('tap');
       } else {
         setFlip({
           frontPage: next.right,
@@ -453,11 +609,12 @@ export function BookView({
         leafDeg.value = -180;
         leafDeg.value = withTiming(
           0,
-          { duration: 320, easing: FLIP_EASING },
+          APP_MOTION.bookSettle,
           (done) => {
             if (done) runOnJS(setFlip)(null);
           },
         );
+        playSfx('tap');
       }
     }
     prevRenderedPage.current = page;
@@ -484,11 +641,11 @@ export function BookView({
 
   const triggerShake = () => {
     shakeX.value = withSequence(
-      withTiming(-4, { duration: 70 }),
-      withTiming(4, { duration: 90 }),
-      withTiming(-3, { duration: 70 }),
-      withTiming(3, { duration: 60 }),
-      withTiming(0, { duration: 60 }),
+      withTiming(-4, APP_MOTION.tiltMid),
+      withTiming(4, APP_MOTION.tiltLarge),
+      withTiming(-3, APP_MOTION.tiltMid),
+      withTiming(3, APP_MOTION.tiltSmall),
+      withTiming(0, APP_MOTION.tiltSmall),
     );
   };
 
@@ -502,9 +659,33 @@ export function BookView({
     }
   };
 
-  const pinch = Gesture.Pinch().onEnd((e) => {
-    if (e.scale > 1.15) runOnJS(onExit)();
-  });
+  const pinchStarted = useSharedValue(0);
+  const pinch = Gesture.Pinch()
+    .onStart(() => {
+      'worklet';
+      pinchStarted.value = 0;
+    })
+    .onUpdate((e) => {
+      'worklet';
+      if (!morphProgressSV || !onLivePinchStart) return;
+      if (e.scale > 1.02) {
+        if (pinchStarted.value === 0) {
+          pinchStarted.value = 1;
+          runOnJS(onLivePinchStart)();
+        }
+        morphProgressSV.value = Math.max(0, Math.min(1, 1 - (e.scale - 1) / 1.35));
+      }
+    })
+    .onEnd((e) => {
+      'worklet';
+      if (pinchStarted.value === 1 && morphProgressSV && onLivePinchEnd) {
+        pinchStarted.value = 0;
+        const shouldExit = morphProgressSV.value < 0.72 || e.scale > 1.15 || e.velocity > 0.45;
+        runOnJS(onLivePinchEnd)(shouldExit);
+        return;
+      }
+      if (e.scale > 1.15) runOnJS(onExit)();
+    });
 
   const swipe = Gesture.Pan()
     .activeOffsetX([-24, 24])
@@ -515,7 +696,7 @@ export function BookView({
     })
     .onEnd((e) => {
       'worklet';
-      bookDragX.value = withTiming(0, { duration: 220, easing: FLIP_EASING });
+      bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
       if (Math.abs(e.translationX) > 48 || Math.abs(e.velocityX) > 420) {
         const step = e.translationX < 0 ? 2 : -2;
         runOnJS(selectPage)(Math.max(1, Math.min(pageCount, page + step)));
@@ -536,8 +717,8 @@ export function BookView({
   };
 
   // 底部圆点条纯 Worklet 拖拽，仅在页码实际变化时回调 JS
-  const padX = 30 * s;
-  const trackW = Math.max(1, 540 * s);
+  const padX = 34 * s;
+  const trackW = Math.max(1, 532 * s);
   const maxAllowed = isRole ? Math.max(1, opened) : pageCount;
 
   const commitScrub = (nextPage: number, hitSealed: boolean) => {
@@ -568,10 +749,10 @@ export function BookView({
       const raw = pageCount <= 1 ? 1 : Math.round(ratio * (pageCount - 1)) + 1;
       if (isRole && raw > maxAllowed) {
         shakeX.value = withSequence(
-          withTiming(-4, { duration: 70 }),
-          withTiming(4, { duration: 90 }),
-          withTiming(-3, { duration: 70 }),
-          withTiming(0, { duration: 60 }),
+          withTiming(-4, APP_MOTION.tiltMid),
+          withTiming(4, APP_MOTION.tiltLarge),
+          withTiming(-3, APP_MOTION.tiltMid),
+          withTiming(0, APP_MOTION.tiltSmall),
         );
       }
       scrubPageSV.value = Math.max(1, Math.min(maxAllowed, raw));
@@ -583,9 +764,9 @@ export function BookView({
       const clamped = Math.max(1, Math.min(maxAllowed, raw));
       if (isRole && raw > maxAllowed && scrubPageSV.value !== clamped) {
         shakeX.value = withSequence(
-          withTiming(-4, { duration: 70 }),
-          withTiming(4, { duration: 90 }),
-          withTiming(0, { duration: 70 }),
+          withTiming(-4, APP_MOTION.tiltMid),
+          withTiming(4, APP_MOTION.tiltLarge),
+          withTiming(0, APP_MOTION.tiltMid),
         );
       }
       scrubPageSV.value = clamped;
@@ -593,7 +774,7 @@ export function BookView({
     .onFinalize(() => {
       'worklet';
       dragActive.value = 0;
-      tipOpacity.value = withTiming(0, { duration: 200 });
+      tipOpacity.value = withTiming(0, APP_MOTION.inOutQuick);
     });
 
   const leafContainerStyle = useAnimatedStyle(() => ({
@@ -610,6 +791,14 @@ export function BookView({
   const backFaceStyle = useAnimatedStyle(() => ({
     opacity: leafDeg.value <= -90 ? 1 : 0,
     transform: [{ rotateY: '180deg' }],
+  }));
+
+  const frontShadeStyle = useAnimatedStyle(() => ({
+    opacity: leafDeg.value > -90 ? 0.25 * Math.sin((Math.abs(leafDeg.value) * Math.PI) / 180) : 0,
+  }));
+
+  const backShadeStyle = useAnimatedStyle(() => ({
+    opacity: leafDeg.value <= -90 ? 0.25 * Math.sin((Math.abs(leafDeg.value) * Math.PI) / 180) : 0,
   }));
 
   const tipStyle = useAnimatedStyle(() => ({
@@ -629,26 +818,16 @@ export function BookView({
 
   return (
     <View style={styles.root}>
+      {/* 对开深色衬底 .dim */}
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: designAlpha(palette.deep, 0.76) },
+        ]}
+      />
       <GestureDetector gesture={Gesture.Simultaneous(pinch, swipe)}>
         <Animated.View style={[StyleSheet.absoluteFill, stageDragStyle]}>
-          {/* 书本外接圆角阴影底层 */}
-          <View
-            pointerEvents="none"
-            style={[
-              styles.spreadShadow,
-              {
-                left: displayLeft !== null ? metrics.leftX : metrics.rightX,
-                top: metrics.top,
-                width:
-                  displayLeft !== null && displayRight !== null
-                    ? metrics.pageWidth * 2
-                    : metrics.pageWidth,
-                height: metrics.pageHeight,
-                borderRadius: r,
-              },
-            ]}
-          />
-
           {/* 余页堆与中缝渐变 */}
           <BookStacksAndSpine
             metrics={metrics}
@@ -656,10 +835,12 @@ export function BookView({
             pageCount={pageCount}
             opened={opened}
             isRole={isRole}
+            palette={palette}
           />
 
           {/* 左页（奇数对开左页为偶数页，page 1 时左边为合页空白底板） */}
           <Pressable
+            testID="book-page-left"
             disabled={displayLeft === null}
             onLongPress={() => {
               if (displayLeft !== null) handleUnsealPage(displayLeft);
@@ -671,16 +852,23 @@ export function BookView({
                 triggerShake();
                 return;
               }
-              if (page !== displayLeft) selectPage(displayLeft);
-              onZoomPage?.(displayLeft);
+              const target = Math.max(1, displayLeft - 2);
+              if (displayLeft > 1) {
+                selectPage(target);
+              } else {
+                onZoomPage?.(displayLeft);
+              }
             }}
             style={[
               styles.pageContainer,
+              displayLeft !== null ? styles.spageShadow : null,
               {
                 left: metrics.leftX,
                 top: metrics.top,
                 width: metrics.pageWidth,
                 height: metrics.pageHeight,
+                borderTopLeftRadius: r,
+                borderBottomLeftRadius: r,
                 zIndex: 25,
                 opacity: displayLeft === null ? 0 : 1,
               },
@@ -701,6 +889,7 @@ export function BookView({
 
           {/* 右页 */}
           <Pressable
+            testID="book-page-right"
             disabled={displayRight === null}
             onLongPress={() => {
               if (displayRight !== null) handleUnsealPage(displayRight);
@@ -712,16 +901,24 @@ export function BookView({
                 triggerShake();
                 return;
               }
-              if (page !== displayRight) selectPage(displayRight);
-              onZoomPage?.(displayRight);
+              const nextSpreadLeft = (displayRight ?? 0) + 1;
+              if (nextSpreadLeft <= (isRole ? opened : pageCount)) {
+                selectPage(nextSpreadLeft);
+              } else {
+                if (page !== displayRight) selectPage(displayRight);
+                onZoomPage?.(displayRight);
+              }
             }}
             style={[
               styles.pageContainer,
+              displayRight !== null ? styles.spageShadow : null,
               {
                 left: metrics.rightX,
                 top: metrics.top,
                 width: metrics.pageWidth,
                 height: metrics.pageHeight,
+                borderTopRightRadius: r,
+                borderBottomRightRadius: r,
                 zIndex: 25,
                 opacity: displayRight === null ? 0 : 1,
               },
@@ -767,6 +964,14 @@ export function BookView({
                   app={app}
                   palette={palette}
                 />
+                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, frontShadeStyle]}>
+                  <LinearGradient
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    colors={[designAlpha(APP_COLORS.black, 0.22), designAlpha(APP_COLORS.black, 0.85)]}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
               </Animated.View>
               <Animated.View style={[styles.leafFace, backFaceStyle]}>
                 <BookPageFace
@@ -780,6 +985,14 @@ export function BookView({
                   app={app}
                   palette={palette}
                 />
+                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, backShadeStyle]}>
+                  <LinearGradient
+                    start={{ x: 1, y: 0.5 }}
+                    end={{ x: 0, y: 0.5 }}
+                    colors={[designAlpha(APP_COLORS.black, 0.22), designAlpha(APP_COLORS.black, 0.85)]}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
               </Animated.View>
             </Animated.View>
           ) : null}
@@ -788,11 +1001,12 @@ export function BookView({
 
       {/* 右上「退出书页」退出按钮 */}
       <Pressable
+        testID="book-exit-btn"
         onPress={onExit}
-        style={[styles.closeBtnWrap, { top: topPad + 16 }]}
+        style={[styles.closeBtnWrap, { top: closeTop }]}
         accessibilityLabel="退出书页"
       >
-        <GlassSurface borderRadius={18} style={styles.closeBtnPill}>
+        <GlassSurface borderRadius={19} style={styles.closeBtnPill}>
           <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
         </GlassSurface>
       </Pressable>
@@ -846,20 +1060,26 @@ const styles = StyleSheet.create({
     height: '100%',
     position: 'relative',
   },
-  spreadShadow: {
-    position: 'absolute',
-    backgroundColor: 'transparent',
-    shadowColor: '#000',
-    shadowOpacity: 0.55,
-    shadowRadius: 22,
-    shadowOffset: { width: 0, height: 14 },
+  spageShadow: {
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: `0 28px 60px -24px ${designAlpha(APP_COLORS.black, 0.86)}` } as unknown as Record<string, unknown>)
+      : {
+          shadowColor: APP_COLORS.black,
+          shadowOpacity: 0.55,
+          shadowRadius: 22,
+          shadowOffset: { width: 0, height: 14 },
+        }),
   },
   stackSheet: {
     position: 'absolute',
-    shadowColor: '#000',
-    shadowOpacity: 0.4,
-    shadowRadius: 2,
-    shadowOffset: { width: 0, height: 1 },
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: `0 6px 14px -8px ${designAlpha(APP_COLORS.black, 0.55)}` } as unknown as Record<string, unknown>)
+      : {
+          shadowColor: APP_COLORS.black,
+          shadowOpacity: 0.4,
+          shadowRadius: 2,
+          shadowOffset: { width: 0, height: 1 },
+        }),
   },
   pageContainer: {
     position: 'absolute',
@@ -867,24 +1087,18 @@ const styles = StyleSheet.create({
   faceClip: {
     overflow: 'hidden',
   },
+  innerSpineShadow: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+  },
   sealedScrim: {
-    backgroundColor: 'rgba(0,0,0,0.68)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sealedTag: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-    backgroundColor: 'rgba(158,42,43,0.85)',
-  },
-  sealedTagText: {
-    color: '#F5EFE6',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  focusOutline: {
-    position: 'absolute',
+  sealedBigNum: {
+    fontWeight: '200',
+    lineHeight: 72,
   },
   pnoBadge: {
     position: 'absolute',
@@ -897,7 +1111,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     zIndex: 35,
     transformOrigin: 'left center',
-    shadowColor: '#000',
+    shadowColor: APP_COLORS.black,
     shadowOpacity: 0.45,
     shadowRadius: 15,
     shadowOffset: { width: 0, height: 10 },
@@ -908,12 +1122,12 @@ const styles = StyleSheet.create({
   },
   closeBtnWrap: {
     position: 'absolute',
-    right: 20,
+    right: 36,
     zIndex: 50,
   },
   closeBtnPill: {
-    height: 36,
-    paddingHorizontal: 16,
+    height: 38,
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -931,7 +1145,7 @@ const styles = StyleSheet.create({
   tipText: {
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
-    textShadowColor: 'rgba(0,0,0,0.65)',
+    textShadowColor: designAlpha(APP_COLORS.black, 0.65),
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 8,
   },

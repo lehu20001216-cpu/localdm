@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
-  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -13,159 +12,215 @@ import Animated, {
 import { AppState } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
-import { MOTION } from '../theme/tokens';
+import { FONT, MOTION } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
+import { AppIcon } from './AppIcon';
 import { GlassSurface } from './GlassSurface';
 import { NotebookPanel } from './NotebookPanel';
 import { ScratchpadPanel } from './ScratchpadPanel';
 import { SegmentedControl } from './SegmentedControl';
+import { APP_MOTION } from '../theme/appMotion';
+import { alpha as designAlpha } from '../theme/design';
+import { APP_COLORS } from '../theme/appColors';
 
-type DrawerTab = 'note' | 'draft';
+export type DrawerTab = 'note' | 'draft';
 
-const EDGE = 14;
-const TABS = [
+const TABS: { value: DrawerTab; label: string }[] = [
   { value: 'note', label: '笔记' },
   { value: 'draft', label: '草稿' },
-] as const;
+];
 
-/** 切到某一页（null = 收起）。两个 flag 保持互斥：先关另一边再开这一边。 */
 export function setDrawerTab(app: AppState, tab: DrawerTab | null) {
   const notes = app.readerNotes;
   if (tab !== 'note' && notes.notebookVisible) notes.setNotebookVisible(false);
   if ((tab === 'draft') !== app.scratchPanelOpen) app.toggleScratchPanel();
-  if (tab !== 'note') return;
-  if (notes.isBound) notes.setNotebookVisible(true);
-  else void app.bindReaderNotes().then(() => notes.setNotebookVisible(true));
+  if (tab === 'note') {
+    if (notes.isBound) notes.setNotebookVisible(true);
+    else void app.bindReaderNotes().then(() => notes.setNotebookVisible(true));
+  }
 }
 
-/** 工具栏图标：已在该页则收起，否则打开并停在该页。 */
 export function toggleDrawerTab(app: AppState, tab: DrawerTab) {
-  const current = app.readerNotes.notebookVisible ? 'note' : app.scratchPanelOpen ? 'draft' : null;
+  const current: DrawerTab | null = app.readerNotes.notebookVisible
+    ? 'note'
+    : app.scratchPanelOpen
+      ? 'draft'
+      : null;
   setDrawerTab(app, current === tab ? null : tab);
 }
 
 /**
- * 右侧浮起的玻璃抽屉：笔记 / 草稿共用，宽度统一取 app.scratchPanelFraction。
- * 左缘一根把手：往左拖 = 拉宽，往右拖 = 带着抽屉滑出并收起。点抽屉外不关闭。
- * reserve 回写抽屉当前占用的右侧宽度，供顶部工具栏让位。
+ * 右侧浮起玻璃抽屉（t4s2 草稿 / t4s3 笔记）：
+ * - 草稿默认 390px（顶部含「手写专用」提示胶囊），笔记默认 416px
+ * - 左侧抓取条支持 330..580px 无级拖拽（竖屏自动限制在 winW - 48 内）
  */
 export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
   const app = useAppState();
   const palette = useTheme();
   const { width: winW } = useWindowDimensions();
 
-  const open = app.readerNotes.notebookVisible || app.scratchPanelOpen;
+  const open = Boolean(app.readerNotes.notebookVisible || app.scratchPanelOpen);
   const lastTab = useRef<DrawerTab>('note');
   const tab: DrawerTab = app.readerNotes.notebookVisible
     ? 'note'
     : app.scratchPanelOpen
       ? 'draft'
       : lastTab.current;
-  lastTab.current = tab;
+  if (open) lastTab.current = tab;
 
-  const [mounted, setMounted] = useState(open);
-  const width = useSharedValue(winW * app.scratchPanelFraction);
-  const slide = useSharedValue(winW);
-  const dragX = useSharedValue(0);
-  const grab = useSharedValue(0);
-  const startW = useSharedValue(0);
+  const maxAllowedW = winW < 960 ? Math.max(300, winW - 48) : 580;
+  const minAllowedW = winW < 960 ? 280 : 330;
+
+  const [draggedWidthPx, setDraggedWidthPx] = useState<number | null>(null);
+
+  const defaultTabW = tab === 'note' ? 416 : 390;
+  const fractionModified = Math.abs(app.scratchPanelFraction - 1 / 3) > 0.004;
+  const resolvedWidthPx = Math.max(
+    minAllowedW,
+    Math.min(
+      maxAllowedW,
+      draggedWidthPx !== null
+        ? draggedWidthPx
+        : fractionModified
+          ? Math.round(winW * app.scratchPanelFraction)
+          : defaultTabW,
+    ),
+  );
+
+  const widthSV = useSharedValue(resolvedWidthPx);
+  const startW = useSharedValue(resolvedWidthPx);
+  const dragging = useSharedValue(0);
+  const offset = useSharedValue(open ? 0 : resolvedWidthPx + 48);
 
   useEffect(() => {
-    width.value = winW * app.scratchPanelFraction;
-  }, [winW, app.scratchPanelFraction, width]);
+    if (dragging.value === 0) {
+      widthSV.value = resolvedWidthPx;
+    }
+  }, [resolvedWidthPx, widthSV, dragging]);
 
   useEffect(() => {
     if (open) {
-      if (!mounted) slide.value = width.value + EDGE;
-      dragX.value = 0;
-      setMounted(true);
-      slide.value = withTiming(0, { duration: 360, easing: MOTION.easeIos });
+      offset.value = withSpring(0, MOTION.bounceSpring);
+      reserve.value = resolvedWidthPx;
     } else {
-      slide.value = withTiming(
-        width.value + EDGE,
-        { duration: 300, easing: MOTION.easeIos },
-        (finished) => {
-          if (finished) runOnJS(setMounted)(false);
-        },
-      );
+      offset.value = withTiming(widthSV.value + 48, APP_MOTION.drawerSettle);
+      reserve.value = 0;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, resolvedWidthPx, offset, reserve, widthSV]);
 
-  useAnimatedReaction(
-    () => (mounted ? Math.max(0, width.value + EDGE - slide.value - dragX.value) : 0),
-    (v) => {
-      reserve.value = v;
+  const commitDragWidth = useCallback(
+    (w: number, finalize: boolean) => {
+      const clamped = Math.max(minAllowedW, Math.min(maxAllowedW, Math.round(w)));
+      setDraggedWidthPx(clamped);
+      reserve.value = open ? clamped : 0;
+      if (finalize) {
+        app.setScratchPanelFraction(clamped / Math.max(1, winW));
+        app.saveScratchPanelFraction();
+      }
     },
-    [mounted],
+    [app, maxAllowedW, minAllowedW, open, reserve, winW],
   );
 
-  const minW = winW * AppState.scratchPanelMin;
-  const maxW = winW * AppState.scratchPanelMax;
-  const commitWidth = (w: number) => {
-    app.setScratchPanelFraction(w / winW);
-    app.saveScratchPanelFraction();
-  };
-  const close = () => setDrawerTab(app, null);
-
   const pan = Gesture.Pan()
-    .onBegin(() => {
-      startW.value = width.value;
-      grab.value = withTiming(1, { duration: 120 });
+    .activeOffsetX([-3, 3])
+    .onStart(() => {
+      'worklet';
+      startW.value = widthSV.value;
+      dragging.value = 1;
     })
     .onUpdate((e) => {
-      width.value = Math.min(maxW, Math.max(minW, startW.value - Math.min(e.translationX, 0)));
-      dragX.value = Math.max(e.translationX, 0);
+      'worklet';
+      const next = Math.max(minAllowedW, Math.min(maxAllowedW, startW.value - e.translationX));
+      widthSV.value = next;
+      runOnJS(commitDragWidth)(next, false);
     })
     .onEnd((e) => {
-      if (e.translationX > 0 && (e.translationX > width.value / 2 || e.velocityX > 900)) {
-        dragX.value = withTiming(
-          width.value + EDGE,
-          { duration: 220, easing: MOTION.easeIos },
-          (finished) => {
-            if (finished) runOnJS(close)();
-          },
-        );
-        return;
-      }
-      dragX.value = withSpring(0, MOTION.springConfig);
-      if (e.translationX < 0) runOnJS(commitWidth)(width.value);
-    })
-    .onFinalize((_e, success) => {
-      grab.value = withTiming(0, { duration: 160 });
-      if (!success) dragX.value = withSpring(0, MOTION.springConfig);
+      'worklet';
+      const finalW = Math.max(minAllowedW, Math.min(maxAllowedW, startW.value - e.translationX));
+      widthSV.value = finalW;
+      dragging.value = 0;
+      runOnJS(commitDragWidth)(finalW, true);
     });
 
   const hostStyle = useAnimatedStyle(() => ({
-    width: width.value,
-    transform: [{ translateX: slide.value + dragX.value }],
-  }));
-  const grabStyle = useAnimatedStyle(() => ({
-    height: 52 + 22 * grab.value,
-    opacity: 0.35 + 0.5 * grab.value,
+    width: widthSV.value,
+    transform: [{ translateX: offset.value }],
+    opacity: offset.value > widthSV.value + 24 ? 0 : 1,
   }));
 
-  if (!mounted) return null;
+  const grabStyle = useAnimatedStyle(() => ({
+    backgroundColor: dragging.value === 1 ? palette.brass : palette.ink3,
+    opacity: dragging.value === 1 ? 0.95 : 0.45,
+    transform: [{ scaleY: dragging.value === 1 ? 1.15 : 1 }],
+  }));
+
+  const [rendered, setRendered] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      return;
+    }
+    const id = setTimeout(() => setRendered(false), 300);
+    return () => clearTimeout(id);
+  }, [open]);
+
+  if (!rendered) return null;
 
   return (
-    <Animated.View style={[styles.host, hostStyle]}>
-      <GlassSurface borderRadius={32} style={styles.glass}>
-        <View style={styles.inner}>
-          <View style={styles.switch}>
+    <Animated.View
+      style={[
+        styles.host,
+        hostStyle,
+      ]}
+      pointerEvents={open ? 'auto' : 'none'}
+    >
+      <GlassSurface borderRadius={26} style={styles.glass}>
+        <View style={[styles.inner, tab === 'note' ? styles.innerNote : null]}>
+          <View style={styles.dhead}>
             <SegmentedControl
-              compact
+              size="sheet"
+              indicatorShadow={false}
               options={TABS}
               value={tab}
-              onChange={(v) => setDrawerTab(app, v)}
+              onChange={(v) => {
+                playSfx('tap');
+                setDraggedWidthPx(null);
+                setDrawerTab(app, v);
+              }}
             />
+            {tab === 'draft' ? (
+              <View
+                style={[
+                  styles.penOnlyPill,
+                  {
+                    borderColor: palette.line,
+                    backgroundColor: palette.inkFaint,
+                  },
+                ]}
+              >
+                <AppIcon name="pen" size={11} color={palette.ink3} />
+                <Text style={[styles.penOnlyText, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                  手写专用
+                </Text>
+              </View>
+            ) : null}
           </View>
-          <View style={styles.body}>{tab === 'note' ? <NotebookPanel /> : <ScratchpadPanel />}</View>
+          <View style={styles.body}>
+            {tab === 'note' ? (
+              <NotebookPanel />
+            ) : (
+              <ScratchpadPanel drawerWidthPx={resolvedWidthPx} />
+            )}
+          </View>
         </View>
       </GlassSurface>
-      <GestureDetector gesture={pan}>
-        <View style={styles.grabHit}>
-          <Animated.View style={[styles.grab, { backgroundColor: palette.ink }, grabStyle]} />
-        </View>
-      </GestureDetector>
+      {tab === 'draft' ? (
+        <GestureDetector gesture={pan}>
+          <View style={styles.grabHit}>
+            <Animated.View style={[styles.grab, grabStyle]} />
+          </View>
+        </GestureDetector>
+      ) : null}
     </Animated.View>
   );
 }
@@ -173,10 +228,10 @@ export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
 const styles = StyleSheet.create({
   host: {
     position: 'absolute',
-    top: EDGE,
-    right: EDGE,
-    bottom: EDGE,
-    zIndex: 24,
+    top: 24,
+    bottom: 24,
+    right: 24,
+    zIndex: 30,
   },
   glass: {
     flex: 1,
@@ -184,27 +239,48 @@ const styles = StyleSheet.create({
   inner: {
     flex: 1,
     paddingTop: 18,
-    paddingHorizontal: 18,
     paddingBottom: 18,
+    paddingLeft: 24,
+    paddingRight: 20,
   },
-  switch: {
+  innerNote: {
+    paddingLeft: 20,
+  },
+  dhead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 14,
+  },
+  penOnlyPill: {
+    height: 28,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  penOnlyText: {
+    fontSize: 11.5,
+    fontWeight: '400',
   },
   body: {
     flex: 1,
   },
   grabHit: {
     position: 'absolute',
-    left: -14,
-    top: '50%',
-    marginTop: -60,
-    width: 28,
-    height: 120,
+    left: -10,
+    top: '25%',
+    bottom: '25%',
+    width: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
   grab: {
-    width: 5,
-    borderRadius: 3,
+    width: 4,
+    height: 48,
+    borderRadius: 2,
+    marginLeft: 10,
   },
 });

@@ -237,7 +237,8 @@ test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未�
   const whisperIdx = tabTexts.indexOf('私聊');
   expect(talkIdx).toBeGreaterThan(-1);
   expect(whisperIdx).toBe(talkIdx + 1);
-  expect(container.textContent).toContain('沈知微 · 仅你可见，不进入公屏，也不会从电脑播音');
+  expect(container.textContent).toContain('私聊 · 主持人');
+  expect(container.textContent).toContain('仅你可见');
   expect(container.textContent).not.toContain('正在重新确认阅读授权');
 
   const whisperBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '私聊')!;

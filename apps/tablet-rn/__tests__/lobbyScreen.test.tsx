@@ -3,6 +3,24 @@ import { LobbyScreen } from '../src/screens/LobbyScreen';
 
 let mockApp: unknown;
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
+jest.mock('../src/theme/designAnimation', () => ({ designAnimation: () => null, designTransition: () => null }));
+jest.mock('../src/theme/designEasing', () => ({
+  DESIGN_TRANSITION_EXTRA: {
+    t1s4Cover: { duration: [550, 680], timingFunction: ['ease', [0.2, 0.8, 0.2, 1]] },
+    t1s4CoverTitle: { duration: 760, timingFunction: [[0.2, 0.8, 0.2, 1]] },
+  },
+}));
+jest.mock('../src/theme/motion', () => ({ useAppReducedMotion: () => false }));
+jest.mock('../src/theme/cssMotion', () => {
+  const React = require('react');
+  const RN = require('react-native');
+  return {
+    MotionView: RN.View,
+    MotionText: RN.Text,
+    MotionPressable: RN.Pressable,
+    designPalette: (palette: unknown) => palette,
+  };
+});
 
 jest.mock('react-native', () => {
   const React = require('react');
@@ -124,7 +142,7 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     const buttonsBeforePopover = Array.from(
       container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
     ).map((b) => b.textContent);
-    expect(buttonsBeforePopover.includes('选定这本，开始选角')).toBe(isAdmin);
+    expect(buttonsBeforePopover.includes('按住选定，开始选角')).toBe(isAdmin);
     if (!isAdmin) expect(container.textContent).toContain('等管理员选剧本');
 
     const devicesBtn = Array.from(

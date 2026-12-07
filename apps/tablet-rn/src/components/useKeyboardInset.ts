@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Dimensions, Keyboard, Platform } from 'react-native';
 import { useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { MOTION } from '../theme/tokens';
+import { APP_MOTION } from '../theme/appMotion';
 
 /**
  * 贴底键盘遮住的高度（共享值）。只认 iOS 贴底的整幅键盘，浮动/分离键盘算 0。
@@ -16,7 +17,7 @@ export function useKeyboardInset(): SharedValue<number> {
       const screen = Dimensions.get('screen');
       const docked = Math.abs(screenY + height - screen.height) < 2 && width >= screen.width * 0.9;
       inset.value = withTiming(docked ? height : 0, {
-        duration: e.duration > 0 ? e.duration : 250,
+        duration: e.duration > 0 ? e.duration : APP_MOTION.keyboardInset.duration,
         easing: MOTION.easeIos,
       });
     });

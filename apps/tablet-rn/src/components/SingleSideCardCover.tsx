@@ -2,6 +2,8 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { ClueCard } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
+import { alpha as designAlpha } from '../theme/design';
+import { APP_COLORS } from '../theme/appColors';
 
 /**
  * 单面线索卡（!hasBack）未翻面时展示的通用卡背占位面，遮住正文图。
@@ -21,9 +23,9 @@ export function SingleSideCardCover({
       style={[
         StyleSheet.absoluteFill,
         {
-          backgroundColor: '#1E1115',
+          backgroundColor: APP_COLORS.tint1E1115,
           borderWidth: 1,
-          borderColor: 'rgba(232,204,153,0.34)',
+          borderColor: designAlpha(APP_COLORS.tintE8CC99, 0.34),
           borderRadius: mini ? 6 : compact ? 10 : 14,
           padding: mini ? 4 : compact ? 10 : 20,
           alignItems: 'center',

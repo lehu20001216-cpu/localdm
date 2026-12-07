@@ -1,31 +1,57 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import * as Haptics from 'expo-haptics';
-import React, { useEffect, useRef, useState } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Keyboard,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
+import Svg, { Path } from 'react-native-svg';
+import { GlassSurface } from '../components/GlassSurface';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { AppState } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
-import { AppIcon } from '../components/AppIcon';
-import { GlassSurface } from '../components/GlassSurface';
-import { useKeyboardInset } from '../components/useKeyboardInset';
+import { useAppReducedMotion } from '../theme/motion';
+import { designAnimation, designTransition } from '../theme/designAnimation';
+import { MotionView } from '../theme/cssMotion';
 import { useTheme } from '../theme/ThemeContext';
-import { SHAPE } from '../theme/tokens';
+import { FONT } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { EASE, timing } from '../theme/designEasing';
+import { APP_MOTION } from '../theme/appMotion';
+import { APP_COLORS } from '../theme/appColors';
 
+type ConnectMode = 'scan' | 'manual' | 'nocam';
+
+const MODE_OPTIONS: ReadonlyArray<{ value: ConnectMode; label: string }> = [
+  { value: 'scan', label: '扫码' },
+  { value: 'manual', label: '输入地址' },
+  { value: 'nocam', label: '相机不可用' },
+];
+
+const PLACEHOLDERS = ['192', '168', '1', '20', '5188'] as const;
+const ARIA_LABELS = ['地址第一段', '地址第二段', '地址第三段', '地址第四段', '端口'] as const;
+const MAX_LENGTHS = [3, 3, 3, 3, 5] as const;
+
+/**
+ * 平板连接电脑端界面（1:1 对齐 t1s1 横屏 / t1s2 竖屏改造稿）：
+ * 右上三段式切换（扫码 · 输入地址 · 相机不可用）、四角呼吸取景框与扫码成功收角闪光、
+ * 分段 IP + 端口数字输入（全部填齐亮起金色按钮）与连接成功胶囊。
+ */
 export function ConnectScreen({
   forceCameraUnavailable = false,
 }: {
@@ -33,375 +59,692 @@ export function ConnectScreen({
 }) {
   const app = useAppState();
   const palette = useTheme();
-  const [address, setAddress] = useState(app.serverAddress || '192.168.1.20:5188');
-  const [addrError, setAddrError] = useState('');
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const reducedMotion = useAppReducedMotion();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isPortrait = winW < 900 || winW < winH;
+  const isWeb = Platform?.OS === 'web';
+
   const [permission, requestPermission] = useCameraPermissions();
-  const scannedRef = useRef(false);
-  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const cameraDenied =
+    forceCameraUnavailable ||
+    (permission != null && !permission.granted && !permission.canAskAgain);
 
-  const scanY = useSharedValue(0.18);
+  const [mode, setMode] = useState<ConnectMode>(() => (cameraDenied ? 'nocam' : 'scan'));
+  const [qrLocked, setQrLocked] = useState<boolean>(false);
+  const [okAddress, setOkAddress] = useState<string | null>(null);
+  const [segs, setSegs] = useState<string[]>(['', '', '', '', '']);
+  const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
+  const [poppedIdx, setPoppedIdx] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const inputRefs = useRef<Array<React.ComponentRef<typeof TextInput> | null>>([null, null, null, null, null]);
+  const titleTapCountRef = useRef<{ count: number; ts: number }>({ count: 0, ts: 0 });
+
+  const showCamera =
+    !forceCameraUnavailable &&
+    !isWeb &&
+    mode === 'scan' &&
+    permission?.granted === true;
+
+  const allFilled = useMemo(
+    () => segs.every((s) => s.trim().length > 0),
+    [segs],
+  );
+
+  // 取景框动效全部照设计稿搬（`#t1s1 .vf` 那一组规则）：
+  //   四角呼吸 t1Breathe 2.8s、扫光 t1Scan 2.4s（50% 下移到 290px）、
+  //   锁定金光 t1Flash .65s forwards、收角 inset .55s cubic-bezier(.3,1.4,.45,1)、
+  //   二维码浮出 opacity .35s + transform .5s cubic-bezier(.3,1.4,.45,1)。
+  const vfSize = isPortrait ? Math.min(460, winW - 96) : 440;
+  const cornerInset = qrLocked ? 134 : 54;
+  const [flashCount, setFlashCount] = useState(0);
   useEffect(() => {
-    scanY.value = withRepeat(
-      withTiming(0.82, { duration: 1800, easing: Easing.inOut(Easing.ease) }),
-      -1,
-      true,
-    );
-  }, [scanY]);
+    if (qrLocked && !reducedMotion) setFlashCount((n) => n + 1);
+  }, [qrLocked, reducedMotion]);
 
-  useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const onShow = () => {
-      setKeyboardVisible(true);
-      setTimeout(() => {
-        scrollRef.current?.scrollToEnd({ animated: true });
-      }, 60);
-    };
-    const onHide = () => setKeyboardVisible(false);
-    const showSub = Keyboard.addListener(showEvent, onShow);
-    const hideSub = Keyboard.addListener(hideEvent, onHide);
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
+  const cornersBreathe = designAnimation('t1Breathe', '#t1s1 .vf .corners i', { reducedMotion });
+  const beamScan = designAnimation('t1Scan', '#t1s1 .vf .beam', { reducedMotion });
+  const flashAnim = useMemo(
+    () => (flashCount === 0 ? null : designAnimation('t1Flash', '#t1s1 .vf.locked .flash', { reducedMotion })),
+    [flashCount, reducedMotion],
+  );
+  const cornersShift = designTransition(['top', 'left', 'right', 'bottom', 'opacity'], {
+    duration: [550, 550, 550, 550, 400],
+    timingFunction: [[0.3, 1.4, 0.45, 1], [0.3, 1.4, 0.45, 1], [0.3, 1.4, 0.45, 1], [0.3, 1.4, 0.45, 1], 'ease'],
+    reducedMotion,
+  });
+  const qrRevealMotion = designTransition(['opacity', 'transform'], {
+    duration: [350, 500],
+    timingFunction: ['ease', [0.3, 1.4, 0.45, 1]],
+    reducedMotion,
+  });
+  const okPillMotion = designTransition(['opacity', 'transform'], {
+    duration: [500, 500],
+    timingFunction: [[0.25, 1.5, 0.4, 1], [0.25, 1.5, 0.4, 1]],
+    reducedMotion,
+  });
 
-  const keyboardInset = useKeyboardInset();
-  const keyboardPadStyle = useAnimatedStyle(() => ({ paddingBottom: keyboardInset.value }));
+  const cornersStyle = [
+    styles.cornersWrap,
+    {
+      top: cornerInset,
+      left: cornerInset,
+      right: cornerInset,
+      bottom: cornerInset,
+      opacity: qrLocked ? 1 : mode === 'nocam' ? 0.18 : 0.85,
+    },
+    cornersShift,
+    !qrLocked && reducedMotion === false ? cornersBreathe : null,
+  ];
+  const beamStyle = [
+    styles.beamWrap,
+    { opacity: qrLocked ? 0 : mode === 'nocam' ? 0.18 : 0.85 },
+    qrLocked ? null : beamScan,
+  ];
+  const qrCardStyle = [
+    styles.qrCard,
+    { backgroundColor: palette.paper },
+    { opacity: qrLocked ? 1 : 0, transform: [{ scale: qrLocked ? 1 : 1.18 }] },
+    qrRevealMotion,
+  ];
+  const flashStyle = [StyleSheet.absoluteFill, { opacity: 0, backgroundColor: designAlpha(palette.brass, 0.45) }, flashAnim];
+  const okPillStyle = [
+    styles.okPillWrap,
+    { opacity: okAddress ? 1 : 0, transform: [{ translateY: okAddress ? 0 : 10 }, { scale: okAddress ? 1 : 0.94 }] },
+    okPillMotion,
+  ];
 
-  const scanLineStyle = useAnimatedStyle(() => ({
-    top: `${scanY.value * 100}%` as `${number}%`,
-  }));
+  const handleSwitchMode = useCallback(
+    (nextMode: ConnectMode) => {
+      setMode(nextMode);
+      setQrLocked(false);
+      setOkAddress(null);
+      if (nextMode === 'manual') {
+        setSegs(['', '', '', '', '']);
+        setFocusedIdx(null);
+      } else if (nextMode === 'nocam') {
+        const targetIdx = segs.findIndex((s) => !s.trim());
+        const focusTarget = targetIdx >= 0 ? targetIdx : 0;
+        setFocusedIdx(focusTarget);
+        setTimeout(() => (inputRefs.current[focusTarget] as { focus?: () => void } | null)?.focus?.(), 40);
+      } else {
+        setFocusedIdx(null);
+      }
+      if (nextMode === 'scan' && !forceCameraUnavailable && !isWeb && !permission?.granted && permission?.canAskAgain) {
+        void requestPermission();
+      }
+    },
+    [forceCameraUnavailable, isWeb, permission, requestPermission, segs],
+  );
 
-  const isWeb = Platform.OS === 'web';
-  const cameraDenied = forceCameraUnavailable || (permission != null && !permission.granted && !permission.canAskAgain);
-  const showCamera = !forceCameraUnavailable && !isWeb && permission?.granted === true;
-
-  const handleBarcode = ({ data }: { data: string }) => {
-    if (scannedRef.current) return;
-    const normalized = AppState.normalizeAddress(data);
-    if (!normalized) return;
-    scannedRef.current = true;
-    setAddrError('');
-    if (Platform.OS !== 'web') {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  const handleSegmentChange = (idx: number, raw: string) => {
+    // 粘贴完整地址如 192.168.1.20:5188 时自动切分填入五段
+    if (idx === 0 && (raw.includes('.') || raw.includes('。') || raw.includes(':'))) {
+      const normalizedPaste = AppState.normalizeAddress(raw);
+      if (normalizedPaste) {
+        const [host, port = '5188'] = normalizedPaste.split(':');
+        const parts = (host || '').split('.');
+        if (parts.length === 4) {
+          setSegs([parts[0]!, parts[1]!, parts[2]!, parts[3]!, port]);
+          setFocusedIdx(null);
+          return;
+        }
+      }
     }
-    void app.connect(normalized);
+    const digits = raw.replace(/\D/g, '');
+    setSegs((prev) => {
+      const copy = [...prev];
+      copy[idx] = digits;
+      return copy;
+    });
+    if (idx < 4 && digits.length >= (idx === 0 || idx === 1 ? 3 : 2)) {
+      setFocusedIdx(idx + 1);
+      (inputRefs.current[idx + 1] as { focus?: () => void } | null)?.focus?.();
+    }
   };
 
-  const handleConnect = () => {
-    Keyboard.dismiss();
-    const normalized = AppState.normalizeAddress(address);
-    if (!normalized) {
-      setAddrError('请输入正确的局域网地址，例如 192.168.1.101:5188');
-      if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+  const handleManualConnect = async () => {
+    if (busy) return;
+    if (!allFilled) {
+      if (!app.showDemoMode && app.discoveryStatus !== 'searching') {
+        playSfx('tap');
+        void app.autoConnect();
       }
       return;
     }
-    setAddrError('');
-    if (Platform.OS !== 'web') {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const composed = `${segs[0]}.${segs[1]}.${segs[2]}.${segs[3]}:${segs[4]}`;
+    const normalized = AppState.normalizeAddress(composed);
+    if (!normalized) return;
+
+    playSfx('done');
+    const hostOnly = `${segs[0]}.${segs[1]}.${segs[2]}.${segs[3]}`;
+    setOkAddress(hostOnly);
+    setFocusedIdx(null);
+    if (app.showDemoMode) return;
+
+    setBusy(true);
+    try {
+      await app.connect(normalized);
+    } finally {
+      setBusy(false);
     }
+  };
+
+  const handleBarcode = ({ data }: { data: string }) => {
+    const normalized = AppState.normalizeAddress(data);
+    if (!normalized || busy) return;
+    setQrLocked(true);
+    playSfx('land');
+    const hostOnly = normalized.split(':')[0] || normalized;
+    setOkAddress(hostOnly);
+    playSfx('done');
+    if (app.showDemoMode) return;
     void app.connect(normalized);
   };
 
+  // 基础基准画布：横屏 1180x820，竖屏 820x1180；更大平板窗口居中且无溢出
+  const baseW = isPortrait ? 820 : 1180;
+  const baseH = isPortrait ? 1180 : 820;
+  const stageOffX = Math.max(0, (winW - baseW) / 2);
+  const stageOffY = Math.max(0, (winH - baseH) / 2);
+
+  const vfStyle = isPortrait
+    ? {
+        left: Math.round((winW - vfSize) / 2),
+        top: Math.round(stageOffY + 128),
+        width: vfSize,
+        height: vfSize,
+      }
+    : {
+        left: Math.round(stageOffX + 92),
+        top: Math.round(stageOffY + 190),
+        width: vfSize,
+        height: vfSize,
+      };
+
+  const panelStyle = isPortrait
+    ? {
+        left: Math.max(24, Math.round(stageOffX + 110)),
+        right: Math.max(24, Math.round(stageOffX + 110)),
+        top: Math.round(stageOffY + 654),
+        alignItems: 'center' as const,
+      }
+    : {
+        left: Math.round(stageOffX + 596),
+        right: Math.max(36, Math.round(winW - stageOffX - 1180 + 84)),
+        top: Math.round(stageOffY + 256),
+        alignItems: 'flex-start' as const,
+      };
+
+  const cornerBorderColor = palette.brass;
+  const okText = okAddress ? `已连上 ${okAddress}` : '已连上 192.168.1.20';
+
   return (
-    <Animated.View style={[styles.kav, keyboardPadStyle]}>
-      <ScrollView
-        ref={scrollRef}
-        contentContainerStyle={[styles.container, keyboardVisible && styles.containerKeyboard]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        showsVerticalScrollIndicator={false}
-        bounces={false}
+    <View style={styles.root}>
+      {/* 顶部模式切换分段控件 */}
+      <View style={styles.tbar}>
+        <View style={{ flex: 1 }} />
+        <SegmentedControl
+          options={MODE_OPTIONS}
+          value={mode}
+          onChange={handleSwitchMode}
+          glassy
+          testIdPrefix="connect-mode"
+        />
+      </View>
+
+      {/* 左 / 上：取景框 */}
+      <GlassSurface
+        borderRadius={32}
+        style={[
+          styles.vf,
+          vfStyle,
+          { opacity: mode === 'manual' ? 0.58 : 1 },
+        ]}
       >
-        <View style={styles.leftCol}>
-          <View style={[styles.viewfinder, keyboardVisible && styles.viewfinderKeyboard]}>
-            {showCamera ? (
-              <CameraView
-                style={StyleSheet.absoluteFill}
-                facing="back"
-                barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                onBarcodeScanned={handleBarcode}
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor:
+                palette.isDark ? designAlpha(COLORS.night.brass, 0.06) : 'transparent',
+            },
+          ]}
+        />
+
+        {showCamera ? (
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={handleBarcode}
+          />
+        ) : null}
+
+        {/* 四角取景框线 */}
+        <MotionView pointerEvents="none" style={cornersStyle}>
+          <View style={[styles.corner, styles.cornerTL, { borderColor: cornerBorderColor }]} />
+          <View style={[styles.corner, styles.cornerTR, { borderColor: cornerBorderColor }]} />
+          <View style={[styles.corner, styles.cornerBL, { borderColor: cornerBorderColor }]} />
+          <View style={[styles.corner, styles.cornerBR, { borderColor: cornerBorderColor }]} />
+        </MotionView>
+
+        {/* 上下扫光带 */}
+        <MotionView pointerEvents="none" style={beamStyle}>
+          <LinearGradient
+            colors={['transparent', palette.brass, 'transparent']}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={[
+              styles.beamLine,
+              isWeb
+                ? ({
+                    boxShadow: `0 0 18px 2px ${designAlpha(palette.brass, 0.55)}`,
+                  } as unknown as Record<string, unknown>)
+                : {},
+            ]}
+          />
+        </MotionView>
+
+        {!qrLocked && mode !== 'nocam' ? (
+          app.showDemoMode ? (
+            <Pressable
+              testID="connect-vf-demo-scan"
+              onPress={() => handleBarcode({ data: '192.168.1.20:5188' })}
+              style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}
+            >
+              <Text style={[styles.vfHint, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                将电脑上的二维码放进框内
+              </Text>
+            </Pressable>
+          ) : (
+            <Text style={[styles.vfHint, { color: palette.ink3, fontFamily: FONT.sans }]}>
+              将电脑上的二维码放进框内
+            </Text>
+          )
+        ) : null}
+
+        {/* 扫码锁定瞬间二维码浮出与金光闪 */}
+        <MotionView
+          pointerEvents="none"
+          style={qrCardStyle}
+        >
+          <Svg viewBox="0 0 21 21" width="100%" height="100%">
+            <Path
+              fill={palette.paperInk}
+              d="M0 0h7v7H0zm1 1v5h5V1zm1 1h3v3H2zM14 0h7v7h-7zm1 1v5h5V1zm1 1h3v3h-3zM0 14h7v7H0zm1 1v5h5v-5zm1 1h3v3H2zM9 1h2v2H9zm3 0h1v3h-1zM9 5h1v2H9zm2 1h2v2h-2zM1 9h2v2H1zm4 0h3v1H5zm4 0h2v2H9zm4 0h2v1h-2zm4 0h3v2h-3zM2 12h2v1H2zm4-1h2v2H6zm4 1h2v2h-2zm3-1h2v2h-2zm3 1h3v1h-3zM9 15h2v2H9zm4 0h2v2h-2zm4-1h2v3h-2zM10 18h3v2h-3zm4 1h2v2h-2zm3-1h4v2h-4z"
+            />
+          </Svg>
+        </MotionView>
+        <MotionView pointerEvents="none" style={flashStyle} />
+
+        {/* 相机不可用毛玻璃占位 */}
+        {mode === 'nocam' ? (
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              styles.nocamOverlay,
+              {
+                backgroundColor: `${palette.panel}D6`,
+              },
+              isWeb
+                ? ({
+                    backdropFilter: 'blur(26px)',
+                    WebkitBackdropFilter: 'blur(26px)',
+                  } as unknown as Record<string, unknown>)
+                : {},
+            ]}
+          >
+            <Svg width={42} height={42} viewBox="0 0 24 24" fill="none">
+              <Path
+                d="M3 3l18 18M10.6 6H15l2 2h3a2 2 0 0 1 2 2v8a2 2 0 0 1-.4 1.2M18 19H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h2.6M9.8 10.6A3 3 0 0 0 14 14.8"
+                stroke={palette.ink2}
+                strokeWidth={1.6}
+                strokeLinecap="round"
+                strokeLinejoin="round"
               />
-            ) : null}
-            {/* 四角遮罩暗层 */}
-            <View pointerEvents="none" style={styles.maskFrame}>
-              <View style={[styles.corner, styles.cTL, { borderColor: '#D9B26F' }]} />
-              <View style={[styles.corner, styles.cTR, { borderColor: '#D9B26F' }]} />
-              <View style={[styles.corner, styles.cBL, { borderColor: '#D9B26F' }]} />
-              <View style={[styles.corner, styles.cBR, { borderColor: '#D9B26F' }]} />
-              {!cameraDenied ? (
-                <Animated.View
-                  style={[styles.scanLine, { backgroundColor: '#D9B26F' }, scanLineStyle]}
-                />
-              ) : null}
-            </View>
-
-            {!showCamera ? (
-              <View style={styles.camOverlay}>
-                {cameraDenied ? (
-                  <>
-                    <AppIcon name="off" size={34} color="#9A8274" />
-                    <Text style={styles.offTitle}>相机不可用</Text>
-                    <Text style={styles.offSub}>
-                      到系统设置里允许相机，或在右边手动输入
-                    </Text>
-                  </>
-                ) : permission && !permission.granted && !isWeb ? (
-                  <Pressable onPress={() => void requestPermission()} style={styles.permBtn}>
-                    <Text style={styles.permText}>点击开启相机扫码</Text>
-                  </Pressable>
-                ) : (
-                  <Text style={styles.offSub}>将电脑上的二维码放进框内</Text>
-                )}
-              </View>
-            ) : null}
+            </Svg>
+            <Text style={[styles.nocamText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+              相机不可用
+            </Text>
           </View>
-        </View>
+        ) : null}
+      </GlassSurface>
 
-        <View style={styles.rightCol}>
-          <Text style={[styles.title, keyboardVisible && styles.titleKeyboard, { color: palette.ink }]}>
+      {/* 右 / 下：分段 IP + 端口输入面板 */}
+      <View style={[styles.cpanel, panelStyle]}>
+        <Pressable
+          onPress={() => {
+            const now = Date.now();
+            if (now - titleTapCountRef.current.ts < 900) {
+              titleTapCountRef.current.count += 1;
+            } else {
+              titleTapCountRef.current.count = 1;
+            }
+            titleTapCountRef.current.ts = now;
+            if (titleTapCountRef.current.count >= 3) {
+              titleTapCountRef.current.count = 0;
+              app.loadFixtures();
+              app.showDemoMode = true;
+              app.notify();
+            }
+          }}
+        >
+          <Text
+            style={[
+              styles.heading,
+              {
+                fontSize: isPortrait ? 38 : 40,
+                lineHeight: isPortrait ? 60.8 : 64,
+                textAlign: isPortrait ? 'center' : 'left',
+                color: palette.ink,
+                fontFamily: FONT.disp,
+              },
+            ]}
+          >
             连上主持电脑
           </Text>
-          <Text style={[styles.lead, keyboardVisible && styles.leadKeyboard, { color: palette.ink3 }]}>
-            {app.discoveryStatus === 'searching' ? '正在自动查找局域网内的主持电脑…' :
-              app.discoveryStatus === 'notFound' ? '未找到电脑。请确认本地网络权限和 Wi-Fi；若电脑 5188 端口被占用并使用随机端口，请扫码。' :
-                "扫电脑屏幕上的二维码。扫不了就输地址。"}
-          </Text>
-          <Pressable disabled={app.discoveryStatus === 'searching'} onPress={() => void app.autoConnect()}>
-            <Text style={{ color: palette.brass, marginBottom: 12 }}>重新自动查找</Text>
+        </Pressable>
+
+        <GlassSurface
+          borderRadius={22}
+          style={[
+            styles.ipwrap,
+            isPortrait ? styles.ipwrapPortrait : styles.ipwrapLandscape,
+          ]}
+        >
+          <View style={styles.iprow}>
+            {segs.map((val, idx) => {
+              const isPort = idx === 4;
+              const isFocused = focusedIdx === idx;
+              const isPopped = poppedIdx === idx;
+              return (
+                <React.Fragment key={ARIA_LABELS[idx]}>
+                  {idx > 0 && idx < 4 ? (
+                    <Text style={[styles.sep, { color: palette.ink3 }]}>.</Text>
+                  ) : null}
+                  {idx === 4 ? (
+                    <Text style={[styles.sep, { color: palette.ink3 }]}>:</Text>
+                  ) : null}
+                  <TextInput
+                    ref={(el) => {
+                      inputRefs.current[idx] = el;
+                    }}
+                    testID={`connect-seg-${idx}`}
+                    value={val}
+                    onChangeText={(txt) => handleSegmentChange(idx, txt)}
+                    onFocus={() => setFocusedIdx(idx)}
+                    onBlur={() => setFocusedIdx((cur) => (cur === idx ? null : cur))}
+                    placeholder={PLACEHOLDERS[idx]}
+                    placeholderTextColor={
+                      palette.isDark ? designAlpha(COLORS.night.ink, 0.34) : designAlpha(APP_COLORS.tint362024, 0.34)
+                    }
+                    keyboardType="number-pad"
+                    maxLength={MAX_LENGTHS[idx]}
+                    accessibilityLabel={ARIA_LABELS[idx]}
+                    style={[
+                      styles.segInput,
+                      {
+                        width: isPort ? 68 : 54,
+                        color: palette.ink,
+                        fontFamily: FONT.serif,
+                        borderColor: isFocused ? palette.brass : designAlpha(palette.ink, 0.12),
+                        backgroundColor: isFocused
+                          ? designAlpha(palette.brass, 0.08)
+                          : designAlpha(palette.ink, 0.06),
+                        transform: [{ scale: isPopped ? 1.06 : 1 }],
+                      },
+                      isFocused && isWeb
+                        ? ({
+                            outlineStyle: 'none',
+                            boxShadow: `0 0 0 3px ${designAlpha(palette.brass, 0.22)}`,
+                          } as unknown as Record<string, unknown>)
+                        : isWeb
+                          ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>)
+                          : {},
+                    ]}
+                  />
+                </React.Fragment>
+              );
+            })}
+          </View>
+
+          <Pressable
+            testID="connect-submit-btn"
+            onPress={() => void handleManualConnect()}
+            style={({ pressed }) => [
+              styles.connBtn,
+              isPortrait ? styles.connBtnPortrait : null,
+              {
+                backgroundColor: allFilled ? palette.brass : 'transparent',
+                borderColor: allFilled ? 'transparent' : designAlpha(palette.ink, 0.16),
+                transform: [{ scale: pressed ? 0.97 : 1 }],
+              },
+              allFilled && isWeb
+                ? ({
+                    boxShadow: `0 6px 20px -6px ${designAlpha(palette.brass, 0.70)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
+                  } as unknown as Record<string, unknown>)
+                : {},
+            ]}
+          >
+            <Text
+              style={[
+                styles.connBtnText,
+                {
+                  color: allFilled ? palette.on : palette.ink2,
+                  fontFamily: FONT.sans,
+                },
+              ]}
+            >
+              连接
+            </Text>
           </Pressable>
-          <Text style={{ color: palette.ink3 }}>
-          </Text>
+        </GlassSurface>
 
-          <GlassSurface borderRadius={18} style={styles.addrWrap}>
-            <View style={styles.addrRow}>
-              <TextInput
-                value={address}
-                onChangeText={(text) => {
-                  setAddress(text);
-                  if (addrError) setAddrError('');
-                }}
-                onFocus={() => {
-                  setTimeout(() => {
-                    scrollRef.current?.scrollToEnd({ animated: true });
-                  }, 80);
-                }}
-                placeholder="192.168.1.101:5188"
-                placeholderTextColor={palette.ink3}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                returnKeyType="go"
-                onSubmitEditing={handleConnect}
-                style={[styles.addrInput, { color: palette.ink }]}
-              />
-              <Pressable
-                onPress={handleConnect}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel="连接"
-                style={({ pressed }) => [
-                  styles.connectBtn,
-                  {
-                    backgroundColor: palette.brass,
-                    opacity: pressed ? 0.85 : 1,
-                  },
-                ]}
-              >
-                <Text style={[styles.connectLabel, { color: palette.on }]}>连接</Text>
-              </Pressable>
-            </View>
+        <MotionView
+          pointerEvents={okAddress ? 'auto' : 'none'}
+          style={okPillStyle}
+        >
+          <GlassSurface
+            borderRadius={999}
+            style={[
+              styles.okPill,
+              {
+                borderColor: palette.isDark
+                  ? designAlpha(COLORS.night.brass, 0.45)
+                  : designAlpha(COLORS.night.accent, 0.45),
+              },
+            ]}
+          >
+            <View style={[styles.dot, { backgroundColor: palette.brass }]} />
+            <Text
+              style={[
+                styles.okText,
+                { color: palette.ink, fontFamily: FONT.sans },
+                FONT.tabularNums,
+              ]}
+            >
+              {okText}
+            </Text>
           </GlassSurface>
-
-          {addrError ? (
-            <Text style={[styles.errHint, { color: palette.warn }]}>{addrError}</Text>
-          ) : null}
-
-          <Text style={[styles.hint, { color: palette.ink3 }]}>
-            连同一个 Wi-Fi 后扫描电脑二维码，或输入电脑「设置 › 平板」里的局域网地址
-          </Text>
-        </View>
-      </ScrollView>
-    </Animated.View>
+        </MotionView>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  kav: {
+  root: {
     flex: 1,
+    overflow: 'hidden',
   },
-  container: {
-    flexGrow: 1,
+  tbar: {
+    position: 'absolute',
+    left: 36,
+    right: 36,
+    top: 36,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 80,
-    paddingVertical: 24,
-    gap: 60,
+    zIndex: 8,
   },
-  containerKeyboard: {
-    paddingHorizontal: 48,
-    paddingVertical: 16,
-    gap: 36,
-  },
-  leftCol: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewfinder: {
-    width: '100%',
-    maxWidth: 440,
-    aspectRatio: 1,
-    borderRadius: 28,
-    backgroundColor: '#0D0D0D',
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewfinderKeyboard: {
-    maxWidth: 240,
-    maxHeight: 240,
-  },
-  maskFrame: {
+  vf: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  cornersWrap: {
+    position: 'absolute',
   },
   corner: {
     position: 'absolute',
-    width: 44,
-    height: 44,
+    width: 38,
+    height: 38,
+    borderWidth: 2,
   },
-  cTL: {
-    left: '18%',
-    top: '18%',
-    borderTopWidth: 4,
-    borderLeftWidth: 4,
+  cornerTL: {
+    top: 0,
+    left: 0,
+    borderRightWidth: 0,
+    borderBottomWidth: 0,
     borderTopLeftRadius: 14,
   },
-  cTR: {
-    right: '18%',
-    top: '18%',
-    borderTopWidth: 4,
-    borderRightWidth: 4,
+  cornerTR: {
+    top: 0,
+    right: 0,
+    borderLeftWidth: 0,
+    borderBottomWidth: 0,
     borderTopRightRadius: 14,
   },
-  cBL: {
-    left: '18%',
-    bottom: '18%',
-    borderBottomWidth: 4,
-    borderLeftWidth: 4,
+  cornerBL: {
+    bottom: 0,
+    left: 0,
+    borderRightWidth: 0,
+    borderTopWidth: 0,
     borderBottomLeftRadius: 14,
   },
-  cBR: {
-    right: '18%',
-    bottom: '18%',
-    borderBottomWidth: 4,
-    borderRightWidth: 4,
+  cornerBR: {
+    bottom: 0,
+    right: 0,
+    borderLeftWidth: 0,
+    borderTopWidth: 0,
     borderBottomRightRadius: 14,
   },
-  scanLine: {
+  beamWrap: {
     position: 'absolute',
-    left: '20%',
-    right: '20%',
+    left: 64,
+    right: 64,
+    top: 72,
     height: 2,
-    opacity: 0.8,
-    borderRadius: 1,
   },
-  camOverlay: {
+  beamLine: {
+    flex: 1,
+  },
+  vfHint: {
+    fontSize: 13,
+    letterSpacing: 1.5,
+    zIndex: 2,
+  },
+  qrCard: {
+    position: 'absolute',
+    width: 136,
+    height: 136,
+    padding: 12,
+    borderRadius: 16,
+    shadowColor: APP_COLORS.black,
+    shadowOpacity: 0.45,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 10 },
+    zIndex: 3,
+  },
+  nocamOverlay: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 32,
+    gap: 14,
+    zIndex: 5,
+  },
+  nocamText: {
+    fontSize: 15,
+    letterSpacing: 2.4,
+  },
+  cpanel: {
+    position: 'absolute',
+  },
+  heading: {
+    fontWeight: '400',
+    lineHeight: 48,
+    letterSpacing: 7,
+    marginBottom: 18,
+  },
+  ipwrap: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  ipwrapLandscape: {
+    flexDirection: 'row',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
     gap: 10,
   },
-  offTitle: {
-    color: '#CDB9A8',
-    fontSize: 16,
-    fontWeight: '600',
+  ipwrapPortrait: {
+    flexDirection: 'column',
+    paddingVertical: 18,
+    paddingHorizontal: 20,
+    gap: 14,
   },
-  offSub: {
-    color: '#9A8274',
-    fontSize: 14,
-    textAlign: 'center',
-    lineHeight: 22,
-  },
-  permBtn: {
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(217,178,111,0.45)',
-    backgroundColor: 'rgba(217,178,111,0.14)',
-  },
-  permText: {
-    color: '#D9B26F',
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  rightCol: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  title: {
-    fontSize: 40,
-    fontWeight: '500',
-    letterSpacing: 3,
-    marginBottom: 12,
-  },
-  titleKeyboard: {
-    fontSize: 28,
-    marginBottom: 6,
-  },
-  lead: {
-    fontSize: 16,
-    lineHeight: 26,
-    marginBottom: 30,
-  },
-  leadKeyboard: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: 14,
-  },
-  addrWrap: {
-    height: 58,
-    justifyContent: 'center',
-  },
-  addrRow: {
+  iprow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 20,
-    paddingRight: 6,
-    gap: 10,
-  },
-  addrInput: {
+    justifyContent: 'center',
     flex: 1,
-    fontSize: 17,
-    fontVariant: ['tabular-nums'],
-    height: 46,
+    gap: 5,
   },
-  connectBtn: {
-    height: 46,
+  segInput: {
+    height: 42,
+    borderRadius: 11,
+    borderWidth: 1,
+    textAlign: 'center',
+    fontSize: 17,
+    fontWeight: '400',
+    paddingHorizontal: 4,
+  },
+  sep: {
+    fontSize: 15,
+    fontWeight: '600',
+    paddingHorizontal: 1,
+  },
+  connBtn: {
+    height: 42,
     paddingHorizontal: 22,
-    borderRadius: SHAPE.pill,
+    borderRadius: 999,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  connectLabel: {
-    fontSize: 15,
+  connBtnPortrait: {
+    width: '100%',
+    height: 46,
+  },
+  connBtnText: {
+    fontSize: 14,
     fontWeight: '600',
   },
-  errHint: {
-    fontSize: 13,
-    marginTop: 10,
+  okPillWrap: {
+    marginTop: 20,
   },
-  hint: {
-    fontSize: 13,
-    marginTop: 14,
+  okPill: {
+    height: 42,
+    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  okText: {
+    fontSize: 14,
   },
 });

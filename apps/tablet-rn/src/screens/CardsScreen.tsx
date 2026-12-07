@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
   Extrapolation,
   interpolate,
   runOnJS,
@@ -27,6 +28,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AbstractClueFace } from '../components/AbstractClueFace';
 import { AppIcon } from '../components/AppIcon';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
@@ -38,7 +40,17 @@ import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
 import { cardFrontAspectRatio, type ClueCard } from '../data/models';
 import { getPref, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
-import { MOTION, SHAPE } from '../theme/tokens';
+import { safeWithDelay, safeWithSequence, useAppReducedMotion } from '../theme/motion';
+import { FONT, MOTION, SHAPE } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
+import { COLORS, alpha as designAlpha, del } from '../theme/design';
+import { EASE, timing } from '../theme/designEasing';
+import { APP_MOTION } from '../theme/appMotion';
+import { APP_COLORS } from '../theme/appColors';
+import { designAnimation, designRuleFor } from '../theme/designAnimation';
+import { designGlowFromRule, designSweepAnimation } from '../theme/designEquivalents';
+import { DesignGlowLayer, DesignSweepLayer } from '../components/DesignOverlayLayers';
+import { MotionText, MotionView, designPalette } from '../theme/cssMotion';
 
 type ViewRef = React.ComponentRef<typeof View>;
 type Rect = { x: number; y: number; w: number; h: number };
@@ -65,21 +77,24 @@ function rubber(dx: number, canPrev: boolean, canNext: boolean) {
   return (dx > 0 && !canPrev) || (dx < 0 && !canNext) ? dx * 0.3 : dx;
 }
 
+// 设计稿侧卡：横屏 `#sG/#t5s4 .pg.side{transform:translateX(440px) scale(.78)}`，
+// 竖屏 `#t5s2 .pg.side{transform:translateX(510px) scale(.8)}`（L3631）。
 const SIDE_SCALE = 0.78;
-const CARD_GAP = 28;
-const THUMB_H = 56;
+// 侧卡中心 = 主卡半宽 + CARD_GAP + 侧卡半宽；横屏 500 宽 → 250-5+195=440，竖屏 580 → 290-5+226=511≈510。
+const CARD_GAP = -5;
+const THUMB_W = 76;
+const THUMB_H = 52;
 const WALL_SPRING = { damping: 20, stiffness: 180, mass: 1 };
-const STAMP_FG = '#0F1F0E';
 let cachedCardLayout: 'grid' | 'wall' | null = null;
 
 /** 第 j 张卡中心相对舞台中心的 x：在「以 c 为中心」的静止布局之间随 p 线性插值 */
-function cardX(p: number, j: number, w: number[], P: number[], slot: number) {
+function cardX(p: number, j: number, w: number[], P: number[], slot: number, sideScale: number, cardGap: number) {
   'worklet';
   const last = w.length - 1;
   const dist = (c: number) => {
     if (j === c) return 0;
-    if (j > c) return w[c]! / 2 + CARD_GAP + (P[j]! - P[c + 1]!) + (SIDE_SCALE * w[j]!) / 2;
-    return -(w[c]! / 2 + CARD_GAP + (P[c]! - P[j + 1]!) + (SIDE_SCALE * w[j]!) / 2);
+    if (j > c) return w[c]! / 2 + cardGap + (P[j]! - P[c + 1]!) + (sideScale * w[j]!) / 2;
+    return -(w[c]! / 2 + cardGap + (P[c]! - P[j + 1]!) + (sideScale * w[j]!) / 2);
   };
   const c0 = Math.min(last, Math.max(0, Math.floor(p)));
   const c1 = Math.min(last, c0 + 1);
@@ -94,6 +109,13 @@ function measureRect(node: ViewRef | null | undefined): Promise<Rect | null> {
   });
 }
 
+/** 设计稿 `#t5s1 .outlines i:nth-child(n)` 三张轮廓自带的静态 rotate/translate。 */
+const OUTLINE_TRANSFORMS = [
+  [{ rotate: '-7deg' }, { translateX: -8 }, { translateY: 4 }],
+  [{ rotate: '5deg' }, { translateX: 6 }, { translateY: -4 }],
+  [{ rotate: '-1deg' }],
+] as const;
+
 /**
  * 线索海报墙（对照 a-glass/09.png、10.png、11.png）：
  * 空状态叠放虚线卡片；分组过滤 + 暂停分发标记；中心大图选中 + 左右跟手滑切换 + 新到脉动光晕 + 3D 翻背面 + 放大看；
@@ -104,13 +126,19 @@ export function CardsScreen() {
   const palette = useTheme();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
+  const isPortrait = window.width < 900;
+  const reducedMotion = useAppReducedMotion();
+  const sidePad = isPortrait ? 36 : 40;
+  const topPad = insets.top > 0 ? insets.top + 14 : isPortrait ? 36 : 42;
   const landscape = window.width >= window.height;
-  const minColumns = 4;
-  const maxColumns = 8;
-  const [grid, setGrid] = useState(() => cachedCardLayout === 'grid');
-  const [cardLayoutReady, setCardLayoutReady] = useState(cachedCardLayout !== null);
+  const minColumns = 2;
+  const maxColumns = 6;
+  const [grid, setGrid] = useState(() => (app.showDemoMode ? false : cachedCardLayout === 'grid'));
+  const [cardLayoutReady, setCardLayoutReady] = useState(
+    () => app.showDemoMode || cachedCardLayout !== null,
+  );
   const [density, setDensity] = useState<number | null>(null);
-  const columns = Math.max(minColumns, Math.min(maxColumns, density ?? (landscape ? 6 : 4)));
+  const columns = Math.max(minColumns, Math.min(maxColumns, density ?? (landscape ? 3 : 2)));
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const gridScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -123,6 +151,10 @@ export function CardsScreen() {
   const [stripW, setStripW] = useState(0);
   const [focus, setFocus] = useState<{ from: Rect | null } | null>(null);
   useEffect(() => {
+    if (app.showDemoMode) {
+      setCardLayoutReady(true);
+      return;
+    }
     let mounted = true;
     void getPref('localdm.cardLayout').then((layout) => {
       if (mounted) {
@@ -132,7 +164,7 @@ export function CardsScreen() {
       }
     });
     return () => { mounted = false; };
-  }, []);
+  }, [app.showDemoMode]);
   const allOrdered = useMemo(() => orderCards(app.catalog.cards), [app.catalog.cards]);
 
   const groups = useMemo(() => {
@@ -167,34 +199,73 @@ export function CardsScreen() {
 
   const [selectedId, setSelectedId] = useState<string | null>(() => app.pendingFocusCardId);
   const [viewerCard, setViewerCard] = useState<ClueCard | null>(null);
+  const setCardViewerOpenRef = useRef(app.setCardViewerOpen);
+  setCardViewerOpenRef.current = app.setCardViewerOpen;
+  const isViewerOpen = viewerCard !== null;
+  useEffect(() => {
+    setCardViewerOpenRef.current?.(isViewerOpen);
+  }, [isViewerOpen]);
+  useEffect(() => () => {
+    setCardViewerOpenRef.current?.(false);
+  }, []);
   useAndroidBack(50, searchOpen, () => { setSearchOpen(false); setQuery(''); return true; });
   const [toast, setToast] = useState<string | null>(null);
   const prevAvailableRef = useRef<Set<string>>(new Set());
+  const mountedCardsRef = useRef(false);
   const [newlyArrivedIds, setNewlyArrivedIds] = useState<Set<string>>(new Set());
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 设计稿 t5s1：空态停留 2500ms 后首张线索才落入（frags/t5.html:444 `at(2500, ...)`）
+  const emptySinceRef = useRef<number | null>(null);
+  const [wallGateOpen, setWallGateOpen] = useState(true);
 
   useEffect(() => {
     const currentIds = new Set(allOrdered.filter((c) => c.isAvailable).map((c) => c.cardId));
-    if (prevAvailableRef.current.size > 0) {
+    if (mountedCardsRef.current) {
       const fresh = new Set<string>();
       for (const id of currentIds) {
         if (!prevAvailableRef.current.has(id)) fresh.add(id);
       }
       if (fresh.size > 0) {
         setNewlyArrivedIds((prev) => new Set([...prev, ...fresh]));
+        playSfx('land');
+        showToast(`主持人发来 ${fresh.size} 张线索`);
         if (Platform.OS !== 'web') {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
       }
     }
+    mountedCardsRef.current = true;
     prevAvailableRef.current = currentIds;
   }, [allOrdered]);
+
+  useEffect(() => {
+    const total = allOrdered.filter((c) => c.isAvailable).length;
+    if (total === 0) {
+      emptySinceRef.current = Date.now();
+      setWallGateOpen(false);
+      return undefined;
+    }
+    if (wallGateOpen) return undefined;
+    const since = emptySinceRef.current ?? Date.now();
+    const wait = Math.max(0, 2500 - (Date.now() - since));
+    const timer = setTimeout(() => setWallGateOpen(true), reducedMotion ? 0 : wait);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allOrdered, reducedMotion, wallGateOpen]);
 
   const showToast = (msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
+    toastTimer.current = setTimeout(() => setToast(null), 2800);
   };
+
+  const effectiveFreshIds = newlyArrivedIds;
+  // 设计稿里线索墙有两份原文（同一功能、同一交互）：
+  //   `#sG`（frags/b1tab.html:64-101）= 刚收到新卡的「到达」时刻，
+  //   `#t5s1..#t5s6`（LocalDM…html:3578-3592）= 静止的卡墙。
+  // 真实状态就是「本屏挂载后有过新卡到达」（newlyArrivedIds 由目录新增卡的真实事件集合），
+  // 到达过的卡才会带上 .th.new 亮点、顶部 toast 和计数滚动——所以用它区分取值，不按场景名。
+  const arrivalDeck = newlyArrivedIds.size > 0;
 
   const selectedIndex = useMemo(() => {
     if (visibleCards.length === 0) return -1;
@@ -215,13 +286,18 @@ export function CardsScreen() {
       if (value !== previous) runOnJS(setRenderCenter)(value);
     },
   );
-  const cardH = Math.max(160, Math.min(320, stageSize.h - 24));
+  const cardH = isPortrait ? 386 : 330;
+  const sideScale = isPortrait ? 0.8 : SIDE_SCALE;
+  const cardGap = isPortrait ? -12 : CARD_GAP;
   const wallLayout = useMemo(() => {
-    const w = visibleCards.map((c) => cardH * (cardFrontAspectRatio(c) ?? 1.5));
+    const w = visibleCards.map((c) => {
+      const ratio = cardFrontAspectRatio(c) ?? 1.5;
+      return Math.abs(ratio - 1.5) < 0.08 ? (isPortrait ? 580 : 500) : cardH * ratio;
+    });
     const P = [0];
-    for (const x of w) P.push(P[P.length - 1]! + SIDE_SCALE * x + CARD_GAP);
-    return { w, P, slot: cardH * 1.3 + CARD_GAP };
-  }, [visibleCards, cardH]);
+    for (const x of w) P.push(P[P.length - 1]! + sideScale * x + cardGap);
+    return { w, P, slot: cardH * 1.3 + cardGap, cardGap };
+  }, [visibleCards, cardH, sideScale, cardGap]);
   const thumbX = useMemo(() => {
     const xs: number[] = [];
     let x = 0;
@@ -288,11 +364,13 @@ export function CardsScreen() {
 
   const chooseLayout = (toGrid: boolean) => {
     if (toGrid === grid) return;
-    if (selectedCard) setSelectedId(selectedCard.cardId);
+    if (!toGrid && selectedCard) setSelectedId(selectedCard.cardId);
     setGrid(toGrid);
     cachedCardLayout = toGrid ? 'grid' : 'wall';
     setCardLayoutReady(true);
-    void setPref('localdm.cardLayout', cachedCardLayout);
+    if (!app.showDemoMode) {
+      void setPref('localdm.cardLayout', cachedCardLayout);
+    }
   };
   const closeSearch = () => {
     setSearchOpen(false);
@@ -387,16 +465,53 @@ export function CardsScreen() {
 
   const availableTotal = allOrdered.filter((c) => c.isAvailable).length;
 
-  if (availableTotal === 0) {
+  // 空状态三张虚线轮廓的漂浮（设计稿 t5float，逐张负延迟错拍见 CSS 原文）。
+  const outlineFloatMotions = [0, 1, 2].map((index) =>
+    designAnimation(
+      't5float',
+      index === 1
+        ? '#t5s1 .outlines i:nth-child(2)'
+        : index === 2
+          ? '#t5s1 .outlines i:nth-child(3)'
+          : '#t5s1 .outlines i',
+      { reducedMotion },
+    ),
+  );
+
+  if (availableTotal === 0 || !wallGateOpen) {
     return (
       <View style={styles.emptyRoot}>
         <View style={styles.stackWrap}>
-          <View style={[styles.stackCard, { borderColor: palette.line, transform: [{ rotate: '-8deg' }] }]} />
-          <View style={[styles.stackCard, { borderColor: palette.line, transform: [{ rotate: '4deg' }] }]} />
-          <View style={[styles.stackCard, { borderColor: palette.line }]} />
+          {/*
+            设计稿 `#t5s1 .outlines i { animation: t5float 5.2s ease-in-out infinite alternate }`：
+            三张虚线轮廓交替漂浮，第 2/3 张用 -1.7s / -3.4s 负延迟错拍；
+            关键帧原文 `0%{translate:0 0} 50%{translate:0 -9px} 100%{translate:0 4px}`。
+            `translate` 是独立于 `transform` 的属性，所以放在外层包裹层上，
+            内层保留设计稿各张自己的 rotate/translate（否则两者会互相覆盖）。
+          */}
+          {[0, 1, 2].map((index) => (
+            <MotionView
+              key={index}
+              style={[StyleSheet.absoluteFill, outlineFloatMotions[index] ?? null]}
+            >
+              <View
+                style={[
+                  styles.stackCard,
+                  {
+                    borderColor: palette.line,
+                    backgroundColor: palette.isDark
+                      ? designAlpha(APP_COLORS.white, index === 2 ? 0.03 : 0.025)
+                      : designAlpha(COLORS.night.text, index === 2 ? 0.04 : 0.03),
+                    transform: OUTLINE_TRANSFORMS[index]!,
+                  },
+                ]}
+              />
+            </MotionView>
+          ))}
         </View>
-        <Text style={[styles.emptyTitle, { color: palette.ink }]}>还没有线索卡</Text>
-        <Text style={[styles.emptySub, { color: palette.ink3 }]}>等主持人发放</Text>
+        <Text style={[styles.emptyTitle, { color: palette.ink3, fontFamily: FONT.disp }]}>
+          还没有线索卡
+        </Text>
       </View>
     );
   }
@@ -411,125 +526,218 @@ export function CardsScreen() {
         setRootSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
       }
     >
-      {/* 标题与计数 */}
-      <View style={[styles.header, { marginTop: 64 + insets.top }]}>
-        <Text style={[styles.title, { color: palette.ink }]}>线索</Text>
-        <Text style={[styles.subtitle, { color: palette.ink3 }]}>
-          未看过 {newCount} · 已看过 {seenCount}
+      {/* 居中大标题 */}
+      <View style={[styles.header, { top: isPortrait ? 110 : topPad }]}>
+        <Text
+          style={[
+            styles.title,
+            {
+              color: palette.ink,
+              fontFamily: FONT.disp,
+              fontSize: isPortrait ? 32 : 30,
+              letterSpacing: 9,
+              paddingLeft: 9,
+            },
+          ]}
+        >
+          线索
         </Text>
       </View>
 
-      <View style={styles.toolbar}>
-        {searchOpen ? (
-          <View style={styles.searchRow}>
+      {/* 左：分组过滤弹簧胶囊（搜索展开时平滑退隐由整条搜索框取代） / 右：搜索 + 切换总览胶囊 */}
+      <View
+        style={[
+          styles.toolbar,
+          {
+            top: isPortrait ? 172 : 108,
+            paddingHorizontal: sidePad,
+            opacity: searchOpen ? 0 : 1,
+          },
+        ]}
+        pointerEvents={searchOpen ? 'none' : 'auto'}
+      >
+        <FilterBar
+          activeGroup={activeGroup}
+          availableTotal={availableTotal}
+          groups={groups}
+          reducedMotion={reducedMotion}
+          onSelect={(groupName, firstCardId) => {
+            playSfx('tap');
+            setActiveGroup(groupName);
+            if (firstCardId) setSelectedId(firstCardId);
+          }}
+        />
+      </View>
+
+      {searchOpen ? (
+        <View
+          style={[
+            styles.searchExpandedWrap,
+            {
+              top: isPortrait ? 172 : 108,
+              left: sidePad,
+              right: sidePad + 98,
+            },
+          ]}
+        >
+          <GlassSurface borderRadius={999} style={styles.searchBarGlass}>
+            <AppIcon name="search" size={16} color={palette.ink3} />
             <TextInput
+              testID="cards-search-input"
               autoFocus
               value={query}
               onChangeText={setQuery}
-              placeholder="搜索名称或编号"
+              placeholder="搜索线索…"
               placeholderTextColor={palette.ink3}
-              style={[styles.searchInput, { color: palette.ink, backgroundColor: palette.panel }]}
+              style={[
+                styles.searchInputInline,
+                { color: palette.ink, fontFamily: FONT.sans },
+                Platform.OS === 'web'
+                  ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>)
+                  : null,
+              ]}
             />
             <Pressable
-              onPress={closeSearch}
+              testID="cards-search-close"
+              onPress={() => {
+                playSfx('tap');
+                closeSearch();
+              }}
               accessibilityRole="button"
               accessibilityLabel="收起搜索"
-              style={styles.searchClose}
+              style={styles.toolIconBtn}
             >
-              <AppIcon name="x" size={16} color={palette.ink2} />
+              <AppIcon name="x" size={15} color={palette.ink2} />
             </Pressable>
-          </View>
-        ) : (
-          /* 分组过滤胶囊 */
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.groupScroll}
-            contentContainerStyle={styles.groupRow}
-          >
-            <Pressable onPress={() => setActiveGroup('ALL')}>
-              <View
-                style={[
-                  styles.groupChip,
-                  {
-                    borderColor: activeGroup === 'ALL' ? palette.ink : palette.line,
-                    backgroundColor: activeGroup === 'ALL' ? palette.ink : 'transparent',
-                  },
-                ]}
-              >
-                <Text style={{ color: activeGroup === 'ALL' ? palette.bg : palette.ink2, fontSize: 13 }}>
-                  全部 <Text style={{ opacity: 0.65 }}>{availableTotal}</Text>
-                </Text>
-              </View>
-            </Pressable>
+          </GlassSurface>
+        </View>
+      ) : null}
 
-            {groups.map((g) => {
-              const on = activeGroup === g.name;
-              return (
-                <Pressable
-                  key={g.name}
-                  disabled={g.paused}
-                  onPress={() => {
-                    setActiveGroup(g.name);
-                    const first = g.list.find((c) => c.isAvailable);
-                    if (first) setSelectedId(first.cardId);
-                  }}
-                >
-                  <View
-                    style={[
-                      styles.groupChip,
-                      g.paused && { borderStyle: 'dashed' },
-                      {
-                        borderColor: on ? palette.ink : palette.line,
-                        backgroundColor: on ? palette.ink : 'transparent',
-                      },
-                    ]}
-                  >
-                    <Text style={{ color: g.paused ? palette.ink3 : on ? palette.bg : palette.ink2, fontSize: 13 }}>
-                      {g.name}
-                      {g.paused ? ' · 暂停分发' : ` ${g.list.filter((c) => c.isAvailable).length}`}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        )}
-
-        <GlassSurface borderRadius={18} style={styles.segment}>
-          {(
-            [
-              { icon: 'search', label: '搜索', on: searchOpen, press: () => setSearchOpen(true) },
-              { icon: 'carousel', label: '横滑浏览', on: !grid, press: () => chooseLayout(false) },
-              { icon: 'grid', label: '网格总览', on: grid, press: () => chooseLayout(true) },
-            ] as const
-          ).map((b) => (
+      <View
+        style={[
+          styles.toolsWrap,
+          {
+            top: searchOpen && isPortrait ? 172 : isPortrait ? 36 : 108,
+            right: sidePad,
+          },
+        ]}
+      >
+        <GlassSurface borderRadius={999} style={[styles.toolsGlass, arrivalDeck ? null : styles.toolsGlassWall]}>
+          {!searchOpen ? (
             <Pressable
-              key={b.icon}
-              onPress={b.press}
+              testID="cards-search-btn"
+              onPress={() => {
+                playSfx('tap');
+                setSearchOpen(true);
+              }}
               accessibilityRole="button"
-              accessibilityLabel={b.label}
-              style={styles.segmentBtn}
+              accessibilityLabel="搜索"
+              style={[styles.toolIconBtn, arrivalDeck ? null : styles.toolIconBtnWall]}
             >
-              <AppIcon name={b.icon} size={18} color={b.on ? palette.brass : palette.ink2} />
+              <AppIcon name="search" size={17} color={palette.ink2} />
             </Pressable>
-          ))}
+          ) : null}
+          <Pressable
+            testID="cards-layout-btn"
+            onPress={() => {
+              playSfx('tap');
+              chooseLayout(!grid);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={grid ? '轮播浏览' : '网格总览'}
+            style={[
+              styles.toolIconBtn,
+              arrivalDeck ? null : styles.toolIconBtnWall,
+              grid
+                ? {
+                    backgroundColor: palette.isDark
+                      ? designAlpha(COLORS.night.ink, 0.12)
+                      : designAlpha(COLORS.night.text, 0.12),
+                  }
+                : null,
+            ]}
+          >
+            <AppIcon name={grid ? 'carousel' : 'grid'} size={17} color={grid ? palette.ink : palette.ink2} />
+          </Pressable>
         </GlassSurface>
       </View>
 
       <View
-        style={styles.stage}
+        style={[
+          styles.stage,
+          {
+            marginTop: isPortrait ? 276 : grid && (searchOpen || selectedId === null) ? 186 : grid ? 182 : 186,
+            marginBottom: isPortrait ? 196 : grid && (searchOpen || selectedId === null) ? 146 : 190,
+          },
+        ]}
         onLayout={(e) =>
           setStageSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
         }
       >
-        {!cardLayoutReady ? null : grid ? (
-          <View style={[styles.gridHost, { borderColor: palette.line }]}>
+        {!cardLayoutReady ? null : grid ? (() => {
+          const isSearchGrid = searchOpen || selectedId === null;
+          const gridGap = isPortrait ? 16 : isSearchGrid ? 22 : 20;
+          const desktopRowH = !isPortrait ? (isSearchGrid ? 226 : 204) : undefined;
+          return (
+          <View
+            style={[
+              styles.gridHost,
+              {
+                top: -8,
+                bottom: visibleCards.length === 0 ? 0 : -30,
+                left: sidePad - 16,
+                right: sidePad - 16,
+                borderColor: palette.line,
+                backgroundColor:
+                  visibleCards.length === 0
+                    ? palette.isDark
+                      ? designAlpha(APP_COLORS.white, 0.025)
+                      : designAlpha(COLORS.night.text, 0.03)
+                    : 'transparent',
+                borderWidth: visibleCards.length === 0 ? 1 : 0,
+                overflow: visibleCards.length === 0 ? 'hidden' : 'visible',
+              },
+            ]}
+          >
+            {visibleCards.length === 0 ? (
+              <View style={styles.gridNoMatch}>
+                <Text style={[styles.gridNoMatchTitle, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                  没有匹配的线索卡
+                </Text>
+                <View style={styles.gridNoMatchChips}>
+                  {[
+                    { key: 'ALL', label: '全部' },
+                    ...groups.filter((g) => !g.paused).map((g) => ({ key: g.name, label: g.name })),
+                  ].map((chip) => (
+                    <Pressable
+                      key={chip.key}
+                      onPress={() => {
+                        playSfx('tap');
+                        setQuery('');
+                        setActiveGroup(chip.key);
+                      }}
+                      style={[
+                        styles.gridNoMatchChip,
+                        { borderColor: palette.line, backgroundColor: palette.inkFaint },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12.5, color: palette.ink2, fontFamily: FONT.sans }}>
+                        {chip.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : (
             <GestureDetector gesture={gridPinch}>
               <ScrollView
                 ref={gridScroll}
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.gridList}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[
+                  styles.gridList,
+                  { gap: gridGap, padding: 0, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 40 },
+                ]}
                 onContentSizeChange={scrollSelectedRowIntoView}
               >
                 {visibleCards.map((card, index) => {
@@ -538,7 +746,7 @@ export function CardsScreen() {
                   return (
                     <View
                       key={card.cardId}
-                      style={styles.gridRow}
+                      style={[styles.gridRow, { gap: gridGap }]}
                       onLayout={(event) => {
                         const offset = event.nativeEvent.layout.y;
                         for (const item of rowCards) {
@@ -553,6 +761,7 @@ export function CardsScreen() {
                         const view = app.cardView(item.cardId);
                         const side = item.hasBack && view.showBack ? 'back' : 'front';
                         const src = resolveImageSource(cardImageSource(app, item.cardId, side));
+                        const isGridSel = selectedId !== null && !searchOpen && selectedCard?.cardId === item.cardId;
                         return (
                           <Pressable
                             key={item.cardId}
@@ -560,29 +769,45 @@ export function CardsScreen() {
                               if (node) cellRefs.current.set(item.cardId, node);
                               else cellRefs.current.delete(item.cardId);
                             }}
-                            onPress={() => void openFocus(item)}
+                            onPress={() => {
+                              void openFocus(item);
+                            }}
                             style={[
                               styles.gridCard,
+                              desktopRowH ? { aspectRatio: undefined, height: desktopRowH } : null,
                               {
                                 maxWidth: `${100 / columns}%`,
                                 opacity: focusedId === item.cardId ? 0 : 1,
+                                borderRadius: 16,
+                                borderWidth: Platform.OS !== 'web' && isGridSel ? 2 : 0,
+                                borderColor: Platform.OS !== 'web' && isGridSel ? palette.brass : 'transparent',
+                                transform: isGridSel ? [{ translateY: -4 }] : undefined,
                               },
+                              Platform.OS === 'web'
+                                ? ({
+                                    // 设计稿：#t5s4 `.gface` 0.68；#t5s3 `.scard` 0.65；
+                                    // 背面 `.scard.back`/`.gface.b` 0.78 + inset 1px ink 16%。
+                                    boxShadow: isGridSel
+                                      ? `0 28px 50px -22px ${designAlpha(APP_COLORS.black, 0.85)}, 0 0 0 2px ${palette.brass}`
+                                      : side === 'back'
+                                        ? `0 20px 44px -22px ${designAlpha(APP_COLORS.black, 0.78)}, inset 0 0 0 1px ${designAlpha(COLORS.night.ink, 0.16)}`
+                                        : `0 20px 44px -22px ${designAlpha(APP_COLORS.black, isSearchGrid ? 0.65 : 0.68)}`,
+                                  } as unknown as Record<string, unknown>)
+                                : null,
                             ]}
                           >
-                            <View style={styles.gridCardClip}>
+                            <View style={[styles.gridCardClip, { borderRadius: 15 }]}>
                               {!isCardFaceVisible(item, view.showBack) ? (
                                 <SingleSideCardCover card={item} compact />
-                              ) : (
+                              ) : src && !app.showDemoMode ? (
                                 <>
-                                  {src ? (
-                                    <Image
-                                      source={src}
-                                      contentFit="cover"
-                                      blurRadius={18}
-                                      style={StyleSheet.absoluteFill}
-                                    />
-                                  ) : null}
-                                  <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }]} />
+                                  <Image
+                                    source={src}
+                                    contentFit="cover"
+                                    blurRadius={18}
+                                    style={StyleSheet.absoluteFill}
+                                  />
+                                  <View style={[StyleSheet.absoluteFill, { backgroundColor: designAlpha(APP_COLORS.black, 0.45) }]} />
                                   <NightFilterImage
                                     source={src}
                                     nightMode={app.night}
@@ -590,34 +815,58 @@ export function CardsScreen() {
                                     style={StyleSheet.absoluteFill}
                                   />
                                 </>
+                              ) : (
+                                <AbstractClueFace
+                                  card={item}
+                                  back={side === 'back'}
+                                  compact
+                                  wireframeBack={isSearchGrid}
+                                  highlightQuery={query}
+                                  gridVariant={isSearchGrid ? 'search' : 'grid'}
+                                />
                               )}
-                              {view.seen ? <SeenDim /> : null}
                             </View>
-                            {!view.seen ? (
-                              <View style={[styles.newBadge, { backgroundColor: palette.brass }]}>
-                                <Text style={[styles.newBadgeText, { color: palette.on }]}>新</Text>
-                              </View>
-                            ) : (
-                              <SeenStamp small />
-                            )}
+                            {!view.seen ? <CornerNewDot compact /> : null}
                           </Pressable>
                         );
                       })}
+                      {rowCards.length < columns
+                        ? Array.from({ length: columns - rowCards.length }, (_, k) => (
+                            <View key={`sp-${k}`} style={[styles.gridCard, { opacity: 0, maxWidth: `${100 / columns}%` }]} />
+                          ))
+                        : null}
                     </View>
                   );
                 })}
-                {visibleCards.length === 0 && <Text style={{ color: palette.ink3 }}>没有匹配的线索卡</Text>}
               </ScrollView>
             </GestureDetector>
-            <LinearGradient
-              pointerEvents="none"
-              colors={['transparent', `${palette.bg}CC`]}
-              style={styles.gridFade}
-            />
+            )}
           </View>
-        ) : stageSize.h > 0 ? (
+          );
+        })() : stageSize.h > 0 ? (
           <GestureDetector gesture={swipeWall}>
             <Animated.View style={StyleSheet.absoluteFill}>
+              {selectedIndex === 0 &&
+              visibleCards.length >= 3 ? (
+                <WallCard
+                  key={`wrap-left-${visibleCards[visibleCards.length - 1]!.cardId}`}
+                  card={visibleCards[visibleCards.length - 1]!}
+                  idx={-1}
+                  position={position}
+                  layout={wallLayout}
+                  cardH={cardH}
+                  stage={stageSize}
+                  isPortrait={isPortrait}
+                  sideScale={sideScale}
+                  seen
+                  showBack
+                  isFresh={false}
+                  deckArrival={arrivalDeck}
+                  isWing
+                  onSelect={() => {}}
+                  actions={null}
+                />
+              ) : null}
               {visibleCards.map((card, idx) => {
                 if (Math.abs(idx - renderCenter) > 4 && Math.abs(idx - selectedIndex) > 4) return null;
                 const viewState = app.cardView(card.cardId);
@@ -631,10 +880,15 @@ export function CardsScreen() {
                     layout={wallLayout}
                     cardH={cardH}
                     stage={stageSize}
+                    isPortrait={isPortrait}
+                    sideScale={sideScale}
                     seen={viewState.seen}
                     showBack={viewState.showBack}
-                    isFresh={newlyArrivedIds.has(card.cardId)}
+                    isFresh={effectiveFreshIds.has(card.cardId)}
+                    deckArrival={arrivalDeck}
+                    isWing={!isCenter}
                     onSelect={() => {
+                      playSfx('tap');
                       if (Platform.OS !== 'web') void Haptics.selectionAsync();
                       setSelectedId(card.cardId);
                     }}
@@ -642,33 +896,34 @@ export function CardsScreen() {
                       isCenter ? (
                         <>
                           <Pressable
-                            onPress={() => void app.toggleCardSeen(card.cardId)}
-                            accessibilityRole="button"
-                            accessibilityLabel={viewState.seen ? '取消已看过' : '已看过'}
-                          >
-                            <GlassSurface
-                              borderRadius={20}
-                              style={[styles.roundBtn, viewState.seen && { backgroundColor: palette.ok }]}
-                            >
-                              <AppIcon name="check" size={17} color={viewState.seen ? STAMP_FG : palette.ink} />
-                            </GlassSurface>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => handleOpenZoom(card)}
+                            testID="cards-zoom-btn"
+                            onPress={() => {
+                              playSfx('tap');
+                              handleOpenZoom(card);
+                            }}
                             accessibilityRole="button"
                             accessibilityLabel="放大"
                           >
-                            <GlassSurface borderRadius={20} style={styles.roundBtn}>
-                              <AppIcon name="zoom" size={17} color={palette.ink} />
+                            {/* 设计稿 `.acts span` 直接带 .glass 类：panel 74% + 墨 9% 描边，
+                                不是实色 tint2A1216 84% + line 描边（`all.src.html:53`）。 */}
+                            <GlassSurface borderRadius={22} style={styles.roundBtn}>
+                              <AppIcon name="zoom" size={18} color={palette.ink} />
                             </GlassSurface>
                           </Pressable>
                           <Pressable
-                            onPress={() => handleFlip(card)}
+                            testID="cards-flip-btn"
+                            onPress={() => {
+                              playSfx('tap');
+                              handleFlip(card);
+                            }}
                             accessibilityRole="button"
                             accessibilityLabel="翻面"
-                            style={[styles.roundBtn, { backgroundColor: palette.brass }]}
                           >
-                            <AppIcon name="flip" size={17} color={palette.on} />
+                            {/* 设计稿 `.acts span` 直接带 .glass 类：panel 74% + 墨 9% 描边，
+                                不是实色 tint2A1216 84% + line 描边（`all.src.html:53`）。 */}
+                            <GlassSurface borderRadius={22} style={styles.roundBtn}>
+                              <AppIcon name="flip" size={18} color={palette.ink} />
+                            </GlassSurface>
                           </Pressable>
                         </>
                       ) : null
@@ -681,32 +936,29 @@ export function CardsScreen() {
         ) : null}
       </View>
 
-      {selectedCard ? (
-        <View style={styles.barWrap}>
-          <GlassSurface borderRadius={20} style={styles.barGlass}>
+      {selectedCard && (!grid || (selectedId !== null && !searchOpen)) ? (
+        <View style={[styles.barWrap, { bottom: isPortrait ? 124 : grid ? 104 : 110 }]}>
+          <GlassSurface borderRadius={grid ? 999 : 22} style={grid ? styles.barGlass : styles.stripGlass}>
             {grid ? (
               <View style={styles.barRow}>
-                <Text style={[styles.barTitle, styles.barDesc, { color: palette.ink }]} numberOfLines={1}>
+                <Text style={[styles.barTitle, styles.barDesc, { color: palette.ink2, fontFamily: FONT.sans }]} numberOfLines={1}>
                   {selectedCard.groupName} · 第 {selectedCard.sourceOrder} 张
                 </Text>
-                <Pressable onPress={() => void app.toggleCardSeen(selectedCard.cardId)}>
-                  <GlassSurface borderRadius={20} style={styles.barBtn}>
-                    <AppIcon
-                      name="check"
-                      size={15}
-                      color={app.cardView(selectedCard.cardId).seen ? palette.ok : palette.ink}
-                    />
-                    <Text style={[styles.barBtnText, { color: palette.ink }]}>
-                      {app.cardView(selectedCard.cardId).seen ? '取消已看过' : '已看过'}
-                    </Text>
-                  </GlassSurface>
+                <Pressable
+                  testID="cards-bar-seen-btn"
+                  onPress={() => { playSfx('tap'); void app.toggleCardSeen(selectedCard.cardId); }}
+                  style={[styles.barGhostBtn, { borderColor: palette.line }]}
+                >
+                  <Text style={[styles.barBtnText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                    {app.cardView(selectedCard.cardId).seen ? '取消已看过' : '标为已看过'}
+                  </Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => handleFlip(selectedCard)}
-                  style={[styles.barPrimaryBtn, { backgroundColor: palette.brass }]}
+                  testID="cards-bar-flip-btn"
+                  onPress={() => { playSfx('tap'); handleFlip(selectedCard); }}
+                  style={[styles.barGhostBtn, { borderColor: palette.line }]}
                 >
-                  <AppIcon name="flip" size={15} color={palette.on} />
-                  <Text style={[styles.barBtnText, { color: palette.on, fontWeight: '600' }]}>
+                  <Text style={[styles.barBtnText, { color: palette.ink2, fontFamily: FONT.sans }]}>
                     {!selectedCard.hasBack
                       ? (app.cardView(selectedCard.cardId).showBack ? '合上卡背' : '翻面')
                       : app.cardView(selectedCard.cardId).showBack
@@ -716,44 +968,42 @@ export function CardsScreen() {
                 </Pressable>
               </View>
             ) : (
-              <ScrollView
-                ref={stripRef}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                onLayout={(e) => setStripW(e.nativeEvent.layout.width)}
-                contentContainerStyle={styles.strip}
-              >
-                {visibleCards.map((c, i) => {
-                  const cur = i === selectedIndex;
-                  const v = app.cardView(c.cardId);
-                  return (
-                    <Pressable
-                      key={c.cardId}
-                      onPress={() => setSelectedId(c.cardId)}
-                      style={[
-                        styles.thumb,
-                        {
-                          width: THUMB_H * (cardFrontAspectRatio(c) ?? 1.5),
-                          opacity: cur ? 1 : 0.6,
-                          borderColor: cur ? palette.brass : 'transparent',
-                        },
-                      ]}
-                    >
-                      {!isCardFaceVisible(c, v.showBack) ? (
-                        <SingleSideCardCover card={c} mini />
-                      ) : (
-                        <NightFilterImage
-                          source={resolveImageSource(cardImageSource(app, c.cardId, 'front'))}
-                          nightMode={app.night}
-                          contentFit="contain"
-                          style={StyleSheet.absoluteFill}
-                        />
-                      )}
-                      {v.seen ? <SeenDim /> : null}
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
+              <View style={styles.stripOuter}>
+                <StripWaveSweep
+                  active={newlyArrivedIds.size > 0}
+                  triggerKey={[...newlyArrivedIds].join('|')}
+                  reducedMotion={reducedMotion}
+                />
+                <ScrollView
+                  ref={stripRef}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  onLayout={(e) => setStripW(e.nativeEvent.layout.width)}
+                  contentContainerStyle={styles.strip}
+                >
+                  {visibleCards.map((c, i) => {
+                    const cur = i === selectedIndex;
+                    const v = app.cardView(c.cardId);
+                    const isFresh = effectiveFreshIds.has(c.cardId);
+                    const justDropped = newlyArrivedIds.has(c.cardId);
+                    return (
+                      <StripThumb
+                        key={c.cardId}
+                        card={c}
+                        cur={cur}
+                        showBack={v.showBack}
+                        isFresh={isFresh}
+                        animateDrop={justDropped}
+                        reducedMotion={reducedMotion}
+                        onPress={() => {
+                          playSfx('tap');
+                          setSelectedId(c.cardId);
+                        }}
+                      />
+                    );
+                  })}
+                </ScrollView>
+              </View>
             )}
           </GlassSurface>
         </View>
@@ -772,11 +1022,7 @@ export function CardsScreen() {
         />
       ) : null}
 
-      {toast ? (
-        <View style={[styles.toast, { backgroundColor: palette.ink }]} pointerEvents="none">
-          <Text style={{ color: palette.bg, fontSize: 14, fontWeight: '500' }}>{toast}</Text>
-        </View>
-      ) : null}
+      <CardsArrivalToast message={toast} top={topPad} reducedMotion={reducedMotion} />
 
       {viewerCard ? (
         <FullscreenCardViewer
@@ -793,20 +1039,29 @@ export function CardsScreen() {
 }
 
 /** 正反面 3D 翻转（rotateY），两面叠放在父容器内 */
-function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
+function FlipFace({
+  card,
+  showBack,
+  wireframeBack = false,
+  artVariant = 'wall',
+}: {
+  card: ClueCard;
+  showBack: boolean;
+  wireframeBack?: boolean;
+  artVariant?: 'arrival' | 'wall';
+}) {
   const app = useAppState();
   const flipVal = useSharedValue(showBack ? 1 : 0);
 
   useEffect(() => {
-    flipVal.value = withTiming(showBack ? 1 : 0, {
-      duration: 380,
-      easing: MOTION.easeIos,
-    });
+    flipVal.value = withTiming(showBack ? 1 : 0, timing('common.spring380'));
   }, [showBack, flipVal]);
 
   const frontFlipStyle = useAnimatedStyle(() => {
     const rot = interpolate(flipVal.value, [0, 1], [0, 180]);
     return {
+      opacity: flipVal.value < 0.5 ? 1 : 0,
+      zIndex: flipVal.value < 0.5 ? 2 : 1,
       transform: [{ perspective: 1100 }, { rotateY: `${rot}deg` }],
       backfaceVisibility: 'hidden',
     };
@@ -815,6 +1070,8 @@ function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
   const backFlipStyle = useAnimatedStyle(() => {
     const rot = interpolate(flipVal.value, [0, 1], [180, 360]);
     return {
+      opacity: flipVal.value >= 0.5 ? 1 : 0,
+      zIndex: flipVal.value >= 0.5 ? 2 : 1,
       transform: [{ perspective: 1100 }, { rotateY: `${rot}deg` }],
       backfaceVisibility: 'hidden',
     };
@@ -822,6 +1079,26 @@ function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
 
   const frontSrc = resolveImageSource(cardImageSource(app, card.cardId, 'front'));
   const backSrc = card.hasBack ? resolveImageSource(cardImageSource(app, card.cardId, 'back')) : null;
+  const frontEl = frontSrc ? (
+    <NightFilterImage
+      source={frontSrc}
+      nightMode={app.night}
+      contentFit="contain"
+      style={StyleSheet.absoluteFill}
+    />
+  ) : (
+    <AbstractClueFace card={card} back={false} artVariant={artVariant} />
+  );
+  const backEl = backSrc ? (
+    <NightFilterImage
+      source={backSrc}
+      nightMode={app.night}
+      contentFit="contain"
+      style={StyleSheet.absoluteFill}
+    />
+  ) : (
+    <AbstractClueFace card={card} back wireframeBack={wireframeBack} artVariant={artVariant} />
+  );
 
   if (!card.hasBack) {
     return (
@@ -830,12 +1107,7 @@ function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
           <SingleSideCardCover card={card} />
         </Animated.View>
         <Animated.View style={[StyleSheet.absoluteFill, backFlipStyle]}>
-          <NightFilterImage
-            source={frontSrc}
-            nightMode={app.night}
-            contentFit="contain"
-            style={StyleSheet.absoluteFill}
-          />
+          {frontEl}
         </Animated.View>
       </>
     );
@@ -844,41 +1116,38 @@ function FlipFace({ card, showBack }: { card: ClueCard; showBack: boolean }) {
   return (
     <>
       <Animated.View style={[StyleSheet.absoluteFill, frontFlipStyle]}>
-        <NightFilterImage
-          source={frontSrc}
-          nightMode={app.night}
-          contentFit="contain"
-          style={StyleSheet.absoluteFill}
-        />
+        {frontEl}
       </Animated.View>
-      {backSrc ? (
-        <Animated.View style={[StyleSheet.absoluteFill, backFlipStyle]}>
-          <NightFilterImage
-            source={backSrc}
-            nightMode={app.night}
-            contentFit="contain"
-            style={StyleSheet.absoluteFill}
-          />
-        </Animated.View>
-      ) : null}
+      <Animated.View style={[StyleSheet.absoluteFill, backFlipStyle]}>
+        {backEl}
+      </Animated.View>
     </>
   );
 }
 
-/** 已看过：整张压暗（亮度约 0.6） */
-function SeenDim() {
-  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]} />;
-}
+/** 卡片右上角未读金色光点 */
 
-function SeenStamp({ small }: { small?: boolean }) {
+function CornerNewDot({ compact = false, arrival = true }: { compact?: boolean; arrival?: boolean } = {}) {
   const palette = useTheme();
   return (
     <View
       pointerEvents="none"
-      style={[styles.stamp, { backgroundColor: palette.ok }, small && styles.stampSmall]}
-    >
-      <Text style={{ color: STAMP_FG, fontSize: small ? 11 : 13, fontWeight: '700' }}>✓ 已看过</Text>
-    </View>
+      style={[
+        styles.cornerNewDot,
+        compact ? { top: 12, right: 12, width: 8, height: 8, borderRadius: 4 } : null,
+        // 设计稿 `.seen`：#sG right/top 30 + brass 20% 光晕；#t5s* right/top 28 + brass 22% 光晕。
+        !compact && (arrival ? { top: 30, right: 30 } : { top: 28, right: 28 }),
+        {
+          backgroundColor: palette.brass,
+          borderColor: palette.panel,
+        },
+        Platform.OS === 'web'
+          ? ({
+              boxShadow: `0 0 0 3px ${designAlpha(palette.brass, arrival ? 0.2 : 0.22)}`,
+            } as unknown as Record<string, unknown>)
+          : {},
+      ]}
+    />
   );
 }
 
@@ -889,41 +1158,86 @@ function WallCard({
   layout,
   cardH,
   stage,
+  isPortrait,
+  sideScale,
   seen,
   showBack,
   isFresh,
+  deckArrival,
+  isWing = false,
   onSelect,
   actions,
 }: {
   card: ClueCard;
   idx: number;
   position: SharedValue<number>;
-  layout: { w: number[]; P: number[]; slot: number };
+  layout: { w: number[]; P: number[]; slot: number; cardGap: number };
   cardH: number;
   stage: { w: number; h: number };
+  isPortrait: boolean;
+  sideScale: number;
   seen: boolean;
   showBack: boolean;
   isFresh: boolean;
+  /** 卡墙处于「刚收到新卡」真实状态（newlyArrivedIds 非空）：取 `#sG` 原文，否则取 `#t5s*`。 */
+  deckArrival: boolean;
+  isWing?: boolean;
   onSelect: () => void;
   actions: React.ReactNode;
 }) {
   const palette = useTheme();
-  const { w, P, slot } = layout;
-  const width = w[idx]!;
-  const entryY = useSharedValue(isFresh ? -240 : 0);
-
+  const { w, P, slot, cardGap } = layout;
+  const width = idx < 0 ? w[w.length - 1]! : w[idx]!;
+  const leftWrapX = -(w[0]! / 2 + cardGap + (sideScale * width) / 2);
+  // 设计稿 `#t5s1 .th.new { animation: b1tab_land .9s cubic-bezier(.25,1.4,.4,1) both }`：
+  //  0%{translateY(-300px) scale(2.4) opacity 0, filter:blur(10px)}
+  //  60%{opacity 1, filter:blur(0)}  100%{transform:none; opacity 1}
+  // 关键帧原文（transform/opacity）直接搬；`filter` 按裁决第 2 条用等效：
+  // web 保留同一个 blur 滤镜、按 60% 刻度（keyframe 的 60% × 900ms = 540ms）递减，
+  // 原生没有等价滤镜，观感由关键帧自带的「透明度 + 缩放」交叉淡入承担（账本里写了原因）。
+  const reducedMotion = useAppReducedMotion();
+  const landRule = designRuleFor('b1tab_land');
+  const landMotion = useMemo(
+    () => (isFresh ? designAnimation('b1tab_land', '#sG .th.new', { reducedMotion }) : null),
+    [isFresh, reducedMotion],
+  );
+  // 设计稿 `#t5s1 .wave.go { animation: t5wave 1s ease-out }`：时长/曲线取那条声明原文。
+  const waveRule = designRuleFor('t5wave');
+  const waveMotion = useMemo(
+    () =>
+      isFresh && waveRule
+        ? designSweepAnimation(-0.6, 1.6, {
+            duration: waveRule.duration,
+            easing: waveRule.easing,
+            fadeOut: true,
+            reducedMotion,
+          })
+        : null,
+    [isFresh, reducedMotion, waveRule],
+  );
+  const [blurPx, setBlurPx] = useState(0);
   useEffect(() => {
-    if (isFresh) entryY.value = withSpring(0, MOTION.bounceSpring);
-  }, [isFresh, entryY]);
+    if (!isFresh || reducedMotion || Platform.OS !== 'web' || !landRule) return undefined;
+    const settleAt = landRule.duration * 0.6;
+    setBlurPx(10);
+    const steps: Array<ReturnType<typeof setTimeout>> = [
+      setTimeout(() => setBlurPx(7), Math.round(settleAt * 0.3)),
+      setTimeout(() => setBlurPx(3), Math.round(settleAt * 0.6)),
+      setTimeout(() => setBlurPx(0), Math.round(settleAt)),
+    ];
+    return () => steps.forEach(clearTimeout);
+  }, [isFresh, landRule, reducedMotion]);
 
   const wrapStyle = useAnimatedStyle(() => {
     const d = Math.abs(idx - position.value);
+    const tx = idx < 0 ? leftWrapX - position.value * slot : cardX(position.value, idx, w, P, slot, sideScale, cardGap);
     return {
-      opacity: interpolate(d, [0, 1], [1, 0.55], Extrapolation.CLAMP),
+      opacity: interpolate(d, [0, 1], [1, deckArrival ? 0.8 : 0.82], Extrapolation.CLAMP),
       transform: [
-        { translateX: cardX(position.value, idx, w, P, slot) },
-        { translateY: entryY.value },
-        { scale: interpolate(d, [0, 1], [1, SIDE_SCALE], Extrapolation.CLAMP) },
+        { translateX: tx },
+        {
+          scale: interpolate(d, [0, 1], [1, sideScale], Extrapolation.CLAMP),
+        },
       ],
     };
   });
@@ -940,34 +1254,59 @@ function WallCard({
         styles.tileOuter,
         {
           left: (stage.w - width) / 2,
-          top: (stage.h - cardH) / 2,
+          top: 0,
           width,
           height: cardH,
-          shadowColor: isFresh ? palette.brass : '#000',
-          shadowOpacity: isFresh ? 0.55 : 0.35,
+          shadowColor: isFresh ? palette.brass : APP_COLORS.black,
+          shadowOpacity: isFresh ? 0.55 : 0.45,
+          // 设计稿 DOM 里 `.pg.main` 是最后一个兄弟（b1tab.html:150-152），中心卡压在两侧翼卡之上；
+          // 侧卡 translateX(±440) 会盖住中心卡外侧 5px，层级反了就在卡边露出暗色条。
+          zIndex: deckArrival ? (isWing ? 1 : 2) : undefined,
         },
+        Platform.OS === 'web'
+          ? ({
+              boxShadow: `0 30px 60px -28px ${designAlpha(APP_COLORS.black, deckArrival ? 0.9 : 0.78)}`,
+            } as unknown as Record<string, unknown>)
+          : null,
         wrapStyle,
       ]}
     >
-      <Pressable onPress={onSelect} style={StyleSheet.absoluteFill}>
-        <View style={styles.tileFrame}>
-          <FlipFace card={card} showBack={showBack} />
-          {seen ? <SeenDim /> : null}
-        </View>
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.tileRing, { borderColor: palette.brass }, ringStyle]}
-        />
-        {!seen ? (
-          <View style={[styles.newBadge, { backgroundColor: palette.brass }]}>
-            <Text style={[styles.newBadgeText, { color: palette.on }]}>新</Text>
+      <MotionView
+        style={[
+          StyleSheet.absoluteFill,
+          Platform.OS === 'web' && blurPx > 0
+            ? ({ filter: `blur(${blurPx}px)` } as unknown as Record<string, unknown>)
+            : null,
+          landMotion ?? null,
+        ]}
+      >
+        <Pressable onPress={onSelect} style={StyleSheet.absoluteFill}>
+          <View style={styles.tileFrame}>
+            <FlipFace card={card} showBack={showBack} wireframeBack={isWing} artVariant={deckArrival ? 'arrival' : 'wall'} />
           </View>
-        ) : (
-          <SeenStamp />
-        )}
-      </Pressable>
+          {!seen || isFresh ? <CornerNewDot arrival={deckArrival} /> : null}
+        </Pressable>
+        {/*
+          设计稿 `#t5s1 .wave` 是首张线索卡落入时的一道金字扫光：
+          `background: linear-gradient(90deg, transparent, brass 34%, transparent); background-size: 45% 100%`
+          + `animation: t5wave 1s ease-out`（`-60% → 160%` 的背景位移 + 透明度 1→0）。
+          `background-position` 无法插值（裁决第 2 条）→ 换成一整层渐变自己平移的等效层。
+        */}
+        {isFresh ? (
+          <DesignSweepLayer
+            animation={waveMotion}
+            colors={['transparent', designAlpha(palette.brass, 0.34), 'transparent']}
+            width="45%"
+            skew="0deg"
+            style={styles.waveLayer}
+          />
+        ) : null}
+      </MotionView>
       {actions ? (
-        <Animated.View style={[styles.tileActions, actionStyle]} pointerEvents="box-none">
+        <Animated.View
+          style={[styles.tileActions, deckArrival ? null : styles.tileActionsWall, actionStyle]}
+          pointerEvents="box-none"
+        >
           {actions}
         </Animated.View>
       ) : null}
@@ -1031,7 +1370,7 @@ function FocusLayer({
   const closing = useRef(false);
 
   useEffect(() => {
-    p.value = withTiming(1, { duration: 320, easing: MOTION.easeIos });
+    p.value = withTiming(1, timing('common.settle320'));
   }, [p]);
 
   useEffect(() => {
@@ -1047,14 +1386,14 @@ function FocusLayer({
   const close = async () => {
     if (closing.current) return;
     closing.current = true;
-    zs.value = withTiming(1, { duration: 200 });
-    zx.value = withTiming(0, { duration: 200 });
-    zy.value = withTiming(0, { duration: 200 });
+    zs.value = withTiming(1, APP_MOTION.inOutQuick);
+    zx.value = withTiming(0, APP_MOTION.inOutQuick);
+    zy.value = withTiming(0, APP_MOTION.inOutQuick);
     const r = await getRect(card.cardId);
     fromDx.value = r ? r.x + r.w / 2 - cx : 0;
     fromDy.value = r ? r.y + r.h / 2 - cy : 0;
     fromS.value = r ? r.w / cur.w : 0.9;
-    p.value = withTiming(0, { duration: 260, easing: MOTION.easeIos }, (finished) => {
+    p.value = withTiming(0, APP_MOTION.progressSettle, (finished) => {
       if (finished) runOnJS(onClosed)();
     });
   };
@@ -1109,10 +1448,10 @@ function FocusLayer({
     .onEnd((e, success) => {
       if (!success) return;
       if (zs.value > 1.05) {
-        zs.value = withTiming(1, { duration: 240, easing: MOTION.easeIos });
+        zs.value = withTiming(1, APP_MOTION.revealSettle);
         zsSaved.value = 1;
-        zx.value = withTiming(0, { duration: 240, easing: MOTION.easeIos });
-        zy.value = withTiming(0, { duration: 240, easing: MOTION.easeIos });
+        zx.value = withTiming(0, APP_MOTION.revealSettle);
+        zy.value = withTiming(0, APP_MOTION.revealSettle);
         return;
       }
       const h = hit.value;
@@ -1185,10 +1524,11 @@ function FocusLayer({
       <Animated.View
         style={[styles.focusRow, { top: regionTop + maxH + 18 }, rowStyle]}
       >
-        <Pressable onPress={() => void app.toggleCardSeen(card.cardId)}>
+        <Pressable onPress={() => { playSfx('tap'); void app.toggleCardSeen(card.cardId); }}>
           <GlassSurface borderRadius={20} style={styles.barBtn}>
-            <AppIcon name="check" size={15} color={view.seen ? palette.ok : palette.ink} />
-            <Text style={[styles.barBtnText, { color: palette.ink }]}>已看过</Text>
+            <Text style={[styles.barBtnText, { color: view.seen ? palette.brass : palette.ink, fontFamily: FONT.sans }]}>
+              {view.seen ? '取消已看过' : '标为已看过'}
+            </Text>
           </GlassSurface>
         </Pressable>
         <Text style={[styles.focusPage, { color: palette.ink3 }]}>
@@ -1240,14 +1580,16 @@ function FocusSlot({
   zy: SharedValue<number>;
 }) {
   const app = useAppState();
+  const palette = useTheme();
+  const reducedMotion = useAppReducedMotion();
   const tx = useSharedValue(delta * slotW);
   const center = useSharedValue(delta === 0 ? 1 : 0);
   const mounted = useSharedValue(delta === 0 ? 1 : 0);
 
   useEffect(() => {
     tx.value = withSpring(delta * slotW, MOTION.springConfig);
-    center.value = withTiming(delta === 0 ? 1 : 0, { duration: 240 });
-    mounted.value = withTiming(1, { duration: 240 });
+    center.value = withTiming(delta === 0 ? 1 : 0, APP_MOTION.cardIn);
+    mounted.value = withTiming(1, APP_MOTION.cardIn);
   }, [delta, slotW, tx, center, mounted]);
 
   const style = useAnimatedStyle(() => ({
@@ -1259,13 +1601,395 @@ function FocusSlot({
     ],
   }));
 
+  const pulseMotion = delta === 0
+    ? designAnimation('t5pulse', '#t5s5 .th.pulse', { palette: designPalette(palette), reducedMotion })
+    : null;
+  const pulseGlow = delta === 0
+    ? designGlowFromRule('t5pulse', 1, { reducedMotion })
+    : null;
+
   return (
-    <Animated.View style={[styles.focusSlot, { left, top, width: w, height: h }, style]}>
-      <View style={styles.focusFrame}>
-        <FlipFace card={card} showBack={app.cardView(card.cardId).showBack} />
-        {app.cardView(card.cardId).seen ? <SeenDim /> : null}
-      </View>
-      {app.cardView(card.cardId).seen ? <SeenStamp /> : null}
+    <MotionView style={[styles.focusSlot, { left, top, width: w, height: h }, pulseMotion]}>
+      <DesignGlowLayer
+        animation={pulseGlow}
+        color={palette.brass}
+        borderRadius={10}
+        spread={4}
+      />
+      <Animated.View style={[StyleSheet.absoluteFill, style]}>
+        <View style={styles.focusFrame}>
+          <FlipFace card={card} showBack={app.cardView(card.cardId).showBack} />
+        </View>
+        {!app.cardView(card.cardId).seen ? <CornerNewDot /> : null}
+      </Animated.View>
+    </MotionView>
+  );
+}
+
+/**
+ * 筛选按钮里的数字：设计稿 `#sG .filters button em.roll` 的 `b1tab_roll`
+ * （从 -10px 滚入 + 淡入 + 黄铜色，.6s cubic-bezier(.3,1.6,.5,1)，带过冲）。
+ * 计数增加时重放一次；颜色由关键帧给（设计稿两端都是 `var(--brass)`），
+ * 动画结束后回到基础色（设计稿基础色 `--ink3`，激活态由外层决定）。
+ */
+export function RollingCount({
+  count,
+  active,
+  reducedMotion,
+}: {
+  count: number;
+  active: boolean;
+  reducedMotion: boolean;
+}) {
+  const palette = useTheme();
+  const prevRef = useRef(count);
+  const [rollCount, setRollCount] = useState(0);
+
+  useEffect(() => {
+    if (count > prevRef.current && !reducedMotion) setRollCount((n) => n + 1);
+    prevRef.current = count;
+  }, [count, reducedMotion]);
+
+  // 每 +1 重新取一条关键帧规则（css.keyframes 生成新名字），CSS 动画才会从头播
+  const roll = useMemo(
+    () =>
+      rollCount === 0
+        ? null
+        : designAnimation('b1tab_roll', null, { palette: designPalette(palette) }),
+    [rollCount, palette],
+  );
+
+  return (
+    <MotionText
+      testID="filter-count-roll"
+      style={[
+        styles.filterCount,
+        {
+          fontFamily: FONT.sans,
+          color: active ? palette.ink2 : palette.ink3,
+        },
+        FONT.tabularNums,
+        roll,
+      ]}
+    >
+      {count}
+    </MotionText>
+  );
+}
+
+function FilterBar({
+  activeGroup,
+  availableTotal,
+  groups,
+  reducedMotion,
+  onSelect,
+}: {
+  activeGroup: string;
+  availableTotal: number;
+  groups: { name: string; list: ClueCard[]; paused: boolean }[];
+  reducedMotion: boolean;
+  onSelect: (groupName: string, firstCardId?: string) => void;
+}) {
+  const palette = useTheme();
+  const [layouts, setLayouts] = useState<Record<string, { x: number; w: number }>>({});
+  const indX = useSharedValue(0);
+  const indW = useSharedValue(0);
+  const initializedRef = useRef(false);
+
+  const cur = layouts[activeGroup];
+  useEffect(() => {
+    if (!cur) return;
+    if (!initializedRef.current || reducedMotion) {
+      initializedRef.current = true;
+      indX.value = cur.x;
+      indW.value = cur.w;
+      return;
+    }
+    indX.value = withTiming(cur.x, timing('common.tab450'));
+    indW.value = withTiming(cur.w, timing('common.tab450'));
+  }, [cur?.x, cur?.w, indW, indX, reducedMotion]);
+
+  const indStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: indX.value }],
+    width: indW.value,
+  }));
+
+  const onChipLayout = (key: string) => (e: { nativeEvent: { layout: { x: number; width: number } } }) => {
+    const { x, width } = e.nativeEvent.layout;
+    setLayouts((prev) => {
+      const old = prev[key];
+      if (old && old.x === x && old.w === width) return prev;
+      return { ...prev, [key]: { x, w: width } };
+    });
+  };
+
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.groupScroll}
+      contentContainerStyle={styles.groupWrapScroll}
+    >
+      <GlassSurface borderRadius={999} style={styles.filtersGlass}>
+        <View style={styles.filtersRow}>
+          {cur ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.filterInd,
+                {
+                  backgroundColor: designAlpha(palette.ink, 0.12),
+                },
+                indStyle,
+              ]}
+            />
+          ) : null}
+
+          <Pressable
+            testID="cards-filter-ALL"
+            onLayout={onChipLayout('ALL')}
+            onPress={() => onSelect('ALL')}
+            style={styles.filterBtn}
+          >
+            <Text
+              style={[
+                styles.filterLabel,
+                {
+                  color: activeGroup === 'ALL' ? palette.ink : palette.ink2,
+                  fontFamily: FONT.sans,
+                },
+              ]}
+            >
+              全部
+            </Text>
+            <RollingCount count={availableTotal} active={activeGroup === 'ALL'} reducedMotion={reducedMotion} />
+          </Pressable>
+
+          {groups.map((g, idx) => {
+            if (g.paused) {
+              return (
+                <Text
+                  key={g.name}
+                  style={[styles.pausedLabel, { color: palette.ink3, fontFamily: FONT.sans }]}
+                >
+                  ‖ {g.name}
+                </Text>
+              );
+            }
+            const on = activeGroup === g.name;
+            const avail = g.list.filter((c) => c.isAvailable);
+            return (
+              <Pressable
+                key={g.name}
+                testID={`cards-filter-${g.name}`}
+                onLayout={onChipLayout(g.name)}
+                onPress={() => onSelect(g.name, avail[0]?.cardId)}
+                style={styles.filterBtn}
+              >
+                <Text
+                  style={[
+                    styles.filterLabel,
+                    {
+                      color: on ? palette.ink : palette.ink2,
+                      fontFamily: FONT.sans,
+                    },
+                  ]}
+                >
+                  {g.name}
+                </Text>
+                <RollingCount count={avail.length} active={on} reducedMotion={reducedMotion} />
+              </Pressable>
+            );
+          })}
+        </View>
+      </GlassSurface>
+    </ScrollView>
+  );
+}
+
+function StripWaveSweep({ active, triggerKey, reducedMotion }: { active: boolean; triggerKey: string; reducedMotion: boolean }) {
+  const palette = useTheme();
+  const rule = designRuleFor('b1tab_wave');
+  const animation = useMemo(
+    () => active && rule
+      ? designSweepAnimation(-1.25, 3.75, {
+          duration: rule.duration,
+          easing: rule.easing,
+          delay: rule.delay,
+          iterations: rule.iterations,
+          direction: rule.direction,
+          fillMode: rule.fillMode,
+          holdOpacity: true,
+          reducedMotion,
+        })
+      : null,
+    [active, reducedMotion, rule, triggerKey],
+  );
+
+  return (
+    <DesignSweepLayer
+      animation={animation}
+      colors={[
+        'transparent',
+        designAlpha(palette.brass, 0.30),
+        'transparent',
+      ]}
+      width="40%"
+      skew="0deg"
+      style={styles.stripWave}
+    />
+  );
+}
+
+function StripThumb({
+  card,
+  cur,
+  showBack,
+  isFresh,
+  animateDrop,
+  reducedMotion,
+  onPress,
+}: {
+  card: ClueCard;
+  cur: boolean;
+  showBack: boolean;
+  isFresh: boolean;
+  animateDrop: boolean;
+  reducedMotion: boolean;
+  onPress: () => void;
+}) {
+  const app = useAppState();
+  const palette = useTheme();
+  const landMotion = useMemo(
+    () => (animateDrop ? designAnimation('b1tab_land', '#sG .th.new', { reducedMotion }) : null),
+    [animateDrop, reducedMotion],
+  );
+
+  const thumbW = Math.abs((cardFrontAspectRatio(card) ?? 1.5) - 1.5) < 0.08
+    ? THUMB_W
+    : Math.round(THUMB_H * (cardFrontAspectRatio(card) ?? 1.5));
+  const frontSrc = resolveImageSource(cardImageSource(app, card.cardId, 'front'));
+  const effectiveShowBack = showBack && card.hasBack;
+  const visible = !card.hasBack || isCardFaceVisible(card, showBack);
+
+  return (
+    <MotionView style={[styles.thumbWrap, { opacity: cur || isFresh ? 1 : 0.55 }, landMotion]}>
+      <Pressable
+        testID={`strip-thumb-${card.cardId}`}
+        onPress={onPress}
+        style={[
+          styles.thumb,
+          {
+            width: thumbW,
+            borderColor: Platform.OS !== 'web' && cur ? palette.brass : 'transparent',
+            borderWidth: Platform.OS !== 'web' && cur ? 2 : 0,
+            // 设计稿 `#sG .th{background:var(--paper)}`、`.th.back` 用暗色渐变：
+            // 背面缩略图不用实色垫底，改为渐变 + inset 1px ink 18% 细框（见下方 .th.back 分支）。
+            backgroundColor: effectiveShowBack ? 'transparent' : palette.paper,
+          },
+          Platform.OS === 'web' && cur
+            ? ({ boxShadow: `0 0 0 2px ${palette.brass}` } as unknown as Record<string, unknown>)
+            : null,
+        ]}
+      >
+        {effectiveShowBack ? (
+          <LinearGradient
+            colors={[APP_COLORS.tint3A1A22, APP_COLORS.tint1A0A0E]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[
+              StyleSheet.absoluteFill,
+              Platform.OS === 'web'
+                ? ({ boxShadow: `inset 0 0 0 1px ${designAlpha(COLORS.night.ink, 0.18)}` } as unknown as Record<string, unknown>)
+                : { borderWidth: 1, borderColor: designAlpha(COLORS.night.ink, 0.18), borderRadius: 8 },
+            ]}
+          />
+        ) : !visible ? (
+          frontSrc && !app.showDemoMode ? (
+            <SingleSideCardCover card={card} mini />
+          ) : null
+        ) : frontSrc && !effectiveShowBack && !app.showDemoMode ? (
+          <NightFilterImage
+            source={frontSrc}
+            nightMode={app.night}
+            contentFit="cover"
+            style={StyleSheet.absoluteFill}
+          />
+        ) : effectiveShowBack ? (
+          <LinearGradient
+            colors={[APP_COLORS.tint3A1A22, APP_COLORS.tint1A0A0E]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderWidth: 1,
+                borderColor: designAlpha(COLORS.night.ink, 0.18),
+                borderRadius: 8,
+              },
+            ]}
+          />
+        ) : (
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: palette.paper }]} />
+        )}
+      </Pressable>
+      {isFresh ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.thumbNewDot,
+            {
+              backgroundColor: palette.brass,
+              borderColor: palette.panel,
+            },
+            Platform.OS === 'web'
+              ? ({
+                  boxShadow: `0 0 0 2px ${palette.panel}, 0 0 12px ${palette.brass}`,
+                } as unknown as Record<string, unknown>)
+              : {},
+          ]}
+        />
+      ) : null}
+    </MotionView>
+  );
+}
+
+function CardsArrivalToast({
+  message,
+  top,
+  reducedMotion,
+}: {
+  message: string | null;
+  top: number;
+  reducedMotion: boolean;
+}) {
+  const palette = useTheme();
+  const shown = Boolean(message);
+  const y = useSharedValue(shown ? 0 : -80);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      y.value = shown ? 0 : -80;
+      return;
+    }
+    y.value = withTiming(shown ? 0 : -80, timing('common.actRise'));
+  }, [reducedMotion, shown, y]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: y.value }],
+    opacity: y.value < -60 ? 0 : 1,
+  }));
+
+  if (!shown) return null;
+
+  return (
+    <Animated.View pointerEvents="none" style={[styles.arrivalToastWrap, { top }, animStyle]}>
+      <GlassSurface borderRadius={999} style={styles.arrivalToast}>
+        <View style={[styles.arrivalDot, { backgroundColor: palette.brass }]} />
+        <Text style={[styles.arrivalText, { color: palette.ink, fontFamily: FONT.sans }]}>
+          {message}
+        </Text>
+      </GlassSurface>
     </Animated.View>
   );
 }
@@ -1276,9 +2000,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   header: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
     alignItems: 'center',
+    zIndex: 4,
   },
-  stage: { flex: 1, width: '100%', marginBottom: 176 },
+  stage: { flex: 1, width: '100%', marginTop: 186, marginBottom: 190 },
   gridHost: {
     position: 'absolute',
     top: 10,
@@ -1287,7 +2015,7 @@ const styles = StyleSheet.create({
     right: 44,
     borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(0,0,0,0.28)',
+    backgroundColor: designAlpha(APP_COLORS.black, 0.28),
     overflow: 'hidden',
   },
   gridList: { gap: 10, padding: 14, paddingBottom: 40 },
@@ -1297,7 +2025,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     aspectRatio: 1.5,
     borderRadius: 9,
-    shadowColor: '#000',
+    shadowColor: APP_COLORS.black,
     shadowOpacity: 0.3,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
@@ -1305,139 +2033,248 @@ const styles = StyleSheet.create({
   gridCardClip: { flex: 1, borderRadius: 9, overflow: 'hidden' },
   gridFade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 48 },
   title: {
-    fontSize: 30,
     fontWeight: '400',
-    letterSpacing: 3,
-  },
-  subtitle: {
-    fontSize: 13,
-    marginTop: 4,
+    textAlign: 'center',
   },
   toolbar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    width: '100%',
-    marginTop: 14,
-    paddingRight: 20,
-    gap: 12,
+    zIndex: 8,
   },
   groupScroll: {
-    flex: 1,
-    maxHeight: 46,
+    flexGrow: 0,
   },
-  groupRow: {
-    paddingHorizontal: 24,
-    gap: 8,
+  groupWrapScroll: {
     alignItems: 'center',
   },
-  groupChip: {
-    height: 34,
-    paddingHorizontal: 14,
-    borderRadius: 17,
-    borderWidth: 1,
+  filtersGlass: {
+    height: 42,
+    paddingHorizontal: 4,
     justifyContent: 'center',
   },
-  searchRow: {
-    flex: 1,
+  filtersRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginLeft: 24,
-    gap: 8,
+    gap: 2,
+    position: 'relative',
   },
-  searchInput: {
-    flex: 1,
-    height: 36,
-    borderRadius: 18,
+  filterInd: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    height: 34,
+    borderRadius: 999,
+  },
+  filterBtn: {
+    height: 34,
     paddingHorizontal: 16,
+    borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    zIndex: 1,
+  },
+  filterLabel: {
     fontSize: 14,
   },
-  searchClose: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
+  filterCount: {
+    fontSize: 12,
   },
-  segment: {
-    height: 36,
-    paddingHorizontal: 4,
+  pausedLabel: {
+    fontSize: 13,
+    opacity: 0.7,
+    paddingHorizontal: 12,
+  },
+  searchExpandedWrap: {
+    position: 'absolute',
+    zIndex: 10,
+  },
+  searchBarGlass: {
+    height: 42,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
   },
-  segmentBtn: {
-    width: 38,
-    height: 36,
+  gridNoMatch: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 16,
+  },
+  gridNoMatchTitle: {
+    fontSize: 16,
+  },
+  gridNoMatchChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    justifyContent: 'center',
+  },
+  gridNoMatchChip: {
+    height: 32,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toolsWrap: {
+    position: 'absolute',
+    zIndex: 9,
+  },
+  toolsGlass: {
+    height: 42,
+    paddingHorizontal: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  /** `#t5s1 .tools{padding:0 4px}` + `button{34×34}`：与 #sG 的 6px/36px 不同一档。 */
+  toolsGlassWall: {
+    paddingHorizontal: 4,
+  },
+  toolIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  /** `#t5s1 .tools button{width:34px;height:34px}` */
+  toolIconBtnWall: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+  },
+  searchExpanded: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 10,
+    width: 240,
+  },
+  searchInputInline: {
+    flex: 1,
+    height: 34,
+    fontSize: 13,
   },
   tileOuter: {
     position: 'absolute',
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 10 },
+    borderRadius: 14,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 18 },
   },
   tileFrame: {
     flex: 1,
-    borderRadius: 10,
+    borderRadius: 14,
     overflow: 'hidden',
-  },
-  tileRing: {
-    ...StyleSheet.absoluteFill,
-    borderRadius: 10,
-    borderWidth: 2,
   },
   tileActions: {
     position: 'absolute',
-    right: 12,
-    bottom: 12,
+    left: 0,
+    right: 0,
+    bottom: -14,
     flexDirection: 'row',
-    gap: 8,
+    justifyContent: 'center',
+    gap: 10,
+    zIndex: 6,
+  },
+  /** `#t5s1 .acts{top:304px}`（deck top 186 + 304 - 330 = -18）比 #sG 的 300 低 4px。 */
+  tileActionsWall: {
+    bottom: -18,
   },
   roundBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stamp: {
+  cornerNewDot: {
     position: 'absolute',
-    left: 10,
-    bottom: 10,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
+    top: 28,
+    right: 28,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    borderWidth: 0,
   },
-  stampSmall: { left: 6, bottom: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
-  strip: { gap: 8, paddingHorizontal: 12, alignItems: 'center' },
-  thumb: {
-    height: THUMB_H,
-    borderRadius: 6,
-    borderWidth: 2,
+  stripGlass: {
+    height: 76,
+    paddingHorizontal: 0,
+    justifyContent: 'center',
     overflow: 'hidden',
   },
-  newBadge: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    height: 22,
-    paddingHorizontal: 8,
-    borderRadius: 11,
+  stripOuter: {
+    position: 'relative',
     justifyContent: 'center',
-    alignItems: 'center',
+    overflow: 'hidden',
   },
-  newBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
+  stripWave: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: '40%',
+    zIndex: 2,
+    // 设计稿 `#sG .wave{opacity:0}`（b1tab.html:96）：动画无 fill，跑完回到 0 才隐形。
+    opacity: 0,
+  },
+  strip: { gap: 10, paddingHorizontal: 12, paddingVertical: 6, alignItems: 'center' },
+  thumbWrap: {
+    position: 'relative',
+  },
+  thumb: {
+    height: THUMB_H,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  thumbNewDot: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: Platform.OS === 'web' ? 0 : 2,
   },
   barWrap: {
     position: 'absolute',
-    bottom: 92,
-    width: '100%',
-    maxWidth: 820,
-    paddingHorizontal: 20,
+    bottom: 110,
+    alignItems: 'center',
+    maxWidth: '92%',
+    zIndex: 8,
+  },
+  arrivalToastWrap: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 20,
+  },
+  arrivalToast: {
+    height: 38,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  arrivalDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  arrivalText: {
+    fontSize: 14,
   },
   barGlass: {
-    paddingVertical: 10,
-    paddingHorizontal: 6,
+    height: 60,
+    width: 540,
+    maxWidth: '92%',
+    paddingLeft: 24,
+    paddingRight: 10,
+    justifyContent: 'center',
   },
   barRow: {
     flexDirection: 'row',
@@ -1448,8 +2285,16 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   barTitle: {
-    fontSize: 17,
-    fontWeight: '500',
+    fontSize: 15,
+    fontWeight: '400',
+  },
+  barGhostBtn: {
+    height: 40,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   barBtn: {
     height: 40,
@@ -1508,10 +2353,14 @@ const styles = StyleSheet.create({
     paddingBottom: 60,
     gap: 14,
   },
+  waveLayer: {
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
   stackWrap: {
-    width: 148,
-    height: 196,
-    marginBottom: 8,
+    width: 216,
+    height: 146,
+    marginBottom: 14,
     position: 'relative',
   },
   stackCard: {
@@ -1520,14 +2369,14 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1.5,
     borderStyle: 'dashed',
   },
   emptyTitle: {
-    fontSize: 26,
+    fontSize: 22,
     fontWeight: '400',
-    letterSpacing: 2,
+    letterSpacing: 3,
   },
   emptySub: {
     fontSize: 15,

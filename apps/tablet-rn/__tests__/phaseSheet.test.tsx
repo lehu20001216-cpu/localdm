@@ -24,7 +24,21 @@ jest.mock('../src/components/GlassModal', () => ({
     visible ? children : null,
 }));
 jest.mock('expo-haptics', () => ({}));
-jest.mock('react-native-reanimated', () => ({ Easing: { bezier: () => ({}) } }));
+jest.mock('react-native-reanimated', () => {
+  const React = require('react');
+  const host = (tag: string) =>
+    ({ children }: { children?: React.ReactNode }) => React.createElement(tag, null, children);
+  return {
+    __esModule: true,
+    default: { View: host('div'), Text: host('span') },
+    Easing: { bezier: () => ({}) },
+    useSharedValue: (value: number) => ({ value }),
+    useAnimatedStyle: () => ({}),
+    withTiming: (value: number) => value,
+    interpolate: (_value: number, _input: number[], output: number[]) => output[0],
+    interpolateColor: () => 'transparent',
+  };
+});
 jest.mock('react-native', () => {
   const React = require('react');
   const block = ({ children }: { children: React.ReactNode }) =>
@@ -72,14 +86,18 @@ jest.mock('react-native', () => {
     Text: block,
     ScrollView,
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
-    Pressable: ({ children, onPress, disabled, accessibilityRole, accessibilityState }: {
+    Pressable: ({ children, onPress, onPressIn, onPressOut, disabled, accessibilityRole, accessibilityState }: {
       children: React.ReactNode;
-      onPress: () => void;
+      onPress?: () => void;
+      onPressIn?: () => void;
+      onPressOut?: () => void;
       disabled?: boolean;
       accessibilityRole?: string;
       accessibilityState?: { selected?: boolean };
     }) => React.createElement('button', {
       onClick: onPress,
+      onPointerDown: onPressIn,
+      onPointerUp: onPressOut,
       disabled,
       role: accessibilityRole,
       'aria-selected': accessibilityState?.selected,
@@ -143,6 +161,25 @@ afterEach(async () => {
   actGlobal.IS_REACT_ACT_ENVIRONMENT = originalAct;
 });
 
+function pointer(element: Element, type: 'pointerdown' | 'pointerup') {
+  const win = globalThis.window as unknown as { MouseEvent: typeof MouseEvent };
+  element.dispatchEvent(new win.MouseEvent(type, { bubbles: true }));
+}
+
+function installRafTimers() {
+  jest.useFakeTimers();
+  const raf = (cb: (time: number) => void) =>
+    setTimeout(() => cb(Date.now()), 16) as unknown as number;
+  const caf = (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
+  Object.assign(globalThis, { requestAnimationFrame: raf, cancelAnimationFrame: caf });
+}
+
+function restoreRafTimers() {
+  jest.useRealTimers();
+  delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+  delete (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
+}
+
 function button(name: string) {
   const buttons = Array.from(container.querySelectorAll('button'));
   const result = buttons.find((element) => element.textContent === name)
@@ -187,43 +224,109 @@ test('管理员默认查看控场，切换路线图后仍可返回并二次确�
   await act(async () => button('全剧路线图').click());
   expect(container.textContent).toContain('28环节 28');
   await act(async () => button('控场').click());
-  await act(async () => button('进入下一环 · 环节 9').click());
+  // 设计稿 t7s2：推进/公开真相/暂停就是控场列表里的行（右上分段只在 t7s5 确认态出现）
+  await act(async () => button('进入下一环').click());
   expect(mockApp.executeFlow).not.toHaveBeenCalled();
-  await act(async () => button('确认').click());
+  // 推进走轻量连环确认（细线路线图），不再用通用二次确认弹窗
+  expect(container.textContent).toContain('所有平板将同步切换');
+  await act(async () => button('确认推进').click());
   expect(mockApp.executeFlow).toHaveBeenCalledWith('Advance', adminContext);
 });
 
-test.each([
-  ['Start', '开始这一局'],
-  ['ReleaseMaterials', '发材料'],
-  ['RevertPhase', '退回上一环节'],
-  ['Reveal', '公开真相'],
-  ['Complete', '结束推进 · 复盘'],
-  ['PauseResume', '暂停 / 继续'],
-])('控场保留 %s 操作，取消确认不会执行', async (kind, label) => {
+test('开始这一局仍是二次确认弹窗，取消不执行', async () => {
   mockApp.isAdmin = true;
-  mockApp.ui.controls.push({ kind, label, visible: true, enabled: true });
+  mockApp.ui.controls.push({ kind: 'Start', label: '开始这一局', visible: true, enabled: true });
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
-  await act(async () => button(label).click());
+  await act(async () => button('开始这一局').click());
   await act(async () => button('取消').click());
   expect(mockApp.executeFlow).not.toHaveBeenCalled();
-  await act(async () => button(label).click());
+  await act(async () => button('开始这一局').click());
   await act(async () => button('确认').click());
-  expect(mockApp.executeFlow).toHaveBeenCalledWith(kind, adminContext);
+  expect(mockApp.executeFlow).toHaveBeenCalledWith('Start', adminContext);
+});
+
+test('发材料走行内进度条，不弹确认框', async () => {
+  installRafTimers();
+  mockApp.isAdmin = true;
+  mockApp.ui.pendingMaterialCount = 3;
+  mockApp.ui.controls.push({ kind: 'ReleaseMaterials', label: '发材料', visible: true, enabled: true });
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  await act(async () => button('发材料').click());
+  expect(container.querySelectorAll('button')).not.toHaveLength(0);
+  expect(container.textContent).not.toContain('将本环节待发材料与线索卡发放给全体平板。');
+  await act(async () => {
+    jest.advanceTimersByTime(1200);
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1200);
+  });
+  expect(mockApp.executeFlow).toHaveBeenCalledWith('ReleaseMaterials', adminContext);
+  restoreRafTimers();
 });
 
 test.each([
-  ['设为管理员 · 平板甲', '确认授权', 'grant-admin', 'device-a'],
-  ['撤销管理员 · 平板乙', '确认撤销', 'revoke-admin', 'device-b'],
+  ['RevertPhase', '退回上一环节', '按住退回'],
+  ['Complete', '结束推进 · 复盘', '按住结束'],
+])('%s 为不可逆行内按住：半按松手不执行，按满才执行', async (kind, label) => {
+  installRafTimers();
+  mockApp.isAdmin = true;
+  mockApp.ui.controls.push({ kind, label, visible: true, enabled: true });
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  const row = button(label);
+  await act(async () => {
+    pointer(row, 'pointerdown');
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(600);
+  });
+  await act(async () => {
+    pointer(row, 'pointerup');
+  });
+  expect(mockApp.executeFlow).not.toHaveBeenCalled();
+  await act(async () => {
+    pointer(row, 'pointerdown');
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1400);
+  });
+  expect(mockApp.executeFlow).toHaveBeenCalledWith(kind, adminContext);
+  restoreRafTimers();
+});
+
+test('公开真相走 warn 按住确认，按满才执行', async () => {
+  installRafTimers();
+  mockApp.isAdmin = true;
+  mockApp.ui.controls.push({ kind: 'Reveal', label: '公开真相', visible: true, enabled: true });
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  await act(async () => button('公开真相').click());
+  expect(container.textContent).toContain('全桌会一起看到');
+  const holdBtn = button('按住公开');
+  await act(async () => {
+    pointer(holdBtn, 'pointerdown');
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1200);
+  });
+  expect(mockApp.executeFlow).toHaveBeenCalledWith('Reveal', adminContext);
+  restoreRafTimers();
+});
+
+test('暂停 / 继续走轻量切换确认', async () => {
+  mockApp.isAdmin = true;
+  mockApp.ui.controls.push({ kind: 'PauseResume', label: '暂停 / 继续', visible: true, enabled: true });
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  await act(async () => button('暂停 / 继续').click());
+  expect(container.textContent).toContain('暂停与继续');
+  await act(async () => button('暂停本局').click());
+  expect(mockApp.executeFlow).toHaveBeenCalledWith('PauseResume', adminContext);
+});
+
+test.each([
   ['重播上一句', '确认', 'replay', undefined],
   ['结束本局，回到大厅', '结束本局', 'end', undefined],
   ['重新开始', '重新开始', 'restart', undefined],
 ])('管理员可二次确认「%s」', async (label, confirm, action, target) => {
   mockApp.isAdmin = true;
-  mockApp.catalog.devices = [
-    { id: 'device-a', label: '平板甲', isAdmin: false, isSelf: false },
-    { id: 'device-b', label: '平板乙', isAdmin: true, isSelf: false },
-  ];
   mockApp.ui.hostActions = {
     opening: false, askStatus: false, askRules: false, replay: true,
     confirmCorrection: false, dismissCorrection: false, correctionId: null, correctionText: null,
@@ -238,6 +341,23 @@ test.each([
   expect(mockApp.adminAction).toHaveBeenCalledWith(action, target, adminContext);
 });
 
+test('管理员授权在面板里只留一行，点开设备弹层（逐台授权在那一层）', async () => {
+  const onOpenDevices = jest.fn();
+  mockApp.isAdmin = true;
+  mockApp.catalog.devices = [
+    { id: 'device-a', label: '平板甲', isAdmin: false, isSelf: false, online: true },
+    { id: 'device-b', label: '平板乙', isAdmin: true, isSelf: false, online: true },
+    { id: 'device-c', label: '平板丙', isAdmin: false, isSelf: false, online: false },
+  ];
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} onOpenDevices={onOpenDevices} />));
+  // 设计稿 t7s2 第 7 行：管理员授权 · N 台设备（frags/t7.html L305–L309）
+  expect(container.textContent).not.toContain('设为管理员 · 平板');
+  expect(container.textContent).toContain('管理员授权');
+  expect(container.textContent).toContain('2 台设备');
+  await act(async () => button('管理员授权').click());
+  expect(onOpenDevices).toHaveBeenCalledTimes(1);
+});
+
 test('切换剧本先确认，再从列表选择目标剧本', async () => {
   mockApp.isAdmin = true;
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
@@ -250,14 +370,25 @@ test('切换剧本先确认，再从列表选择目标剧本', async () => {
   expect(mockApp.adminAction).toHaveBeenCalledWith('open', 'scenario', adminContext);
 });
 
-test('有投票时玩家默认进入匿名投票，切换分页后仍可提交已选角色', async () => {
+test('有投票时玩家默认进入匿名投票，按住投出才提交', async () => {
+  installRafTimers();
   mockApp.ui.voteProgress = { canVote: true, roles: ['r1', '弃票'], submittedCount: 1, requiredCount: 4 };
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
   expect(button('匿名投票').getAttribute('aria-selected')).toBe('true');
   await act(async () => button('角色甲').click());
   await act(async () => button('全剧路线图').click());
   await act(async () => button('匿名投票').click());
-  await act(async () => button('提交').click());
+  const castBtn = button('按住投出');
+  await act(async () => {
+    pointer(castBtn, 'pointerdown');
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1200);
+  });
+  await act(async () => {
+    pointer(castBtn, 'pointerup');
+  });
   expect(mockApp.submitVote).toHaveBeenCalledWith('r1');
   expect(container.textContent).toContain('投票已提交');
+  restoreRafTimers();
 });

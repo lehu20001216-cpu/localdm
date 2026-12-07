@@ -1,0 +1,343 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { useTheme } from '../theme/ThemeContext';
+import { useAppReducedMotion } from '../theme/motion';
+import { FONT, MOTION } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
+import { timing } from '../theme/designEasing';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { APP_COLORS } from '../theme/appColors';
+
+export type HoldButtonVariant = 'cta' | 'ghost' | 'warn' | 'glass';
+
+export interface HoldButtonProps {
+  label: string;
+  onComplete: () => void;
+  durationMs?: number;
+  variant?: HoldButtonVariant;
+  fillColor?: string;
+  height?: number;
+  borderRadius?: number;
+  disabled?: boolean;
+  isDone?: boolean;
+  doneLabel?: string;
+  doneFillHidden?: boolean;
+  externalProgress?: number | null;
+  onProgress?: (progress: number) => void;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
+  leading?: React.ReactNode;
+  trailing?: React.ReactNode;
+  contentGap?: number;
+  shadow?: boolean;
+  testID?: string;
+}
+
+/**
+ * 长按确认按钮：按 base.src.html hold(btn, ms, done) 一比一实现。
+ * 按住时从左向右匀速灌满填充层、缩放 0.97、播放 down 音；
+ * 中途松手按 250ms 速率回退归零；满 1.0 时播放 done 音并触发回调。
+ */
+export function HoldButton({
+  label,
+  onComplete,
+  durationMs = 950,
+  variant = 'cta',
+  fillColor,
+  height = 44,
+  borderRadius = 999,
+  disabled = false,
+  isDone = false,
+  doneLabel,
+  doneFillHidden = false,
+  externalProgress = null,
+  onProgress,
+  style,
+  textStyle,
+  leading,
+  trailing,
+  contentGap = 8,
+  shadow = true,
+  testID,
+}: HoldButtonProps) {
+  const palette = useTheme();
+  const reducedMotion = useAppReducedMotion();
+  const [btnWidth, setBtnWidth] = useState(0);
+  const [holding, setHolding] = useState(false);
+  const [internalDone, setInternalDone] = useState(false);
+
+  const progress = useSharedValue(isDone ? 1 : 0);
+  const scale = useSharedValue(1);
+
+  const pRef = useRef(isDone ? 1 : 0);
+  const heldRef = useRef(false);
+  const doneRef = useRef(isDone);
+  const rafRef = useRef<number | null>(null);
+  const lastRef = useRef(0);
+  const onCompleteRef = useRef(onComplete);
+  const onProgressRef = useRef(onProgress);
+  onCompleteRef.current = onComplete;
+  onProgressRef.current = onProgress;
+
+  const done = isDone || internalDone;
+
+  useEffect(() => {
+    doneRef.current = isDone;
+    setInternalDone(isDone);
+    if (isDone) {
+      pRef.current = 1;
+      progress.value = 1;
+      onProgressRef.current?.(1);
+    } else if (!heldRef.current) {
+      pRef.current = 0;
+      progress.value = 0;
+      onProgressRef.current?.(0);
+    }
+  }, [isDone, progress]);
+
+  const stopRaf = useCallback(() => {
+    if (rafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopRaf, [stopRaf]);
+
+  const stepLoop = useCallback(
+    (ts: number) => {
+      const dt = lastRef.current ? Math.max(0, ts - lastRef.current) : 16;
+      lastRef.current = ts;
+      const ms = Math.max(120, durationMs);
+      const decayMs = MOTION.holdDecayMs;
+      const next = Math.max(
+        0,
+        Math.min(1, pRef.current + (heldRef.current ? dt / ms : -dt / decayMs)),
+      );
+      pRef.current = next;
+      progress.value = next;
+      onProgressRef.current?.(next);
+
+      if (next >= 1 && !doneRef.current) {
+        doneRef.current = true;
+        heldRef.current = false;
+        setHolding(false);
+        setInternalDone(true);
+        scale.value = reducedMotion ? 1 : withTiming(1, timing('common.pressScale'));
+        playSfx('done');
+        stopRaf();
+        onCompleteRef.current();
+        return;
+      }
+
+      if (heldRef.current || next > 0) {
+        if (typeof requestAnimationFrame === 'function') {
+          rafRef.current = requestAnimationFrame(stepLoop);
+        }
+      } else {
+        rafRef.current = null;
+      }
+    },
+    [durationMs, progress, reducedMotion, scale, stopRaf],
+  );
+
+  const startHold = useCallback(() => {
+    if (disabled || doneRef.current) return;
+    heldRef.current = true;
+    setHolding(true);
+    lastRef.current = 0;
+    scale.value = reducedMotion ? 1 : withTiming(0.97, timing('common.pressScale'));
+    playSfx('down');
+    stopRaf();
+    if (typeof requestAnimationFrame === 'function') {
+      rafRef.current = requestAnimationFrame(stepLoop);
+    }
+  }, [disabled, reducedMotion, scale, stepLoop, stopRaf]);
+
+  const stopHold = useCallback(() => {
+    if (!heldRef.current && !holding) return;
+    heldRef.current = false;
+    setHolding(false);
+    lastRef.current = 0;
+    scale.value = reducedMotion ? 1 : withTiming(1, timing('common.pressScale'));
+  }, [holding, reducedMotion, scale]);
+
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 0) setBtnWidth(w);
+  }, []);
+
+  useEffect(() => {
+    if (externalProgress !== null && externalProgress !== undefined) {
+      progress.value = externalProgress;
+      scale.value = externalProgress > 0 && !done ? 0.97 : 1;
+    }
+  }, [externalProgress, done, progress, scale]);
+
+  const fillActive = !(done && doneFillHidden);
+  const resolvedBg =
+    done && doneFillHidden
+      ? palette.isDark
+        ? designAlpha(APP_COLORS.tint2A1318, 0.84)
+        : designAlpha(APP_COLORS.tintFFFBF6, 0.88)
+      : variant === 'cta'
+        ? palette.brass
+        : variant === 'warn'
+          ? palette.isDark
+            ? designAlpha(APP_COLORS.tint2E1216, 0.84)
+            : designAlpha(APP_COLORS.tintFFF2EE, 0.90)
+          : variant === 'glass'
+            ? palette.glassFillTop
+            : 'transparent';
+
+  const resolvedBorderColor =
+    done && doneFillHidden
+      ? palette.line
+      : variant === 'warn'
+        ? designAlpha(palette.warn, 0.32)
+        : variant === 'ghost'
+          ? designAlpha(palette.ink, 0.16)
+          : variant === 'glass'
+            ? palette.glassBorder
+            : 'transparent';
+
+  const resolvedFill =
+    fillColor ??
+    (variant === 'cta'
+      ? designAlpha(APP_COLORS.white, 0.28)
+      : variant === 'warn'
+        ? designAlpha(palette.warn, 0.34)
+        : designAlpha(palette.brass, 0.26));
+
+  const resolvedTextColor =
+    done && doneFillHidden
+      ? palette.ink3
+      : variant === 'cta'
+        ? palette.on
+        : variant === 'warn'
+          ? palette.warn
+          : palette.ink;
+
+  const containerAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
+  const fillAnimStyle = useAnimatedStyle(() => ({
+    width: !fillActive ? 0 : btnWidth > 0 ? progress.value * btnWidth : `${Math.round(progress.value * 100)}%`,
+  }));
+
+  const webShadow: ViewStyle =
+    Platform.OS === 'web' && variant === 'cta' && shadow
+      ? ({
+          boxShadow: holding
+            ? `0 10px 28px -6px ${designAlpha(palette.brass, 0.85)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`
+            : `0 6px 20px -6px ${designAlpha(palette.brass, 0.70)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
+        } as unknown as ViewStyle)
+      : variant === 'cta' && shadow
+        ? {
+            shadowColor: palette.brass,
+            shadowOpacity: holding ? 0.55 : 0.38,
+            shadowRadius: holding ? 14 : 10,
+            shadowOffset: { width: 0, height: 6 },
+          }
+        : Platform.OS === 'web' && variant === 'warn'
+          ? ({ backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } as unknown as ViewStyle)
+          : {};
+
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      disabled={disabled}
+      onPressIn={startHold}
+      onPressOut={stopHold}
+      onLayout={onLayout}
+    >
+      <Animated.View
+        style={[
+          styles.base,
+          {
+            height,
+            borderRadius,
+            backgroundColor: resolvedBg,
+            borderWidth: variant === 'cta' ? 0 : 1,
+            borderColor: resolvedBorderColor,
+            opacity: disabled ? 0.45 : 1,
+          },
+          webShadow,
+          style,
+          containerAnimStyle,
+        ]}
+      >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.fill,
+            { backgroundColor: resolvedFill },
+            fillAnimStyle,
+          ]}
+        />
+        <View style={[styles.content, { gap: contentGap }]}>
+          {leading}
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.label,
+              {
+                color: resolvedTextColor,
+                fontFamily: FONT.sans,
+                fontWeight: variant === 'cta' ? '600' : '500',
+              },
+              textStyle,
+            ]}
+          >
+            {done && doneLabel ? doneLabel : label}
+          </Text>
+          {trailing}
+        </View>
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  base: {
+    overflow: 'hidden',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 22,
+    position: 'relative',
+  },
+  fill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+  },
+  content: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    zIndex: 1,
+  },
+  label: {
+    fontSize: 14,
+  },
+});

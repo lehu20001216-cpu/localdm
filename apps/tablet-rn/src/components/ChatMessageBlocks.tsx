@@ -1,15 +1,25 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
   type StyleProp,
   type TextStyle,
+  type ViewStyle,
 } from 'react-native';
-import { AppIcon } from './AppIcon';
-import { GlassSurface } from './GlassSurface';
+import Animated, {
+  Easing,
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { AudioProgressPill } from './AudioProgressPill';
+import { withAlpha } from './chatPalette';
+import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
 import { renderMarkdownBold } from './markdownText';
 import { useAppState } from '../data/AppStateContext';
@@ -24,11 +34,27 @@ import {
 } from '../data/models';
 import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
 import { SingleSideCardCover } from './SingleSideCardCover';
+import { useAppReducedMotion } from '../theme/motion';
+import { FONT } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
+import { COLORS, alpha as designAlpha, dur } from '../theme/design';
+import { designTransition } from '../theme/designAnimation';
+import { MotionView } from '../theme/cssMotion';
+import { easingSpec } from '../theme/designEasing';
+import { EASE, timing } from '../theme/designEasing';
+import { APP_COLORS } from '../theme/appColors';
 
 export interface ChatClueAlbum {
   cards: readonly ClueCard[];
   initialSides: ReadonlyMap<string, 'front' | 'back'>;
+  useFanGallery?: boolean;
+}
+
+export interface PhotoViewerOpenRequest {
+  card: ClueCard;
+  label: string;
+  side: 'front' | 'back';
+  originRect: { x: number; y: number; width: number; height: number } | null;
 }
 
 export interface ChatMessageBlocksProps {
@@ -38,18 +64,23 @@ export interface ChatMessageBlocksProps {
   isHost: boolean;
   textStyle?: StyleProp<TextStyle>;
   textColor: string;
+  stackGap?: number;
   onOpenCards?: (album: ChatClueAlbum) => void;
+  onOpenPhotoViewer?: (req: PhotoViewerOpenRequest) => void;
+  fanSpreadOpen?: boolean;
+  audioOverrides?: Readonly<Record<string, { playing?: boolean; fraction?: number }>>;
 }
 
 type RenderGroup =
-  | { type: 'block'; block: Exclude<ChatMessageBlock, ClueCardChatBlock>; key: string }
-  | { type: 'clues'; refs: ClueCardChatBlock['cards']; key: string }
+  | { type: 'block'; block: Exclude<ChatMessageBlock, ClueCardChatBlock>; key: string; audioIdx?: number }
+  | { type: 'clues'; refs: ClueCardChatBlock['cards']; layout?: ClueCardChatBlock['layout']; key: string }
   | { type: 'links'; links: EntityLinkChatBlock[]; key: string };
 
 const ALBUM_PREVIEW_COUNT = 3;
+const EASE_FAN_SPREAD = EASE.overshoot;
 
 /**
- * 富内容消息块渲染器：支持 text / clue_card / entity_link / action_card。
+ * 富内容消息块渲染器：支持 text / clue_card / entity_link / action_card / audio_clip。
  */
 export function ChatMessageBlocks({
   blocks,
@@ -58,20 +89,27 @@ export function ChatMessageBlocks({
   isHost,
   textStyle,
   textColor,
+  stackGap = 12,
   onOpenCards,
+  onOpenPhotoViewer,
+  fanSpreadOpen = false,
+  audioOverrides,
 }: ChatMessageBlocksProps) {
   const groups = useMemo<RenderGroup[]>(() => {
     const out: RenderGroup[] = [];
     let links: EntityLinkChatBlock[] = [];
     let refs: ClueCardChatBlock['cards'][number][] = [];
+    let clueLayout: ClueCardChatBlock['layout'];
+    let audioCount = 0;
     const flush = (idx: number) => {
       if (links.length > 0) {
         out.push({ type: 'links', links, key: `links-${idx}` });
         links = [];
       }
       if (refs.length > 0) {
-        out.push({ type: 'clues', refs, key: `clues-${idx}` });
+        out.push({ type: 'clues', refs, layout: clueLayout, key: `clues-${idx}` });
         refs = [];
+        clueLayout = undefined;
       }
     };
     blocks.forEach((block, idx) => {
@@ -80,10 +118,12 @@ export function ChatMessageBlocks({
         links.push(block);
       } else if (block.kind === 'clue_card') {
         if (links.length > 0) flush(idx);
+        if (block.layout) clueLayout = block.layout;
         refs.push(...block.cards);
       } else {
         flush(idx);
-        out.push({ type: 'block', block, key: `${block.kind}-${idx}` });
+        const audioIdx = block.kind === 'audio_clip' ? audioCount++ : undefined;
+        out.push({ type: 'block', block, key: `${block.kind}-${idx}`, audioIdx });
       }
     });
     flush(blocks.length);
@@ -91,7 +131,7 @@ export function ChatMessageBlocks({
   }, [blocks]);
 
   return (
-    <View style={[styles.stack, !isHost && styles.playerStack]}>
+    <View style={[styles.stack, { gap: stackGap }, !isHost && styles.playerStack]}>
       {groups.map((item) => {
         if (item.type === 'links') {
           return (
@@ -107,9 +147,12 @@ export function ChatMessageBlocks({
             <ClueCardGalleryBlock
               key={item.key}
               refs={item.refs}
+              layout={item.layout}
               source={source}
               isHost={isHost}
+              fanSpreadOpen={fanSpreadOpen}
               onOpenCards={onOpenCards}
+              onOpenPhotoViewer={onOpenPhotoViewer}
             />
           );
         }
@@ -126,7 +169,15 @@ export function ChatMessageBlocks({
           return <ActionProposalCard key={item.key} block={block} />;
         }
         if (block.kind === 'audio_clip') {
-          return <AudioClipCard key={item.key} block={block} deliveryId={deliveryId} />;
+          return (
+            <AudioClipCard
+              key={item.key}
+              block={block}
+              deliveryId={deliveryId}
+              barSeedIndex={item.audioIdx ?? 0}
+              demoOverride={audioOverrides?.[block.cueId]}
+            />
+          );
         }
         return null;
       })}
@@ -140,11 +191,21 @@ export function ChatMessageBlocks({
  * - 播放/暂停、进度与时长；私聊那段放完会回报一次「已听完」，电脑场控据此显示 X/N；
  * - 私聊那段额外提醒戴耳机：从电脑音箱出来就变成全桌公放，串了别的角色的内容。
  */
-function AudioClipCard({ block, deliveryId }: { block: AudioClipChatBlock; deliveryId?: number }) {
+function AudioClipCard({
+  block,
+  deliveryId,
+  barSeedIndex = 0,
+  demoOverride,
+}: {
+  block: AudioClipChatBlock;
+  deliveryId?: number;
+  barSeedIndex?: number;
+  demoOverride?: { playing?: boolean; fraction?: number };
+}) {
   const app = useAppState();
   const palette = useTheme();
-  const isPrivate = Boolean(block.targetRoleId);
-  const deliveryParameter = isPrivate && deliveryId !== undefined
+  const isPrivate = Boolean(block.isPrivate ?? block.targetRoleId);
+  const deliveryParameter = Boolean(block.targetRoleId) && deliveryId !== undefined
     ? `deliveryId=${encodeURIComponent(String(deliveryId))}`
     : '';
   const audioUrl = deliveryParameter
@@ -159,7 +220,7 @@ function AudioClipCard({ block, deliveryId }: { block: AudioClipChatBlock; deliv
   const [reportFailed, setReportFailed] = useState(false);
   const [reportingView, setReportingView] = useState(false);
   // 回执只针对 DM 分发的 Cue 音频；玩家自己那段原声的地址是 /tablet/audio/recording/…，没有分发项可回。
-  const reportsPlayed = !block.url.startsWith('/tablet/audio/recording/');
+  const reportsPlayed = !block.url.startsWith('/tablet/audio/recording/') && !block.url.startsWith('parity://');
 
   const onPlaybackStarted = useCallback(() => {
     // 重播一遍要能重新回报一次。
@@ -203,15 +264,16 @@ function AudioClipCard({ block, deliveryId }: { block: AudioClipChatBlock; deliv
         title={block.label}
         source={source}
         durationSeconds={block.durationSeconds}
-        badge={isPrivate ? '🎧 仅你可听' : undefined}
+        metaLabel={block.metaLabel}
+        alignment={block.alignment ?? (isPrivate ? 'left' : 'right')}
+        isPrivate={isPrivate}
+        isExpired={block.isExpired}
+        barSeedIndex={barSeedIndex}
+        demoPlaying={demoOverride?.playing}
+        demoFraction={demoOverride?.fraction ?? block.demoFraction}
         onPlaybackStarted={onPlaybackStarted}
         onPlaybackFinished={reportsPlayed ? onPlaybackFinished : undefined}
       />
-      {isPrivate ? (
-        <Text style={[styles.audioHint, { color: palette.ink2 }]} numberOfLines={1}>
-          这段音频只给你，请戴耳机收听。
-        </Text>
-      ) : null}
       {reportFailed && reportsPlayed ? (
         <View style={styles.audioReceiptError}>
           <Text accessibilityRole="status" style={[styles.audioHint, { color: palette.warn }]}>
@@ -237,20 +299,107 @@ interface ResolvedCardItem {
   card: ClueCard;
   label: string;
   side: 'front' | 'back';
+  badge?: string;
+  meta?: string;
 }
+
+function FanCardSheet({
+  slot,
+  darkCard,
+  children,
+  spread,
+  paperColor,
+  borderColor,
+}: {
+  slot: 'left' | 'right' | 'center';
+  darkCard: boolean;
+  children: React.ReactNode;
+  spread: boolean;
+  paperColor: string;
+  borderColor: string;
+}) {
+  const reducedMotion = useAppReducedMotion();
+  // 设计稿 `#t6s1 .fan i { transition: transform .55s cubic-bezier(.3,1.5,.5,1) }`，
+  // 开合两态由 `:hover` / `.fan.open` 切换：
+  //   i1  rotate(-10deg) translateX(-28px) → rotate(-6deg) translateX(-124px) translateY(6px)
+  //   i2  rotate(8deg)  translateX(28px)   → rotate(6deg)  translateX(124px)  translateY(6px)
+  //   i3  （无）                            → translateY(-4px) scale(1.05)
+  // 所以这里直接用 CSS transition 交给 Reanimated，一个共享进度值的插值不再需要。
+  const spreadTransition = designTransition(['transform'], {
+    duration: dur('common.overshoot550'),
+    timingFunction: [easingSpec('common.overshoot550')],
+    reducedMotion,
+  });
+  const spreadTransform =
+    slot === 'left'
+      ? [
+          { rotate: `${spread ? -6 : -10}deg` },
+          { translateX: spread ? -124 : -28 },
+          { translateY: spread ? 6 : 0 },
+        ]
+      : slot === 'right'
+        ? [
+            { rotate: `${spread ? 6 : 8}deg` },
+            { translateX: spread ? 124 : 28 },
+            { translateY: spread ? 6 : 0 },
+          ]
+        : [{ translateY: spread ? -4 : 0 }, { scale: spread ? 1.05 : 1 }];
+
+  return (
+    <MotionView
+      style={[
+        styles.albumSheet,
+        {
+          zIndex: slot === 'left' ? 1 : slot === 'right' ? 2 : 3,
+          backgroundColor: darkCard ? APP_COLORS.tint241016 : paperColor,
+          borderColor,
+        },
+        Platform.OS === 'web'
+          ? ({
+              boxShadow: `0 12px 24px -12px ${designAlpha(APP_COLORS.black, 0.65)}`,
+              ...(darkCard
+                ? { backgroundImage: `linear-gradient(160deg, ${APP_COLORS.tint3A1A22}, ${APP_COLORS.tint1A0A0E})` }
+                : null),
+            } as unknown as ViewStyle)
+          : null,
+        { transform: spreadTransform },
+        spreadTransition ?? null,
+      ]}
+    >
+      {children}
+    </MotionView>
+  );
+}
+
 function ClueCardGalleryBlock({
   refs,
+  layout,
   source,
   isHost,
+  fanSpreadOpen = false,
   onOpenCards,
+  onOpenPhotoViewer,
 }: {
   refs: ClueCardChatBlock['cards'];
+  layout?: ClueCardChatBlock['layout'];
   source: ChatMessageBlocksProps['source'];
   isHost: boolean;
+  fanSpreadOpen?: boolean;
   onOpenCards: ChatMessageBlocksProps['onOpenCards'];
+  onOpenPhotoViewer?: ChatMessageBlocksProps['onOpenPhotoViewer'];
 }) {
   const app = useAppState();
   const palette = useTheme();
+  const reducedMotion = useAppReducedMotion();
+  const [hovered, setHovered] = useState(false);
+  const photoRef = useRef<{
+    measureInWindow?: (cb: (x: number, y: number, width: number, height: number) => void) => void;
+  } | null>(null);
+  // 设计稿里扇形展开由 `:hover` 与脚本加的 `.fan.open` 触发；
+  // 真机上没有 hover，按压（onPressIn）就是「要展开」的那一下，两者同一态。
+  const [pressed, setPressed] = useState(false);
+  const spread = fanSpreadOpen || hovered || pressed;
+
   const items = useMemo<ResolvedCardItem[]>(() => {
     const available = new Map(app.catalog.cards.filter((card) => card.isAvailable).map((card) => [card.cardId, card]));
     const out: ResolvedCardItem[] = [];
@@ -263,6 +412,8 @@ function ClueCardGalleryBlock({
         card,
         label: ref.label || card.displayName,
         side: ref.side === 'back' && card.hasBack ? 'back' : 'front',
+        badge: ref.badge,
+        meta: ref.meta,
       });
     }
     return out;
@@ -271,25 +422,75 @@ function ClueCardGalleryBlock({
   if (items.length === 0) return null;
 
   const first = items[0]!;
-  const open = () => {
+  const open = (forceGallery = false) => {
     if (onOpenCards) {
+      const useFan = forceGallery || layout === 'fan' || items.length === 3;
       onOpenCards({
         cards: items.map(({ card }) => card),
         initialSides: new Map(items.map(({ card, side }) => [card.cardId, side])),
+        ...(useFan ? { useFanGallery: true } : {}),
       });
     } else {
       app.jumpToCard(first.card.cardId);
     }
   };
-  const borderColor = palette.isDark ? '#6d564f' : palette.line;
-  const panelColor = palette.isDark ? '#292428' : palette.panel;
-  const renderPreview = (item: ResolvedCardItem, fit: 'contain' | 'cover') => {
+
+  const renderAbstractLines = (darkBackFallback = false, lineWidth: 'fan' | 'photo' | 'clue' = 'fan') => {
+    const ink = palette.paperInk;
+    const headBg = darkBackFallback ? designAlpha(COLORS.night.ink, 0.34) : withAlpha(ink, 0.42);
+    const body1Bg = darkBackFallback ? designAlpha(COLORS.night.ink, 0.16) : withAlpha(ink, 0.2);
+    const body2Bg = darkBackFallback ? designAlpha(COLORS.night.ink, 0.12) : withAlpha(ink, 0.18);
+    const body3Bg = darkBackFallback ? designAlpha(COLORS.night.ink, 0.10) : withAlpha(ink, 0.14);
+    if (lineWidth === 'photo') {
+      return (
+        <>
+          <View style={{ width: '42%', height: 11, borderRadius: 3, backgroundColor: withAlpha(ink, 0.48), marginBottom: 12 }} />
+          <View style={{ width: '100%', height: 5, borderRadius: 3, backgroundColor: withAlpha(ink, 0.22), marginBottom: 8 }} />
+          <View style={{ width: '100%', height: 5, borderRadius: 3, backgroundColor: withAlpha(ink, 0.22), marginBottom: 8 }} />
+          <View style={{ width: '68%', height: 5, borderRadius: 3, backgroundColor: withAlpha(ink, 0.22) }} />
+        </>
+      );
+    }
+    if (lineWidth === 'clue') {
+      return (
+        <>
+          <View style={{ width: '52%', height: 4, borderRadius: 2, backgroundColor: withAlpha(ink, 0.52) }} />
+          <View style={{ width: '100%', height: 4, borderRadius: 2, backgroundColor: withAlpha(ink, 0.28) }} />
+          <View style={{ width: '100%', height: 4, borderRadius: 2, backgroundColor: withAlpha(ink, 0.28) }} />
+        </>
+      );
+    }
+    return (
+      <>
+        <View style={{ width: '42%', height: 6, borderRadius: 3, backgroundColor: headBg, marginBottom: 8 }} />
+        <View style={{ width: '78%', height: 5, borderRadius: 3, backgroundColor: body1Bg, marginBottom: 5 }} />
+        <View style={{ width: '78%', height: 5, borderRadius: 3, backgroundColor: body2Bg, marginBottom: 5 }} />
+        <View style={{ width: '78%', height: 5, borderRadius: 3, backgroundColor: body3Bg }} />
+      </>
+    );
+  };
+
+  const renderPreview = (item: ResolvedCardItem, fit: 'contain' | 'cover', darkBackFallback = false) => {
+    const imgSrc = resolveImageSource(cardImageSource(app, item.card.cardId, item.side));
+    if (!imgSrc || app.showDemoMode) {
+      return (
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: darkBackFallback ? 'transparent' : palette.paper,
+              borderRadius: 6,
+            },
+          ]}
+        />
+      );
+    }
     if (!isCardFaceVisible(item.card, app.cardView(item.card.cardId).showBack)) {
       return <SingleSideCardCover card={item.card} compact />;
     }
     return (
       <NightFilterImage
-        source={resolveImageSource(cardImageSource(app, item.card.cardId, item.side))}
+        source={imgSrc}
         nightMode={app.night}
         contentFit={fit}
         style={StyleSheet.absoluteFill}
@@ -298,22 +499,145 @@ function ClueCardGalleryBlock({
   };
 
   if (items.length === 1) {
+    if (layout === 'photo') {
+      const displayLabel = first.badge ?? `${first.label}${first.side === 'back' ? ' · 背面' : ''}`;
+      const imgSrc = resolveImageSource(cardImageSource(app, first.card.cardId, first.side));
+      const handlePhotoPress = () => {
+        if (!onOpenPhotoViewer) {
+          open(false);
+          return;
+        }
+        const node = photoRef.current;
+        if (node && typeof node.measureInWindow === 'function') {
+          node.measureInWindow((x, y, width, height) => {
+            onOpenPhotoViewer({
+              card: first.card,
+              label: displayLabel,
+              side: first.side,
+              originRect: width > 0 && height > 0 ? { x, y, width, height } : null,
+            });
+          });
+        } else {
+          onOpenPhotoViewer({
+            card: first.card,
+            label: displayLabel,
+            side: first.side,
+            originRect: null,
+          });
+        }
+      };
+
+      return (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`查看线索卡 ${first.label}`}
+          testID="whisper-photo-thumb"
+          onPress={handlePhotoPress}
+          style={({ pressed }) => [pressed && styles.galleryPressed]}
+        >
+          <View
+            ref={photoRef as never}
+            collapsable={false}
+            style={[
+              styles.imgMsg,
+              !isHost && styles.playerClue,
+              {
+                backgroundColor: palette.paper,
+                borderColor: withAlpha(palette.paperInk, 0.24),
+              },
+              // 设计稿 #t6s6 .img-msg（frags/t6.html:485-490）：box-shadow 0 12px 26px -14px 黑 60%。
+              // RN 没有负 spread，web 用 box-shadow 原文字；原生保留 shadowRadius 近似。
+              Platform.OS === 'web'
+                ? ({
+                    boxShadow: `0 12px 26px -14px ${designAlpha(APP_COLORS.black, 0.6)}`,
+                  } as unknown as ViewStyle)
+                : {
+                    shadowColor: APP_COLORS.black,
+                    shadowOffset: { width: 0, height: 12 },
+                    shadowOpacity: 0.6,
+                    shadowRadius: 13,
+                    elevation: 6,
+                  },
+            ]}
+          >
+            <View
+              style={[
+                styles.imgMsgFrame,
+                { borderColor: withAlpha(palette.paperInk, 0.42) },
+              ]}
+            >
+              {imgSrc && !app.showDemoMode ? (
+                <NightFilterImage
+                  source={imgSrc}
+                  nightMode={app.night}
+                  contentFit="cover"
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : (
+                renderAbstractLines(false, 'photo')
+              )}
+              <Text style={[styles.imgMsgLabel, { color: palette.paperInk, fontFamily: FONT.sans }]}>
+                {displayLabel}
+              </Text>
+            </View>
+          </View>
+        </Pressable>
+      );
+    }
+
+    const clueTitle = first.badge ?? `${first.label}${first.side === 'back' ? ' · 背面' : ''}`;
+    const seen = app.cardView(first.card.cardId).seen;
+    const clueMeta = first.meta ?? `${first.card.groupName || '线索'} · ${seen ? '仅你已读' : '点击查看'}`;
+    const thumbSrc = resolveImageSource(cardImageSource(app, first.card.cardId, first.side));
+
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`查看线索卡 ${first.label}`}
-        onPress={open}
+        testID="whisper-single-clue"
+        onPress={() => open(false)}
         style={({ pressed }) => [
-          styles.singleClue, !isHost && styles.playerClue, { backgroundColor: panelColor, borderColor }, pressed && styles.galleryPressed,
+          styles.clueCard,
+          !isHost && styles.playerClue,
+          {
+            backgroundColor: withAlpha(palette.panel, 0.84),
+            borderColor: withAlpha(palette.brass, 0.32),
+          },
+          pressed && styles.galleryPressed,
         ]}
       >
-        <View style={[styles.singlePreview, { backgroundColor: palette.deep }]}>
-          {renderPreview(first, 'contain')}
+        <View
+          style={[
+            styles.clueThumb,
+            {
+              backgroundColor: palette.paper,
+              borderColor: withAlpha(palette.paperInk, 0.22),
+            },
+          ]}
+        >
+          {thumbSrc && !app.showDemoMode ? (
+            !isCardFaceVisible(first.card, app.cardView(first.card.cardId).showBack) ? (
+              <SingleSideCardCover card={first.card} compact />
+            ) : (
+              <NightFilterImage
+                source={thumbSrc}
+                nightMode={app.night}
+                contentFit="cover"
+                style={StyleSheet.absoluteFill}
+              />
+            )
+          ) : (
+            renderAbstractLines(false, 'clue')
+          )}
         </View>
-        <Text style={[styles.albumTitle, { color: palette.ink }]} numberOfLines={1}>
-          {first.label}{first.side === 'back' ? ' · 背面' : ''}
-        </Text>
-        <AppIcon name="chevRight" size={15} color={palette.brass} />
+        <View style={styles.clueMetaCol}>
+          <Text style={[styles.clueTitle, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
+            {clueTitle}
+          </Text>
+          <Text style={[styles.clueMeta, { color: palette.ink3, fontFamily: FONT.sans }]} numberOfLines={1}>
+            {clueMeta}
+          </Text>
+        </View>
       </Pressable>
     );
   }
@@ -322,43 +646,53 @@ function ClueCardGalleryBlock({
   const remaining = items.length - preview.length;
   const label = isHost ? (source === 'whisper' ? '私聊线索' : '公开线索') : '引用线索';
 
+  // 与 t6.html 扇形重叠顺序一致：0=左暗底背卡、1=右倾斜卡、2=顶层中卡
+  const slots: ('left' | 'right' | 'center')[] =
+    preview.length === 2 ? ['left', 'center'] : ['left', 'right', 'center'];
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`查看 ${items.length} 张${label}`}
       accessibilityHint="打开后可逐张查看"
-      onPress={open}
-      style={({ pressed }) => [
-        styles.album, !isHost && styles.playerClue, { backgroundColor: panelColor, borderColor }, pressed && styles.galleryPressed,
+      testID="chat-fan-stack"
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      onPress={() => open(false)}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      style={({ pressed: isPressed }) => [
+        styles.album,
+        !isHost && styles.playerClue,
+        isPressed && styles.galleryPressed,
       ]}
     >
-      <View style={[styles.albumPreview, { backgroundColor: palette.isDark ? '#433638' : '#E5D6C6' }]}>
-        {preview.map((item, index) => (
-          <View
-            key={item.card.cardId}
-            style={[
-              styles.albumSheet,
-              index === 0 ? styles.albumSheetCenter : index === 1 ? styles.albumSheetLeft : styles.albumSheetRight,
-              { backgroundColor: palette.deep, borderColor },
-            ]}
-          >
-            {renderPreview(item, 'cover')}
-          </View>
-        ))}
+      <View style={styles.fanRow}>
+        {preview.map((item, index) => {
+          const slot = slots[index] ?? 'center';
+          const isDarkBackCard = index === 0;
+          return (
+            <FanCardSheet
+              key={item.card.cardId}
+              slot={slot}
+              darkCard={isDarkBackCard}
+              spread={spread}
+              paperColor={palette.paper}
+              borderColor={isDarkBackCard ? designAlpha(COLORS.night.brass, 0.25) : withAlpha(palette.paperInk, 0.22)}
+            >
+              {renderPreview(item, 'cover', isDarkBackCard)}
+            </FanCardSheet>
+          );
+        })}
         {remaining > 0 ? (
           <View style={styles.albumRemainder}>
             <Text style={styles.albumRemainderText}>+{remaining}</Text>
           </View>
         ) : null}
       </View>
-      <View style={[styles.albumCaption, { borderTopColor: borderColor }]}>
-        <AppIcon name="cards" size={15} color={palette.brass} />
-        <Text style={[styles.albumTitle, { color: palette.ink }]} numberOfLines={1}>{label}</Text>
-        <Text style={[styles.albumCount, { color: palette.ink2 }]} numberOfLines={1}>
-          {items.length} 张
-        </Text>
-        <AppIcon name="chevRight" size={15} color={palette.brass} />
-      </View>
+      <Text style={[styles.albumMetaLine, { color: palette.ink3, fontFamily: FONT.sans }]}>
+        {label} · {items.length} 张
+      </Text>
     </Pressable>
   );
 }
@@ -369,13 +703,6 @@ function EntityLinkChip({ block }: { block: EntityLinkChatBlock }) {
 
   const isForeignRolePage =
     block.targetType === 'role_page' && Boolean(app.myRoleId) && block.targetId !== app.myRoleId;
-
-  const iconName =
-    block.targetType === 'card'
-      ? 'cards'
-      : block.targetType === 'role_page'
-        ? 'book'
-        : 'manual';
 
   const displayLabel =
     block.page && !block.label.includes(String(block.page))
@@ -402,28 +729,18 @@ function EntityLinkChip({ block }: { block: EntityLinkChatBlock }) {
       disabled={isForeignRolePage}
       onPress={handlePress}
       style={({ pressed }) => [
-        pressed && !isForeignRolePage && { opacity: 0.78 },
-        isForeignRolePage && { opacity: 0.55 },
+        styles.linkChip,
+        {
+          borderRadius: 999,
+          borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.14) : designAlpha(COLORS.night.text, 0.14),
+          backgroundColor: 'transparent',
+          opacity: isForeignRolePage ? 0.45 : pressed ? 0.72 : 1,
+        },
       ]}
     >
-      <GlassSurface
-        borderRadius={16}
-        style={[
-          styles.linkChip,
-          {
-            borderColor: palette.glassBorder,
-            backgroundColor: palette.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.52)',
-          },
-        ]}
-      >
-        <AppIcon name={iconName} size={13} color={palette.brass} />
-        <Text style={[styles.linkChipText, { color: palette.ink }]} numberOfLines={1}>
-          {displayLabel}
-        </Text>
-        {!isForeignRolePage ? (
-          <AppIcon name="chevRight" size={12} color={palette.ink3} />
-        ) : null}
-      </GlassSurface>
+      <Text style={[styles.linkChipText, { color: isForeignRolePage ? palette.ink3 : palette.ink2, fontFamily: FONT.sans }]} numberOfLines={1}>
+        {displayLabel}
+      </Text>
     </Pressable>
   );
 }
@@ -469,8 +786,8 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
       style={[
         styles.actionCard,
         {
-          borderColor: 'rgba(217, 178, 111, 0.4)',
-          backgroundColor: palette.isDark ? 'rgba(42, 16, 22, 0.62)' : 'rgba(255, 250, 242, 0.84)',
+          borderColor: designAlpha(COLORS.night.brass, 0.4),
+          backgroundColor: palette.isDark ? designAlpha(COLORS.night.panel, 0.62) : designAlpha(APP_COLORS.tintFFFAF2, 0.84),
         },
       ]}
     >
@@ -500,7 +817,6 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
               },
             ]}
           >
-            <AppIcon name="check" size={14} color={palette.on} />
             <Text style={[styles.actionPrimaryText, { color: palette.on }]}>
               {demoHandled === 'confirmed' ? '已确认' : '确认执行'}
             </Text>
@@ -560,60 +876,97 @@ const styles = StyleSheet.create({
   galleryPressed: {
     opacity: 0.78,
   },
-  singleClue: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    maxWidth: '100%',
-    minHeight: 44,
-    padding: 5,
-    paddingRight: 9,
-    gap: 8,
-    borderRadius: 9,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
   playerClue: {
     alignSelf: 'flex-end',
   },
-  singlePreview: {
-    width: 52,
-    height: 34,
-    borderRadius: 4,
+  imgMsg: {
+    width: 248,
+    height: 156,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 14,
+  },
+  imgMsgFrame: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 6,
+    padding: 12,
     overflow: 'hidden',
+  },
+  imgMsgLabel: {
+    marginTop: 'auto',
+    fontSize: 11,
+    opacity: 0.72,
+    letterSpacing: 0.88,
+  },
+  clueCard: {
+    width: 320,
+    maxWidth: '100%',
+    height: 96,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  clueThumb: {
+    width: 84,
+    height: 68,
+    borderRadius: 6,
+    borderWidth: 1,
+    padding: 10,
+    justifyContent: 'center',
+    gap: 6,
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
+  clueMetaCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  clueTitle: {
+    fontSize: 14,
+  },
+  clueMeta: {
+    fontSize: 12,
+    marginTop: 2,
   },
   album: {
     alignSelf: 'flex-start',
-    width: 384,
+    width: 380,
+    height: 126,
     maxWidth: '100%',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 15,
-    overflow: 'hidden',
+    position: 'relative',
   },
-  albumPreview: {
-    height: 146,
-    alignItems: 'center',
-    overflow: 'hidden',
+  fanRow: {
+    height: 108,
+    width: 380,
+    maxWidth: '100%',
+    position: 'relative',
   },
   albumSheet: {
     position: 'absolute',
-    width: '52%',
-    height: 116,
-    top: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 5,
+    width: 132,
+    height: 94,
+    left: 124,
+    top: 8,
+    borderWidth: 1,
+    borderRadius: 8,
     overflow: 'hidden',
+    shadowColor: APP_COLORS.black,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.65,
+    shadowRadius: 12,
+    elevation: 6,
   },
-  albumSheetCenter: {
-    top: 11,
-    zIndex: 2,
-  },
-  albumSheetLeft: {
-    left: '8%',
-    transform: [{ rotate: '-9deg' }],
-  },
-  albumSheetRight: {
-    right: '8%',
-    transform: [{ rotate: '9deg' }],
+  albumMetaLine: {
+    position: 'absolute',
+    left: 4,
+    bottom: 0,
+    fontSize: 12,
+    lineHeight: 19.2,
   },
   albumRemainder: {
     position: 'absolute',
@@ -622,11 +975,11 @@ const styles = StyleSheet.create({
     zIndex: 3,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    backgroundColor: 'rgba(25, 20, 23, 0.92)',
+    backgroundColor: designAlpha(APP_COLORS.tint191417, 0.92),
     borderRadius: 8,
   },
   albumRemainderText: {
-    color: '#FFF2DF',
+    color: APP_COLORS.tintFFF2DF,
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -662,12 +1015,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 5,
+    borderWidth: 1,
   },
   linkChipText: {
     fontSize: 13,
-    fontWeight: '500',
+    lineHeight: 20.8,
+    fontWeight: '400',
     maxWidth: 240,
   },
   actionCard: {

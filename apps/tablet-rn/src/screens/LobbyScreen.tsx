@@ -1,476 +1,688 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Image } from 'expo-image';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as RN from 'react-native';
 import {
   PanResponder,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
-  View,
   useWindowDimensions,
+  View,
 } from 'react-native';
-import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import { AppIcon } from '../components/AppIcon';
 import { DevicesPopover } from '../components/DevicesPopover';
-import { GlassModal } from '../components/GlassModal';
 import { GlassSurface } from '../components/GlassSurface';
 import { useAppState } from '../data/AppStateContext';
-import type { AdminActionContext, PackageSummary } from '../data/models';
+import type { PackageSummary } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
+import { FONT } from '../theme/fonts';
+import { designAnimation } from '../theme/designAnimation';
+import { MotionPressable, MotionText, MotionView } from '../theme/cssMotion';
+import { useAppReducedMotion } from '../theme/motion';
+import { playSfx } from '../utils/sfx';
+import { COLORS, alpha as designAlpha } from '../theme/design';
+import { APP_COLORS } from '../theme/appColors';
+import { DESIGN_TRANSITION_EXTRA } from '../theme/designEasing';
+import { designTransition } from '../theme/designAnimation';
 
-const NOIMG_TINTS = ['#3B2228', '#2E2632', '#26302B', '#3A2E20'] as const;
+const Platform = (RN as { Platform?: { OS?: string } }).Platform;
 
-function resolveRoleImageUri(imageUrl: string | null | undefined, serverAddress: string): string | null {
-  if (!imageUrl) return null;
-  if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://') || imageUrl.startsWith('data:')) {
-    return imageUrl;
-  }
-  const base = serverAddress.trim().replace(/\/+$/, '');
-  if (!base) return imageUrl;
-  const fullBase = base.startsWith('http://') || base.startsWith('https://') ? base : `http://${base}`;
-  return `${fullBase}${imageUrl.startsWith('/') ? '' : '/'}${imageUrl}`;
-}
+const CN_ORD = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'] as const;
 
-function CoverCollage({
-  pkg,
-  width,
-  height,
-  serverAddress,
-  palette,
-}: {
-  pkg: PackageSummary;
-  width: number;
-  height: number;
-  serverAddress: string;
-  palette: ReturnType<typeof useTheme>;
-}) {
-  const roles = pkg.roles ?? [];
-  const tiles = [0, 1, 2, 3].map((idx) => roles[idx] ?? null);
-
-  const renderTile = (role: (typeof tiles)[number], idx: number) => {
-    const uri = resolveRoleImageUri(role?.imageUrl, serverAddress);
-    const char = role?.name?.trim().slice(-1) || pkg.title.slice(idx, idx + 1) || '剧';
-    const bg = NOIMG_TINTS[idx % NOIMG_TINTS.length];
-    return (
-      <View
-        key={idx}
-        style={[
-          styles.collageTile,
-          { backgroundColor: bg },
-        ]}
-      >
-        {uri ? (
-          <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
-        ) : (
-          <Text style={[styles.collageFallbackChar, { color: palette.brassHi }]}>
-            {char}
-          </Text>
-        )}
-      </View>
-    );
-  };
-
-  return (
-    <View
-      style={[
-        styles.collageFrame,
-        {
-          width,
-          height,
-          borderColor: palette.glassBorder,
-          backgroundColor: palette.panel,
-        },
-      ]}
-    >
-      <View style={styles.collageGrid}>
-        <View style={styles.collageRow}>
-          {renderTile(tiles[0] ?? null, 0)}
-          {renderTile(tiles[1] ?? null, 1)}
-        </View>
-        <View style={styles.collageRow}>
-          {renderTile(tiles[2] ?? null, 2)}
-          {renderTile(tiles[3] ?? null, 3)}
-        </View>
-      </View>
-    </View>
-  );
-}
+const COVER_GRADIENTS: ReadonlyArray<readonly [string, string]> = [
+  [APP_COLORS.tint4B3A78, APP_COLORS.tint1A1230],
+  [APP_COLORS.tint8A2E3C, APP_COLORS.tint240B11],
+  [APP_COLORS.tint2F5E52, APP_COLORS.tint0F211C],
+];
 
 /**
- * 选本大厅（对照 v7/01.png 方向一·台前、v7/04.png 空态、v9/02.png 平板列表气泡）。
+ * 选本大厅（1:1 对齐 t1s4 轮播/设备/按住选定 & t1s5 空状态）：
+ * 保持纯 RN 基础组件与 rAF 动画，确保在最小单测 Mock 与 Web/iOS/Android 下稳定运行。
  */
 export function LobbyScreen() {
   const app = useAppState();
   const palette = useTheme();
-  const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  const topPad = insets.top > 0 ? insets.top : 24;
-  const { width, height } = useWindowDimensions();
+  const reducedMotion = useAppReducedMotion();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isPortrait = winW < 900 || winW < winH;
+  const isWeb = Platform?.OS === 'web';
 
   const [packages, setPackages] = useState<PackageSummary[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [confirmation, setConfirmation] = useState<{
-    packageId: string;
-    title: string;
-    context: AdminActionContext;
-  } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshSpin, setRefreshSpin] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [holdProg, setHoldProg] = useState(0);
+  const [openingPhase, setOpeningPhase] = useState<'idle' | 'expanding' | 'waiting'>('idle');
 
-  const api = app.api;
-  const generation = app.catalog.generation;
-  const instanceId = app.catalog.taskIdentity?.instanceId;
+  const holdRafRef = useRef<number | null>(null);
+  const expandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = async () => {
-    setFeedback('');
+  const packagesRef = useRef(packages);
+  packagesRef.current = packages;
+
+  const refreshPackages = useCallback(async () => {
+    setLoading(true);
+    setRefreshSpin(true);
+    playSfx('tap');
+    const started = Date.now();
     try {
       const list = await app.fetchPackages();
       setPackages(list);
-      setActiveIndex((prev) => (list.length === 0 ? 0 : Math.min(prev, list.length - 1)));
-    } catch {
-      setFeedback('剧本目录未能读取，请重试。');
+      setActiveIndex((prev) => {
+        if (list.length === 0) return 0;
+        if (list.length === 3 && prev === 0) return 1;
+        return Math.min(prev, list.length - 1);
+      });
+    } finally {
+      setLoading(false);
+      const elapsed = Date.now() - started;
+      const waitMore = Math.max(0, 1500 - elapsed);
+      if (spinTimerRef.current) clearTimeout(spinTimerRef.current);
+      spinTimerRef.current = setTimeout(() => {
+        setRefreshSpin(false);
+        playSfx('land');
+      }, waitMore);
     }
-  };
+  }, [app]);
 
   useEffect(() => {
     let active = true;
-    setConfirmation(null);
-    void app
+    setLoading(true);
+    app
       .fetchPackages()
       .then((list) => {
         if (!active) return;
         setPackages(list);
-        setActiveIndex(0);
+        setActiveIndex((prev) => {
+          if (list.length === 0) return 0;
+          if (list.length === 3 && prev === 0) return 1;
+          return Math.min(prev, list.length - 1);
+        });
       })
-      .catch(() => {
-        if (active) setFeedback('剧本目录未能读取，请重试。');
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [app, api, generation, instanceId]);
+  }, [app]);
 
-  const activePkg = packages[activeIndex] ?? null;
-  const devices = app.catalog.devices ?? [];
-  const onlineCount = devices.filter((d) => d.online !== false).length;
+  useEffect(() => {
+    return () => {
+      if (holdRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
+        cancelAnimationFrame(holdRafRef.current);
+      }
+      if (expandTimerRef.current) clearTimeout(expandTimerRef.current);
+      if (spinTimerRef.current) clearTimeout(spinTimerRef.current);
+    };
+  }, []);
 
-  const stepIndex = (delta: number) => {
-    if (packages.length <= 1) return;
-    setActiveIndex((prev) => (prev + delta + packages.length) % packages.length);
+  const safeIdx = packages.length === 0 ? 0 : Math.min(activeIndex, packages.length - 1);
+  const activePkg = packages[safeIdx] ?? null;
+  const emptyOutlineMotions = [
+    designAnimation('t1Float1', '#t1s5 .outline:nth-child(1)', { reducedMotion }),
+    designAnimation('t1Float2', '#t1s5 .outline:nth-child(2)', { reducedMotion }),
+    designAnimation('t1Float3', '#t1s5 .outline:nth-child(3)', { reducedMotion }),
+  ] as const;
+  const waitingOrbMotion = (index: number) =>
+    designAnimation('t1Orb', '#t1s4 .wait .orb i', { delay: index * 1600, reducedMotion });
+  const refreshSpinMotion = designAnimation('t1Spin', 'div.empty>button.ghost.press>span.arc>svg', { reducedMotion });
+
+  const commitOpenPackage = useCallback(
+    async (pkg: PackageSummary) => {
+      if (!app.isAdmin || busy) return;
+      setDevicesOpen(false);
+      setOpeningPhase('expanding');
+      playSfx('done');
+      if (expandTimerRef.current) clearTimeout(expandTimerRef.current);
+      expandTimerRef.current = setTimeout(() => {
+        setOpeningPhase('waiting');
+      }, 850);
+
+      if (app.showDemoMode) return;
+      setBusy(true);
+      const context = app.adminActionContext();
+      const result = await app.adminAction('open', pkg.id, context);
+      setFeedback(result.message);
+      setBusy(false);
+    },
+    [app, busy],
+  );
+
+  const startHoldSelect = () => {
+    if (!activePkg || !app.isAdmin || busy || openingPhase !== 'idle') return;
+    if (holdRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(holdRafRef.current);
+    }
+    playSfx('down');
+    const t0 = Date.now();
+    const tick = () => {
+      const p = Math.min(1, (Date.now() - t0) / 900);
+      setHoldProg(p);
+      if (p >= 1) {
+        holdRafRef.current = null;
+        setHoldProg(0);
+        void commitOpenPackage(activePkg);
+        return;
+      }
+      if (typeof requestAnimationFrame !== 'undefined') {
+        holdRafRef.current = requestAnimationFrame(tick);
+      }
+    };
+    if (typeof requestAnimationFrame !== 'undefined') {
+      holdRafRef.current = requestAnimationFrame(tick);
+    } else {
+      void commitOpenPackage(activePkg);
+    }
   };
 
-  const panRef = useRef({ stepIndex });
-  panRef.current = { stepIndex };
+  const cancelHoldSelect = () => {
+    if (holdRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(holdRafRef.current);
+      holdRafRef.current = null;
+    }
+    setHoldProg(0);
+  };
+
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 18 && Math.abs(g.dy) < 24,
-        onPanResponderRelease: (_, g) => {
-          if (g.dx < -40) panRef.current.stepIndex(1);
-          else if (g.dx > 40) panRef.current.stepIndex(-1);
+        onMoveShouldSetPanResponder: (_evt, gs) => Math.abs(gs.dx) > 22 && Math.abs(gs.dy) < 32,
+        onPanResponderRelease: (_evt, gs) => {
+          const total = packagesRef.current.length;
+          if (total <= 1) return;
+          if (gs.dx < -40) {
+            playSfx('tap');
+            setActiveIndex((prev) => Math.min(total - 1, prev + 1));
+          } else if (gs.dx > 40) {
+            playSfx('tap');
+            setActiveIndex((prev) => Math.max(0, prev - 1));
+          }
         },
       }),
     [],
   );
 
-  const confirmOpen = async () => {
-    if (!confirmation || !app.isAdmin || busy) return;
-    const captured = confirmation;
-    setConfirmation(null);
-    setBusy(true);
-    const result = await app.adminAction('open', captured.packageId, captured.context);
-    setFeedback(result.message);
-    setBusy(false);
-  };
+  const hostShort = app.serverAddress
+    ? app.serverAddress.replace(/:\d+$/, '')
+    : '192.168.1.20';
+  const devices = app.catalog.devices ?? [];
+  const onlineCount = devices.filter((d) => d.online !== false).length || devices.length;
+  const sidePad = isPortrait ? 24 : 36;
+  const topPad = isPortrait ? 24 : 36;
+  const stageOffX = isPortrait ? Math.max(0, (winW - 820) / 2) : Math.max(0, (winW - 1180) / 2);
+  const stageOffY = isPortrait ? Math.max(0, (winH - 1180) / 2) : Math.max(0, (winH - 820) / 2);
 
-  const leftNeighborIndex =
-    packages.length > 1 ? (activeIndex - 1 + packages.length) % packages.length : -1;
-  const rightNeighborIndex =
-    packages.length > 2
-      ? (activeIndex + 1) % packages.length
-      : packages.length === 2
-        ? activeIndex === 0
-          ? 1
-          : -1
-        : -1;
-  const effectiveLeftIndex =
-    packages.length === 2 && activeIndex === 0 ? -1 : leftNeighborIndex;
-  const effectiveRightIndex =
-    packages.length === 2 && activeIndex === 1 ? -1 : rightNeighborIndex;
-
-  const showSideNeighbors = width >= 980 && packages.length > 1;
-  // v7 .l1c：上 92、下 70，封面占满这段高度，宽高比 0.72
-  const coverH = Math.max(320, height - 162);
-  const coverW = Math.round(coverH * 0.72);
+  const activeGradient = COVER_GRADIENTS[safeIdx % COVER_GRADIENTS.length]!;
+  const ringBorderDeg = Math.round(holdProg * 360);
 
   return (
-    <View style={[styles.root, { paddingTop: topPad + 16 }]}>
-      {/* 顶栏：左连接状态+换电脑，右刷新+平板数 */}
-      <View style={styles.topBar}>
-        <View style={styles.topGroup}>
-          <GlassSurface borderRadius={18} style={styles.topPill}>
+    <View style={styles.root}>
+      {/* 顶栏 */}
+      <View style={[styles.tbar, { left: sidePad, right: sidePad, top: topPad }]}>
+        <GlassSurface borderRadius={999} style={styles.topPill}>
+          <View style={styles.topPillInner}>
+            <View style={[styles.dot, { backgroundColor: palette.brass }]} />
+            <Text style={[styles.topPillText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+              已连 · {hostShort}
+            </Text>
+          </View>
+        </GlassSurface>
+
+        <Pressable
+          onPress={() => {
+            playSfx('tap');
+            void app.disconnect();
+          }}
+        >
+          <GlassSurface borderRadius={999} style={styles.topPill}>
             <View style={styles.topPillInner}>
-              <View
-                style={[
-                  styles.statusDot,
-                  { backgroundColor: app.online ? palette.ok : palette.warn },
-                ]}
-              />
-              <Text style={[styles.topPillText, { color: palette.ink2 }]} numberOfLines={1}>
-                已连 · {app.serverAddress || '本机'}
+              <Text style={[styles.topPillText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                换电脑
               </Text>
             </View>
           </GlassSurface>
-          <Pressable onPress={() => void app.disconnect()}>
-            <GlassSurface borderRadius={18} style={styles.topPill}>
-              <View style={styles.topPillInner}>
-                <AppIcon name="swap" size={14} color={palette.ink2} />
-                <Text style={[styles.topPillText, { color: palette.ink2 }]}>换电脑</Text>
-              </View>
-            </GlassSurface>
-          </Pressable>
-        </View>
+        </Pressable>
 
-        <View style={styles.topGroup}>
-          <Pressable onPress={() => void load()}>
-            <GlassSurface borderRadius={18} style={styles.topPill}>
-              <View style={styles.topPillInner}>
-                <Text style={[styles.topPillText, { color: palette.brass }]}>刷新剧本</Text>
-              </View>
-            </GlassSurface>
-          </Pressable>
-          <Pressable
-            onPress={() => setDevicesOpen((v) => !v)}
-            accessibilityLabel="查看已连平板"
+        <View style={{ flex: 1 }} />
+
+        <Pressable
+          testID="lobby-devices-btn"
+          onPress={() => {
+            playSfx('tap');
+            setDevicesOpen((v) => !v);
+          }}
+          accessibilityLabel="查看已连平板"
+        >
+          <GlassSurface
+            borderRadius={999}
+            style={[
+              styles.topPill,
+              devicesOpen ? { borderColor: palette.brass } : null,
+            ]}
           >
-            <GlassSurface
-              borderRadius={18}
-              style={[
-                styles.topPill,
-                devicesOpen ? { borderColor: palette.brass } : null,
-              ]}
-            >
-              <View style={styles.topPillInner}>
-                <View style={[styles.statusDot, { backgroundColor: palette.ok }]} />
-                <Text style={[styles.topPillText, { color: palette.ink }]}>
-                  {onlineCount} 台平板
-                </Text>
-              </View>
-            </GlassSurface>
-          </Pressable>
-        </View>
+            <View style={styles.topPillInner}>
+              <View style={[styles.dot, { backgroundColor: palette.brass }]} />
+              <Text style={[styles.topPillText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                {onlineCount} 台平板
+              </Text>
+            </View>
+          </GlassSurface>
+        </Pressable>
       </View>
 
-      {/* 主舞台：空态或台前剧本轮播 */}
+      {/* 空状态 (t1s5) */}
       {packages.length === 0 ? (
-        <View style={styles.emptyStage}>
-          <View style={styles.emptyContent}>
-            <Text style={[styles.emptyTitle, { color: palette.ink }]}>电脑上还没有导入剧本</Text>
-            <Text style={[styles.emptySub, { color: palette.ink3 }]}>
-              在电脑端「剧本库」导入并准备好后，这里会自动列出来
-            </Text>
-            <Pressable onPress={() => void load()}>
-              <GlassSurface borderRadius={20} style={styles.emptyBtnPill}>
-                <View style={styles.emptyBtnInner}>
-                  <Text style={[styles.emptyBtnText, { color: palette.ink2 }]}>刷新剧本</Text>
-                </View>
-              </GlassSurface>
-            </Pressable>
+        <View style={styles.emptyRoot}>
+          <View style={styles.stackWrap}>
+            {[
+              {
+                dx: -34,
+                dy: 6,
+                rot: '-11deg',
+                brass: false,
+              },
+              {
+                dx: 34,
+                dy: 8,
+                rot: '10deg',
+                brass: false,
+              },
+              {
+                dx: 0,
+                dy: -4,
+                rot: '0deg',
+                brass: true,
+              },
+            ].map((item, idx) => (
+              <MotionView
+                key={idx}
+                testID={`lobby-empty-outline-${idx + 1}`}
+                style={[
+                  styles.outlineCard,
+                  {
+                    backgroundColor: `${palette.panel}52`,
+                    borderColor: item.brass
+                      ? palette.isDark
+                        ? designAlpha(COLORS.night.brass, 0.45)
+                        : designAlpha(COLORS.night.accent, 0.45)
+                      : palette.isDark
+                        ? designAlpha(COLORS.night.ink, 0.30)
+                        : designAlpha(COLORS.night.text, 0.28),
+                    transform: [
+                      { translateX: item.dx },
+                      { translateY: item.dy },
+                      { rotate: item.rot },
+                    ],
+                  },
+                  emptyOutlineMotions[idx] ?? null,
+                ]}
+              />
+            ))}
           </View>
-        </View>
-      ) : (
-        <View style={styles.stageWrap} {...panResponder.panHandlers}>
-          <View style={styles.carouselRow}>
-            {/* 左侧缩略剧本 */}
-            {showSideNeighbors ? (
-              <View style={[styles.sideSlot, styles.sideL]}>
-                {effectiveLeftIndex >= 0 && packages[effectiveLeftIndex] ? (
-                  <Pressable
-                    onPress={() => setActiveIndex(effectiveLeftIndex)}
-                    style={styles.sideCard}
-                    accessibilityLabel={`查看剧本 ${packages[effectiveLeftIndex].title}`}
-                  >
-                    <CoverCollage
-                      pkg={packages[effectiveLeftIndex]}
-                      width={143}
-                      height={198}
-                      serverAddress={app.serverAddress}
-                      palette={palette}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.sideTitle, { color: palette.ink2 }]}
-                    >
-                      《{packages[effectiveLeftIndex].title}》
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
 
-            {/* 中央主选剧本卡（左 2x2 拼图封面 + 右剧本信息与角色条，对照 v7/01.png） */}
-            {activePkg ? (
-              <View style={styles.centerSlot}>
-                <CoverCollage
-                  pkg={activePkg}
-                  width={coverW}
-                  height={coverH}
-                  serverAddress={app.serverAddress}
-                  palette={palette}
+          <Text style={[styles.emptyTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+            电脑上还没有导入剧本
+          </Text>
+
+          <Pressable
+            testID="lobby-refresh-btn"
+            onPress={() => void refreshPackages()}
+            disabled={loading}
+          >
+            <GlassSurface
+              borderRadius={999}
+              style={[
+                styles.refreshBtn,
+                refreshSpin
+                  ? {
+                      gap: 9,
+                      borderColor:
+                        palette.isDark ? designAlpha(COLORS.night.brass, 0.55) : designAlpha(COLORS.night.accent, 0.55),
+                    }
+                  : null,
+              ]}
+            >
+              {refreshSpin ? (
+                <MotionView
+                  testID="lobby-refresh-spin"
+                  style={[
+                    styles.spinArc,
+                    {
+                      borderColor: palette.brass,
+                      borderTopColor: 'transparent',
+                    },
+                    refreshSpinMotion,
+                  ]}
                 />
-
-                <View style={styles.centerRightCol}>
-                  <View style={styles.centerInfo}>
-                    <Text style={[styles.scriptTitle, { color: palette.ink }]} numberOfLines={1}>
-                      {activePkg.title}
-                    </Text>
-                    <Text style={[styles.scriptMeta, { color: palette.ink3 }]}>
-                      {activePkg.playerCount} 人 ·{' '}
-                      {activePkg.durationMinutes == null
-                        ? '时长未提供'
-                        : `约 ${activePkg.durationMinutes} 分钟`}
-                    </Text>
-                    <Text
-                      style={[styles.scriptSynopsis, { color: palette.ink2 }]}
-                      numberOfLines={3}
+              ) : null}
+              <Text
+                style={[
+                  styles.refreshText,
+                  {
+                    color: refreshSpin ? palette.ink : palette.ink2,
+                    fontFamily: FONT.sans,
+                  },
+                ]}
+              >
+                刷新
+              </Text>
+            </GlassSurface>
+          </Pressable>
+        </View>
+      ) : activePkg ? (
+        <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers}>
+          {openingPhase !== 'waiting' ? (
+            <>
+              {/* 左侧抽象渐变轮播封面区 */}
+              <View
+                style={[
+                  styles.carouselBox,
+                  isPortrait
+                    ? { left: Math.round((winW - 624) / 2), top: 96, width: 624, height: 480 }
+                    : { left: stageOffX + 32, top: stageOffY + 128, width: 624, height: 560 },
+                  isWeb
+                    ? ({
+                        WebkitMaskImage:
+                          `linear-gradient(90deg, transparent, ${APP_COLORS.black} 10%, ${APP_COLORS.black} 90%, transparent)`,
+                        maskImage:
+                          `linear-gradient(90deg, transparent, ${APP_COLORS.black} 10%, ${APP_COLORS.black} 90%, transparent)`,
+                      } as unknown as Record<string, unknown>)
+                    : {},
+                ]}
+              >
+                {packages.map((pkg, i) => {
+                  const pos = i - safeIdx;
+                  const abs = Math.abs(pos);
+                  const [c1, c2] = COVER_GRADIENTS[i % COVER_GRADIENTS.length]!;
+                  const isActive = pos === 0;
+                  const coverMotion = designTransition(['opacity', 'transform'], {
+                    ...DESIGN_TRANSITION_EXTRA.t1s4Cover,
+                    reducedMotion,
+                  });
+                  const coverTitleMotion = designTransition(['transform'], {
+                    ...DESIGN_TRANSITION_EXTRA.t1s4CoverTitle,
+                    reducedMotion,
+                  });
+                  return (
+                    <MotionPressable
+                      key={pkg.id}
+                      testID={`lobby-cover-${i}`}
+                      onPress={() => {
+                        if (openingPhase !== 'idle') return;
+                        playSfx('tap');
+                        setActiveIndex(i);
+                      }}
+                      style={[
+                        styles.coverCard,
+                        {
+                          top: isPortrait ? 16 : 40,
+                          height: isPortrait ? 430 : 468,
+                          backgroundColor: c2,
+                          opacity: Math.max(0, 1 - abs * 0.45),
+                          zIndex: 3 - Math.round(abs),
+                          transform: [
+                            { translateX: pos * 326 },
+                            { scale: Math.max(0.6, 1 - abs * 0.18) },
+                          ],
+                          ...coverMotion,
+                          borderColor: isActive
+                            ? palette.isDark
+                              ? designAlpha(COLORS.night.brass, 0.45)
+                              : designAlpha(COLORS.night.accent, 0.42)
+                            : designAlpha(APP_COLORS.white, 0.12),
+                        },
+                        isWeb
+                          ? ({
+                              backgroundImage: `radial-gradient(70% 60% at 75% 80%, ${designAlpha(COLORS.night.brass, 0.22)}, transparent 70%), radial-gradient(90% 80% at 25% 20%, ${c1}, ${c2})`,
+                              boxShadow: isActive
+                                ? `0 40px 72px -22px ${designAlpha(APP_COLORS.black, 0.86)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.2)}`
+                                : `0 32px 60px -24px ${designAlpha(APP_COLORS.black, 0.78)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.16)}`,
+                            } as unknown as Record<string, unknown>)
+                          : {},
+                      ]}
                     >
-                      {activePkg.synopsis || '暂无公开简介，选角后可直接打开角色本'}
-                    </Text>
-                  </View>
-
-                  {/* 角色小海报条 */}
-                  {(activePkg.roles ?? []).length > 0 ? (
-                    <View style={styles.roleStrip}>
-                      {(activePkg.roles ?? []).slice(0, 6).map((role, idx) => {
-                        const uri = resolveRoleImageUri(role.imageUrl, app.serverAddress);
-                        const lastChar = role.name.trim().slice(-1) || '角';
-                        const fallbackBg = NOIMG_TINTS[idx % NOIMG_TINTS.length];
-                        return (
-                          <View key={`${role.name}-${idx}`} style={styles.roleChip}>
-                            <View
-                              style={[
-                                styles.roleThumb,
-                                {
-                                  backgroundColor: fallbackBg,
-                                  borderColor: palette.glassBorder,
-                                },
-                              ]}
-                            >
-                              {uri ? (
-                                <Image
-                                  source={{ uri }}
-                                  style={StyleSheet.absoluteFill}
-                                  contentFit="cover"
-                                />
-                              ) : (
-                                <Text style={[styles.roleThumbChar, { color: palette.brassHi }]}>
-                                  {lastChar}
-                                </Text>
-                              )}
-                            </View>
-                            <Text
-                              numberOfLines={1}
-                              style={[styles.roleChipName, { color: palette.ink3 }]}
-                            >
-                              {role.name}
-                            </Text>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ) : null}
-
-                  {/* 管理员主按钮 / 非管理员静候文案 */}
-                  <View style={styles.ctaArea}>
-                    {app.isAdmin ? (
-                      <Pressable
-                        disabled={busy || !app.online || !instanceId}
-                        onPress={() =>
-                          setConfirmation({
-                            packageId: activePkg.id,
-                            title: activePkg.title,
-                            context: app.adminActionContext(),
-                          })
-                        }
+                      {!isWeb ? (
+                        <View
+                          style={[
+                            StyleSheet.absoluteFill,
+                            { backgroundColor: c1, opacity: 0.35 },
+                          ]}
+                        />
+                      ) : null}
+                      <View style={styles.spine} />
+                      <MotionText
                         style={[
-                          styles.primaryBtn,
+                          styles.coverTitle,
                           {
-                            backgroundColor: palette.brass,
-                            opacity: busy || !app.online || !instanceId ? 0.5 : 1,
+                            fontFamily: FONT.serif,
+                            transform: [{ translateX: pos * 64 }],
                           },
+                          coverTitleMotion,
                         ]}
                       >
-                        <Text style={[styles.primaryBtnText, { color: palette.on }]}>
-                          选定这本，开始选角
-                        </Text>
-                      </Pressable>
-                    ) : (
-                      <View style={[styles.waitPill, { borderColor: palette.line }]}>
-                        <Text style={[styles.waitText, { color: palette.ink3 }]}>
-                          等管理员选剧本
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
+                        {pkg.title}
+                      </MotionText>
+                      <Text style={[styles.coverNum, { fontFamily: FONT.sans }, FONT.tabularNums]}>
+                        {pkg.playerCount || pkg.roles?.length || 6} 人
+                      </Text>
+                    </MotionPressable>
+                  );
+                })}
               </View>
-            ) : null}
 
-            {/* 右侧缩略剧本 */}
-            {showSideNeighbors ? (
-              <View style={[styles.sideSlot, styles.sideR]}>
-                {effectiveRightIndex >= 0 && packages[effectiveRightIndex] ? (
+              {/* 轮播圆点指示 */}
+              <View
+                style={[
+                  styles.dotsRow,
+                  isPortrait
+                    ? { left: 0, right: 0, top: 576 }
+                    : { left: stageOffX + 32, width: 624, bottom: stageOffY + 92 },
+                ]}
+              >
+                {packages.map((pkg, i) => {
+                  const on = i === safeIdx;
+                  return (
+                    <Pressable
+                      key={pkg.id}
+                      testID={`lobby-dot-${i}`}
+                      onPress={() => {
+                        playSfx('tap');
+                        setActiveIndex(i);
+                      }}
+                      style={[
+                        styles.dotBtn,
+                        {
+                          width: on ? 24 : 8,
+                          backgroundColor: on ? palette.brass : palette.inkFaint,
+                        },
+                      ]}
+                    />
+                  );
+                })}
+              </View>
+
+              {/* 右侧剧本介绍与角色筹码 */}
+              <View
+                style={[
+                  styles.infoCol,
+                  isPortrait
+                    ? { left: 48, right: 48, top: 616 }
+                    : {
+                        left: stageOffX + 692,
+                        right: Math.max(36, winW - stageOffX - 1180 + 54),
+                        top: stageOffY + 206,
+                      },
+                ]}
+              >
+                <Text style={[styles.infoTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+                  {activePkg.title}
+                </Text>
+                <Text style={[styles.infoMeta, { color: palette.brass, fontFamily: FONT.sans }]}>
+                  {activePkg.playerCount || activePkg.roles?.length || 6} 人 · 约 {activePkg.durationMinutes ?? 240} 分钟
+                </Text>
+                <Text
+                  style={[styles.infoDesc, { color: palette.ink2, fontFamily: FONT.sans }]}
+                  numberOfLines={3}
+                >
+                  {activePkg.synopsis || '点击角色可查看公开背景介绍。'}
+                </Text>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.charsRow}
+                  style={styles.charsScroll}
+                >
+                  {(activePkg.roles ?? []).slice(0, 8).map((r, ri) => (
+                    <GlassSurface
+                      key={`${r.name}-${ri}`}
+                      borderRadius={12}
+                      style={[styles.charChip, { borderColor: palette.inkFaint }]}
+                    >
+                      <Text style={[styles.charOrd, { color: palette.ink, fontFamily: FONT.serif }]}>
+                        {CN_ORD[ri] ?? String(ri + 1)}
+                      </Text>
+                      <Text
+                        style={[styles.charName, { color: palette.ink3, fontFamily: FONT.sans }]}
+                        numberOfLines={1}
+                      >
+                        {r.name}
+                      </Text>
+                    </GlassSurface>
+                  ))}
+                </ScrollView>
+
+                {app.isAdmin ? (
                   <Pressable
-                    onPress={() => setActiveIndex(effectiveRightIndex)}
-                    style={styles.sideCard}
-                    accessibilityLabel={`查看剧本 ${packages[effectiveRightIndex].title}`}
+                    testID="lobby-hold-open"
+                    disabled={busy}
+                    onPressIn={startHoldSelect}
+                    onPressOut={cancelHoldSelect}
+                    style={({ pressed }) => [
+                      styles.selBtn,
+                      {
+                        backgroundColor: palette.brass,
+                        transform: [{ scale: pressed ? 0.985 : 1 }],
+                      },
+                      isWeb
+                        ? ({
+                            boxShadow: `0 6px 20px -6px ${designAlpha(palette.brass, 0.70)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
+                          } as unknown as Record<string, unknown>)
+                        : {},
+                    ]}
                   >
-                    <CoverCollage
-                      pkg={packages[effectiveRightIndex]}
-                      width={143}
-                      height={198}
-                      serverAddress={app.serverAddress}
-                      palette={palette}
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.holdOverlay,
+                        {
+                          width: `${Math.round(holdProg * 100)}%`,
+                        },
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.ringTrack,
+                        {
+                          borderColor:
+                            holdProg > 0
+                              ? palette.on
+                              : `${palette.on}48`,
+                          borderTopColor: palette.on,
+                          transform: [{ rotate: `${ringBorderDeg}deg` }],
+                        },
+                      ]}
                     />
                     <Text
-                      numberOfLines={1}
-                      style={[styles.sideTitle, { color: palette.ink2 }]}
+                      style={[
+                        styles.selBtnText,
+                        { color: palette.on, fontFamily: FONT.sans },
+                      ]}
                     >
-                      《{packages[effectiveRightIndex].title}》
+                      按住选定，开始选角
                     </Text>
                   </Pressable>
+                ) : (
+                  <View style={styles.waitAdminWrap}>
+                    <Text style={[styles.waitAdminText, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                      等管理员选剧本
+                    </Text>
+                  </View>
+                )}
+
+                {feedback ? (
+                  <Text style={[styles.feedbackText, { color: palette.warn, fontFamily: FONT.sans }]}>
+                    {feedback}
+                  </Text>
                 ) : null}
               </View>
-            ) : null}
-          </View>
+            </>
+          ) : null}
 
-          {/* 底部页点 */}
-          {packages.length > 1 ? (
-            <View style={styles.dotsRow}>
-              {packages.map((pkg, idx) => {
-                const on = idx === activeIndex;
-                return (
-                  <Pressable
-                    key={pkg.id}
-                    onPress={() => setActiveIndex(idx)}
-                    style={[
-                      styles.pageDot,
-                      {
-                        width: on ? 22 : 7,
-                        backgroundColor: on ? palette.brass : palette.ink3,
-                        opacity: on ? 1 : 0.45,
-                      },
-                    ]}
-                  />
-                );
-              })}
+          {/* 选中瞬间全屏扩展渐变封面 */}
+          {openingPhase === 'expanding' ? (
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                styles.expandLayer,
+                { backgroundColor: activeGradient[1] },
+                isWeb
+                  ? ({
+                      backgroundImage: `radial-gradient(90% 80% at 25% 20%, ${activeGradient[0]}, ${activeGradient[1]})`,
+                    } as unknown as Record<string, unknown>)
+                  : {},
+              ]}
+            >
+              <Text style={[styles.expandName, { fontFamily: FONT.serif }]}>
+                {activePkg.title}
+              </Text>
             </View>
           ) : null}
-        </View>
-      )}
 
-      {feedback ? (
-        <View style={styles.feedbackBar}>
-          <Text style={[styles.feedbackText, { color: palette.warn }]}>{feedback}</Text>
+          {/* 淡出后进入「等其他平板」呼吸等待 */}
+          {openingPhase === 'waiting' ? (
+            <View style={[StyleSheet.absoluteFill, styles.waitStage]}>
+              <View style={styles.orbBox}>
+                {[0, 1].map((idx) => {
+                  return (
+                    <MotionView
+                      key={idx}
+                      testID={`lobby-wait-orb-${idx}`}
+                      style={[
+                        styles.orbRing,
+                        {
+                          borderColor: palette.brass,
+                        },
+                        waitingOrbMotion(idx),
+                      ]}
+                    />
+                  );
+                })}
+                <View style={[styles.orbDot, { backgroundColor: palette.brass }]} />
+              </View>
+              <Text style={[styles.waitTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+                等其他平板
+              </Text>
+              <Text style={[styles.waitSub, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                已选定《{activePkg.title}》
+              </Text>
+              <View style={styles.peersRow}>
+                {devices.slice(0, 3).map((d) => (
+                  <GlassSurface key={d.id} borderRadius={999} style={styles.peerPill}>
+                    <View style={[styles.dot, { backgroundColor: palette.brass }]} />
+                    <Text style={[styles.peerText, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                      {d.label.replace(/^[0-9]+号\s*·\s*/, '')}
+                    </Text>
+                  </GlassSurface>
+                ))}
+              </View>
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -478,35 +690,8 @@ export function LobbyScreen() {
         visible={devicesOpen}
         onClose={() => setDevicesOpen(false)}
         anchor="right"
-        topOffset={topPad + 62}
+        topOffset={topPad + 50}
       />
-
-      <GlassModal
-        visible={confirmation !== null}
-        onClose={() => setConfirmation(null)}
-        variant="dialog"
-      >
-        <Text style={[styles.modalTitle, { color: palette.ink }]}>
-          选定《{confirmation?.title}》？
-        </Text>
-        <Text style={[styles.modalDesc, { color: palette.ink2 }]}>
-          选定后，所有已连平板将一起进入选角页面。
-        </Text>
-        <View style={styles.modalActions}>
-          <Pressable
-            onPress={() => setConfirmation(null)}
-            style={[styles.modalBtn, { borderColor: palette.line, borderWidth: 1 }]}
-          >
-            <Text style={{ color: palette.ink2 }}>取消</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => void confirmOpen()}
-            style={[styles.modalBtn, { backgroundColor: palette.brass }]}
-          >
-            <Text style={{ color: palette.on, fontWeight: '600' }}>确认选定</Text>
-          </Pressable>
-        </View>
-      </GlassModal>
     </View>
   );
 }
@@ -514,257 +699,267 @@ export function LobbyScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    paddingHorizontal: 20,
-    paddingBottom: 24,
-    justifyContent: 'space-between',
+    overflow: 'hidden',
   },
-  topBar: {
+  tbar: {
+    position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    zIndex: 10,
-  },
-  topGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    gap: 10,
+    zIndex: 8,
   },
   topPill: {
-    height: 36,
+    height: 38,
+    paddingHorizontal: 16,
     justifyContent: 'center',
   },
   topPillInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 14,
+    gap: 8,
   },
-  topPillText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  statusDot: {
+  dot: {
     width: 7,
     height: 7,
-    borderRadius: 3.5,
+    borderRadius: 4,
   },
-  emptyStage: {
+  topPillText: {
+    fontSize: 14,
+  },
+  emptyRoot: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 28,
+    paddingTop: 24,
   },
-  emptyContent: {
+  stackWrap: {
+    width: 230,
+    height: 210,
+    position: 'relative',
     alignItems: 'center',
-    gap: 12,
-    maxWidth: 440,
+    justifyContent: 'center',
+  },
+  outlineCard: {
+    position: 'absolute',
+    width: 132,
+    height: 186,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
   },
   emptyTitle: {
-    fontSize: 24,
-    fontWeight: '500',
-  },
-  emptySub: {
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-  },
-  emptyBtnPill: {
-    marginTop: 10,
-    height: 40,
-    justifyContent: 'center',
-  },
-  emptyBtnInner: {
-    paddingHorizontal: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  stageWrap: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 24,
-  },
-  carouselRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-    gap: 24,
-  },
-  // v7 .l1s：两侧剧本缩到 .62、贴屏边只露一截、透明 .38
-  sideSlot: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 143,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sideL: { left: -88 },
-  sideR: { right: -88 },
-  sideCard: {
-    alignItems: 'center',
-    gap: 8,
-    opacity: 0.38,
-  },
-  sideTitle: {
-    fontSize: 13,
-    fontWeight: '500',
-    maxWidth: 136,
-  },
-  centerSlot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    maxWidth: 880,
-    gap: 40,
-  },
-  centerRightCol: {
-    flex: 1,
-    alignItems: 'flex-start',
-    gap: 16,
-  },
-  collageFrame: {
-    borderRadius: 12,
-    borderWidth: 1,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOpacity: 0.5,
-    shadowRadius: 28,
-    shadowOffset: { width: 0, height: 14 },
-  },
-  collageGrid: {
-    flex: 1,
-    flexDirection: 'column',
-  },
-  collageRow: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  collageTile: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  collageFallbackChar: {
-    fontSize: 38,
-    fontWeight: '600',
-    opacity: 0.78,
-  },
-  centerInfo: {
-    alignItems: 'flex-start',
-    gap: 6,
-  },
-  scriptTitle: {
-    fontSize: 46,
-    lineHeight: 51,
+    fontSize: 32,
+    letterSpacing: 6.4,
     fontWeight: '400',
-    letterSpacing: 4.6,
   },
-  scriptMeta: {
-    fontSize: 14,
-  },
-  scriptSynopsis: {
-    fontSize: 14,
-    lineHeight: 22,
-    textAlign: 'left',
-    maxWidth: 400,
-    marginTop: 2,
-  },
-  roleStrip: {
+  refreshBtn: {
+    height: 44,
+    paddingHorizontal: 26,
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'flex-start',
-    gap: 10,
-  },
-  roleChip: {
     alignItems: 'center',
-    gap: 5,
-    width: 50,
+    justifyContent: 'center',
   },
-  roleThumb: {
-    width: 48,
-    height: 62,
-    borderRadius: 8,
-    borderWidth: 1,
+  spinArc: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+  },
+  refreshText: {
+    fontSize: 15,
+  },
+  carouselBox: {
+    position: 'absolute',
     overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  roleThumbChar: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  roleChipName: {
-    fontSize: 11,
-  },
-  ctaArea: {
-    marginTop: 6,
-    width: '100%',
-    alignItems: 'flex-start',
-  },
-  primaryBtn: {
-    width: 280,
-    height: 46,
-    borderRadius: 23,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryBtnText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  waitPill: {
-    height: 40,
-    paddingHorizontal: 22,
+  coverCard: {
+    position: 'absolute',
+    left: '50%',
+    marginLeft: -180,
+    width: 360,
     borderRadius: 20,
     borderWidth: 1,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  waitText: {
-    fontSize: 14,
+  spine: {
+    position: 'absolute',
+    left: 18,
+    top: 24,
+    bottom: 24,
+    width: 1,
+    backgroundColor: designAlpha(APP_COLORS.white, 0.16),
+  },
+  coverTitle: {
+    paddingLeft: 36,
+    paddingRight: 24,
+    textAlign: 'center',
+    fontWeight: '200',
+    fontSize: 60,
+    lineHeight: 72,
+    letterSpacing: 8.4,
+    color: designAlpha(COLORS.night.ink, 0.92),
+  },
+  coverNum: {
+    position: 'absolute',
+    right: 24,
+    bottom: 22,
+    fontSize: 12,
+    letterSpacing: 2.4,
+    color: designAlpha(COLORS.night.ink, 0.55),
   },
   dotsRow: {
+    position: 'absolute',
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
-  pageDot: {
-    height: 7,
-    borderRadius: 3.5,
+  dotBtn: {
+    height: 8,
+    borderRadius: 4,
   },
-  feedbackBar: {
+  infoCol: {
+    position: 'absolute',
+  },
+  infoTitle: {
+    fontSize: 48,
+    letterSpacing: 8.6,
+    fontWeight: '400',
+  },
+  infoMeta: {
+    marginTop: 8,
+    fontSize: 14,
+    letterSpacing: 1.1,
+  },
+  infoDesc: {
+    marginTop: 14,
+    marginBottom: 26,
+    fontSize: 14,
+    lineHeight: 24,
+    minHeight: 48,
+  },
+  charsScroll: {
+    flexGrow: 0,
+    marginBottom: 30,
+  },
+  charsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  charChip: {
+    width: 58,
+    height: 72,
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  charOrd: {
+    fontSize: 22,
+    fontWeight: '300',
+    lineHeight: 24,
+  },
+  charName: {
+    fontSize: 11,
+  },
+  selBtn: {
+    width: '100%',
+    height: 56,
+    borderRadius: 999,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    position: 'relative',
+  },
+  holdOverlay: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: designAlpha(APP_COLORS.white, 0.32),
+  },
+  ringTrack: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2.2,
+  },
+  selBtnText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  waitAdminWrap: {
+    height: 52,
+    justifyContent: 'center',
+  },
+  waitAdminText: {
+    fontSize: 14,
   },
   feedbackText: {
-    fontSize: 13,
+    marginTop: 10,
+    fontSize: 12,
   },
-  modalTitle: {
-    fontSize: 22,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  modalDesc: {
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 12,
-    marginTop: 8,
-  },
-  modalBtn: {
-    height: 40,
-    paddingHorizontal: 22,
-    borderRadius: 20,
+  expandLayer: {
+    zIndex: 14,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  expandName: {
+    fontSize: 84,
+    fontWeight: '200',
+    letterSpacing: 18,
+    color: designAlpha(COLORS.night.ink, 0.94),
+  },
+  waitStage: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 18,
+    zIndex: 10,
+  },
+  orbBox: {
+    width: 72,
+    height: 72,
+    position: 'relative',
+    marginBottom: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orbRing: {
+    position: 'absolute',
+    inset: 0,
+    borderRadius: 36,
+    borderWidth: 1,
+  },
+  orbDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+  },
+  waitTitle: {
+    fontSize: 38,
+    letterSpacing: 9,
+    fontWeight: '400',
+  },
+  waitSub: {
+    fontSize: 14,
+    letterSpacing: 1.7,
+  },
+  peersRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+  },
+  peerPill: {
+    height: 34,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  peerText: {
+    fontSize: 13,
   },
 });

@@ -15,6 +15,7 @@ import type { Ctx } from './core';
 import { buildMeteor, drawMeteor } from './meteor';
 import type { UnsealKind } from './kinds';
 import { playUnsealSfx } from './sfx';
+import { EASE } from '../../theme/designEasing';
 
 /** 画布比页面四周各外扩这么多，火花、流星、碎块才能飞出页外 */
 export const FX_PAD = 160;
@@ -69,7 +70,7 @@ export function UnsealFx({
     }
     playUnsealSfx(kind);
     clock.value = 0;
-    clock.value = withTiming(fx.total, { duration: fx.total, easing: Easing.linear }, (finished) => {
+    clock.value = withTiming(fx.total, { duration: fx.total, easing: EASE.linear }, (finished) => {
       if (finished) runOnJS(onDone)();
     });
     return () => cancelAnimation(clock);

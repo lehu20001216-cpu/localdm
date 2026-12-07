@@ -8,6 +8,8 @@ import { AppState } from './src/data/appState';
 import { AppStateProvider, useAppState } from './src/data/AppStateContext';
 import { FIXTURE_WHISPER } from './src/data/fixtures';
 import { parsePrivateMessages, type Section, type Stage } from './src/data/models';
+import { applyParitySceneQuery } from './src/data/parityShowcase';
+import { watchParityDeepLink } from './src/data/parityDeepLink';
 import { DownloadScreen } from './src/screens/DownloadScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { RolePickScreen } from './src/screens/RolePickScreen';
@@ -15,13 +17,23 @@ import { Shell } from './src/screens/Shell';
 import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { ThemeProvider } from './src/theme/ThemeContext';
+import { ensureLocalFonts } from './src/theme/loadFonts';
+import { ensureWebFonts } from './src/theme/webFonts';
 import { AndroidSystemUi, useAndroidBack } from './src/components/androidSystemUi';
+import { COLORS } from './src/theme/design';
+
+ensureWebFonts();
+void ensureLocalFonts();
 
 function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean } {
   if (Platform.OS !== 'web' || typeof window === 'undefined') {
     return { forceCameraUnavailable: false };
   }
   const params = new URLSearchParams(window.location.search);
+  const parityRes = applyParitySceneQuery(app, params);
+  if (parityRes.active) {
+    return { forceCameraUnavailable: parityRes.forceCameraUnavailable };
+  }
   const stageParam = params.get('stage') as Stage | null;
   if (!stageParam && params.get('demo') !== '1') {
     return { forceCameraUnavailable: false };
@@ -199,17 +211,23 @@ function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolea
     return true;
   });
 
+  const showDownload =
+    app.stage === 'inGame' &&
+    app.readerCacheAvailable &&
+    !app.downloadSkipped &&
+    !app.downloadDisabled;
+
   return (
     <View style={styles.root}>
       {Platform.OS === 'android' ? <AndroidSystemUi /> : null}
-      {app.stage !== 'inGame' ? <AmbientBackdrop /> : null}
+      {app.stage !== 'inGame' || showDownload ? <AmbientBackdrop /> : null}
       {app.stage === 'connect' ? (
         <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
       ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
         app.stage === 'waitingStory' && app.online && app.api ? <LobbyScreen /> : <WaitingScreen />
       ) : app.stage === 'pickRole' ? (
         <RolePickScreen />
-      ) : app.readerCacheAvailable && !app.downloadSkipped && !app.downloadDisabled ? (
+      ) : showDownload ? (
         <DownloadScreen />
       ) : (
         <Shell />
@@ -226,15 +244,28 @@ export default function App() {
   const app = appRef.current;
   const [camOff, setCamOff] = useState(false);
   const [ready, setReady] = useState(false);
+  const [fontsReady, setFontsReady] = useState(false);
 
   useEffect(() => {
     let active = true;
     const { forceCameraUnavailable } = applyWebQueryShowcase(app);
     if (forceCameraUnavailable) setCamOff(true);
+    // 原生端入口：只有模拟器构建（EXPO_PUBLIC_PARITY=1）才订阅 `localdm://parity?scene=…`，
+    // 走的是 parityShowcase 里同一套数据注入；ipa / 真机构建里 watchParityDeepLink 直接返回空订阅。
+    const stopParityLink = watchParityDeepLink(app, (res) => {
+      if (res.forceCameraUnavailable) setCamOff(true);
+    });
 
     void (async () => {
-      await app.loadLocalPrefs();
+      await Promise.all([
+        app.showDemoMode ? Promise.resolve() : app.loadLocalPrefs(),
+        ensureLocalFonts(),
+      ]);
       if (!active) return;
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        (window as unknown as { __tabletFontsReady?: boolean }).__tabletFontsReady = true;
+      }
+      setFontsReady(true);
       setReady(true);
       if (!app.showDemoMode) void app.autoConnect();
     })();
@@ -247,15 +278,16 @@ export default function App() {
 
     return () => {
       active = false;
+      stopParityLink();
       sub.remove();
       app.dispose();
     };
   }, [app]);
 
-  if (!ready && !app.showDemoMode) {
+  if (!fontsReady || (!ready && !app.showDemoMode)) {
     return (
       <GestureHandlerRootView style={styles.root}>
-        <View style={[styles.root, { backgroundColor: '#1B0A0E' }]} />
+        <View style={[styles.root, { backgroundColor: COLORS.night.bg }]} />
       </GestureHandlerRootView>
     );
   }
@@ -276,5 +308,6 @@ export default function App() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    overflow: 'hidden',
   },
 });
