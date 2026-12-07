@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
@@ -7,7 +8,7 @@ import type { WebView2Adapter } from './webview2-adapter'
 afterEach(cleanup)
 
 describe('生产主持台倒计时', () => {
-  it('在主持状态中显示倒计时', () => {
+  it('把倒计时显示在环内', () => {
     const base: PcShellSnapshot = {
       page: 'host',
       session: {
@@ -42,6 +43,7 @@ describe('生产主持台倒计时', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    expect(screen.getByTestId('host-status').textContent).toContain('倒计时 04:59')
+    expect(screen.getByText('04:59')).toBeVisible()
+    expect(document.querySelector('.p3-countdown-hero')).not.toBeNull()
   })
 })

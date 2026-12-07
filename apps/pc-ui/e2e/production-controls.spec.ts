@@ -249,20 +249,23 @@ test('P0-1: 960x640 高缩放窄屏下顶栏提供场控入口且能完成发材
 
   // 原右上常驻浮层隐藏，顶栏出现含待发数提示的「场控」按钮
   await expect(page.getByRole('complementary', { name: '场控面板' })).not.toBeVisible()
-  const controlBtn = page.getByRole('button', { name: /场控/ })
+  const controlBtn = page.getByRole('button', { name: /^场控/ })
   await expect(controlBtn).toBeVisible()
   await expect(controlBtn).toHaveAttribute('aria-label', /1 项待发/)
 
   await controlBtn.click()
-  const sheet = page.getByRole('dialog', { name: '场控' })
+  const sheet = page.getByTestId('host-control-drawer')
   await expect(sheet).toBeVisible()
   await expect(sheet.getByText('现场线索甲组', { exact: true })).toBeVisible()
 
   await sheet.getByRole('button', { name: '发放材料 现场线索甲组' }).click()
+  await expect(sheet).toHaveAttribute('aria-hidden', 'true')
+  await controlBtn.click()
+  await expect(sheet).toBeVisible()
   await expect(sheet.getByText('已发')).toBeVisible()
 
-  await page.getByRole('button', { name: '关闭场控' }).click()
-  await expect(sheet).not.toBeVisible()
+  await sheet.getByRole('button', { name: '收起' }).click()
+  await expect(sheet).toHaveAttribute('aria-hidden', 'true')
 
   await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
   await expect(page.getByRole('heading', { name: '公开情报集中讨论' })).toBeVisible()
@@ -369,8 +372,9 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
 
   const headerStyles = await page.evaluate(() => {
     const header = document.querySelector('.app-bar')!
-    const navBtn = header.querySelector('.nav-button')!
-    const winControls = header.querySelector('.window-controls')!
+    // 第七轮起顶栏按设计稿 .topbar 重构：导航是 nav 里的 b，窗口按钮在 .win 里。
+    const navBtn = header.querySelector('nav b')!
+    const winControls = header.querySelector('.win')!
     const getRegion = (el: Element) => {
       const s = getComputedStyle(el)
       return s.getPropertyValue('app-region') || s.getPropertyValue('-webkit-app-region')
@@ -392,7 +396,7 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
 
   const headerBox = (await page.locator('.app-bar').boundingBox())!
   const navBox = (await page.locator('.app-nav').boundingBox())!
-  const metaBox = (await page.locator('.fy-session-meta').boundingBox())!
+  const metaBox = (await page.locator('.ctr').boundingBox())!
   const dragX = Math.round((navBox.x + navBox.width + metaBox.x) / 2)
   const dragY = Math.round(headerBox.y + headerBox.height / 2)
 
@@ -460,7 +464,7 @@ test('28 环 640×360 矮窗口收起分段轨但保留环、完整目录和常�
   const rail = page.getByTestId('phase-rail-segment')
   await expect(rail).toHaveCount(5)
   await expect(rail.first()).not.toBeVisible()
-  const phaseRing = timeline.getByRole('button', { name: /测试环节 14.*14 \/ 28/ })
+  const phaseRing = timeline.getByRole('button', { name: /打开全剧目录 · 14 \/ 28/ })
   await expect(phaseRing).toBeInViewport()
   await phaseRing.click()
   const directory = timeline.getByRole('region', { name: '全部环节目录' })
@@ -470,7 +474,8 @@ test('28 环 640×360 矮窗口收起分段轨但保留环、完整目录和常�
   await directory.press('Escape')
   await expect(directory).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: '主持输入' })).toBeInViewport()
-  await expect(page.getByTestId('composer')).toHaveCSS('border-radius', '16px')
+  // 非听写态沿用设计稿 .composer 999px 圆角（听写态 .is-dictating 才切为 26px）
+  await expect(page.getByTestId('composer')).toHaveCSS('border-radius', '999px')
 })
 
 test('主题保存被拒绝后回到宿主主题，设置页与顶栏都适用', async ({ page }) => {
@@ -481,6 +486,7 @@ test('主题保存被拒绝后回到宿主主题，设置页与顶栏都适用',
   await expect(page.getByTestId('production-app')).toHaveAttribute('data-theme', 'dark')
 
   await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('button', { name: '外观', exact: true }).click()
   const theme = page.getByRole('group', { name: '主题' })
   await expect(theme).toBeVisible()
   await page.evaluate(() => (window as unknown as { __testBridge: { rejectNext: (command: string) => void } }).__testBridge.rejectNext('settings.save'))

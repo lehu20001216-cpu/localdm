@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Headphones, Pause, Play, X } from 'lucide-react'
+import { Headphones, Pause, Play, VolumeX, X } from 'lucide-react'
 
 /**
  * 一条单行语音胶囊：左边播放键、中间一行标题、右边时钟，底层是横向铺满的高度填充条。
@@ -20,6 +20,8 @@ export interface AudioProgressPillProps {
   badge?: string
   /** 重播模式下：宿主正在读这一条。 */
   speaking?: boolean
+  /** capsule = 设计稿 p4s2 的 .vc 语音胶囊（圆形播放钮 + 两根声纹行 + 等宽时间）；waveform = 听写条内的旧声纹。 */
+  presentation?: 'linear' | 'waveform' | 'capsule'
   /** 重播模式下的播放键动作。 */
   onReplay?: () => void
   /** 给了就显示右侧移除按钮。 */
@@ -30,6 +32,7 @@ export interface AudioProgressPillProps {
 
 /** 同一时刻只允许一条在响：开始播新的，先把其它条暂停。 */
 const live = new Set<() => void>()
+const waveformHeights: readonly number[] = [6, 11, 16, 9, 19, 14, 7, 17, 21, 12, 8, 18, 15, 10, 20, 13, 7, 16, 19, 11, 8, 15, 12, 9]
 
 function clock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00'
@@ -43,6 +46,7 @@ export function AudioProgressPill({
   durationSeconds,
   badge,
   speaking = false,
+  presentation = 'linear',
   onReplay,
   onRemove,
   testId,
@@ -183,9 +187,52 @@ export function AudioProgressPill({
   }
 
   const replaying = !url && speaking
+  const capsule = presentation === 'capsule'
+  const capsuleExpired = capsule && (unavailable || (!url && !onReplay)) && !playing && !replaying
+  if (capsule && capsuleExpired) {
+    // 设计稿 #p4s2 .vc.exp：声纹换成虚线，右侧直接写「语音已过期」。
+    return (
+      <div className="vc exp" data-testid={testId} role="group" aria-label={ariaLabel}>
+        <button type="button" className="vc-btn press" aria-label="语音已过期" disabled>
+          <VolumeX size={13} />
+        </button>
+        <i className="vc-dash" aria-hidden="true" />
+        <span className="vc-exp-txt">语音已过期</span>
+        <span className="sr-only">{title}</span>
+      </div>
+    )
+  }
+  if (capsule) {
+    const percent = Math.round(fraction * 100)
+    return (
+      <div className={'vc' + (playing || replaying ? ' playing' : '')} data-testid={testId} role="group" aria-label={ariaLabel}>
+        <button type="button" className="vc-btn press" aria-label={playing || replaying ? '暂停这段语音' : '播放这段语音'} onClick={toggle}>
+          {playing || replaying ? <Pause size={13} /> : <Play size={13} />}
+        </button>
+        <span className="vc-bars" role="img" aria-label="语音声纹" style={{ '--prog': fraction } as React.CSSProperties}
+          onClick={url ? onSeek as unknown as React.MouseEventHandler<HTMLSpanElement> : undefined}>
+          <span className="vc-row base" aria-hidden="true">
+            {waveformHeights.map((height, index) => <i key={index} style={{ height: `${height}px` }} />)}
+          </span>
+          <span className="vc-row lit" aria-hidden="true">
+            {waveformHeights.map((height, index) => <i key={index} style={{ height: `${height}px` }} />)}
+          </span>
+          <i className="vc-beam" aria-hidden="true" />
+        </span>
+        <span className="vc-tm" aria-live="polite">{`${clock(current)} / ${duration > 0 ? clock(duration) : '--:--'}`}</span>
+        {onRemove ? (
+          <button type="button" className="vc-btn press" aria-label="移除这段语音" onClick={onRemove}>
+            <X size={12} />
+          </button>
+        ) : null}
+        {badge ? <span className="vc-tm" aria-label={badge}>{badge}</span> : null}
+        <span className="sr-only">{title}（已播 {percent}%）</span>
+      </div>
+    )
+  }
   return (
     <div
-      className={'fy-audio-pill' + (playing || replaying ? ' is-playing' : '')}
+      className={'fy-audio-pill' + (playing || replaying ? ' is-playing' : '') + (url ? ' has-audio-file' : '') + (presentation === 'waveform' ? ' is-waveform' : '') + (unavailable ? ' is-unavailable' : '')}
       data-testid={testId}
       role="group"
       aria-label={ariaLabel}
@@ -216,8 +263,19 @@ export function AudioProgressPill({
           aria-label={playing || replaying ? '暂停这段语音' : '播放这段语音'}
           onClick={toggle}
         >
-          {playing || replaying ? <Pause size={13} /> : <Play size={13} />}
+          {unavailable && presentation === 'waveform' ? <VolumeX size={13} /> : playing || replaying ? <Pause size={13} /> : <Play size={13} />}
         </button>
+        {presentation === 'waveform' && (
+          <span className="fy-audio-pill-wave" role="img" aria-label="语音声纹">
+            <span className="fy-audio-pill-wave-base" aria-hidden="true">
+              {waveformHeights.map((height, index) => <i key={index} style={{ height: `${height}px` }} />)}
+            </span>
+            <span className="fy-audio-pill-wave-lit" aria-hidden="true" style={{ clipPath: `inset(0 ${100 - Math.round(fraction * 100)}% 0 0)` }}>
+              {waveformHeights.map((height, index) => <i key={index} style={{ height: `${height}px` }} />)}
+            </span>
+            <i className="fy-audio-pill-wave-beam" aria-hidden="true" style={{ left: `${Math.round(fraction * 100)}%` }} />
+          </span>
+        )}
         <span className="fy-audio-pill-title" title={title} aria-live="polite">
           {url && unavailable ? '语音已过期或无法播放' : title}
         </span>

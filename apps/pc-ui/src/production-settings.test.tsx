@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { ProductionSettings } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.useRealTimers() })
 
 function createSnapshot(overrides?: Partial<PcShellSnapshot['setup']>): PcShellSnapshot {
   return {
@@ -54,7 +54,7 @@ function createSnapshot(overrides?: Partial<PcShellSnapshot['setup']>): PcShellS
 }
 
 describe('生产设置页即时生效与二维码展示', () => {
-  it('移除保存按钮，点击主题与听写设置立即自动保存并支持展示平板二维码', () => {
+  it('移除保存按钮，点击主题与听写设置立即自动保存并保留设备操作', async () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
@@ -90,14 +90,18 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
 
     expect(screen.queryByRole('button', { name: '保存设置' })).toBeNull()
-    expect(screen.getByAltText('平板扫码连接二维码')).toBeTruthy()
-    expect(screen.getByText('已开 · 192.168.1.101:5188/')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '平板' }))
+    expect(screen.getByText('已连平板 · 0')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
+    expect(document.querySelectorAll('.p5-tcard')).toHaveLength(2)
 
-    fireEvent.click(screen.getByRole('button', { name: '日场' }))
+    fireEvent.click(screen.getByRole('button', { name: /日场/ }))
     expect(onThemePreview).toHaveBeenCalledWith(true)
     expect(sent.at(-1)).toMatchObject({ command: 'settings.save', payload: { lightTheme: true } })
+    await waitFor(() => expect(document.querySelector('.sc-under')).toBeNull())
 
-    fireEvent.click(screen.getByRole('button', { name: '手动按住/开关' }))
+    fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
+    fireEvent.click(screen.getByRole('button', { name: '手动按住开关' }))
     fireEvent.change(screen.getByLabelText('停顿分段阈值（毫秒）'), { target: { value: '1250' } })
     fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
     fireEvent.click(screen.getByRole('button', { name: '刷新' }))
@@ -124,7 +128,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     }
   })
 
-  it('阈值超范围时弹出提示且不自动提交保存', () => {
+  it('听写阈值滑块将低于最小值的输入限制为 300 毫秒', () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
@@ -136,10 +140,11 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
 
+    fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
     fireEvent.change(screen.getByLabelText('停顿分段阈值（毫秒）'), { target: { value: '200' } })
     fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
-    expect(screen.getByRole('alert').textContent).toContain('300 至 3000')
-    expect(sent.some(r => r.command === 'settings.save')).toBe(false)
+    expect(screen.getByLabelText('停顿分段阈值（毫秒）').getAttribute('min')).toBe('300')
+    expect(sent).toContainEqual(expect.objectContaining({ command: 'settings.save', payload: expect.objectContaining({ dictationVadSilenceMs: 300 }) }))
   })
 
   it('没有管理员时电脑仍可明确授权首台在线平板', () => {
@@ -169,6 +174,7 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
 
+    fireEvent.click(screen.getByRole('button', { name: '平板' }))
     fireEvent.click(screen.getByRole('button', { name: '设为管理员' }))
     expect(sent).toContainEqual({
       command: 'tablet.edit',
@@ -176,7 +182,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     })
   })
 
-  it('按设备展示在线、离线与多管理员授权列表，不渲染旧角色管理员开关', () => {
+  it('按设备展示在线、离线与多管理员授权列表，不渲染旧角色管理员开关', async () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
@@ -210,6 +216,7 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
 
+    fireEvent.click(screen.getByRole('button', { name: '平板' }))
     expect(screen.getByText('平板 A')).toBeTruthy()
     expect(screen.getByText('平板 B')).toBeTruthy()
     expect(screen.getByText('还没选角色')).toBeTruthy()
@@ -219,17 +226,118 @@ describe('生产设置页即时生效与二维码展示', () => {
     // 旧角色管理员 Toggle 不再渲染
     expect(screen.queryByRole('switch', { name: '管理员' })).toBeNull()
 
-    // 在线非管理员有「设为管理员」，在线管理员有「撤销」，离线管理员没有操作按钮（只剩 2 个操作按钮 + 1 个撤销全部）
+    // 在线非管理员有「设为管理员」，在线管理员须按住撤销，离线管理员没有操作按钮。
     fireEvent.click(screen.getByRole('button', { name: '设为管理员' }))
     expect(sent).toContainEqual({
       command: 'tablet.edit',
       payload: { operation: 'device-admin', row: 1, column: 0, desired: true },
     })
 
-    fireEvent.click(screen.getByRole('button', { name: '撤销' }))
+    const hold = screen.getByRole('button', { name: '按住撤销' })
+    vi.useFakeTimers()
+    fireEvent.pointerDown(hold)
+    await act(async () => { vi.advanceTimersByTime(899) })
+    expect(sent.some(req => req.command === 'tablet.edit' && req.payload.operation === 'device-admin' && req.payload.desired === false)).toBe(false)
+    await act(async () => { vi.advanceTimersByTime(1) })
     expect(sent).toContainEqual({
       command: 'tablet.edit',
       payload: { operation: 'device-admin', row: 0, column: 0, desired: false },
     })
+    vi.useRealTimers()
+  })
+
+  it('按分区导航切换到固定提示词查看器，展开后可复制行号源码', async () => {
+    const run = vi.fn(async () => true)
+    const snapshot = createSnapshot({ hostPrompt: '主持人第一行\n主持人第二行' })
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '提示词' }))
+    const prompt = screen.getByRole('button', { name: /主持开场与控场/ })
+    expect(prompt.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(prompt)
+    expect(screen.getByText('主持人第一行')).toBeTruthy()
+    expect(screen.getByText('01')).toBeTruthy()
+    fireEvent.click(prompt.closest('.p5-pitem')!.querySelector('.p5-vbar button')!)
+    expect(await screen.findByRole('button', { name: '已复制' })).toBeTruthy()
+    expect(writeText).toHaveBeenCalledWith('主持人第一行\n主持人第二行')
+  })
+
+  it('主持人试听时在同一行显示跳动声纹并调用真实试听命令', async () => {
+    const run = vi.fn(async () => true)
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={createSnapshot()} run={run} />
+      </TooltipProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: '试听' }))
+    expect(await screen.findByLabelText('试听中')).toBeTruthy()
+    expect(run).toHaveBeenCalledWith({ command: 'settings.preview-selected-voice', payload: { text: 'zh-CN-XiaoxiaoNeural' } })
+  })
+
+  it('模型选择器关闭时隐藏选项并支持键盘导航与 Esc 关闭', async () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
+    const snapshot = createSnapshot({
+      models: [
+        { id: 'claude/sonnet-5.5', provider: 'Claude CLI', label: 'Sonnet 5.5', availability: 'Available', supportedReasoningEfforts: ['medium'] },
+        { id: 'claude/opus-4.6', provider: 'Claude CLI', label: 'Opus 4.6', availability: 'Available', supportedReasoningEfforts: ['high'] },
+      ],
+    })
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>
+    )
+
+    const trigger = screen.getByRole('combobox', { name: '模型选择' })
+    const listbox = trigger.parentElement!.querySelector('[role="listbox"]')!
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(listbox.getAttribute('aria-hidden')).toBe('true')
+    expect(listbox.hasAttribute('inert')).toBe(true)
+
+    fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(listbox.getAttribute('aria-hidden')).toBe('false')
+    expect(listbox.hasAttribute('inert')).toBe(false)
+
+    fireEvent.keyDown(listbox, { key: 'Escape' })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(screen.getByRole('option', { name: 'Opus 4.6' }))
+    expect(sent).toContainEqual(expect.objectContaining({ command: 'settings.save', payload: expect.objectContaining({ modelId: 'claude/opus-4.6' }) }))
+  })
+
+  it('依赖诊断逐项走完进度并区分正常与未就绪结果', async () => {
+    vi.useFakeTimers()
+    const run = vi.fn(async () => true)
+    const snapshot = createSnapshot({ ocrPythonPath: 'C:/python.exe', mineruExecutable: '', dictationAvailable: false })
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    fireEvent.click(screen.getByRole('button', { name: '全部检查' }))
+    expect(screen.getByRole('button', { name: '检查中…' })).toBeTruthy()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(2200) })
+    expect(screen.getByRole('button', { name: '重新检查' })).toBeTruthy()
+    expect(screen.getByText('3 项正常 · 2 项需关注')).toBeTruthy()
+    expect(screen.getAllByText('正常')).toHaveLength(3)
+    expect(screen.getAllByText('未就绪')).toHaveLength(2)
+    vi.useRealTimers()
   })
 })

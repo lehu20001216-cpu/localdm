@@ -9,6 +9,7 @@ type HostTestHarness = {
     session?: Record<string, unknown>
     host?: Record<string, unknown>
     setup?: Record<string, unknown>
+  tablet?: Record<string, unknown>
   }) => void
   getCommands: () => Array<{ command: string; payload: Record<string, unknown> }>
 }
@@ -202,11 +203,12 @@ async function setupProductionMock(page: Page) {
 
     Object.defineProperty(window, '__parityHarness', {
       value: {
-        setSnapshot: (patch: { page?: 'library' | 'host' | 'settings' | 'wizard'; session?: Record<string, unknown>; host?: Record<string, unknown>; setup?: Record<string, unknown> }) => {
+        setSnapshot: (patch: { page?: 'library' | 'host' | 'settings' | 'wizard'; session?: Record<string, unknown>; host?: Record<string, unknown>; setup?: Record<string, unknown>; tablet?: Record<string, unknown> }) => {
           if (patch.page) state.page = patch.page
           if (patch.session) Object.assign(state.session, patch.session)
           if (patch.host) Object.assign(state.host, patch.host)
           if (patch.setup) Object.assign(state.setup, patch.setup)
+          if (patch.tablet) Object.assign(state.tablet, patch.tablet)
           emitSnapshot()
         },
         getCommands: () => commands.slice()
@@ -252,6 +254,35 @@ async function setupProductionMock(page: Page) {
             else if (req.command === 'nav.settings') state.page = 'settings'
             else if (req.command === 'wizard.open') state.page = 'wizard'
             else if (req.command === 'wizard.cancel') state.page = 'library'
+            else if (req.command === 'voice.toggle') {
+              if (!state.host.dictationProcessing && !state.host.isListening) {
+                state.host.isListening = true
+                state.host.dictationPartial = '请把地点甲的线索卡发给三号位。'
+              } else if (!state.host.dictationProcessing) {
+                state.host.isListening = false
+                state.host.dictationPartial = ''
+                state.host.dictationProcessing = true
+                emitSnapshot()
+                window.setTimeout(() => {
+                  state.host.dictationProcessing = false
+                  state.host.inputText = '请把地点甲的线索卡发给三号位。'
+                  emitSnapshot()
+                }, 900)
+              }
+            } else if (req.command === 'host.send') {
+              const payload = req.payload as { text: string }
+              state.host.messages.push({
+                id: `m${state.host.messages.length + 1}`,
+                author: '主持',
+                text: payload.text,
+                speechState: 'Done',
+                speechNote: '朗读完',
+                canReplay: true
+              })
+              state.host.inputText = ''
+              state.host.status = '就绪'
+              emitSnapshot()
+            }
             else if (req.command === 'voice.cancel') {
               state.host.isListening = false
               state.host.dictationPartial = ''
@@ -317,7 +348,11 @@ test('生产界面无可见未封装原生控件泄漏且离线资源零 404 仅
   await page.getByRole('button', { name: '剧本库', exact: true }).click()
   await page.getByRole('button', { name: '导入剧本', exact: true }).click()
   await expect(page.getByRole('heading', { name: '分清材料' })).toBeVisible()
-  await expect(page.getByRole('combobox', { name: '分类 1' })).toHaveAttribute('data-slot', 'select-trigger')
+  const catBtn = page.getByRole('button', { name: '角色本 · 一号位 分类' })
+  await expect(catBtn).toHaveAttribute('aria-expanded', 'false')
+  await catBtn.click()
+  await expect(page.getByRole('menu', { name: '角色本 · 一号位 分类选项' })).toBeVisible()
+  await catBtn.click()
   await assertCleanSurface()
   await page.getByRole('button', { name: '取消导入', exact: true }).click()
 
@@ -333,9 +368,14 @@ test('模型不可用或未选模型时的禁用态提示与交互保护', async
 
   const picker = page.getByRole('button', { name: '模型与思考档位' })
   await picker.click()
-  await expect(page.getByRole('menuitemradio', { name: /GPT-6 Luna/ })).toHaveCount(0)
-  await expect(page.getByRole('menuitemradio', { name: '极深' })).toHaveAttribute('aria-disabled', 'true')
-  await page.getByRole('menuitemradio', { name: '未选择模型' }).click()
+  await expect(page.getByRole('menuitem', { name: /GPT-6 Luna/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '极限' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({
+      setup: { modelId: 'none' }
+    })
+  })
   await expect(picker).toContainText('未选模型')
 
   const input = page.getByRole('textbox', { name: '主持输入' })
@@ -351,7 +391,8 @@ test('模型不可用或未选模型时的禁用态提示与交互保护', async
   expect(sentWithoutModel).toBe(false)
 
   await picker.click()
-  await page.getByRole('menuitemradio', { name: 'Sonnet 5.5' }).click()
+  await page.getByRole('menuitem', { name: /Sonnet 5\.5/ }).click()
+  await page.keyboard.press('Escape')
   await expect(sendBtn).toBeEnabled()
 
   await page.evaluate(() => {
@@ -393,19 +434,32 @@ test('听写中 isListening 与 dictationPartial 实时反馈、取消及结果�
     })
   })
 
-  const partial = page.locator('.fy-partial')
+  // 第七轮起听写条照设计稿 #p4s1：口语碎片在 .cmp-txt 里逐块浮现，状态在 .cmp-tag。
+  const partial = page.locator('.cmp-txt')
   await expect(partial).toBeVisible()
   await expect(partial).toHaveText('第一轮先搜哪一处')
   await expect(partial).toHaveAttribute('aria-live', 'polite')
-  await expect(page.locator('.fy-dictation-bar')).toContainText('正在聆听…')
-  await expect(page.getByRole('button', { name: '停止录音' })).toBeVisible()
-  const ringTransform = await page.locator('.fy-voice-hold.is-listening i').evaluate(el => (el as HTMLElement).style.transform)
-  expect(ringTransform).toContain('scale(')
-  expect(ringTransform).not.toBe('scale(1)')
+  await expect(page.locator('.cmp-tag')).toContainText('正在听写')
+  await expect(page.getByRole('button', { name: /听写中/ })).toBeVisible()
+  // 设计稿的麦克风脉冲是 CSS 动画（.listen .mic-btn::before → p4PulseRing），不是内联 transform。
+  const ringAnimations = await page.locator('.cmp-dict-acts .mic-btn').evaluate(el => {
+    const names: string[] = []
+    for (const pseudo of ['::before', '::after']) {
+      for (const animation of document.getAnimations()) {
+        const effect = animation.effect as KeyframeEffect | null
+        if (effect?.pseudoElement === pseudo && effect.target === el) {
+          const named = animation as Animation & { animationName?: string }
+          names.push(named.animationName ?? '')
+        }
+      }
+    }
+    return names
+  })
+  expect(ringAnimations).toEqual(['p4PulseRing', 'p4PulseRing'])
 
-  await page.getByRole('button', { name: '取消听写' }).click()
-  await expect(partial).toHaveCount(0)
-  await expect(page.locator('.fy-dictation-bar')).toHaveCount(0)
+  await page.getByRole('button', { name: '取消' }).click()
+  await expect(page.locator('.cmp-txt')).toBeHidden()
+  await expect(page.locator('.cmp-dict-acts')).toBeHidden()
   const cancelled = await page.evaluate(() =>
     (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness
       .getCommands()
@@ -422,6 +476,81 @@ test('听写中 isListening 与 dictationPartial 实时反馈、取消及结果�
   })
   await page.getByRole('button', { name: '填入听写结果' }).click()
   await expect(input).toHaveValue('草稿： 我先去钟楼看看')
+})
+
+test('整理后的听写结果填入并通过 host.send 回显到主持台', async ({ page }) => {
+  await setupProductionMock(page)
+  await page.getByRole('button', { name: '主持', exact: true }).click()
+
+  await page.getByRole('button', { name: '开始听写' }).click()
+  await page.getByRole('button', { name: '听写中 · 点击结束' }).click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness
+    .getCommands().filter(command => command.command === 'voice.toggle').length)).toBeGreaterThanOrEqual(2)
+  await expect(page.getByRole('button', { name: '填入听写结果' })).toBeVisible()
+
+  const input = page.getByRole('textbox', { name: '主持输入' })
+  await page.getByRole('button', { name: '填入听写结果' }).click()
+  await expect(input).toHaveValue('请把地点甲的线索卡发给三号位。')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+
+  await expect(page.getByTestId('current-subtitle')).toContainText('请把地点甲的线索卡发给三号位。')
+  const sent = await page.evaluate(() => (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness
+    .getCommands().find(command => command.command === 'host.send'))
+  expect(sent?.payload).toMatchObject({ text: '请把地点甲的线索卡发给三号位。' })
+})
+
+test('p4s5 窄窗场控把手与抽屉沿设计稿几何开合', async ({ page }) => {
+  await setupProductionMock(page)
+  await page.setViewportSize({ width: 900, height: 720 })
+  await page.getByRole('button', { name: '主持', exact: true }).click()
+  await page.evaluate(() => {
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness.setSnapshot({
+      tablet: {
+        running: true,
+        summary: '已加入 1 / 6',
+        status: '已开启',
+        error: null,
+        localUrl: '',
+        joinedRoles: ['一号位'],
+        addresses: [],
+        selectedAddress: null,
+        roles: [],
+        grantStatus: '',
+        floorQueue: ['一号位', '二号位'],
+        adminCount: 0,
+        qrCodeDataUrl: null,
+        devices: []
+      }
+    })
+  })
+
+  await expect(page.getByRole('button', { name: '展开场控抽屉' })).toBeVisible()
+  const script = page.locator('.script-stack .script')
+  const geometry = await script.evaluate(element => {
+    const style = getComputedStyle(element)
+    const rect = element.getBoundingClientRect()
+    const ancestors: Array<{ tag: string; className: string; width: number; x: number; position: string }> = []
+    let node: Element | null = element
+    while (node && ancestors.length < 8) {
+      const currentStyle = getComputedStyle(node)
+      const currentRect = node.getBoundingClientRect()
+      ancestors.push({ tag: node.tagName, className: typeof node.className === 'string' ? node.className : '', width: currentRect.width, x: currentRect.x, position: currentStyle.position })
+      node = node.parentElement
+    }
+    return { position: style.position, left: style.left, width: style.width, x: rect.x, rootClass: element.closest('.fy-host')?.className ?? '', ancestors }
+  })
+  expect(geometry.rootClass).toContain('is-narrow-drawer')
+  expect(geometry.position).toBe('absolute')
+  expect(geometry.left, JSON.stringify(geometry.ancestors)).toBe('450px')
+  expect(geometry.width).toBe('660px')
+  expect(geometry.x).toBeCloseTo(120, 0)
+  expect(await page.locator('.phase').evaluate(element => element.getBoundingClientRect().width)).toBe(900)
+
+  await page.getByRole('button', { name: '展开场控抽屉' }).click()
+  const drawer = page.getByTestId('host-control-drawer')
+  await expect(page.getByRole('complementary', { name: '场控抽屉' })).toBeVisible()
+  await page.getByRole('button', { name: /场控（1 项待发）/ }).click()
+  await expect(drawer).toHaveAttribute('aria-hidden', 'true')
 })
 
 test('流式生成与朗读状态反馈及独立停止入口', async ({ page }) => {
@@ -459,53 +588,43 @@ test('流式生成与朗读状态反馈及独立停止入口', async ({ page }) 
   expect(commands).toContain('voice.stop-reading')
 })
 
-test('剧本库看原件 Dialog 居中无常驻 transform 且角色详情与公开信息可见', async ({ page }) => {
+test('剧本库原件右侧玻璃侧板与角色详情共享元素交互可见', async ({ page }) => {
   await setupProductionMock(page)
+  await page.getByTestId('shelf-book-1').click()
   const trigger = page.getByRole('button', { name: '看原件', exact: true })
   await expect(trigger).toBeVisible()
   await trigger.click()
 
-  const dialog = page.getByRole('dialog', { name: '剧本原件' })
-  await expect(dialog).toBeVisible()
-
-  const positionerStyles = await page.locator('[data-slot="dialog-positioner"]').evaluate(el => {
-    const s = getComputedStyle(el)
-    return { position: s.position, display: s.display, alignItems: s.alignItems, justifyContent: s.justifyContent }
-  })
-  expect(positionerStyles).toEqual({
-    position: 'fixed',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center'
-  })
-
-  const transform = await dialog.evaluate(el => getComputedStyle(el).transform)
-  expect(transform).toBe('none')
-
-  const box = (await dialog.boundingBox())!
+  const sheet = page.getByTestId('shelf-detail')
+  await expect(sheet).toBeVisible()
+  await page.waitForTimeout(700)
+  const box = (await sheet.boundingBox())!
   const vp = page.viewportSize()!
-  expect(Math.abs(box.x + box.width / 2 - vp.width / 2)).toBeLessThanOrEqual(2)
-  expect(Math.abs(box.y + box.height / 2 - vp.height / 2)).toBeLessThanOrEqual(2)
+  expect(box.x).toBe(vp.width - 18 - 640)
+  expect(box.y).toBe(66)
+  expect(box.width).toBe(640)
+  expect(box.height).toBe(vp.height - 84)
+  expect(await sheet.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).isIdentity)).toBe(true)
 
-  await expect(dialog).toContainText('示例剧目一')
-  await expect(dialog).toContainText('本机剧本库')
-  await expect(dialog).toContainText('公开资料预览')
-  await expect(dialog).toContainText('合成测试剧目简介：用于校验公开资料展示。')
+  await expect(sheet).toContainText('示例剧目一')
+  await expect(sheet).toContainText('本机剧本库')
+  await expect(sheet).toContainText('合成测试剧目简介：用于校验公开资料展示。')
 
-  await dialog.getByRole('tab', { name: '角色' }).click()
-  await expect(dialog.getByTestId('preview-role')).toHaveCount(6)
-  const firstRole = dialog.getByTestId('preview-role').first()
+  const tabs = sheet.getByRole('tablist', { name: '剧本详情分区' })
+  await tabs.getByRole('tab', { name: '角色' }).click()
+  await expect(sheet.locator('.preview-role')).toHaveCount(6)
+  const firstRole = sheet.locator('.preview-role').first()
   await firstRole.click()
-  await expect(dialog.getByTestId('role-detail')).toBeVisible()
-  await expect(dialog.getByTestId('role-detail')).toContainText('一号位')
-  await expect(dialog.getByTestId('role-detail')).toContainText('公开角色设定示例')
-  await dialog.getByRole('button', { name: '返回角色列表' }).click()
+  const roleDetail = sheet.locator('.rdetail.on')
+  await expect(roleDetail).toBeVisible()
+  await expect(roleDetail).toContainText('一号位')
+  await expect(roleDetail).toContainText('暂无已授权介绍')
+  await sheet.getByRole('button', { name: '角色列表' }).click()
   await expect(firstRole).toBeFocused()
 
-  await dialog.getByRole('tab', { name: '流程' }).click()
-  await expect(dialog.getByTestId('preview-phase')).toHaveCount(7)
+  await tabs.getByRole('tab', { name: '流程' }).click()
+  await expect(sheet.getByTestId('preview-phase')).toHaveCount(7)
 
-  await page.keyboard.press('Escape')
-  await expect(dialog).toHaveCount(0)
-  await expect(trigger).toBeFocused()
+  await sheet.getByRole('button', { name: '收起详情' }).click()
+  await expect(sheet).toHaveAttribute('aria-hidden', 'true')
 })

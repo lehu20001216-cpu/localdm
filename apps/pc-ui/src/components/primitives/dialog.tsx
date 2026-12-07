@@ -5,6 +5,7 @@ import * as React from "react"
 import { cn } from "./utils"
 import { XIcon } from "lucide-react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
+import { overlayContainer, useOverlayRoot } from "./overlay-root"
 
 import { Button } from "../ui"
 
@@ -56,8 +57,9 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const root = useOverlayRoot()
   return (
-    <DialogPortal data-slot="dialog-portal">
+    <DialogPortal data-slot="dialog-portal" container={overlayContainer(root)}>
       <DialogOverlay />
       <div
         data-slot="dialog-positioner"

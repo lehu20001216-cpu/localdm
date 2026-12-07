@@ -118,6 +118,23 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public bool IsRunning => _server is not null;
     public IReadOnlyList<string> FloorQueue => _server is null ? [] : _server.Services.GetRequiredService<TabletFloorQueue>()
         .Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.Select(r => r.DisplayName).ToArray();
+    public bool AdvanceFloorQueue()
+    {
+        if (_server is not { } server || _floorQueue is null) return false;
+        var generation = server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+        if (_floorQueue.Read(generation).Roles.Length == 0) return false;
+        _floorQueue.Change(generation, "skip");
+        return true;
+    }
+    public bool PrioritizeFloorRole(string displayName)
+    {
+        if (_server is not { } server || _floorQueue is null || string.IsNullOrWhiteSpace(displayName)) return false;
+        var generation = server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+        var role = _floorQueue.Read(generation).Roles.FirstOrDefault(r => r.DisplayName == displayName);
+        if (role is null) return false;
+        _floorQueue.Change(generation, "select", role);
+        return true;
+    }
     public TabletRole? CurrentPrioritySpeaker => _server is null || _floorQueue is null
         ? null
         : _floorQueue.Read(_server.Services.GetRequiredService<TabletSpikeState>().ContentGeneration).Roles.FirstOrDefault();

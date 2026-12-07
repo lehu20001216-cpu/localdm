@@ -53,9 +53,10 @@ describe('主持台私密提交进度', () => {
     const sent = renderHost(snapshot)
 
     expect(screen.getByText('秘密抉择')).toBeVisible()
-    expect(screen.getByText('已提交 2/2 人')).toBeVisible()
-    expect(screen.getByText('达成后可发：M1')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: '揭晓并让 DM 播报' }))
+    expect(screen.getByRole('group', { name: '秘密抉择，已提交 2 / 2 人' })).toBeVisible()
+    expect(screen.getAllByTestId('submission-dot').filter(el => el.classList.contains('on'))).toHaveLength(2)
+    expect(screen.getByText('达成后可发：M1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '揭晓' }))
     expect(sent).toContainEqual({
       command: 'session.reveal-submission',
       payload: { submissionId: 'secret-choice' },
@@ -67,7 +68,8 @@ describe('主持台私密提交进度', () => {
       allCollected: false, revealed: false, unlockMaterialIds: ['M1'],
     }]
     renderHost(snapshot)
-    expect(screen.getByText('已提交 1/2 人')).toBeVisible()
-    expect(screen.queryByRole('button', { name: '揭晓并让 DM 播报' })).toBeNull()
+    expect(screen.getByRole('group', { name: '秘密抉择，已提交 1 / 2 人' })).toBeVisible()
+    expect(screen.getAllByTestId('submission-dot').filter(el => el.classList.contains('on'))).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '揭晓' })).toBeNull()
   })
 })

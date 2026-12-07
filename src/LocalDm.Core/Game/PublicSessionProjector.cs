@@ -8,7 +8,10 @@ namespace LocalDm.Core.Game;
 /// </summary>
 public static class PublicSessionProjector
 {
-    public static PublicSessionProjection Project(ScriptPackage package, Session session)
+    public static PublicSessionProjection Project(ScriptPackage package, Session session) =>
+        Project(package, session, DateTimeOffset.UtcNow);
+
+    public static PublicSessionProjection Project(ScriptPackage package, Session session, DateTimeOffset now)
     {
         var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId)
                     ?? package.Phases.FirstOrDefault()
@@ -42,6 +45,9 @@ public static class PublicSessionProjector
             PlayerCount = package.PlayerCount,
             State = session.State.ToString(),
             Revision = session.Revision,
+            ElapsedActiveSeconds = session.ElapsedActiveSeconds,
+            ActiveSinceUtc = session.ActiveSinceUtc,
+            ElapsedSeconds = SessionClock.ElapsedSeconds(session, now),
             VoteRoundSequence = session.VoteRoundSequence,
             CurrentPhase = new PublicPhaseView
             {

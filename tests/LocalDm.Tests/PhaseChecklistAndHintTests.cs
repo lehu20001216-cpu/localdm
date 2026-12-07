@@ -689,10 +689,14 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
 
         Assert.True(host.HasUndispatchedPrivateAudio);
+        Assert.Contains("只给 role-1：待发送 · 已听完 0/1", host.PrivateAudioProgressText, StringComparison.Ordinal);
         Assert.Equal(1, await host.DispatchPhasePrivateAudioAsync(ct));
         // 幂等：再点一次不重发。
         Assert.False(host.HasUndispatchedPrivateAudio);
         Assert.Equal(0, await host.DispatchPhasePrivateAudioAsync(ct));
+        Assert.Contains("只给 role-1：已送达 · 已听完 0/1", host.PrivateAudioProgressText, StringComparison.Ordinal);
+        host.SetPrivateAudioReceiptSource(cueId => cueId == "act1-private" ? ["role-1"] : []);
+        Assert.Contains("只给 role-1：已送达 · 已听完 1/1", host.PrivateAudioProgressText, StringComparison.Ordinal);
         Assert.Single(pusher.Messages);
         Assert.DoesNotContain(fixture.Bus.Published, cue =>
             cue.Target.Contains("act1-role-1", StringComparison.OrdinalIgnoreCase)
@@ -760,6 +764,34 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         Assert.NotNull(receipt);
         await WaitUntilAsync(() => !fixture.Host.IsBusy);
         Assert.Contains(fixture.Host.Messages, m => m.Text == "PC 端触发的轻提示。");
+    }
+
+    [Fact]
+    public async Task Pc_session_label_counts_active_time_and_freezes_while_paused()
+    {
+        var package = TwoActPackage();
+        using var fixture = await CreateHostFixtureAsync(package, autoRead: false, startSession: false);
+        var shell = new ShellViewModel(
+            new LibraryViewModel(Path.Combine(_root, "packages")),
+            new SetupViewModel(new SettingsStore(Path.Combine(_root, "settings.json"), _root), fixture.Gateway, fixture.Tts, fixture.Director),
+            fixture.Host);
+        var router = new PcShellCommandRouter(shell);
+        var ct = TestContext.Current.CancellationToken;
+
+        await fixture.Host.Session.ExecuteAsync(GameCommandType.Start);
+        await WaitUntilAsync(() => !fixture.Host.IsBusy);
+        Assert.Equal("0:00", router.Snapshot().Session.Label);
+        await WaitUntilAsync(() => router.Snapshot().Session.Label == "0:01");
+
+        await fixture.Host.Session.ExecuteAsync(GameCommandType.Pause);
+        await WaitUntilAsync(() => !fixture.Host.IsBusy);
+        var pausedLabel = router.Snapshot().Session.Label;
+        await Task.Delay(1100, ct);
+        Assert.Equal(pausedLabel, router.Snapshot().Session.Label);
+
+        await fixture.Host.Session.ExecuteAsync(GameCommandType.Resume);
+        await WaitUntilAsync(() => !fixture.Host.IsBusy);
+        await WaitUntilAsync(() => router.Snapshot().Session.Label != pausedLabel);
     }
 
     [Fact]

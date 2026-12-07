@@ -126,6 +126,15 @@ public sealed class TabletFloorQueue
                 case "lower" when role is not null:
                     changed |= _roles.RemoveAll(r => r.RoleId == role.RoleId) > 0;
                     break;
+                case "select" when role is not null:
+                    var selectedIndex = _roles.FindIndex(r => r.RoleId == role.RoleId);
+                    if (selectedIndex > 0)
+                    {
+                        _roles.RemoveAt(selectedIndex);
+                        _roles.Insert(0, role);
+                        changed = true;
+                    }
+                    break;
                 case "done" when role is not null && _roles.Count > 0 && _roles[0].RoleId == role.RoleId:
                 case "skip" when _roles.Count > 0:
                     _roles.RemoveAt(0);

@@ -1,0 +1,341 @@
+/* 第七轮外壳：设计与 app 之间的接缝（app 侧补充，设计稿原文在 src/styles/design.generated.css）。
+ *
+ * 设计稿的舞台是固定 1152×720 画布，规则里到处是画布绝对坐标。app 的窗口可缩放（默认 1200×800，
+ * 最小 320×220），所以按第七轮补充裁决用锚边布局：
+ *   - 外壳（.dg-bar / .dg-host）不再是一块 1152×720 的画布，而是一块填满窗口的局部；
+ *   - 设计稿区块的 left/right/top/bottom 数值照搬（离哪条边近就锚哪条边），固定宽高照搬；
+ *   - 夹在中间、没有设计稿数值的 app 补充元素（状态条、补充卡、留白）按锚边落位。
+ * 视口等于 1152×720 时，本文件里的锚边数值与设计稿的画布坐标逐像素重合。
+ *
+ * 本文件只放「舞台框」与 app 补充元素的位置；设计稿同名的区块（.topbar/.flow/.ctrl/.phase/
+ * .script/.composer/.log）全部由 design.generated.css 提供，这里一条都不重写。
+ */
+
+/* ---------- 外壳帧 ---------- */
+/* .dg 在 app 里是「按设计稿画的一块」，不是画布：几何交还窗口。 */
+.dg.dg-bar,
+.dg.dg-host {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: 100%;
+  height: 100%;
+  transform: none;
+  overflow: hidden;
+  background: none;
+  font-size: inherit;
+  user-select: auto;
+  -webkit-user-select: auto;
+}
+
+/* 顶栏：设计稿 .topbar 是绝对贴在舞台顶上的 52px 条。 */
+.dg.dg-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 52px;
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+  /* 拖动窗口：整条顶栏可拖，里面能点的元素单独排除。 */
+  app-region: drag;
+  -webkit-app-region: drag;
+}
+.dg.dg-bar .topbar button,
+.dg.dg-bar .topbar input,
+.dg.dg-bar .topbar select,
+.dg.dg-bar .topbar textarea,
+.dg.dg-bar .topbar .win,
+.dg.dg-bar .topbar [role="button"],
+.dg.dg-bar .topbar [data-slot="select-trigger"] {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+/* 设计稿 #p4s2 .topbar .pill.on（本局记录打开时亮起来的那颗胶囊）。 */
+.dg-bar .topbar .pill.on {
+  border-color: color-mix(in srgb, var(--brass) 60%, transparent);
+  color: var(--brass);
+  background: color-mix(in srgb, var(--brass) 12%, transparent);
+}
+/* 设计稿 .win 是一串字符；app 要能点，所以里面是真的按钮，字形与间距照设计稿。 */
+.dg-bar .topbar .ctr { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-bar .topbar .app-actions { flex: 0 0 auto; gap: 14px; }
+.dg-bar .topbar .pill { white-space: nowrap; flex: 0 0 auto; }
+/* 设计稿顶栏胶囊没有任何过渡（`all.src.html` L75 `.stage .topbar .pill` 只给 padding/border/radius），
+   而 app 的 `.fy-pill` 带 `transition: border-color, color, background-color`，
+   于是顶栏任何一个胶囊的状态/悬停/禁用一变就多出一条设计稿没有的补间（p4s2 实拍 1 条 color）。 */
+.dg-bar .topbar .pill { transition: none; }
+.dg-bar .topbar .win { display: inline-flex; align-items: center; white-space: nowrap; flex: 0 0 auto; }
+.dg-bar .topbar .win > button {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.dg-bar .topbar .win > button:hover { color: var(--ink); }
+
+/* 设计稿的顶栏是绝对贴在舞台顶上的，不再占布局：只有真渲染了 .topbar 的外壳才需要把主区让下 52px；
+   旧的原型外壳（app-bar 仍在流里）保持原样，不然会重复让位、主区矮 52px。 */
+.app-shell > .app-main,
+.app-shell .world-live > .app-main {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.app-shell:has(> .dg-bar) > .app-main,
+.app-shell .world-live:has(> .dg-bar) > .app-main {
+  padding-top: var(--chrome-height);
+}
+/* 主持台的舞台占满整个窗口（含顶栏那 52px），区块按设计稿画布坐标锚边。 */
+.app-shell:has(> .app-main > .fy-host) > .app-main,
+.app-shell .world-live:has(> .app-main > .fy-host) > .app-main,
+.app-shell .world-dim:has(> .app-main > .fy-host) > .app-main {
+  position: absolute;
+  inset: 0;
+  flex: none;
+  padding-top: 0;
+}
+
+/* ---------- 主持台舞台 ---------- */
+.dg.dg-host {
+  display: block;
+}
+.dg-host .fy-host-main {
+  position: absolute;
+  inset: 0;
+}
+.dg-host .fy-stage-wrap {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+}
+/* 台词区的滚动框退成一块满舞台的定位框：设计稿的 .script 自己有画布坐标。 */
+.dg-host .fy-stage-scroll {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+/* p4s5 的 main-wrap 覆盖窄舞台；旧 p3 滚动框的 660px 内容宽度不能当成画布宽度。 */
+.app-shell .fy-host.dg-host.is-narrow-drawer .fy-stage-scroll { width: auto; padding: 0; }
+/* p4s5 centers the phase across the full narrow stage, not the legacy chapter max-width. */
+.dg-host.is-narrow-drawer .phase { max-width: none; }
+/* 设计稿 p3/p4 的 .phase 都是 800px 宽（#p4s2 是 left:380/right:20 两端锚定）；
+   app 旧的 .fy-chapter 上限 680px 会让标题中心偏左 60px，按设计稿放开。 */
+.dg-host .phase { max-width: none; }
+/* #p4s1 输入条照设计稿画布坐标（#p4s1 .composer{left:120px;width:560px;bottom:106px}）；
+   同一份输入条组件在 p4s2–p4s7 仍是 150/500/110，所以用听写态专属的状态类与逐字 span 作限定，不写死场景属性。 */
+.dg.dict .composer,
+.dg.polished .composer,
+.dg .composer:has(.cmp-txt .clean-ch) { left: 120px; width: 560px; bottom: 106px; }
+/* 只带状态类的包装层（.dict/.listen/.polish、.script-stack）：不参与布局，
+   子元素直接以舞台为包含块，坐标就是设计稿的画布坐标。 */
+.dg-host .dg.dg-local.dg-state,
+.dg-host .dg-state {
+  position: static;
+  width: auto;
+  height: auto;
+  display: block;
+  overflow: visible;
+  transform-style: flat;
+}
+/* p4s6 暗号数字格复用设计稿 .dg 类名，只取动画与尺寸，不继承舞台背景。 */
+.dg-host .dgs > .dg {
+  background: none;
+  user-select: auto;
+  -webkit-user-select: auto;
+}
+
+/* 虚拟键盘弹起时把贴底的输入条整块抬起来：设计稿的 bottom 是画布坐标，不能改，
+   用 margin-bottom 加键盘内衬高度（绝对定位元素设了 bottom 再加 margin-bottom 就是往上让）。 */
+/* 虚拟键盘弹起时 .app-shell 已有 padding-bottom: var(--kb-inset) 收窄舞台高度，输入栏按 bottom 锚边即可贴在键盘上方。 */
+.dg-host .fy-composer-dock > .fy-audio-pill { margin-bottom: var(--kb-inset, 0px); }
+
+/* 输入条与它上面那颗「刚录好的语音」胶囊：设计稿没有胶囊（app 既有元素），放在输入条上方。 */
+.dg-host .fy-composer-dock {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: auto;
+  pointer-events: none;
+}
+.dg-host .fy-composer-dock > * { pointer-events: auto; }
+.dg-host .fy-composer-dock > .fy-audio-pill {
+  position: absolute;
+  left: 120px;
+  bottom: 168px;
+  width: 560px;
+}
+
+/* app 补充元素：设计稿里没有，按锚边落位，避免和设计稿区块重叠。 */
+.dg-host .fy-stage-wrap > .fy-host-status {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 176px;
+  margin: 0 auto;
+  width: min(660px, calc(100% - 80px));
+}
+.dg-host .fy-stage-wrap > .fy-propose {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 232px;
+  margin: 0 auto;
+  width: min(660px, calc(100% - 80px));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+/* 阅本倒计时的环形主视觉（设计稿 #p3s2 .ring-hero 原文几何）。 */
+.dg-host .p3-countdown-hero {
+  position: absolute;
+  left: 0;
+  top: 64px;
+  width: 800px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* p4s7 已分发按钮从 .cta 切为 .ghost 后保持同宽同底对齐；.mat-block 展平以复用 .ctrl 的 gap。 */
+.dg.has-private-audio .mat-block { display: contents; }
+/* 设计稿 #p4s5 的打开抽屉模糊只作用在内容层（`all.src.html` L2130 `#p4s5.drawer-open .main-wrap`），
+   顶栏是它的兄弟节点、始终保持清晰；app 把 `main-wrap` 复用到了顶栏上
+   （`<div className="dg dg-local dg-bar is-narrow-drawer"><header className="app-bar topbar main-wrap">`），
+   于是顶栏也吃到 `.dg.is-narrow-drawer .main-wrap{transition:filter .5s}`，每开/合一次都多出一条 filter 补间。 */
+.dg-bar.is-narrow-drawer .topbar.main-wrap,
+.dg-host .topbar.main-wrap { filter: none; }
+/* 日场那条（`design.generated.css` L209）带 `html[data-theme="light"]`，权重更高，需同形覆盖。 */
+html[data-theme="light"] .dg-bar.is-narrow-drawer .topbar.main-wrap { filter: none; }
+/* p4s5 抽屉内设备名与管理员标记保持同行（避免被 p4s4 的 flex-direction:column 覆盖）。 */
+.dg.is-narrow-drawer .drawer .auth-nm { flex-direction: row; }
+/* 基准态右栏 .ctrl 照设计稿为普通块级（p4s4/p4s6/p4s7 在 design.generated.css 另有 flex 定义），
+   同时把基准态标题 h3 / 座位 / 材料行对齐设计稿 .ctrl（不改 DOM 结构）。 */
+.dg-host .ctrl.fy-drawer { display: block; }
+/* 设计稿 all.src.html L2100 / L2160 / L2192：`#p4s4/#p4s6/#p4s7 .ctrl{display:flex;flex-direction:column;gap}`。
+   生成侧 `.dg.has-* .ctrl` 与上面这条同权重（0,3,0），而 stage.css 后加载 → 会被压成 block，
+   于是 `.ctrl .cta{margin-top:auto}`（L2189/L2228）失效、右栏各项按 block 折叠排。这里只对本棒三个场景提权重还原。 */
+.dg-host.has-speaker-queue .ctrl.fy-drawer,
+.dg-host.has-private-progress .ctrl.fy-drawer,
+.dg-host.has-private-audio .ctrl.fy-drawer { display: flex; flex-direction: column; }
+.dg-host .ctrl.fy-drawer h3 {
+  margin: 0 0 10px;
+  font-weight: 400;
+  font-size: 11px;
+  line-height: 1.6;
+  letter-spacing: .25em;
+  color: var(--ink3);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.dg-host .ctrl.fy-drawer .fy-seats { margin-bottom: 16px; }
+.dg-host .ctrl.fy-drawer .fy-clue { font-size: 13px; padding: 9px 0; }
+.dg.has-private-audio .ctrl > .ghost.press { margin-top: auto; width: 100%; height: 38px; }
+
+/* ---------- 窄窗口：不重叠、不截断 ---------- */
+/* 900px 以下左右两列挤不下：场控/记录改由抽屉承担，舞台只留中列。 */
+/* 关闭态的目录不运行脉冲动画，避免与底栏当前节点脉冲重复采样。 */
+.dg-host .fy-phase-directory:not(.open) .fy-directory-items li[aria-current=step] .p3-directory-node > b {
+  animation: none;
+}
+
+@container (max-width: 900px) {
+  .dg-host .fy-stage-wrap > .fy-chapter,
+  .dg-host .p3-countdown-hero {
+    left: 0;
+    right: 0;
+    width: auto;
+    padding: 0 24px;
+  }
+  .dg-host .phase {
+    left: 0;
+    right: 0;
+    width: auto;
+    padding: 0 24px;
+  }
+  .dg-host .script {
+    left: 24px;
+    right: 24px;
+    width: auto;
+  }
+  .dg-host .composer {
+    left: 24px;
+    right: 24px;
+    width: auto;
+  }
+  .dg-host .fy-composer-dock > .fy-audio-pill {
+    left: 24px;
+    right: 24px;
+    width: auto;
+  }
+  .dg-host .is-narrow-hidden { display: none; }
+}
+
+/* 620px 以下：设计稿 30px 的台词与 70px 的页边已经放不下，按可读性下限收一档。 */
+@container (max-width: 620px) {
+  .dg-host .phase,
+  .dg-host .p3-countdown-hero { top: 60px; }
+  .dg-host .script { top: 176px; }
+  .dg-host .composer { bottom: 96px; }
+  .dg-host .fy-composer-dock > .fy-audio-pill { bottom: 156px; }
+}
+
+/* p3s1（frags/p3.html L45-57）：圆桌光环与开局底栏 7 节点依次画出。 */
+.dg-host.is-session-running .p3-round-table-rim {
+  opacity: .95;
+  animation: p3-rim-glow 2.4s ease-in-out infinite;
+}
+.dg-host.is-prepared:not(.is-session-running) .flow {
+  opacity: 0;
+  transform: translateY(24px);
+  pointer-events: none;
+}
+.dg-host .flow {
+  transition: opacity .5s, transform .6s cubic-bezier(.2,.8,.2,1);
+}
+.dg-host.is-prepared:not(.is-session-running) .flow .rail .ln,
+.dg-host .flow.is-launch-draw:not(.is-launch-drawn) .rail .ln {
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: none;
+}
+.dg-host .flow .rail .ln {
+  transform-origin: left;
+  transform: scaleX(1);
+  transition: transform .85s cubic-bezier(.4,0,.2,1);
+}
+.dg-host.is-prepared:not(.is-session-running) .flow .rail .node,
+.dg-host .flow.is-launch-draw .rail .node:not(.drawn) {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition: none;
+}
+.dg-host .flow.is-launch-draw .rail .node.drawn {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition: opacity .35s, transform .45s cubic-bezier(.3,1.4,.45,1), color .4s;
+  transition-delay: 0ms;
+}
+/* 关闭态的目录不运行脉冲动画，避免与底栏当前节点脉冲重复采样。 */
+.dg-host .fy-phase-directory:not(.open) .fy-directory-items li[aria-current=step] .p3-directory-node > b {
+  animation: none;
+}
+
+@container (max-width: 900px) {
+  .dg-host .more-menu {
+    left: auto;
+    right: 24px;
+  }
+}

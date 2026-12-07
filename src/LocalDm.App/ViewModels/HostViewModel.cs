@@ -2195,7 +2195,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 var label = string.IsNullOrWhiteSpace(cue.TriggerNote) ? cue.CueId : cue.TriggerNote;
                 var played = _privateAudioPlayedRoles?.Invoke(cue.CueId) ?? [];
                 var done = played.Count(role => string.Equals(role, cue.TargetRoleId, StringComparison.Ordinal));
-                return $"{label}：已听完 {(done > 0 ? 1 : 0)}/1";
+                var delivered = IsPrivateAudioDispatched(session.SessionId, phase?.PhaseId ?? string.Empty, cue);
+                return $"{label}：{(delivered ? "已送达" : "待发送")} · 已听完 {(done > 0 ? 1 : 0)}/1";
             }));
         }
     }
@@ -4279,19 +4280,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var records = await store.ReadSecretSubmissionsAsync(session.SessionId, phaseId, CancellationToken.None);
         var phase = package.Phases.FirstOrDefault(item => item.PhaseId == phaseId);
         var progress = phase?.Submissions?.Select(prompt =>
-        {
-            var rows = records.Where(record => record.SubmissionId == prompt.SubmissionId).ToArray();
-            var count = rows.Select(record => record.RoleId).Distinct(StringComparer.Ordinal).Count();
-            var required = prompt.RequiredCount ?? package.PlayerCount;
-            return new PhaseSubmissionProgress(
-                prompt.SubmissionId,
-                prompt.Title,
-                count,
-                required,
-                count >= required,
-                rows.Any(record => record.Revealed),
-                prompt.UnlockMaterialIds ?? []);
-        }).ToArray() ?? [];
+            PhaseSubmissionProgress.FromRecords(prompt, records, package.PlayerCount, package.Roles)).ToArray() ?? [];
 
         DispatchToUi(() =>
         {

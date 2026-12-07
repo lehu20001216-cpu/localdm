@@ -23,7 +23,7 @@ test('真实品牌资源与双主题材质层级在五类页面保持一致', as
     await page.getByRole('button', {name:'剧本库',exact:true}).click()
     await expect(page.locator('.project-list')).toHaveCSS('border-top-width','1px')
     await page.getByRole('button', {name:'导入',exact:true}).click()
-    await expect(page.locator('.wizard-main')).toBeVisible()
+    await expect(page.locator('[data-testid="p2-stage"] .work')).toBeVisible()
     await page.getByRole('button', {name:'取消导入'}).click()
   }
 })

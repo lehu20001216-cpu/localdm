@@ -265,6 +265,26 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
+    public void Host_can_prioritize_a_queued_role_and_advance_removes_the_current_speaker()
+    {
+        var floor = new TabletFloorQueue();
+        var a = new TabletRole("a", "甲");
+        var b = new TabletRole("b", "乙");
+        var c = new TabletRole("c", "丙");
+        floor.Change(1, "raise", a);
+        floor.Change(1, "raise", b);
+        floor.Change(1, "raise", c);
+
+        floor.Change(1, "select", c);
+        Assert.Equal(new[] { "c", "a", "b" }, floor.Read(1).Roles.Select(role => role.RoleId));
+
+        floor.Change(1, "skip");
+        Assert.Equal(new[] { "a", "b" }, floor.Read(1).Roles.Select(role => role.RoleId));
+        floor.Change(1, "select", new TabletRole("missing", "无"));
+        Assert.Equal(new[] { "a", "b" }, floor.Read(1).Roles.Select(role => role.RoleId));
+    }
+
+    [Fact]
     public void Tablet_recording_lease_keeps_the_gate_at_forty_six_seconds_and_expires_after_seventy()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-12-01T12:00:00Z"));

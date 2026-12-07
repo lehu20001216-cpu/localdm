@@ -4,7 +4,7 @@ export const emptyCommands=[
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.release','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.check-voices','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
-  'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
+  'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open','tablet.floor-next',
   'voice.toggle','voice.cancel','voice.stop-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
 ] as const
 export type EmptyCommand=typeof emptyCommands[number]
@@ -22,10 +22,11 @@ export type PcActionRequest=
   |{command:'wizard.edit';payload:PcWizardEdit}
   |{command:'settings.preview-selected-voice';payload:{text:string}}
   |{command:'settings.toggle-mic-test';payload:{device:string}}
+  |{command:'tablet.floor-select';payload:{roleName:string}}
   |{command:'tablet.edit';payload:{operation:'address'|'release-role'|'admin'|'grant'|'clear-admins'|'device-admin';row:number;column:number;desired:boolean}}
 export type PcAction={command:string;label:string;enabled:boolean}
 export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
-export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[]}
+export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[];choiceResults?:{label:string;count:number}[];passcodes?:{roleIndex:number;code:string}[]}
 export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[]}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
@@ -59,7 +60,10 @@ const object=(fields:Record<string,Validator>):Validator=>v=>{
 const action=object({command:str,label:str,enabled:bool})
 const phase=object({number:int,title:str,isCurrent:bool,isPast:bool,status:str})
 const sessionFields={hasSession:bool,sessionId:nullable(str),revision:int,state:str,label:str,title:str,phaseTitle:str,guidance:str,status:str,statusIsSuccess:bool,phases:array(phase),conditions:array(str),pendingMaterials:array(str),releasedMaterials:array(str),revealedText:nullable(str),restartWarning:nullable(str),actions:array(action)}
-const submissionProgress=object({submissionId:str,title:str,submittedCount:int,requiredCount:int,allCollected:bool,revealed:bool,unlockMaterialIds:array(str)})
+const submissionProgress=strictObject(
+  {submissionId:str,title:str,submittedCount:int,requiredCount:int,allCollected:bool,revealed:bool,unlockMaterialIds:array(str)},
+  {choiceResults:array(object({label:str,count:int})),passcodes:array(object({roleIndex:int,code:str}))}
+)
 const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress)})
 const messageAudio=object({kind:x=>x==='recording'||x==='replay',label:str,url:str,durationSeconds:num})
 const messageFields={id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool}

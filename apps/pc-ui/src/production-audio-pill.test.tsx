@@ -127,8 +127,9 @@ describe('生产主持台单行语音胶囊', () => {
     const pill = screen.getByTestId('log-audio-m2')
     expect(pill.textContent).toContain('甲 的原声')
     expect(pill.textContent).toContain('0:13')
-    const slider = within(pill).getByRole('slider')
-    expect(slider).toHaveAttribute('aria-valuemax', '13')
+    // 设计稿的语音胶囊没有进度滑块（#p4s2 .vc 只有播放钮 + 声纹 + 等宽时间），
+    // 跳转靠点声纹条本身；这里只验时长刻度是真的。
+    expect(pill.querySelectorAll('.vc-row i').length).toBeGreaterThan(0)
 
     fireEvent.click(within(pill).getByRole('button', { name: '播放这段语音' }))
     expect(play).toHaveBeenCalled()
@@ -146,7 +147,7 @@ describe('生产主持台单行语音胶囊', () => {
       openLog()
       const pill = within(screen.getByTestId('log-audio-expired'))
       fireEvent.click(pill.getByRole('button', { name: '播放这段语音' }))
-      expect(await pill.findByText('语音已过期或无法播放')).toBeVisible()
+      expect(await pill.findByText('语音已过期')).toBeVisible()
     } finally {
       play.mockRestore()
     }
@@ -161,7 +162,8 @@ describe('生产主持台单行语音胶囊', () => {
 
     const composer = within(screen.getByTestId('composer'))
     const clip = screen.getByTestId('dictation-clip')
-    expect(composer.getByTestId('dictation-clip')).toBeVisible()
+    // 语音胶囊在设计稿里挂在输入条外侧（.fy-composer-dock 里、.composer 之外），所以不再从 composer 里取。
+    expect(screen.getByTestId('dictation-clip')).toBeVisible()
     expect(clip.textContent).toContain('刚录好的语音')
     expect(clip.textContent).toContain('0:07')
     expect(within(clip).getByRole('button', { name: '播放这段语音' })).toBeVisible()

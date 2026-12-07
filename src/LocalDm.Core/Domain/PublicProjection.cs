@@ -99,6 +99,11 @@ public sealed record PublicSessionProjection
 
     public required int Revision { get; init; }
 
+    /// <summary>当前会话计时器状态；不包含私有剧本内容。</summary>
+    public long ElapsedActiveSeconds { get; init; }
+    public DateTimeOffset? ActiveSinceUtc { get; init; }
+    public long ElapsedSeconds { get; init; }
+
     public int VoteRoundSequence { get; init; }
 
     public required PublicPhaseView CurrentPhase { get; init; }

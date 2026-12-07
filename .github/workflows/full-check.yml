@@ -63,6 +63,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: parity 开关只准减不准增
+        working-directory: .
+        run: node scripts/check-parity-flags.mjs
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint

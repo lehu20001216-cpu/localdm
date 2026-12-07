@@ -23,6 +23,12 @@ public sealed record Session
     /// <summary>从 0 开始，每次成功提交恰加 1。</summary>
     public required int Revision { get; init; }
 
+    /// <summary>已累计的非暂停时长（整秒）。</summary>
+    public long ElapsedActiveSeconds { get; init; }
+
+    /// <summary>当前运行片段的开始时刻；暂停或结束时为空。</summary>
+    public DateTimeOffset? ActiveSinceUtc { get; init; }
+
     public required IReadOnlyList<string> ReleasedMaterialIds { get; init; }
 
     /// <summary>

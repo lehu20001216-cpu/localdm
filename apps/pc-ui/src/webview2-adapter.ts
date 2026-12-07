@@ -8,7 +8,7 @@ export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsi
 export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number}>
 export type PcIntroStatus='confirmed'|'pending'|'missing'
 export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;description:string|null;status:PcIntroStatus;imageUrl:string|null;sources:readonly PcIntroSource[]}>
-export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[]}>
+export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];clueSources?:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[]}>
 export type PcSourceThumbnail=Readonly<{dataUrl:string}>
 export type PcConfirmIntroInput=Readonly<{package:PcPackageKey;kind:'synopsis'|'role';roleId:string;text:string;clearImage:boolean}>
 type Command='library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'library.select'|'state.get'|PcActionRequest['command']
@@ -44,12 +44,17 @@ function isPreview(o:unknown):o is PcLibraryPreview{
 function isIntroStatus(s:unknown):s is PcIntroStatus{return s==='confirmed'||s==='pending'||s==='missing'}
 function isIntroSource(s:unknown):s is PcIntroSource{return own(s,['fileId','fileName','pageNumber'])&&text(s.fileId)&&text(s.fileName)&&integer(s.pageNumber)&&s.pageNumber>=1}
 function isIntroReview(o:unknown):o is PcLibraryIntroReview{
-  return own(o,['key','synopsisText','synopsisStatus','synopsisSources','roles'])&&
-    isKey(o.key)&&nullableText(o.synopsisText)&&isIntroStatus(o.synopsisStatus)&&
-    Array.isArray(o.synopsisSources)&&o.synopsisSources.every(isIntroSource)&&
-    Array.isArray(o.roles)&&o.roles.every(r=>own(r,['roleId','displayName','description','status','imageUrl','sources'])&&
-      text(r.roleId)&&text(r.displayName)&&nullableText(r.description)&&isIntroStatus(r.status)&&nullableText(r.imageUrl)&&
-      Array.isArray(r.sources)&&r.sources.every(isIntroSource))
+  if(typeof o!=='object'||o===null||Array.isArray(o))return false
+  const r=o as Record<string,unknown>
+  const required=['key','synopsisText','synopsisStatus','synopsisSources','roles']
+  const optional=['clueSources']
+  if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
+  if(Object.hasOwn(r,'clueSources')&&(!Array.isArray(r.clueSources)||!r.clueSources.every(isIntroSource)))return false
+  return isKey(r.key)&&nullableText(r.synopsisText)&&isIntroStatus(r.synopsisStatus)&&
+    Array.isArray(r.synopsisSources)&&r.synopsisSources.every(isIntroSource)&&
+    Array.isArray(r.roles)&&r.roles.every(role=>own(role,['roleId','displayName','description','status','imageUrl','sources'])&&
+      text(role.roleId)&&text(role.displayName)&&nullableText(role.description)&&isIntroStatus(role.status)&&nullableText(role.imageUrl)&&
+      Array.isArray(role.sources)&&role.sources.every(isIntroSource))
 }
 function isSourceThumbnail(o:unknown):o is PcSourceThumbnail{return own(o,['dataUrl'])&&text(o.dataUrl)&&o.dataUrl.startsWith('data:image/')}
 function validateContext(context:PcContext){

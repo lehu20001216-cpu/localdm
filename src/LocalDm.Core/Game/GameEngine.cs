@@ -11,7 +11,10 @@ public static class GameEngine
     /// <summary>
     /// 计算一次命令的新会话状态。不合法时抛 DomainRuleException，且调用方不得产生事件。
     /// </summary>
-    public static Session Apply(Session current, ScriptPackage package, GameCommand command)
+    public static Session Apply(Session current, ScriptPackage package, GameCommand command) =>
+        Apply(current, package, command, DateTimeOffset.UtcNow);
+
+    public static Session Apply(Session current, ScriptPackage package, GameCommand command, DateTimeOffset now)
     {
         command.Validate();
         current.ValidateBindings(package.PackageId, package.Version, package.ManifestHash);
@@ -23,13 +26,13 @@ public static class GameEngine
 
         var next = command.Type switch
         {
-            GameCommandType.Start => Start(current, package),
+            GameCommandType.Start => Start(current, package, now),
             GameCommandType.Advance => Advance(current, package),
             GameCommandType.ReleaseMaterials => ReleaseMaterials(current, package, command),
             GameCommandType.SubmitVoteSummary => SubmitVoteSummary(current, package, command),
-            GameCommandType.Reveal => Reveal(current, package),
-            GameCommandType.Pause => Pause(current),
-            GameCommandType.Resume => Resume(current, package),
+            GameCommandType.Reveal => Reveal(current, package, now),
+            GameCommandType.Pause => Pause(current, now),
+            GameCommandType.Resume => Resume(current, package, now),
             GameCommandType.Complete => Complete(current, package),
             GameCommandType.RevertPhase => RevertPhase(current, package),
             _ => throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "未知命令类型。"),
@@ -39,7 +42,7 @@ public static class GameEngine
         return next with { Revision = current.Revision + 1 };
     }
 
-    private static Session Start(Session current, ScriptPackage package)
+    private static Session Start(Session current, ScriptPackage package, DateTimeOffset now)
     {
         if (package.Validation != PackageValidationState.Ready)
         {
@@ -53,7 +56,7 @@ public static class GameEngine
 
         var first = package.Phases.FirstOrDefault()
                     ?? throw new DomainRuleException(DomainErrorCode.NOT_READY, "剧本包没有阶段。");
-        return current with
+        return SessionClock.Start(current, now) with
         {
             State = SessionState.Playing,
             CurrentPhaseId = first.PhaseId,
@@ -251,7 +254,7 @@ public static class GameEngine
         return package.Phases.Count(p => p.IsVotePhase) == 1;
     }
 
-    private static Session Reveal(Session current, ScriptPackage package)
+    private static Session Reveal(Session current, ScriptPackage package, DateTimeOffset now)
     {
         if (current.State is not SessionState.Playing)
         {
@@ -275,20 +278,20 @@ public static class GameEngine
             }
         }
 
-        return current with { State = SessionState.Revealed, ResumeState = null };
+        return SessionClock.Stop(current, now) with { State = SessionState.Revealed, ResumeState = null };
     }
 
-    private static Session Pause(Session current)
+    private static Session Pause(Session current, DateTimeOffset now)
     {
         if (current.State is not (SessionState.Playing or SessionState.Revealed))
         {
             throw new DomainRuleException(DomainErrorCode.PHASE_CONDITION_UNMET, "当前状态不能暂停。");
         }
 
-        return current with { State = SessionState.Paused, ResumeState = current.State };
+        return SessionClock.Pause(current, now) with { State = SessionState.Paused, ResumeState = current.State };
     }
 
-    private static Session Resume(Session current, ScriptPackage package)
+    private static Session Resume(Session current, ScriptPackage package, DateTimeOffset now)
     {
         if (current.State != SessionState.Paused)
         {
@@ -298,9 +301,13 @@ public static class GameEngine
         current.ValidateBindings(package.PackageId, package.Version, package.ManifestHash);
 
         // 恢复先前的状态（Playing 或 Revealed），不能覆盖揭秘状态
-        return current with
+        var resumedState = current.ResumeState ?? SessionState.Playing;
+        var resumed = resumedState == SessionState.Playing
+            ? SessionClock.Resume(current, now)
+            : current with { ActiveSinceUtc = null };
+        return resumed with
         {
-            State = current.ResumeState ?? SessionState.Playing,
+            State = resumedState,
             ResumeState = null,
         };
     }

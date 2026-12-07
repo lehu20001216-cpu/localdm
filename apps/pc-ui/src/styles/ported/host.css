@@ -1,0 +1,136 @@
+/* 主持台（设计稿 p3/p4 组）照搬来的样式。
+ *
+ * 规则文本来自 `docs/ui-redesign/_work/all.src.html` 的 `#p4s1` / `#p3s6` 两段原文，只做了三件事：
+ *   1) 场景根 `#p4s1` → `.dg`（app 用状态类选，不用场景名）；
+ *   2) 去掉画布几何（position/left/width/bottom/height 这类舞台绝对定位），位置交给 app 自己的弹性外壳：
+ *      设计稿的舞台是固定 1152×720 画布，app 的窗口是可缩放的（默认 1200×800，可缩到 320×220），
+ *      照搬绝对坐标会在非设计尺寸下错位，所以几何留在 `styles.css` 的 `.fy-host` 布局里。
+ *   3) 补了 app 真实数据才需要的几处（textarea 本体、填入按钮、提示文字），都在文件末尾并标了「app 补充」。
+ *
+ * 数值不准改：src/design-literal-guard.test.ts 要求本目录里的颜色 / 时长 / 贝塞尔曲线都能在设计稿原文里找到。
+ */
+
+/* app 里的 .dg 只是一块「按设计稿画」的局部，不是固定画布：几何与背景交还外壳。 */
+.dg.dg-local {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: auto;
+  height: auto;
+  transform: none;
+  overflow: visible;
+  background: none;
+  font-size: inherit;
+  user-select: auto;
+  -webkit-user-select: auto;
+}
+
+/* ---------- 输入条（#p3s6 / #p4s3 / #p4s1 .composer 原文，去画布几何） ---------- */
+.dg .composer { left: 150px; width: 500px; bottom: 110px; border-radius: 999px; display: flex; align-items: center; padding: 0 6px 0 20px; gap: 8px; color: var(--ink3); font-size: 13px; }
+.dg .composer > span { flex: 1; }
+.dg .composer .ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb,var(--ink) 7%,transparent); color: var(--ink2); }
+.dg .composer .send { background: var(--brass); color: var(--on-brass); }
+/* 基准态（非听写态）禁用 #p4s1 的 height 过渡，避免暂停恢复（p4s3）等状态切换时触发多余 height 补间；
+   仅在听写态（.is-dictating）启用 #p4s1 原文（L2022）的 48px/26px 与高度过渡。 */
+/* 基准态（非听写态）恢复设计稿常态 .composer（500×46px, bottom:110px, border-radius:999px），避免被 design.generated.css 的 #p4s1 48px/560px 覆盖；
+   用 :where(...) 保持 (0,2,0) 低权重，不盖掉 .is-logged / .has-speaker-queue / .is-narrow-drawer / .dict。 */
+.dg .composer:where(.dg-state:not(.is-dictating) > .composer) { left: 150px; width: 500px; bottom: 110px; border-radius: 999px; flex-direction: row; align-items: center; padding: 0 6px 0 20px; transition: none; }
+.dg .composer:where(.dg-host:not(.has-drawer) .dg-state:not(.is-dictating) > .composer) { height: 46px; }
+.dg.dg-state.is-dictating > .composer { flex-direction: column; align-items: stretch; justify-content: flex-end; padding: 0; height: 48px; border-radius: 26px; transition: height .48s cubic-bezier(.3,1.3,.45,1), border-color .35s, box-shadow .4s; }
+.dg.dg-state.is-dictating.dict > .composer { height: 104px; border-color: color-mix(in srgb,var(--brass) 45%,transparent); box-shadow: 0 20px 50px -18px rgba(0,0,0,.65), 0 0 0 1px color-mix(in srgb,var(--brass) 25%,transparent); }
+/* 非听写态下，右栏 .ctrl 按钮（如「发地点甲的卡」）在暂停/恢复切换禁用态时不跑设计稿没有的 opacity 过渡。 */
+.dg-host:not(.is-dictating) .ctrl .ui-button:not(.fy-reveal-cta):not(.fy-vote-reveal-button) { transition: transform .28s cubic-bezier(.3,1.7,.5,1), background .2s, box-shadow .25s; }
+.dg-host .ctrl .ui-button.fy-reveal-cta { transition: none; }
+.dg .cmp-top { display: flex; align-items: center; gap: 10px; padding: 12px 18px 4px; min-height: 46px; opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .4s; pointer-events: none; }
+.dg.dict .cmp-top { opacity: 1; transform: none; pointer-events: auto; }
+.dg .cmp-txt { flex: 1; font-size: 15px; line-height: 1.5; color: var(--ink2); transition: filter .45s cubic-bezier(.2,.8,.2,1), opacity .4s, letter-spacing .45s, color .45s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dg .cmp-txt .tok { display: inline-block; opacity: 0; transform: translateY(5px); animation: p4TokIn .35s cubic-bezier(.2,.8,.2,1) forwards; margin-right: 4px; }
+.dg.polish .cmp-txt { filter: blur(7px); opacity: .28; letter-spacing: .14em; }
+.dg.polished .cmp-txt { filter: blur(0); opacity: 1; letter-spacing: .03em; color: var(--ink); }
+.dg .cmp-txt .clean-ch { display: inline-block; opacity: 0; filter: blur(6px); transform: translateY(3px); animation: p4CharSet .38s cubic-bezier(.2,.8,.2,1) forwards; }
+.dg .cmp-tag { font-size: 11px; letter-spacing: .14em; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb,var(--brass) 16%,transparent); color: var(--brass); flex: none; }
+.dg .cmp-bot { height: 48px; display: flex; align-items: center; padding: 0 6px 0 20px; gap: 8px; flex: none; }
+.dg.dict .cmp-bot { padding: 0 8px 0 10px; }
+/* 非听写态：设计稿的 .composer 是扁的一行（span + .ic + .ic.send 直接做子元素），app 多了 .cmp-top/.cmp-bot 两层定位壳。
+   场景级规则（如 .dg.is-narrow-drawer .composer、.dg.is-paused .composer）会把 align-items 收回 center，
+   内层壳就会跟着收成内容宽，麦克风与发送按钮跑到输入条中间；所以非听写态把壳铺满并去掉自身内边距。
+   锚定在听写包装层本身（.dg.dg-state），否则外层舞台的 .dg 祖先会让规则在 dict 态仍然生效。 */
+.dg.dg-state:not(.dict) > .composer > .cmp-bot { width: 100%; }
+.dg.dg-state:not(.dict):not(.polished) > .composer:not(:has(.cmp-txt .clean-ch)) > .cmp-bot { padding: 0; }
+/* 非听写态的 .cmp-top 不占位（设计稿这一幕没有这块），但不能 display:none：
+   设计稿的 .cmp-top 有 opacity/transform 过渡，听写一开始就要跑，元素必须先是一个盒子。 */
+.dg.dg-state:not(.dict):not(.polished) > .composer:not(:has(.cmp-txt .clean-ch)) > .cmp-top { min-height: 0; height: 0; padding: 0; overflow: hidden; }
+.dg .cmp-idle-hint { flex: 1; color: var(--ink3); font-size: 13px; }
+.dg.dict .cmp-idle-hint, .dg.dict .cmp-idle-acts { display: none; }
+.dg .cmp-idle-acts { display: flex; align-items: center; gap: 8px; }
+.dg .cmp-dict-acts { display: none; flex: 1; align-items: center; gap: 12px; }
+.dg.dict .cmp-dict-acts { display: flex; }
+.dg .mic-btn { position: relative; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--brass); color: var(--on-brass); flex: none; }
+.dg .mic-btn::before, .dg .mic-btn::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 1.5px solid var(--brass); opacity: 0; pointer-events: none; }
+.dg.listen .mic-btn::before { animation: p4PulseRing 1.6s ease-out infinite; }
+.dg.listen .mic-btn::after { animation: p4PulseRing 1.6s .8s ease-out infinite; }
+.dg .wave-live { flex: 1; display: flex; align-items: center; justify-content: center; gap: 3px; height: 24px; }
+.dg .wave-live i,
+.dg-host .dg.dg-state .wave-live i { position: static; width: 3px; border-radius: 3px; background: var(--brass); height: 4px; opacity: .45; transition: opacity .3s; }
+.dg.listen .wave-live i,
+.dg-host .dg.dg-state.listen .wave-live i { opacity: .92; animation: p4WaveLive .75s ease-in-out infinite; }
+.dg.polish .wave-live i, .dg.polished .wave-live i,
+.dg-host .dg.dg-state.polish .wave-live i, .dg-host .dg.dg-state.polished .wave-live i { height: 4px !important; opacity: .35; animation: none; }
+.dg .cancel-btn { height: 32px; padding: 0 14px; font-size: 12px; flex: none; }
+
+/* #p4s5 .drawer .q-strip .ghost 原文来自设计稿内联样式。 */
+.dg.is-narrow-drawer .drawer .q-strip .ghost { height: 28px; padding: 0 10px; font-size: 11px; }
+
+/* ---------- 输入条里的「…」菜单按钮（#p3s6 .composer .more 原文） ---------- */
+.dg .composer .more { position: relative; cursor: pointer; transition: background .25s, color .25s; }
+.dg.open .composer .more { background: color-mix(in srgb,var(--brass) 22%,transparent); color: var(--brass); }
+.dg .composer .more i { position: absolute; top: 5px; right: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--warn); }
+
+/* ---------- app 补充（设计稿里没有的元素，真实交互才需要） ---------- */
+/* 设计稿的 .cmp-idle-hint 是 span，app 必须是真 textarea 才能打字；外观按设计稿 13px/ink3 走。 */
+.dg .composer .cmp-input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  line-height: inherit;
+  padding: 0;
+  resize: none;
+  min-height: 20px;
+  max-height: 76px;
+  field-sizing: content;
+}
+.dg .composer .cmp-input::placeholder { color: var(--ink3); }
+.dg .composer .cmp-input:focus-visible { outline: none; }
+/* 「填入听写结果」：设计稿在整理完成后自动发出，app 保留「人工确认后填入输入框」的既有交互。 */
+.dg .cmp-fill { height: 28px; padding: 0 12px; font-size: 12px; flex: none; }
+.dg .cmp-hint { position: absolute; left: 20px; bottom: -18px; font-size: 11px; color: var(--ink3); letter-spacing: .08em; }
+.dg.dict .cmp-hint { display: none; }
+
+/* ---------- 台词区（#p4s1 / #sB 的 .script .old .plr .who .now .voice 原文） ---------- */
+.dg .script { text-align: center; }
+.dg .old { color: var(--ink3); opacity: .55; font-size: 14px; margin: 0 0 10px; -webkit-mask: linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent); }
+.dg .plr { font-size: 15px; color: var(--ink2); margin: 0 0 22px; }
+.dg .who { color: var(--brass); margin-right: 8px; font-size: 13px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb,var(--brass) 14%,transparent); }
+.dg .now { font-size: 30px; line-height: 1.75; letter-spacing: .06em; margin: 0; min-height: 106px; text-wrap: balance; }
+/* 设计稿 #sB 的逐字墨水只作用于句内的字 span；app 的朗读光标 `.fy-caret` 是自己加的，不该吃这条动画。 */
+.dg .now span:not(.fy-caret) { display: inline-block; opacity: 0; filter: blur(8px); transform: translateY(6px); animation: b1pc_ink .55s cubic-bezier(.2,.8,.3,1) forwards; }
+.dg .now .hl { color: var(--brass); }
+.dg .voice { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 16px; color: var(--ink3); font-size: 12px; letter-spacing: .2em; transition: opacity .5s; }
+.dg .voice .bars { display: flex; gap: 3px; align-items: center; height: 18px; }
+.dg .voice .bars i { width: 3px; border-radius: 2px; background: var(--brass); height: 4px; animation: b1pc_bar 1s ease-in-out infinite; }
+.dg .voice.idle { opacity: .35; }
+.dg .voice.idle i { animation: none; height: 3px; }
+
+/* app 补充：设计稿 p4 组的 .now 里 .hl 是一段普通行内文字（`#p4s1 .now .hl` 只改颜色），
+   不该跟着逐字 span 变成不可断行的行内块，否则整句会在 .hl 两侧硬换行。 */
+.dg .now .hl { display: inline; }
+
+/* app 补充：测试与读屏要一个整句容器（设计稿的 .now 里只有逐字 span），它自己不再做浮现动画。 */
+.dg .now > span.is-current { display: inline; opacity: 1; filter: none; transform: none; animation: none; }
+
+/* p3s1/p3s3 设计稿原文精确时长 .55s（无对应 --dur-550 变量） */
+.p3-empty-state { transition: opacity .45s, transform .55s cubic-bezier(.2, .8, .2, 1); }
+.p3-start-book { transition: transform .85s cubic-bezier(.25, 1.25, .4, 1), opacity .55s; }
+.fy-phase-directory.catalog { transition: opacity .45s cubic-bezier(.2, .8, .2, 1), transform .55s cubic-bezier(.25, 1.25, .4, 1); }

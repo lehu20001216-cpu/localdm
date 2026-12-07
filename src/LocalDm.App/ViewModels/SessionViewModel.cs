@@ -233,6 +233,8 @@ public sealed class SessionViewModel : ObservableObject
                 State = Enum.TryParse<SessionState>(projection.State, out var state) ? state : SessionState.Prepared,
                 CurrentPhaseId = projection.CurrentPhase.PhaseId,
                 Revision = projection.Revision,
+                ElapsedActiveSeconds = projection.ElapsedActiveSeconds,
+                ActiveSinceUtc = projection.ActiveSinceUtc,
                 VoteRoundSequence = projection.VoteRoundSequence,
                 ReleasedMaterialIds = projection.ReleasedMaterialIds,
                 VoteSummaryPhaseId = projection.VoteSummaryPhaseId,

@@ -5,6 +5,7 @@ import * as React from "react"
 import { cn } from "./utils"
 import { XIcon } from "lucide-react"
 import * as SheetPrimitive from "@radix-ui/react-dialog"
+import { overlayContainer, useOverlayRoot } from "./overlay-root"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -54,8 +55,9 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  const root = useOverlayRoot()
   return (
-    <SheetPortal>
+    <SheetPortal container={overlayContainer(root)}>
       <SheetOverlay />
       <SheetPrimitive.Content
         data-slot="sheet-content"

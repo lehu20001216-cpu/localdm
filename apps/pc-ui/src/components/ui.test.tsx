@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { Button, Choice, Hint, Status, Toggle } from './ui'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { Button, Choice, Hint, HoldButton, SegmentedControl, Status, Toggle } from './ui'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './primitives/dialog'
 
 afterEach(cleanup)
@@ -65,5 +65,42 @@ describe('通用无障碍与 Dialog 定位', () => {
     expect(positioner.className).toContain('justify-center')
     expect(content.className).not.toContain('translate-x-')
     expect(content.className).not.toContain('translate-y-')
+  })
+})
+
+describe('共用按住与分段控件', () => {
+  it('分段控件报告当前选项并把用户选择交给调用方', () => {
+    const onChange = vi.fn()
+    render(
+      <SegmentedControl
+        label="主题"
+        value="night"
+        options={[{ value: 'night', label: '夜场' }, { value: 'day', label: '日场' }]}
+        onChange={onChange}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: '夜场' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: '日场' }))
+    expect(onChange).toHaveBeenCalledWith('day')
+  })
+
+  it('按住时间未满时松开会取消，按满才执行确认', () => {
+    vi.useFakeTimers()
+    const onConfirm = vi.fn()
+    render(<HoldButton durationMs={900} onHoldComplete={onConfirm}>退回上一环</HoldButton>)
+    const button = screen.getByRole('button', { name: '退回上一环' })
+
+    fireEvent.pointerDown(button, { button: 0, pointerId: 1 })
+    vi.advanceTimersByTime(899)
+    expect(onConfirm).not.toHaveBeenCalled()
+    fireEvent.pointerUp(button, { button: 0, pointerId: 1 })
+    vi.advanceTimersByTime(900)
+    expect(onConfirm).not.toHaveBeenCalled()
+
+    fireEvent.pointerDown(button, { button: 0, pointerId: 2 })
+    vi.advanceTimersByTime(900)
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
   })
 })

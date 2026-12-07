@@ -1,11 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcAction, PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 function createHostSnapshot(actions: PcAction[], isBusy = false): PcShellSnapshot {
   return {
@@ -151,6 +154,9 @@ describe('生产主持台常驻输入框', () => {
     const snapshot = createHostSnapshot([], true)
     snapshot.host.isSpeaking = true
     snapshot.host.dictationAvailable = true
+    snapshot.host.messages = [
+      { id: 'm-speaking', author: '主持', text: '正在朗读的主持内容。', speechState: 'Speaking', speechNote: '', canReplay: false },
+    ]
     const { sent } = renderHost(snapshot)
 
     const strip = within(screen.getByRole('group', { name: '主持人正在朗读' }))
@@ -171,10 +177,13 @@ describe('生产主持台常驻输入框', () => {
 
     const composer = within(screen.getByTestId('composer'))
     expect(screen.queryByRole('group', { name: '主持人正在朗读' })).not.toBeInTheDocument()
-    expect(composer.getByRole('button', { name: '语音输入' })).toBeVisible()
+    expect(composer.getByRole('button', { name: '开始听写' })).toBeVisible()
     expect(composer.getByRole('button', { name: '发送' })).toBeVisible()
     expect(composer.queryByText('上下文 41%')).not.toBeInTheDocument()
-    expect(openComposerMenu().getByText('上下文 41%')).toBeVisible()
+    const menu = openComposerMenu()
+    expect(menu.getByText('上下文用量')).toBeVisible()
+    expect(menu.getByText('41%')).toBeVisible()
+    expect(menu.getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', '41')
   })
 
   it('28 环常态只显示五段丝线，可展开完整目录且沿用推进命令', () => {
@@ -186,8 +195,8 @@ describe('生产主持台常驻输入框', () => {
     const { sent } = renderHost(snapshot)
     const timeline = within(screen.getByRole('navigation', { name: '流程章节' }))
     expect(timeline.getAllByTestId('phase-rail-segment')).toHaveLength(5)
-    expect(timeline.getByText('‹ 测试环节 13')).toBeVisible()
-    const toggle = timeline.getByRole('button', { name: /测试环节 14.*14 \/ 28/ })
+    expect(timeline.getByText('测试环节 13', { selector: '.fy-step-prev' })).toBeVisible()
+    const toggle = timeline.getByRole('button', { name: '打开全剧目录 · 14 / 28' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(timeline.queryByRole('region', { name: '全部环节目录' })).toBeNull()
 
@@ -206,7 +215,8 @@ describe('生产主持台常驻输入框', () => {
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
   })
 
-  it('存在 session.revert 时点击上一环先弹确认窗，确认后再发回退指令', () => {
+  it('存在 session.revert 时按住流程节点 0.9 秒先弹确认窗，按住确认后再发回退指令', async () => {
+    vi.useFakeTimers()
     const snapshot = createHostSnapshot([])
     snapshot.session.phases = Array.from({ length: 4 }, (_, index) => ({
       number: index + 1, title: `测试环节 ${index + 1}`, isCurrent: index === 1, isPast: index < 1, status: '',
@@ -217,11 +227,31 @@ describe('生产主持台常驻输入框', () => {
     ]
     const { sent } = renderHost(snapshot)
     const timeline = within(screen.getByRole('navigation', { name: '流程章节' }))
-    fireEvent.click(timeline.getByRole('button', { name: '‹ 测试环节 1' }))
+    const currentNode = timeline.getByRole('button', { name: /第 2 环：测试环节 2/ })
     expect(sent).toEqual([])
-    expect(screen.getByRole('dialog')).toHaveTextContent('确定退回到「测试环节 1」吗？')
+    // 按住不足 0.9 秒松手：不弹窗、不发命令
+    fireEvent.pointerDown(currentNode, { button: 0, pointerId: 1 })
+    act(() => vi.advanceTimersByTime(600))
+    fireEvent.pointerUp(currentNode, { button: 0, pointerId: 1 })
+    act(() => vi.advanceTimersByTime(600))
+    expect(sent).toEqual([])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // 按满 0.9 秒：弹确认窗，窗口里还要再按住才回退
+    fireEvent.pointerDown(currentNode, { button: 0, pointerId: 2 })
+    act(() => vi.advanceTimersByTime(900))
+    const revertDialog = screen.getByRole('dialog')
+    expect(revertDialog).toHaveTextContent('测试环节 2')
+    expect(revertDialog).toHaveTextContent('测试环节 1')
+    expect(revertDialog).toHaveTextContent('所有平板一起切回')
+    expect(sent).toEqual([])
 
-    fireEvent.click(screen.getByRole('button', { name: '确认退回' }))
+    const hold = within(revertDialog).getByRole('button', { name: '按住退回' })
+    fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
+    await act(async () => {
+      vi.advanceTimersByTime(900)
+      await Promise.resolve()
+    })
     expect(sent).toContainEqual({ command: 'session.revert', payload: {} })
+    vi.useRealTimers()
   })
 })

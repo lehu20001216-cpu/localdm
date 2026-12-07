@@ -1,0 +1,1975 @@
+{
+  "generator": "docs/ui-redesign/parity/tools/spec/gen-pc.mjs",
+  "map": "docs/ui-redesign/parity/tools/spec/pc-map.json",
+  "specDir": "docs/ui-redesign/parity/spec",
+  "counts": {
+    "colors": 27,
+    "numeric": 100,
+    "pinned": 11
+  },
+  "colors": {
+    "--bg": {
+      "night": {
+        "value": "#1B0A0E",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--bg"
+        }
+      },
+      "day": {
+        "value": "#F3ECE2",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--bg"
+        }
+      }
+    },
+    "--deep": {
+      "night": {
+        "value": "#12060A",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--deep"
+        }
+      },
+      "day": {
+        "value": "#E9DFD2",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--deep"
+        }
+      }
+    },
+    "--glow": {
+      "night": {
+        "value": "#3A121B",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--glow"
+        }
+      },
+      "day": {
+        "value": "#FFF8EC",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--glow"
+        }
+      }
+    },
+    "--panel": {
+      "night": {
+        "value": "#2A1016",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--panel"
+        }
+      },
+      "day": {
+        "value": "#FFFBF5",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--panel"
+        }
+      }
+    },
+    "--high": {
+      "night": {
+        "value": "#3A1820",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--high"
+        }
+      },
+      "day": {
+        "value": "#EADCCB",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--high"
+        }
+      }
+    },
+    "--ink": {
+      "night": {
+        "value": "#F6EBDD",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--ink"
+        }
+      },
+      "day": {
+        "value": "#2A1517",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--ink"
+        }
+      }
+    },
+    "--ink2": {
+      "night": {
+        "value": "#CDB9A8",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--ink2"
+        }
+      },
+      "day": {
+        "value": "#5E4740",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--ink2"
+        }
+      }
+    },
+    "--ink3": {
+      "night": {
+        "value": "#9A8274",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--ink3"
+        }
+      },
+      "day": {
+        "value": "#8A7366",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--ink3"
+        }
+      }
+    },
+    "--line": {
+      "night": {
+        "value": "#4A2229",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--line"
+        }
+      },
+      "day": {
+        "value": "#DCCBBB",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--line"
+        }
+      }
+    },
+    "--paper": {
+      "night": {
+        "value": "#E8DFCF",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--paper"
+        }
+      },
+      "day": {
+        "value": "#FFFDF8",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--paper"
+        }
+      }
+    },
+    "--paper-ink": {
+      "night": {
+        "value": "#3B2A22",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--paperInk"
+        }
+      },
+      "day": {
+        "value": "#3B2A22",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--paperInk"
+        }
+      }
+    },
+    "--brass": {
+      "night": {
+        "value": "#D9B26F",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--brass"
+        }
+      },
+      "day": {
+        "value": "#8E2B33",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--brass"
+        }
+      }
+    },
+    "--on-brass": {
+      "night": {
+        "value": "#2A1405",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--on-brass"
+        }
+      },
+      "day": {
+        "value": "#FFF6EC",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--on-brass"
+        }
+      }
+    },
+    "--warn": {
+      "night": {
+        "value": "#F0A08C",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--warn"
+        }
+      },
+      "day": {
+        "value": "#B3402A",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--warn"
+        }
+      }
+    },
+    "--shade": {
+      "night": {
+        "value": "rgba(0,0,0,.55)",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--shade"
+        }
+      },
+      "day": {
+        "value": "rgba(60,30,20,.18)",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--shade"
+        }
+      }
+    },
+    "--text": {
+      "night": {
+        "value": "#2A1517",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--text"
+        }
+      },
+      "day": {
+        "value": "#2A1517",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--text"
+        }
+      }
+    },
+    "--accent": {
+      "night": {
+        "value": "#8E2B33",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--accent"
+        }
+      },
+      "day": {
+        "value": "#8E2B33",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--accent"
+        }
+      }
+    },
+    "--shelf-plank-top": {
+      "night": {
+        "value": "#5A3420",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--plank1"
+        }
+      },
+      "day": {
+        "value": "#D6BF9E",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--plank1"
+        }
+      }
+    },
+    "--shelf-plank-bottom": {
+      "night": {
+        "value": "#2A160C",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "token",
+          "token": "--plank2"
+        }
+      },
+      "day": {
+        "value": "#AD8B66",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "token",
+          "token": "--plank2"
+        }
+      }
+    },
+    "--book-tone-0-hi": {
+      "night": {
+        "value": "#8A2E3C",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(1)",
+          "property": "background-image",
+          "stop": 0,
+          "raw": "rgb(138, 46, 60)"
+        }
+      },
+      "day": {
+        "value": "#8A2E3C",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(1)",
+          "property": "background-image",
+          "stop": 0,
+          "raw": "rgb(138, 46, 60)"
+        }
+      }
+    },
+    "--book-tone-0-lo": {
+      "night": {
+        "value": "#2A0D14",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(1)",
+          "property": "background-image",
+          "stop": 1,
+          "raw": "rgb(42, 13, 20)"
+        }
+      },
+      "day": {
+        "value": "#2A0D14",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(1)",
+          "property": "background-image",
+          "stop": 1,
+          "raw": "rgb(42, 13, 20)"
+        }
+      }
+    },
+    "--book-tone-1-hi": {
+      "night": {
+        "value": "#4B3A78",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(2)",
+          "property": "background-image",
+          "stop": 0,
+          "raw": "rgb(75, 58, 120)"
+        }
+      },
+      "day": {
+        "value": "#4B3A78",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(2)",
+          "property": "background-image",
+          "stop": 0,
+          "raw": "rgb(75, 58, 120)"
+        }
+      }
+    },
+    "--book-tone-1-lo": {
+      "night": {
+        "value": "#1A1230",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(2)",
+          "property": "background-image",
+          "stop": 1,
+          "raw": "rgb(26, 18, 48)"
+        }
+      },
+      "day": {
+        "value": "#1A1230",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(2)",
+          "property": "background-image",
+          "stop": 1,
+          "raw": "rgb(26, 18, 48)"
+        }
+      }
+    },
+    "--book-tone-2-hi": {
+      "night": {
+        "value": "#7C6A58",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(3)",
+          "property": "background-image",
+          "stop": 0,
+          "raw": "rgb(124, 106, 88)"
+        }
+      },
+      "day": {
+        "value": "#7C6A58",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(3)",
+          "property": "background-image",
+          "stop": 0,
+          "raw": "rgb(124, 106, 88)"
+        }
+      }
+    },
+    "--book-tone-2-lo": {
+      "night": {
+        "value": "#2A221A",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(3)",
+          "property": "background-image",
+          "stop": 1,
+          "raw": "rgb(42, 34, 26)"
+        }
+      },
+      "day": {
+        "value": "#2A221A",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(3)",
+          "property": "background-image",
+          "stop": 1,
+          "raw": "rgb(42, 34, 26)"
+        }
+      }
+    },
+    "--book-tone-3-hi": {
+      "night": {
+        "value": "#2F6A55",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(4)",
+          "property": "background-image",
+          "stop": 0,
+          "raw": "rgb(47, 106, 85)"
+        }
+      },
+      "day": {
+        "value": "#2F6A55",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(4)",
+          "property": "background-image",
+          "stop": 0,
+          "raw": "rgb(47, 106, 85)"
+        }
+      }
+    },
+    "--book-tone-3-lo": {
+      "night": {
+        "value": "#0E2219",
+        "source": {
+          "scene": "sA",
+          "theme": "night",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(4)",
+          "property": "background-image",
+          "stop": 1,
+          "raw": "rgb(14, 34, 25)"
+        }
+      },
+      "day": {
+        "value": "#0E2219",
+        "source": {
+          "scene": "sA",
+          "theme": "day",
+          "kind": "gradientStop",
+          "path": "div.shelf>div.books.picked>button.book.in:nth-of-type(4)",
+          "property": "background-image",
+          "stop": 1,
+          "raw": "rgb(14, 34, 25)"
+        }
+      }
+    }
+  },
+  "numeric": {
+    "--fs-9": {
+      "value": "9px",
+      "source": {
+        "scene": "p2s3",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.work.glass>div.plist>div.pcard:nth-of-type(1)>div.ev-wrap>div.ev-inner>div.ev-strip>div.pg-thumb.cited>span",
+        "property": "font.size",
+        "text": "第 1 页"
+      },
+      "group": "sizes"
+    },
+    "--fs-10": {
+      "value": "10px",
+      "source": {
+        "scene": "p4s7",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "aside.ctrl.glass>div.pa-net>div.pa-host>small",
+        "property": "font.size",
+        "text": "主持人"
+      },
+      "group": "sizes"
+    },
+    "--fs-10d5": {
+      "value": "10.5px",
+      "source": {
+        "scene": "p3s3",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.catalog.glass>div.cat-cols>div.cat-col:nth-of-type(1)>div.cat-list>button.cat-node.press:nth-of-type(1)>em",
+        "property": "font.size",
+        "text": "01"
+      },
+      "group": "sizes"
+    },
+    "--fs-11": {
+      "value": "11px",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.shelf>div.books>div.book.sel>span.bn",
+        "property": "font.size",
+        "text": "六人"
+      },
+      "group": "sizes"
+    },
+    "--fs-11d5": {
+      "value": "11.5px",
+      "source": {
+        "scene": "p4s6",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "aside.ctrl.glass>div.priv-list>div.priv-row.open:nth-of-type(1)>div.pr-hd>button.rev-btn.press",
+        "property": "font.size",
+        "text": "已揭晓"
+      },
+      "group": "sizes"
+    },
+    "--fs-12": {
+      "value": "12px",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.shelf>div.slots>div.slot.filled>div.fill-wrap>div.book-body>span.bn",
+        "property": "font.size",
+        "text": "六人"
+      },
+      "group": "sizes"
+    },
+    "--fs-12d5": {
+      "value": "12.5px",
+      "source": {
+        "scene": "p3s3",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.catalog.glass>div.jump-card.glass>div.acts>button.ghost.press",
+        "property": "font.size",
+        "text": "取消"
+      },
+      "group": "sizes"
+    },
+    "--fs-13": {
+      "value": "13px",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.topbar",
+        "property": "font.size",
+        "text": "剧本库主持设置☼–▢✕"
+      },
+      "group": "sizes"
+    },
+    "--fs-14": {
+      "value": "14px",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "#p1s1",
+        "property": "font.size",
+        "text": "剧本库主持设置☼–▢✕ 示例剧目一六人 架上还空"
+      },
+      "group": "sizes"
+    },
+    "--fs-15": {
+      "value": "15px",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "aside.drawer.glass>div.tbody>div.pane:nth-of-type(1)>div.rgrid>div.rcard.press:nth-of-type(1)>div>div.rname",
+        "property": "font.size",
+        "text": "一号位"
+      },
+      "group": "sizes"
+    },
+    "--fs-16": {
+      "value": "16px",
+      "source": {
+        "scene": "sF",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.sheet.glass>button.claim.hold",
+        "property": "font.size",
+        "text": "按住认领"
+      },
+      "group": "sizes"
+    },
+    "--fs-18": {
+      "value": "18px",
+      "source": {
+        "scene": "p1s4",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "aside.drawer.glass>div.tbody>div.rdetail.on>div.rhero>div.rmeta>h4",
+        "property": "font.size",
+        "text": "一号位"
+      },
+      "group": "sizes"
+    },
+    "--fs-20": {
+      "value": "20px",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.shelf>div.books>div.book.sel>span.bt",
+        "property": "font.size",
+        "text": "示例剧目一"
+      },
+      "group": "sizes"
+    },
+    "--fs-22": {
+      "value": "22px",
+      "source": {
+        "scene": "p1s5",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.lightbox>div.lb-page>span.lb-num",
+        "property": "font.size",
+        "text": "03"
+      },
+      "group": "sizes"
+    },
+    "--fs-24": {
+      "value": "24px",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.shelf>div.slots>div.slot.filled>div.fill-wrap>div.book-body>span.bt",
+        "property": "font.size",
+        "text": "示例剧目一"
+      },
+      "group": "sizes"
+    },
+    "--fs-26": {
+      "value": "26px",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "aside.drawer.glass>div.dhead>div.title-box>h3.disp",
+        "property": "font.size",
+        "text": "示例剧目一"
+      },
+      "group": "sizes"
+    },
+    "--fs-28": {
+      "value": "28px",
+      "source": {
+        "scene": "p2s4",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.cfg.glass>div.cfg-stat>span:nth-of-type(2)>b",
+        "property": "font.size",
+        "text": "6"
+      },
+      "group": "sizes"
+    },
+    "--fs-30": {
+      "value": "30px",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.empty-cta>h3.empty-title.disp",
+        "property": "font.size",
+        "text": "架上还空着"
+      },
+      "group": "sizes"
+    },
+    "--fs-34": {
+      "value": "34px",
+      "source": {
+        "scene": "p1s4",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "aside.drawer.glass>div.tbody>div.rdetail.on>div.rhero>div.rbadge>span.rord",
+        "property": "font.size",
+        "text": "壹"
+      },
+      "group": "sizes"
+    },
+    "--fs-36": {
+      "value": "36px",
+      "source": {
+        "scene": "p3s1",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.prep.glass>div.head>div>h2.ptitle-sm.disp",
+        "property": "font.size",
+        "text": "示例剧目一"
+      },
+      "group": "sizes"
+    },
+    "--fs-48": {
+      "value": "48px",
+      "source": {
+        "scene": "t1s4",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.info>div.swap>h2.disp",
+        "property": "font.size",
+        "text": "雨停之前"
+      },
+      "group": "sizes"
+    },
+    "--fs-76": {
+      "value": "76px",
+      "source": {
+        "scene": "sE",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.phase>h2.ptitle.disp",
+        "property": "font.size",
+        "text": "真相"
+      },
+      "group": "sizes"
+    },
+    "--fs-32": {
+      "value": "32px",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "aside.drawer.glass>div.stats>div.stat:nth-of-type(1)>div.num",
+        "property": "font.size",
+        "text": "6"
+      },
+      "group": "sizes"
+    },
+    "--fs-40": {
+      "value": "40px",
+      "source": {
+        "scene": "p3s3",
+        "theme": "night",
+        "kind": "fontSize",
+        "path": "div.phase>h2.ptitle.disp",
+        "property": "font.size",
+        "text": "第一幕 · 集中推理"
+      },
+      "group": "sizes"
+    },
+    "--weight-400": {
+      "value": "400",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "fontWeight",
+        "path": "#p1s1",
+        "property": "font.weight",
+        "text": "剧本库主持设置☼–▢✕ 示例剧目一六人 架上还空"
+      },
+      "group": "weights"
+    },
+    "--weight-500": {
+      "value": "500",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "fontWeight",
+        "path": "aside.drawer.glass>div.p1-seg>button:nth-of-type(1)",
+        "property": "font.weight",
+        "text": "概览"
+      },
+      "group": "weights"
+    },
+    "--weight-600": {
+      "value": "600",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "fontWeight",
+        "path": "div.empty-cta>button.cta.press",
+        "property": "font.weight",
+        "text": "导入剧本"
+      },
+      "group": "weights"
+    },
+    "--weight-700": {
+      "value": "700",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "fontWeight",
+        "path": "aside.drawer.glass>div.tbody>div.pane:nth-of-type(2)>div.tline>div.tnode.on:nth-of-type(1)>b",
+        "property": "font.weight",
+        "text": ""
+      },
+      "group": "weights"
+    },
+    "--dur-120": {
+      "value": "120ms",
+      "source": {
+        "scene": "p5s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.pane.glass>div.qrbox>div.qr>div.qrgrid>i.on:nth-of-type(71)",
+        "property": "background-color",
+        "duration": 120,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-140": {
+      "value": "140ms",
+      "source": {
+        "scene": "p3s2",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.ring-hero>div.ring-box>svg.ring-svg>circle.ring-prog",
+        "property": "stroke-dashoffset",
+        "duration": 140,
+        "easing": "linear"
+      },
+      "group": "durations"
+    },
+    "--dur-180": {
+      "value": "180ms",
+      "source": {
+        "scene": "p1s5",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass>div.loupe.glass",
+        "property": "top",
+        "duration": 180,
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-200": {
+      "value": "200ms",
+      "source": {
+        "scene": "p1s3",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass>div.tbody>div.intro-card.flash>div.acts>button.cta.press",
+        "property": "background-color",
+        "duration": 200,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-220": {
+      "value": "220ms",
+      "source": {
+        "scene": "p1s5",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass>div.loupe.glass",
+        "property": "transform",
+        "duration": 220,
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-240": {
+      "value": "240ms",
+      "source": {
+        "scene": "t3xs2",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.fdot.up",
+        "property": "opacity",
+        "duration": 240,
+        "easing": "ease-out"
+      },
+      "group": "durations"
+    },
+    "--dur-250": {
+      "value": "250ms",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.shelf>div.slots>div.slot.filling>div.fill-wrap",
+        "property": "opacity",
+        "duration": 250,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-260": {
+      "value": "260ms",
+      "source": {
+        "scene": "p3s6",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.more-menu.glass",
+        "property": "opacity",
+        "duration": 260,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-280": {
+      "value": "280ms",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.empty-cta>button.cta.press",
+        "property": "transform",
+        "duration": 280,
+        "easing": "cubic-bezier(0.3, 1.7, 0.5, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-300": {
+      "value": "300ms",
+      "source": {
+        "scene": "p1s3",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass>div.tbody>div.intro-card.editing>div.edbox",
+        "property": "background-color",
+        "duration": 300,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-320": {
+      "value": "320ms",
+      "source": {
+        "scene": "p1s5",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.lightbox.on",
+        "property": "opacity",
+        "duration": 320,
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-350": {
+      "value": "350ms",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass>div.p1-seg>i",
+        "property": "left",
+        "duration": 350,
+        "easing": "cubic-bezier(0.3, 1.4, 0.5, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-380": {
+      "value": "380ms",
+      "source": {
+        "scene": "p3s6",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.more-menu.glass>div.m-grp:nth-of-type(2)>button.m-item.press:nth-of-type(1)>span.sw.on>i",
+        "property": "transform",
+        "duration": 380,
+        "easing": "cubic-bezier(0.3, 1.4, 0.45, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-400": {
+      "value": "400ms",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.shelf>div.slots>div.slot.filled>div.bprog",
+        "property": "opacity",
+        "duration": 400,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-420": {
+      "value": "420ms",
+      "source": {
+        "scene": "p1s4",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass>div.tbody>div.rdetail.on",
+        "property": "unknown",
+        "duration": 420,
+        "easing": "cubic-bezier(0.22, 1, 0.36, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-450": {
+      "value": "450ms",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass",
+        "property": "opacity",
+        "duration": 450,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-480": {
+      "value": "480ms",
+      "source": {
+        "scene": "p2s3",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.work.glass>div.plist>div.pcard:nth-of-type(3)",
+        "property": "unknown",
+        "duration": 480,
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-500": {
+      "value": "500ms",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.empty-cta>h3.empty-title.disp",
+        "property": "opacity",
+        "duration": 500,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-520": {
+      "value": "520ms",
+      "source": {
+        "scene": "p2s2",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.work.glass>div.groups>div.mgrp:nth-of-type(2)>div.mgrp-list>div.mrow:nth-of-type(2)",
+        "property": "unknown",
+        "duration": 520,
+        "easing": "cubic-bezier(0.25, 1.3, 0.4, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-560": {
+      "value": "560ms",
+      "source": {
+        "scene": "t3s5",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.pages>div.pp:nth-of-type(2)",
+        "property": "unknown",
+        "duration": 560,
+        "easing": "cubic-bezier(0.25, 1.1, 0.4, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-600": {
+      "value": "600ms",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.shelf>div.slots>div.slot.filled>div.fill-wrap>div.book-body>span.bt",
+        "property": "opacity",
+        "duration": 600,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-650": {
+      "value": "650ms",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.shelf>div.slots>div.slot.filled>div.fill-wrap",
+        "property": "box-shadow",
+        "duration": 650,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-700": {
+      "value": "700ms",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.spot",
+        "property": "left",
+        "duration": 700,
+        "easing": "cubic-bezier(0.3, 1.1, 0.4, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-720": {
+      "value": "720ms",
+      "source": {
+        "scene": "t3xs2",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.car-wrap>div.stack.active>div.pp:nth-of-type(3)",
+        "property": "transform",
+        "duration": 720,
+        "easing": "cubic-bezier(0.25, 1.1, 0.4, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-800": {
+      "value": "800ms",
+      "source": {
+        "scene": "p2s5",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.shelf-dock.glass>div.mbooks>div.mbook.new",
+        "property": "transform",
+        "duration": 800,
+        "easing": "cubic-bezier(0.25, 1.25, 0.38, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-850": {
+      "value": "850ms",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass>div.tbody>div.pane.on>div.tline>div.tline-track>i",
+        "property": "height",
+        "duration": 850,
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-900": {
+      "value": "900ms",
+      "source": {
+        "scene": "p3s4",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.flow>div.rail>div.ln>i",
+        "property": "width",
+        "duration": 900,
+        "easing": "cubic-bezier(0.4, 0, 0.2, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-950": {
+      "value": "950ms",
+      "source": {
+        "scene": "p1s3",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.drawer.glass>div.tbody>div.intro-card.editing>div.edbox>span.caret",
+        "property": "p1Caret",
+        "duration": 950,
+        "easing": "linear"
+      },
+      "group": "durations"
+    },
+    "--dur-1000": {
+      "value": "1000ms",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.shelf>div.slots>div.slot.filled>div.fill-wrap>div.book-body",
+        "property": "background-position-x",
+        "duration": 1000,
+        "easing": "ease"
+      },
+      "group": "durations"
+    },
+    "--dur-1050": {
+      "value": "1050ms",
+      "source": {
+        "scene": "p3s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.prep.glass>div.head>div>h2.ptitle-sm.disp",
+        "property": "p3Sweep",
+        "duration": 1050,
+        "easing": "linear"
+      },
+      "group": "durations"
+    },
+    "--dur-1100": {
+      "value": "1100ms",
+      "source": {
+        "scene": "sI",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.work.glass>div.pile>span.scan",
+        "property": "b2pc_scanp",
+        "duration": 1100,
+        "easing": "linear"
+      },
+      "group": "durations"
+    },
+    "--dur-1200": {
+      "value": "1200ms",
+      "source": {
+        "scene": "p5s5",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.shell>div.main>div.card.glass:nth-of-type(1)>div.chklist>div.chk.run:nth-of-type(4)>div.pbar>i",
+        "property": "width",
+        "duration": 1200,
+        "easing": "cubic-bezier(0.3, 0.7, 0.2, 1)"
+      },
+      "group": "durations"
+    },
+    "--dur-1400": {
+      "value": "1400ms",
+      "source": {
+        "scene": "sB",
+        "theme": "night",
+        "kind": "duration",
+        "path": "aside.ctrl.glass>div.seats>div.seat.talk>span.plus.go",
+        "property": "b1pc_plus",
+        "duration": 1400,
+        "easing": "linear"
+      },
+      "group": "durations"
+    },
+    "--dur-1600": {
+      "value": "1600ms",
+      "source": {
+        "scene": "p4s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.composer.glass>div.cmp-bot>div.cmp-dict-acts>button.mic-btn.press",
+        "property": "p4PulseRing",
+        "duration": 1600,
+        "easing": "linear"
+      },
+      "group": "durations"
+    },
+    "--dur-1800": {
+      "value": "1800ms",
+      "source": {
+        "scene": "t2s4",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.right>div.capbox.glass>div.captrack>div.need>div.over",
+        "property": "t2_warnpulse",
+        "duration": 1800,
+        "easing": "linear"
+      },
+      "group": "durations"
+    },
+    "--dur-2000": {
+      "value": "2000ms",
+      "source": {
+        "scene": "p2s1",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.steps>div.rail>div.node.cur>b",
+        "property": "pulse",
+        "duration": 2000,
+        "easing": "linear"
+      },
+      "group": "durations"
+    },
+    "--dur-340": {
+      "value": "340ms",
+      "source": {
+        "scene": "p1s5",
+        "theme": "night",
+        "kind": "duration",
+        "path": "div.lightbox>div.lb-page",
+        "property": "unknown",
+        "duration": 340,
+        "easing": "cubic-bezier(0.4, 0, 0.2, 1)"
+      },
+      "group": "durations"
+    },
+    "--ease-linear": {
+      "value": "linear",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.shelf>div.slots>div.slot:nth-of-type(1)>div.ghost-book",
+        "property": "p1GhostPulse",
+        "duration": 3600,
+        "easing": "linear"
+      },
+      "group": "easings"
+    },
+    "--ease-ease": {
+      "value": "ease",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.shelf>div.slots>div.slot.filling>div.fill-wrap",
+        "property": "opacity",
+        "duration": 250,
+        "easing": "ease"
+      },
+      "group": "easings"
+    },
+    "--ease-ease-out": {
+      "value": "ease-out",
+      "source": {
+        "scene": "sF",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.after>i",
+        "property": "width",
+        "duration": 3000,
+        "easing": "ease-out"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d7-0d5-1": {
+      "value": "cubic-bezier(0.3, 1.7, 0.5, 1)",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.empty-cta>button.cta.press",
+        "property": "transform",
+        "duration": 280,
+        "easing": "cubic-bezier(0.3, 1.7, 0.5, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d4-0-0d2-1": {
+      "value": "cubic-bezier(0.4, 0, 0.2, 1)",
+      "source": {
+        "scene": "p1s5",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.lightbox>div.lb-page",
+        "property": "unknown",
+        "duration": 340,
+        "easing": "cubic-bezier(0.4, 0, 0.2, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d4-0d45-1": {
+      "value": "cubic-bezier(0.3, 1.4, 0.45, 1)",
+      "source": {
+        "scene": "p1s5",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.drawer.glass>div.groups>div:nth-of-type(1)>div.pgrid>button.pg-thumb.press:nth-of-type(2)",
+        "property": "transform",
+        "duration": 250,
+        "easing": "cubic-bezier(0.3, 1.4, 0.45, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d2-0d8-0d2-1": {
+      "value": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.drawer.glass",
+        "property": "transform",
+        "duration": 650,
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d22-1d15-0d36-1": {
+      "value": "cubic-bezier(0.22, 1.15, 0.36, 1)",
+      "source": {
+        "scene": "p2s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.work.glass>div.drop>div.drop-head>div.fslot>div.fly-folder",
+        "property": "transform",
+        "duration": 750,
+        "easing": "cubic-bezier(0.22, 1.15, 0.36, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d6-0d5-1": {
+      "value": "cubic-bezier(0.3, 1.6, 0.5, 1)",
+      "source": {
+        "scene": "p2s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.side.glass>div.stepper>button.cbtn.press:nth-of-type(2)",
+        "property": "transform",
+        "duration": 250,
+        "easing": "cubic-bezier(0.3, 1.6, 0.5, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d6-0d45-1": {
+      "value": "cubic-bezier(0.3, 1.6, 0.45, 1)",
+      "source": {
+        "scene": "p2s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.side.glass>div.stepper>div.pnum.pop",
+        "property": "transform",
+        "duration": 350,
+        "easing": "cubic-bezier(0.3, 1.6, 0.45, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d3-0d45-1": {
+      "value": "cubic-bezier(0.3, 1.3, 0.45, 1)",
+      "source": {
+        "scene": "p2s3",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.work.glass>div.plist>div.pcard.picked",
+        "property": "unknown",
+        "duration": 480,
+        "easing": "cubic-bezier(0.3, 1.3, 0.45, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d35-0d45-1": {
+      "value": "cubic-bezier(0.3, 1.35, 0.45, 1)",
+      "source": {
+        "scene": "p2s4",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.preview.glass>div.sheet>div.sface.front>div.cuts>i.cut-h",
+        "property": "top",
+        "duration": 550,
+        "easing": "cubic-bezier(0.3, 1.35, 0.45, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d5-0d45-1": {
+      "value": "cubic-bezier(0.3, 1.5, 0.45, 1)",
+      "source": {
+        "scene": "p2s5",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.cards-pane.glass>div.cgrid>button.ccard.press:nth-of-type(1)",
+        "property": "transform",
+        "duration": 300,
+        "easing": "cubic-bezier(0.3, 1.5, 0.45, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-1d35-0d4-1": {
+      "value": "cubic-bezier(0.25, 1.35, 0.4, 1)",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.shelf>div.slots>div.slot.filled>div.fill-wrap",
+        "property": "transform",
+        "duration": 650,
+        "easing": "cubic-bezier(0.25, 1.35, 0.4, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-1d25-0d38-1": {
+      "value": "cubic-bezier(0.25, 1.25, 0.38, 1)",
+      "source": {
+        "scene": "p2s5",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.shelf-dock.glass>div.mbooks>div.mbook.new",
+        "property": "transform",
+        "duration": 800,
+        "easing": "cubic-bezier(0.25, 1.25, 0.38, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-1d25-0d4-1": {
+      "value": "cubic-bezier(0.25, 1.25, 0.4, 1)",
+      "source": {
+        "scene": "p3s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.slide-book",
+        "property": "transform",
+        "duration": 850,
+        "easing": "cubic-bezier(0.25, 1.25, 0.4, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d5-0-0d2-1": {
+      "value": "cubic-bezier(0.5, 0, 0.2, 1)",
+      "source": {
+        "scene": "p3s4",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.main>div.prop.glass",
+        "property": "transform",
+        "duration": 550,
+        "easing": "cubic-bezier(0.5, 0, 0.2, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-0d7-0d2-1": {
+      "value": "cubic-bezier(0.3, 0.7, 0.2, 1)",
+      "source": {
+        "scene": "p5s5",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.shell>div.main>div.card.glass:nth-of-type(1)>div.chklist>div.chk.run>div.pbar>i",
+        "property": "width",
+        "duration": 500,
+        "easing": "cubic-bezier(0.3, 0.7, 0.2, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-0d8-0d2-1": {
+      "value": "cubic-bezier(0.25, 0.8, 0.2, 1)",
+      "source": {
+        "scene": "p4s3",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.world-live",
+        "property": "clip-path",
+        "duration": 1150,
+        "easing": "cubic-bezier(0.25, 0.8, 0.2, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d35-0-0d2-1": {
+      "value": "cubic-bezier(0.35, 0, 0.2, 1)",
+      "source": {
+        "scene": "p4s7",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.ctrl.glass>div.pa-net>svg>path.ln-beam.b1",
+        "property": "stroke-dashoffset",
+        "duration": 850,
+        "easing": "cubic-bezier(0.35, 0, 0.2, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d2-0d8-0d3-1": {
+      "value": "cubic-bezier(0.2, 0.8, 0.3, 1)",
+      "source": {
+        "scene": "p4s6",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.ctrl.glass>div.priv-list>div.priv-row.open:nth-of-type(2)>div.pr-body>div.code-grid>div.code-item:nth-of-type(1)>span.dgs>span.dg.flip>b",
+        "property": "transform",
+        "duration": 420,
+        "easing": "cubic-bezier(0.2, 0.8, 0.3, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d1-0d4-1": {
+      "value": "cubic-bezier(0.3, 1.1, 0.4, 1)",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.spot",
+        "property": "left",
+        "duration": 700,
+        "easing": "cubic-bezier(0.3, 1.1, 0.4, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-1d3-0d4-1": {
+      "value": "cubic-bezier(0.25, 1.3, 0.4, 1)",
+      "source": {
+        "scene": "p2s2",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.work.glass>div.groups>div.mgrp:nth-of-type(2)>div.mgrp-list>div.mrow:nth-of-type(2)",
+        "property": "unknown",
+        "duration": 520,
+        "easing": "cubic-bezier(0.25, 1.3, 0.4, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-0d8-0d25-1": {
+      "value": "cubic-bezier(0.25, 0.8, 0.25, 1)",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.shelf>div.slots>div.slot.filling>div.fill-wrap>div.book-body",
+        "property": "height",
+        "duration": 1550,
+        "easing": "cubic-bezier(0.25, 0.8, 0.25, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-0d7-0d3-1": {
+      "value": "cubic-bezier(0.25, 0.7, 0.3, 1)",
+      "source": {
+        "scene": "p1s1",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.shelf>div.slots>div.slot.filled>div.bprog>i",
+        "property": "width",
+        "duration": 2200,
+        "easing": "cubic-bezier(0.25, 0.7, 0.3, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d4-0d5-1": {
+      "value": "cubic-bezier(0.3, 1.4, 0.5, 1)",
+      "source": {
+        "scene": "p1s2",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.drawer.glass>div.p1-seg>i",
+        "property": "left",
+        "duration": 350,
+        "easing": "cubic-bezier(0.3, 1.4, 0.5, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-1d4-0d4-1": {
+      "value": "cubic-bezier(0.25, 1.4, 0.4, 1)",
+      "source": {
+        "scene": "sC",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.dlg.glass",
+        "property": "transform",
+        "duration": 500,
+        "easing": "cubic-bezier(0.25, 1.4, 0.4, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d6-0-0d2-1": {
+      "value": "cubic-bezier(0.6, 0, 0.2, 1)",
+      "source": {
+        "scene": "sE",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.slit",
+        "property": "transform",
+        "duration": 1400,
+        "easing": "cubic-bezier(0.6, 0, 0.2, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d2-0d5-1": {
+      "value": "cubic-bezier(0.3, 1.2, 0.5, 1)",
+      "source": {
+        "scene": "sJ",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.ctrl.glass>svg.rt>ellipse.pool",
+        "property": "transform",
+        "duration": 1000,
+        "easing": "cubic-bezier(0.3, 1.2, 0.5, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d3-1d3-0d4-1": {
+      "value": "cubic-bezier(0.3, 1.3, 0.4, 1)",
+      "source": {
+        "scene": "sJ",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.ballots>div.bal.in:nth-of-type(1)",
+        "property": "transform",
+        "duration": 700,
+        "easing": "cubic-bezier(0.3, 1.3, 0.4, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-1d5-0d4-1": {
+      "value": "cubic-bezier(0.25, 1.5, 0.4, 1)",
+      "source": {
+        "scene": "sH",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.others>span.glass.me",
+        "property": "opacity",
+        "duration": 500,
+        "easing": "cubic-bezier(0.25, 1.5, 0.4, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d22-1-0d36-1": {
+      "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+      "source": {
+        "scene": "p1s4",
+        "theme": "night",
+        "kind": "easing",
+        "path": "aside.drawer.glass>div.tbody>div.rdetail.on",
+        "property": "unknown",
+        "duration": 420,
+        "easing": "cubic-bezier(0.22, 1, 0.36, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d22-0d8-0d25-1": {
+      "value": "cubic-bezier(0.22, 0.8, 0.25, 1)",
+      "source": {
+        "scene": "p5s3",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.sc-layer.sc-main",
+        "property": "clip-path",
+        "duration": 850,
+        "easing": "cubic-bezier(0.22, 0.8, 0.25, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d5-0-0d3-1": {
+      "value": "cubic-bezier(0.5, 0, 0.3, 1)",
+      "source": {
+        "scene": "sF",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.row.picked>div.card.sel>div.face.back>div.mono2",
+        "property": "--f",
+        "duration": 1100,
+        "easing": "cubic-bezier(0.5, 0, 0.3, 1)"
+      },
+      "group": "easings"
+    },
+    "--ease-0d25-0d8-0d3-1": {
+      "value": "cubic-bezier(0.25, 0.8, 0.3, 1)",
+      "source": {
+        "scene": "p2s5",
+        "theme": "night",
+        "kind": "easing",
+        "path": "div.fly-card",
+        "property": "unknown",
+        "duration": 600,
+        "easing": "cubic-bezier(0.25, 0.8, 0.3, 1)"
+      },
+      "group": "easings"
+    }
+  },
+  "pinned": {
+    "--day-bg": {
+      "value": "#F3ECE2",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--bg"
+      }
+    },
+    "--day-deep": {
+      "value": "#E9DFD2",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--deep"
+      }
+    },
+    "--day-glow": {
+      "value": "#FFF8EC",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--glow"
+      }
+    },
+    "--day-panel": {
+      "value": "#FFFBF5",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--panel"
+      }
+    },
+    "--day-high": {
+      "value": "#EADCCB",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--high"
+      }
+    },
+    "--day-ink2": {
+      "value": "#5E4740",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--ink2"
+      }
+    },
+    "--day-ink3": {
+      "value": "#8A7366",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--ink3"
+      }
+    },
+    "--day-line": {
+      "value": "#DCCBBB",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--line"
+      }
+    },
+    "--day-on-brass": {
+      "value": "#FFF6EC",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--on-brass"
+      }
+    },
+    "--day-warn": {
+      "value": "#B3402A",
+      "source": {
+        "scene": "sA",
+        "theme": "day",
+        "kind": "token",
+        "token": "--warn"
+      }
+    },
+    "--book-ink": {
+      "value": "#F6EBDD",
+      "source": {
+        "scene": "sA",
+        "theme": "night",
+        "kind": "token",
+        "token": "--ink"
+      }
+    }
+  }
+}

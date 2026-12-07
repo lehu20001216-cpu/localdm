@@ -19,7 +19,8 @@
     "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:e2e",
     "test:visual": "playwright test e2e/visual-evidence.spec.ts",
     "tokens:build": "node tokens-build.mjs",
-    "tokens:check": "node tokens-build.mjs --check"
+    "tokens:check": "node tokens-build.mjs --check",
+    "postbuild": "node scripts/bundle-fonts.mjs && node scripts/check-dist-fonts.mjs"
   },
   "dependencies": {
     "@fontsource/noto-sans-sc": "5.3.1",

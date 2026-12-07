@@ -13,7 +13,7 @@ public enum PcCommand
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
-    WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit,
+    WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit, TabletFloorNext, TabletFloorSelect,
     TabletToggle, TabletCopy, TabletOpen, VoiceToggle, VoiceCancel, VoiceStopReading, VoiceDiscardClip,
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag
 }
@@ -67,6 +67,7 @@ public sealed class PcIpcGuard
         ["wizard.save-cards"] = PcCommand.WizardSaveCards,
         ["wizard.add-step"] = PcCommand.WizardAddStep, ["wizard.redraft"] = PcCommand.WizardRedraft,
         ["tablet.toggle"] = PcCommand.TabletToggle, ["tablet.copy"] = PcCommand.TabletCopy, ["tablet.open"] = PcCommand.TabletOpen,
+        ["tablet.floor-next"] = PcCommand.TabletFloorNext,
         ["voice.toggle"] = PcCommand.VoiceToggle, ["voice.cancel"] = PcCommand.VoiceCancel,
         ["voice.stop-reading"] = PcCommand.VoiceStopReading,
         ["voice.discard-clip"] = PcCommand.VoiceDiscardClip,
@@ -217,6 +218,10 @@ public sealed class PcIpcGuard
                         !payload.GetProperty("column").TryGetInt32(out var tabletColumn) || tabletColumn is < 0 or > 100000 ||
                         !ReadBool(payload.GetProperty("desired"), out var desired)) return false;
                     tabletEdit = new(tabletOp, tabletRow, tabletColumn, desired);
+                    break;
+                case "tablet.floor-select":
+                    command = PcCommand.TabletFloorSelect;
+                    if (!ExactKeys(payload, "roleName") || !ReadText(payload.GetProperty("roleName"), 256, out text)) return false;
                     break;
                 case "settings.save":
                     command = PcCommand.SettingsSave;

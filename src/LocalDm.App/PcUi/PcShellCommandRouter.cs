@@ -80,6 +80,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var setup = shell.Setup;
         var wizard = shell.Import;
         var tablet = shell.Library.Tablet;
+        var currentSession = session.Session;
+        var sessionLabel = currentSession is null || currentSession.State == SessionState.Prepared
+            ? string.Empty
+            : FormatElapsed(SessionClock.ElapsedSeconds(currentSession, DateTimeOffset.UtcNow));
         List<PcAction> flow = [];
         Add(flow, session.IsStartVisible, session.CanStart, "session.start", session.StartLabel);
         Add(flow, session.IsAdvanceVisible, session.CanAdvance, "session.advance", session.AdvanceLabel);
@@ -140,7 +144,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return new(shell.Current == shell.Import && wizard is not null ? "wizard" :
             shell.IsHostActive ? "host" : shell.IsSetupActive ? "settings" : "library",
             new(session.Projection is not null, session.Projection?.SessionId, session.Revision, session.SessionStateText,
-                session.SessionStateLabel, session.PublicTitle, session.PhaseTitle, session.Hint, session.Status, session.StatusIsSuccess,
+                sessionLabel, session.PublicTitle, session.PhaseTitle, session.Hint, session.Status, session.StatusIsSuccess,
                 session.PhaseRail.Select(p => new PcPhaseRow(p.Number, p.Title, p.IsCurrent, p.IsPast, p.Status)).ToArray(),
                 session.PhaseConditions.ToArray(), session.PendingMaterials.ToArray(), session.ReleasedMaterials.ToArray(),
                 session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null, flow,
@@ -181,6 +185,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
     { if (visible) list.Add(new(command, label, enabled)); }
+
+    private static string FormatElapsed(long elapsedSeconds) =>
+        $"{elapsedSeconds / 60}:{elapsedSeconds % 60:00}";
 
     /// <summary>
     /// 一条消息顶部该放什么声音：
@@ -254,6 +261,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsExportLogs => ExportLogs(),
             PcCommand.SettingsPreviewSelectedVoice => PreviewVoice(request.Text),
             PcCommand.TabletEdit => EditTablet(request.TabletEdit),
+            PcCommand.TabletFloorNext => shell.IsHostActive && tablet?.AdvanceFloorQueue() == true,
+            PcCommand.TabletFloorSelect => shell.IsHostActive && request.Text is { } roleName
+                && tablet?.PrioritizeFloorRole(roleName) == true,
             PcCommand.WizardOpen => Run(shell.ShowImportCommand, !host.IsBusy && wizard?.Busy != true),
             PcCommand.WizardChooseFolder => ChooseFolder(),
             PcCommand.WizardNext => wizard is not null && Run(wizard.NextCommand, wizard.CanGoNext),

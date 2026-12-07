@@ -1,0 +1,13 @@
+{
+  "_comment": "设计稿场景 id → app 选择器的映射。只写已经按设计稿原样移植过的场景；没有映射的场景一条规则都不进 design.generated.css。状态类必须是 app 真实状态（不是场景名）。.dg 是主持台舞台根（.fy-host 上有 class=\"dg dg-local dg-host\"），p4s1 是主持台的基准态，其它 p4 场景是同舞台上的状态变体。",
+  "scenes": {
+    "sA": ".dg.p1-stage.has-filled-shelf",
+    "p4s1": ".dg",
+    "p4s2": ".dg.is-logged",
+    "p4s3": ".dg.is-paused",
+    "p4s4": ".dg.has-speaker-queue",
+    "p4s5": ".dg.is-narrow-drawer",
+    "p4s6": ".dg.has-private-progress",
+    "p4s7": ".dg.has-private-audio"
+  }
+}

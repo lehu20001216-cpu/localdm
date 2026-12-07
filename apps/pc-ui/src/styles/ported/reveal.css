@@ -1,0 +1,39 @@
+/* sE · 真相揭秘。数值逐条来自 docs/ui-redesign/_work/all.src.html 的 #sE 规则；
+ * 只把设计场景根 #sE 映射到生产状态 .dg.is-reveal。关键帧 b1pc_shine 由
+ * design.generated.css 原文提供。 */
+.dg.is-reveal .night { position:absolute; inset:0; background:radial-gradient(70% 60% at 50% 40%,#1a0a0d,#050203); opacity:0; transition:opacity 1.6s; }
+html[data-theme="light"] .dg.is-reveal .night { background:radial-gradient(70% 60% at 50% 40%,#FFFDF8,#E6DACB); }
+.dg.is-reveal.lit .night { opacity:1; }
+.dg.is-reveal.lit .topbar,.dg.is-reveal.lit .ctrl,.dg.is-reveal.lit .composer { opacity:.12; }
+.dg.is-reveal .ctrl,.dg.is-reveal .composer { transition:opacity 1s; }
+.dg.is-reveal .phase { position:absolute; left:0; width:800px; top:72px; text-align:center; }
+.dg.is-reveal .phase { width:100%; top:150px; }
+.dg.is-reveal .ptitle { font-size:var(--fs-76); letter-spacing:1.2em; opacity:0; filter:blur(14px); transition:letter-spacing 2.4s cubic-bezier(.2,.8,.2,1),opacity 1.6s,filter 1.6s; margin-right:-.5em; }
+.dg.is-reveal.t1 .ptitle { letter-spacing:.5em; opacity:1; filter:blur(0); }
+.dg.is-reveal .kick { opacity:0; transition:opacity 1s .4s; }
+.dg.is-reveal.t1 .kick { opacity:1; }
+.dg.is-reveal .slit { position:absolute; left:50%; top:330px; width:560px; height:1px; transform:translateX(-50%) scaleX(0); background:linear-gradient(90deg,transparent,var(--brass),transparent); transition:transform 1.4s cubic-bezier(.6,0,.2,1); }
+.dg.is-reveal .slit::after { content:""; position:absolute; left:50%; top:-30px; width:200px; height:60px; transform:translateX(-50%); background:radial-gradient(closest-side,color-mix(in srgb,var(--brass) 45%,transparent),transparent); opacity:.7; }
+.dg.is-reveal.t2 .slit { transform:translateX(-50%) scaleX(1); }
+.dg.is-reveal .truth { position:absolute; left:50%; top:370px; width:720px; transform:translateX(-50%); text-align:center; font-size:24px; line-height:2; letter-spacing:.08em; }
+.dg.is-reveal .truth p { margin:0; opacity:0; transform:translateY(10px); transition:opacity 1.2s,transform 1.2s cubic-bezier(.2,.8,.2,1); background:linear-gradient(100deg,var(--ink) 40%,var(--brass) 50%,var(--ink) 60%); background-size:300% 100%; background-position:100% 0; -webkit-background-clip:text; background-clip:text; color:transparent; }
+.dg.is-reveal .truth p.on { opacity:1; transform:none; animation:b1pc_shine 2.4s .2s ease-out forwards; }
+.dg.is-reveal .recap { position:absolute; left:160px; right:160px; bottom:60px; height:40px; opacity:0; transition:opacity 1s; }
+.dg.is-reveal.t3 .recap { opacity:1; }
+.dg.is-reveal .end { position:absolute; right:32px; bottom:44px; opacity:0; transition:opacity 1s; }
+.dg.is-reveal.t3 .end { opacity:1; }
+
+/* app-only: the reveal overlay sits inside the responsive host shell. */
+.fy-host.is-reveal .fy-stage-wrap { isolation:isolate; }
+.fy-host.is-reveal .fy-stage-wrap > :not(.night):not(.fy-truth-reveal) { position:relative; z-index:1; }
+.fy-host.is-reveal .night { z-index:0; pointer-events:none; }
+.fy-host.is-reveal .fy-truth-reveal { position:absolute; inset:0; z-index:2; overflow:hidden; text-align:center; pointer-events:none; }
+.fy-host.is-reveal .fy-chapter,.fy-host.is-reveal .fy-stage-scroll,.fy-host.is-reveal .fy-host-status { opacity:0; pointer-events:none; }
+.fy-host.is-lit .fy-log { opacity:.12; transition:opacity 1s; }
+:root:has(.fy-host.is-lit) .app-bar { opacity:.12; transition:opacity .8s; }
+.fy-host.is-reveal .fy-timeline.is-reveal { display:none; }
+.fy-host.is-reveal .fy-reveal-recap { pointer-events:none; }
+.fy-host.is-reveal.t3 .fy-reveal-recap { pointer-events:auto; }
+.fy-reveal-node { padding:0; border:0; background:transparent; cursor:pointer; }
+.fy-reveal-node:focus-visible { outline:2px solid var(--brass); outline-offset:4px; }
+.fy-host.is-reveal .fy-truth-end { z-index:2; pointer-events:auto; }

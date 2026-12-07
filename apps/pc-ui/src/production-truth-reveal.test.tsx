@@ -1,0 +1,99 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { ProductionShell } from './ProductionShell'
+import type { PcShellSnapshot } from './pc-shell-contract'
+import type { WebView2Adapter } from './webview2-adapter'
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+describe('真相揭秘复盘时序', () => {
+  it('由真实揭晓状态触发熄灯、逐行正文与七个复盘节点', async () => {
+    vi.useFakeTimers()
+    const phases = ['阅读剧本', '开场', '第一轮搜证', '公开讨论', '第二轮搜证', '投票', '揭秘'].map((title, index) => ({
+      number: index + 2, title, isCurrent: index === 6, isPast: index < 6, status: index < 6 ? '已完成' : '进行中',
+    }))
+    let snapshot: PcShellSnapshot = {
+      page: 'host',
+      session: {
+        hasSession: true, sessionId: 'session-1', revision: 1, state: 'Revealed', label: '3:48',
+        title: '示例剧目一', phaseTitle: '真相', guidance: '', status: '', statusIsSuccess: true,
+        phases, conditions: [], pendingMaterials: [], releasedMaterials: [],
+        revealedText: null, restartWarning: null,
+        actions: [
+          { command: 'session.reveal', label: '揭示真相', enabled: true },
+          { command: 'session.complete', label: '结束本局', enabled: true },
+        ],
+      },
+      host: {
+        isBusy: false, isGenerating: false, isSpeaking: false, canSend: false, dictationAvailable: false,
+        isListening: false, dictationHint: '', inputText: '', status: '', contextUsage: '',
+        pendingCorrection: null, messages: [], actions: [],
+      },
+      setup: {
+        modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
+        busy: false, discovering: false, status: '', models: [], voices: [],
+      },
+      wizard: null,
+      tablet: null,
+    }
+    const commands: string[] = []
+    const listeners = new Set<() => void>()
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string }) => {
+        commands.push(request.command)
+        if (request.command === 'session.reveal') {
+          snapshot = { ...snapshot, session: { ...snapshot.session, revealedText: '第一行真相\n第二行真相', revision: snapshot.session.revision + 1 } }
+          listeners.forEach(listener => listener())
+        }
+        return { accepted: true, command: request.command }
+      },
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    await act(async () => { await Promise.resolve() })
+
+    const reveal = screen.getByTestId('truth-reveal')
+    expect(reveal.getAttribute('data-lit')).toBe('false')
+    expect(screen.queryByTestId('truth-line-1')).toBeNull()
+    const recap = screen.getByTestId('truth-recap')
+    expect(recap.getAttribute('aria-hidden')).toBe('true')
+    expect(recap.querySelectorAll('button.done')).toHaveLength(7)
+
+    await act(async () => { await adapter.command({ command: 'session.reveal', payload: {} }) })
+
+    const firstLine = screen.getByText('第一行真相')
+    const secondLine = screen.getByText('第二行真相')
+    expect(screen.getByTestId('phase-kick').textContent).toBe('终 · 第八环')
+    expect(firstLine.getAttribute('data-page-number')).toBe('1')
+    expect(secondLine.getAttribute('data-page-number')).toBe('2')
+    expect(reveal.getAttribute('data-lit')).toBe('true')
+    expect(firstLine.getAttribute('aria-hidden')).toBe('true')
+    expect(recap.getAttribute('aria-hidden')).toBe('true')
+
+    await act(async () => { vi.advanceTimersByTime(800) })
+    expect(reveal.getAttribute('data-title-formed')).toBe('true')
+    await act(async () => { vi.advanceTimersByTime(1700) })
+    expect(reveal.getAttribute('data-beam-open')).toBe('true')
+    await act(async () => { vi.advanceTimersByTime(700) })
+    expect(firstLine.getAttribute('aria-hidden')).toBe('false')
+    expect(secondLine.getAttribute('aria-hidden')).toBe('true')
+    await act(async () => { vi.advanceTimersByTime(1100) })
+    expect(secondLine.getAttribute('aria-hidden')).toBe('false')
+    await act(async () => { vi.advanceTimersByTime(1300) })
+    expect(recap.getAttribute('aria-hidden')).toBe('false')
+    expect(recap.querySelectorAll('button')).toHaveLength(7)
+    expect(recap.querySelectorAll('button.done')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: '结束本局' })).toBeTruthy()
+    await act(async () => { vi.advanceTimersByTime(6200) })
+    expect(recap.querySelectorAll('button.done')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '结束本局' }))
+    expect(commands).toContain('session.complete')
+  })
+})

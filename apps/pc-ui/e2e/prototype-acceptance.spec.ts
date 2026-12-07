@@ -17,7 +17,7 @@ test('I03_AllTenPrototypePageThemeCombinationsAreInteractiveAndMockOnly', async 
     await page.getByRole('button',{name:'剧本库',exact:true}).click()
     await expect(page.getByRole('heading',{name:'剧本库'})).toBeVisible()
     await page.getByRole('button',{name:'导入',exact:true}).click()
-    await expect(page.getByRole('heading',{name:'导入向导'})).toBeVisible()
+    await expect(page.getByRole('heading',{name:/选文件夹/})).toBeVisible()
     await page.getByRole('button',{name:'取消导入'}).click()
   }
   expect(external).toEqual([])

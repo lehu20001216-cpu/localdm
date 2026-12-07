@@ -6,10 +6,13 @@
   --glow: #3A121B;
   --panel: #2A1016;
   --high: #3A1820;
+  --chip: #26121A;
   --ink: #F6EBDD;
   --ink2: #CDB9A8;
   --ink3: #9A8274;
   --line: #4A2229;
+  --paper: #E8DFCF;
+  --paper-ink: #3B2A22;
   --brass: #D9B26F;
   --on-brass: #2A1405;
   --warn: #F0A08C;
@@ -39,13 +42,16 @@
 :root[data-theme=light] {
   --bg: #F3ECE2;
   --deep: #E9DFD2;
-  --glow: #FBF6EE;
+  --glow: #FFF8EC;
   --panel: #FFFBF5;
   --high: #EADCCB;
+  --chip: #EFE5D8;
   --ink: #2A1517;
   --ink2: #5E4740;
   --ink3: #8A7366;
   --line: #DCCBBB;
+  --paper: #FFFDF8;
+  --paper-ink: #3B2A22;
   --brass: #8E2B33;
   --on-brass: #FFF6EC;
   --warn: #B3402A;

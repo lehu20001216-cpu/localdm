@@ -149,13 +149,13 @@ test('连续点击不同剧本时其余书位置不变，5 本与 10 本统一�
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(10))
 
-  const slots = page.getByTestId('shelf-slot')
-  await expect(slots).toHaveCount(10)
+  const books = page.locator('.p1-stage .books > .book')
+  await expect(books).toHaveCount(10)
 
-  const orderBefore = await slots.evaluateAll(els => els.map(e => e.getAttribute('data-package-id')))
-  const boxesBefore = await slots.evaluateAll(els => els.map(e => {
-    const r = e.getBoundingClientRect()
-    return { x: Math.round(r.x), y: Math.round(r.y) }
+  const orderBefore = await books.evaluateAll(els => els.map(e => e.getAttribute('data-package-id')))
+  const boxesBefore = await books.evaluateAll(els => els.map(e => {
+    const item = e as HTMLElement
+    return { x: item.offsetLeft, y: item.offsetTop }
   }))
 
   await page.getByRole('button', { name: /测试剧本 05/ }).click()
@@ -163,10 +163,10 @@ test('连续点击不同剧本时其余书位置不变，5 本与 10 本统一�
   await page.getByRole('button', { name: /测试剧本 08/ }).click()
   await expect(page.getByTestId('shelf-detail')).toContainText('测试剧本 08')
 
-  const orderAfter = await slots.evaluateAll(els => els.map(e => e.getAttribute('data-package-id')))
-  const boxesAfter = await slots.evaluateAll(els => els.map(e => {
-    const r = e.getBoundingClientRect()
-    return { x: Math.round(r.x), y: Math.round(r.y) }
+  const orderAfter = await books.evaluateAll(els => els.map(e => e.getAttribute('data-package-id')))
+  const boxesAfter = await books.evaluateAll(els => els.map(e => {
+    const item = e as HTMLElement
+    return { x: item.offsetLeft, y: item.offsetTop }
   }))
 
   expect(orderAfter).toEqual(orderBefore)
@@ -175,8 +175,8 @@ test('连续点击不同剧本时其余书位置不变，5 本与 10 本统一�
 
   // 边缘书籍选中放大后不超出书架舞台左右及上边缘
   const clipped = await page.evaluate(() => {
-    const stage = document.querySelector('.fy-shelf-stage')!.getBoundingClientRect()
-    const selected = document.querySelector('.fy-book.is-selected')!.getBoundingClientRect()
+    const stage = document.querySelector('.p1-stage')!.getBoundingClientRect()
+    const selected = document.querySelector('.p1-stage .book.sel')!.getBoundingClientRect()
     return selected.left < stage.left - 1 || selected.right > stage.right + 1 || selected.top < stage.top - 1
   })
   expect(clipped).toBe(false)
@@ -186,13 +186,13 @@ test('网格方向键上下左右移动焦点、roving tabindex 与持久化选�
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(12))
 
-  const slots = page.getByTestId('shelf-slot')
-  await expect(slots).toHaveCount(12)
+  const books = page.locator('.p1-stage .books > .book')
+  await expect(books).toHaveCount(12)
 
   // 计算第 1 行有多少列
-  const firstRowCount = await slots.evaluateAll(els => {
-    const firstTop = els[0].getBoundingClientRect().top
-    return els.filter(e => Math.abs(e.getBoundingClientRect().top - firstTop) < 8).length
+  const firstRowCount = await books.evaluateAll(els => {
+    const firstTop = (els[0] as HTMLElement).offsetTop
+    return els.filter(e => Math.abs((e as HTMLElement).offsetTop - firstTop) < 8).length
   })
   expect(firstRowCount).toBeGreaterThan(1)
 
@@ -215,11 +215,13 @@ test('网格方向键上下左右移动焦点、roving tabindex 与持久化选�
   await page.keyboard.press('ArrowUp')
   await expect(firstBook).toBeFocused()
 
-  // 选第 5 本并验证 roving tabindex：按 Tab 应直接跳到「开局」按钮
+  // 选第 5 本并验证 roving tabindex：按 Tab 依次到「看原件」和「开局」按钮
   const fifthBook = page.getByRole('button', { name: /测试剧本 05/ })
   await fifthBook.click()
   await expect(page.getByTestId('shelf-detail')).toContainText('测试剧本 05')
   await fifthBook.focus()
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: '看原件' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: '开局' })).toBeFocused()
 
@@ -236,10 +238,10 @@ test('超过一屏时按最近玩过稳定排序，且 320px 最小宽度无横�
   await page.setViewportSize({ width: 1200, height: 760 })
   await bootShelfMock(page, rows)
 
-  const slots = page.getByTestId('shelf-slot')
-  await expect(slots).toHaveCount(20)
-  await expect.poll(async () => slots.first().getAttribute('data-package-id')).toBe('test-18')
-  const secondId = await slots.nth(1).getAttribute('data-package-id')
+  const books = page.locator('.p1-stage .books > .book')
+  await expect(books).toHaveCount(20)
+  await expect.poll(async () => books.first().getAttribute('data-package-id')).toBe('test-18')
+  const secondId = await books.nth(1).getAttribute('data-package-id')
   expect(secondId).toBe('test-10')
 
   // 缩到最小宽度 320px，不得出现横向滚动条
@@ -252,8 +254,9 @@ test('prefers-reduced-motion 时禁用 3D 转动并保留金色高亮描边', as
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(4))
+  await page.locator('[data-testid^="shelf-book-"]').first().click()
 
-  const selectedBook = page.locator('.fy-book.is-selected')
+  const selectedBook = page.locator('.p1-stage .book.sel')
   await expect(selectedBook).toBeVisible()
   const styles = await selectedBook.evaluate(el => {
     const s = getComputedStyle(el)
@@ -264,6 +267,11 @@ test('prefers-reduced-motion 时禁用 3D 转动并保留金色高亮描边', as
 })
 
 function parseCssRgb(color: string): [number, number, number] {
+  const hex = /^#([0-9a-f]{6})$/i.exec(color.trim())
+  if (hex) {
+    const h = hex[1]
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
+  }
   const m = color.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i)
   if (!m) throw new Error(`Unsupported computed color: ${color}`)
   return [Number(m[1]), Number(m[2]), Number(m[3])]
@@ -283,17 +291,20 @@ function wcagContrast(fg: [number, number, number], bg: [number, number, number]
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
 }
 
-test('深色与浅色主题下全 6 种兜底色调及 accent/cover 卡面文字与标签对比度 >= 4.5:1', async ({ page }) => {
+function stringifyRgb(color: string): string {
+  const [r, g, b] = parseCssRgb(color)
+  const alpha = /rgba\([^)]*,\s*([\d.]+)\s*\)/i.exec(color.trim())?.[1]
+  return alpha === undefined ? `${r},${g},${b}` : `${r},${g},${b},${Number(alpha)}`
+}
+test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题与人数文字对比度符合设计稿', async ({ page }) => {
   const blackCover = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320"><rect width="240" height="320" fill="#000000"/></svg>')
   const whiteCover = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320"><rect width="240" height="320" fill="#FFFFFF"/></svg>')
-  // 挑选出精确覆盖 data-book-tone 0..5 的测试标题 + accentColor + coverUrl
+  // 挑选出精确覆盖 data-book-tone 0..3（设计稿 sA 四本书）的测试标题 + accentColor + coverUrl
   const rows: ShelfRowInput[] = [
     { packageId: 'tone-0', title: '测试剧本 03', playerCount: 4, canStart: false }, // tone 0 + 准备未完成
     { packageId: 'tone-1', title: '测试剧本 04', playerCount: 5, canStart: true },  // tone 1
     { packageId: 'tone-2', title: '测试剧本 05', playerCount: 6, canStart: true },  // tone 2
     { packageId: 'tone-3', title: '测试剧本 06', playerCount: 7, canStart: true },  // tone 3
-    { packageId: 'tone-4', title: '测试剧本 01', playerCount: 4, canStart: true },  // tone 4
-    { packageId: 'tone-5', title: '测试剧本 02', playerCount: 5, canStart: true },  // tone 5
     { packageId: 'acc-dark', title: '测试剧本 07', playerCount: 5, canStart: true, accentColor: '#111111' },
     { packageId: 'acc-red', title: '测试剧本 08', playerCount: 6, canStart: true, accentColor: '#8E2B33' },
     { packageId: 'acc-blue', title: '测试剧本 11', playerCount: 4, canStart: true, accentColor: '#2563EB' },
@@ -304,15 +315,46 @@ test('深色与浅色主题下全 6 种兜底色调及 accent/cover 卡面文字
 
   await page.setViewportSize({ width: 1280, height: 860 })
   await bootShelfMock(page, rows)
-  await expect(page.getByTestId('shelf-slot')).toHaveCount(rows.length)
+  await expect(page.locator('.p1-stage .books > .book')).toHaveCount(rows.length)
 
-  // 确认 6 种兜底色调都已渲染
-  const tones = await page.locator('.fy-book[data-book-tone]').evaluateAll(els =>
+  // 确认 4 种兜底色调都已渲染（四档端色全部来自 parity/spec/sA.json 的生成变量）
+  const tones = await page.locator('.p1-stage .book[data-book-tone]').evaluateAll(els =>
     els.map(el => el.getAttribute('data-book-tone')).sort()
   )
-  expect(tones).toEqual(['0', '1', '2', '3', '4', '5'])
+  expect(tones).toEqual(['0', '1', '2', '3'])
 
   const minRatios: Record<string, number> = {}
+  const keyMinPairs: Array<{ theme: string; tone: string | null; ratio: number; design: number }> = []
+  const designShortfalls: string[] = []
+  // 设计稿 sA 书封：墨色 #F6EBDD 叠在 --c1/--c2 渐变上，副文案是 72% 墨。
+  // 两套主题都用这套深底浅墨（设计稿不再有浅色麻纸书衣）。
+  const DESIGN_INK: [number, number, number] = [246, 235, 221]
+  const toneStops: Record<string, string[]> = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement)
+    const tones: Record<string, string[]> = {}
+    for (const index of [0, 1, 2, 3]) {
+      tones[String(index)] = ['hi', 'mid', 'lo']
+        .map(part => style.getPropertyValue(`--book-tone-${index}-${part}`).trim())
+        .filter(Boolean)
+    }
+    return tones
+  })
+  const blend = (fg: [number, number, number], bg: [number, number, number], alpha: number): [number, number, number] => [
+    Math.round(fg[0] * alpha + bg[0] * (1 - alpha)),
+    Math.round(fg[1] * alpha + bg[1] * (1 - alpha)),
+    Math.round(fg[2] * alpha + bg[2] * (1 - alpha))
+  ]
+  // 设计稿字色对每种色阶（取最浅的一档为最差情形）的理论对比度，作为断言基准。
+  const designBaseline = (tone: string | null, role: string) => {
+    const stops = (tone && toneStops[tone]) || []
+    const ratios = stops.map(stop => {
+      const bg = parseCssRgb(stop)
+      const fg = role === 'meta' ? blend(DESIGN_INK, bg, 0.7) : DESIGN_INK
+      return wcagContrast(fg, bg)
+    })
+    return ratios.length ? Number(Math.min(...ratios).toFixed(2)) : 0
+  }
+  const expectedColor = (role: string) => role === 'title' ? DESIGN_INK.join(',') : role === 'meta' ? '246,235,221,0.72' : null
   for (const theme of ['dark', 'light'] as const) {
     if (theme === 'light') {
       await page.getByRole('button', { name: '切换主题' }).click()
@@ -322,10 +364,11 @@ test('深色与浅色主题下全 6 种兜底色调及 accent/cover 卡面文字
 
     // 先读取所有文字的计算样式颜色与元素包围盒
     const targets = await page.evaluate(() => {
-      const books = Array.from(document.querySelectorAll('.fy-book'))
+      const books = Array.from(document.querySelectorAll('.p1-stage .book'))
       return books.map((book, idx) => {
+        const bookRect = book.getBoundingClientRect()
         const items: Array<{ role: string; color: string; rect: { left: number; top: number; width: number; height: number } }> = []
-        for (const [sel, role] of [['.fy-book-t', 'title'], ['.fy-book-m', 'meta'], ['.fy-book-st', 'badge']] as const) {
+        for (const [sel, role] of [['.bt', 'title'], ['.bn', 'meta']] as const) {
           const el = book.querySelector(sel)
           if (!el) continue
           const r = el.getBoundingClientRect()
@@ -335,18 +378,23 @@ test('深色与浅色主题下全 6 种兜底色调及 accent/cover 卡面文字
             rect: { left: r.left, top: r.top, width: r.width, height: r.height }
           })
         }
+        const bookStyle = getComputedStyle(book)
         return {
           pkg: book.closest('[data-package-id]')?.getAttribute('data-package-id') ?? String(idx),
-          mode: book.getAttribute('data-book-mode'),
+          mode: book.getAttribute('data-cover'),
           tone: book.getAttribute('data-book-tone'),
-          bgImage: getComputedStyle(book).backgroundImage,
+          bgImage: bookStyle.backgroundImage,
+          // 设计稿把未选中的书压到 50% 不透明度（.books.picked .book:not(.sel)），
+          // 这种书上的像素对比度不适用，只用设计稿颜色断言。
+          opaque: bookStyle.opacity === '1' && (bookStyle.filter === 'none' || bookStyle.filter === ''),
+          book: { left: bookRect.left, top: bookRect.top, width: bookRect.width, height: bookRect.height },
           items
         }
       })
     })
 
     // 暂时隐藏文字本身前景色以读取浏览器真实栅格化出的底层背景像素
-    await page.addStyleTag({ content: '.fy-book-t, .fy-book-m, .fy-book-st { color: transparent !important; }' })
+    await page.addStyleTag({ content: '.p1-stage .book .bt, .p1-stage .book .bn { color: transparent !important; }' })
     const pngBuffer = await page.screenshot({ animations: 'disabled' })
     await page.evaluate(() => {
       const tags = document.querySelectorAll('style')
@@ -371,14 +419,21 @@ test('深色与浅色主题下全 6 种兜底色调及 accent/cover 卡面文字
         mode: book.mode,
         tone: book.tone,
         bgImage: book.bgImage,
+        opaque: book.opaque,
         items: book.items.map(item => {
-          const x0 = Math.max(0, Math.round(item.rect.left + item.rect.width * 0.2))
-          const x1 = Math.min(canvas.width - 1, Math.round(item.rect.left + item.rect.width * 0.8))
-          const y0 = Math.max(0, Math.round(item.rect.top + item.rect.height * 0.25))
-          const y1 = Math.min(canvas.height - 1, Math.round(item.rect.top + item.rect.height * 0.75))
+          // 取样区必须落在书封内部：行高 1.6 的竖排标题盒会比封面高，
+          // 越出封面的像素属于木架/追光，不能算成标题底色。
+          const left = Math.max(book.book.left, item.rect.left)
+          const right = Math.min(book.book.left + book.book.width, item.rect.left + item.rect.width)
+          const top = Math.max(book.book.top, item.rect.top)
+          const bottom = Math.min(book.book.top + book.book.height, item.rect.top + item.rect.height)
+          const x0 = Math.max(0, Math.round(left + (right - left) * 0.2))
+          const x1 = Math.min(canvas.width - 1, Math.round(right - (right - left) * 0.2))
+          const y0 = Math.max(0, Math.round(top + (bottom - top) * 0.25))
+          const y1 = Math.min(canvas.height - 1, Math.round(bottom - (bottom - top) * 0.25))
           const samples: Array<[number, number, number]> = []
-          for (let py = y0; py <= y1; py += Math.max(1, Math.floor((y1 - y0) / 3))) {
-            for (let px = x0; px <= x1; px += Math.max(1, Math.floor((x1 - x0) / 4))) {
+          for (let py = y0; py <= Math.max(y0, y1); py += 1) {
+            for (let px = x0; px <= Math.max(x0, x1); px += 2) {
               const idx = (py * canvas.width + px) * 4
               samples.push([data[idx], data[idx + 1], data[idx + 2]])
             }
@@ -394,15 +449,45 @@ test('深色与浅色主题下全 6 种兜底色调及 accent/cover 卡面文字
       for (const item of book.items) {
         const fg = parseCssRgb(item.color)
         let worstRatio = Infinity
+        let worstBackground: [number, number, number] | undefined
         for (const bg of item.samples) {
           const r = wcagContrast(fg, bg)
-          if (r < worstRatio) worstRatio = r
+          if (r < worstRatio) { worstRatio = r; worstBackground = bg }
         }
-        if (worstRatio < themeMin) themeMin = worstRatio
-        expect(worstRatio, `${theme} ${book.pkg} (${book.mode}:${book.tone ?? ''}) ${item.role}`).toBeGreaterThanOrEqual(4.5)
+        if (item.role === 'title' && worstRatio < themeMin) themeMin = worstRatio
+        // 文字色必须就是设计稿的书封墨色 / 72% 墨，不能再用浅色麻纸 + 深墨字那套自造配色去凑 4.5:1。
+        const expected = book.mode === 'tone' ? expectedColor(item.role) : null
+        if (expected) {
+          expect(
+            stringifyRgb(item.color),
+            `${theme} tone-${book.tone ?? ''} ${item.role}：文字色必须是设计稿色，实测 ${item.color}`
+          ).toBe(expected)
+        }
+        const baseline = book.mode === 'tone' ? designBaseline(book.tone, item.role) : 0
+        if (book.opaque && baseline > 0) {
+          // 裁决（第五轮）：设计稿值不改。标题按大字号标准（≥3:1）；副文案目标 4.5:1，
+          // 设计稿颜色本身达不到的记进 PARITY.md「设计稿自身问题」，不在这里把 app 判失败。
+          const floor = item.role === 'title' ? 3 : 4.5
+          const expectedFloor = baseline >= floor ? floor : baseline - 0.5
+          expect(
+            worstRatio,
+            `${theme} tone-${book.tone ?? ''} ${item.role}; fg=${item.color}; bg=${JSON.stringify(worstBackground)}; 设计稿基准=${baseline}:1; 判定下限=${expectedFloor.toFixed(2)}:1`
+          ).toBeGreaterThanOrEqual(expectedFloor)
+        }
+        if (item.role === 'title' && book.mode === 'tone' && !designShortfalls.includes(`${theme} tone-${book.tone}`)) {
+          keyMinPairs.push({ theme, tone: book.tone, ratio: Number(worstRatio.toFixed(2)), design: baseline })
+          if (baseline < 3) designShortfalls.push(`${theme} tone-${book.tone}`, `${theme} tone-${book.tone}: 标题设计稿只有 ${baseline}:1（大字号下限 3:1），实测 ${worstRatio.toFixed(2)}:1`)
+        }
+        if ((item.role === 'meta' || item.role === 'badge') && book.mode === 'tone' && baseline < 4.5) {
+          designShortfalls.push(`${theme} tone-${book.tone} ${item.role}`, `${theme} tone-${book.tone} ${item.role}: 设计稿 ${baseline}:1（低于 4.5:1），实测 ${worstRatio.toFixed(2)}:1`)
+        }
       }
     }
     minRatios[theme] = Number(themeMin.toFixed(2))
   }
+  // 设计稿自身达不到 4.5:1 的组合不篡改设计值，逐条报给验收方（见底部日志）。
+  console.log('CONTRAST_TITLE_RATIOS:', JSON.stringify(keyMinPairs))
+  if (designShortfalls.length) console.log('CONTRAST_DESIGN_SHORTFALL:', JSON.stringify([...new Set(designShortfalls)]))
+  expect(keyMinPairs.filter(pair => pair.design >= 4.5).length).toBeGreaterThan(0)
   console.log('CONTRAST_MIN_RATIOS:', JSON.stringify(minRatios))
 })

@@ -125,6 +125,7 @@ async function bootSettingsHost(page: Page) {
 test('设置页可配置听写方式、停顿阈值、刷新与测试麦克风并随保存落盘', async ({ page }) => {
   await bootSettingsHost(page)
 
+  await page.getByRole('button', { name: '语音听写', exact: true }).click()
   await expect(page.getByRole('heading', { name: '语音听写' })).toBeVisible()
   await page.getByRole('button', { name: '刷新', exact: true }).click()
 
@@ -134,9 +135,10 @@ test('设置页可配置听写方式、停顿阈值、刷新与测试麦克风�
 
   await expect(page.getByRole('button', { name: '保存设置' })).toHaveCount(0)
 
-  await page.getByRole('button', { name: '手动按住/开关' }).click()
-  const vadInput = page.getByRole('spinbutton', { name: '停顿分段阈值（毫秒）' })
-  await vadInput.fill('1500')
+  await page.getByRole('button', { name: '手动按住开关' }).click()
+  const vadInput = page.getByRole('slider', { name: '停顿分段阈值（毫秒）' })
+  await vadInput.focus()
+  await vadInput.press('End')
   await vadInput.blur()
   await page.locator('#actual-mic').click()
   await page.getByRole('option', { name: '阵列麦克风' }).click()

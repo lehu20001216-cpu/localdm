@@ -1,0 +1,1000 @@
+/**
+ * 剧本库（设计稿 p1s1–p1s5 的照搬实现）。
+ *
+ * 结构、类名、动效触发都照 `docs/ui-redesign/_work/all.src.html` 的 P1 段落：
+ * 左侧 454px 书架 + 右侧 640px 玻璃侧板（概览 / 角色 / 流程），空库时是四道呼吸书影 +
+ * 「导入剧本」；侧板里的简介卡原地改写、角色小卡放大成详情（共享元素）、原件源页缩略图
+ * 带放大镜与灯箱（FLIP）。样式在 `styles/ported/library.css`（原文照搬，见文件头）。
+ *
+ * 与设计稿不同的只有这些（都写进 PARITY.md「偏离原文处」）：
+ *   - 舞台几何：设计稿是固定 1152×720 画布上的绝对坐标；这里 `.p1-stage` 铺满窗口、区块按锚边
+ *     定位（左书架 / 右侧板 / 底部 CTA），1152×720 时与设计稿重合，其它尺寸不重叠。
+ *   - 设计稿「点书即开侧板」；app 保留一颗「看原件」胶囊（书下面），点它开侧板 —— 侧板滑入的
+ *     动效与设计稿 `.open` 同一条 transition。
+ *   - 简介与角色介绍写成真的输入控件（设计稿是带光标的 div），外观同一条 `.edbox` 规则。
+ *   - 原件源页缩略图/灯箱里放真实页图（设计稿是示意线条），几何与动效照搬。
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
+import { FileText } from 'lucide-react'
+import { playUiSound } from './ui-sound'
+import {
+  libraryRowKey,
+  pickPersistedSelection,
+  readLocalLastPlayed,
+  readPersistedSelection,
+  recordLocalLastPlayed,
+  resolveShelfGridMove,
+  sortShelfRows,
+  writePersistedSelection
+} from './shelf-layout'
+import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
+import type { WebView2Adapter } from './webview2-adapter'
+import type { PcActionRequest } from './pc-shell-contract'
+import { durationMs, ease as designEase } from './styles/designSpec.generated'
+import './styles/ported/library.css'
+import './styles/ported/sA.css'
+
+type Run = (request: PcActionRequest) => Promise<boolean>
+type PreviewTab = 'ov' | 'roles' | 'flow'
+type DrawerView = PreviewTab | 'source'
+
+const roleOrdinals = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾']
+const emptySlots = 4
+const bookToneVars = [
+  ['var(--book-tone-0-hi)', 'var(--book-tone-0-lo)'],
+  ['var(--book-tone-1-hi)', 'var(--book-tone-1-lo)'],
+  ['var(--book-tone-2-hi)', 'var(--book-tone-2-lo)'],
+  ['var(--book-tone-3-hi)', 'var(--book-tone-3-lo)'],
+] as const
+
+const cnDigits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+
+// 设计稿书脊上的人数写「六人」，不是「6 人」。
+function cnNumber(value: number) {
+  if (value <= 10) return cnDigits[value] ?? String(value)
+  return String(value)
+}
+
+function statusLabel(status: 'confirmed' | 'pending' | 'missing' | undefined) {
+  return status === 'confirmed' ? '已公开' : status === 'pending' ? '待确认' : '待抽取'
+}
+
+function reducedMotion() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+export function ProductionLibrary({
+  adapter,
+  run,
+  lastSelectedPackageId
+}: {
+  adapter: WebView2Adapter
+  run: Run
+  lastSelectedPackageId?: string | null
+}) {
+  const [rows, setRows] = useState<readonly PcLibraryRow[]>([])
+  const [selected, setSelected] = useState<PcLibraryRow | null>(null)
+  const [detailRow, setDetailRow] = useState<PcLibraryRow | null>(null)
+  const [shelfPicked, setShelfPicked] = useState(() => Boolean(lastSelectedPackageId || readPersistedSelection()))
+  const [enteredBooks, setEnteredBooks] = useState(0)
+  // 设计稿 L8118–L8131 `pick()`：换书时先把简介文字淡出上移（`.txt.swap`），220ms 后换内容再淡入。
+  const [shelfTextSwap, setShelfTextSwap] = useState(false)
+  const shelfSwapTimer = useRef<number | null>(null)
+  const [arrivalKey, setArrivalKey] = useState('')
+  const [arrivalFill, setArrivalFill] = useState(0)
+  const [arrivalProgress, setArrivalProgress] = useState(0)
+  const [arrivalComplete, setArrivalComplete] = useState(false)
+  const [arrivalSettled, setArrivalSettled] = useState(false)
+  const [arrivalSpotlightReady, setArrivalSpotlightReady] = useState(false)
+  const [spotlightX, setSpotlightX] = useState<number | null>(null)
+  const [spotReady, setSpotReady] = useState(false)
+  const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
+  const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
+  const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
+  const [error, setError] = useState('')
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [view, setView] = useState<DrawerView>('ov')
+  const [roleId, setRoleId] = useState<string | null>(null)
+  const [flowDrawn, setFlowDrawn] = useState(false)
+  const [drawnFlowCount, setDrawnFlowCount] = useState(0)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const shelfRef = useRef<HTMLDivElement | null>(null)
+  const bookRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const roleGridRef = useRef<HTMLDivElement | null>(null)
+  const roleCardRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const roleDetailRef = useRef<HTMLDivElement | null>(null)
+  const roleBadgeRef = useRef<HTMLSpanElement | null>(null)
+  const segRef = useRef<HTMLDivElement | null>(null)
+  const segIndicatorRef = useRef<HTMLElement | null>(null)
+  const timersRef = useRef<number[]>([])
+
+  const schedule = useCallback((callback: () => void, delay: number) => {
+    const timer = window.setTimeout(callback, delay)
+    timersRef.current.push(timer)
+    return timer
+  }, [])
+
+  useEffect(() => () => { timersRef.current.forEach(window.clearTimeout) }, [])
+
+  // ---- 目录 ----
+  useEffect(() => {
+    let live = true
+    const load = (attempt = 0) => {
+      void adapter.listLibrary().then(list => {
+        if (!live) return
+        const previousCountText = window.sessionStorage.getItem('paletale-pc-library-count')
+        const previousCount = previousCountText === null ? null : Number(previousCountText)
+        if (previousCount !== null && list.length > previousCount && list.length > 0) {
+          const arrival = (lastSelectedPackageId ? list.find(row => row.key.packageId === lastSelectedPackageId) : undefined) ?? list[0]
+          setArrivalKey(libraryRowKey(arrival.key))
+          setArrivalFill(0)
+          setArrivalProgress(0)
+          setArrivalComplete(false)
+          setArrivalSettled(false)
+          setArrivalSpotlightReady(false)
+        }
+        window.sessionStorage.setItem('paletale-pc-library-count', String(list.length))
+        setRows(list)
+        if (list.length === 0) { setSelected(null); setDrawerOpen(false); return }
+        setSelected(previous => {
+          if (previous) {
+            const matched = list.find(row => libraryRowKey(row.key) === libraryRowKey(previous.key))
+            if (matched) return matched
+          }
+          const picked = pickPersistedSelection(list, readPersistedSelection(), lastSelectedPackageId)
+          if (picked) { writePersistedSelection(picked); setDetailRow(picked) }
+          return picked
+        })
+      }).catch((err: unknown) => {
+        if (!live) return
+        const message = err instanceof Error ? err.message : ''
+        if ((message === 'context-changed' || message === 'host-rejected') && attempt < 3) {
+          window.setTimeout(() => { if (live) load(attempt + 1) }, 40)
+          return
+        }
+        setError('目录读取失败，请刷新。')
+      })
+    }
+    load()
+    return () => { live = false }
+  }, [adapter, lastSelectedPackageId])
+
+  // 新书落架：书影填满 → 进度线推进（设计稿 p1s1 驱动脚本 at(120/1750/1950)）。
+  // 完成态留在书架，点击新书才进入详情。
+  useEffect(() => {
+    if (!arrivalKey) return
+    const fill = schedule(() => setArrivalFill(100), 120)
+    const settled = schedule(() => { setArrivalComplete(true); playUiSound('land') }, 1750)
+    const progress = schedule(() => setArrivalProgress(72), 1950)
+    const done = schedule(() => playUiSound('done'), 4200)
+    return () => { window.clearTimeout(fill); window.clearTimeout(settled); window.clearTimeout(progress); window.clearTimeout(done) }
+  }, [arrivalKey, schedule])
+
+  const selectedKey = selected ? libraryRowKey(selected.key) : ''
+  const preview = selectedKey ? previewCache[selectedKey] ?? null : null
+  const hasPreview = Boolean(preview)
+  const introReview = selectedKey ? introReviewCache[selectedKey] ?? null : null
+
+  // 预览与简介复核（选中即取，失败留空不阻塞）
+  useEffect(() => {
+    if (!selected) return
+    const key = libraryRowKey(selected.key)
+    let live = true
+    const loadPreview = (attempt = 0) => {
+      void adapter.previewLibrary(selected.key).then(data => {
+        if (live) setPreviewCache(prev => ({ ...prev, [key]: data }))
+      }).catch((err: unknown) => {
+        if (!live) return
+        const message = err instanceof Error ? err.message : ''
+        if ((message === 'context-changed' || message === 'host-rejected') && attempt < 3) {
+          window.setTimeout(() => { if (live) loadPreview(attempt + 1) }, 40)
+          return
+        }
+        setError('预览读取失败，请重新选择。')
+      })
+    }
+    loadPreview()
+    void adapter.getIntroReview(selected.key)
+      .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [key]: review })) })
+      .catch(() => { /* 旧宿主未实现 intro-review 时静默降级 */ })
+    return () => { live = false }
+  }, [adapter, selected])
+
+  const displayedRows = useMemo(
+    () => sortShelfRows(rows, rows.length > 4, localLastPlayed),
+    [rows, localLastPlayed]
+  )
+  const hasFilledShelf = !arrivalKey && !drawerOpen && displayedRows.length === 4
+  const hasShelfSelection = hasFilledShelf && shelfPicked && Boolean(selected)
+  const visualSelectedKey = hasFilledShelf && !shelfPicked ? '' : selectedKey
+
+  // 设计稿 #sA L8132：四本书从 150ms 起每 110ms 依次加 .in 淡入
+  const filledShelfCount = displayedRows.length
+  useEffect(() => {
+    if (!hasFilledShelf) { setEnteredBooks(0); return }
+    const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || reducedMotion()
+    if (reduced) { setEnteredBooks(filledShelfCount); return }
+    setEnteredBooks(0)
+    const timers = Array.from({ length: filledShelfCount }, (_, index) =>
+      window.setTimeout(() => setEnteredBooks(c => Math.max(c, index + 1)), 150 + index * 110)
+    )
+    return () => { timers.forEach(window.clearTimeout) }
+  }, [hasFilledShelf, filledShelfCount])
+
+  // 聚光灯跟着选中的书走（设计稿 .spot 的 --sx 与 left transition）
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    const arrivingSlot = arrivalKey && !arrivalSettled ? shelfRef.current?.querySelector<HTMLElement>('.slot') : null
+    const book = visualSelectedKey ? bookRefs.current[visualSelectedKey] : null
+    const target = arrivingSlot ?? book
+    if (!stage || !target) {
+      if (hasFilledShelf && !shelfPicked && !spotReady) {
+        requestAnimationFrame(() => setSpotReady(true))
+      }
+      return
+    }
+    const stageRect = stage.getBoundingClientRect()
+    const targetRect = target.getBoundingClientRect()
+    const nextX = targetRect.left + targetRect.width / 2 - stageRect.left
+    setSpotlightX(nextX)
+    if (!spotReady && !arrivalKey) {
+      requestAnimationFrame(() => setSpotReady(true))
+    }
+    if (arrivalKey && !arrivalSettled) setArrivalSpotlightReady(true)
+  }, [visualSelectedKey, displayedRows.length, drawerOpen, view, arrivalKey, arrivalSettled, spotReady, hasFilledShelf, shelfPicked])
+
+  // 分段控件的金色滑块
+  useLayoutEffect(() => {
+    const container = segRef.current
+    const indicator = segIndicatorRef.current
+    if (!container || !indicator) return
+    const active = container.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+    if (!active) return
+    indicator.style.left = `${active.offsetLeft}px`
+    indicator.style.width = `${active.offsetWidth}px`
+  }, [view, drawerOpen, hasPreview])
+
+  // 统计数字从 0 数上来（设计稿 at(500) countUp，750ms easeOutCubic）
+  const stats = useMemo(() => {
+    const roleCount = introReview?.roles.length ?? preview?.roles.length ?? 0
+    return [
+      { label: '玩家', value: preview?.playerCount ?? selected?.playerCount ?? 0 },
+      { label: '角色', value: roleCount },
+      { label: '环节', value: preview?.phases.length ?? 0 },
+      { label: '材料', value: preview?.materialCount ?? 0 }
+    ]
+  }, [introReview, preview, selected])
+  const [counted, setCounted] = useState<number[]>([0, 0, 0, 0])
+
+  useEffect(() => {
+    if (!drawerOpen || !preview) return
+    if (reducedMotion()) { setCounted(stats.map(stat => stat.value)); return }
+    const targets = stats.map(stat => stat.value)
+    setCounted(targets.map(() => 0))
+    const started = performance.now()
+    const duration = 750
+    let frame = 0
+    const step = (now: number) => {
+      const k = Math.min(1, (now - started) / duration)
+      const eased = 1 - Math.pow(1 - k, 3)
+      setCounted(targets.map(target => Math.round(target * eased)))
+      if (k < 1) frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [drawerOpen, preview, stats])
+
+  // 流程页的时间线逐节点画出（设计稿 showPane('flow') 的 at(120 + i*95)）
+  useEffect(() => {
+    if (view !== 'flow') return
+    const count = preview?.phases.length ?? 0
+    if (reducedMotion()) { setFlowDrawn(true); setDrawnFlowCount(count); return }
+    setFlowDrawn(false)
+    setDrawnFlowCount(0)
+    const timers: number[] = []
+    timers.push(window.setTimeout(() => setFlowDrawn(true), 60))
+    for (let i = 0; i < count; i += 1) {
+      timers.push(window.setTimeout(() => setDrawnFlowCount(i + 1), 120 + i * 95))
+    }
+    return () => { timers.forEach(window.clearTimeout) }
+  }, [view, preview?.phases.length])
+
+  // ---- 动作 ----
+  const selectBook = useCallback((row: PcLibraryRow) => {
+    setError('')
+    setSelected({ ...row })
+    setShelfPicked(true)
+    const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const commit = () => {
+      setDetailRow({ ...row })
+      setShelfTextSwap(false)
+    }
+    if (reduced) commit()
+    else {
+      setShelfTextSwap(true)
+      if (shelfSwapTimer.current !== null) window.clearTimeout(shelfSwapTimer.current)
+      shelfSwapTimer.current = window.setTimeout(commit, 220)
+    }
+    setView('ov')
+    setRoleId(null)
+    writePersistedSelection(row)
+    void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
+  }, [adapter])
+
+  useEffect(() => () => {
+    if (shelfSwapTimer.current !== null) window.clearTimeout(shelfSwapTimer.current)
+  }, [])
+
+  function openDrawer() {
+    setDrawerOpen(true)
+    playUiSound('tap')
+  }
+
+  function openArrivedBook() {
+    const row = rows.find(item => libraryRowKey(item.key) === arrivalKey)
+    if (!row) return
+    setArrivalSettled(true)
+    selectBook(row)
+    openDrawer()
+  }
+
+  function closeDrawer() {
+    setDrawerOpen(false)
+    setView('ov')
+    setRoleId(null)
+  }
+
+  function changeView(next: DrawerView) {
+    if (next === view) return
+    setView(next)
+    if (next !== 'roles') setRoleId(null)
+    playUiSound('tap')
+  }
+
+  async function confirmIntro(kind: 'synopsis' | 'role', targetRoleId: string, text: string) {
+    if (!selected) return
+    const key = libraryRowKey(selected.key)
+    const updated = await adapter.confirmIntro({ package: selected.key, kind, roleId: targetRoleId, text, clearImage: false })
+    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
+    const refreshed = await adapter.previewLibrary(selected.key)
+    setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
+  }
+
+  async function previewSource(source: PcIntroSource): Promise<string | null> {
+    if (!selected) return null
+    const result = await adapter.previewSourceThumbnail(selected.key, source.fileId, source.pageNumber)
+    return result.dataUrl
+  }
+
+  const roleList = useMemo(() => {
+    if (introReview) return introReview.roles.map((role, index) => ({ id: role.roleId, name: role.displayName, sub: statusLabel(role.status), review: role as PcIntroRoleReview, index }))
+    return (preview?.roles ?? []).map((role, index) => ({
+      id: role.name,
+      name: role.name,
+      sub: role.description ? '公开简介已备' : '暂无公开介绍',
+      review: undefined as PcIntroRoleReview | undefined,
+      index
+    }))
+  }, [introReview, preview])
+  const activeRole = roleId ? roleList.find(role => role.id === roleId) ?? null : null
+  const pages = useMemo(() => sourcePages(introReview), [introReview])
+
+  function openRole(role: { id: string; index: number }) {
+    const key = role.id
+    const source = roleCardRefs.current[key]
+    const detail = roleDetailRef.current
+    setRoleId(key)
+    playUiSound('tap')
+    if (reducedMotion() || !source || !detail || typeof detail.animate !== 'function') return
+    const stage = stageRef.current
+    if (!stage) return
+    const scale = stage.getBoundingClientRect().width / stage.offsetWidth || 1
+    const from = source.getBoundingClientRect()
+    const fromOrd = source.querySelector<HTMLElement>('.rord')?.getBoundingClientRect() ?? null
+    // 共享元素：小卡原地放大成详情面板（设计稿 openRole 的 FLIP）
+    schedule(() => {
+      const panel = roleDetailRef.current
+      if (!panel) return
+      const to = panel.getBoundingClientRect()
+      const badge = roleBadgeRef.current
+      const toOrd = fromOrd && badge && typeof badge.animate === 'function' ? badge.getBoundingClientRect() : null
+      panel.style.transformOrigin = '0 0'
+      panel.animate([
+        { transform: `translate(${(from.left - to.left) / scale}px,${(from.top - to.top) / scale}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: .55 },
+        { transform: 'none', opacity: 1 }
+      ], { duration: durationMs('--dur-420'), easing: designEase('--ease-0d22-1-0d36-1') })
+      if (fromOrd && badge && toOrd && toOrd.height > 0) {
+        const odx = ((fromOrd.left + fromOrd.width / 2) - (toOrd.left + toOrd.width / 2)) / scale
+        const ody = ((fromOrd.top + fromOrd.height / 2) - (toOrd.top + toOrd.height / 2)) / scale
+        const os = fromOrd.height / toOrd.height
+        badge.animate([
+          { transform: `translate(${odx}px,${ody}px) scale(${os})` },
+          { transform: 'none' }
+        ], { duration: durationMs('--dur-450'), easing: designEase('--ease-0d22-1-0d36-1') })
+      }
+    }, 30)
+  }
+
+  function closeRole() {
+    const key = roleId
+    const source = key ? roleCardRefs.current[key] : null
+    const detail = roleDetailRef.current
+    const stage = stageRef.current
+    if (!source || !detail || !stage || reducedMotion() || typeof detail.animate !== 'function') { setRoleId(null); playUiSound('tap'); return }
+    const scale = stage.getBoundingClientRect().width / stage.offsetWidth || 1
+    const from = source.getBoundingClientRect()
+    const to = detail.getBoundingClientRect()
+    const animation = detail.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: `translate(${(from.left - to.left) / scale}px,${(from.top - to.top) / scale}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: 0 }
+    ], { duration: durationMs('--dur-340'), easing: designEase('--ease-0d4-0-0d2-1') })
+    animation.onfinish = () => { setRoleId(null); source.focus() }
+    playUiSound('tap')
+  }
+
+  function handleBookKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+    const rects = displayedRows.map(row => {
+      const rect = bookRefs.current[libraryRowKey(row.key)]!.getBoundingClientRect()
+      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+    })
+    const nextIndex = resolveShelfGridMove(rects, index, event.key)
+    if (nextIndex === index) return
+    event.preventDefault()
+    const next = displayedRows[nextIndex]
+    if (next) {
+      selectBook(next)
+      const key = libraryRowKey(next.key)
+      requestAnimationFrame(() => bookRefs.current[key]?.focus())
+    }
+  }
+
+  // 空库、以及「新书正在落架」这一小段时间，走的都是设计稿 p1s1 的四道书架槽位：
+  // 书影灌满、进度线推到位之后再交给真正的书架（设计稿只演示了落架那一刻）。
+  const empty = displayedRows.length === 0 || (Boolean(arrivalKey) && !arrivalSettled)
+  const stageClass = 'dg p1-stage' + (empty ? ' is-empty' : '') + (arrivalKey && !arrivalSettled ? ' importing' : '') + (displayedRows.length > 4 ? ' many' : '') + (drawerOpen && !empty ? ' open' : '') + (hasFilledShelf ? ' has-filled-shelf' : '')
+  const drawerSubtitle = drawerOpen && view === 'source'
+    ? '原件源页 · 按分类浏览'
+    : [preview ? `${preview.playerCount} 人` : null, preview?.phases.length ? `${preview.phases.length} 环` : null, selected?.canStart ? '可以开局' : '准备未完成', '本机剧本库'].filter(Boolean).join(' · ')
+
+  return (
+    <div
+      ref={stageRef}
+      className={stageClass}
+      data-testid="production-library"
+    >
+      <h1 className="sr-only">剧本库</h1>
+      <div className="bgx" aria-hidden="true" />
+      {error && <p role="alert" className="error-text p1-error">{error}</p>}
+      <div className="spot" aria-hidden="true" style={spotlightX !== null && (arrivalSpotlightReady || !empty) ? { '--sx': `${spotlightX}px`, ...(spotReady || arrivalKey ? {} : { transition: 'none' }) } as CSSProperties : undefined} />
+
+      {empty ? (
+        <>
+          <div ref={shelfRef} className="shelf" role="region" aria-label="空剧本书架" data-testid="shelf-empty">
+            <div className="slots" aria-hidden={!arrivalKey}>
+              {Array.from({ length: emptySlots }, (_, index) => {
+                const arriving = index === 0 && Boolean(arrivalKey)
+                return (
+                  <div key={index} className={'slot' + (arriving ? (arrivalComplete ? ' filled prog' : ' filling') : '')}>
+                    <div className="ghost-book" />
+                    {arriving && (
+                      <>
+                        <div className="fill-wrap">
+                          <div
+                            className="book-body"
+                            role={arriving ? 'button' : undefined}
+                            tabIndex={arriving ? 0 : undefined}
+                            aria-label={arriving ? `${selected?.title ?? '新剧本'}，打开剧本详情` : undefined}
+                            style={{ '--fh': `${arrivalFill}%` } as CSSProperties}
+                            onClick={arriving ? openArrivedBook : undefined}
+                            onKeyDown={arriving ? event => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault()
+                                openArrivedBook()
+                              }
+                            } : undefined}
+                          >
+                            <span className="bt">{selected?.title ?? '新剧本'}</span>
+                            <span className="bn">{selected ? `${cnNumber(selected.playerCount)}人` : ''}</span>
+                          </div>
+                        </div>
+                        <div className="bprog"><i style={{ '--pw': `${arrivalProgress}%` } as CSSProperties} /></div>
+                      </>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            <div className="plank" aria-hidden="true" />
+            <div className="refl" aria-hidden="true" />
+          </div>
+          <div className="empty-cta">
+            <h3 className="empty-title disp" data-testid="shelf-empty-title">架上还空着</h3>
+            <button type="button" className="cta press import-btn" data-testid="shelf-empty-cta" onClick={() => void run({ command: 'wizard.open', payload: {} })} onPointerDown={event => event.currentTarget.classList.add('pressing')} onPointerUp={event => event.currentTarget.classList.remove('pressing')} onPointerLeave={event => event.currentTarget.classList.remove('pressing')}>导入剧本</button>
+          </div>
+        </>
+      ) : (
+        <div className="shelf-wrap">
+          <div ref={shelfRef} className="shelf" role="region" aria-label="剧本架" data-testid="shelf">
+            <div className={'books' + (hasShelfSelection ? ' picked' : '')}>
+              {displayedRows.map((row, index) => {
+                const key = libraryRowKey(row.key)
+                const isSelected = key === visualSelectedKey
+                const cover = row.coverUrl ? 'image' : row.accentColor ? 'accent' : 'tone'
+                const toneIndex = index % bookToneVars.length
+                const coverVars = row.coverUrl
+                  ? { '--book-cover-image': `url("${row.coverUrl.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}")` }
+                  : row.accentColor ? { '--book-accent': row.accentColor } : {}
+                return (
+                  <button
+                    key={key}
+                    ref={element => { bookRefs.current[key] = element }}
+                    type="button"
+                    className={'book press' + (isSelected ? ' sel' : '') + (!hasFilledShelf || index < enteredBooks ? ' in' : '')}
+                    data-testid={`shelf-book-${index + 1}`}
+                    data-package-id={row.key.packageId}
+                    data-cover={cover}
+                    data-book-tone={cover === 'tone' ? toneIndex : undefined}
+                    aria-pressed={isSelected}
+                    aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
+                    tabIndex={isSelected ? 0 : -1}
+                    style={hasFilledShelf && cover === 'tone' ? undefined : { '--c1': bookToneVars[toneIndex][0], '--c2': bookToneVars[toneIndex][1], ...coverVars } as unknown as CSSProperties}
+                    onClick={() => selectBook(row)}
+                    onDoubleClick={() => { selectBook(row); openDrawer() }}
+                    onKeyDown={event => handleBookKeyDown(event, index)}
+                  >
+                    <span className="bt">{row.title}</span>
+                    <span className="bn">{`${cnNumber(row.playerCount)}人`}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="plank" aria-hidden="true" />
+            <div className="refl" aria-hidden="true" />
+          </div>
+          <div className={'p1-shelf-acts' + (hasFilledShelf ? ' detail glass' : '') + (hasShelfSelection ? ' show' : '')}>
+            {(hasShelfSelection || hasFilledShelf) && (detailRow ?? selected ?? displayedRows[0]) && (() => {
+              const shown = (detailRow ?? selected ?? displayedRows[0])!
+              const shownKey = libraryRowKey(shown.key)
+              const shownPreview = shownKey ? previewCache[shownKey] ?? null : null
+              return (
+                <div className={'txt' + (shelfTextSwap ? ' swap' : '')} data-testid="shelf-scene-details" aria-hidden={hasFilledShelf && !hasShelfSelection}>
+                  <h3 className="dt disp">{shown.title}</h3>
+                  <p className="dm">{[`${shown.playerCount} 人`, shownPreview?.phases.length ? `${shownPreview.phases.length} 环` : null].filter(Boolean).join(' · ')}</p>
+                </div>
+              )
+            })()}
+            <button type="button" className="ghost press" data-testid="shelf-detail-source" tabIndex={hasFilledShelf && !hasShelfSelection ? -1 : undefined} onClick={openDrawer}>看原件</button>
+            <button
+              type="button"
+              className={'cta press' + ((detailRow ?? selected)?.canStart === false ? ' off' : '')}
+              data-testid="shelf-detail-cta"
+              tabIndex={hasFilledShelf && !hasShelfSelection ? -1 : undefined}
+              onClick={() => {
+                if (!selected) return
+                if (!selected.canStart) { void run({ command: 'wizard.open', payload: {} }); return }
+                setLocalLastPlayed(recordLocalLastPlayed(selected.key.packageId))
+                void run({ command: 'library.open', payload: selected.key })
+              }}
+            >
+              {(detailRow ?? selected)?.canStart ? '开局' : '继续准备'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!empty && selected && (
+        <aside className={'drawer glass'} aria-label="剧本详情" aria-hidden={!drawerOpen} data-testid="shelf-detail">
+          <div className="dhead">
+            <div className="title-box">
+              <h3 className="disp" data-testid="shelf-detail-title">{selected.title}</h3>
+              <p className="dmeta" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
+            </div>
+            {view !== 'source' ? (
+              <button type="button" className="ghost press p1-source-entry" onClick={() => changeView('source')}>查看原件源页</button>
+            ) : (
+              <button type="button" className="ghost press p1-source-entry" onClick={() => changeView('ov')}>返回剧本详情</button>
+            )}
+            <button type="button" className="ghost press p1-drawer-close" aria-label="收起详情" onClick={closeDrawer}>收起</button>
+            <button
+              type="button"
+              className="cta press"
+              onClick={() => { if (!selected.canStart) { void run({ command: 'wizard.open', payload: {} }); return } void run({ command: 'library.open', payload: selected.key }) }}
+            >
+              进入主持台
+            </button>
+          </div>
+
+          {view !== 'source' && (
+            <>
+              <div className="stats">
+                {stats.map((stat, index) => (
+                  <div className="stat" key={stat.label}>
+                    <div className="num" data-target={stat.value} data-testid={`preview-stat-${['players', 'roles', 'phases', 'materials'][index]}`}>{counted[index] ?? 0}</div>
+                    <div className="lab">{stat.label}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="p1-seg" ref={segRef} role="tablist" aria-label="剧本详情分区">
+                <i ref={segIndicatorRef} aria-hidden="true" />
+                <button type="button" id="preview-seg-overview" role="tab" aria-selected={view === 'ov'} aria-pressed={view === 'ov'} onClick={() => changeView('ov')}>概览</button>
+                <button type="button" id="preview-seg-roles" role="tab" aria-selected={view === 'roles'} aria-pressed={view === 'roles'} onClick={() => changeView('roles')}>角色</button>
+                <button type="button" id="preview-seg-flow" role="tab" aria-selected={view === 'flow'} aria-pressed={view === 'flow'} onClick={() => changeView('flow')}>流程</button>
+              </div>
+              <div className="tbody">
+                <div className={'pane' + (view === 'ov' ? ' on' : '')} data-pane="ov" aria-hidden={view !== 'ov'}>
+                  <IntroCard
+                    label="剧本简介"
+                    status={introReview?.synopsisStatus}
+                    text={introReview?.synopsisText ?? preview?.synopsis ?? ''}
+                    emptyText="暂无已授权简介"
+                    sources={introReview?.synopsisSources ?? []}
+                    onPreview={previewSource}
+                    onConfirm={text => confirmIntro('synopsis', '', text)}
+                    testId="synopsis"
+                  />
+                  <div className="ov-sec"><div className="ov-hd">准备情况</div><div className="ready-line"><i className="ready-dot" />{selected.canStart ? '可以开局' : '还差材料'}</div></div>
+                  <div className="ov-sec"><div className="ov-hd">资料信息</div><div className="kv"><span>来源</span><span>本机剧本库</span></div><div className="kv"><span>最近更新</span><span>{selected.key.packageVersion}</span></div></div>
+                </div>
+                <div className={'pane' + (view === 'roles' ? ' on' : '')} data-pane="roles" aria-hidden={view !== 'roles'}>
+                  <div className={'rgrid' + (activeRole ? ' hidden' : '')} ref={roleGridRef}>
+                    {roleList.map(role => (
+                      <button
+                        key={role.id}
+                        ref={element => { roleCardRefs.current[role.id] = element }}
+                        type="button"
+                        className="rcard press preview-role"
+                        data-role={role.index}
+                        onClick={() => openRole(role)}
+                      >
+                        <div className="rord">{roleOrdinals[role.index] ?? role.index + 1}</div>
+                        <div><div className="rname">{role.name}</div><div className="rsub">{role.sub}</div></div>
+                      </button>
+                    ))}
+                  </div>
+                  <div className={'rdetail' + (activeRole ? ' on' : '')} ref={roleDetailRef}>
+                    <button type="button" className="back-btn press" onClick={closeRole}>角色列表</button>
+                    <div className="rhero">
+                      <div className="rbadge"><span className="rord" ref={roleBadgeRef}>{activeRole ? roleOrdinals[activeRole.index] ?? activeRole.index + 1 : ''}</span></div>
+                      <div className="rmeta">
+                        <h4>{activeRole?.name ?? ''}</h4>
+                        <span className={'status-badge' + (activeRole?.review?.status === 'confirmed' ? ' ok' : '')}><i className="bdot" /><span className="stxt">{statusLabel(activeRole?.review?.status)}</span></span>
+                      </div>
+                    </div>
+                    {activeRole && (
+                      <IntroCard
+                        label="公开角色介绍"
+                        status={activeRole.review?.status}
+                        text={activeRole.review?.description ?? ''}
+                        emptyText="暂无已授权介绍"
+                        sources={activeRole.review?.sources ?? []}
+                        onPreview={previewSource}
+                        onConfirm={text => confirmIntro('role', activeRole.id, text)}
+                        hideStatusBadge
+                        testId="role"
+                      />
+                    )}
+                  </div>
+                </div>
+                <div className={'pane' + (view === 'flow' ? ' on' : '')} data-pane="flow" aria-hidden={view !== 'flow'}>
+                  {preview?.phases.length ? (
+                    <div className="tline">
+                      <div className="tline-track"><i style={{ height: flowDrawn ? '100%' : '0%' }} /></div>
+                      {preview.phases.map((phase, index) => (
+                        <div key={`${phase.title}-${index}`} className={'tnode' + (index < drawnFlowCount ? ' on' : '')}>
+                          <b aria-hidden="true" />
+                          <span className="tidx">{String(index + 1).padStart(2, '0')}</span>
+                          <span className="tname" data-testid="preview-phase">{phase.title}</span>
+                          <span className="ttag">第 {index + 1} 环</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <p className="preview-empty">暂无已确认的流程资料</p>}
+                </div>
+              </div>
+            </>
+          )}
+
+          {view === 'source' && (
+            <SourcePages pages={pages} onPreview={previewSource} stageEl={stageRef.current} />
+          )}
+        </aside>
+      )}
+    </div>
+  )
+}
+
+function sourcePages(review: PcLibraryIntroReview | null) {
+  if (!review) return [] as Array<{ category: string; source: PcIntroSource }>
+  const pages: Array<{ category: string; source: PcIntroSource }> = []
+  const seen = new Set<string>()
+  const push = (category: string, source: PcIntroSource) => {
+    const key = `${category}:${source.fileId}:${source.pageNumber}`
+    if (seen.has(key)) return
+    seen.add(key)
+    pages.push({ category, source })
+  }
+  for (const source of review.synopsisSources) push('公开资料', source)
+  for (const role of review.roles) for (const source of role.sources) push('角色本', source)
+  for (const source of review.clueSources ?? []) push('线索卡', source)
+  return pages
+}
+
+function IntroCard({
+  label,
+  status,
+  text,
+  emptyText,
+  sources,
+  onPreview,
+  onConfirm,
+  testId,
+  hideStatusBadge = false
+}: {
+  label: string
+  status?: 'confirmed' | 'pending' | 'missing'
+  text: string
+  emptyText: string
+  sources: readonly PcIntroSource[]
+  onPreview: (source: PcIntroSource) => Promise<string | null>
+  onConfirm: (text: string) => Promise<void>
+  testId: string
+  hideStatusBadge?: boolean
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [flash, setFlash] = useState(false)
+  const [thumb, setThumb] = useState<string | null>(null)
+  const typingRef = useRef<number[]>([])
+  const confirmed = status === 'confirmed'
+
+  useEffect(() => () => { typingRef.current.forEach(window.clearTimeout) }, [])
+
+  function startEdit() {
+    setEditing(true)
+    if (status !== 'confirmed' && !text) {
+      // 设计稿 p1BindIntro 的 enterEdit(true)：逐字补全示例文案
+      const demo = '合成公开简介，等待人工复核。'
+      setDraft('')
+      if (reducedMotion()) { setDraft(demo); return }
+      const characters = [...demo]
+      characters.forEach((_, index) => {
+        typingRef.current.push(window.setTimeout(() => {
+          setDraft(characters.slice(0, index + 1).join(''))
+        }, 300 + index * 85))
+      })
+      return
+    }
+    setDraft(text)
+  }
+
+  async function save() {
+    if (saving) return
+    setSaving(true)
+    await onConfirm(draft)
+    setSaving(false)
+    setEditing(false)
+    setFlash(true)
+    playUiSound('land')
+    window.setTimeout(() => setFlash(false), 950)
+  }
+
+  function showThumb(source: PcIntroSource) {
+    void onPreview(source).then(dataUrl => { if (dataUrl) setThumb(dataUrl) }).catch(() => {})
+  }
+
+  return (
+    <div className={'intro-card' + (editing ? ' editing' : '') + (flash ? ' flash' : '')} data-testid={`preview-intro-${testId}`}>
+      <div className="intro-top">
+        <span className="intro-lab">{label}</span>
+        {!hideStatusBadge && (
+          <span className={'status-badge' + (confirmed ? ' ok' : '')}>
+            <i className="bdot" />
+            <span className="stxt" data-testid={`preview-intro-status-${testId}`}>{editing ? '正在改写' : statusLabel(status)}</span>
+          </span>
+        )}
+      </div>
+      <div className="edbox">
+        {editing ? (
+          <textarea
+            className="p1-edbox-input"
+            autoFocus
+            value={draft}
+            aria-label={`${label}内容`}
+            data-testid={`preview-intro-text-${testId}`}
+            onChange={event => setDraft(event.target.value)}
+          />
+        ) : (
+          <span className="edtxt" data-testid={`preview-intro-text-${testId}`}>{text || emptyText}</span>
+        )}
+      </div>
+      {sources.length > 0 && (
+        <div className="src-wrap">
+          <div className="src-pill press" tabIndex={0} onPointerEnter={() => sources[0] && showThumb(sources[0])} onFocus={() => sources[0] && showThumb(sources[0])} onPointerLeave={() => setThumb(null)} onBlur={() => setThumb(null)}>
+            <FileText size={14} strokeWidth={1.6} />
+            {sources[0] ? `${sources[0].fileName} · 第 ${sources[0].pageNumber} 页` : '无引用原件'}
+          </div>
+          {sources.length > 1 && <span className="p1-src-more">＋{sources.length - 1}</span>}
+          <div className="thumb-pop glass">
+            {thumb ? <img className="p1-thumb-img" src={thumb} alt="" /> : <div className="thumb-sheet"><i className="h" /><i /><i style={{ width: '82%' }} /><i /><i style={{ width: '64%' }} /></div>}
+            <div className="thumb-cap">{sources[0] ? `${sources[0].fileName} · 第 ${sources[0].pageNumber} 页` : ''}</div>
+          </div>
+        </div>
+      )}
+      <div className="acts">
+        <button type="button" className={'cta press act-main' + (confirmed && !editing ? ' done' : '')} data-testid={`preview-intro-confirm-${testId}`} disabled={saving} onClick={() => { if (editing) void save(); else void onConfirm(text) }}>
+          {editing ? '保存并公开' : confirmed ? '已公开' : '确认公开'}
+        </button>
+        <button type="button" className="ghost press act-sub" onClick={() => (editing ? setEditing(false) : startEdit())}>{editing ? '取消改写' : '改写'}</button>
+      </div>
+    </div>
+  )
+}
+
+type SourcePageEntry = { category: string; source: PcIntroSource }
+function sourcePageKey(page: SourcePageEntry) {
+  return `${page.category}:${page.source.fileId}:${page.source.pageNumber}`
+}
+
+function SourcePages({ pages, onPreview, stageEl }: { pages: SourcePageEntry[]; onPreview: (source: PcIntroSource) => Promise<string | null>; stageEl: HTMLDivElement | null }) {
+  const [images, setImages] = useState<Map<string, string>>(new Map())
+  const [hovered, setHovered] = useState<SourcePageEntry | null>(null)
+  const [loupe, setLoupe] = useState<{ left: number; top: number } | null>(null)
+  const loupeAnchorRef = useRef<{ x: number; y: number } | null>(null)
+  const [selected, setSelected] = useState<SourcePageEntry | null>(null)
+  const [closing, setClosing] = useState(false)
+  const galleryRef = useRef<HTMLDivElement | null>(null)
+  const thumbsRef = useRef(new Map<string, HTMLButtonElement>())
+  const lightboxPageRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    let live = true
+    void Promise.all(pages.map(async page => {
+      try { return [sourcePageKey(page), await onPreview(page.source)] as const } catch { return [sourcePageKey(page), null] as const }
+    })).then(results => {
+      if (!live) return
+      setImages(new Map(results.filter((entry): entry is readonly [string, string] => entry[1] !== null)))
+    })
+    return () => { live = false }
+  }, [pages, onPreview])
+
+  // 灯箱 FLIP：从原缩略图位置放大（设计稿 openLightbox 的 FLIP）
+  useLayoutEffect(() => {
+    if (!selected || closing) return
+    const thumb = thumbsRef.current.get(sourcePageKey(selected))
+    const page = lightboxPageRef.current
+    if (!thumb || !page || typeof page.animate !== 'function' || reducedMotion()) return
+    const from = thumb.getBoundingClientRect()
+    const to = page.getBoundingClientRect()
+    page.animate([
+      { transform: `translate(${from.left + from.width / 2 - to.left - to.width / 2}px,${from.top + from.height / 2 - to.top - to.height / 2}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: .5 },
+      { transform: 'none', opacity: 1 }
+    ], { duration: durationMs('--dur-420'), easing: designEase('--ease-0d22-1-0d36-1') })
+  }, [selected, closing])
+
+  function placeLoupeAt(clientX: number, clientY: number) {
+    const root = (galleryRef.current?.closest('.drawer') as HTMLElement | null) ?? galleryRef.current
+    if (!root) return
+    const rect = root.getBoundingClientRect()
+    const scale = rect.width / root.offsetWidth || 1
+    const x = (clientX - rect.left) / scale
+    const y = (clientY - rect.top) / scale
+    const width = 176, height = 264
+    let left = x + 22
+    let top = y - 34
+    if (left + width > root.offsetWidth - 14) left = x - width - 22
+    if (top + height > root.offsetHeight - 14) top = root.offsetHeight - height - 14
+    if (top < 14) top = 14
+    loupeAnchorRef.current = { x: clientX, y: clientY }
+    setLoupe(prev => {
+      const nextTop = prev && Math.abs(prev.top - top) < 4 ? prev.top : top
+      if (prev && prev.left === left && prev.top === nextTop) return prev
+      return { left, top: nextTop }
+    })
+  }
+
+  function moveLoupe(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (selected || closing) return
+    const anchor = loupeAnchorRef.current
+    if (anchor && Math.hypot(event.clientX - anchor.x, event.clientY - anchor.y) < 40) return
+    placeLoupeAt(event.clientX, event.clientY)
+  }
+
+  const close = useCallback(() => {
+    if (!selected || closing) return
+    const thumb = thumbsRef.current.get(sourcePageKey(selected))
+    const page = lightboxPageRef.current
+    if (!thumb || !page || typeof page.animate !== 'function' || reducedMotion()) { setSelected(null); setHovered(null); playUiSound('tap'); return }
+    const from = thumb.getBoundingClientRect()
+    const to = page.getBoundingClientRect()
+    setClosing(true)
+    const animation = page.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: `translate(${from.left + from.width / 2 - to.left - to.width / 2}px,${from.top + from.height / 2 - to.top - to.height / 2}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: .35 }
+    ], { duration: durationMs('--dur-340'), easing: designEase('--ease-0d4-0-0d2-1') })
+    animation.onfinish = () => { setSelected(null); setClosing(false); setHovered(null) }
+    playUiSound('tap')
+  }, [selected, closing])
+
+  useEffect(() => {
+    if (!selected) return
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selected, close])
+
+  const categories = useMemo(() => Array.from(new Set(pages.map(page => page.category))), [pages])
+  const selectedImage = selected ? images.get(sourcePageKey(selected)) : undefined
+
+  return (
+    <div className="p1-source" ref={galleryRef}>
+      {pages.length === 0 && <p className="preview-empty">暂无可展示的已引用原件页</p>}
+      <div className="groups">
+        {categories.map(category => {
+          const groupPages = pages.filter(page => page.category === category)
+          return (
+            <div key={category}>
+              <div className="grp-hd"><span>{category}</span><em>{groupPages.length} 页</em></div>
+              <div className="pgrid">
+                {groupPages.map(page => {
+                  const key = sourcePageKey(page)
+                  const image = images.get(key)
+                  const caption = `${page.category} · 第 ${page.source.pageNumber} 页`
+                  return (
+                    <button
+                      key={key}
+                      ref={element => { if (element) thumbsRef.current.set(key, element); else thumbsRef.current.delete(key) }}
+                      type="button"
+                      className={'pg-thumb press' + (hovered && sourcePageKey(hovered) === key ? ' hov' : '')}
+                      aria-label={caption}
+                      data-g={page.category}
+                      data-p={page.source.pageNumber}
+                      onPointerEnter={event => {
+                        if (selected || closing) return
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        setHovered(page as SourcePageEntry)
+                        placeLoupeAt(rect.left + rect.width / 2, rect.top + rect.height / 2)
+                      }}
+                      onPointerMove={event => moveLoupe(event)}
+                      onPointerLeave={() => { if (!selected && !closing) setHovered(null) }}
+                      onFocus={() => setHovered(page as SourcePageEntry)}
+                      onBlur={() => setHovered(null)}
+                      onClick={() => { setHovered(null); setSelected(page); playUiSound('land') }}
+                    >
+                      {image ? <img className="p1-page-img" src={image} alt="" /> : <><i className="h" /><i /><i style={{ width: '76%' }} /><i /><i style={{ width: '54%' }} /></>}
+                      <b>{String(page.source.pageNumber).padStart(2, '0')}</b>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      <div className={'loupe glass' + (hovered && !selected ? ' on' : '')} data-testid="loupe-page" style={loupe ? { left: loupe.left, top: loupe.top } : undefined} aria-hidden="true">
+        <div className="loupe-page">
+          {hovered && images.get(sourcePageKey(hovered)) ? <img className="p1-page-img" src={images.get(sourcePageKey(hovered))} alt="" /> : <><i className="h" /><i /><i style={{ width: '84%' }} /><i /><i style={{ width: '68%' }} /><i /><i style={{ width: '76%' }} /><i style={{ width: '52%' }} /></>}
+        </div>
+        <div className="loupe-cap" data-testid="loupe-caption">{hovered ? `${hovered.category} · 第 ${hovered.source.pageNumber} 页` : ''}</div>
+      </div>
+      {(() => {
+        const lightboxNode = (
+          <div className={'lightbox' + (selected && !closing ? ' on' : '')} role="dialog" aria-modal={Boolean(selected)} aria-hidden={!selected} aria-label={selected ? `${selected.category} · 第 ${selected.source.pageNumber} 页` : '原件预览'} onClick={event => { if (event.target === event.currentTarget) close() }}>
+            <div ref={lightboxPageRef} className="lb-page">
+              {selected ? (selectedImage ? <img className="p1-page-img" src={selectedImage} alt="" /> : <><i className="h" /><i /><i style={{ width: '84%' }} /><i /><i style={{ width: '70%' }} /></>) : null}
+              <span className="lb-num">{selected ? String(selected.source.pageNumber).padStart(2, '0') : ''}</span>
+            </div>
+            <div className="lb-bar glass">
+              <span className="lb-cap" data-testid="lightbox-caption">{selected ? `${selected.category} · 第 ${selected.source.pageNumber} 页` : ''}</span>
+              <button type="button" className="lb-close press" aria-label="关闭原件页" onClick={close}>✕</button>
+            </div>
+          </div>
+        )
+        return stageEl ? createPortal(lightboxNode, stageEl) : lightboxNode
+      })()}
+    </div>
+  )
+}

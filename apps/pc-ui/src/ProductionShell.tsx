@@ -1,40 +1,33 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent } from 'react'
 import {
-  ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Copy, Info, Lightbulb, Maximize2,
-  Mic, Minus, Moon, MoreHorizontal, Plus, QrCode, RotateCw, SlidersHorizontal, Square, Sun, Tablet, Volume2, X
+  ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb,
+  Mic, Monitor, Network, RotateCcw, SlidersHorizontal, Square, Volume2, Wifi, X
 } from 'lucide-react'
-import { Button, Choice, Hint, Status, Toggle } from './components/ui'
+import { durationMs, ease as designEase } from './styles/designSpec.generated'
+import { Button, Choice, Hint, HoldButton, Status } from './components/ui'
 import { AudioProgressPill } from './AudioProgressPill'
 import { Input } from './components/primitives/input'
 import { Textarea } from './components/primitives/textarea'
 import { ScrollArea } from './components/primitives/scroll-area'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
 import { Sheet as PrimitiveSheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from './components/primitives/sheet'
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
-  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger
-} from './components/primitives/dropdown-menu'
 import { TooltipProvider } from './components/primitives/tooltip'
-import logoUrl from './assets/paletale.ico?url'
-import { LibraryPreview } from './LibraryPreview'
-import type { PreviewTab } from './LibraryPreview'
+import { OverlayRootProvider } from './components/primitives/overlay-root'
+import { P5Settings } from './P5Settings'
 import { groupPhases } from './phase-groups'
+import { ProductionWizardP2 } from './ProductionWizardP2'
+import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
+import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import type { PcAction, PcActionRequest, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
-import type { PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow, WebView2Adapter } from './webview2-adapter'
-import {
-  libraryRowKey,
-  pickPersistedSelection,
-  readLocalLastPlayed,
-  readPersistedSelection,
-  recordLocalLastPlayed,
-  resolveShelfGridMove,
-  sortShelfRows,
-  writePersistedSelection
-} from './shelf-layout'
+import type { WebView2Adapter } from './webview2-adapter'
+import './styles/ported/reveal.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
+
+// 破坏性退回的按住阈值：交互参数，设计稿 spec 里没有这一项（裁决保留 900ms）。
+const REVERT_HOLD_MS = 900
 
 function useMediaQuery(query: string): boolean {
   const subscribe = useCallback((listener: () => void) => {
@@ -136,6 +129,16 @@ function isHostStatusWarning(status: string): boolean {
   return /(失败|异常|未完成|不可用|无法|不能|没有|未选择|错误|出错|拒绝|超时|阻塞|中断|警告)/.test(status)
 }
 
+function parseCountdownSeconds(status: string): number | null {
+  const match = status.match(/(\d{1,3}):([0-5]\d)/)
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null
+}
+
+function parseCorrectionRoute(text: string): [string, string] | null {
+  const labels = [...text.matchAll(/[「“"]([^」”"]+)[」”"]/g)].map(match => match[1])
+  return labels.length >= 2 ? [labels[0], labels[1]] : null
+}
+
 function hasStageControlContent(state: PcShellSnapshot): boolean {
   const session = state.session
   if (!session.hasSession || session.state === 'Prepared') return false
@@ -162,20 +165,43 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
 }
 
 const cnNumerals = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
+const cnUpperNumerals = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾', '拾壹', '拾贰']
 function toCnNum(n: number): string {
   return cnNumerals[n - 1] ?? String(n)
+}
+function toCnUpperNum(n: number): string {
+  return cnUpperNumerals[n - 1] ?? String(n)
+}
+
+// 设计稿 #p4s1 .wave-live 的 15 条声纹：--h 与 animation-delay 取自设计稿演示值（原文）。
+const DICTATION_WAVE: ReadonlyArray<readonly [number, number]> = [
+  [10, .05], [18, .18], [13, .09], [22, .24], [16, .14],
+  [9, .29], [20, .04], [14, .21], [22, .11], [11, .26],
+  [17, .07], [20, .16], [12, .28], [15, .02], [9, .19]
+]
+
+/** 设计稿 #p4s1 的 `.now` 里「线索卡马上出现在你的平板上」是一段 `span.hl`（brass 色），其余旁白照原样。 */
+function highlightPhrase(text: string) {
+  const index = text.indexOf(TABLET_DELIVERY_PHRASE)
+  if (index < 0) return text
+  return <>{text.slice(0, index)}<span className="hl" style={{ display: 'inline', opacity: 1, filter: 'none', transform: 'none', animation: 'none' }}>{TABLET_DELIVERY_PHRASE}</span>{text.slice(index + TABLET_DELIVERY_PHRASE.length)}</>
+}
+
+function phaseDisplayTitle(title: string): string {
+  return title.replace(/^(?:第一幕|上篇|下篇|第三幕|终幕)\s*[·:：]\s*/, '')
 }
 
 function cleanModelLabel(label: string) {
   return label.replace(/（(?:当前选择，|上次发现，)?未验证）/g, '').trim()
 }
 
-const effortShortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
-  default: '',
-  low: '快',
-  medium: '均',
-  high: '深',
-  xhigh: '极'
+function modelMenuHint(label: string, provider: string) {
+  const name = cleanModelLabel(label)
+  if (name.includes('Sonnet')) return '均衡'
+  if (name.includes('Opus')) return '旗舰'
+  if (name.includes('GPT-5.4')) return '通用'
+  if (name.includes('Gemini 3 Pro')) return '长文'
+  return provider
 }
 
 const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
@@ -187,7 +213,7 @@ const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', stri
 }
 
 function isPlayerAuthor(author: string) {
-  return author === '玩家' || author === '主持人'
+  return author === '玩家' || author === '主持人' || /^[一二三四五六七八九十百\d]+号位$/.test(author)
 }
 
 function isEventAuthor(author: string) {
@@ -195,7 +221,7 @@ function isEventAuthor(author: string) {
 }
 
 function isHostAuthor(author: string) {
-  return !isPlayerAuthor(author) && !isEventAuthor(author)
+  return !isPlayerAuthor(author) && !isEventAuthor(author) && author !== '流程已调整'
 }
 
 function resolveSentenceRange(text: string, start: number | null | undefined, sentence: string | null | undefined) {
@@ -216,29 +242,68 @@ function parseTotalSeats(summary: string, joinedCount: number): number {
   return joinedCount
 }
 
-const BOOK_TONE_COUNT = 6
-
-export function bookToneIndex(title: string): number {
-  let hash = 0
-  for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) >>> 0
-  return hash % BOOK_TONE_COUNT
+const SEAT_ORDINALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+function seatRoleName(index: number): string {
+  return `${SEAT_ORDINALS[index] ?? index + 1}号位`
+}
+function cnCount(value: number): string {
+  if (value <= 10) return SEAT_ORDINALS[value - 1] ?? String(value)
+  return String(value)
 }
 
-function bookCoverMode(row: PcLibraryRow): 'image' | 'accent' | 'tone' {
-  if (row.coverUrl) return 'image'
-  if (row.accentColor) return 'accent'
-  return 'tone'
+const BOOK_TONE_COUNT = 4
+const TABLET_DELIVERY_PHRASE = '线索卡马上出现在你的平板上'
+/* 台词逐字浮现（设计稿 #sB 驱动脚本原文）：
+ * 整句拆成逐字 span，强调短语的每个字各自带 span.hl（设计稿就是逐字加 hl，不是整段包一层），
+ * 延迟 500 + i*62ms 与设计稿的 step 一致。关键帧与时长由 .now span（b1pc_ink .55s）给出。 */
+function inkChars(text: string, keyPrefix = 'ink') {
+  const chars = [...text]
+  const start = text.indexOf(TABLET_DELIVERY_PHRASE)
+  const startIndex = start < 0 ? -1 : [...text.slice(0, start)].length
+  const length = [...TABLET_DELIVERY_PHRASE].length
+  const step = 62
+  return chars.map((char, index) => (
+    <span
+      key={`${keyPrefix}-${index}`}
+      className={startIndex >= 0 && index >= startIndex && index < startIndex + length ? 'hl' : undefined}
+      style={{ animationDelay: `${500 + index * step}ms` }}
+    >{char}</span>
+  ))
 }
 
-function bookCoverVars(row: PcLibraryRow): CSSProperties | undefined {
-  if (row.coverUrl) {
-    const escaped = row.coverUrl.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
-    return { '--book-cover-image': `url("${escaped}")` } as CSSProperties
+type VoteCountRow = { option: string; count: number }
+type VoteRevealState = { counts: VoteCountRow[]; ballots: string[]; phaseTitle: string; phaseNumber: number }
+
+function parseVoteSummary(text: string): VoteCountRow[] | null {
+  const parts = text.split(/[,，;；]/).map(part => part.trim()).filter(Boolean)
+  if (!parts.length) return null
+  const counts = new Map<string, number>()
+  for (const part of parts) {
+    const pair = part.split(/[=:：]/)
+    const option = pair[0]?.trim()
+    const count = Number(pair[1]?.trim())
+    if (pair.length !== 2 || !option || !Number.isSafeInteger(count) || count < 0 || count > 6) return null
+    counts.set(option, (counts.get(option) ?? 0) + count)
   }
-  if (row.accentColor) {
-    return { '--book-accent': row.accentColor } as CSSProperties
+  const result = [...counts].map(([option, count]) => ({ option, count }))
+  const total = result.reduce((sum, row) => sum + row.count, 0)
+  return total > 0 && total <= 6 ? result : null
+}
+
+function anonymousBallots(counts: readonly VoteCountRow[]): string[] {
+  const ballots = counts.flatMap(row => Array.from({ length: row.count }, () => row.option))
+  let seed = 4
+  for (let index = ballots.length - 1; index > 0; index--) {
+    seed = (seed * 9301 + 49297) % 233280
+    const other = Math.floor(seed / 233280 * (index + 1))
+    ;[ballots[index], ballots[other]] = [ballots[other], ballots[index]]
   }
-  return undefined
+  return ballots
+}
+
+// 书封配色按架上位置循环，四档就是设计稿 sA 的四本书（红/紫/褐/绿，端色见生成变量）
+export function bookToneIndex(position: number): number {
+  return ((position % BOOK_TONE_COUNT) + BOOK_TONE_COUNT) % BOOK_TONE_COUNT
 }
 
 function TabletQrCard({ tablet, size }: { tablet: NonNullable<PcShellSnapshot['tablet']>; size: number }) {
@@ -260,78 +325,287 @@ function TabletQrCard({ tablet, size }: { tablet: NonNullable<PcShellSnapshot['t
   )
 }
 
-function TabletGrants({ state, run }: { state: PcShellSnapshot; run: Run }) {
-  const t = state.tablet
-  const hasRoles = (t?.roles?.length ?? 0) > 0
-  const devices = t?.devices ?? []
-  const adminCount = t?.adminCount ?? 0
-  if (!t?.running || (!hasRoles && devices.length === 0 && adminCount === 0)) return null
-  const edit = (operation: 'address' | 'release-role' | 'grant' | 'clear-admins' | 'device-admin', row: number, column = 0, desired = true) =>
-    void run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
+function qrTileMatrix(seedText: string) {
+  const size = 21
+  let seed = [...seedText].reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 7)
+  const random = () => (seed = (seed * 9301 + 49297) % 233280) / 233280
+  const finder = (x: number, y: number) => {
+    const originX = x >= size - 8 ? size - 7 : 0
+    const originY = y >= size - 8 ? size - 7 : 0
+    const localX = x - originX
+    const localY = y - originY
+    if (localX < 0 || localY < 0 || localX > 6 || localY > 6) return null
+    return localX === 0 || localX === 6 || localY === 0 || localY === 6 || (localX >= 2 && localX <= 4 && localY >= 2 && localY <= 4)
+  }
+  return Array.from({ length: size * size }, (_, index) => {
+    const x = index % size
+    const y = Math.floor(index / size)
+    return finder(x, y) ?? random() > .5
+  })
+}
+
+function P5QrGrid({ address }: { address: string }) {
+  const previousAddress = useRef(address)
+  const currentMatrix = useRef(qrTileMatrix(address))
+  const [cells, setCells] = useState(currentMatrix.current)
+  const [nextMatrix, setNextMatrix] = useState<boolean[] | null>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (previousAddress.current === address) return
+    const next = qrTileMatrix(address)
+    previousAddress.current = address
+    const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced) {
+      currentMatrix.current = next
+      setCells(next)
+      return
+    }
+    setNextMatrix(next)
+  }, [address])
+
+  useEffect(() => {
+    if (!nextMatrix) return
+    const elements = gridRef.current?.querySelectorAll('i')
+    if (!elements) return
+    const timers: number[] = []
+    elements.forEach((element, index) => {
+      const x = index % 21
+      const y = Math.floor(index / 21)
+      if ((x < 8 && y < 8) || (x >= 13 && y < 8) || (x < 8 && y >= 13)) return
+      timers.push(window.setTimeout(() => {
+        element.classList.add('flip')
+        timers.push(window.setTimeout(() => {
+          element.classList.toggle('on', nextMatrix[index])
+          element.classList.remove('flip')
+        }, 150))
+      }, (x + y) * 9))
+    })
+    timers.push(window.setTimeout(() => {
+      currentMatrix.current = nextMatrix
+      setCells(nextMatrix)
+      setNextMatrix(null)
+    }, 510))
+    return () => timers.forEach(window.clearTimeout)
+  }, [nextMatrix])
+
+  if (!nextMatrix) return null
+  return <div ref={gridRef} className="qrgrid" aria-hidden="true">{cells.map((on, index) => <i key={index} className={on ? 'on' : ''} />)}</div>
+}
+
+function p5AddressLabel(address: string, index: number) {
+  let hostname = ''
+  try { hostname = new URL(address).hostname } catch { hostname = address }
+  if (hostname.startsWith('192.168.')) return 'Wi-Fi'
+  if (hostname === '10.0.4.18' || hostname.startsWith('10.0.4.')) return '以太网'
+  if (hostname.startsWith('198.18.')) return '虚拟网卡'
+  return `网卡 ${index + 1}`
+}
+
+function p5AddressHost(address: string) {
+  try { const url = new URL(address); return `${url.hostname}${url.port ? `:${url.port}` : ''}` }
+  catch { return address.replace(/^https?:\/\//, '').replace(/\/$/, '') }
+}
+
+function financialSeatNumber(name: string) {
+  const numeral = name.match(/[一二三四五六]/)?.[0]
+  return ({ '一': '壹', '二': '贰', '三': '叁', '四': '肆', '五': '伍', '六': '陆' } as Record<string, string>)[numeral ?? ''] ?? '·'
+}
+
+function FloorQueue({ items, run }: { items: string[]; run: Run }) {
+  const [visibleItems, setVisibleItems] = useState(items)
+  const [index, setIndex] = useState(0)
+  const [animating, setAnimating] = useState(false)
+  const previousItems = useRef(items)
+  const latestItems = useRef(items)
+  const timerRef = useRef<number | null>(null)
+  latestItems.current = items
+
+  useEffect(() => {
+    const previous = previousItems.current
+    const changed = previous.length !== items.length || previous.some((item, itemIndex) => item !== items[itemIndex])
+    previousItems.current = items
+    if (!changed || animating) return
+    const nextIndex = items.length > 0 ? previous.indexOf(items[0]) : -1
+    if (nextIndex <= 0) {
+      setVisibleItems(items)
+      setIndex(0)
+      return
+    }
+    setVisibleItems(previous)
+    setIndex(nextIndex)
+    setAnimating(true)
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => {
+      const next = latestItems.current
+      const sameSet = next.length === previous.length && next.every(name => previous.includes(name))
+      if (sameSet && next[0]) {
+        const keptIndex = previous.indexOf(next[0])
+        if (keptIndex >= 0) setIndex(keptIndex)
+      } else {
+        setVisibleItems(next)
+        setIndex(0)
+      }
+      setAnimating(false)
+      timerRef.current = null
+    }, 550)
+  }, [items, animating])
+  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current) }, [])
+
+  async function move(targetIndex: number, request: PcActionRequest) {
+    if (animating) return
+    const currentOrder = visibleItems
+    setIndex(targetIndex)
+    setAnimating(true)
+    const accepted = await run(request)
+    if (!accepted) {
+      setVisibleItems(latestItems.current)
+      setIndex(0)
+      setAnimating(false)
+      return
+    }
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => {
+      const next = latestItems.current
+      const sameSet = next.length === currentOrder.length && next.every(name => currentOrder.includes(name))
+      if (sameSet && next[0]) {
+        const keptIndex = currentOrder.indexOf(next[0])
+        if (keptIndex >= 0) setIndex(keptIndex)
+      } else {
+        setVisibleItems(next)
+        setIndex(0)
+      }
+      setAnimating(false)
+      timerRef.current = null
+    }, 550)
+  }
+
   return (
-    <div className="tablet-grants">
-      {devices.length > 0 && (
-        <section className="tablet-device-box" aria-label="已连接平板列表">
-          <div className="tablet-device-head">
-            <strong>平板设备（{devices.length}）</strong>
-          </div>
-          <div className="tablet-device-list">
-            {devices.map((d, i) => (
-              <div key={d.id} className={'tablet-device-row' + (d.online ? '' : ' is-offline')}>
-                <Tablet size={16} className="tablet-device-icon" aria-hidden="true" />
-                <div className="tablet-device-main">
-                  <span className="tablet-device-label">{d.label}</span>
-                  <span className="tablet-device-role">{d.roleName || '还没选角色'}</span>
-                </div>
-                <span className="tablet-device-presence">
-                  <i className={'tablet-presence-dot' + (d.online ? ' is-online' : '')} aria-hidden="true" />
-                  {d.online ? '在线' : '离线'}
-                </span>
-                {d.admin && <span className="tablet-admin-badge">管理员</span>}
-                {d.online && (
-                  <Button
-                    size="sm"
-                    variant={d.admin ? 'outline' : 'secondary'}
-                    onClick={() => edit('device-admin', i, 0, !d.admin)}
-                  >
-                    {d.admin ? '撤销' : '设为管理员'}
-                  </Button>
-                )}
+    <section className="q-panel" aria-label="发言队列">
+      <h5><span>发言队列</span><span className="q-cur">{visibleItems[index]}</span></h5>
+      <div className="q-wrap">
+        <div className="q-view">
+          <div className="q-track" style={{ '--idx': index } as CSSProperties}>
+            {visibleItems.map((name, itemIndex) => (
+              <div
+                key={`${name}-${itemIndex}`}
+                className={'q-av' + (itemIndex === index ? ' on' : '')}
+                role="button"
+                tabIndex={0}
+                aria-current={itemIndex === index ? 'true' : undefined}
+                aria-label={`${name}，设为当前发言人`}
+                onClick={() => { if (itemIndex !== index) void move(itemIndex, { command: 'tablet.floor-select', payload: { roleName: name } }) }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    if (itemIndex !== index) void move(itemIndex, { command: 'tablet.floor-select', payload: { roleName: name } })
+                  }
+                }}
+              >
+                <span className="cir">{financialSeatNumber(name)}</span>
+                <svg className="q-ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" /></svg>
               </div>
             ))}
           </div>
-          <p className="muted tablet-device-note">
-            有「管理员」标记的平板可在平板端切换环节、选剧本并控制重播；点「设为管理员」或「撤销」即时生效。
-          </p>
-        </section>
-      )}
-      {(t.roles ?? []).map((role, i) => (
-        <section key={i} className="production-wizard-row">
-          <div className="production-action-strip">
-            <strong>{role.label}</strong>
-            <Button size="sm" variant="outline" onClick={() => edit('release-role', i)}>释放角色</Button>
-          </div>
-          {role.cards.map((c, j) => (
-            <Toggle key={j} label={c.label + ' 授权'} checked={c.granted} onChange={v => edit('grant', i, j, v)} />
-          ))}
-        </section>
-      ))}
-      {adminCount > 0 && (
-        <div className="production-action-strip">
-          <Button size="sm" variant="outline" onClick={() => edit('clear-admins', 0, 0, false)}>撤销全部管理员（{adminCount}）</Button>
         </div>
-      )}
-      {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
+        <button
+          type="button"
+          className="ghost press q-next"
+          disabled={animating || items.length === 0}
+          onClick={() => void move(items.length > 1 ? 1 : 0, { command: 'tablet.floor-next', payload: {} })}
+        >下一位</button>
+      </div>
+    </section>
+  )
+}
+
+function CompactFloorQueue({ items, run }: { items: string[]; run: Run }) {
+  const active = items[0]
+  return (
+    <div>
+      <h5><span>发言队列</span><span>{active}</span></h5>
+      <div className="q-strip">
+        <div className="q-avs">
+          {items.map((name, index) => (
+            <span
+              key={`${name}-${index}`}
+              className={index === 0 ? 'on' : undefined}
+              role="button"
+              tabIndex={0}
+              aria-label={`${name}，设为当前发言人`}
+              aria-current={index === 0 ? 'true' : undefined}
+              onClick={() => { if (index > 0) void run({ command: 'tablet.floor-select', payload: { roleName: name } }) }}
+              onKeyDown={event => {
+                if (index > 0 && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault()
+                  void run({ command: 'tablet.floor-select', payload: { roleName: name } })
+                }
+              }}
+            >{financialSeatNumber(name)}</span>
+          ))}
+        </div>
+        <button type="button" className="ghost press"
+          disabled={items.length === 0} onClick={() => void run({ command: 'tablet.floor-next', payload: {} })}>
+          下一位
+        </button>
+      </div>
     </div>
   )
 }
 
-function ActionButton({ action, run, variant = 'outline', size = 'default', className }: {
+function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot; run: Run; compact?: boolean }) {
+  const t = state.tablet
+  const devices = t?.devices ?? []
+  const roles = t?.roles ?? []
+  const adminCount = t?.adminCount ?? 0
+  if (!t?.running || devices.length === 0) return null
+  const edit = (operation: 'grant' | 'clear-admins', row: number, column = 0, desired = true) =>
+    void run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
+  return (
+    <div className="auth-list" role="group" aria-label="专属卡授权">
+      {devices.map((device, index) => {
+        const roleIndex = roles.findIndex(role => role.label === device.roleName)
+        const card = roleIndex >= 0 ? roles[roleIndex]?.cards?.[0] : undefined
+        const granted = !!card?.granted
+        return (
+          <div key={device.id} className={'auth-row' + (granted ? ' on' : '')}>
+            <span className="auth-nm">
+              {compact ? (
+                <>{device.label}{device.admin && <span className="adm"><i aria-hidden="true" />管理员</span>}</>
+              ) : (
+                <>
+                  <b data-testid={`auth-row-${index + 1}`}>{device.label}</b>
+                  <small>{device.roleName || '还没选角色'}{device.admin && <span className="adm"><i aria-hidden="true" />管理员</span>}</small>
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              className={'sw' + (granted ? ' on' : '')}
+              role="switch"
+              aria-checked={granted}
+              aria-label={`${device.label} 专属卡授权`}
+              disabled={!card || !device.online}
+              onClick={() => { if (roleIndex >= 0) edit('grant', roleIndex, 0, !granted) }}
+            />
+          </div>
+        )
+      })}
+      {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
+      {adminCount > 1 && (
+        <button type="button" className="fy-text-link" onClick={() => edit('clear-admins', 0, 0, false)}>撤销全部管理员（{adminCount}）</button>
+      )}
+    </div>
+  )
+}
+
+function ActionButton({ action, run, variant = 'outline', size = 'default', className, testId }: {
   action: PcAction
   run: Run
   variant?: 'default' | 'outline' | 'ghost' | 'secondary'
   size?: 'default' | 'sm' | 'lg'
   className?: string
+  testId?: string
 }) {
   if (!isEmptyCommand(action.command)) return null
   const cmd = action.command
@@ -340,6 +614,7 @@ function ActionButton({ action, run, variant = 'outline', size = 'default', clas
       variant={variant}
       size={size}
       className={className}
+      data-testid={testId}
       disabled={!action.enabled}
       onClick={() => void run({ command: cmd, payload: {} })}
     >
@@ -348,148 +623,501 @@ function ActionButton({ action, run, variant = 'outline', size = 'default', clas
   )
 }
 
-function PhaseTimeline({ phases, advanceAction, revertAction, run }: {
+function PhaseTimeline({ phases, advanceAction, revertAction, completeAction, run, revealMode = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
   phases: PcShellSnapshot['session']['phases']
   advanceAction?: PcAction
   revertAction?: PcAction
+  completeAction?: PcAction
   run: Run
+  revealMode?: boolean
+  revealRecapVisible?: boolean
+  revealNodeCount?: number
+  launchDraw?: boolean
 }) {
   const [indexOpen, setIndexOpen] = useState(false)
   const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
+  const [revertComplete, setRevertComplete] = useState(false)
+  const [revertClosing, setRevertClosing] = useState(false)
+  const revertTimer = useRef<number | null>(null)
+  // 退回是破坏性操作：入口是「在流程节点上按住 0.9 秒」，阈值是交互参数（spec 无此项）。
+  const [revertHoldProgress, setRevertHoldProgress] = useState(0)
+  const revertHoldTimer = useRef<number | null>(null)
+  const revertHoldRaf = useRef<number | null>(null)
+  const revertHoldStart = useRef(0)
+  const revertHoldFired = useRef(false)
   const [requestedGroup, setRequestedGroup] = useState<number | null>(null)
+  const [jumpTarget, setJumpTarget] = useState<{ phase: PcShellSnapshot['session']['phases'][number]; act: string; left: number; top: number } | null>(null)
+  const [hoveredTip, setHoveredTip] = useState<{ phase: PcShellSnapshot['session']['phases'][number]; act: string; tip: string; left: number; top: number } | null>(null)
   const directoryId = useId()
   const directoryRef = useRef<HTMLDivElement>(null)
   const indexTrigger = useRef<HTMLButtonElement>(null)
-  const groups = groupPhases(phases)
+  let groups = groupPhases(phases)
+  const explicitActs = phases.flatMap((phase, index) => {
+    const label = phase.title.match(/^(第一幕|上篇|下篇|第三幕|终幕)\s*[·:：]/)?.[1]
+    return label ? [{ label, index }] : []
+  })
+  if (explicitActs.length > 1) {
+    groups = explicitActs.map((act, index) => ({
+      label: act.label,
+      start: act.index,
+      end: explicitActs[index + 1]?.index ?? phases.length,
+    }))
+    if (explicitActs[0].index > 0) groups.unshift({ label: '序章', start: 0, end: explicitActs[0].index })
+  } else {
+    const review = groups.at(-1)
+    const lastAct = groups.at(-2)
+    if (review?.label === '复盘' && lastAct?.label === '终幕') {
+      lastAct.end = review.end
+      groups.pop()
+    }
+  }
   const currentIndex = phases.findIndex(phase => phase.isCurrent)
   const current = phases[currentIndex]
   const previous = phases[currentIndex - 1]
   const next = current ? phases[currentIndex + 1] : undefined
   const completed = current ? currentIndex + 1 : phases.filter(phase => phase.isPast).length
   const advanceCommand = advanceAction?.command
-  const nextLabel = next ? `进入 · ${next.title}`
-    : advanceAction?.label || (completed === phases.length ? '已是最后一环' : '等待推进')
+  const nextLabel = advanceAction?.label || (next ? `进入 · ${next.title}` : completed === phases.length ? '已是最后一环' : '等待推进')
+  const nodeProgressIndex = currentIndex >= 0 ? currentIndex : Math.min(completed, Math.max(0, phases.length - 1))
 
   useEffect(() => {
     if (indexOpen && requestedGroup !== null) {
       directoryRef.current?.querySelector(`[data-group-start="${requestedGroup}"]`)?.scrollIntoView?.({ block: 'nearest' })
     }
   }, [indexOpen, requestedGroup])
+  useEffect(() => {
+    if (!indexOpen) {
+      setHoveredTip(null)
+      setJumpTarget(null)
+    }
+  }, [indexOpen])
+  useEffect(() => () => {
+    if (revertTimer.current !== null) window.clearTimeout(revertTimer.current)
+    if (revertHoldTimer.current !== null) window.clearTimeout(revertHoldTimer.current)
+    if (revertHoldRaf.current !== null) window.cancelAnimationFrame(revertHoldRaf.current)
+  }, [])
+
+  function cancelRevertHold() {
+    if (revertHoldTimer.current !== null) { window.clearTimeout(revertHoldTimer.current); revertHoldTimer.current = null }
+    if (revertHoldRaf.current !== null) { window.cancelAnimationFrame(revertHoldRaf.current); revertHoldRaf.current = null }
+    setRevertHoldProgress(0)
+  }
+
+  function beginRevertHold() {
+    if (!revertAction?.enabled || !previous || confirmRevertOpen) return
+    if (revertHoldTimer.current !== null) return
+    setRevertComplete(false)
+    setRevertClosing(false)
+    revertHoldStart.current = window.performance.now()
+    playUiSound('down')
+    const tick = () => {
+      const ratio = Math.min(1, (window.performance.now() - revertHoldStart.current) / REVERT_HOLD_MS)
+      setRevertHoldProgress(ratio)
+      if (ratio < 1) revertHoldRaf.current = window.requestAnimationFrame(tick)
+    }
+    revertHoldRaf.current = window.requestAnimationFrame(tick)
+    revertHoldTimer.current = window.setTimeout(() => {
+      revertHoldTimer.current = null
+      if (revertHoldRaf.current !== null) { window.cancelAnimationFrame(revertHoldRaf.current); revertHoldRaf.current = null }
+      revertHoldFired.current = true
+      setRevertHoldProgress(0)
+      setConfirmRevertOpen(true)
+      playUiSound('land')
+    }, REVERT_HOLD_MS)
+  }
+
+  const revertHoldKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return
+    if (event.repeat) return
+    beginRevertHold()
+  }
+  const revertHoldKeyUp = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return
+    if (revertHoldTimer.current !== null && !revertHoldFired.current) cancelRevertHold()
+  }
+
+  function phaseTipText(phaseNumber: number, title: string) {
+    if (phaseNumber === 9) return '开放一楼大厅与书房搜证，每人限搜两处'
+    if (phaseNumber === 11) return '汇总前期线索并整理人物不在场时间线'
+    if (phaseNumber === 15) return '解锁二楼密室与阁楼，发放新线索卡'
+    if (phaseNumber === 27) return '全桌匿名投出指认票并同步揭晓结果'
+    return `${title}阶段，所有平板同步推进`
+  }
+
+  function relativeBox(button: HTMLButtonElement) {
+    const dir = directoryRef.current
+    if (!dir) return { left: 18, top: 44, width: 1104, height: 408 }
+    const dr = dir.getBoundingClientRect()
+    const br = button.getBoundingClientRect()
+    const w = dir.offsetWidth || dr.width || 1104
+    const h = dir.offsetHeight || dr.height || 408
+    return {
+      left: br.left - dr.left,
+      top: br.top - dr.top,
+      bottom: br.bottom - dr.top,
+      width: w,
+      height: h,
+    }
+  }
+
+  function showTip(button: HTMLButtonElement, phase: PcShellSnapshot['session']['phases'][number], act: string, tip: string) {
+    const pos = relativeBox(button)
+    const left = Math.min(pos.width - 252, Math.max(16, pos.left))
+    const top = Math.max(12, pos.top - 64)
+    setHoveredTip({ phase, act, tip, left, top })
+  }
+
+  function openJump(button: HTMLButtonElement, phase: PcShellSnapshot['session']['phases'][number], act: string) {
+    setHoveredTip(null)
+    const pos = relativeBox(button)
+    const left = Math.min(pos.width - 290, Math.max(18, pos.left - 12))
+    const top = Math.min(pos.height - 134, Math.max(44, (pos.bottom ?? pos.top + 28) + 6))
+    setJumpTarget({ phase, act, left, top })
+  }
+
+  function closeRevert() {
+    if (revertTimer.current !== null) window.clearTimeout(revertTimer.current)
+    revertTimer.current = null
+    setConfirmRevertOpen(false)
+    setRevertClosing(false)
+  }
+
+  const [launchDrawn, setLaunchDrawn] = useState(false)
+  const [drawnCount, setDrawnCount] = useState(0)
+  const phaseCount = phases.length
+  useEffect(() => {
+    if (!launchDraw) {
+      setLaunchDrawn(false)
+      setDrawnCount(0)
+      return
+    }
+    const raf = window.requestAnimationFrame(() => setLaunchDrawn(true))
+    const timers = Array.from({ length: phaseCount }, (_, i) => window.setTimeout(() => setDrawnCount(c => Math.max(c, i + 1)), i * 95))
+    return () => {
+      window.cancelAnimationFrame(raf)
+      timers.forEach(t => window.clearTimeout(t))
+    }
+  }, [launchDraw, phaseCount])
 
   if (!phases.length) return null
 
   return (
-    <nav className="fy-timeline" aria-label="流程章节" onKeyDown={event => {
+    <>
+    <nav className={'fy-timeline flow' + (revealMode ? ' is-reveal' : '') + (!revealMode && phases.length <= 8 ? ' is-node-rail' : '') + (indexOpen ? ' is-directory-open' : '') + (launchDraw ? ' is-launch-draw' : '') + (launchDrawn ? ' is-launch-drawn' : '')} aria-label="流程章节" onKeyDown={event => {
       if (event.key === 'Escape' && indexOpen) {
         setIndexOpen(false)
         indexTrigger.current?.focus()
       }
     }}>
-      <div className="fy-phase-rail">
-        {groups.map(({ label, start, end }) => {
-          const length = end - start
-          const progress = Math.max(0, Math.min(length, completed - start))
-          const active = currentIndex >= start && currentIndex < end
-          return (
-            <button type="button" className={'fy-rail-act' + (active ? ' is-active' : '')}
-              key={start} style={{ flexGrow: Math.max(length, 3) }}
-              aria-controls={indexOpen ? directoryId : undefined}
-              onClick={() => {
-                setRequestedGroup(start)
-                setIndexOpen(true)
-              }}>
-              <span className="fy-rail-label"><span>{label}</span><span>{active ? `${progress}/${length}` : length}</span></span>
-              <span className="fy-rail-track" data-testid="phase-rail-segment">
-                <span style={{ width: `${progress / length * 100}%` }} />
-              </span>
-            </button>
-          )
-        })}
-      </div>
-      <div className="fy-step-bar">
-        {previous && revertAction ? (
-          <button
-            type="button"
-            className="fy-step-prev fy-step-prev-btn"
-            title={`退回到 ${previous.title}`}
-            disabled={!revertAction.enabled}
-            onClick={() => setConfirmRevertOpen(true)}
-          >
-            {`‹ ${previous.title}`}
-          </button>
-        ) : (
-          <span className="fy-step-prev" title={previous?.title}>
-            {previous ? `‹ ${previous.title}` : current ? '已是第一环' : ''}
-          </span>
-        )}
-        <button type="button" ref={indexTrigger} className="fy-step-index" aria-expanded={indexOpen}
-          aria-controls={indexOpen ? directoryId : undefined}
-          onClick={() => {
-            setRequestedGroup(null)
-            setIndexOpen(open => !open)
-          }}>
-          {current && <i aria-hidden="true" />}
-          <span className="fy-step-title" title={current?.title}>{current?.title ?? '全部环节'}</span>
-          <span className="fy-step-count">{completed} / {phases.length} {indexOpen ? '▴' : '▾'}</span>
-        </button>
-        <button type="button" className="fy-step-next"
-          aria-label={advanceAction?.label || nextLabel}
-          disabled={!advanceAction?.enabled || !advanceCommand || !isEmptyCommand(advanceCommand)}
-          title={next?.title ?? advanceAction?.label}
-          onClick={() => {
-            if (advanceCommand && isEmptyCommand(advanceCommand)) void run({ command: advanceCommand, payload: {} })
-          }}>
-          <span className="fy-step-title">{nextLabel}</span>
-          <ArrowRight size={14} aria-hidden="true" />
-        </button>
-      </div>
-      {indexOpen && (
-        <div className="fy-phase-directory" role="region" aria-label="全部环节目录" id={directoryId} ref={directoryRef} tabIndex={0}>
-          {groups.map(({ label, start, end }) => (
-            <section className="fy-directory-act" key={start} data-group-start={start}>
-              <h3>{label}</h3>
-              <ol className="fy-directory-items" start={start + 1}>
-                {phases.slice(start, end).map(phase => (
-                  <li key={phase.number} data-testid="phase-directory-item" aria-current={phase.isCurrent ? 'step' : undefined}
-                    className={phase.isPast ? 'is-past' : undefined}>
-                    <span>{String(phase.number).padStart(2, '0')}</span>
-                    <span>{phase.title}</span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-          ))}
-        </div>
-      )}
-      {confirmRevertOpen && previous && (
-        <Dialog open onOpenChange={setConfirmRevertOpen}>
-          <DialogContent showCloseButton={false}>
-            <DialogTitle>退回上一环</DialogTitle>
-            <DialogDescription>确定退回到「{previous.title}」吗？</DialogDescription>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
-              <DialogClose asChild>
-                <Button variant="outline" size="sm">取消</Button>
-              </DialogClose>
-              <Button
-                size="sm"
+      {!revealMode && phases.length <= 8 ? (
+        <div className="rail" role="group" aria-label="本局流程" data-testid="flow-rail">
+          <div className="ln"><i style={{ '--w': `${phases.length <= 1 ? 100 : (nodeProgressIndex / (phases.length - 1)) * 100}%`, width: `${phases.length <= 1 ? 100 : (nodeProgressIndex / (phases.length - 1)) * 100}%` } as CSSProperties} /></div>
+          {phases.map((phase, index) => {
+            const group = groups.find(item => index >= item.start && index < item.end)
+            const left = phases.length <= 1 ? '6px' : `calc(6px + (100% - 12px) * ${index / (phases.length - 1)})`
+            const canHoldRevert = phase.isCurrent && !!previous && !!revertAction?.enabled
+            return (
+              <button
+                key={phase.number}
+                type="button"
+                ref={phase.isCurrent ? indexTrigger : undefined}
+                className={'node' + (phase.isPast ? ' done' : '') + (phase.isCurrent ? ' cur' : '') + (index < drawnCount ? ' drawn' : '') + (canHoldRevert && revertHoldProgress > 0 ? ' is-holding' : '')}
+                aria-current={phase.isCurrent ? 'step' : undefined}
+                data-testid={phase.isCurrent ? 'flow-node-current' : undefined}
+                aria-expanded={phase.isCurrent ? indexOpen : undefined}
+                aria-controls={indexOpen ? directoryId : undefined}
+                aria-label={canHoldRevert ? `第 ${phase.number} 环：${phase.title}（按住 0.9 秒退回上一环）` : `第 ${phase.number} 环：${phase.title}`}
+                style={{ left, '--p3-delay': `${index * 95}ms`, '--p3-hold': revertHoldProgress } as CSSProperties}
+                onPointerDown={canHoldRevert ? beginRevertHold : undefined}
+                onPointerUp={canHoldRevert ? cancelRevertHold : undefined}
+                onPointerLeave={canHoldRevert ? cancelRevertHold : undefined}
+                onPointerCancel={canHoldRevert ? cancelRevertHold : undefined}
+                onKeyDown={canHoldRevert ? revertHoldKeyDown : undefined}
+                onKeyUp={canHoldRevert ? revertHoldKeyUp : undefined}
+                onBlur={canHoldRevert ? cancelRevertHold : undefined}
                 onClick={() => {
-                  setConfirmRevertOpen(false)
-                  void run({ command: 'session.revert', payload: {} })
+                  if (revertHoldFired.current) { revertHoldFired.current = false; return }
+                  setRequestedGroup(group?.start ?? 0)
+                  setIndexOpen(open => !open)
                 }}
               >
-                确认退回
-              </Button>
+                <b aria-hidden="true" />
+                <span>{phase.title}</span>
+              </button>
+            )
+          })}
+        </div>
+      ) : !revealMode ? (
+        <div className="fy-phase-rail" data-testid="flow-rail">
+          {groups.map(({ label, start, end }) => {
+            const length = end - start
+            const progress = Math.max(0, Math.min(length, completed - start))
+            const active = currentIndex >= start && currentIndex < end
+            const canHoldRevert = active && !!previous && !!revertAction?.enabled
+            return (
+              <button type="button" className={'fy-rail-act' + (active ? ' is-active' : '') + (canHoldRevert && revertHoldProgress > 0 ? ' is-holding' : '')}
+                key={start} style={{ flexGrow: Math.max(length, 3), '--p3-hold': revertHoldProgress } as CSSProperties}
+                aria-controls={indexOpen ? directoryId : undefined}
+                aria-label={canHoldRevert ? `${label}（按住 0.9 秒退回上一环）` : label}
+                onPointerDown={canHoldRevert ? beginRevertHold : undefined}
+                onPointerUp={canHoldRevert ? cancelRevertHold : undefined}
+                onPointerLeave={canHoldRevert ? cancelRevertHold : undefined}
+                onPointerCancel={canHoldRevert ? cancelRevertHold : undefined}
+                onKeyDown={canHoldRevert ? revertHoldKeyDown : undefined}
+                onKeyUp={canHoldRevert ? revertHoldKeyUp : undefined}
+                onBlur={canHoldRevert ? cancelRevertHold : undefined}
+                onClick={() => {
+                  if (revertHoldFired.current) { revertHoldFired.current = false; return }
+                  setRequestedGroup(start)
+                  setIndexOpen(true)
+                }}>
+                <span className="fy-rail-label"><span>{active && <b className="fy-rail-dot" aria-hidden="true" />}{label}</span><span>{active ? `${progress}/${length}` : length}</span></span>
+                <span className="fy-rail-track" data-testid="phase-rail-segment">
+                  <span style={{ width: `${progress / length * 100}%` }} />
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      {!revealMode && (
+        <div className="fy-step-bar">
+          <span className="fy-step-prev" title={previous?.title}>
+            {previous ? previous.title : current ? '已是第一环' : ''}
+          </span>
+          <button type="button" ref={phases.length > 8 ? indexTrigger : undefined} className={'fy-step-index' + (phases.length > 10 ? ' is-catalog-pill' : '')} data-testid="catalog-pill" aria-label={indexOpen ? '关闭全剧目录' : `打开全剧目录 · ${completed} / ${phases.length}`} aria-expanded={indexOpen}
+            aria-controls={indexOpen ? directoryId : undefined}
+            onClick={() => {
+              setRequestedGroup(null)
+              setIndexOpen(open => !open)
+            }}>
+            {phases.length <= 10 && current && <i aria-hidden="true" />}
+            <span className="fy-step-title" title={current?.title}>{phases.length > 10 ? `目录 · ${completed} / ${phases.length}` : (current?.title ?? '全部环节')}</span>
+            {phases.length <= 10 && <span className="fy-step-count">{completed} / {phases.length} {indexOpen ? '▴' : '▾'}</span>}
+          </button>
+          <button type="button" className="fy-step-next"
+            data-testid="flow-cta"
+            aria-label={advanceAction?.label || nextLabel}
+            disabled={!advanceAction?.enabled || !advanceCommand || !isEmptyCommand(advanceCommand)}
+            title={next?.title ?? advanceAction?.label}
+            onClick={() => {
+              if (advanceCommand && isEmptyCommand(advanceCommand)) void run({ command: advanceCommand, payload: {} })
+            }}>
+            <span className="fy-step-title">{nextLabel}</span>
+          </button>
+        </div>
+      )}
+      <div
+        className={'fy-phase-directory catalog' + (indexOpen ? ' open' : '')}
+        role="region"
+        aria-label="全部环节目录"
+        aria-hidden={!indexOpen || undefined}
+        id={directoryId}
+        ref={directoryRef}
+        tabIndex={indexOpen ? 0 : -1}
+        data-testid="catalog"
+      >
+        <div className="p3-directory-head">
+          <span>全剧目录<b>共 {groups.length} 幕 · {phases.length} 环</b></span>
+          <span>点击任意环节可跳转</span>
+        </div>
+        <div className="cat-cols">
+        {groups.map(({ label, start, end }) => (
+          <section className="fy-directory-act cat-col" key={start} data-group-start={start}>
+            <h3><span>{label}</span><small>{end - start}</small></h3>
+            <ol className="fy-directory-items cat-list" start={start + 1}>
+              {phases.slice(start, end).map(phase => {
+                const title = phaseDisplayTitle(phase.title)
+                const tip = phaseTipText(phase.number, title)
+                return (
+                  <li key={phase.number} data-testid="phase-directory-item" aria-current={phase.isCurrent ? 'step' : undefined}
+                    className={phase.isPast ? 'is-past' : undefined}>
+                    <button
+                      type="button"
+                      className={'p3-directory-node cat-node' + (phase.isPast ? ' done' : '') + (phase.isCurrent ? ' cur' : '')}
+                      data-tip={tip}
+                      aria-label={`第 ${phase.number} 环，${title}`}
+                      aria-haspopup="dialog"
+                      tabIndex={indexOpen ? undefined : -1}
+                      onMouseEnter={event => showTip(event.currentTarget, phase, label, tip)}
+                      onMouseLeave={() => setHoveredTip(cur => (cur?.phase.number === phase.number ? null : cur))}
+                      onFocus={event => showTip(event.currentTarget, phase, label, tip)}
+                      onBlur={() => setHoveredTip(cur => (cur?.phase.number === phase.number ? null : cur))}
+                      onClick={event => openJump(event.currentTarget, phase, label)}
+                    >
+                      <b aria-hidden="true" />
+                      <span>{String(phase.number).padStart(2, '0')}</span>
+                      <span>{title}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ol>
+          </section>
+        ))}
+        </div>
+        <div
+          className={'p3-directory-tip' + (hoveredTip ? ' is-show' : '')}
+          data-testid="catalog-tip"
+          style={hoveredTip ? { left: `${hoveredTip.left}px`, top: `${hoveredTip.top}px` } : undefined}
+          aria-hidden={!hoveredTip}
+        >
+          <small>{hoveredTip ? `${hoveredTip.act} · 第 ${String(hoveredTip.phase.number).padStart(2, '0')} 环` : ''}</small>
+          <div>{hoveredTip?.tip ?? ''}</div>
+        </div>
+        <div
+          className={'p3-jump-confirm' + (jumpTarget ? ' show' : '')}
+          role="dialog"
+          aria-hidden={!jumpTarget || undefined}
+          data-testid="catalog-jump"
+          aria-label={jumpTarget ? `跳到第 ${jumpTarget.phase.number} 环` : undefined}
+          style={jumpTarget ? { left: `${jumpTarget.left}px`, top: `${jumpTarget.top}px` } : undefined}
+        >
+          <strong data-testid="catalog-jump-title">{jumpTarget ? `跳到 ${jumpTarget.act ? `${jumpTarget.act} · ` : ''}${phaseDisplayTitle(jumpTarget.phase.title)}` : ''}</strong>
+          <p data-testid="catalog-jump-hint">所有平板将同步切换</p>
+          <div>
+            <button type="button" className="p3-jump-cancel" data-testid="catalog-jump-cancel" tabIndex={jumpTarget ? undefined : -1} onClick={() => setJumpTarget(null)}>取消</button>
+            <button type="button" className="p3-jump-go" data-testid="catalog-jump-cta" disabled title="当前协议尚未提供任意环节跳转">跳过去</button>
+          </div>
+        </div>
+      </div>
+      {confirmRevertOpen && previous && (
+        <Dialog open onOpenChange={open => { if (!open) closeRevert() }}>
+          <DialogContent className={'fy-revert-dialog' + (revertClosing ? ' is-out' : '')} showCloseButton={false}>
+            <DialogTitle data-testid="revert-title">退回上一环</DialogTitle>
+            <div className="fy-revert-route" data-testid="revert-route" aria-label="流程变化">
+              <span className="from" data-testid="revert-route-from">{current?.title}</span><i aria-hidden="true"/><span className="to" data-testid="revert-route-to">{previous.title}</span>
+            </div>
+            <DialogDescription className="fy-revert-description" data-testid="revert-hint">所有平板一起切回</DialogDescription>
+            <div className="fy-revert-acts">
+              <DialogClose asChild>
+                <Button variant="outline" size="sm" data-testid="revert-cancel" onClick={closeRevert}>取消</Button>
+              </DialogClose>
+              <HoldButton className="fy-revert-hold" data-testid="revert-hold" tone="warning" size="sm" durationMs={REVERT_HOLD_MS} onHoldComplete={() => {
+                setRevertComplete(true)
+                void run({ command: 'session.revert', payload: {} }).then(success => {
+                  if (!success) { closeRevert(); return }
+                  revertTimer.current = window.setTimeout(() => {
+                    setRevertClosing(true)
+                    revertTimer.current = window.setTimeout(closeRevert, 300)
+                  }, 450)
+                })
+              }}>
+                {revertComplete ? '已退回' : '按住退回'}
+              </HoldButton>
             </div>
           </DialogContent>
         </Dialog>
       )}
     </nav>
+    {revealMode && (
+      <>
+        <div className="recap fy-reveal-recap" role="group" aria-label="复盘环节" aria-hidden={!revealRecapVisible} inert={!revealRecapVisible} data-testid="truth-recap">
+          <div className="rail fy-reveal-rail">
+            <div className="ln"><i style={{ '--w': `${phases.length <= 1 ? 100 : (Math.max(0, revealNodeCount - 1) / (phases.length - 1)) * 100}%` } as CSSProperties} /></div>
+            {phases.map((phase, index) => {
+              const group = groups.find(item => index >= item.start && index < item.end)
+              return (
+                <button
+                  key={phase.number}
+                  type="button"
+                  className={'node fy-reveal-node' + (index < revealNodeCount ? ' done' : '')}
+                  style={{ left: `calc(6px + (100% - 12px) * ${phases.length <= 1 ? 0 : index / (phases.length - 1)})` }}
+                  aria-label={`回顾环节 ${phase.number}：${phase.title}`}
+                  onClick={() => { setRequestedGroup(group?.start ?? 0); setIndexOpen(true) }}
+                >
+                  <b aria-hidden="true" />
+                  <span>{phase.title}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+        {completeAction && (
+          <ActionButton action={{ ...completeAction, enabled: completeAction.enabled && revealRecapVisible }} run={run} variant="default" size="sm" className="fy-truth-end cta press end" testId="end-cta" />
+        )}
+      </>
+    )}
+    </>
+  )
+}
+
+type PrivateAudioProgressCue = { label: string; delivered: boolean; played: number; total: number }
+
+function parsePrivateAudioProgress(text: string): PrivateAudioProgressCue[] {
+  return text.split('；').reduce<PrivateAudioProgressCue[]>((cues, segment) => {
+    const match = /^(.*?)：\s*(?:(已送达|待发送)\s*·\s*)?已听完\s*(\d+)\s*\/\s*(\d+)$/.exec(segment.trim())
+    if (!match) return cues
+    const total = Number(match[4])
+    if (!Number.isSafeInteger(total) || total < 1) return cues
+    const played = Number(match[3])
+    if (!Number.isSafeInteger(played) || played < 0) return cues
+    cues.push({ label: match[1].trim(), delivered: match[2] === '已送达' || (match[2] === undefined && played > 0), played: Math.min(played, total), total })
+    return cues
+  }, [])
+}
+
+function StageMaterials({ pending, released }: { pending: readonly string[]; released: readonly string[] }) {
+  if (pending.length === 0 && released.length === 0) return null
+  return (
+    <div className="mat-block">
+      <h5><span>本环材料</span></h5>
+      {pending.map((material, index) => <div key={`p-${index}`} className="mat"><span>{material}</span><span className="st wait">待发</span></div>)}
+      {released.map((material, index) => <div key={`r-${index}`} className="mat"><span>{material}</span><span className="st sent">已发</span></div>)}
+    </div>
+  )
+}
+
+function P4TabletSeats({ joinedRoles, totalSeats }: { joinedRoles: readonly string[]; totalSeats: number }) {
+  return (
+    <div className="seats">
+      {joinedRoles.map((role, index) => <div key={`${role}-${index}`} className="seat"><i className="dot" aria-hidden="true" />{role}</div>)}
+      {Array.from({ length: Math.max(0, totalSeats - joinedRoles.length) }, (_, index) => (
+        <div key={`empty-${index}`} className="seat empty"><i className="dot" aria-hidden="true" />空位</div>
+      ))}
+    </div>
+  )
+}
+
+function PrivateSubmissionCodes({ codes, reducedMotion }: { codes: { roleIndex: number; code: string }[]; reducedMotion: boolean }) {
+  const totalDigits = codes.reduce((total, item) => total + item.code.length, 0)
+  const codeKey = codes.map(item => `${item.roleIndex}:${item.code}`).join('|')
+  const [flippedCount, setFlippedCount] = useState(0)
+  useEffect(() => {
+    if (reducedMotion) {
+      setFlippedCount(totalDigits)
+      return
+    }
+    setFlippedCount(0)
+    const timers = Array.from({ length: totalDigits }, (_, index) => window.setTimeout(
+      () => setFlippedCount(current => Math.max(current, index + 1)),
+      160 + index * 55,
+    ))
+    return () => timers.forEach(window.clearTimeout)
+  }, [codeKey, reducedMotion, totalDigits])
+
+  let flatIndex = 0
+  return (
+    <div className="code-grid" data-testid="submission-passcodes">
+      {codes.map(item => (
+        <div key={item.roleIndex} className="code-item">
+          <span className="who-s">{financialSeatNumber(`${toCnNum(item.roleIndex + 1)}号位`)}</span>
+          <span className="dgs">
+            {[...item.code].map((digit, index) => {
+              const flip = flatIndex < flippedCount
+              flatIndex += 1
+              return <span key={index} className={'dg' + (flip ? ' flip' : '')} data-testid="passcode-digit"><i aria-hidden="true" /><b>{digit}</b></span>
+            })}
+          </span>
+        </div>
+      ))}
+    </div>
   )
 }
 
 function StageControlBody({
-  state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, restartAction, privateAudioAction,
-  joinedRoles, totalSeats, unjoinedCount, onOpenQr
+  state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction,
+  joinedRoles, totalSeats, unjoinedCount, autoDeliveredMaterial, deliveryFlash, deliveryPulse, speechActive, reducedMotion, hasCountdown = false, onVoteSubmit, onOpenQr
 }: {
   state: PcShellSnapshot
   run: Run
@@ -499,53 +1127,198 @@ function StageControlBody({
   revealAction?: PcAction
   completeAction?: PcAction
   voteAction?: PcAction
-  restartAction?: PcAction
   privateAudioAction?: PcAction
   joinedRoles: readonly string[]
   totalSeats: number
   unjoinedCount: number
+  autoDeliveredMaterial: string | null
+  deliveryFlash: boolean
+  deliveryPulse: boolean
+  speechActive: boolean
+  reducedMotion: boolean
+  hasCountdown?: boolean
+  onVoteSubmit:()=>void
   onOpenQr?: () => void
 }) {
+  const [privateAudioSending, setPrivateAudioSending] = useState(false)
+  const privateAudioTimersRef = useRef<number[]>([])
+  const previousDeliveredRef = useRef<boolean[] | null>(null)
+  const previousCountsRef = useRef<{ delivered: number; played: number } | null>(null)
+  const [privateAudioFlights, setPrivateAudioFlights] = useState<ReadonlySet<number>>(() => new Set())
+  const deliveredCountRef = useRef<HTMLElement | null>(null)
+  const playedCountRef = useRef<HTMLElement | null>(null)
+  // 设计稿 `all.src.html` L9589 `pop()` 的原文做法：移除 → 强制回流 → 重加，让 `p4NumPop` 重起。
+  function popRestart(el: HTMLElement | null) {
+    if (!el) return
+    el.classList.remove('pop')
+    void el.offsetWidth
+    el.classList.add('pop')
+  }
   const session = state.session
   const tablet = state.tablet
   const submissionProgress = session.submissionProgress ?? []
   const floorQueue = tablet?.floorQueue ?? []
+  const privateAudioCues = session.privateAudio ? parsePrivateAudioProgress(session.privateAudio) : []
+  const privateAudioDelivered = privateAudioCues.filter(cue => cue.delivered).length
+  const privateAudioPlayed = privateAudioCues.reduce((sum, cue) => sum + cue.played, 0)
+  const privateAudioTotal = privateAudioCues.reduce((sum, cue) => sum + cue.total, 0)
+  const privateAudioSent = privateAudioCues.length > 0
+    ? privateAudioCues.every(cue => cue.delivered)
+    : !!session.privateAudio && !privateAudioAction
+  const privateAudioPaths = [
+    'M 51 73 C 106 73, 126 25, 181 25',
+    'M 51 73 L 181 73',
+    'M 51 73 C 106 73, 126 121, 181 121',
+  ]
+
+  useEffect(() => {
+    privateAudioTimersRef.current.forEach(window.clearTimeout)
+    privateAudioTimersRef.current = []
+  }, [])
+
+  useEffect(() => {
+    const cues = session.privateAudio ? parsePrivateAudioProgress(session.privateAudio) : []
+    const delivered = cues.map(cue => cue.delivered)
+    const previous = previousDeliveredRef.current
+    previousDeliveredRef.current = delivered
+    if (!previous) return
+    delivered.forEach((isDelivered, index) => {
+      if (isDelivered && !previous[index]) playUiSound('land')
+    })
+  }, [session.privateAudio])
+
+  useEffect(() => {
+    const current = { delivered: privateAudioDelivered, played: privateAudioPlayed }
+    const previous = previousCountsRef.current
+    previousCountsRef.current = current
+    if (!previous) return
+    if (previous.delivered !== current.delivered) {
+      // 设计稿 `all.src.html` L9589 `pop()`：`remove('pop'); void offsetWidth; add('pop')`。
+      // 两条送达相隔 220ms，用布尔开关时第二次不会重起（只出一条）；
+      // 也不能用换 key 重挂节点——旧动画的 target 脱离文档后 `getKeyframes()` 解析不出隐式关键帧，逐帧比对会报属性缺失。
+      popRestart(deliveredCountRef.current)
+    }
+    if (previous.played !== current.played) {
+      popRestart(playedCountRef.current)
+    }
+  }, [privateAudioDelivered, privateAudioPlayed])
+
+  useEffect(() => {
+    if (privateAudioSent) setPrivateAudioSending(false)
+  }, [privateAudioSent])
+
+  async function dispatchPrivateAudio() {
+    if (!privateAudioAction || privateAudioSending || privateAudioSent) return
+    setPrivateAudioSending(true)
+    const accepted = await run({ command: 'session.dispatch-private-audio', payload: {} })
+    if (!accepted) setPrivateAudioSending(false)
+    else {
+      let packetIndex = 0
+      privateAudioCues.forEach((cue, index) => {
+        if (cue.delivered) return
+        const delay = 100 + packetIndex * 220
+        packetIndex++
+        privateAudioTimersRef.current.push(window.setTimeout(() => {
+          setPrivateAudioFlights(current => new Set(current).add(index))
+          playUiSound('land')
+          privateAudioTimersRef.current.push(window.setTimeout(() => {
+            setPrivateAudioFlights(current => {
+              const next = new Set(current)
+              next.delete(index)
+              return next
+            })
+          }, 850))
+        }, delay))
+      })
+      privateAudioTimersRef.current.push(window.setTimeout(() => setPrivateAudioSending(false), 8000))
+    }
+  }
+  const hasLongSeatName = joinedRoles.some(name => name.length > 4)
+  const hasP4PrivatePanel = submissionProgress.length > 0 || !!session.privateAudio
+  const hasSpeakerQueue = floorQueue.length > 0
+  const hasP4Panel = hasSpeakerQueue || hasP4PrivatePanel
   return (
     <>
       {!session.statusIsSuccess && session.status && (
-        <p role="alert" className="error-text" style={{ fontSize: 13 }}>{session.status}</p>
+        <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{session.status}</p>
       )}
       {tablet && (
         <>
-          <h3>
-            <span>平板</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-              <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
-              {tablet.running && tablet.qrCodeDataUrl && onOpenQr && (
-                <button type="button" className="fy-text-link" onClick={onOpenQr}>扫码</button>
-              )}
-            </span>
-          </h3>
-          {tablet.error && <p role="alert" className="error-text" style={{ fontSize: 13 }}>{tablet.error}</p>}
-          {floorQueue.length > 0 && <p>发言队列：{floorQueue.map((name, i) => <span key={`${name}-${i}`}><strong>{i === 0 ? `当前：${name}` : name}</strong>{i < floorQueue.length - 1 ? ' → ' : ''}</span>)}</p>}
-          {joinedRoles.length > 0 || unjoinedCount > 0 ? (
-            <div className="fy-seats">
-              {joinedRoles.map((r, i) => <span key={i} className="fy-seat">{r}</span>)}
-              {Array.from({ length: unjoinedCount }, (_, i) => <span key={`off-${i}`} className="fy-seat off">空位</span>)}
-            </div>
+          {tablet.error && <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{tablet.error}</p>}
+          {hasSpeakerQueue ? (
+            <FloorQueue items={floorQueue} run={run} />
+          ) : hasP4PrivatePanel ? (
+            <>
+              <h5><span>平板</span><span>{joinedRoles.length} / {totalSeats}</span></h5>
+              <P4TabletSeats joinedRoles={joinedRoles} totalSeats={totalSeats} />
+            </>
           ) : (
-            <p className="muted">{tablet.summary || (tablet.running ? '等待玩家平板接入' : '连接服务未开启')}</p>
+            <>
+              <h3>
+                <span>{hasCountdown ? '平板阅读进度' : '平板'}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
+                  {tablet.running && tablet.qrCodeDataUrl && onOpenQr && (
+                    <button type="button" className="fy-text-link" onClick={onOpenQr}>扫码</button>
+                  )}
+                </span>
+              </h3>
+              {joinedRoles.length > 0 || unjoinedCount > 0 ? (
+                hasCountdown ? (
+                  <div className={'p3-seats-reading' + (hasLongSeatName ? ' is-long-seats' : '')}>
+                    {joinedRoles.map((r, i) => (
+                      <div key={i} className="p3-seat-reading">
+                        <div className="p3-seat-reading-top">
+                          <span className="p3-seat-reading-name"><i className="dot" aria-hidden="true" />{r}</span>
+                          <span className="p3-seat-reading-pg">--</span>
+                        </div>
+                        <div className="p3-seat-reading-bar"><i style={{ width: '0%' }} /></div>
+                      </div>
+                    ))}
+                    {Array.from({ length: unjoinedCount }, (_, i) => (
+                      <div key={`off-${i}`} className="p3-seat-reading is-empty">
+                        <div className="p3-seat-reading-top">
+                          <span className="p3-seat-reading-name"><i className="dot" aria-hidden="true" />空位</span>
+                          <span className="p3-seat-reading-pg">--</span>
+                        </div>
+                        <div className="p3-seat-reading-bar"><i style={{ width: '0%' }} /></div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className={'fy-seats' + (hasLongSeatName ? ' is-long-seats' : '')}>
+                    {joinedRoles.map((r, i) => (
+                      <span key={i} className={'fy-seat' + (i === 1 && speechActive ? ' talk' : '')} data-testid={`ctrl-seat-${i + 1}`}>
+                        <i className="dot fy-seat-dot" aria-hidden="true" />
+                        {r}
+                        {i === 1 && deliveryPulse && <span className="fy-seat-plus">+3</span>}
+                      </span>
+                    ))}
+                    {Array.from({ length: unjoinedCount }, (_, i) => (
+                      <span key={`off-${i}`} className="fy-seat off">
+                        <i className="dot fy-seat-dot" aria-hidden="true" />
+                        空位
+                      </span>
+                    ))}
+                  </div>
+                )
+              ) : (
+                <p className="muted">{tablet.summary || (tablet.running ? '等待玩家平板接入' : '连接服务未开启')}</p>
+              )}
+            </>
           )}
         </>
       )}
 
-      {(session.pendingMaterials.length > 0 || session.releasedMaterials.length > 0) && (
+      {hasP4Panel ? (
+        <StageMaterials pending={session.pendingMaterials} released={session.releasedMaterials} />
+      ) : (session.pendingMaterials.length > 0 || session.releasedMaterials.length > 0) && (
         <div>
-          <h3><span>本环材料</span></h3>
+          {!hasCountdown && <h3><span>本环材料</span></h3>}
           {session.pendingMaterials.map((m, i) => (
-            <div key={`p-${i}`} className="fy-clue go">
+            <div key={`p-${i}`} className={'fy-clue' + (m === autoDeliveredMaterial ? ' is-delivered' + (deliveryFlash ? ' is-flash' : '') : ' go')}>
               <span>{m}</span>
-              <em>待发</em>
+              <em>{m === autoDeliveredMaterial ? '已发' : '待发'}</em>
             </div>
           ))}
           {session.releasedMaterials.map((m, i) => (
@@ -558,50 +1331,146 @@ function StageControlBody({
       )}
 
       {submissionProgress.length > 0 && (
-        <div data-testid="submission-progress">
-          <h3><span>私密提交</span></h3>
+        <>
+          <h5><span>私密提交</span><span>本环 {submissionProgress.length} 项</span></h5>
+          <div className="priv-list" data-testid="submission-progress">
           {submissionProgress.map(item => (
-            <div key={item.submissionId} className="fy-clue">
-              <span>{item.title}</span>
-              <em>已提交 {item.submittedCount}/{item.requiredCount} 人</em>
-              {(item.allCollected || item.revealed) && item.unlockMaterialIds.length > 0 && (
-                <p className="muted">达成后可发：{item.unlockMaterialIds.join('、')}</p>
-              )}
-              {item.revealed ? (
-                <em>已揭晓</em>
-              ) : item.allCollected ? (
-                <Button
-                  size="sm"
-                  disabled={state.host.isBusy || !state.host.canSend
-                    || (state.session.state !== 'Playing' && state.session.state !== 'Paused')}
-                  onClick={() => void run({
-                    command: 'session.reveal-submission',
-                    payload: { submissionId: item.submissionId },
-                  })}
-                >
-                  揭晓并让 DM 播报
-                </Button>
-              ) : null}
-            </div>
+            <section
+              key={item.submissionId}
+              className={'priv-row' + (item.revealed ? ' open' : '')}
+              role="group"
+              aria-label={`${item.title}，已提交 ${item.submittedCount} / ${item.requiredCount} 人`}
+            >
+              <div className="pr-hd">
+                <span className="pr-name">{item.title}</span>
+                <span className="dots" aria-hidden="true">
+                  {Array.from({ length: 6 }, (_, index) => (
+                    <i key={index} data-testid="submission-dot" className={index < Math.min(item.submittedCount, 6) ? 'on' : undefined} />
+                  ))}
+                </span>
+                {item.allCollected || item.revealed ? (
+                  <button
+                    type="button"
+                    className="rev-btn press"
+                    aria-label={item.revealed ? '该项已完成' : '揭晓'}
+                    disabled={!item.revealed && (state.host.isBusy || !state.host.canSend
+                      || (state.session.state !== 'Playing' && state.session.state !== 'Paused'))}
+                    onClick={() => {
+                      if (!item.revealed) void run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId } })
+                    }}
+                  >
+                    {item.revealed ? '已揭晓' : '揭晓'}
+                  </button>
+                ) : null}
+              </div>
+              <div className="pr-body">
+                {item.choiceResults && item.choiceResults.length > 0 && (
+                  <div className="bars-res">
+                    {item.choiceResults.map(result => (
+                      <div key={result.label} className="br">
+                        <span>{result.label}</span>
+                        <div className="tr"><i style={{ '--w': `${Math.min(100, result.count / Math.max(1, item.requiredCount) * 100)}%` } as CSSProperties} /></div>
+                        <em>{result.count}</em>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {item.passcodes && item.passcodes.length > 0 && (
+                  <PrivateSubmissionCodes codes={item.passcodes} reducedMotion={reducedMotion} />
+                )}
+                {item.revealed && item.unlockMaterialIds.length > 0 && (
+                  <p className="fy-submission-materials">达成后可发：{item.unlockMaterialIds.join('、')}</p>
+                )}
+                {item.revealed && item.choiceResults?.length === 0 && item.passcodes?.length === 0 && (
+                  <p className="fy-submission-result" role="status">内容已揭晓</p>
+                )}
+                {item.allCollected && !item.revealed && item.unlockMaterialIds.length > 0 && (
+                  <p className="fy-submission-materials">达成后可发：{item.unlockMaterialIds.join('、')}</p>
+                )}
+              </div>
+            </section>
           ))}
-        </div>
+          </div>
+        </>
       )}
 
-      {releaseAction && <ActionButton action={releaseAction} run={run} variant="default" />}
-      {revealAction && <ActionButton action={revealAction} run={run} variant="default" />}
-      {completeAction && <ActionButton action={completeAction} run={run} variant="default" />}
-      {privateAudioAction && <ActionButton action={privateAudioAction} run={run} variant="default" />}
-      {session.privateAudio ? (
-        <p className="muted" data-testid="private-audio-progress">{session.privateAudio}</p>
-      ) : null}
+      {releaseAction && !hasSpeakerQueue && !session.privateAudio && <ActionButton action={autoDeliveredMaterial ? { ...releaseAction, label: '发下一组' } : releaseAction} run={run} variant="default" className="cta press" testId="ctrl-cta" />}
+      {revealAction && <ActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
+      {completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
+      {session.privateAudio && (
+        <>
+          <div className="pa-head">
+            <span>私密音频</span>
+            <span className="pa-count">
+              送达 <em ref={deliveredCountRef}>{privateAudioDelivered}</em>/{privateAudioCues.length}
+              <span aria-hidden="true"> · </span>
+              已播放 <em ref={playedCountRef}>{privateAudioPlayed}</em>/{privateAudioTotal}
+            </span>
+          </div>
+          {privateAudioCues.length > 0 ? (
+            <>
+              <div className="pa-net" data-testid="private-audio-progress" role="group" aria-label="私密音频送达进度">
+                <svg viewBox="0 0 264 146" aria-hidden="true">
+                  {privateAudioCues.map((cue, index) => {
+                    const path = privateAudioPaths[Math.min(index, privateAudioPaths.length - 1)]
+                    return (
+                      <g key={`path-${index}`}>
+                        <path className="ln-base" d={path} />
+                        <path className={'ln-beam b' + (index + 1) + (privateAudioFlights.has(index) || cue.delivered ? ' go' : '')} d={path} />
+                      </g>
+                    )
+                  })}
+                </svg>
+                {privateAudioCues.map((_, index) => (
+                  <i key={`packet-${index}`} className={'pkt p' + (index + 1) + (privateAudioFlights.has(index) ? ' go' : '')} aria-hidden="true" />
+                ))}
+                <div className="pa-host">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M11 5 6 9H3v6h3l5 4V5z" />
+                    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                  </svg>
+                  <small>主持人</small>
+                </div>
+                <div role="list" aria-label="专属音频进度">
+                  {privateAudioCues.map((cue, index) => {
+                    const played = cue.played >= cue.total
+                    const status = played ? '已播放' : cue.delivered ? '等待收听' : privateAudioSending ? '发送中…' : '待发送'
+                    const recipient = cue.label.match(/[一二三四五六]号位/)?.[0] ?? cue.label
+                    return (
+                      <div key={`${cue.label}-${index}`} className={'pa-node n' + (index + 1) + (cue.delivered ? ' del' : '') + (played ? ' play' : '')}
+                        role="listitem" aria-label={`${recipient}，${status}`} data-testid={`private-audio-node-${index + 1}`}>
+                        <div className="nd">{financialSeatNumber(recipient)}</div>
+                        <span>{recipient}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+                {/* 无障碍摘要留在进度组内部：屏幕阅读器读到逐条「已听完 x/y」原文（设计稿 pa-net 是纯图形）。
+                    sr-only 是绝对定位，不会改变 pa-net 的几何。 */}
+                <span className="sr-only">{session.privateAudio}</span>
+              </div>
+              <div className="pa-legend" aria-hidden="true">
+                <span className="lg-r"><i />已送达</span>
+                <span className="lg-s"><i />已播放</span>
+              </div>
+            </>
+          ) : <p className="muted" data-testid="private-audio-progress" role="group" aria-label="私密音频送达进度">{session.privateAudio}</p>}
+          <button type="button" className={(privateAudioSent || !privateAudioAction ? 'ghost' : 'cta') + ' press'}
+            data-testid={privateAudioAction ? 'ctrl-dispatch-private-audio' : 'ctrl-distributed'}
+            disabled={!privateAudioAction?.enabled || privateAudioSending || privateAudioSent}
+            onClick={() => void dispatchPrivateAudio()}>
+            {privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : privateAudioAction.label}
+          </button>
+        </>
+      )}
 
       {voteAction && (
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="fy-vote-submit-row" style={{ display: 'flex', gap: 8 }}>
           <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
           <Button
             size="sm"
             disabled={!voteAction.enabled || !vote.trim()}
-            onClick={() => void run({ command: 'session.vote', payload: { text: vote } })}
+            onClick={onVoteSubmit}
           >
             {voteAction.label}
           </Button>
@@ -609,7 +1478,7 @@ function StageControlBody({
       )}
 
       {session.guidance && (
-        <div data-testid="guidance" style={{ fontSize: 15, lineHeight: 1.6, color: 'var(--ink2)' }}>
+        <div data-testid="guidance" style={{ fontSize: 'var(--fs-15)', lineHeight: 1.6, color: 'var(--ink2)' }}>
           {session.guidance}
         </div>
       )}
@@ -617,46 +1486,215 @@ function StageControlBody({
       {session.conditions.length > 0 && (
         <div style={{ display: 'grid', gap: 4 }}>
           {session.conditions.map((c, i) => (
-            <div key={i} style={{ fontSize: 14, color: 'var(--ink2)' }}>· {c}</div>
+            <div key={i} style={{ fontSize: 'var(--fs-14)', color: 'var(--ink2)' }}>· {c}</div>
           ))}
         </div>
       )}
 
-      {tablet?.running && ((tablet.roles?.length ?? 0) > 0 || (tablet.adminCount ?? 0) > 0) && (
-        <details className="fy-fold">
-          <summary><span>专属卡授权</span><ChevronDown size={15} /></summary>
-          <div className="fy-fold-body">
-            <TabletGrants state={state} run={run} />
-          </div>
-        </details>
-      )}
-
-      {restartAction && (
-        <div className="fy-drawer-foot">
-          <button
-            type="button"
-            className="fy-text-link"
-            disabled={!restartAction.enabled}
-            onClick={() => {
-              if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
-            }}
-          >
-            {restartAction.label}
-          </button>
+      {tablet?.running && floorQueue.length > 0 && ((tablet.devices?.length ?? 0) > 0 || (tablet.adminCount ?? 0) > 0) && (
+        <div>
+          <h5><span>专属卡授权</span><span>{(tablet.devices ?? []).filter(device => device.online).length} 台在线</span></h5>
+          <TabletGrants state={state} run={run} />
         </div>
       )}
     </>
   )
 }
 
+function NarrowStageControlDrawer({ state, run, releaseAction, onClose }: {
+  state: PcShellSnapshot
+  run: Run
+  releaseAction?: PcAction
+  onClose: () => void
+}) {
+  const tablet = state.tablet
+  const floorQueue = tablet?.floorQueue ?? []
+  const session = state.session
+
+  return (
+    <>
+      <h5>
+        <span>场控抽屉</span>
+        <button type="button" className="dr-close press" aria-label="收起" onClick={onClose}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
+          </svg>
+        </button>
+      </h5>
+      {floorQueue.length > 0 && <CompactFloorQueue items={floorQueue} run={run} />}
+      <StageMaterials pending={session.pendingMaterials} released={session.releasedMaterials} />
+      {tablet?.running && (tablet.devices?.length ?? 0) > 0 && (
+        <div>
+          <h5><span>专属卡授权</span></h5>
+          <TabletGrants state={state} run={run} compact />
+        </div>
+      )}
+      {releaseAction && (
+        <button
+          type="button"
+          className="cta press"
+          disabled={!releaseAction.enabled}
+          onClick={() => {
+            if (isEmptyCommand(releaseAction.command)) {
+              void run({ command: releaseAction.command, payload: {} }).then(accepted => { if (accepted) onClose() })
+            }
+          }}
+        >
+          {releaseAction.label}
+        </button>
+      )}
+    </>
+  )
+}
+
+function VoteControlPanel({ total, arriving, submitted, ready, revealing, final, onReveal }: {
+  total:number
+  arriving:number
+  submitted:number
+  ready:boolean
+  revealing:boolean
+  final:boolean
+  onReveal:()=>void
+}) {
+  const svgId = useId().replace(/:/g, '')
+  const beamRefs = useRef<Array<SVGLineElement | null>>([])
+  const prevArrivingRef = useRef(0)
+  const names=['一号位','二号位','三号位','四号位','五号位','六号位']
+  const order=[0,2,1,5,3,4]
+  const seats=names.map((name,index)=>{
+    const angle=-Math.PI/2+index*Math.PI/3
+    const x=132+Math.cos(angle)*116
+    const y=106+Math.sin(angle)*66
+    const depth=(Math.sin(angle)+1)/2
+    const scale=.82+depth*.3
+    const below=Math.sin(angle)>.2
+    const ty=below?y+20*scale:y-11*scale
+    const ord=order.indexOf(index)
+    return {name,index,x,y,ty,scale,length:Math.hypot(132-x,106-y),ord,lit:ord>=0&&ord<arriving,empty:index===4&&total<6}
+  })
+  useLayoutEffect(() => {
+    const prev = prevArrivingRef.current
+    prevArrivingRef.current = arriving
+    if (arriving <= prev) return
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    for (let step = prev; step < arriving; step++) {
+      const seatIndex = order[step]
+      const el = beamRefs.current[seatIndex]
+      const len = Math.hypot(132 - seats[seatIndex].x, 106 - seats[seatIndex].y)
+      if (!el?.animate) continue
+      el.animate(
+        [{ strokeDashoffset: 26, opacity: 1 }, { strokeDashoffset: -len + 6, opacity: 1, offset: .85 }, { strokeDashoffset: -len + 6, opacity: 0 }],
+        { duration: reduced ? 1 : durationMs('--dur-700'), easing: designEase('--ease-0d5-0-0d3-1') }
+      )
+    }
+  })
+  const pool=total>0?Math.min(1,submitted/total):0
+  return (
+    <aside className={'fy-vote-control' + (ready ? ' is-full full' : '') + (revealing ? ' is-revealing' : '')} aria-label="投票匿名计票">
+      <h3><span>投票</span><span>匿名</span></h3>
+      <svg className="fy-vote-roundtable rt" viewBox="0 0 264 210" aria-label="投票进度">
+        <defs>
+          <radialGradient id={`${svgId}-surf`} cx="50%" cy="38%" r="70%"><stop offset="0" className="s1"/><stop offset="1" className="s2"/></radialGradient>
+          <radialGradient id={`${svgId}-poolg`} cx="50%" cy="50%" r="50%"><stop offset="0" className="p1"/><stop offset=".4" className="p2"/><stop offset="1" className="p3"/></radialGradient>
+          <linearGradient id={`${svgId}-edge`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" className="e1"/><stop offset="1" className="e2"/></linearGradient>
+          <filter id={`${svgId}-soft`} x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2"/></filter>
+          {seats.map(seat => (
+            <linearGradient key={`grad-${seat.index}`} id={`${svgId}-bg-${seat.index}`} gradientUnits="userSpaceOnUse" x1={seat.x} y1={seat.y} x2="132" y2="106">
+              <stop offset="0" className="b1"/><stop offset="1" className="b2"/>
+            </linearGradient>
+          ))}
+        </defs>
+        <ellipse className="fy-vote-thick" cx="132" cy="113" rx="88" ry="44" />
+        <ellipse className="fy-vote-surface" cx="132" cy="106" rx="88" ry="44" fill={`url(#${svgId}-surf)`} stroke={`url(#${svgId}-edge)`} strokeWidth="1" />
+        <ellipse className="fy-vote-inlay" cx="132" cy="106" rx="70" ry="33" />
+        <ellipse className="fy-vote-pool pool" cx="132" cy="106" rx="86" ry="42" fill={`url(#${svgId}-poolg)`} style={{ opacity: .25 + pool * .75, transform: `scale(${.3 + pool * .7})` }} />
+        <g className="fy-vote-beams beams">
+          {seats.map(seat=>(
+            <line
+              key={`beam-${seat.index}`}
+              ref={el => { beamRefs.current[seat.index] = el }}
+              className="fy-vote-beam beam"
+              x1={seat.x} y1={seat.y} x2="132" y2="106"
+              stroke={`url(#${svgId}-bg-${seat.index})`}
+              strokeDasharray={`26 ${seat.length + 40}`}
+              strokeDashoffset="26"
+            />
+          ))}
+        </g>
+        <g className="rseats">
+          {seats.map(seat=><g key={seat.name} className={'fy-vote-seat rseat' + (seat.empty?' is-empty empty':'') + (seat.lit?' is-lit on':'')}>
+            {seat.lit&&<circle className="fy-vote-ripple ripple go" cx={seat.x} cy={seat.y} r="5"/>}
+            <circle className="fy-vote-dot dot" cx={seat.x} cy={seat.y} r={4.6 * seat.scale}/>
+            <text x={seat.x} y={seat.ty} textAnchor="middle" style={{ fontSize: `calc(var(--fs-10d5) * ${seat.scale})` }}>{seat.empty?'空位':seat.name}</text>
+          </g>)}
+        </g>
+        <text className={'fy-vote-number num' + (submitted > 0 ? ' pop' : '')} x="132" y="112" textAnchor="middle" key={submitted}>{submitted}</text>
+        <text className="fy-vote-sub sub" x="132" y="126" textAnchor="middle">已投 · 共 {total}</text>
+        <ellipse className="fy-vote-rim rim" cx="132" cy="106" rx="88" ry="44" filter={`url(#${svgId}-soft)`}/>
+        <ellipse className="fy-vote-rim rim" cx="132" cy="106" rx="88" ry="44"/>
+      </svg>
+      <Button className={'fy-vote-reveal-button' + (ready&&!revealing?' is-ready':'')} disabled={!ready||revealing||final} onClick={onReveal}>
+        {final||revealing?'已揭晓':ready?'揭晓票型':`还差 ${total-submitted} 票`}
+      </Button>
+    </aside>
+  )
+}
+
+function VoteRevealBoard({ votes, incoming, submitted, flipped, revealing, final }: {
+  votes:VoteRevealState
+  incoming:number
+  submitted:number
+  flipped:number
+  revealing:boolean
+  final:boolean
+}) {
+  const total=votes.ballots.length
+  const revealed=votes.ballots.slice(0,flipped)
+  const seen=new Map<string,number>()
+  for(const option of revealed)seen.set(option,(seen.get(option)??0)+1)
+  const topCount=Math.max(0,...votes.counts.map(row=>row.count))
+  const winner=votes.counts.find(row=>row.count===topCount)?.option
+  const phaseNumber=votes.phaseNumber
+  return (
+    <section className={'fy-vote-board'+(revealing?' is-revealing':'')+(final?' is-final':'')} data-testid="vote-reveal" aria-label="匿名投票揭晓">
+      <header className="fy-vote-phase"><div>第{toCnNum(phaseNumber)}环</div><h2>投票与指认</h2></header>
+      <div className="fy-vote-ballots ballots">
+        {votes.ballots.map((option,index)=>{
+          const flip=index<flipped
+          const optionNumber=Number(option.match(/\d+/)?.[0]??0)
+          const badge=optionNumber>0?toCnUpperNum(optionNumber):option.slice(0,1)
+          return <div key={index} className={'fy-vote-ballot bal'+(index<incoming?' in':'')+(flip?' flip':'')+(final&&option===winner?' win':'')}>
+            <div className="fy-vote-face back"><i aria-hidden="true"/></div>
+            <div className="fy-vote-face front"><b>{badge}</b><span data-testid={`ballot-${index + 1}`}>{option}</span></div>
+          </div>
+        })}
+      </div>
+      <div className="fy-vote-wait wait">{final?'票型已揭晓':`已投 ${submitted} / ${total}`}</div>
+      <div className={'fy-vote-tally tally'+(revealing?' is-visible':'')}>
+        {votes.counts.map(row=>{
+          const count=seen.get(row.option)??0
+          const isTop=final&&row.option===winner
+          return <div key={row.option} className={'fy-vote-tally-row'+(isTop?' top':'')+(final&&!isTop?' is-dim':'')}>
+            <span>{row.option}</span>
+            <div className="fy-vote-tally-bar bar"><i style={{width:`${total?count/total*100:0}%`}}/></div>
+            <em>{count}</em>
+          </div>
+        })}
+      </div>
+      {final&&winner&&<div className="fy-vote-verdict" data-testid="verdict-name"><small data-testid="verdict-label">多数指认</small>{winner}</div>}
+    </section>
+  )
+}
+
 function ProductionHost({
-  state, run, logOpen, narrowDrawer, stageControlOpen, setStageControlOpen,
-  model, effort, spaceHeldRef, pendingStopRef, onOpenQr
+  state, run, logOpen, narrowDrawer, showEdgeHandle, stageControlOpen, setStageControlOpen,
+  model, effort, spaceHeldRef, pendingStopRef, onOpenQr, reducedMotion, enteredFromEmpty = false, pauseRevealing = false, qrOpen = false
 }: {
   state: PcShellSnapshot
   run: Run
   logOpen: boolean
   narrowDrawer: boolean
+  showEdgeHandle: boolean
   stageControlOpen: boolean
   setStageControlOpen: (open: boolean) => void
   model: string
@@ -664,24 +1702,135 @@ function ProductionHost({
   spaceHeldRef: MutableRefObject<boolean>
   pendingStopRef: MutableRefObject<boolean>
   onOpenQr?: () => void
+  reducedMotion: boolean
+  pauseRevealing?: boolean
+  enteredFromEmpty?: boolean
+  qrOpen?: boolean
 }) {
   const [draft, setDraft] = useState('')
   const [vote, setVote] = useState('')
+  const [pendingVoteReveal, setPendingVoteReveal] = useState<{ revision: number; sessionId: string | null; phaseTitle: string; phaseNumber: number; counts: VoteCountRow[] } | null>(null)
+  const [voteReveal, setVoteReveal] = useState<VoteRevealState | null>(null)
+  const [voteIncomingCount, setVoteIncomingCount] = useState(0)
+  const [voteSubmittedCount, setVoteSubmittedCount] = useState(0)
+  const [voteFlippedCount, setVoteFlippedCount] = useState(0)
+  const [voteRevealStarted, setVoteRevealStarted] = useState(false)
+  const [voteFinal, setVoteFinal] = useState(false)
+  const voteAnimationTimersRef = useRef<number[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [dictationUsed, setDictationUsed] = useState('')
-  const [copiedId, setCopiedId] = useState<string | null>(null)
+  // 设计稿 #p4s1：驱动脚本 at(4950) 只把 dict/listen/polish/polished 四个状态类撤掉，`.cmp-txt` 里的
+  // `.clean-ch` 逐字 span 留在 DOM 里（composer 收窄后只是被裁掉）。app 若在发出后卸载它们，
+  // 逐字动画节点就消失，与设计稿结构对不上（实测 15 条 clean-ch 全判不一致）。
+  const [dictationHold, setDictationHold] = useState('')
+  // 口语碎片按「本次听写收到的增量」逐段上屏（设计稿 `.tok` 就是驱动脚本一次一个短语）。
+  const [dictTokens, setDictTokens] = useState<string[]>([])
+  const previousPartialRef = useRef('')
+  // 设计稿 #p4s1 把「发出去的语音指令」画成 .script 里的 `p.plr.out-msg`（who=语音指令），`.now` 仍是主持人旁白。
+  const [sentEcho, setSentEcho] = useState<{ text: string; voiceDisplay: boolean } | null>(null)
+  const [echoShown, setEchoShown] = useState(false)
+  const [correctionMerging, setCorrectionMerging] = useState(false)
+  const [leavingCorrection, setLeavingCorrection] = useState<string | null>(null)
+  const [exitingEmptyReady, setExitingEmptyReady] = useState(false)
+  const prepReady = state.session.hasSession && (!enteredFromEmpty || exitingEmptyReady)
+  const [launchDraw, setLaunchDraw] = useState(false)
   const composing = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const logScrollRef = useRef<HTMLDivElement>(null)
   const logWasOpenRef = useRef(false)
   const followLogRef = useRef(true)
+  const previousCorrectionRef = useRef(state.host.pendingCorrection)
+  const correctionLeaveTimerRef = useRef<number | null>(null)
+  const previousSessionStateRef = useRef(state.session.state)
+  const [edgePulse, setEdgePulse] = useState(false)
+  const edgePulseShownRef = useRef(false)
+  const edgePulseStartRef = useRef<number | null>(null)
+  const edgePulseEndRef = useRef<number | null>(null)
+  const stageControlOpenRef = useRef(stageControlOpen)
+  stageControlOpenRef.current = stageControlOpen
+
+  useEffect(() => {
+    if (!showEdgeHandle || stageControlOpen || reducedMotion || edgePulseShownRef.current) return
+    edgePulseStartRef.current = window.setTimeout(() => {
+      edgePulseStartRef.current = null
+      if (stageControlOpenRef.current) return
+      edgePulseShownRef.current = true
+      setEdgePulse(true)
+      edgePulseEndRef.current = window.setTimeout(() => {
+        edgePulseEndRef.current = null
+        setEdgePulse(false)
+      }, 950)
+    }, 1000)
+    return () => {
+      if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
+      edgePulseStartRef.current = null
+    }
+  }, [showEdgeHandle, stageControlOpen, reducedMotion])
+  useEffect(() => () => {
+    if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
+    if (edgePulseEndRef.current !== null) window.clearTimeout(edgePulseEndRef.current)
+  }, [])
 
   const session = state.session
   const host = state.host
   const tablet = state.tablet
+  const isPaused = session.state === 'Paused'
+  const pauseRestoring = pauseRevealing
+  const currentPhase = session.phases.find(p => p.isCurrent) ?? session.phases[0]
   const prepared = !session.hasSession || session.state === 'Prepared'
+  const showLaunch = prepared || (session.hasSession && session.state !== 'Prepared' && currentPhase?.number === 1 && session.label === '0:00' && !host.countdownStatus)
+  const countdownStatusText = (host.countdownStatus ?? '').trim()
+  const countdownRemaining = parseCountdownSeconds(countdownStatusText)
+  const countdownEnded = (countdownRemaining === null && /倒计时结束/.test(countdownStatusText)) || countdownRemaining === 0
+  const hasCountdown = countdownRemaining !== null || countdownEnded
+  const countdownWarn = countdownEnded || (countdownRemaining !== null && countdownRemaining <= 30)
+  const [countdownTotalSec, setCountdownTotalSec] = useState<number | null>(() =>
+    countdownRemaining !== null && countdownRemaining > 0
+      ? Math.max(60, Math.ceil(countdownRemaining / 60) * 60)
+      : null
+  )
+  useLayoutEffect(() => {
+    if (countdownRemaining === null) {
+      if (!countdownEnded) setCountdownTotalSec(null)
+      return
+    }
+    if (countdownRemaining > 0) {
+      const bucket = Math.max(60, Math.ceil(countdownRemaining / 60) * 60)
+      setCountdownTotalSec(prev => (prev === null || bucket > prev ? bucket : prev))
+    }
+  }, [countdownRemaining, countdownEnded])
+  useEffect(() => {
+    if (!enteredFromEmpty) return
+    const raf = window.requestAnimationFrame(() => setExitingEmptyReady(true))
+    return () => window.cancelAnimationFrame(raf)
+  }, [enteredFromEmpty])
+  useEffect(() => {
+    const prev = previousSessionStateRef.current
+    previousSessionStateRef.current = session.state
+    if (prev === 'Prepared' && session.state !== 'Prepared') {
+      setLaunchDraw(true)
+    } else if (session.state === 'Prepared') {
+      setLaunchDraw(false)
+    }
+  }, [session.state])
+  const correctionText = host.pendingCorrection ?? leavingCorrection
+  const correctionRoute = correctionText ? parseCorrectionRoute(correctionText) : null
   const canSend = host.canSend && !!draft.trim() && !!model && model !== 'none' && !submitting
-  const contextNeedsAttention = Number(host.contextUsage.match(/(\d+)\s*%/)?.[1] ?? 0) >= 80
+  const contextPercent = host.contextUsage.match(/(\d{1,3})\s*%/)?.[1]
+  const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
+  const contextNeedsAttention = (contextPercentValue ?? 0) >= 80
+  const revealText = session.revealedText?.trim() ? session.revealedText : null
+  const revealMode = Boolean(revealText) || session.actions.some(action => action.command === 'session.reveal')
+  const revealLines = revealText ? revealText.split(/\r?\n+/).filter(Boolean) : []
+  const revealLineCount = revealLines.length
+  const revealKick = currentPhase ? `终 · 第${toCnNum(currentPhase.number)}环` : '终 · 第七环'
+  const revealPhaseCount = session.phases.length
+  const [revealLit, setRevealLit] = useState(false)
+  const [revealTitleFormed, setRevealTitleFormed] = useState(false)
+  const [revealBeamOpen, setRevealBeamOpen] = useState(false)
+  const [revealVisibleLines, setRevealVisibleLines] = useState(0)
+  const [revealRecapVisible, setRevealRecapVisible] = useState(false)
+  const [revealNodeCount, setRevealNodeCount] = useState(0)
 
   const isListeningRef = useRef(host.isListening)
   isListeningRef.current = host.isListening
@@ -693,9 +1842,81 @@ function ProductionHost({
   runRef.current = run
 
   const hostMessages = useMemo(() => host.messages.filter(m => isHostAuthor(m.author)), [host.messages])
+  const logLineIndex = useMemo(() => {
+    const rows = host.messages.filter(m => !isEventAuthor(m.author) && m.author !== '流程已调整')
+    return new Map(rows.map((m, index) => [m.id, index + 1]))
+  }, [host.messages])
   const latestHostMsg = hostMessages.at(-1) ?? null
+  // 刚发出去的语音指令按设计稿是独立的一行 `.plr.out-msg`，不算旁白，因此从 `.now` 里排除。
+  const echoMsg = sentEcho && latestHostMsg && latestHostMsg.text === sentEcho.text ? latestHostMsg : null
+  const narrationMessages = echoMsg ? hostMessages.slice(0, -1) : hostMessages
+  const latestNarrationMsg = narrationMessages.at(-1) ?? null
   const replayableMessage = hostMessages.filter(message => message.canReplay).at(-1)
-  const prevHostMsg = hostMessages.length > 1 ? hostMessages[hostMessages.length - 2] : null
+  const [autoDeliveredMaterial, setAutoDeliveredMaterial] = useState<string | null>(null)
+  const [deliveryFlash, setDeliveryFlash] = useState(false)
+  const [deliveryPulse, setDeliveryPulse] = useState(false)
+  const deliveryKeyRef = useRef('')
+  const deliveryTimerRef = useRef<number | null>(null)
+  const deliveryFlashTimerRef = useRef<number | null>(null)
+  const deliveryPulseTimerRef = useRef<number | null>(null)
+  const pendingMaterialRef = useRef<string | null>(session.pendingMaterials[0] ?? null)
+  pendingMaterialRef.current = session.pendingMaterials[0] ?? null
+  const prevHostMsg = narrationMessages.length > 1 ? narrationMessages[narrationMessages.length - 2] : null
+
+  useEffect(() => () => voteAnimationTimersRef.current.forEach(window.clearTimeout), [])
+  useEffect(() => {
+    if (!pendingVoteReveal || session.sessionId !== pendingVoteReveal.sessionId || session.revision <= pendingVoteReveal.revision) return
+    setVoteReveal({ counts: pendingVoteReveal.counts, ballots: anonymousBallots(pendingVoteReveal.counts), phaseTitle: pendingVoteReveal.phaseTitle, phaseNumber: pendingVoteReveal.phaseNumber })
+    setPendingVoteReveal(null)
+    setVoteFinal(false)
+  }, [pendingVoteReveal, session.sessionId, session.revision])
+  useEffect(() => {
+    if (voteReveal && session.phaseTitle !== voteReveal.phaseTitle) setVoteReveal(null)
+  }, [voteReveal, session.phaseTitle])
+  useLayoutEffect(() => {
+    if (host.pendingCorrection === previousCorrectionRef.current) return
+    const previous = previousCorrectionRef.current
+    previousCorrectionRef.current = host.pendingCorrection
+    if (correctionLeaveTimerRef.current !== null) window.clearTimeout(correctionLeaveTimerRef.current)
+    correctionLeaveTimerRef.current = null
+    if (!host.pendingCorrection && previous && correctionMerging) {
+      setLeavingCorrection(previous)
+      correctionLeaveTimerRef.current = window.setTimeout(() => {
+        setLeavingCorrection(null)
+        setCorrectionMerging(false)
+        correctionLeaveTimerRef.current = null
+      }, 600)
+      return
+    }
+    setLeavingCorrection(null)
+    setCorrectionMerging(false)
+  }, [host.pendingCorrection, correctionMerging])
+  useEffect(() => () => {
+    if (correctionLeaveTimerRef.current !== null) window.clearTimeout(correctionLeaveTimerRef.current)
+  }, [])
+  useEffect(() => {
+    voteAnimationTimersRef.current.forEach(window.clearTimeout)
+    voteAnimationTimersRef.current = []
+    if (!voteReveal) return
+    setVoteIncomingCount(0)
+    setVoteSubmittedCount(0)
+    setVoteFlippedCount(0)
+    setVoteRevealStarted(false)
+    setVoteFinal(false)
+    if (reducedMotion) {
+      setVoteIncomingCount(voteReveal.ballots.length)
+      setVoteSubmittedCount(voteReveal.ballots.length)
+      return
+    }
+    voteReveal.ballots.forEach((_, index) => {
+      voteAnimationTimersRef.current.push(window.setTimeout(() => {
+        setVoteIncomingCount(index + 1)
+        playUiSound('land')
+      }, 500 + index * 600))
+      voteAnimationTimersRef.current.push(window.setTimeout(() => setVoteSubmittedCount(index + 1), 500 + index * 600 + 620))
+    })
+    return () => voteAnimationTimersRef.current.forEach(window.clearTimeout)
+  }, [voteReveal, reducedMotion])
   const latestPlayerMsg = useMemo(() => {
     for (let i = host.messages.length - 1; i >= 0; i--) {
       if (isPlayerAuthor(host.messages[i].author)) return host.messages[i]
@@ -703,18 +1924,91 @@ function ProductionHost({
     return null
   }, [host.messages])
 
-  const subtitleText = session.revealedText?.trim()
-    ? session.revealedText
-    : (latestHostMsg?.text ?? '')
-  const subtitleKey = session.revealedText?.trim()
-    ? `reveal:${session.revealedText.slice(0, 24)}`
-    : (latestHostMsg?.id ?? 'empty')
+  const subtitleText = revealMode ? '' : (latestNarrationMsg?.text ?? '')
+  const subtitleKey = revealMode ? 'reveal-hidden' : (latestNarrationMsg?.id ?? 'empty')
+  const sentenceCursor = !revealMode && host.isSpeaking
+    ? resolveSentenceRange(latestNarrationMsg?.text ?? '', host.currentSpeechSentenceStart, host.currentSpeechSentenceText)
+    : null
 
   const [renderedSub, setRenderedSub] = useState<{ key: string; text: string }>({ key: subtitleKey, text: subtitleText })
   const [exitingSub, setExitingSub] = useState<string | null>(null)
-  const sentenceCursor = !session.revealedText?.trim() && host.isSpeaking
-    ? resolveSentenceRange(renderedSub.text, host.currentSpeechSentenceStart, host.currentSpeechSentenceText)
-    : null
+  const [readingWaveActive, setReadingWaveActive] = useState(false)
+
+  useEffect(() => {
+    setRevealLit(false)
+    setRevealTitleFormed(false)
+    setRevealBeamOpen(false)
+    setRevealVisibleLines(0)
+    setRevealRecapVisible(false)
+    setRevealNodeCount(revealPhaseCount)
+    if (!revealText) return
+    setRevealLit(true)
+    if (reducedMotion) {
+      setRevealTitleFormed(true)
+      setRevealBeamOpen(true)
+      setRevealVisibleLines(revealLineCount)
+      setRevealRecapVisible(true)
+      setRevealNodeCount(revealPhaseCount)
+      return
+    }
+    const timers: number[] = []
+    const at = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms))
+    at(800, () => setRevealTitleFormed(true))
+    at(2500, () => setRevealBeamOpen(true))
+    for (let index = 0; index < revealLineCount; index++) at(3200 + index * 1100, () => setRevealVisibleLines(index + 1))
+    at(5600, () => { setRevealRecapVisible(true); setRevealNodeCount(0) })
+    for (let index = 0; index < revealPhaseCount; index++) at(11800 + index * 160, () => setRevealNodeCount(index + 1))
+    return () => timers.forEach(window.clearTimeout)
+  }, [revealText, revealLineCount, revealPhaseCount, reducedMotion])
+
+  useEffect(() => {
+    if (!host.isSpeaking) {
+      setReadingWaveActive(false)
+      return
+    }
+    const lineLength = [...(host.currentSpeechSentenceText ?? subtitleText)].length
+    setReadingWaveActive(false)
+    const startTimer = window.setTimeout(() => setReadingWaveActive(true), 450)
+    const endTimer = window.setTimeout(() => setReadingWaveActive(false), 600 + lineLength * 62 + 400)
+    return () => { window.clearTimeout(startTimer); window.clearTimeout(endTimer) }
+  }, [host.isSpeaking, host.currentSpeechSentenceText, subtitleText])
+
+  useEffect(() => {
+    if (!host.isSpeaking) {
+      deliveryKeyRef.current = ''
+      return
+    }
+    const spoken = host.currentSpeechSentenceText ?? subtitleText
+    const material = pendingMaterialRef.current
+    if (!material || !spoken.includes(TABLET_DELIVERY_PHRASE)) return
+    const key = `${latestNarrationMsg?.id ?? ''}:${host.currentSpeechSentenceIndex ?? ''}:${host.currentSpeechSentenceStart ?? 0}`
+    if (deliveryKeyRef.current === key) return
+    deliveryKeyRef.current = key
+    const end = [...spoken.slice(0, spoken.indexOf(TABLET_DELIVERY_PHRASE) + TABLET_DELIVERY_PHRASE.length)].length
+    const timer = window.setTimeout(() => {
+      setAutoDeliveredMaterial(material)
+      setDeliveryFlash(true)
+      setDeliveryPulse(true)
+      playUiSound('land')
+      deliveryFlashTimerRef.current = window.setTimeout(() => setDeliveryFlash(false), 900)
+      deliveryPulseTimerRef.current = window.setTimeout(() => setDeliveryPulse(false), 1400)
+    }, 500 + end * 62)
+    deliveryTimerRef.current = timer
+    return () => {
+      window.clearTimeout(timer)
+      if (deliveryTimerRef.current === timer) deliveryTimerRef.current = null
+    }
+  }, [host.isSpeaking, host.currentSpeechSentenceIndex, host.currentSpeechSentenceText, host.currentSpeechSentenceStart, latestNarrationMsg?.id, subtitleText])
+
+  useEffect(() => {
+    if (autoDeliveredMaterial && session.releasedMaterials.includes(autoDeliveredMaterial)) setAutoDeliveredMaterial(null)
+  }, [autoDeliveredMaterial, session.releasedMaterials])
+
+  useEffect(() => () => {
+    if (deliveryTimerRef.current !== null) window.clearTimeout(deliveryTimerRef.current)
+    if (deliveryFlashTimerRef.current !== null) window.clearTimeout(deliveryFlashTimerRef.current)
+    if (deliveryPulseTimerRef.current !== null) window.clearTimeout(deliveryPulseTimerRef.current)
+  }, [])
 
   useEffect(() => {
     if (subtitleKey !== renderedSub.key) {
@@ -727,12 +2021,6 @@ function ProductionHost({
       setRenderedSub({ key: subtitleKey, text: subtitleText })
     }
   }, [subtitleKey, subtitleText, renderedSub.key, renderedSub.text])
-
-  useEffect(() => {
-    if (!copiedId) return
-    const timer = window.setTimeout(() => setCopiedId(null), 2000)
-    return () => window.clearTimeout(timer)
-  }, [copiedId])
 
   useLayoutEffect(() => {
     if (!logOpen) {
@@ -831,10 +2119,12 @@ function ProductionHost({
   async function send() {
     if (!canSend) return
     const sent = draft
+    const voiceDisplay = !!dictationUsed && sent.includes(dictationUsed)
     setSubmitting(true)
     try {
       if (await run({ command: 'host.send', payload: { text: sent, modelId: model, effort } })) {
         setDraft(old => (old === sent ? '' : old))
+        setSentEcho({ text: sent, voiceDisplay })
       }
     } finally {
       setSubmitting(false)
@@ -870,17 +2160,82 @@ function ProductionHost({
   )
   const openingAction = host.actions.find(a => a.command === 'host.opening')
 
-  const currentPhase = session.phases.find(p => p.isCurrent) ?? session.phases[0]
+  function submitVoteSummary() {
+    if (!voteAction?.enabled) return
+    const counts = parseVoteSummary(vote)
+    if (!counts) {
+      void run({ command: 'session.vote', payload: { text: vote } })
+      return
+    }
+    const revision = session.revision
+    const sessionId = session.sessionId
+    void run({ command: 'session.vote', payload: { text: vote } }).then(accepted => {
+      if (accepted) setPendingVoteReveal({ revision, sessionId, phaseTitle: session.phaseTitle || currentPhase?.title || '', phaseNumber: currentPhase?.number ?? 6, counts })
+    })
+  }
+
+  function revealVoteResults() {
+    if (!voteReveal || voteSubmittedCount < voteReveal.ballots.length || voteRevealStarted || voteFinal) return
+    setVoteFlippedCount(0)
+    setVoteRevealStarted(true)
+    if (reducedMotion) {
+      setVoteFlippedCount(voteReveal.ballots.length)
+      setVoteFinal(true)
+      playUiSound('done')
+      return
+    }
+    voteReveal.ballots.forEach((_, index) => {
+      voteAnimationTimersRef.current.push(window.setTimeout(() => {
+        setVoteFlippedCount(index + 1)
+        playUiSound('tap')
+      }, index * 700))
+    })
+    voteAnimationTimersRef.current.push(window.setTimeout(() => {
+      setVoteFinal(true)
+      playUiSound('done')
+    }, voteReveal.ballots.length * 700 + 900))
+  }
+
+  const targetPhaseTitle = session.phaseTitle || currentPhase?.title || session.title
+  const targetPhaseNumber = currentPhase?.number
+  const [displayedPhase, setDisplayedPhase] = useState<{ number?: number; title: string }>({ number: targetPhaseNumber, title: targetPhaseTitle })
+  const [phaseSwapping, setPhaseSwapping] = useState(false)
+  const phaseSwapTimerRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (displayedPhase.title === targetPhaseTitle && displayedPhase.number === targetPhaseNumber) return
+    if (phaseSwapTimerRef.current !== null) window.clearTimeout(phaseSwapTimerRef.current)
+    const isRevertingBackward = typeof targetPhaseNumber === 'number' && typeof displayedPhase.number === 'number' && targetPhaseNumber < displayedPhase.number
+    if (reducedMotion || prepared || !isRevertingBackward) {
+      setDisplayedPhase({ number: targetPhaseNumber, title: targetPhaseTitle })
+      setPhaseSwapping(false)
+      return
+    }
+    setPhaseSwapping(true)
+    phaseSwapTimerRef.current = window.setTimeout(() => {
+      phaseSwapTimerRef.current = null
+      setDisplayedPhase({ number: targetPhaseNumber, title: targetPhaseTitle })
+      setPhaseSwapping(false)
+    }, 350)
+  }, [targetPhaseTitle, targetPhaseNumber, displayedPhase.title, displayedPhase.number, reducedMotion, prepared])
+  useEffect(() => () => {
+    if (phaseSwapTimerRef.current !== null) window.clearTimeout(phaseSwapTimerRef.current)
+  }, [])
   const joinedRoles = tablet?.joinedRoles ?? []
   const totalSeats = tablet ? parseTotalSeats(tablet.summary, joinedRoles.length) : 0
+  const seatNames = Array.from({ length: totalSeats }, (_, index) => tablet?.roles?.[index]?.label ?? `${toCnNum(index + 1)}号位`)
   const unjoinedCount = Math.max(0, totalSeats - joinedRoles.length)
   const hasControls = hasStageControlContent(state)
-  const showInlineDrawer = !logOpen && !narrowDrawer && hasControls
-  const showSheetControls = stageControlOpen && (logOpen || narrowDrawer) && hasControls
+  const showInlineDrawer = !showLaunch && !logOpen && !narrowDrawer && hasControls
+  const showSheetControls = stageControlOpen && hasControls && (logOpen || (narrowDrawer && !showEdgeHandle))
   const statusText = host.status.trim()
-  const countdownStatusText = (host.countdownStatus ?? '').trim()
+  const effectiveCountdownTotal = countdownTotalSec ?? (countdownRemaining !== null && countdownRemaining > 0 ? Math.max(60, Math.ceil(countdownRemaining / 60) * 60) : null)
+  const countdownFrac = countdownEnded
+    ? 1
+    : (countdownRemaining !== null && effectiveCountdownTotal
+      ? Math.min(1, Math.max(0, (effectiveCountdownTotal - countdownRemaining) / effectiveCountdownTotal))
+      : 0)
   const bgmStatusText = host.currentBgmName
-    ? `背景音乐：${host.currentBgmName}${host.bgmMuted ? '（静音）' : ''}`
+    ? (host.bgmMuted ? '背景音乐：已静音' : `背景音乐：${host.currentBgmName}`)
     : ''
   const hostStatusText = [
     ...(statusText && statusText !== '就绪' ? [statusText] : []),
@@ -889,38 +2244,135 @@ function ProductionHost({
   ].join(' · ')
   const showHostStatus = hostStatusText.length > 0
   const hostStatusWarn = showHostStatus && isHostStatusWarning(statusText)
+  const showVoteReveal = !!voteReveal && session.phaseTitle === voteReveal.phaseTitle
+  const hostPanelLayout = (tablet?.floorQueue?.length ?? 0) > 0
+    ? ' has-speaker-queue'
+    : (session.submissionProgress?.length ?? 0) > 0
+      ? ' has-private-progress'
+      : session.privateAudio ? ' has-private-audio' : ''
+  const narrowDrawerClasses = showEdgeHandle ? ` is-narrow-drawer${stageControlOpen ? ' drawer-open' : ''}` : ''
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!moreOpen) return
+    const onPointerDown = (e: globalThis.PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreOpen(false)
+    }
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [moreOpen])
+  // 输入条状态类照设计稿驱动脚本（#p4s1 的 dict / listen / polish / polished 四个 class）。
+  // 设计稿里 dict 从头戴到尾：听写 → 整理 → 已整理都保持展开，抛出结果后才收起（脚本 at(4950) 那段）。
+  const polished = !host.isListening && !host.dictationProcessing && !!host.inputText && host.inputText !== dictationUsed
+  const dictActive = host.isListening || host.dictationProcessing || polished
+  const dictationTag = host.dictationProcessing ? '整理中' : host.isListening ? '正在听写' : polished ? '已整理' : (host.dictationHint || '')
+  // 设计稿里正在听写显示逐词浮现的口语碎片，整理中仍保留这些碎片（at(2750) 只换状态类）。
+  // 增量上屏：每新收到一段 partial，只把新增的那段追加成一枚 `.tok`（设计稿 `.tok` 是驱动脚本一个短语一个）。
+  useEffect(() => {
+    if (!host.isListening && !host.dictationProcessing) {
+      previousPartialRef.current = ''
+      setDictTokens([])
+      return
+    }
+    if (!host.isListening) return
+    const text = host.dictationPartial || ''
+    if (!text) return
+    const previous = previousPartialRef.current
+    if (previous && text.startsWith(previous)) {
+      const delta = text.slice(previous.length)
+      if (delta) setDictTokens(tokens => [...tokens, delta])
+    } else {
+      setDictTokens([text])
+    }
+    previousPartialRef.current = text
+  }, [host.isListening, host.dictationProcessing, host.dictationPartial])
+  // 已整理的逐字 span 在发出后继续留在 DOM 里（设计稿 at(4950) 不清理 `.cmp-txt`），下次听写开始才换掉。
+  useEffect(() => {
+    if (polished) setDictationHold(host.inputText)
+  }, [polished, host.inputText])
+  useEffect(() => {
+    if (host.isListening) setDictationHold('')
+  }, [host.isListening])
+  // 设计稿的 `.plr.out-msg` 是「先在 DOM 里（opacity 0）再在 at(4950) 加 .show」，过渡才会跑。
+  useEffect(() => {
+    if (!echoMsg) {
+      setEchoShown(false)
+      return
+    }
+    setEchoShown(false)
+    const raf = requestAnimationFrame(() => setEchoShown(true))
+    return () => cancelAnimationFrame(raf)
+  }, [echoMsg])
+  const dictDisplayText = polished ? host.inputText : dictationHold
+  const isDictating = dictActive || Boolean(dictationHold)
+  // 听写/整理中照设计稿显示口语碎片（.tok）；已整理后换成逐字 span（.clean-ch），发出后仍保留。
+  const dictTokenList = dictActive && !polished ? dictTokens : null
+  const fillDictation = () => {
+    setDraft(old => (old ? old.trimEnd() + ' ' + host.inputText : host.inputText))
+    setDictationUsed(host.inputText)
+    textareaRef.current?.focus()
+  }
+  // 输入条不再按内容切换胶囊形状：设计稿只有 .dict 一个展开状态。
 
-  const subSizeClass = subtitleText.length <= 60 ? 'sz-36' : subtitleText.length <= 140 ? 'sz-30' : 'sz-22'
 
+  const runControlAction = useCallback(async (request: PcActionRequest) => {
+    const accepted = await run(request)
+    if (accepted && showEdgeHandle) setStageControlOpen(false)
+    return accepted
+  }, [run, showEdgeHandle, setStageControlOpen])
 
-  const stageControlBody = (
+  const stageControlBody = showVoteReveal && voteReveal ? (
+    <VoteControlPanel
+      total={voteReveal.ballots.length}
+      arriving={voteIncomingCount}
+      submitted={voteSubmittedCount}
+      ready={voteSubmittedCount >= voteReveal.ballots.length}
+        revealing={voteRevealStarted}
+      final={voteFinal}
+      onReveal={revealVoteResults}
+    />
+  ) : (
     <StageControlBody
       state={state}
-      run={run}
+      run={runControlAction}
       vote={vote}
       setVote={setVote}
       releaseAction={releaseAction}
       revealAction={revealAction}
       privateAudioAction={privateAudioAction}
-      completeAction={completeAction}
+      completeAction={revealMode ? undefined : completeAction}
       voteAction={voteAction}
-      restartAction={restartAction}
       joinedRoles={joinedRoles}
       totalSeats={totalSeats}
       unjoinedCount={unjoinedCount}
+      autoDeliveredMaterial={autoDeliveredMaterial}
+      deliveryFlash={deliveryFlash}
+      deliveryPulse={deliveryPulse}
+      speechActive={host.isSpeaking}
+      reducedMotion={reducedMotion}
+      hasCountdown={hasCountdown}
+      onVoteSubmit={submitVoteSummary}
       onOpenQr={onOpenQr}
     />
   )
 
   return (
-    <div className={'fy-host' + (logOpen ? ' has-log' : '') + (showInlineDrawer ? ' has-drawer' : '')}>
+    <div className={'fy-host dg dg-local dg-host' + (isDictating ? ' is-dictating' : '') + (logOpen ? ' has-log is-logged' : '') + (showInlineDrawer ? ' has-drawer' : '') + hostPanelLayout + narrowDrawerClasses + (showLaunch ? ' is-prepared' : '') + (session.hasSession && session.state !== 'Prepared' ? ' is-session-running' : '') + (hasCountdown ? ' has-countdown' : '') + (countdownWarn ? ' is-countdown-warn' : '') + (countdownEnded ? ' is-countdown-done' : '') + (host.bgmMuted ? ' is-bgm-muted' : '') + (revealMode ? ' is-reveal' : '') + (revealLit ? ' is-lit lit' : '') + (revealTitleFormed ? ' t1' : '') + (revealBeamOpen ? ' t2' : '') + (revealRecapVisible ? ' t3' : '') + (showVoteReveal ? ' is-voting' : '') + (isPaused || pauseRestoring ? ' is-paused' : '') + (pauseRestoring ? ' resumed is-resuming' : '')}>
+      <div className="main-wrap">
       <div className="fy-host-main">
         {logOpen && !prepared && (
-          <aside className="fy-log fy-glass" aria-label="本局记录">
-            <h3>
+          <aside className="fy-log fy-glass glass log" aria-label="本局记录" data-testid="log-pane">
+            <div className="log-hd">
               <span>本局记录</span>
               <span>{session.label}</span>
-            </h3>
+            </div>
             <ScrollArea className="fy-log-scroll" viewportRef={logScrollRef} viewportTestId="history-scroll">
               <div>
                 {host.hasEarlierMessages && (
@@ -935,12 +2387,20 @@ function ProductionHost({
                 )}
                 {host.messages.map(m => {
                   if (isEventAuthor(m.author)) {
-                    return <div key={m.id} className="fy-log-ev">{m.text}</div>
+                    return <div key={m.id} className="log-sep">{m.text}</div>
+                  }
+                  if (m.author === '流程已调整') {
+                    return (
+                      <div key={m.id} className="log-item fy-log-m is-fresh">
+                        <div className="log-who">流程已调整{session.label && <time> {session.label}</time>}</div>
+                        <p className="log-p">{m.text}</p>
+                      </div>
+                    )
                   }
                   const player = isPlayerAuthor(m.author)
                   return (
-                    <div key={m.id} className={'fy-log-m' + (player ? '' : ' dm')}>
-                      <b>{player ? '玩家' : '主持'}</b>
+                    <div key={m.id} className="log-item">
+                      <div className={'log-who' + (player ? ' plr' : '')}>{player ? (m.author === '主持人' ? '玩家' : m.author) : '主持'}</div>
                       {m.audio && (
                         <AudioProgressPill
                           testId={`log-audio-${m.id}`}
@@ -948,30 +2408,14 @@ function ProductionHost({
                           title={m.audio.label || (player ? '玩家原声' : '主持语音')}
                           url={m.audio.kind === 'recording' ? m.audio.url : undefined}
                           durationSeconds={m.audio.durationSeconds}
+                          presentation="capsule"
                           speaking={!player && host.isSpeaking && m.speechState === 'Speaking'}
                           onReplay={m.canReplay
                             ? () => void run({ command: 'host.replay', payload: { text: m.id } })
                             : undefined}
                         />
                       )}
-                      <div>{m.text}</div>
-                      {!player && (m.speechNote || m.canReplay || m.text) && (
-                        <div className="fy-log-tools">
-                          {m.speechNote && <span>{m.speechNote}</span>}
-                          {m.canReplay && (
-                            <button type="button" onClick={() => void run({ command: 'host.replay', payload: { text: m.id } })}>
-                              重播
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void navigator.clipboard?.writeText(m.text).then(() => setCopiedId(m.id)).catch(() => setCopiedId(null))}
-                          >
-                            {copiedId === m.id ? <Check size={12} /> : <Copy size={12} />}
-                            {copiedId === m.id ? '已复制' : '复制'}
-                          </button>
-                        </div>
-                      )}
+                      <p className="log-p" data-testid={`log-line-${logLineIndex.get(m.id) ?? ''}`}>{m.text}</p>
                     </div>
                   )
                 })}
@@ -981,37 +2425,89 @@ function ProductionHost({
         )}
 
         {showInlineDrawer && (
-          <aside className="fy-drawer fy-glass" aria-label="场控面板">
+          <aside className="fy-drawer fy-glass ctrl" aria-label="场控面板" data-testid="host-ctrl">
             {stageControlBody}
           </aside>
         )}
 
         <div className="fy-stage-wrap">
-          {prepared ? (
-            <div className="fy-stage-scroll" data-testid="chat-scroll">
-              <div className="fy-chapter">
-                <div className="fy-chapter-k">{session.hasSession ? '准备开局' : '尚未开局'}</div>
-                <h1>{session.hasSession ? (session.title || '准备开始这一局') : '请先在剧本库选本'}</h1>
-              </div>
-              <div className="fy-ready-card fy-glass">
-                <div className="fy-ready-row">
-                  <span>状态</span>
-                  <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status || '等待开局'}</Status>
-                </div>
-                {session.conditions.map((c, i) => (
-                  <div className="fy-ready-row" key={i}>
-                    <span>条件</span>
-                    <span style={{ color: 'var(--ink2)' }}>{c}</span>
+          {showLaunch ? (
+            qrOpen ? null : (
+            <div className="fy-stage-scroll p3-ready-state" data-testid="chat-scroll">
+              <div className={'p3-veil veil' + (prepReady ? ' is-ready' : '')} aria-hidden="true" />
+              <section
+                className={'p3-empty-state empty-box' + (prepReady ? ' is-leaving' : '')}
+                aria-label={session.hasSession ? undefined : '尚未选择剧本'}
+                aria-hidden={session.hasSession || undefined}
+              >
+                <div className="p3-empty-icon" aria-hidden="true" />
+                <h2 data-testid="empty-title">还没选剧本</h2>
+                <Button variant="outline" data-testid="empty-cta" tabIndex={session.hasSession ? -1 : undefined} onClick={() => void run({ command: 'nav.library', payload: {} })}>去剧本库</Button>
+              </section>
+              <div className={'p3-ready-layout' + (prepReady ? ' ready' : '')} aria-hidden={!session.hasSession || undefined}>
+                  <div className="p3-start-book slide-book" aria-label={`${session.title || '当前剧本'}封面`}>
+                    <span className="p3-start-book-title" data-testid="slide-book-title">{session.title || '未命名剧本'}</span>
+                    <span className="p3-start-book-meta">{totalSeats || '—'} 人 · {session.phases.length} 环</span>
                   </div>
-                ))}
-                <div className="fy-ready-acts">
-                  {session.hasSession && startAction ? (
-                    <ActionButton action={startAction} run={run} variant="default" size="lg" />
-                  ) : (
-                    <Button size="lg" onClick={() => void run({ command: 'nav.library', payload: {} })}>前往剧本库</Button>
-                  )}
+                  <section className="fy-ready-card fy-glass p3-ready-card prep" aria-label="开局准备" data-testid="prep-panel">
+                    <div className="p3-ready-head">
+                      <div>
+                        <div className="p3-ready-kick" data-testid="prep-kick">准备开局</div>
+                        <h1 className="p3-ready-title" data-testid="prep-title">{session.title || '准备开始这一局'}</h1>
+                      </div>
+                      <span className="p3-ready-meta" data-testid="prep-meta">{totalSeats || '—'} 人 · {session.phases.length} 环</span>
+                    </div>
+                    {prepared && (Boolean(session.status) || session.conditions.length > 0) && (
+                      <div className="p3-ready-status">
+                        {session.status && <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status}</Status>}
+                        {session.conditions.map((condition, index) => <span key={index}>{session.status ? ` · ${condition}` : condition}</span>)}
+                      </div>
+                    )}
+                    <div className="p3-table-wrap">
+                      <div className="p3-table-head"><span>圆桌入座</span><span>{tablet?.running ? '已连接设备' : '平板服务未开启'}</span></div>
+                      <svg className="p3-round-table" viewBox="0 0 264 196" role="img" aria-label={`已连接 ${joinedRoles.length} 台平板，共 ${totalSeats} 个座位`}>
+                        <defs>
+                          <radialGradient id="p3-round-table-surface" cx="50%" cy="38%" r="70%">
+                            <stop offset="0" stopColor="var(--high)" />
+                            <stop offset="1" stopColor="var(--deep)" />
+                          </radialGradient>
+                          <radialGradient id="p3-round-table-glow" cx="50%" cy="50%" r="50%">
+                            <stop offset="0" stopColor="var(--brass)" stopOpacity=".42" />
+                            <stop offset=".55" stopColor="var(--brass)" stopOpacity=".16" />
+                            <stop offset="1" stopColor="var(--brass)" stopOpacity="0" />
+                          </radialGradient>
+                        </defs>
+                        <ellipse cx="132" cy="107" rx="84" ry="41" fill="var(--shade)" />
+                        <ellipse cx="132" cy="100" rx="84" ry="41" fill="url(#p3-round-table-surface)" stroke="var(--line)" />
+                        <ellipse cx="132" cy="100" rx="68" ry="31" fill="none" stroke="var(--line)" strokeOpacity=".5" />
+                        <ellipse cx="132" cy="100" rx="82" ry="39" fill="url(#p3-round-table-glow)" />
+                        <ellipse className="p3-round-table-rim" cx="132" cy="100" rx="84" ry="41" />
+                        <text className="p3-round-table-count" x="132" y="106">{joinedRoles.length || ''}</text>
+                        <text className="p3-round-table-sub" x="132" y="121">已连 · 共{totalSeats || 0}</text>
+                        {seatNames.map((name, index) => {
+                          const angle = -Math.PI / 2 + index * 2 * Math.PI / Math.max(1, totalSeats)
+                          const x = 132 + Math.cos(angle) * 112
+                          const y = 100 + Math.sin(angle) * 62
+                          const scale = .82 + ((Math.sin(angle) + 1) / 2) * .28
+                          const labelY = Math.sin(angle) > .2 ? y + 18 * scale : y - 10 * scale
+                          const joined = joinedRoles.includes(name)
+                          return (
+                            <g key={name}>
+                              <circle className={'p3-round-table-seat' + (joined ? ' is-on' : ' is-empty')} cx={x} cy={y} r={4.4 * scale} />
+                              <text className="p3-round-table-label" x={x} y={labelY} textAnchor="middle" style={{ fontSize: `calc(var(--fs-10) * ${scale})` }}>{joined ? name : '空位'}</text>
+                            </g>
+                          )
+                        })}
+                      </svg>
+                    </div>
+                    <div className="p3-ready-foot">
+                      <span data-testid="prep-hint">{tablet?.running ? `${toCnNum(joinedRoles.length)}台平板已连上` : '等待平板接入'}，空位可开局后再入座</span>
+                      {prepared && startAction
+                        ? <ActionButton action={startAction} run={run} variant="default" size="lg" testId="prep-start" />
+                        : session.hasSession ? <span className="p3-started-label">已开局</span> : <span>等待开局操作</span>}
+                    </div>
+                  </section>
                 </div>
-              </div>
               {showHostStatus && (
                 <p
                   data-testid="host-status"
@@ -1022,76 +2518,164 @@ function ProductionHost({
                 </p>
               )}
             </div>
+            )
           ) : (
             <>
-              <header className="fy-chapter">
-                {currentPhase && <div className="fy-chapter-k">第{toCnNum(currentPhase.number)}环</div>}
-                <h1>{session.phaseTitle || currentPhase?.title || session.title}</h1>
-              </header>
+              {hasCountdown ? (
+                <header className={'p3-countdown-hero' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-done' : '')}>
+                  <div className="p3-ring-box">
+                    <svg className="p3-ring-svg" viewBox="0 0 254 254" aria-hidden="true">
+                      <circle className="p3-ring-track" cx="127" cy="127" r="116" />
+                      <circle className="p3-ring-progress" cx="127" cy="127" r="116" style={{ strokeDasharray: 2 * Math.PI * 116, strokeDashoffset: 2 * Math.PI * 116 * (1 - countdownFrac) }} />
+                    </svg>
+                    <div className="p3-ring-inner" data-testid="countdown-ring">
+                      <div className="fy-chapter-k" data-testid="phase-kick">{currentPhase ? `第${toCnNum(currentPhase.number)}环` : '阅本倒计时'}</div>
+                      <h1 data-testid="countdown-title">{session.phaseTitle || currentPhase?.title || '阅读剧本'}</h1>
+                      <div className="p3-countdown-time" data-testid="countdown-timer">{countdownRemaining === null ? '00:00' : `${String(Math.floor(countdownRemaining / 60)).padStart(2, '0')}:${String(countdownRemaining % 60).padStart(2, '0')}`}</div>
+                      <div className="p3-countdown-ended" data-testid="countdown-timeup">阅读时间到</div>
+                    </div>
+                  </div>
+                </header>
+              ) : (
+                <header className={'fy-chapter phase' + (phaseSwapping ? ' is-swapping' : '') + (displayedPhase.title.length > 10 ? ' is-long-title' : '')}>
+                  {displayedPhase.number && <div className="fy-chapter-k" data-testid={revealMode ? undefined : 'phase-kick'}>第{toCnNum(displayedPhase.number)}环</div>}
+                  <h1 data-testid={revealMode ? undefined : 'phase-title'}>{displayedPhase.title}</h1>
+                </header>
+              )}
 
-              {host.pendingCorrection && (
-                <div className="fy-propose fy-glass" role="region" aria-label="流程调整确认">
+              {showVoteReveal && voteReveal && (
+                <VoteRevealBoard
+                  votes={voteReveal}
+                  incoming={voteIncomingCount}
+                  submitted={voteSubmittedCount}
+                  flipped={voteFlippedCount}
+                  revealing={voteRevealStarted}
+                  final={voteFinal}
+                />
+              )}
+
+              {revealMode && (
+                <>
+                  <div className="night" aria-hidden="true" />
+                  <section
+                    className="fy-truth-reveal"
+                    data-testid="truth-reveal"
+                    data-lit={String(revealLit)}
+                    data-title-formed={String(revealTitleFormed)}
+                    data-beam-open={String(revealBeamOpen)}
+                    aria-label="真相揭秘"
+                  >
+                    <div className="phase fy-truth-phase">
+                      <div className={'kick fy-truth-kick' + (revealTitleFormed ? ' is-on' : '')} data-testid={revealMode ? 'phase-kick' : undefined}>{revealKick}</div>
+                      <h2 className={'ptitle disp fy-truth-title' + (revealTitleFormed ? ' is-formed' : '')} data-testid={revealMode ? 'phase-title' : undefined}>{session.phaseTitle || '真相'}</h2>
+                    </div>
+                    <div className={'slit fy-truth-slit' + (revealBeamOpen ? ' is-open' : '')} aria-hidden="true" />
+                    <div className="truth serif fy-truth-body">
+                      {revealLines.map((line, index) => {
+                        const visible = index < revealVisibleLines
+                        return <p key={index} data-testid={`truth-line-${index + 1}`} data-page-number={index + 1} className={visible ? 'on' : undefined} aria-label={`第 ${index + 1} 页 / 共 ${revealLineCount} 页：${line}`} aria-hidden={!visible}>{line}</p>
+                      })}
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {correctionText && (
+                <div className={'fy-propose fy-glass' + (correctionMerging ? ' is-merging' : '')} role="region" aria-label="流程调整确认">
                   <p>
                     <small>主持人想调整流程</small>
-                    {host.pendingCorrection}
+                    {correctionRoute ? (
+                      <span className="p3-correction-route">
+                        <span className="p3-route-from">{correctionRoute[0]}</span>
+                        <i className="p3-route-line" aria-hidden="true" />
+                        <span className="p3-route-to">{correctionRoute[1]}</span>
+                      </span>
+                    ) : correctionText}
                   </p>
-                  {dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!dismissCorrection.enabled}
+                  {host.pendingCorrection && dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
+                    <button
+                      type="button"
+                      className="ghost press"
+                      disabled={!dismissCorrection.enabled || correctionMerging}
                       onClick={() => void run({ command: 'host.dismiss-correction', payload: {} })}
                     >
                       不用
-                    </Button>
+                    </button>
                   )}
-                  {confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
-                    <Button
-                      size="sm"
-                      disabled={!confirmCorrection.enabled}
-                      onClick={() => void run({ command: 'host.confirm-correction', payload: {} })}
+                  {host.pendingCorrection && confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
+                    <button
+                      type="button"
+                      className="cta press"
+                      disabled={!confirmCorrection.enabled || correctionMerging}
+                      onClick={() => {
+                        setLeavingCorrection(host.pendingCorrection)
+                        setCorrectionMerging(true)
+                        void run({ command: 'host.confirm-correction', payload: {} }).then(accepted => {
+                          if (!accepted) {
+                            setCorrectionMerging(false)
+                            setLeavingCorrection(null)
+                          }
+                        })
+                      }}
                     >
                       同意
-                    </Button>
+                    </button>
                   )}
                 </div>
               )}
 
               <div className="fy-stage-scroll" data-testid="chat-scroll">
-                {(prevHostMsg || latestPlayerMsg) && (
-                  <div className="fy-history">
-                    {prevHostMsg && <div>{prevHostMsg.text}</div>}
+                <div className="dg-state script-stack">
+                  <div className="script">
+                    {prevHostMsg && (
+                      <p className="old serif" data-testid="narration">{prevHostMsg.text}</p>
+                    )}
                     {latestPlayerMsg && (
-                      <div className="fy-history-player">
-                        <b>玩家</b>
+                      <p className="plr" data-testid="narration-player">
+                        <span className="who">{latestPlayerMsg.author === '主持人' ? '玩家' : latestPlayerMsg.author}</span>
                         {latestPlayerMsg.text}
+                      </p>
+                    )}
+                    {exitingSub && (
+                      <p className={'now serif fy-now-exit'} aria-hidden="true">{exitingSub}</p>
+                    )}
+                    <p key={renderedSub.key} data-testid="current-subtitle" className={'now serif' + (host.isSpeaking || host.isGenerating || exitingSub ? ' fy-now-enter' : '')}>
+                      {sentenceCursor ? (
+                        <>
+                          {sentenceCursor.before}
+                          <span key={host.currentSpeechSentenceIndex ?? 'active'} data-testid="current-speech-sentence" className="is-current">
+                          {inkChars(sentenceCursor.current, 'speech')}
+                          </span>
+                          {sentenceCursor.after}
+                        </>
+                      ) : (host.isSpeaking && renderedSub.text) ? (
+                        /* 设计稿 #sB：主持人说话时整句逐字墨水晕开（其余场景的 .now 在设计稿里是整段文本）*/
+                        <>{inkChars(renderedSub.text)}</>
+                      ) : (renderedSub.text ? highlightPhrase(renderedSub.text) : (openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人'))}
+                      {host.isGenerating && <span className="fy-caret" aria-hidden="true" />}
+                      {!host.isGenerating && host.isSpeaking && <span className="fy-caret speaking" aria-hidden="true" />}
+                    </p>
+                    {(renderedSub.text ? (host.isSpeaking || readingWaveActive) : host.isSpeaking) && (
+                      <div className={'voice' + (host.isSpeaking || readingWaveActive ? '' : ' idle') + (readingWaveActive ? ' is-active' : '')} data-testid="host-speech-wave" role="group" aria-label={host.isSpeaking ? '主持人正在朗读' : '主持人'}>
+                        <div className="bars" aria-hidden="true">
+                          {([9, 16, 12, 18, 8] as const).map((height, index) => (
+                            <i key={index} style={{ '--h': `${height}px`, animationDelay: `${[0, .1, .25, .05, .3][index]}s` } as CSSProperties} />
+                          ))}
+                        </div>
+                        主持人
+                        {host.isSpeaking && (
+                          <button type="button" className="fy-reading-stop" title="正在朗读，点击停止" aria-label="停止朗读" onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
+                            <Square size={11} fill="currentColor" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     )}
-                  </div>
-                )}
-
-                <div className="fy-now-stack">
-                  {exitingSub && (
-                    <div className={'fy-now fy-now-exit ' + subSizeClass} aria-hidden="true">
-                      {exitingSub}
-                    </div>
-                  )}
-                  <div key={renderedSub.key} data-testid="current-subtitle" className={'fy-now fy-now-enter ' + subSizeClass}>
-                    {sentenceCursor ? (
-                      <>
-                        {sentenceCursor.before}
-                        <span
-                          key={host.currentSpeechSentenceIndex ?? 'active'}
-                          data-testid="current-speech-sentence"
-                          className="fy-subtitle-sentence is-current"
-                        >
-                          {sentenceCursor.current}
-                        </span>
-                        {sentenceCursor.after}
-                      </>
-                    ) : (renderedSub.text || (openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人'))}
-                    {host.isGenerating && <span className="fy-caret" aria-hidden="true" />}
-                    {!host.isGenerating && host.isSpeaking && <span className="fy-caret speaking" aria-hidden="true" />}
+                    {echoMsg && (
+                      /* 设计稿 #p4s1：刚发出去的语音指令在这里另起一行 `p.plr.out-msg`，`.show` 加上后 opacity/transform 过渡。 */
+                      <p className={'plr out-msg' + (echoShown ? ' show' : '')} data-testid="dictation-echo">
+                        <span className="who">{sentEcho?.voiceDisplay ? '语音指令' : '你'}</span>{echoMsg.text}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1104,7 +2688,7 @@ function ProductionHost({
                 )}
               </div>
 
-              {showHostStatus && (
+              {showHostStatus && !hasCountdown && (
                 <p
                   data-testid="host-status"
                   role={hostStatusWarn ? 'alert' : 'status'}
@@ -1114,146 +2698,249 @@ function ProductionHost({
                 </p>
               )}
 
+              {(hasControls || host.messages.length > 0 || host.isListening || host.dictationProcessing || host.isGenerating || host.isSpeaking || draft.trim().length > 0 || moreOpen || !!host.dictationClip || !!host.status) && (
               <div className="fy-composer-dock">
-                {host.isSpeaking && (
-                  <div className="fy-reading-strip" role="group" aria-label="主持人正在朗读">
-                    <Volume2 className="fy-reading-icon" size={15} aria-hidden="true" />
-                    <span className="fy-reading-wave" aria-hidden="true">
-                      <i /><i /><i /><i /><i /><i />
-                    </span>
-                    <button type="button" className="fy-reading-stop" title="正在朗读，点击停止"
-                      aria-label="停止朗读" onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
-                      <Square size={11} fill="currentColor" aria-hidden="true" />
-                    </button>
-                  </div>
+                {host.dictationClip && (
+                  <AudioProgressPill
+                    testId="dictation-clip"
+                    ariaLabel="刚录好的语音，可试听后发送"
+                    title="刚录好的语音"
+                    url={host.dictationClip.url}
+                    durationSeconds={host.dictationClip.durationSeconds}
+                    onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
+                  />
                 )}
-                <div data-testid="composer" className="fy-composer">
-                  {host.dictationClip && (
-                    <AudioProgressPill
-                      testId="dictation-clip"
-                      ariaLabel="刚录好的语音，可试听后发送"
-                      title="刚录好的语音"
-                      url={host.dictationClip.url}
-                      durationSeconds={host.dictationClip.durationSeconds}
-                      onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
-                    />
-                  )}
-                  {host.isListening && host.dictationPartial && (
-                    <p className="fy-partial" aria-live="polite">{host.dictationPartial}</p>
-                  )}
-                  {(host.isListening || host.dictationProcessing) && (
-                    <div className="fy-dictation-bar">
-                      <span role="status">{host.dictationProcessing ? '正在识别…' : '正在聆听…'}</span>
-                      <button type="button" className="fy-composer-action" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>
-                        取消听写
+                <div ref={moreMenuRef} className={'dg dg-local dg-state' + (isDictating ? ' is-dictating' : '') + (dictActive ? ' dict' : '') + (host.isListening ? ' listen' : '') + (host.dictationProcessing ? ' polish' : '') + (polished ? ' polished' : '') + (moreOpen ? ' open' : '')}>
+                  <div className={'more-menu glass' + (moreOpen ? ' open' : '')} role="menu" aria-hidden={!moreOpen} data-testid="more-menu">
+                    <div className="m-grp">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="m-item press"
+                        disabled={!hintAction?.enabled}
+                        aria-disabled={!hintAction?.enabled ? 'true' : undefined}
+                        tabIndex={moreOpen ? 0 : -1}
+                        onClick={() => {
+                          setMoreOpen(false)
+                          void run({ command: 'host.request-hint', payload: {} })
+                        }}
+                      >
+                        <Lightbulb size={15} /><span className="lbl" data-testid="more-menu-item-1">{hintAction?.label || '要一条提示'}</span>
                       </button>
-                    </div>
-                  )}
-                  {host.dictationHint && !host.isListening && !host.dictationProcessing && (
-                    <p role="status" className="fy-composer-context">{host.dictationHint}</p>
-                  )}
-                  {host.inputText && host.inputText !== dictationUsed && (
-                    <div>
-                      <button type="button" className="fy-composer-action" onClick={() => {
-                        setDraft(old => (old ? old.trimEnd() + ' ' + host.inputText : host.inputText))
-                        setDictationUsed(host.inputText)
-                        textareaRef.current?.focus()
-                      }}>
-                        填入听写结果
-                      </button>
-                    </div>
-                  )}
-                  <div className="fy-composer-row">
-                    <textarea
-                      ref={textareaRef}
-                      className="fy-composer-input"
-                      aria-label="主持输入"
-                      placeholder="对主持人说点什么…"
-                      value={draft}
-                      rows={1}
-                      onChange={e => setDraft(e.target.value)}
-                      onKeyDown={onTextareaKey}
-                      onCompositionStart={() => { composing.current = true }}
-                      onCompositionEnd={() => { composing.current = false }}
-                    />
-                    <button type="button" className={'fy-voice-hold' + (host.isListening ? ' is-listening' : '')}
-                      aria-label={host.isListening ? '停止录音' : (host.isSpeaking ? '打断播报并语音输入' : '语音输入')}
-                      title={host.isListening ? '停止录音' : (host.isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格')}
-                      disabled={!host.dictationAvailable}
-                      onClick={() => void handleVoiceToggle(true)}>
-                      {host.isListening
-                        ? <i aria-hidden="true" style={{ transform: `scale(${1 + (host.dictationLevel ?? 0) * 0.42})` }} />
-                        : <Mic size={16} aria-hidden="true" />}
-                    </button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button type="button" className="fy-composer-more" aria-label="更多主持操作"
-                          aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
-                          title={contextNeedsAttention ? `更多主持操作 · ${host.contextUsage}` : '更多主持操作'}>
-                          <MoreHorizontal size={17} aria-hidden="true" />
-                          {contextNeedsAttention && <i className="fy-composer-context-dot" aria-hidden="true" />}
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent side="top" align="end" sideOffset={8} className="fy-composer-menu">
-                        <DropdownMenuItem disabled={!hintAction?.enabled} onSelect={() => void run({ command: 'host.request-hint', payload: {} })}>
-                          <Lightbulb size={14} />{hintAction?.label || '要一条提示'}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem disabled={!replayableMessage || host.isBusy} onSelect={() => {
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="m-item press"
+                        disabled={!replayableMessage || host.isBusy}
+                        aria-disabled={(!replayableMessage || host.isBusy) ? 'true' : undefined}
+                        tabIndex={moreOpen ? 0 : -1}
+                        onClick={() => {
+                          setMoreOpen(false)
                           if (replayableMessage) void run({ command: 'host.replay', payload: { text: replayableMessage.id } })
-                        }}>
-                          <Volume2 size={14} />重播
-                        </DropdownMenuItem>
+                        }}
+                      >
+                        <RotateCcw size={15} /><span className="lbl" data-testid="more-menu-item-2">重播</span>
+                      </button>
+                    </div>
+                    {(host.currentBgmName || host.canReplayScript || host.scriptedPerformanceActive || quickHostActions.length > 0 || restartAction) && (
+                      <div className="m-grp">
                         {host.currentBgmName && (
-                          <DropdownMenuItem disabled={!host.canToggleBgmMute} onSelect={() => void run({ command: 'host.toggle-bgm', payload: {} })}>
-                            {host.bgmMuted ? '恢复背景音乐' : '静音背景音乐'}
-                          </DropdownMenuItem>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="m-item press p3-bgm-item"
+                            disabled={!host.canToggleBgmMute}
+                            tabIndex={moreOpen ? 0 : -1}
+                            onClick={() => {
+                              void run({ command: 'host.toggle-bgm', payload: {} }).then(accepted => {
+                                if (accepted) playUiSound('done')
+                              })
+                            }}
+                          >
+                            <Volume2 size={15} />
+                            <span className="lbl">静音背景音乐</span>
+                            <span className={'sw' + (host.bgmMuted ? ' on' : '')} aria-hidden="true"><i /></span>
+                          </button>
                         )}
                         {host.canReplayScript && (
-                          <DropdownMenuItem onSelect={() => void run({ command: 'host.replay-script', payload: {} })}>
-                            重播本幕台词
-                          </DropdownMenuItem>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="m-item press"
+                            tabIndex={moreOpen ? 0 : -1}
+                            onClick={() => {
+                              setMoreOpen(false)
+                              void run({ command: 'host.replay-script', payload: {} })
+                            }}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M5 7h14M5 12h10M5 17h12" />
+                            </svg>
+                            <span className="lbl">重播本幕台词</span>
+                          </button>
                         )}
                         {host.scriptedPerformanceActive && (
-                          <DropdownMenuItem onSelect={() => void run({ command: 'host.skip-script', payload: {} })}>
-                            跳过直读
-                          </DropdownMenuItem>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="m-item press"
+                            tabIndex={moreOpen ? 0 : -1}
+                            onClick={() => {
+                              setMoreOpen(false)
+                              void run({ command: 'host.skip-script', payload: {} })
+                            }}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <rect x="4" y="6" width="5" height="12" rx="1" />
+                              <rect x="12" y="6" width="5" height="12" rx="1" />
+                              <path d="M20 6v12" />
+                            </svg>
+                            <span className="lbl">跳过直读</span>
+                          </button>
                         )}
                         {quickHostActions.map(a => (
-                          <DropdownMenuItem key={a.command} disabled={!a.enabled} onSelect={() => {
-                            if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
-                          }}>
-                            {a.label}
-                          </DropdownMenuItem>
+                          <button
+                            key={a.command}
+                            type="button"
+                            role="menuitem"
+                            className="m-item press"
+                            disabled={!a.enabled}
+                            tabIndex={moreOpen ? 0 : -1}
+                            onClick={() => {
+                              setMoreOpen(false)
+                              if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
+                            }}
+                          >
+                            <span className="lbl">{a.label}</span>
+                          </button>
                         ))}
-                        {host.contextUsage && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel className="fy-composer-context">{host.contextUsage}</DropdownMenuLabel>
-                          </>
+                        {restartAction && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="m-item press"
+                            disabled={!restartAction.enabled}
+                            aria-disabled={!restartAction.enabled ? 'true' : undefined}
+                            tabIndex={moreOpen ? 0 : -1}
+                            onClick={() => {
+                              setMoreOpen(false)
+                              if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
+                            }}
+                          >
+                            <RotateCcw size={15} aria-hidden="true" />
+                            <span className="lbl">{restartAction.label}</span>
+                          </button>
                         )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    {contextNeedsAttention && (
-                      <span role="status" id="composer-context-warning" className="sr-only">
-                        {host.contextUsage}，可通过更多主持操作整理。
-                      </span>
+                      </div>
                     )}
-                    {host.isBusy ? (
-                      <button type="button" className="fy-send-circle" aria-label="停止" title="停止生成"
-                        onClick={() => void run({ command: 'host.stop', payload: {} })}>
-                        <Square size={13} fill="currentColor" aria-hidden="true" />
-                      </button>
-                    ) : (
-                      <Hint label="Enter 发送 · Shift + Enter 换行">
-                        <button type="button" className="fy-send-circle" aria-label="发送"
-                          disabled={!canSend} onClick={() => void send()}>
-                          <ArrowUp size={16} aria-hidden="true" />
+                    {host.contextUsage && (
+                      <div className="m-grp">
+                        <div className="ctx-row">
+                          <div className="ctx-top">
+                            <span>上下文用量</span>
+                            {contextPercentValue !== null && <b>{contextPercentValue}%</b>}
+                          </div>
+                          {contextPercentValue !== null ? (
+                            <div className="ctx-bar" role="progressbar" aria-label="上下文用量"
+                              aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextPercentValue}>
+                              <i style={{ width: `${contextPercentValue}%` }} />
+                            </div>
+                          ) : <span className="p3-context-raw">{host.contextUsage}</span>}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <div className="composer glass" data-testid="composer" data-p4-scenario="p4s1">
+                    <div className="cmp-top">
+                      <div className="cmp-txt" aria-live="polite">
+                        {dictTokenList
+                          ? <>{dictTokenList.map((chunk, index) => <span key={`tok-${index}`} className="tok">{chunk}</span>)}</>
+                          : dictDisplayText
+                            ? <>{[...dictDisplayText].map((char, index) => <span key={`ch-${index}`} className="clean-ch" style={{ animationDelay: `${index * 24}ms` }}>{char}</span>)}</>
+                            : null}
+                      </div>
+                      <span className="cmp-tag" data-testid="dictation-status" role="status">{dictationTag}</span>
+                      {polished && (
+                        <button type="button" className="ghost press cmp-fill" onClick={fillDictation}>填入听写结果</button>
+                      )}
+                    </div>
+                    <div className="cmp-bot">
+                      <textarea
+                        ref={textareaRef}
+                        className="cmp-idle-hint cmp-input"
+                        aria-label="主持输入"
+                        placeholder="对主持人说点什么…"
+                        value={draft}
+                        rows={1}
+                        onChange={e => setDraft(e.target.value)}
+                        onKeyDown={onTextareaKey}
+                        onCompositionStart={() => { composing.current = true }}
+                        onCompositionEnd={() => { composing.current = false }}
+                      />
+                      <div className="cmp-idle-acts">
+                        <button type="button" className="ic start-mic press"
+                          aria-label={host.isSpeaking ? '打断播报并语音输入' : '开始听写'}
+                          title={host.isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格'}
+                          disabled={!host.dictationAvailable}
+                          onClick={() => void handleVoiceToggle(true)}>
+                          <Mic size={17} aria-hidden="true" />
                         </button>
-                      </Hint>
-                    )}
+                        <button
+                          type="button"
+                          className={'ic more press' + (moreOpen ? ' on' : '')}
+                          aria-label="更多主持操作"
+                          aria-expanded={moreOpen}
+                          aria-haspopup="menu"
+                          aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
+                          title={contextNeedsAttention ? `更多主持操作 · ${host.contextUsage}` : '更多主持操作'}
+                          onClick={() => setMoreOpen(v => !v)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+                              e.preventDefault()
+                              setMoreOpen(v => !v)
+                            }
+                          }}
+                        >
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                            <circle cx="6" cy="12" r="1" />
+                            <circle cx="12" cy="12" r="1" />
+                            <circle cx="18" cy="12" r="1" />
+                          </svg>
+                          {contextNeedsAttention && <i aria-hidden="true" />}
+                        </button>
+                        {host.isBusy ? (
+                          <button type="button" className="ic stop press" aria-label="停止" title="停止生成"
+                            onClick={() => void run({ command: 'host.stop', payload: {} })}>
+                            <Square size={13} fill="currentColor" aria-hidden="true" />
+                          </button>
+                        ) : (
+                          <Hint label="Enter 发送 · Shift + Enter 换行">
+                            <button type="button" className="ic send press" aria-label="发送"
+                              disabled={!canSend} onClick={() => void send()}>
+                              <b aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: 'currentColor', display: 'block' }} />
+                            </button>
+                          </Hint>
+                        )}
+                      </div>
+                      <div className="cmp-dict-acts">
+                        <button type="button" className="mic-btn press"
+                          aria-label={host.isListening ? '听写中 · 点击结束' : '听写中'}
+                          onClick={() => void handleVoiceToggle(true)}>
+                          <Mic size={17} aria-hidden="true" />
+                        </button>
+                        <div className="wave-live" role="img" aria-label="实时声纹" data-testid="dictation-wave">
+                          {DICTATION_WAVE.map(([height, delay], index) => (
+                            <i key={index} style={{ '--h': `${height}px`, animationDelay: `${delay}s` } as CSSProperties} />
+                          ))}
+                        </div>
+                        <button type="button" className="ghost press cancel-btn" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>取消</button>
+                      </div>
+                    </div>
+                    {host.dictationHint && <p className="cmp-hint" role="status">{host.dictationHint}</p>}
                   </div>
                 </div>
               </div>
+              )}
             </>
           )}
         </div>
@@ -1267,19 +2954,46 @@ function ProductionHost({
         )}
       </div>
 
-      <PhaseTimeline key={session.sessionId} phases={session.phases} advanceAction={advanceAction} revertAction={revertAction} run={run} />
+      <PhaseTimeline
+        key={session.sessionId}
+        phases={session.phases}
+        advanceAction={advanceAction}
+        revertAction={revertAction}
+        completeAction={revealMode ? completeAction : undefined}
+        revealMode={revealMode}
+        revealRecapVisible={revealRecapVisible}
+        revealNodeCount={revealNodeCount}
+        launchDraw={launchDraw || (previousSessionStateRef.current === 'Prepared' && session.state !== 'Prepared')}
+        run={run}
+      />
+      </div>
+
+      {showEdgeHandle && (
+        <>
+          <button type="button" className={'edge-handle press' + (edgePulse ? ' pulse' : '')}
+            aria-label="展开场控抽屉" aria-expanded={stageControlOpen}
+            onClick={() => setStageControlOpen(true)}>
+            <i aria-hidden="true" />
+          </button>
+          <div className="scrim" aria-hidden="true" onClick={() => setStageControlOpen(false)} />
+          <aside className="drawer glass" role="complementary" aria-label="场控抽屉"
+            aria-hidden={!stageControlOpen} inert={!stageControlOpen} data-testid="host-control-drawer">
+            <NarrowStageControlDrawer state={state} run={run} releaseAction={releaseAction} onClose={() => setStageControlOpen(false)} />
+          </aside>
+        </>
+      )}
 
       {showSheetControls && (
         <PrimitiveSheet open onOpenChange={setStageControlOpen}>
           <SheetContent className="sheet fy-control-sheet" showCloseButton={false}>
             <header className="sheet-header">
-              <SheetTitle>场控</SheetTitle>
+              <SheetTitle>场控抽屉</SheetTitle>
               <SheetClose asChild>
                 <Button variant="ghost" size="icon" aria-label="关闭场控"><X size={18} /></Button>
               </SheetClose>
             </header>
             <SheetDescription className="sr-only">本局平板、本环材料与流程操作</SheetDescription>
-            <div className="fy-control-sheet-body">
+            <div className="fy-control-sheet-body" data-testid="ctrl-drawer">
               {stageControlBody}
             </div>
           </SheetContent>
@@ -1289,492 +3003,23 @@ function ProductionHost({
   )
 }
 
-function toPreviewArgs(preview: PcLibraryPreview) {
-  return {
-    project: {
-      id: preview.key.packageId,
-      title: preview.title,
-      detail: `${preview.playerCount} 人 · ${preview.materialCount} 项材料`,
-      status: (preview.canStart ? '已准备' : '待检查') as '已准备' | '待检查',
-      date: preview.key.packageVersion
-    },
-    preview: {
-      playerCount: preview.playerCount,
-      materialCount: preview.materialCount,
-      synopsis: preview.synopsis ?? undefined,
-      roles: preview.roles.map((r, i) => ({ id: `${i}-${r.name}`, name: r.name, description: r.description ?? undefined, imageUrl: undefined })),
-      phases: preview.phases.map((p, i) => ({ id: `${i}-${p.title}`, title: p.title }))
-    }
-  }
-}
 
-function ProductionLibrary({
-  adapter,
-  run,
-  lastSelectedPackageId
-}: {
-  adapter: WebView2Adapter
-  run: Run
-  lastSelectedPackageId?: string | null
-}) {
-  const [rows, setRows] = useState<readonly PcLibraryRow[]>([])
-  const [selected, setSelected] = useState<PcLibraryRow | null>(null)
-  const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
-  const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
-  const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
-  const [isOverflowing, setIsOverflowing] = useState(false)
-  const [layoutTick, setLayoutTick] = useState(0)
-  const [error, setError] = useState('')
-  const [modal, setModal] = useState(false)
-  const [tab, setTab] = useState<PreviewTab>('overview')
-  const narrow = useMediaQuery('(max-width: 850px)')
-  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
-  const trigger = useRef<HTMLElement | null>(null)
-  const stageRef = useRef<HTMLDivElement | null>(null)
-  const shelfRef = useRef<HTMLDivElement | null>(null)
-  const slotRefs = useRef<Record<string, HTMLDivElement | null>>({})
-  const bookRefs = useRef<Record<string, HTMLDivElement | null>>({})
-  const prevRectsRef = useRef<Record<string, DOMRect>>({})
-  const flipCleanupRef = useRef<number[]>([])
-
-  const selectBook = useCallback((row: PcLibraryRow, options?: { focus?: boolean; persistHost?: boolean }) => {
-    setError('')
-    setTab('overview')
-    setSelected({ ...row })
-    writePersistedSelection(row)
-    if (options?.persistHost !== false) {
-      void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
-    }
-    if (options?.focus) {
-      const key = libraryRowKey(row.key)
-      requestAnimationFrame(() => {
-        bookRefs.current[key]?.focus()
-        slotRefs.current[key]?.scrollIntoView?.({
-          block: 'nearest',
-          behavior: reducedMotion ? 'auto' : 'smooth'
-        })
-      })
-    }
-  }, [adapter, reducedMotion])
-
-  useEffect(() => {
-    let live = true
-    const load = (attempt = 0) => {
-      void adapter.listLibrary().then(r => {
-        if (!live) return
-        setRows(r)
-        if (r.length === 0) {
-          setSelected(null)
-          return
-        }
-        setSelected(prev => {
-          if (prev) {
-            const matchedPrev = r.find(x => libraryRowKey(x.key) === libraryRowKey(prev.key))
-            if (matchedPrev) return matchedPrev
-          }
-          const picked = pickPersistedSelection(r, readPersistedSelection(), lastSelectedPackageId)
-          if (picked) writePersistedSelection(picked)
-          return picked
-        })
-      }).catch((err: unknown) => {
-        if (!live) return
-        const msg = err instanceof Error ? err.message : ''
-        if ((msg === 'context-changed' || msg === 'host-rejected') && attempt < 3) {
-          setTimeout(() => { if (live) load(attempt + 1) }, 40)
-          return
-        }
-        setError('目录读取失败，请刷新。')
-      })
-    }
-    load()
-    return () => { live = false }
-  }, [adapter, lastSelectedPackageId])
-
-  const selectedKey = selected ? libraryRowKey(selected.key) : ''
-  const preview = selectedKey ? previewCache[selectedKey] ?? null : null
-  const introReview = selectedKey ? introReviewCache[selectedKey] ?? null : null
-
-  useEffect(() => {
-    if (!selected || !modal) return
-    const keyStr = libraryRowKey(selected.key)
-    let live = true
-    void adapter.getIntroReview(selected.key)
-      .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [keyStr]: review })) })
-      .catch(() => { /* 旧模拟宿主未实现 intro-review 时静默降级 */ })
-    return () => { live = false }
-  }, [adapter, selected, modal])
-
-  async function confirmIntro(kind: 'synopsis' | 'role', roleId: string, text: string, clearImage = false) {
-    if (!selected) return
-    const keyStr = libraryRowKey(selected.key)
-    const updatedReview = await adapter.confirmIntro({ package: selected.key, kind, roleId, text, clearImage })
-    setIntroReviewCache(prev => ({ ...prev, [keyStr]: updatedReview }))
-    const updatedPreview = await adapter.previewLibrary(selected.key)
-    setPreviewCache(prev => ({ ...prev, [keyStr]: updatedPreview }))
-  }
-
-  async function previewSource(src: PcIntroSource): Promise<string | null> {
-    if (!selected) return null
-    const res = await adapter.previewSourceThumbnail(selected.key, src.fileId, src.pageNumber)
-    return res.dataUrl
-  }
-
-  useEffect(() => {
-    if (!selected) return
-    const keyStr = libraryRowKey(selected.key)
-    let live = true
-    const loadPreview = (attempt = 0) => {
-      void adapter.previewLibrary(selected.key)
-        .then(p => { if (live) setPreviewCache(prev => ({ ...prev, [keyStr]: p })) })
-        .catch((err: unknown) => {
-          if (!live) return
-          const msg = err instanceof Error ? err.message : ''
-          if ((msg === 'context-changed' || msg === 'host-rejected') && attempt < 3) {
-            setTimeout(() => { if (live) loadPreview(attempt + 1) }, 40)
-            return
-          }
-          setError('预览读取失败，请重新选择。')
-        })
-    }
-    loadPreview()
-    return () => { live = false }
-  }, [adapter, selected])
-
-  const displayedRows = useMemo(
-    () => sortShelfRows(rows, isOverflowing, localLastPlayed),
-    [rows, isOverflowing, localLastPlayed]
-  )
-
-  const measureOverflow = useCallback(() => {
-    const stage = stageRef.current
-    if (!stage) return
-    const nextOverflow = stage.clientHeight > 0 && stage.scrollHeight > stage.clientHeight + 2
-    setIsOverflowing(prev => (prev === nextOverflow ? prev : nextOverflow))
-  }, [])
-
-  useEffect(() => {
-    const stage = stageRef.current
-    const shelf = shelfRef.current
-    if (!stage && !shelf) return
-    let rafId = 0
-    const onResize = () => {
-      measureOverflow()
-      if (rafId) cancelAnimationFrame(rafId)
-      rafId = requestAnimationFrame(() => setLayoutTick(t => t + 1))
-    }
-    if (typeof ResizeObserver === 'function') {
-      const observer = new ResizeObserver(onResize)
-      if (stage) observer.observe(stage)
-      if (shelf) observer.observe(shelf)
-      return () => {
-        if (rafId) cancelAnimationFrame(rafId)
-        observer.disconnect()
-      }
-    }
-    window.addEventListener('resize', onResize)
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId)
-      window.removeEventListener('resize', onResize)
-    }
-  }, [measureOverflow, rows.length])
-
-  // FLIP 过渡：布局变化导致书籍位置移动时平滑补间，不瞬间跳动
-  useLayoutEffect(() => {
-    measureOverflow()
-
-    for (const id of flipCleanupRef.current) clearTimeout(id)
-    flipCleanupRef.current = []
-
-    const currRects: Record<string, DOMRect> = {}
-    const orderedKeys = displayedRows.map(r => libraryRowKey(r.key))
-    for (const key of orderedKeys) {
-      const slot = slotRefs.current[key]
-      if (!slot) continue
-      slot.style.transition = 'none'
-      slot.style.transform = ''
-    }
-    for (const key of orderedKeys) {
-      const slot = slotRefs.current[key]
-      if (!slot) continue
-      currRects[key] = slot.getBoundingClientRect()
-    }
-
-    const prevRects = prevRectsRef.current
-    if (!reducedMotion && Object.keys(prevRects).length > 0) {
-      const movedSlots: HTMLElement[] = []
-      for (const key of orderedKeys) {
-        const slot = slotRefs.current[key]
-        const prev = prevRects[key]
-        const curr = currRects[key]
-        if (!slot || !prev || !curr) continue
-        const dx = prev.left - curr.left
-        const dy = prev.top - curr.top
-        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-          slot.style.transition = 'none'
-          slot.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
-          movedSlots.push(slot)
-        }
-      }
-      if (movedSlots.length > 0) {
-        void shelfRef.current?.offsetWidth
-        requestAnimationFrame(() => {
-          for (const slot of movedSlots) {
-            slot.style.transition = 'transform 320ms cubic-bezier(.2, .8, .2, 1)'
-            slot.style.transform = ''
-          }
-          const timer = window.setTimeout(() => {
-            for (const slot of movedSlots) {
-              slot.style.transition = ''
-            }
-          }, 340)
-          flipCleanupRef.current.push(timer)
-        })
-      }
-    }
-
-    prevRectsRef.current = currRects
-  }, [displayedRows, layoutTick, reducedMotion, measureOverflow])
-
-  const selectedIdx = displayedRows.findIndex(r => libraryRowKey(r.key) === selectedKey)
-  const activeIdx = selectedIdx >= 0 ? selectedIdx : 0
-
-  const getFallbackColumns = useCallback(() => {
-    const shelf = shelfRef.current
-    if (!shelf) return 1
-    const colsRaw = getComputedStyle(shelf).gridTemplateColumns
-    if (colsRaw && colsRaw !== 'none') {
-      const parts = colsRaw.trim().split(/\s+/).filter(Boolean)
-      if (parts.length > 0) return parts.length
-    }
-    return 1
-  }, [])
-
-  const handleBookKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>, currentIdx: number) => {
-    if (e.target !== e.currentTarget) return
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      const targetRow = displayedRows[currentIdx]
-      if (targetRow && libraryRowKey(targetRow.key) !== selectedKey) {
-        selectBook(targetRow)
-      }
-      return
-    }
-    if (
-      e.key !== 'ArrowLeft' &&
-      e.key !== 'ArrowRight' &&
-      e.key !== 'ArrowUp' &&
-      e.key !== 'ArrowDown' &&
-      e.key !== 'Home' &&
-      e.key !== 'End'
-    ) {
-      return
-    }
-    if (displayedRows.length <= 1) return
-    e.preventDefault()
-    const rects = displayedRows.map(r => {
-      const slot = slotRefs.current[libraryRowKey(r.key)]
-      const rect = slot?.getBoundingClientRect()
-      return {
-        left: rect?.left ?? 0,
-        top: rect?.top ?? 0,
-        width: rect?.width ?? 0,
-        height: rect?.height ?? 0
-      }
-    })
-    const nextIdx = resolveShelfGridMove(rects, currentIdx, e.key, getFallbackColumns())
-    if (nextIdx >= 0 && nextIdx < displayedRows.length) {
-      selectBook(displayedRows[nextIdx], { focus: true })
-    }
-  }, [displayedRows, selectedKey, selectBook, getFallbackColumns])
-
-  const previewArgs = preview ? toPreviewArgs(preview) : null
-  const activeBook = selected ?? displayedRows[0] ?? null
-  const activePreview = activeBook ? previewCache[libraryRowKey(activeBook.key)] : undefined
-  const detailMetaParts = activeBook
-    ? [
-        `${activeBook.playerCount} 人`,
-        activePreview ? `${activePreview.phases.length} 环` : null,
-        !activeBook.canStart ? '准备未完成' : null
-      ].filter(Boolean)
-    : []
-
-  return (
-    <div className="fy-library">
-      <h1 className="sr-only">剧本库</h1>
-      {error && <p role="alert" className="error-text" style={{ marginBottom: 8 }}>{error}</p>}
-
-      {displayedRows.length === 0 ? (
-        <div className="fy-shelf-empty fy-poster-empty">
-          <p className="muted">还没有可用剧本，请先导入一份剧本。</p>
-          <Button size="lg" onClick={() => void run({ command: 'wizard.open', payload: {} })}>
-            <Plus size={18} />
-            导入剧本
-          </Button>
-        </div>
-      ) : (
-        <>
-          <div ref={stageRef} className="fy-shelf-stage">
-            <div ref={shelfRef} className="fy-shelf" role="region" aria-label="剧本架">
-              {displayedRows.map((r, idx) => {
-                const key = libraryRowKey(r.key)
-                const isSelected = key === selectedKey
-                const isTabStop = idx === activeIdx
-                const mode = bookCoverMode(r)
-                const tone = mode === 'tone' ? bookToneIndex(r.title) : undefined
-                return (
-                  <div
-                    key={key}
-                    ref={el => { slotRefs.current[key] = el }}
-                    className={'fy-shelf-slot' + (isSelected ? ' is-selected' : '')}
-                    data-testid="shelf-slot"
-                    data-package-id={r.key.packageId}
-                  >
-                    <div
-                      ref={el => { bookRefs.current[key] = el }}
-                      role="button"
-                      tabIndex={isTabStop ? 0 : -1}
-                      aria-pressed={isSelected}
-                      aria-label={`${r.title}，${r.playerCount} 人${r.canStart ? '' : '，准备未完成'}`}
-                      className={'fy-book' + (isSelected ? ' is-selected' : '') + (r.title.length > 10 ? ' is-long-title' : '')}
-                      data-book-mode={mode}
-                      data-book-tone={tone !== undefined ? String(tone) : undefined}
-                      style={bookCoverVars(r)}
-                      onClick={() => {
-                        if (!isSelected) {
-                          selectBook(r)
-                        }
-                      }}
-                      onKeyDown={e => handleBookKeyDown(e, idx)}
-                    >
-                      {!r.canStart && (
-                        <span className="fy-book-st warn">准备未完成</span>
-                      )}
-                      <div className="fy-book-t">{r.title}</div>
-                      <div className="fy-book-m">{r.playerCount} 人</div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          {activeBook && (
-            <div className="fy-shelf-detail" data-testid="shelf-detail">
-              <div className="fy-shelf-detail-info">
-                <h2 className="fy-shelf-detail-title">{activeBook.title}</h2>
-                <div className="fy-shelf-detail-meta">
-                  {detailMetaParts.join(' · ')}
-                  <span className="fy-shelf-count"> · 共 {displayedRows.length} 本</span>
-                </div>
-              </div>
-              <div className="fy-shelf-detail-acts">
-                <Button
-                  size="lg"
-                  disabled={!activeBook.canStart}
-                  onClick={() => {
-                    setLocalLastPlayed(recordLocalLastPlayed(activeBook.key.packageId))
-                    void run({ command: 'library.open', payload: activeBook.key })
-                  }}
-                >
-                  开局
-                </Button>
-                <Button
-                  size="lg"
-                  variant="outline"
-                  onClick={e => { trigger.current = e.currentTarget; setModal(true) }}
-                >
-                  看原件
-                </Button>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-
-      {selected && modal && (
-        narrow ? (
-          <PrimitiveSheet open onOpenChange={setModal}>
-            <SheetContent className="sheet library-preview-sheet" showCloseButton={false} onCloseAutoFocus={e => { e.preventDefault(); trigger.current?.focus() }}>
-              <header className="sheet-header">
-                <SheetTitle>剧本原件</SheetTitle>
-                <SheetClose asChild><Button variant="ghost" size="icon" aria-label="关闭预览"><X size={18} /></Button></SheetClose>
-              </header>
-              <SheetDescription className="sr-only">剧本公开资料预览</SheetDescription>
-              {previewArgs ? (
-                <LibraryPreview
-                  key={selectedKey}
-                  project={previewArgs.project}
-                  preview={previewArgs.preview}
-                  introReview={introReview}
-                  onConfirmIntro={confirmIntro}
-                  onPreviewSource={previewSource}
-                  sourceLabel="本机剧本库"
-                  safetyLabel="公开资料预览"
-                  flowCaption="公开流程预览"
-                  tab={tab}
-                  onTab={setTab}
-                  onOpen={() => void run({ command: 'library.open', payload: selected.key })}
-                />
-              ) : <p className="muted" style={{ padding: 24 }}>正在读取预览…</p>}
-            </SheetContent>
-          </PrimitiveSheet>
-        ) : (
-          <Dialog open onOpenChange={setModal}>
-            <DialogContent className="library-preview-dialog" showCloseButton={false} onCloseAutoFocus={e => { e.preventDefault(); trigger.current?.focus() }}>
-              <header className="sheet-header">
-                <DialogTitle>剧本原件</DialogTitle>
-                <DialogClose asChild><Button variant="ghost" size="icon" aria-label="关闭预览"><X size={18} /></Button></DialogClose>
-              </header>
-              <DialogDescription className="sr-only">剧本公开资料预览</DialogDescription>
-              {previewArgs ? (
-                <LibraryPreview
-                  key={selectedKey}
-                  project={previewArgs.project}
-                  preview={previewArgs.preview}
-                  introReview={introReview}
-                  onConfirmIntro={confirmIntro}
-                  onPreviewSource={previewSource}
-                  sourceLabel="本机剧本库"
-                  safetyLabel="公开资料预览"
-                  flowCaption="公开流程预览"
-                  tab={tab}
-                  onTab={setTab}
-                  onOpen={() => void run({ command: 'library.open', payload: selected.key })}
-                />
-              ) : <p className="muted" style={{ padding: 24 }}>正在读取预览…</p>}
-            </DialogContent>
-          </Dialog>
-        )
-      )}
-    </div>
-  )
-}
-
-function SettingTip({ label, tip, labelId }: { label: string; tip: string; labelId?: string }) {
-  return (
-    <span className="fy-row-label">
-      <span id={labelId}>{label}</span>
-      <Hint label={tip}>
-        <button type="button" className="fy-text-link fy-tip-btn" aria-label={label + '说明'}>
-          <Info size={14} />
-        </button>
-      </Hint>
-    </span>
-  )
-}
 
 export function ProductionSettings({
   state,
   run,
   effectiveLight,
   onThemeChange,
+  soundEnabled,
+  onToggleUiSound,
 }: {
   state: PcShellSnapshot
   run: Run
   effectiveLight?: boolean
   onThemeChange?: (light: boolean, save: () => Promise<boolean>, onRejected: () => void) => void
+  soundEnabled?: boolean
+  onToggleUiSound?: () => void
 }) {
-  const autoReadLabelId = useId()
   const s = state.setup
   const [value, setValue] = useState<PcSettingsInput>(() => ({
     modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: s.lightTheme,
@@ -1823,15 +3068,8 @@ export function ProductionSettings({
   const vadSilenceMs = value.dictationVadSilenceMs ?? 700
   const vadValid = Number.isSafeInteger(vadSilenceMs) && vadSilenceMs >= 300 && vadSilenceMs <= 3000
   const tokensValid = Number.isSafeInteger(value.contextTokens) && value.contextTokens >= 8192 && value.contextTokens <= 2000000
-  const hasSelection = !!value.modelId && value.modelId !== 'none' && !!value.voiceId && value.voiceId !== 'none'
   const micLevel = Number.isFinite(s.micLevel) ? Math.min(100, Math.max(0, s.micLevel ?? 0)) : 0
   const activeLightTheme = effectiveLight ?? value.lightTheme
-  const baseZooms = [0.8, 1, 1.25, 1.5, 2]
-  const zoomOptions = (
-    Number.isFinite(value.zoom) && value.zoom >= 0.8 && value.zoom <= 2 && !baseZooms.includes(value.zoom)
-      ? [...baseZooms, value.zoom].sort((a, b) => a - b)
-      : baseZooms
-  ).map(v => ({ value: String(v), label: Math.round(v * 100) + '%' }))
 
   function isValidInput(v: PcSettingsInput): boolean {
     const vad = v.dictationVadSilenceMs ?? 700
@@ -1907,282 +3145,21 @@ export function ProductionSettings({
   }
 
   return (
-    <div className="fy-settings">
-      <div className="fy-settings-col">
-        <h1>设置</h1>
-
-        <section className="fy-grp fy-glass">
-          <h2>主持人</h2>
-          <div className="fy-row">
-            <SettingTip label="模型" tip="刷新可检查本机 CLI。公屏主持会向所选 CLI 提交完整剧本、局况和对话。私聊会提交公开手册、本人角色本、局况和该角色的私聊。是否发往在线服务由 CLI 配置决定。" />
-            <div className="fy-row-ctrl">
-              <Button type="button" variant="outline" size="sm" disabled={s.busy || s.discovering} onClick={() => void run({ command: 'settings.refresh-models', payload: {} })}>
-                <RotateCw size={14} />刷新模型
-              </Button>
-              <Choice
-                id="actual-model"
-                label="模型选择"
-                value={value.modelId || 'none'}
-                onChange={v => updateImmediate('modelId', v)}
-                options={[{ value: 'none', label: '未选择' }, ...s.models.filter(m => m.availability !== 'Unavailable').map(m => ({ value: m.id, label: cleanModelLabel(m.label) }))]}
-              />
-            </div>
-          </div>
-          <div className="fy-row">
-            <SettingTip
-              label="朗读音色"
-              tip={s.cloudVoiceNote ? `选择主持朗读使用的本地或在线音色。${s.cloudVoiceNote}` : '选择主持朗读使用的本地或在线音色。'}
-            />
-            <div className="fy-row-ctrl">
-              <Button type="button" variant="outline" size="sm" disabled={s.busy || !value.voiceId || value.voiceId === 'none'} onClick={() => void run({ command: 'settings.preview-selected-voice', payload: { text: value.voiceId } })}>
-                试听
-              </Button>
-              <Button type="button" variant="outline" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.check-voices', payload: {} })}>
-                检测
-              </Button>
-              <Choice
-                id="actual-voice"
-                label="朗读音色"
-                value={value.voiceId || 'none'}
-                onChange={v => updateImmediate('voiceId', v)}
-                options={[{ value: 'none', label: '未选择' }, ...s.voices.map(v => ({ value: v.id, label: v.label }))]}
-              />
-            </div>
-          </div>
-          <div className="fy-row">
-            <SettingTip label="自动朗读" tip="助手回复生成时自动流式朗读。" labelId={autoReadLabelId} />
-            <div className="fy-row-ctrl">
-              <Toggle id="actual-autoread" label="" aria-labelledby={autoReadLabelId} checked={value.autoRead} onChange={v => updateImmediate('autoRead', v)} />
-            </div>
-          </div>
-          <div className="fy-row">
-            <SettingTip label="上下文长度" tip="单局对话与参考资料上下文令牌上限（8192–2000000）。" />
-            <div className="fy-row-ctrl">
-              <Input
-                id="actual-context"
-                aria-label="上下文长度"
-                type="number"
-                min={8192}
-                max={2000000}
-                value={value.contextTokens}
-                onChange={e => updateNumber('contextTokens', Number(e.target.value))}
-                onBlur={() => flushNumber('contextTokens')}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); flushNumber('contextTokens') } }}
-              />
-            </div>
-          </div>
-        </section>
-
-        <section className="fy-grp fy-glass">
-          <h2>语音听写</h2>
-          <div className="fy-row">
-            <SettingTip label="听写方式" tip="自动分段：说完停顿后自动识别上屏；手动模式：再点一次停止才整段识别" />
-            <div className="fy-row-ctrl">
-              <div className="fy-seg" role="group" aria-label="听写方式">
-                {([['Vad', '免按住自动分段'], ['PushToTalk', '手动按住/开关']] as const).map(([v, label]) => (
-                  <button key={v} type="button" aria-pressed={(value.dictationMode ?? 'Vad') === v} onClick={() => updateImmediate('dictationMode', v)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="fy-row">
-            <SettingTip label="停顿分段阈值（毫秒）" tip="检测到说话后，静音超过此时间自动切段识别（默认 700 毫秒，范围 300–3000）" />
-            <div className="fy-row-ctrl">
-              <Input
-                id="actual-vad-silence"
-                aria-label="停顿分段阈值（毫秒）"
-                type="number"
-                min={300}
-                max={3000}
-                value={vadSilenceMs}
-                onChange={e => updateNumber('dictationVadSilenceMs', Number(e.target.value))}
-                onBlur={() => flushNumber('dictationVadSilenceMs')}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); flushNumber('dictationVadSilenceMs') } }}
-              />
-            </div>
-          </div>
-          <div className="fy-row">
-            <SettingTip label="麦克风设备" tip="选择桌上收音用的麦克风，切换后立即生效" />
-            <div className="fy-row-ctrl">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={s.busy}
-                onClick={() => void run({ command: 'settings.refresh-microphones', payload: {} })}
-              >
-                刷新
-              </Button>
-              <Choice
-                id="actual-mic"
-                label="麦克风设备"
-                value={activeMic}
-                onChange={v => updateImmediate('dictationDevice', v)}
-                options={micOptions}
-              />
-            </div>
-          </div>
-          <div className="fy-row">
-            <SettingTip label="麦克风电平" tip="点「测试麦克风」对着麦说话，绿条会跟着音量跳动；试完再点一次停止" />
-            <div className="fy-row-ctrl">
-              <div
-                className="fy-meter"
-                role="progressbar"
-                aria-label="麦克风电平"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(micLevel)}
-              >
-                <div className="fy-meter-fill" style={{ width: `${micLevel}%` }} />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={s.busy || s.dictationAvailable === false}
-                onClick={() => void run({ command: 'settings.toggle-mic-test', payload: { device: activeMic } })}
-              >
-                {s.micTesting ? '停止测试' : '测试麦克风'}
-              </Button>
-            </div>
-          </div>
-        </section>
-
-        <section className="fy-grp fy-glass">
-          <h2>外观</h2>
-          <div className="fy-row">
-            <SettingTip label="主题" tip="在夜场深色与日场浅色之间切换。" />
-            <div className="fy-row-ctrl">
-              <div className="fy-seg" role="group" aria-label="主题">
-                <button type="button" aria-pressed={!activeLightTheme} onClick={() => updateImmediate('lightTheme', false)}>夜场</button>
-                <button type="button" aria-pressed={activeLightTheme} onClick={() => updateImmediate('lightTheme', true)}>日场</button>
-              </div>
-            </div>
-          </div>
-          <div className="fy-row">
-            <SettingTip label="对话宽度" tip="控制字幕与记录阅读宽度。" />
-            <div className="fy-row-ctrl">
-              <div className="fy-seg" role="group" aria-label="对话宽度">
-                {([['Standard', '标准'], ['Wide', '宽'], ['Full', '全宽']] as const).map(([v, label]) => (
-                  <button key={v} type="button" aria-pressed={(value.chatWidth ?? 'Standard') === v} onClick={() => updateImmediate('chatWidth', v)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="fy-row">
-            <SettingTip label="界面缩放" tip="调整界面整体显示缩放倍率。" />
-            <div className="fy-row-ctrl">
-              <Choice
-                id="actual-zoom"
-                label="界面缩放"
-                value={String(value.zoom)}
-                onChange={v => updateImmediate('zoom', Number(v))}
-                options={zoomOptions}
-              />
-            </div>
-          </div>
-        </section>
-
-        <section className="fy-grp fy-glass">
-          <h2>平板</h2>
-          <div className="fy-row">
-            <SettingTip label="局域网连接" tip="控制局域网平板同步服务的启停。" />
-            <div className="fy-row-ctrl">
-              <span style={{ color: state.tablet?.running ? 'var(--ok)' : 'var(--ink3)', fontSize: 14 }}>
-                {state.tablet?.running ? `已开 · ${(state.tablet.selectedAddress ?? state.tablet.localUrl).replace(/^https?:\/\//, '')}` : '已关闭'}
-              </span>
-              <Button type="button" variant="outline" size="sm" disabled={!state.tablet} onClick={() => void run({ command: 'tablet.toggle', payload: {} })}>
-                {state.tablet?.running ? '关闭服务' : '开启服务'}
-              </Button>
-            </div>
-          </div>
-          {state.tablet?.running && (
-            <>
-              <div className="fy-row">
-                <SettingTip label="局域网地址" tip="切换提供给平板连接的本机网卡地址。" />
-                <div className="fy-row-ctrl">
-                  <Choice
-                    label="局域网地址"
-                    value={state.tablet.selectedAddress ?? state.tablet.localUrl}
-                    options={state.tablet.addresses ?? [state.tablet.localUrl]}
-                    onChange={v => {
-                      const row = state.tablet?.addresses?.indexOf(v) ?? -1
-                      if (row >= 0) void run({ command: 'tablet.edit', payload: { operation: 'address', row, column: 0, desired: true } })
-                    }}
-                  />
-                </div>
-              </div>
-              <div className="fy-row">
-                <SettingTip label="连接快捷操作" tip={state.tablet.selectedAddress ?? state.tablet.localUrl} />
-                <div className="fy-row-ctrl">
-                  <Button type="button" variant="outline" size="sm" onClick={() => void run({ command: 'tablet.copy', payload: {} })}>复制连接</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => void run({ command: 'tablet.open', payload: {} })}>打开连接</Button>
-                </div>
-              </div>
-              {state.tablet.qrCodeDataUrl && (
-                <div className="fy-row fy-row-qr">
-                  <SettingTip label="平板扫码" tip="确保平板与电脑连同一 Wi-Fi，用平板端扫此二维码。" />
-                  <div className="fy-row-ctrl">
-                    <TabletQrCard tablet={state.tablet} size={176} />
-                  </div>
-                </div>
-              )}
-              <TabletGrants state={state} run={run} />
-            </>
-          )}
-
-          <details className="fy-fold">
-            <summary><span>解析工具与诊断</span><ChevronDown size={16} /></summary>
-            <div className="fy-fold-body">
-              <div className="fy-row">
-                <SettingTip label="文档工具路径" tip={s.mineruExecutable || '未指定'} />
-                <div className="fy-row-ctrl">
-                  <Button type="button" variant="outline" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.pick-mineru', payload: {} })}>选择文件</Button>
-                  <Button type="button" variant="ghost" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.clear-mineru', payload: {} })}>清空</Button>
-                </div>
-              </div>
-              <div className="fy-row">
-                <SettingTip label="备用 OCR 解释器" tip={s.ocrPythonPath || '使用系统默认'} />
-                <div className="fy-row-ctrl">
-                  <Button type="button" variant="outline" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.pick-ocr', payload: {} })}>选择文件</Button>
-                  <Button type="button" variant="ghost" size="sm" disabled={s.busy} onClick={() => void run({ command: 'settings.clear-ocr', payload: {} })}>清空</Button>
-                </div>
-              </div>
-              <div className="fy-row">
-                <SettingTip label="诊断日志" tip="仅导出到本机，需原生确认。" />
-                <div className="fy-row-ctrl">
-                  <Button type="button" variant="outline" size="sm" disabled={!s.canExportLogs || s.busy} onClick={() => void run({ command: 'settings.export-logs', payload: {} })}>导出日志</Button>
-                </div>
-              </div>
-            </div>
-          </details>
-
-          <details className="fy-fold">
-            <summary><span>固定提示词</span><ChevronDown size={16} /></summary>
-            <div className="fy-fold-body">
-              <Textarea aria-label="主持固定提示词" readOnly rows={4} value={s.hostPrompt ?? ''} />
-              <Textarea aria-label="流程起草提示词" readOnly rows={4} value={s.flowPrompt ?? ''} />
-            </div>
-          </details>
-        </section>
-
-        <footer className="fy-settings-foot">
-          {!vadValid ? (
-            <span role="alert" className="error-text">停顿分段阈值须在 300 至 3000 毫秒之间。</span>
-          ) : !tokensValid ? (
-            <span role="alert" className="error-text">上下文长度须在 8192 至 2000000 之间。</span>
-          ) : !hasSelection ? (
-            <span role="status" className="muted">请先选择模型和音色，设置更改会自动生效并保存。</span>
-          ) : (
-            <span role="status" className="muted">{s.status || '更改后立即生效并自动保存'}</span>
-          )}
-        </footer>
-      </div>
-    </div>
+    <P5Settings
+      state={state}
+      run={run}
+      value={value}
+      activeLightTheme={activeLightTheme}
+      activeMic={activeMic}
+      micOptions={micOptions}
+      micLevel={micLevel}
+      validationMessage={!vadValid ? '停顿分段阈值须在 300 至 3000 毫秒之间。' : !tokensValid ? '上下文长度须在 8192 至 2000000 之间。' : undefined}
+      updateImmediate={updateImmediate}
+      updateNumber={updateNumber}
+      flushNumber={flushNumber}
+      soundEnabled={soundEnabled}
+      onToggleUiSound={onToggleUiSound}
+    />
   )
 }
 
@@ -2191,13 +3168,86 @@ const wizardStepKeys = ['Folder', 'Groups', 'Extracting', 'Flow', 'Done']
 
 function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) {
   const w = state.wizard
+  const extractionPct = Math.max(0, Math.min(100, Number(w?.progress.match(/(\d+(?:\.\d+)?)\s*%/)?.[1] ?? 0)))
+  const extractionComplete = w?.step === 'Extracting' && extractionPct >= 100
+  const [extractionSettled, setExtractionSettled] = useState(extractionComplete)
+  const previousExtractionComplete = useRef(extractionComplete)
+  const extractSourceRef = useRef<HTMLDivElement | null>(null)
+  const extractTileRefs = useRef<Record<string, HTMLElement | null>>({})
+  const prevExtractCountsRef = useRef<number[]>([0, 0, 0, 0])
+  useEffect(() => {
+    if (extractionComplete && !previousExtractionComplete.current) playUiSound('done')
+    previousExtractionComplete.current = extractionComplete
+  }, [extractionComplete])
+  useEffect(() => {
+    if (!extractionComplete) { setExtractionSettled(false); return }
+    if (extractionSettled) return
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduced) { setExtractionSettled(true); return }
+    const timer = window.setTimeout(() => setExtractionSettled(true), 950)
+    return () => { window.clearTimeout(timer) }
+  }, [extractionComplete, extractionSettled])
+
+  const wizardGroups = w?.groups ?? []
+  const extractionTotal = wizardGroups.reduce((sum, group) => sum + group.pageCount, 0)
+  const extractionPages = Math.round(extractionTotal * extractionPct / 100)
+  const extractionKinds = [
+    { kind: 'Role', label: '角色本' },
+    { kind: 'Clue', label: '线索卡' },
+    { kind: 'Handbook', label: '流程手册' },
+    { kind: 'Truth', label: '真相' },
+  ]
+  const extractionTargets = extractionKinds.map(category => wizardGroups.filter(group => group.kind === category.kind).reduce((sum, group) => sum + group.pageCount, 0))
+  const extractionCounts = extractionTargets.map(() => 0)
+  let extractionRemaining = Math.min(extractionPages, extractionTargets.reduce((sum, count) => sum + count, 0))
+  while (extractionRemaining > 0) {
+    let best = -1
+    let bestRatio = Infinity
+    for (let index = 0; index < extractionTargets.length; index++) {
+      const target = extractionTargets[index]
+      if (target > 0 && extractionCounts[index] < target && extractionCounts[index] / target < bestRatio) {
+        best = index
+        bestRatio = extractionCounts[index] / target
+      }
+    }
+    if (best < 0) break
+    extractionCounts[best]++
+    extractionRemaining--
+  }
+
+  useLayoutEffect(() => {
+    const prevCounts = prevExtractCountsRef.current
+    prevExtractCountsRef.current = extractionCounts.slice()
+    if (w?.step !== 'Extracting') return
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const sourceEl = extractSourceRef.current
+    if (reduced || !sourceEl) return
+    const sr = sourceEl.getBoundingClientRect()
+    const stage = sourceEl.closest('.fy-extract')
+    const scale = stage ? (stage.getBoundingClientRect().width / (stage as HTMLElement).offsetWidth || 1) : 1
+    extractionCounts.forEach((count, binIdx) => {
+      const prev = prevCounts[binIdx] ?? 0
+      for (let tileIdx = prev; tileIdx < count; tileIdx++) {
+        const el = extractTileRefs.current[`${binIdx}-${tileIdx}`]
+        if (!el?.animate) continue
+        const er = el.getBoundingClientRect()
+        const dx = ((sr.left + sr.width / 2) - (er.left + er.width / 2)) / scale
+        const dy = ((sr.top + sr.height / 2) - (er.top + er.height / 2)) / scale
+        el.animate(
+          [{ transform: `translate(${dx}px, ${dy}px) scale(3)`, opacity: .2 }, { transform: 'none', opacity: .9 }],
+          { duration: durationMs('--dur-650'), easing: designEase('--ease-0d2-0d8-0d2-1') }
+        )
+      }
+    })
+  })
+
   if (!w) return <p role="alert" className="production-error">导入服务未连接。</p>
   function edit(operation: PcWizardEdit['operation'], value: string, row = 0, column = 0, cell = 0) {
     void run({ command: 'wizard.edit', payload: { operation, value, row, column, cell } })
   }
   const disabled = w.busy
   const activeIdx = Math.max(0, wizardStepKeys.indexOf(w.step))
-  const progressPct = Math.round(((activeIdx + 1) / wizardSteps.length) * 100)
+  const progressPct = Math.round(activeIdx / Math.max(1, wizardSteps.length - 1) * 100)
   const backAction = w.actions.find(a => a.command === 'wizard.back')
   const nextAction = w.actions.find(a => a.command === 'wizard.next')
   const finishAction = w.actions.find(a => a.command === 'wizard.finish')
@@ -2205,34 +3255,89 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
   const nextStepTitle = wizardSteps[activeIdx + 1]
 
   return (
-    <div className="fy-wizard">
+    <div className={'fy-wizard' + (w.step === 'Extracting' ? ' is-extracting' : '')}>
       <h1 className="sr-only">导入剧本</h1>
-      <div className="fy-steps" aria-label="导入步骤">
-        {wizardSteps.map((s, i) => {
-          const isCur = i === activeIdx
-          const isDone = i < activeIdx
-          return (
-            <div
-              key={s}
-              className={'fy-fr' + (isDone ? ' done' : '') + (isCur ? ' cur' : '')}
-              aria-current={isCur ? 'step' : undefined}
-            >
-              <small>{isCur ? `${toCnNum(i + 1)} · 进行中` : toCnNum(i + 1)}</small>
-              <span className="fy-fr-title">{s}</span>
-              {isCur && <span className="fy-fr-bar" style={{ width: `${progressPct}%` }} />}
-            </div>
-          )
-        })}
-      </div>
+      {w.step === 'Extracting' ? (
+        <div className="fy-steps fy-wiz-rail" aria-label="导入步骤">
+          <div className="fy-flow-ln"><i style={{ width: `${progressPct}%` }} /></div>
+          {wizardSteps.map((s, i) => {
+            const isCur = i === activeIdx
+            const isDone = i < activeIdx
+            return (
+              <div
+                key={s}
+                className={'fy-flow-node node' + (isDone ? ' is-done done' : '') + (isCur ? ' is-cur cur' : '')}
+                style={{ left: `calc(6px + (100% - 12px) * ${i / Math.max(1, wizardSteps.length - 1)})` }}
+                aria-current={isCur ? 'step' : undefined}
+              >
+                <b aria-hidden="true" />
+                <span>{s}</span>
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="fy-steps" aria-label="导入步骤">
+          {wizardSteps.map((s, i) => {
+            const isCur = i === activeIdx
+            const isDone = i < activeIdx
+            return (
+              <div
+                key={s}
+                className={'fy-fr' + (isDone ? ' done' : '') + (isCur ? ' cur' : '')}
+                aria-current={isCur ? 'step' : undefined}
+              >
+                <small>{isCur ? `${toCnNum(i + 1)} · 进行中` : toCnNum(i + 1)}</small>
+                <span className="fy-fr-title">{s}</span>
+                {isCur && <span className="fy-fr-bar" style={{ width: `${progressPct}%` }} />}
+              </div>
+            )
+          })}
+        </div>
+      )}
 
       <div className="fy-wiz-grid">
         <section className="fy-wiz-main fy-glass production-wizard-edit">
-          <h2>{wizardSteps[activeIdx] ?? w.label}</h2>
-          <p className="fy-wiz-hint" role="status">{w.status || w.progress || w.label}</p>
+          {w.step !== 'Extracting' && <h2>{wizardSteps[activeIdx] ?? w.label}</h2>}
+          {w.step !== 'Extracting' && <p className="fy-wiz-hint" role="status">{w.status || w.progress || w.label}</p>}
 
-          {inlineActions.length > 0 && (
+          {w.step !== 'Extracting' && inlineActions.length > 0 && (
             <div className="production-action-strip">
               {inlineActions.map(a => <ActionButton key={a.command} action={a} run={run} variant="outline" size="sm" />)}
+            </div>
+          )}
+
+          {w.step === 'Extracting' && (
+            <div className="fy-extract" data-testid="extraction-panel" data-complete={extractionSettled ? 'true' : 'false'}>
+              <h2 className="fy-extract-title" data-testid="extraction-title">提取文本 <small data-testid="extract-pages" role="progressbar" aria-label="文本提取进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={extractionPct}>{extractionPages} / {extractionTotal} 页</small></h2>
+              <div ref={extractSourceRef} className={'fy-extract-source pile' + (extractionSettled ? ' is-done' : ' is-scanning')} aria-label="正在扫描导入材料">
+                <i className="fy-extract-sheet" aria-hidden="true" />
+                <i className="fy-extract-sheet" aria-hidden="true" />
+                <i className="fy-extract-sheet" aria-hidden="true" />
+                {!extractionSettled && <span className="fy-extract-scan" aria-hidden="true" />}
+              </div>
+              <div className="fy-extract-bins">
+                {extractionKinds.map((category, index) => {
+                  const target = extractionTargets[index]
+                  const extracted = extractionCounts[index]
+                  const percent = target > 0 ? Math.round(extracted / target * 100) : 0
+                  return (
+                    <section className="fy-extract-bin" key={category.kind}>
+                      <h3 data-testid={`extraction-bin-${['roles', 'clues', 'flow', 'truth'][index] ?? index + 1}`}>{category.label}<em>{extracted}</em></h3>
+                      <div className="sr-only" role="progressbar" aria-label={`${category.label}提取进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} />
+                      <div className="fy-extract-grid grid">
+                        {Array.from({ length: extracted }, (_, tileIdx) => (
+                          <i
+                            key={tileIdx}
+                            ref={el => { extractTileRefs.current[`${index}-${tileIdx}`] = el }}
+                            aria-hidden="true"
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )
+                })}
+              </div>
             </div>
           )}
 
@@ -2326,26 +3431,40 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
           )}
         </section>
 
-        <aside className="fy-wiz-side fy-glass" aria-label="导入摘要">
-          <h3>
-            <span>{w.title || '新剧本'}</span>
-            <span>{w.playerCount} 人</span>
-          </h3>
-          <div className="fy-prog"><b style={{ width: `${progressPct}%` }} /></div>
-          <div className="fy-thumbs">
-            {Array.from({ length: 6 }, (_, i) => {
-              const g = w.groups[i]
-              return <i key={i}>{g ? `${g.pageCount}p` : ''}</i>
-            })}
-          </div>
-          {w.readiness && <div className="fy-wiz-todo">{w.readiness}</div>}
+        <aside className={'fy-wiz-side fy-glass' + (w.step === 'Extracting' ? ' fy-extract-side' + (extractionSettled ? ' is-done' : '') : '')} aria-label="导入摘要" data-testid="extraction-side">
+          {w.step === 'Extracting' ? (
+            <>
+              <div className="fy-extract-meta"><span>{w.title || '新剧本'}</span><span>{w.playerCount} 人</span></div>
+              <div className={'fy-extract-cover cover' + (extractionSettled ? ' is-done' : '')} style={{ '--h': `${extractionPct}%` } as CSSProperties}>
+                <i aria-hidden="true" />
+                <b data-testid="extraction-cover-title">{w.title || '新剧本'}</b>
+              </div>
+              <div className="fy-extract-percent" data-testid="extraction-pct">{extractionPct}%</div>
+              {w.readiness && <div className="fy-extract-warn" data-testid="extraction-warn">{w.readiness}</div>}
+            </>
+          ) : (
+            <>
+              <h3>
+                <span>{w.title || '新剧本'}</span>
+                <span>{w.playerCount} 人</span>
+              </h3>
+              <div className="fy-prog"><b style={{ width: `${progressPct}%` }} /></div>
+              <div className="fy-thumbs">
+                {Array.from({ length: 6 }, (_, i) => {
+                  const g = w.groups[i]
+                  return <i key={i}>{g ? `${g.pageCount}p` : ''}</i>
+                })}
+              </div>
+              {w.readiness && <div className="fy-wiz-todo">{w.readiness}</div>}
+            </>
+          )}
         </aside>
       </div>
 
-      <footer className="fy-wiz-foot">
+      <footer className={'fy-wiz-foot' + (w.step === 'Extracting' ? ' is-extracting' : '')}>
         <div>
           {backAction && isEmptyCommand(backAction.command) && (
-            <Button variant="outline" disabled={!backAction.enabled} onClick={() => void run({ command: 'wizard.back', payload: {} })}>
+            <Button variant="outline" data-testid="wizard-prev" disabled={!backAction.enabled} onClick={() => void run({ command: 'wizard.back', payload: {} })}>
               <ArrowLeft size={15} />
               上一步
             </Button>
@@ -2353,7 +3472,7 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
         </div>
         <div>
           {nextAction && isEmptyCommand(nextAction.command) && (
-            <Button disabled={!nextAction.enabled} onClick={() => void run({ command: 'wizard.next', payload: {} })}>
+            <Button className={w.step === 'Extracting' ? `fy-extract-next${extractionSettled && nextAction.enabled ? ' is-ready' : ''}` : undefined} data-testid="wizard-next" disabled={!nextAction.enabled} onClick={() => void run({ command: 'wizard.next', payload: {} })}>
               {nextStepTitle ? `下一步 · ${nextStepTitle}` : '下一步'}
               <ArrowRight size={15} />
             </Button>
@@ -2381,20 +3500,83 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [logOpen, setLogOpen] = useState(false)
   const [stageControlOpen, setStageControlOpen] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
+  // 弹层（扫码弹窗 / 剧本详情侧板 / 出处预览）挂在 app 外壳内，与设计稿的舞台层级一致；
+  // 挂载前为 null，回落 document.body。
+  const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null)
+  // 首帧还没有 state，外壳 div 不渲染，所以用回调 ref（不是 mount effect）挂弹层宿主。
+  const shellRef = useCallback((node: HTMLDivElement | null) => { setOverlayHost(current => (current === node ? current : node)) }, [])
+  const [qrCopied, setQrCopied] = useState(false)
+  const [pairView, setPairView] = useState<'seats' | 'address'>('seats')
+  const [pairAddress, setPairAddress] = useState(state?.tablet?.selectedAddress ?? state?.tablet?.localUrl ?? '')
+  const qrCopiedTimerRef = useRef<number | null>(null)
   const [modelOverride, setModelOverride] = useState('')
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const modelMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!modelMenuOpen) return
+    const onPointerDown = (e: globalThis.PointerEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) setModelMenuOpen(false)
+    }
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setModelMenuOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [modelMenuOpen])
   const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high' | 'xhigh'>('default')
-  const narrowDrawer = useMediaQuery('(max-width: 960px)')
+  const [soundEnabled, setSoundEnabled] = useState(isUiSoundEnabled)
+  const narrowDrawer = useMediaQuery('(max-width: 1100px)')
+  const compactDrawer = useMediaQuery('(max-width: 960px)')
+  const appReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const prevHostPage = useRef<PcShellSnapshot['page'] | null>(null)
   const spaceHeldRef = useRef(false)
   const pendingStopRef = useRef(false)
   const isListeningRef = useRef(false)
   isListeningRef.current = !!state?.host.isListening
   const prevInActiveHostRef = useRef(false)
+  const prevHasSessionRef = useRef(state?.session.hasSession ?? false)
+  const enteredFromEmpty = !!state?.session.hasSession && !prevHasSessionRef.current
+
+  useEffect(() => {
+    if (state) prevHasSessionRef.current = state.session.hasSession
+  }, [state])
 
   useEffect(() => {
     void adapter.readShellState().catch(() => {})
     return () => adapter.dispose()
   }, [adapter])
+
+  useEffect(() => {
+    if (qrOpen) setPairView('seats')
+  }, [qrOpen])
+
+  const shellPaused = state?.session.state === 'Paused'
+  const [pauseRevealing, setPauseRevealing] = useState(false)
+  const pauseWasActiveRef = useRef(shellPaused)
+  if (pauseWasActiveRef.current && !shellPaused && !appReducedMotion && !pauseRevealing) {
+    setPauseRevealing(true)
+  } else if (shellPaused && pauseRevealing) {
+    setPauseRevealing(false)
+  }
+  pauseWasActiveRef.current = shellPaused
+  useEffect(() => {
+    if (!pauseRevealing) return
+    const timer = window.setTimeout(() => setPauseRevealing(false), 1150)
+    return () => window.clearTimeout(timer)
+  }, [pauseRevealing])
+
+  useEffect(() => () => {
+    if (qrCopiedTimerRef.current !== null) window.clearTimeout(qrCopiedTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    const address = state?.tablet?.selectedAddress ?? state?.tablet?.localUrl
+    if (address) setPairAddress(address)
+  }, [state?.tablet?.selectedAddress, state?.tablet?.localUrl])
 
   useEffect(() => {
     if (!state) return
@@ -2409,11 +3591,25 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   const effectivePage = optimisticPage ?? state?.page ?? 'library'
   const effectiveLight = optimisticLight ?? state?.setup.lightTheme ?? false
+  const isP2Wizard = effectivePage === 'wizard' && !!state?.wizard && state.wizard.step !== 'Extracting'
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
+  const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
+    && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && state.session.label === '0:00' && !state.host.countdownStatus
   const hasControls = !!state && hasStageControlContent(state)
-  const showStageControlTrigger = inActiveHost && hasControls && (logOpen || narrowDrawer)
+  const showStageControlTrigger = inActiveHost && hasControls && (logOpen || compactDrawer)
+  const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
+  const narrowDrawerBarClass = showNarrowDrawerHandle
+    ? ` is-narrow-drawer${stageControlOpen ? ' drawer-open' : ''}`
+    : ''
 
-  useEffect(() => {
+  if (state && typeof document !== 'undefined') {
+    const nextTheme = effectiveLight ? 'light' : 'dark'
+    if (document.documentElement.dataset.theme !== nextTheme) {
+      document.documentElement.dataset.theme = nextTheme
+    }
+  }
+
+  useLayoutEffect(() => {
     if (state) document.documentElement.dataset.theme = effectiveLight ? 'light' : 'dark'
   }, [state, effectiveLight])
 
@@ -2469,10 +3665,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   }, [inActiveHost, run])
 
   useEffect(() => {
-    if (!showStageControlTrigger && stageControlOpen) {
+    if (!showStageControlTrigger && !showNarrowDrawerHandle && stageControlOpen) {
       setStageControlOpen(false)
     }
-  }, [showStageControlTrigger, stageControlOpen])
+  }, [showStageControlTrigger, showNarrowDrawerHandle, stageControlOpen])
 
   useEffect(() => {
     if (!state?.tablet?.running || !state.tablet.qrCodeDataUrl) {
@@ -2482,7 +3678,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   function isHeaderInteractiveTarget(target: EventTarget | null): boolean {
     return target instanceof Element &&
-      !!target.closest('button, a, input, select, textarea, [role="button"], [data-slot="select-trigger"], .window-controls')
+      !!target.closest('button, a, input, select, textarea, [role="button"], [data-slot="select-trigger"], .win, .nav-button')
   }
   function handleHeaderMouseDown(e: MouseEvent<HTMLElement>) {
     if (e.button !== 0 || e.detail > 1) return
@@ -2492,6 +3688,33 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   function handleHeaderDoubleClick(e: MouseEvent<HTMLElement>) {
     if (isHeaderInteractiveTarget(e.target)) return
     void run({ command: 'window.maximize', payload: {} })
+  }
+  function handleAppPointerDown(event: PointerEvent<HTMLDivElement>) {
+    const target = event.target
+    if (!(target instanceof Element) || target.closest('[data-sound-skip]')) return
+    if (target.closest('button:not(:disabled), [role="button"], .fy-book, .fy-card')) playUiSound('tap')
+  }
+  function toggleUiSound() {
+    const next = !soundEnabled
+    setUiSoundEnabled(next)
+    setSoundEnabled(next)
+    if (next) playUiSound('done')
+  }
+  function copyTabletLink() {
+    void run({ command: 'tablet.copy', payload: {} }).then(copied => {
+      if (!copied) return
+      setQrCopied(true)
+      if (qrCopiedTimerRef.current !== null) window.clearTimeout(qrCopiedTimerRef.current)
+      qrCopiedTimerRef.current = window.setTimeout(() => setQrCopied(false), 1400)
+    })
+  }
+  function choosePairAddress(address: string, row: number) {
+    const previous = state?.tablet?.selectedAddress ?? state?.tablet?.localUrl ?? ''
+    setPairAddress(address)
+    playUiSound('tap')
+    void run({ command: 'tablet.edit', payload: { operation: 'address', row, column: 0, desired: true } }).then(saved => {
+      if (!saved) setPairAddress(previous)
+    })
   }
   function navigate(id: 'library' | 'host' | 'settings') {
     setOptimisticPage(id)
@@ -2536,22 +3759,148 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const supported = currentModelObj?.supportedReasoningEfforts ?? []
   const selectedEffort = effort === 'default' || supported.includes(effort) ? effort : 'default'
   const modelLabel = currentModelObj ? cleanModelLabel(currentModelObj.label) : (model && model !== 'none' ? model : '未选模型')
-  const effortSuffix = effortShortLabels[selectedEffort]
+  const effortIndex = ['default', 'low', 'medium', 'high', 'xhigh'].indexOf(selectedEffort)
+  const effortLabel = selectedEffort === 'xhigh' ? '极限' : effortLabels[selectedEffort]
   const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
+  const startAction = state.session.actions.find(a => a.command === 'session.start')
+  const pairReady = !!startAction?.enabled
+  const pairTotalSeats = state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0
+  const seatCount = state.tablet?.joinedRoles.length ?? 0
+  const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => state.tablet?.roles?.[index]?.label ?? seatRoleName(index))
+  const seatDevices = new Map<string, string>()
+  for (const device of state.tablet?.devices ?? []) seatDevices.set(device.roleName, device.label)
+  const seatHint = pairReady
+    ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
+    : '同一个 Wi-Fi，平板扫左边的码'
+
+  const showPauseWorld = effectivePage === 'host' && (shellPaused || pauseRevealing)
+  const dimPhase = state.session.phases.find(p => p.isCurrent) ?? state.session.phases[0]
+  const dimTotalSeats = state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0
+  const dimSeatNames = Array.from({ length: dimTotalSeats }, (_, index) => state.tablet?.roles?.[index]?.label ?? seatRoleName(index))
+  const dimAdvance = state.session.actions.find(a => a.command === 'session.advance')
+  const dimRelease = state.session.actions.find(a => a.command === 'session.release')
 
   return (
+    <OverlayRootProvider value={overlayHost}>
     <TooltipProvider>
       <div
         className="app-shell fy-shell"
         data-testid="production-app"
+        ref={shellRef}
         data-theme={effectiveLight ? 'light' : 'dark'}
+        data-motion={appReducedMotion ? 'off' : 'on'}
+        onPointerDown={handleAppPointerDown}
         data-keyboard-open={keyboardOpen ? 'true' : undefined}
       >
-        <header className="app-bar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
-          <div className="fy-mark" aria-hidden="true">
-            <img src={logoUrl} alt="" />
+        <div className={'dg dg-local dg-pause-shell' + (showPauseWorld ? ' is-paused' : '') + (showPauseWorld && pauseRevealing ? ' resumed' : '')}>
+        {showPauseWorld && (
+          <div className="world-dim" aria-hidden="true">
+            <div className="bgx" />
+            <div className={'dg dg-local dg-bar' + narrowDrawerBarClass}>
+              <header className="app-bar topbar main-wrap">
+                <i className="logo" />
+                <nav className="app-nav">
+                  <b className="nav-button">剧本库</b>
+                  <b className="nav-button on">主持</b>
+                  <b className="nav-button">设置</b>
+                </nav>
+                <span className="ctr">{state.session.hasSession && state.session.title ? `${state.session.title}${state.session.label ? ` · ${state.session.label}` : ''}` : ''}</span>
+                <div className="app-actions">
+                  <span className="pill fy-pill">记录</span>
+                  <span className="pill fy-pill">{modelLabel} ⌄</span>
+                  <span className="pill fy-pill">恢复本局</span>
+                  {state.tablet?.running && state.tablet.qrCodeDataUrl && <span className="pill fy-pill">平板扫码</span>}
+                  <span className="pill">☼</span>
+                  <span className="win"><span>–</span><span>▢</span><span>✕</span></span>
+                </div>
+              </header>
+            </div>
+            <div className="app-main">
+              <div className="fy-host dg dg-local dg-host is-paused">
+                <div className="main-wrap">
+                  <div className="fy-host-main">
+                    <div className="fy-stage-wrap">
+                      {dimPhase && (
+                        <div className="phase fy-chapter">
+                          <div className="kick fy-chapter-k">第{cnCount(dimPhase.number)}环</div>
+                          <h2 className="ptitle disp">{dimPhase.title}</h2>
+                        </div>
+                      )}
+                      {state.tablet && (
+                        <aside className="ctrl glass">
+                          <h5><span>平板</span><span>{state.tablet.joinedRoles.length} / {dimTotalSeats}</span></h5>
+                          <div className="seats">
+                            {dimSeatNames.map(name => {
+                              const joined = state.tablet!.joinedRoles.includes(name)
+                              return <div key={name} className={'seat' + (joined ? '' : ' empty')}><i className="dot" />{joined ? name : '空位'}</div>
+                            })}
+                          </div>
+                          <h5><span>本环材料</span></h5>
+                          {state.session.pendingMaterials.map(item => (
+                            <div key={`dim-p-${item}`} className="mat"><span>{item}</span><span className="st wait">待发</span></div>
+                          ))}
+                          {state.session.releasedMaterials.map(item => (
+                            <div key={`dim-r-${item}`} className="mat"><span>{item}</span><span className="st sent">已发</span></div>
+                          ))}
+                          {dimRelease && <button type="button" className="cta press" disabled>{dimRelease.label}</button>}
+                        </aside>
+                      )}
+                      <div className="fy-composer-dock">
+                        <div className="dg dg-local dg-state">
+                          {/* 设计稿 #p4s3 冻结层的 .composer 是扁的一行：<span> + <i.ic> + <i.ic.send>，没有内层裹一层截行框。 */}
+                          <div className="composer glass">
+                            <span className="cmp-idle-hint">已暂停…</span>
+                            <span className="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg></span>
+                            <span className="ic send"><b style={{ width: 10, height: 10, borderRadius: '50%', background: 'currentColor', display: 'block' }} /></span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <nav className={'fy-timeline flow' + (state.session.phases.length <= 8 ? ' is-node-rail' : '')}>
+                    <div className="rail">
+                      <span className="track" />
+                      <span className="fill" style={{ width: `${Math.max(0, state.session.phases.findIndex(p => p.isCurrent)) / Math.max(1, state.session.phases.length - 1) * 100}%` }} />
+                      {state.session.phases.map((p, index) => {
+                        const curIdx = state.session.phases.findIndex(item => item.isCurrent)
+                        return (
+                          <div key={p.number} className={'node' + (p.isCurrent ? ' cur' : curIdx >= 0 && index < curIdx ? ' done' : '')}>
+                            <b />
+                            <span>{p.title}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    {dimAdvance && <button type="button" className="cta press" disabled>{dimAdvance.label}</button>}
+                  </nav>
+                </div>
+              </div>
+            </div>
           </div>
-          <nav className="app-nav" aria-label="主导航">
+        )}
+        {showPauseWorld && (
+          <section className="pause-ui" data-testid="pause-overlay" aria-label="本局已暂停">
+            <div className="pause-mark" aria-hidden="true">
+              <svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="var(--brass)" strokeWidth="2" strokeLinecap="round"><line x1="13" y1="9" x2="13" y2="27" /><line x1="23" y1="9" x2="23" y2="27" /></svg>
+            </div>
+            <div className="pause-label serif">已暂停</div>
+            <button
+              type="button"
+              className="cta press pause-resume"
+              disabled={!pauseResumeAction?.enabled}
+              onClick={() => void run({ command: 'session.pause-resume', payload: {} })}
+            >
+              恢复本局
+            </button>
+          </section>
+        )}
+        {showPauseWorld && pauseRevealing && <div className="restore-ring" aria-hidden="true" />}
+        <div className="world-live">
+        {!isP2Wizard && (
+        <div className={'dg dg-local dg-bar' + narrowDrawerBarClass}>
+        <header className="app-bar topbar main-wrap" data-testid="topbar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
+          <i className="logo" aria-hidden="true" />
+          <nav className="app-nav" aria-label="主导航" data-testid="topbar-nav">
             {([
               { id: 'library', label: '剧本库' },
               { id: 'host', label: '主持' },
@@ -2559,30 +3908,35 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             ] as const).map(({ id, label }) => {
               const active = effectivePage === id || (effectivePage === 'wizard' && id === 'library')
               return (
-                <Button
+                <b
                   key={id}
-                  variant={active ? 'secondary' : 'ghost'}
-                  className="nav-button"
+                  className={'nav-button' + (active ? ' on' : '')}
+                  role="button"
+                  tabIndex={0}
                   aria-current={effectivePage === id ? 'page' : undefined}
                   onClick={() => navigate(id)}
+                  onKeyDown={event => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return
+                    event.preventDefault()
+                    navigate(id)
+                  }}
                 >
                   {label}
-                </Button>
+                </b>
               )
             })}
           </nav>
+          <span className="ctr" data-testid="topbar-timer">{state.session.hasSession && state.session.title ? `${state.session.title}${state.session.label ? ` · ${state.session.label}` : ''}` : ''}</span>
           <div className="app-actions">
             {effectivePage === 'host' && (
               <>
-                {state.session.hasSession && state.session.title && (
-                  <span className="fy-session-meta">{state.session.title} · {state.session.label}</span>
-                )}
-                {state.session.hasSession && state.session.state !== 'Prepared' && (
+                {state.session.hasSession && !launchScreen && (
                   <>
                     <button
                       type="button"
-                      className={'fy-pill' + (logOpen ? ' is-active' : '')}
+                      className={'pill fy-pill' + (logOpen ? ' on is-active' : '')}
                       aria-pressed={logOpen}
+                      data-testid="topbar-record-pill"
                       onClick={() => setLogOpen(v => !v)}
                     >
                       记录
@@ -2590,7 +3944,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     {showStageControlTrigger && (
                       <button
                         type="button"
-                        className={'fy-pill' + (stageControlOpen ? ' is-active' : '')}
+                        className={'pill fy-pill' + (stageControlOpen ? ' on is-active' : '')}
                         aria-label={state.session.pendingMaterials.length > 0 ? `场控（${state.session.pendingMaterials.length} 项待发）` : '场控'}
                         aria-expanded={stageControlOpen}
                         onClick={() => setStageControlOpen(v => !v)}
@@ -2602,41 +3956,113 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         )}
                       </button>
                     )}
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button type="button" className="fy-pill fy-model-trigger" aria-label="模型与思考档位">
-                          <span>{effortSuffix ? `${modelLabel} · ${effortSuffix}` : modelLabel}</span>
-                          <ChevronDown size={13} />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="composer-model-menu">
-                        <DropdownMenuLabel>主持模型</DropdownMenuLabel>
-                        <DropdownMenuRadioGroup value={model || 'none'} onValueChange={v => { setModelOverride(v); setEffort('default') }}>
-                          <DropdownMenuRadioItem value="none">未选择模型</DropdownMenuRadioItem>
-                          {candidates.map(m => (
-                            <DropdownMenuRadioItem key={m.id} value={m.id}>
-                              {cleanModelLabel(m.label)}
-                            </DropdownMenuRadioItem>
+                    <div ref={modelMenuRef} className={'p3-model-anchor' + (modelMenuOpen ? ' open' : '')}>
+                      <button
+                        type="button"
+                        className={'pill mdl-btn fy-pill fy-model-trigger' + (modelMenuOpen ? ' on' : '')}
+                        data-testid="topbar-model-pill"
+                        aria-label="模型与思考档位"
+                        aria-expanded={modelMenuOpen}
+                        aria-haspopup="menu"
+                        title={`当前思考档位：${effortLabel}`}
+                        onClick={() => setModelMenuOpen(v => !v)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+                            e.preventDefault()
+                            setModelMenuOpen(v => !v)
+                          }
+                        }}
+                      >
+                        <span>{modelLabel}</span>
+                        <ChevronDown size={13} />
+                      </button>
+                      <div className={'mdl-pop glass' + (modelMenuOpen ? ' open' : '')} role="menu" aria-hidden={!modelMenuOpen}>
+                        <div className="mdl-sec"><span>主持模型</span><small /></div>
+                        <div className="mdl-list">
+                          {candidates.map(candidate => (
+                            <button
+                              key={candidate.id}
+                              type="button"
+                              role="menuitem"
+                              className={'mdl-opt press' + (model === candidate.id ? ' on' : '')}
+                              data-selected={model === candidate.id}
+                              tabIndex={modelMenuOpen ? 0 : -1}
+                              onClick={() => {
+                                setModelOverride(candidate.id)
+                                playUiSound('done')
+                              }}
+                            >
+                              <i aria-hidden="true" />
+                              <span>{cleanModelLabel(candidate.label)}</span>
+                              <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
+                            </button>
                           ))}
-                        </DropdownMenuRadioGroup>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuLabel>思考档位</DropdownMenuLabel>
-                        <DropdownMenuRadioGroup value={selectedEffort} onValueChange={v => setEffort(v as typeof effort)}>
-                          <DropdownMenuRadioItem value="default">默认</DropdownMenuRadioItem>
-                          {(['low', 'medium', 'high', 'xhigh'] as const).map(e => (
-                            <DropdownMenuRadioItem key={e} value={e} disabled={!supported.includes(e)}>
-                              {effortLabels[e]}
-                            </DropdownMenuRadioItem>
-                          ))}
-                        </DropdownMenuRadioGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                        </div>
+                        <div className="mdl-hr" />
+                        <div className="think-wrap">
+                          <div className="mdl-sec">
+                            <span>思考档位</span>
+                            <b className="p3-effort-value">{selectedEffort === 'xhigh' ? '极限' : effortLabels[selectedEffort]}</b>
+                          </div>
+                          <div className="think-track">
+                            <div className="think-rail">
+                              <div className="think-fill" style={{ '--v': effortIndex } as CSSProperties} />
+                            </div>
+                            <div className="think-ticks" aria-hidden="true">
+                              {['default', 'low', 'medium', 'high', 'xhigh'].map((value, index) => (
+                                <span key={value} className={index <= effortIndex ? 'lit' : undefined} />
+                              ))}
+                            </div>
+                            <input
+                              className="p3-effort-range"
+                              type="range"
+                              min="0"
+                              max="4"
+                              step="1"
+                              value={effortIndex}
+                              aria-label="思考档位"
+                              tabIndex={modelMenuOpen ? 0 : -1}
+                              onChange={event => {
+                                const options = ['default', 'low', 'medium', 'high', 'xhigh'] as const
+                                const requested = Number(event.currentTarget.value)
+                                const allowed = options.map((value, index) => ({ value, index }))
+                                  .filter(item => item.value === 'default' || supported.includes(item.value))
+                                const closest = allowed.reduce((best, item) => Math.abs(item.index - requested) < Math.abs(best.index - requested) ? item : best)
+                                setEffort(closest.value)
+                              }}
+                              onPointerUp={() => playUiSound('tap')}
+                            />
+                            <i className="think-knob" style={{ '--v': effortIndex } as CSSProperties} />
+                          </div>
+                          <div className="think-labs">
+                            {(['default', 'low', 'medium', 'high', 'xhigh'] as const).map(value => (
+                              <button
+                                key={value}
+                                type="button"
+                                disabled={value !== 'default' && !supported.includes(value)}
+                                className={'press' + (selectedEffort === value ? ' on' : '')}
+                                tabIndex={modelMenuOpen ? 0 : -1}
+                                onClick={() => setEffort(value)}
+                              >
+                                {value === 'xhigh' ? '极限' : effortLabels[value]}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </>
                 )}
-                {pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
+                {launchScreen && state.tablet?.running && (
+                  <button type="button" className="pill fy-pill" onClick={() => setQrOpen(true)}>
+                    平板扫码
+                  </button>
+                )}
+                {!launchScreen && pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
                   <button
                     type="button"
-                    className="fy-pill"
+                    className="pill fy-pill"
+                    data-testid="topbar-pause-pill"
                     disabled={!pauseResumeAction.enabled}
                     onClick={() => void run({ command: 'session.pause-resume', payload: {} })}
                   >
@@ -2649,7 +4075,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             {effectivePage === 'library' && (
               <button
                 type="button"
-                className="fy-pill fy-import-top"
+                className="pill fy-pill fy-import-top"
                 onClick={() => void run({ command: 'wizard.open', payload: {} })}
               >
                 导入剧本
@@ -2659,38 +4085,37 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             {effectivePage === 'wizard' && (
               <button
                 type="button"
-                className="fy-pill"
+                className="pill fy-pill"
                 onClick={() => void run({ command: 'wizard.cancel', payload: {} })}
               >
                 取消导入
               </button>
             )}
 
-            {state.tablet?.running && state.tablet.qrCodeDataUrl && (
+            {state.tablet?.running && state.tablet.qrCodeDataUrl && !(effectivePage === 'host' && launchScreen) && (
+              /* 设计稿 `all.src.html` L8053 `topbar()` 里所有胶囊一律纯文字（`<span class="pill">平板扫码</span>`，
+                 无图标），带图标会把胶囊撑到 99px（设计稿 78px）并把左侧 记录/Sonnet/暂停 整体右移。 */
               <button
                 type="button"
-                className="fy-pill"
+                className="pill fy-pill"
                 aria-label="平板扫码"
                 onClick={() => setQrOpen(true)}
               >
-                <QrCode size={13} />
-                <span>平板扫码</span>
+                平板扫码
               </button>
             )}
 
-            <Hint label="切换主题">
-              <Button variant="ghost" size="icon" aria-label="切换主题" onClick={toggleTheme}>
-                {effectiveLight ? <Moon size={16} /> : <Sun size={16} />}
-              </Button>
-            </Hint>
+            <button type="button" className="pill" aria-label="切换主题" title="切换主题" onClick={toggleTheme}>☼</button>
 
-            <div className="window-controls">
-              <Button variant="ghost" size="icon" aria-label="最小化" onClick={() => void run({ command: 'window.minimize', payload: {} })}><Minus size={14} /></Button>
-              <Button variant="ghost" size="icon" aria-label="最大化或还原" onClick={() => void run({ command: 'window.maximize', payload: {} })}><Maximize2 size={13} /></Button>
-              <Button variant="ghost" size="icon" className="window-close" aria-label="关闭" onClick={() => void run({ command: 'window.close', payload: {} })}><X size={14} /></Button>
-            </div>
+            <span className="win">
+              <button type="button" aria-label="最小化" onClick={() => void run({ command: 'window.minimize', payload: {} })}>–</button>
+              <button type="button" aria-label="最大化或还原" onClick={() => void run({ command: 'window.maximize', payload: {} })}>▢</button>
+              <button type="button" className="window-close" aria-label="关闭" onClick={() => void run({ command: 'window.close', payload: {} })}>✕</button>
+            </span>
           </div>
         </header>
+        </div>
+        )}
 
         {error && <p className="production-error" role="alert">{error}</p>}
 
@@ -2702,12 +4127,17 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               run={run}
               logOpen={logOpen}
               narrowDrawer={narrowDrawer}
+              showEdgeHandle={showNarrowDrawerHandle}
               stageControlOpen={stageControlOpen}
               setStageControlOpen={setStageControlOpen}
               model={model}
               effort={selectedEffort}
               spaceHeldRef={spaceHeldRef}
               pendingStopRef={pendingStopRef}
+              reducedMotion={appReducedMotion}
+              pauseRevealing={pauseRevealing}
+              enteredFromEmpty={enteredFromEmpty}
+              qrOpen={qrOpen}
               onOpenQr={() => setQrOpen(true)}
             />
           ) : effectivePage === 'settings' ? (
@@ -2716,52 +4146,98 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               run={run}
               effectiveLight={effectiveLight}
               onThemeChange={(light, save, onRejected) => commitThemeChange(light, save, onRejected)}
+              soundEnabled={soundEnabled}
+              onToggleUiSound={toggleUiSound}
             />
           ) : effectivePage === 'wizard' ? (
-            <ProductionWizard state={state} run={run} />
+            state.wizard?.step === 'Extracting' ? <ProductionWizard state={state} run={run} /> : <ProductionWizardP2 state={state} run={run} onOpenQr={() => setQrOpen(true)} />
           ) : (
             <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} />
           )}
         </main>
+        </div>
+        </div>
 
         {state.tablet?.running && state.tablet.qrCodeDataUrl && (
           <Dialog open={qrOpen} onOpenChange={setQrOpen}>
-            <DialogContent className="fy-qr-dialog" showCloseButton={false}>
-              <header className="sheet-header">
-                <DialogTitle>平板扫码连接</DialogTitle>
-                <DialogClose asChild>
-                  <Button variant="ghost" size="icon" aria-label="关闭扫码窗口"><X size={18} /></Button>
-                </DialogClose>
-              </header>
+            <DialogContent id={pairView === 'address' ? 'p5s1' : 'sD'} className={'fy-qr-dialog pane is-' + pairView} showCloseButton={false} data-testid={pairView === 'address' ? 'network-pane' : 'pairing-pane'}>
+              <DialogTitle className="sr-only">平板扫码连接</DialogTitle>
               <DialogDescription className="sr-only">用平板 App 扫描二维码连接本机局域网服务</DialogDescription>
               <div className="fy-qr-dialog-body">
-                <TabletQrCard tablet={state.tablet} size={240} />
-                {(state.tablet.addresses?.length ?? 0) > 1 && (
-                  <div className="fy-qr-addr-pick">
-                    <Choice
-                      label="选择局域网地址"
-                      value={state.tablet.selectedAddress ?? state.tablet.localUrl}
-                      options={state.tablet.addresses ?? [state.tablet.localUrl]}
-                      onChange={v => {
-                        const row = state.tablet?.addresses?.indexOf(v) ?? -1
-                        if (row >= 0) void run({ command: 'tablet.edit', payload: { operation: 'address', row, column: 0, desired: true } })
-                      }}
-                    />
+                <div className="fy-pair-qrbox qrbox">
+                  <div className={'fy-pair-qr qr' + (pairReady ? ' is-ready' : '')}>
+                    <TabletQrCard tablet={{ ...state.tablet, selectedAddress: pairAddress }} size={212} />
+                    <P5QrGrid address={pairAddress} />
+                  </div>
+                  <div className="fy-pair-url url" data-testid="pairing-url">
+                    <code data-testid="pairing-url-value">http://{p5AddressHost(pairAddress)}</code>
+                    <button type="button" className={'fy-pair-copy copy' + (qrCopied ? ' ok' : '')} data-testid="pairing-copy" onClick={copyTabletLink}>
+                      {qrCopied ? '已复制' : '复制'}
+                    </button>
+                  </div>
+                  {pairView === 'address'
+                    ? <div className="fy-pair-qrhint qrhint" data-testid="pairing-qr-hint">同一个局域网，平板扫上方二维码</div>
+                    : <button type="button" className="fy-pair-address-link" onClick={() => setPairView('address')}>选择本机地址</button>}
+                </div>
+                {pairView === 'address' ? (
+                  <div className="fy-pair-right right">
+                    <div className="rhead">
+                      <h3 className="disp" data-testid="network-title">选择本机地址</h3>
+                      <span>多网卡环境可手动切换</span>
+                    </div>
+                    <div className="p5-nics nics">
+                      {(state.tablet.addresses?.length ? state.tablet.addresses : [state.tablet.selectedAddress ?? state.tablet.localUrl]).map((address, index, addresses) => {
+                        const label = p5AddressLabel(address, index)
+                        const recommendedAddress = addresses.find(item => p5AddressLabel(item, addresses.indexOf(item)) === 'Wi-Fi') ?? addresses[0]
+                        const recommended = address === recommendedAddress
+                        const Icon = label === 'Wi-Fi' ? Wifi : label === '以太网' ? Monitor : Network
+                        return (
+                          <button key={address} type="button" className={'p5-nic nic' + (pairAddress === address ? ' sel' : '') + (label === '虚拟网卡' ? ' dim' : '')} data-testid={label === 'Wi-Fi' ? 'network-nic-wifi' : label === '以太网' ? 'network-nic-ethernet' : label === '虚拟网卡' ? 'network-nic-virtual' : undefined} onClick={() => choosePairAddress(address, index)} aria-pressed={pairAddress === address}>
+                            <span className="ico"><Icon size={18} strokeWidth={1.6} aria-hidden="true" /></span>
+                            <span className="meta"><span className="name">{label}{recommended && <span className="rec"><i />推荐</span>}</span><span className="ip">{p5AddressHost(address)}</span></span>
+                            <i className="dotr" />
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <div className="p5-pair-foot foot">
+                      <div className="p5-seat-dots seatsmini">
+                        <div className="dots">{Array.from({ length: pairTotalSeats }, (_, index) => <i key={index} className={index < state.tablet!.joinedRoles.length ? 'on' : ''} />)}</div>
+                        <span>已连 {state.tablet.joinedRoles.length} / {pairTotalSeats}</span>
+                      </div>
+                      <Button className="fy-pair-done" variant="outline" data-testid="network-done" onClick={() => setQrOpen(false)}>完成</Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="fy-pair-right">
+                    <div className="fy-pair-count cnt">
+                      <span key={seatCount} className="fy-pair-count-value">{seatCount}</span>
+                      <small> / {pairTotalSeats}</small>
+                    </div>
+                    <div className="fy-pair-hint hint" data-testid="pairing-hint">{seatHint}</div>
+                    <div className="fy-pair-slots slots">
+                      {seatNames.map(name => {
+                        const device = seatDevices.get(name)
+                        const joined = state.tablet!.joinedRoles.includes(name)
+                        return (
+                          <div key={name} className={'fy-pair-slot slot' + (joined ? ' is-on on' : '')} data-testid={`pairing-slot-${seatNames.indexOf(name) + 1}`}>
+                            <span className="fy-pair-av av" aria-hidden="true">{name.slice(0, 1)}</span>
+                            <span className="fy-pair-nm nm"><span>{name}</span><small>{joined ? device ?? '已接入' : ''}</small></span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <Button className={'fy-pair-start go' + (pairReady ? ' is-ready ready' : '')} variant="default" data-testid="pairing-cta" disabled={!pairReady || !startAction?.enabled} onClick={() => {
+                      if (startAction && isEmptyCommand(startAction.command)) void run({ command: 'session.start', payload: {} })
+                    }}>开始本局</Button>
                   </div>
                 )}
-                <p className="muted" style={{ textAlign: 'center', fontSize: 13 }}>
-                  请确保 iPad 与电脑连同一个 Wi-Fi，用平板端扫描上方二维码。
-                </p>
-                <div className="fy-qr-dialog-acts">
-                  <Button variant="outline" size="sm" onClick={() => void run({ command: 'tablet.copy', payload: {} })}>
-                    复制连接
-                  </Button>
-                </div>
               </div>
             </DialogContent>
           </Dialog>
         )}
       </div>
     </TooltipProvider>
+    </OverlayRootProvider>
   )
 }

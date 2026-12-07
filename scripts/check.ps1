@@ -71,6 +71,10 @@ try {
     $global:LASTEXITCODE = [int]($staleMagpie.Count -gt 0)
     Test-Step '说明文件里的 Magpie 残留'
 
+    # 比对专用外观开关（?parity= 刷分）只准减不准增，登记表 scripts/parity-flags-allow.json。
+    node scripts/check-parity-flags.mjs
+    Test-Step 'parity 开关只准减不准增'
+
     # 交接文件里的 main 指向必须是个真提交；落后 HEAD 只提示不拦，交接本来就是事后回填的。
     $handoffFile = Join-Path $repoRoot 'HANDOFF.md'
     if (Test-Path $handoffFile) {
@@ -101,7 +105,16 @@ try {
         $pkgChanges = @($staged | Where-Object { $_ -match '^apps/([^/]+)/package\.json$' })
         foreach ($pkg in $pkgChanges) {
             $lock = $pkg -replace 'package\.json$', 'package-lock.json'
-            if ((Test-Path $lock) -and ($staged -notcontains $lock)) {
+            # 只改 scripts 等字段时锁文件不会变；只有锁里记录的字段变了才要求一并提交。
+            $lockFields = 'name', 'version', 'dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'overrides'
+            $oldRev = if ($Since) { $Since } else { 'HEAD' }
+            $newRef = if ($Since) { "HEAD:$pkg" } else { ":$pkg" }
+            $oldJson = git show "${oldRev}:$pkg" 2>$null | Out-String | ConvertFrom-Json -ErrorAction SilentlyContinue
+            $newJson = git show $newRef 2>$null | Out-String | ConvertFrom-Json -ErrorAction SilentlyContinue
+            $lockRelevant = (-not $oldJson) -or (-not $newJson) -or (@($lockFields | Where-Object {
+                ($oldJson.$_ | ConvertTo-Json -Depth 5 -Compress) -ne ($newJson.$_ | ConvertTo-Json -Depth 5 -Compress)
+            }).Count -gt 0)
+            if ($lockRelevant -and (Test-Path $lock) -and ($staged -notcontains $lock)) {
                 Write-Host "依赖锁未同步：$pkg 已修改但 $lock 未一并提交"
                 $global:LASTEXITCODE = 1
                 Test-Step 'package-lock.json 同步检查'

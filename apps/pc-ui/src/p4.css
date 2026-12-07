@@ -1,0 +1,183 @@
+/* PC 主持台 p4：听写、语音胶囊、暂停、队列、窄窗抽屉与私密进度。
+ * 记录面板与场控面板的几何/配色已按设计稿原文搬进 design.generated.css（scripts/design-scope.json
+ * 的 p4s2 → .dg.is-logged、p4s4 → .dg.has-speaker-queue、p4s6/p4s7 → .dg.has-private-progress /
+ * .dg.has-private-audio），这里只留 app 补充元素（复制/重播小工具）。 */
+/* 记录条目里不再有复制/重播小按钮：设计稿 #p4s2 的 .log-item 只有 .log-who + 语音胶囊 + .log-p，
+   重播就是胶囊上的播放键（onReplay → host.replay）。 */
+
+.fy-audio-pill.is-waveform { height: 40px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: color-mix(in srgb, var(--ink) 10%, transparent); }
+.fy-audio-pill.is-waveform .fy-audio-pill-fill { display: none; }
+.fy-audio-pill.is-waveform .fy-audio-pill-row { gap: 10px; padding-inline: 8px 12px; }
+.fy-audio-pill.is-waveform .fy-audio-pill-btn { width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--brass) 22%, transparent); }
+.fy-audio-pill.is-waveform.is-playing .fy-audio-pill-btn { background: var(--brass); color: var(--on-brass); }
+.fy-audio-pill-wave { position: relative; display: block; flex: 1; min-width: 24px; height: 22px; overflow: hidden; }
+.fy-audio-pill-wave-base, .fy-audio-pill-wave-lit { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+.fy-audio-pill-wave-base i, .fy-audio-pill-wave-lit i { display: block; flex: 1 1 2px; max-width: 3px; min-width: 1px; border-radius: 2px; }
+.fy-audio-pill-wave-base i { background: color-mix(in srgb, var(--ink) 22%, transparent); }
+.fy-audio-pill-wave-lit i { background: var(--brass); box-shadow: 0 0 6px color-mix(in srgb, var(--brass) 55%, transparent); }
+.fy-audio-pill-wave-beam { position: absolute; top: 1px; bottom: 1px; width: 2px; border-radius: 2px; background: var(--brass); box-shadow: 0 0 10px 1px var(--brass); opacity: 0; transition: opacity var(--dur-250); }
+.fy-audio-pill.is-waveform.is-playing .fy-audio-pill-wave-beam { opacity: 1; }
+.fy-audio-pill.is-waveform:not(.has-audio-file).is-playing .fy-audio-pill-wave-lit { animation: p4ReplayWave var(--dur-2000) var(--ease-ease) infinite; }
+.fy-audio-pill.is-waveform:not(.has-audio-file).is-playing .fy-audio-pill-wave-beam { animation: p4ReplayBeam var(--dur-2000) var(--ease-ease) infinite; }
+@keyframes p4ReplayWave { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes p4ReplayBeam { from { left: 0%; } to { left: 100%; } }
+.fy-audio-pill.is-waveform .fy-audio-pill-title { display: none; }
+.fy-audio-pill.is-waveform.is-unavailable { opacity: .48; border-style: dashed; }
+.fy-audio-pill.is-waveform.is-unavailable .fy-audio-pill-btn { background: color-mix(in srgb, var(--ink) 8%, transparent); border-color: color-mix(in srgb, var(--ink) 14%, transparent); color: var(--ink3); cursor: default; }
+.fy-audio-pill.is-waveform.is-unavailable .fy-audio-pill-title { display: block; flex: none; color: var(--ink3); font-size: var(--fs-11); }
+.fy-audio-pill.is-waveform.is-unavailable .fy-audio-pill-clock { display: none; }
+.fy-audio-pill.is-waveform.is-unavailable .fy-audio-pill-wave-base i,
+.fy-audio-pill.is-waveform.is-unavailable .fy-audio-pill-wave-lit,
+.fy-audio-pill.is-waveform.is-unavailable .fy-audio-pill-wave-beam { display: none; }
+.fy-audio-pill.is-waveform.is-unavailable .fy-audio-pill-wave::after { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1.5px dashed color-mix(in srgb, var(--ink3) 68%, transparent); }
+.fy-audio-pill.is-waveform .fy-audio-pill-clock { font-size: var(--fs-11); color: var(--ink2); }
+.fy-audio-pill.is-waveform .fy-audio-pill-seek:focus-visible { outline-offset: -2px; }
+
+/* 暂停层：直接复用 design.generated.css 的 .dg.is-paused .world-dim / .world-live / .pause-ui / .restore-ring 原文。 */
+.dg.dg-local.dg-pause-shell {
+  position: static;
+  left: auto;
+  top: auto;
+  width: auto;
+  height: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: none;
+  transform: none;
+}
+.dg.dg-local.dg-pause-shell:not(.is-paused) > .world-live {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+.dg.dg-local.dg-pause-shell.is-paused > .world-live {
+  display: flex;
+  flex-direction: column;
+}
+.dg.dg-local.dg-pause-shell.is-paused > .world-dim {
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  background: var(--deep);
+}
+.dg.dg-local.dg-pause-shell.is-paused > .world-dim > .bgx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.dg.dg-local.dg-pause-shell.is-paused > .world-dim > .app-main {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+[data-slot=sheet-overlay] { background: color-mix(in srgb, var(--deep) 24%, transparent); backdrop-filter: blur(2px); }
+/* 顶栏保持可操作以便用场控胶囊收起抽屉；z-index 与设计稿 drawer 同层。 */
+.dg-bar.is-narrow-drawer.drawer-open { z-index: 8; }
+[data-slot=sheet-content].fy-control-sheet {
+  top: 64px;
+  right: 12px;
+  bottom: 88px;
+  height: auto;
+  width: min(320px, calc(100vw - 24px));
+  border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  backdrop-filter: blur(22px) saturate(1.3);
+  box-shadow: 0 18px 50px -18px var(--shade), inset 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
+  animation-duration: var(--dur-560);
+  animation-timing-function: cubic-bezier(.25, 1.25, .4, 1);
+}
+.fy-control-sheet .sheet-header { padding: 12px 18px 4px; border-bottom: 0; }
+.fy-control-sheet-body { gap: 10px; padding: 8px 18px 16px; }
+
+.fy-drawer .tablet-grants,
+.fy-control-sheet-body .tablet-grants { gap: 6px; }
+.fy-drawer .tablet-device-box,
+.fy-control-sheet-body .tablet-device-box { padding: 0; border: 0; background: transparent; }
+.fy-drawer .tablet-device-head,
+.fy-control-sheet-body .tablet-device-head,
+.fy-drawer .tablet-device-icon,
+.fy-control-sheet-body .tablet-device-icon,
+.fy-drawer .tablet-device-presence,
+.fy-control-sheet-body .tablet-device-presence,
+.fy-drawer .tablet-device-note,
+.fy-control-sheet-body .tablet-device-note { display: none; }
+.fy-drawer .tablet-device-row,
+.fy-control-sheet-body .tablet-device-row {
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.fy-drawer .tablet-device-main,
+.fy-control-sheet-body .tablet-device-main {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  line-height: 1.25;
+}
+.fy-drawer .tablet-device-label,
+.fy-control-sheet-body .tablet-device-label {
+  max-width: 100%;
+  font-size: var(--fs-12d5);
+  font-weight: var(--weight-500);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-drawer .tablet-device-role,
+.fy-control-sheet-body .tablet-device-role { font-size: var(--fs-11); }
+.fy-drawer .tablet-device-row .ui-button,
+.fy-control-sheet-body .tablet-device-row .ui-button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--fs-11);
+  flex: none;
+  white-space: nowrap;
+}
+.fy-drawer .fy-fold,
+.fy-control-sheet-body .fy-fold { padding: 8px 0 2px; }
+.fy-drawer .fy-fold-body,
+.fy-control-sheet-body .fy-fold-body { padding-top: 8px; gap: 6px; }
+.fy-drawer .production-wizard-row,
+.fy-control-sheet-body .production-wizard-row {
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ink) 7%, transparent);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.tablet-admin-badge { display: inline-flex; align-items: center; gap: 4px; color: var(--brass); font-size: var(--fs-10d5); white-space: nowrap; flex: none; }
+.tablet-admin-badge::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--brass); box-shadow: 0 0 6px var(--brass); }
+
+.fy-submission-materials { margin: 4px 0 0; color: var(--ink3); font-size: var(--fs-11); }
+.fy-submission-result { margin: 0; color: var(--ink2); font-size: var(--fs-12); }
+
+@media (prefers-reduced-motion: reduce) {
+  .fy-composer.p4-listening, .fy-audio-pill.is-waveform *, .pause-mark, .restore-ring, .world-live, .pause-ui,
+  .q-track, .q-av, .dots i, .pr-body, .pa-net * {
+    animation-duration: var(--dur-120) !important;
+    transition-duration: var(--dur-120) !important;
+  }
+}
+.app-shell[data-motion=off] .fy-composer.p4-listening,
+.app-shell[data-motion=off] .fy-audio-pill.is-waveform *,
+.app-shell[data-motion=off] .pause-mark,
+.app-shell[data-motion=off] .restore-ring,
+.app-shell[data-motion=off] .world-live,
+.app-shell[data-motion=off] .pause-ui,
+.app-shell[data-motion=off] .q-track,
+.app-shell[data-motion=off] .q-av,
+.app-shell[data-motion=off] .dots i,
+.app-shell[data-motion=off] .pr-body,
+.app-shell[data-motion=off] .pa-net * {
+  animation-duration: var(--dur-120) !important;
+  transition-duration: var(--dur-120) !important;
+}
