@@ -1,3 +1,2 @@
-.githooks/* text eol=lf
-*.mjs text eol=lf
-*.sh text eol=lf
+# 全仓库 LF：测试和脚本按 \n 解析源码（生成文件比对、shebang），CRLF 检出曾三次把它们搞坏。
+* text=auto eol=lf
