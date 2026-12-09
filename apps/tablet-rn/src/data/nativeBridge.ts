@@ -8,6 +8,8 @@ export interface PencilKitNativeModule {
   clearPage(sessionKey: string, roleId: string, pageKey?: string | null): Promise<void>;
   clearSession(keepSessionKey?: string | null): Promise<void>;
   preloadImages(urls: string[], deviceHeader?: string | null, secretHeader?: string | null): Promise<void>;
+  preloadDrawings?(sessionKey: string, roleId: string, pageKeys: string[]): Promise<void>;
+  resetZoom?(pageKey?: string | null): Promise<void>;
 }
 
 export interface RolePdfNativeModule {
@@ -118,6 +120,29 @@ export const PencilKitBridge = {
     if (!mod) return;
     try {
       await mod.preloadImages(urls, deviceHeader ?? null, secretHeader ?? null);
+    } catch {
+      // ignore
+    }
+  },
+  async preloadDrawings(
+    sessionKey: string,
+    roleId: string,
+    pageKeys: string[],
+  ): Promise<void> {
+    if (pageKeys.length === 0) return;
+    const mod = getNativePencilKitModule();
+    if (!mod?.preloadDrawings) return;
+    try {
+      await mod.preloadDrawings(sessionKey, roleId, pageKeys);
+    } catch {
+      // ignore
+    }
+  },
+  async resetZoom(pageKey?: string | null): Promise<void> {
+    const mod = getNativePencilKitModule();
+    if (!mod?.resetZoom) return;
+    try {
+      await mod.resetZoom(pageKey ?? null);
     } catch {
       // ignore
     }

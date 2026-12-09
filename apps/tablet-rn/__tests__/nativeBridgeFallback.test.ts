@@ -26,6 +26,8 @@ describe('原生模块可选加载与 Expo Go 安全降级', () => {
     await expect(PencilKitBridge.clearPage('s1', 'r1', 'role_1')).resolves.toBeUndefined();
     await expect(PencilKitBridge.clearSession('s1')).resolves.toBeUndefined();
     await expect(PencilKitBridge.preloadImages(['http://pc/1'])).resolves.toBeUndefined();
+    await expect(PencilKitBridge.preloadDrawings('s1', 'r1', ['role_1', 'role_2'])).resolves.toBeUndefined();
+    await expect(PencilKitBridge.resetZoom('role_1')).resolves.toBeUndefined();
   });
 });
 

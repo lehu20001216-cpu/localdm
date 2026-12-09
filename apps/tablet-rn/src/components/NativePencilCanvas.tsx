@@ -1,8 +1,9 @@
 import { requireNativeViewManager } from 'expo-modules-core';
-import React from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import React, { useState } from 'react';
+import { Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { ExpoImageSource } from '../data/fakeAssets';
+import { computeContainedPageRect, DEFAULT_PAGE_ASPECT } from '../data/inkGeometry';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import type { DraftPaperStyle, NightMode } from '../data/models';
 import type { InkStroke } from '../data/readerNotes';
@@ -25,6 +26,7 @@ export interface NativePencilCanvasProps {
   roleId: string;
   pageKey: string;
   imageUrl?: string | null;
+  placeholderUrl?: string | null;
   deviceHeader?: string | null;
   secretHeader?: string | null;
   backgroundStyle?: DraftPaperStyle | null;
@@ -36,6 +38,11 @@ export interface NativePencilCanvasProps {
   longPressEnabled?: boolean;
   dismissEnabled?: boolean;
   showToolPicker?: boolean;
+  interactive?: boolean;
+  contentFit?: 'cover' | 'contain';
+  aspectRatio?: number;
+  containerWidth?: number;
+  containerHeight?: number;
   placeholderSource?: ExpoImageSource | null;
   fallbackStrokes?: readonly InkStroke[];
   fallbackDraftStroke?: InkStroke | null;
@@ -50,13 +57,15 @@ export interface NativePencilCanvasProps {
 
 /**
  * 原生 PencilKit 画布（编译版 iPad 上只响应 Apple Pencil，手指管翻页与缩放）；
- * 在 Expo Go 或 Web 缺少原生模块时自动回落为普通图像 + SVG 笔迹叠加层，保证界面与手势可用。
+ * interactive=false 时切为轻量只读笔迹预览；
+ * 在 Expo Go 或 Web 缺少原生模块时自动回落为普通图像 + SVG 笔迹叠加层，并按 contentFit 严格对齐坐标系。
  */
 export function NativePencilCanvas({
   sessionKey,
   roleId,
   pageKey,
   imageUrl,
+  placeholderUrl,
   deviceHeader,
   secretHeader,
   backgroundStyle,
@@ -68,6 +77,11 @@ export function NativePencilCanvas({
   longPressEnabled = false,
   dismissEnabled = false,
   showToolPicker = false,
+  interactive = true,
+  contentFit = 'cover',
+  aspectRatio,
+  containerWidth = 0,
+  containerHeight = 0,
   placeholderSource,
   fallbackStrokes = [],
   fallbackDraftStroke = null,
@@ -80,15 +94,25 @@ export function NativePencilCanvas({
   onDismissDragEnd,
 }: NativePencilCanvasProps) {
   const palette = useTheme();
+  const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
+  const handleLayout = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    if (width > 1 && height > 1 && (Math.abs(width - boxSize.w) > 0.5 || Math.abs(height - boxSize.h) > 0.5)) {
+      setBoxSize({ w: width, h: height });
+    }
+  };
 
   if (NativePencilView) {
     const NativeComp = NativePencilView;
     return (
-      <View style={styles.fill}>
+      <View style={styles.fill} pointerEvents={interactive ? 'auto' : 'none'}>
         {placeholderSource ? (
           <NightFilterImage
             source={placeholderSource}
             nightMode={nightMode}
+            paperTone={paperTone}
+            contentFit={contentFit}
             style={StyleSheet.absoluteFill}
           />
         ) : null}
@@ -98,6 +122,7 @@ export function NativePencilCanvas({
           roleId={roleId}
           pageKey={pageKey}
           imageUrl={imageUrl ?? ''}
+          placeholderUrl={placeholderUrl ?? ''}
           deviceHeader={deviceHeader ?? ''}
           secretHeader={secretHeader ?? ''}
           backgroundStyle={backgroundStyle ?? ''}
@@ -107,6 +132,9 @@ export function NativePencilCanvas({
           longPressEnabled={longPressEnabled}
           dismissEnabled={dismissEnabled}
           showToolPicker={showToolPicker}
+          interactive={interactive}
+          contentFit={contentFit}
+          aspectRatio={aspectRatio ?? 0}
           onReady={() => onReady?.()}
           onZoomChanged={(e: { nativeEvent?: { zoomed?: boolean } }) =>
             onZoomChanged?.(e.nativeEvent?.zoomed === true)
@@ -125,7 +153,7 @@ export function NativePencilCanvas({
     );
   }
 
-  // Fallback：Expo Go / Web
+  // Fallback：Expo Go / Web / Android
   const strokes = fallbackDraftStroke ? [...fallbackStrokes, fallbackDraftStroke] : fallbackStrokes;
   const eraseCut = Math.min(100, Math.round(eraseProgress * 116));
   const eraseMaskStyle =
@@ -136,8 +164,29 @@ export function NativePencilCanvas({
         } as unknown as Record<string, unknown>)
       : null;
 
+  const resolvedW = boxSize.w > 1 ? boxSize.w : containerWidth;
+  const resolvedH = boxSize.h > 1 ? boxSize.h : containerHeight;
+  const containedRect =
+    !backgroundStyle && contentFit === 'contain' && resolvedW > 1 && resolvedH > 1
+      ? computeContainedPageRect(resolvedW, resolvedH, aspectRatio ?? DEFAULT_PAGE_ASPECT)
+      : null;
+
+  const svgContainerStyle = containedRect
+    ? {
+        position: 'absolute' as const,
+        left: containedRect.x,
+        top: containedRect.y,
+        width: containedRect.width,
+        height: containedRect.height,
+      }
+    : StyleSheet.absoluteFill;
+
   return (
-    <View style={styles.fill}>
+    <View
+      style={styles.fill}
+      pointerEvents={interactive ? 'auto' : 'none'}
+      onLayout={!backgroundStyle && contentFit === 'contain' ? handleLayout : undefined}
+    >
       {backgroundStyle ? (
         <DraftPaperPattern styleType={backgroundStyle} isDark={palette.isDark} />
       ) : placeholderSource ? (
@@ -145,7 +194,7 @@ export function NativePencilCanvas({
           source={placeholderSource}
           nightMode={nightMode}
           paperTone={paperTone}
-          contentFit="cover"
+          contentFit={contentFit}
           style={StyleSheet.absoluteFill}
         />
       ) : null}
@@ -153,7 +202,7 @@ export function NativePencilCanvas({
         <View
           pointerEvents="none"
           style={[
-            StyleSheet.absoluteFill,
+            svgContainerStyle,
             { opacity: Platform.OS !== 'web' ? Math.max(0, 1 - eraseProgress) : 1 },
             eraseMaskStyle as never,
           ]}

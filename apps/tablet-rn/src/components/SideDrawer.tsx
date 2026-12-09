@@ -9,8 +9,8 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { AppState } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
+import { setDrawerTab, toggleDrawerTab, type DrawerTab } from '../data/drawerTab';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, MOTION } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
@@ -23,31 +23,12 @@ import { APP_MOTION } from '../theme/appMotion';
 import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
-export type DrawerTab = 'note' | 'draft';
+export { setDrawerTab, toggleDrawerTab, type DrawerTab };
 
 const TABS: { value: DrawerTab; label: string }[] = [
   { value: 'note', label: '笔记' },
   { value: 'draft', label: '草稿' },
 ];
-
-export function setDrawerTab(app: AppState, tab: DrawerTab | null) {
-  const notes = app.readerNotes;
-  if (tab !== 'note' && notes.notebookVisible) notes.setNotebookVisible(false);
-  if ((tab === 'draft') !== app.scratchPanelOpen) app.toggleScratchPanel();
-  if (tab === 'note') {
-    if (notes.isBound) notes.setNotebookVisible(true);
-    else void app.bindReaderNotes().then(() => notes.setNotebookVisible(true));
-  }
-}
-
-export function toggleDrawerTab(app: AppState, tab: DrawerTab) {
-  const current: DrawerTab | null = app.readerNotes.notebookVisible
-    ? 'note'
-    : app.scratchPanelOpen
-      ? 'draft'
-      : null;
-  setDrawerTab(app, current === tab ? null : tab);
-}
 
 /**
  * 右侧浮起玻璃抽屉（t4s2 草稿 / t4s3 笔记）：
@@ -231,7 +212,7 @@ const styles = StyleSheet.create({
     top: 24,
     bottom: 24,
     right: 24,
-    zIndex: 30,
+    zIndex: 60,
   },
   glass: {
     flex: 1,

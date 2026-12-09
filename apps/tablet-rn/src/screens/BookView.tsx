@@ -2,7 +2,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ViewStyle } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   Extrapolation,
@@ -17,8 +17,13 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { AppIcon } from '../components/AppIcon';
 import { GlassSurface } from '../components/GlassSurface';
+import { HoldButton } from '../components/HoldButton';
+import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
+import { FallbackInkPad, PensBar } from '../components/PensBar';
+import { toggleDrawerTab } from '../data/drawerTab';
 import { useAppState } from '../data/AppStateContext';
 import {
   bookLayers,
@@ -28,8 +33,9 @@ import {
   darkenHex,
   limitBookPage,
 } from '../data/bookLayout';
+import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import { resolveImageSource } from '../data/fakeAssets';
-import { pageImageSource, prefetchAdjacentPages } from '../data/pageImages';
+import { pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, type Palette } from '../theme/tokens';
 import { AppState } from '../data/appState';
@@ -44,6 +50,22 @@ import { MotionView } from '../theme/cssMotion';
 import { useAppReducedMotion } from '../theme/motion';
 
 const FLIP_EASING = EASE.slide;
+const STYLUS_POINTER_TYPE = (PointerType as unknown as { STYLUS?: number } | undefined)?.STYLUS ?? 1;
+
+function attachStylusGuard<T>(gesture: T): T {
+  const candidate = gesture as T & {
+    onTouchesDown?: (cb: (e: { pointerType?: number }, mgr: { fail: () => void }) => void) => T;
+  };
+  if (typeof candidate.onTouchesDown === 'function') {
+    candidate.onTouchesDown((e, mgr) => {
+      'worklet';
+      if (e.pointerType === STYLUS_POINTER_TYPE) {
+        mgr.fail();
+      }
+    });
+  }
+  return gesture;
+}
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -75,12 +97,20 @@ export interface BookFaceProps {
   app: AppState;
   palette: Palette;
   spineProgress?: SharedValue<number>;
+  interactive?: boolean;
+  penDrawing?: boolean;
+  eraseProgress?: number;
+  pageWidth?: number;
+  pageHeight?: number;
+  onPagePress?: () => void;
+  onPencilTouch?: () => void;
+  onStrokeActivity?: (pageNum: number) => void;
 }
 
 /**
  * 书本单页内容层（对照 reader-book-anim.html）：
- * 已拆封直接渲染真实页图；未拆封保留真实页图并叠加高斯模糊与 0.68 压暗蒙版；
- * 当前聚焦页外侧画出 brassHi 3px（外扩 3px）边框。
+ * 已拆封直接渲染真实页图（角色本同时叠加 PencilKit / SVG 手写批注，interactive=false 时为轻量预览）；
+ * 未拆封保留真实页图并叠加高斯模糊与 0.68 压暗蒙版。
  */
 export function BookPageFace({
   pageNum,
@@ -92,6 +122,14 @@ export function BookPageFace({
   app,
   palette,
   spineProgress,
+  interactive = false,
+  penDrawing = false,
+  eraseProgress = 0,
+  pageWidth = 460,
+  pageHeight = 640,
+  onPagePress,
+  onPencilTouch,
+  onStrokeActivity,
 }: BookFaceProps) {
   const radius = Math.max(2, Math.round(5 * scale));
   const cornerStyle =
@@ -103,6 +141,9 @@ export function BookPageFace({
   const sealed = pageNum !== null && isRole && pageNum > opened;
   const paperBg = pageKind === 'truth' ? mixHex(palette.paper, palette.ink, 0.04) : palette.paper;
   const cnumColor = mixHex(palette.paperInk, palette.paper, 0.52);
+  const paperTone = app.paperTone ?? 'orig';
+  const resolvedNight = paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : app.night;
+  const pageUrl = pageNum !== null && !sealed ? pageImageUri(app, pageKind, pageNum) : null;
   const spineStyle = useAnimatedStyle(() => ({
     opacity: spineProgress
       ? interpolate(spineProgress.value, [0, 0.84, 1], [0, 0, 1], Extrapolation.CLAMP)
@@ -120,12 +161,48 @@ export function BookPageFace({
         ]}
       >
         {pageNum !== null && src ? (
-          <NightFilterImage
-            source={src}
-            nightMode={app.night}
-            contentFit="cover"
-            blurRadius={sealed ? (Platform.OS === 'ios' ? 12 : 7) : 0}
-            style={StyleSheet.absoluteFill}
+          isRole && !sealed ? (
+            <NativePencilCanvas
+              sessionKey={app.pencilSessionKey ?? 'default'}
+              roleId={app.pencilRoleKey ?? 'default'}
+              pageKey={`${pageKind}_${pageNum}`}
+              imageUrl={pageUrl}
+              deviceHeader={app.api?.device}
+              secretHeader={app.api?.secret}
+              nightMode={resolvedNight}
+              paperTone={paperTone}
+              eraseProgress={eraseProgress}
+              zoomEnabled={false}
+              tapEnabled={interactive && !penDrawing}
+              interactive={interactive}
+              contentFit="cover"
+              placeholderSource={src}
+              fallbackStrokes={app.readerNotes?.strokesFor?.(pageNum) ?? []}
+              fallbackDraftStroke={app.readerNotes?.draftFor?.(pageNum) ?? null}
+              onTap={onPagePress}
+              onPencilTouch={() => {
+                onStrokeActivity?.(pageNum);
+                onPencilTouch?.();
+              }}
+            />
+          ) : (
+            <NightFilterImage
+              source={src}
+              nightMode={app.night}
+              paperTone={paperTone}
+              contentFit="cover"
+              blurRadius={sealed ? (Platform.OS === 'ios' ? 12 : 7) : 0}
+              style={StyleSheet.absoluteFill}
+            />
+          )
+        ) : null}
+
+        {isRole && !sealed && pageNum !== null && interactive && penDrawing && (Platform.OS === 'web' || !isNativePencilKitAvailable()) ? (
+          <FallbackInkPad
+            pageNum={pageNum}
+            width={pageWidth}
+            height={pageHeight}
+            onStrokeActivity={onStrokeActivity}
           />
         ) : null}
 
@@ -565,6 +642,18 @@ export function BookView({
   const r = Math.max(2, Math.round(4 * s));
 
   const [flip, setFlip] = useState<FlipState | null>(null);
+  const [activeInkPage, setActiveInkPage] = useState<number>(page);
+  const [eraseProgress, setEraseProgress] = useState(0);
+  const [clearedTick, setClearedTick] = useState<Record<number, number>>({});
+  const nativePencilAvailable = isNativePencilKitAvailable();
+  const penBarOpen = Boolean(app.readerPenOpen);
+  const activeTool = app.readerNotes?.tool ?? 'off';
+  const penDrawingActive = isRole && penBarOpen && activeTool !== 'off';
+  const penDrawingSV = useSharedValue(penDrawingActive ? 1 : 0);
+  useEffect(() => {
+    penDrawingSV.value = penDrawingActive ? 1 : 0;
+  }, [penDrawingActive, penDrawingSV]);
+
   const leafDeg = useSharedValue(0);
   const bookDragX = useSharedValue(0);
   const shakeX = useSharedValue(0);
@@ -620,7 +709,7 @@ export function BookView({
     prevPair.current = next;
   }, [page, pageCount, leafDeg]);
 
-  // 预加载当前对开及相邻页（page - 1 / +1 / +2），消除翻页白屏闪烁
+  // 预加载当前对开及相邻页（page - 1 / +1 / +2）和原生笔迹，消除翻页白屏与加载延迟
   useEffect(() => {
     if (typeof prefetchAdjacentPages !== 'function') return;
     const pairNow = bookPair(page, pageCount);
@@ -633,6 +722,23 @@ export function BookView({
       (pairNow.right ?? page) + 1,
       (pairNow.right ?? page) + 2,
     ])).filter((n) => n >= 1 && n <= pageCount && (!isRole || n <= opened));
+    if (isRole) {
+      const drawingPages = Array.from(new Set([
+        page,
+        ...(pairNow.left ? [pairNow.left] : []),
+        ...(pairNow.right ? [pairNow.right] : []),
+        ...prefetchNums,
+      ]))
+        .filter((n) => n >= 1 && n <= pageCount && n <= opened)
+        .map((n) => `${pageKind}_${n}`);
+      if (drawingPages.length > 0) {
+        void PencilKitBridge.preloadDrawings(
+          app.pencilSessionKey ?? 'default',
+          app.pencilRoleKey ?? 'default',
+          drawingPages,
+        );
+      }
+    }
     return prefetchAdjacentPages(app, pageKind, prefetchNums, { scope: `book:${pageKind}` });
   }, [app, app.online, app.networkImageVersion, pageKind, page, pageCount, isRole, opened]);
 
@@ -657,48 +763,56 @@ export function BookView({
   };
 
   const pinchStarted = useSharedValue(0);
-  const pinch = Gesture.Pinch()
-    .onStart(() => {
-      'worklet';
-      pinchStarted.value = 0;
-    })
-    .onUpdate((e) => {
-      'worklet';
-      if (!morphProgressSV || !onLivePinchStart) return;
-      if (e.scale > 1.02) {
-        if (pinchStarted.value === 0) {
-          pinchStarted.value = 1;
-          runOnJS(onLivePinchStart)();
-        }
-        morphProgressSV.value = Math.max(0, Math.min(1, 1 - (e.scale - 1) / 1.35));
-      }
-    })
-    .onEnd((e) => {
-      'worklet';
-      if (pinchStarted.value === 1 && morphProgressSV && onLivePinchEnd) {
+  const pinch = attachStylusGuard(
+    Gesture.Pinch()
+      .onStart(() => {
+        'worklet';
         pinchStarted.value = 0;
-        const shouldExit = morphProgressSV.value < 0.72 || e.scale > 1.15 || e.velocity > 0.45;
-        runOnJS(onLivePinchEnd)(shouldExit);
-        return;
-      }
-      if (e.scale > 1.15) runOnJS(onExit)();
-    });
+      })
+      .onUpdate((e) => {
+        'worklet';
+        if (e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (!morphProgressSV || !onLivePinchStart) return;
+        if (e.scale > 1.02) {
+          if (pinchStarted.value === 0) {
+            pinchStarted.value = 1;
+            runOnJS(onLivePinchStart)();
+          }
+          morphProgressSV.value = Math.max(0, Math.min(1, 1 - (e.scale - 1) / 1.35));
+        }
+      })
+      .onEnd((e) => {
+        'worklet';
+        if (e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (pinchStarted.value === 1 && morphProgressSV && onLivePinchEnd) {
+          pinchStarted.value = 0;
+          const shouldExit = morphProgressSV.value < 0.72 || e.scale > 1.15 || e.velocity > 0.45;
+          runOnJS(onLivePinchEnd)(shouldExit);
+          return;
+        }
+        if (e.scale > 1.15) runOnJS(onExit)();
+      }),
+  );
 
-  const swipe = Gesture.Pan()
-    .activeOffsetX([-24, 24])
-    .failOffsetY([-18, 18])
-    .onUpdate((e) => {
-      'worklet';
-      bookDragX.value = Math.max(-120, Math.min(120, e.translationX * 0.42));
-    })
-    .onEnd((e) => {
-      'worklet';
-      bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
-      if (Math.abs(e.translationX) > 48 || Math.abs(e.velocityX) > 420) {
-        const step = e.translationX < 0 ? 2 : -2;
-        runOnJS(selectPage)(Math.max(1, Math.min(pageCount, page + step)));
-      }
-    });
+  const swipe = attachStylusGuard(
+    Gesture.Pan()
+      .activeOffsetX([-24, 24])
+      .failOffsetY([-18, 18])
+      .onUpdate((e) => {
+        'worklet';
+        if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
+        bookDragX.value = Math.max(-120, Math.min(120, e.translationX * 0.42));
+      })
+      .onEnd((e) => {
+        'worklet';
+        if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
+        bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
+        if (Math.abs(e.translationX) > 48 || Math.abs(e.velocityX) > 420) {
+          const step = e.translationX < 0 ? 2 : -2;
+          runOnJS(selectPage)(Math.max(1, Math.min(pageCount, page + step)));
+        }
+      }),
+  );
 
   const handleUnsealPage = (pageNum: number) => {
     if (!isRole || pageNum !== opened + 1) return;
@@ -812,6 +926,72 @@ export function BookView({
   const pair = bookPair(page, pageCount);
   const displayLeft = flip ? flip.baseLeft : pair.left;
   const displayRight = flip ? flip.baseRight : pair.right;
+  const leftOpened = displayLeft !== null && (!isRole || displayLeft <= opened);
+  const rightOpened = displayRight !== null && (!isRole || displayRight <= opened);
+  const resolvedInkPage =
+    activeInkPage === displayLeft && leftOpened && displayLeft !== null
+      ? displayLeft
+      : activeInkPage === displayRight && rightOpened && displayRight !== null
+        ? displayRight
+        : rightOpened && displayRight !== null
+          ? displayRight
+          : leftOpened && displayLeft !== null
+            ? displayLeft
+            : limitBookPage(page, opened, isRole);
+  const resolvedInkKey = `${pageKind}_${resolvedInkPage}`;
+  const pageIsCleared =
+    (clearedTick[resolvedInkPage] ?? 0) > 0 &&
+    (app.readerNotes?.strokesFor?.(resolvedInkPage)?.length ?? 0) === 0 &&
+    eraseProgress === 0;
+
+  const handleLeftPress = () => {
+    if (displayLeft === null || penDrawingActive) return;
+    const sealed = isRole && displayLeft > opened;
+    if (sealed) {
+      triggerShake();
+      return;
+    }
+    const target = Math.max(1, displayLeft - 2);
+    if (displayLeft > 1) {
+      selectPage(target);
+    } else {
+      onZoomPage?.(displayLeft);
+    }
+  };
+
+  const handleRightPress = () => {
+    if (displayRight === null || penDrawingActive) return;
+    const sealed = isRole && displayRight > opened;
+    if (sealed) {
+      triggerShake();
+      return;
+    }
+    const nextSpreadLeft = (displayRight ?? 0) + 1;
+    if (nextSpreadLeft <= (isRole ? opened : pageCount)) {
+      selectPage(nextSpreadLeft);
+    } else {
+      if (page !== displayRight) selectPage(displayRight);
+      onZoomPage?.(displayRight);
+    }
+  };
+
+  const handlePencilActivate = (touchedPage: number) => {
+    setActiveInkPage(touchedPage);
+    if (isRole && !penBarOpen) {
+      app.setReaderPenOpen?.(true);
+    }
+  };
+
+  const handleClearActivePage = () => {
+    setEraseProgress(0);
+    setClearedTick((prev) => ({ ...prev, [resolvedInkPage]: (prev[resolvedInkPage] ?? 0) + 1 }));
+    app.readerNotes?.clearPageStrokes?.(resolvedInkPage);
+    void PencilKitBridge.clearPage(
+      app.pencilSessionKey ?? 'default',
+      app.pencilRoleKey ?? 'default',
+      resolvedInkKey,
+    );
+  };
 
   return (
     <View style={styles.root}>
@@ -842,20 +1022,7 @@ export function BookView({
             onLongPress={() => {
               if (displayLeft !== null) handleUnsealPage(displayLeft);
             }}
-            onPress={() => {
-              if (displayLeft === null) return;
-              const sealed = isRole && displayLeft > opened;
-              if (sealed) {
-                triggerShake();
-                return;
-              }
-              const target = Math.max(1, displayLeft - 2);
-              if (displayLeft > 1) {
-                selectPage(target);
-              } else {
-                onZoomPage?.(displayLeft);
-              }
-            }}
+            onPress={handleLeftPress}
             style={[
               styles.pageContainer,
               displayLeft !== null ? styles.spageShadow : null,
@@ -881,6 +1048,16 @@ export function BookView({
               scale={s}
               app={app}
               palette={palette}
+              interactive={flip === null}
+              penDrawing={penDrawingActive}
+              eraseProgress={displayLeft === resolvedInkPage ? eraseProgress : 0}
+              pageWidth={metrics.pageWidth}
+              pageHeight={metrics.pageHeight}
+              onPagePress={handleLeftPress}
+              onPencilTouch={() => {
+                if (displayLeft !== null) handlePencilActivate(displayLeft);
+              }}
+              onStrokeActivity={(pNum) => setActiveInkPage(pNum)}
             />
           </Pressable>
 
@@ -891,21 +1068,7 @@ export function BookView({
             onLongPress={() => {
               if (displayRight !== null) handleUnsealPage(displayRight);
             }}
-            onPress={() => {
-              if (displayRight === null) return;
-              const sealed = isRole && displayRight > opened;
-              if (sealed) {
-                triggerShake();
-                return;
-              }
-              const nextSpreadLeft = (displayRight ?? 0) + 1;
-              if (nextSpreadLeft <= (isRole ? opened : pageCount)) {
-                selectPage(nextSpreadLeft);
-              } else {
-                if (page !== displayRight) selectPage(displayRight);
-                onZoomPage?.(displayRight);
-              }
-            }}
+            onPress={handleRightPress}
             style={[
               styles.pageContainer,
               displayRight !== null ? styles.spageShadow : null,
@@ -931,6 +1094,16 @@ export function BookView({
               scale={s}
               app={app}
               palette={palette}
+              interactive={flip === null}
+              penDrawing={penDrawingActive}
+              eraseProgress={displayRight === resolvedInkPage ? eraseProgress : 0}
+              pageWidth={metrics.pageWidth}
+              pageHeight={metrics.pageHeight}
+              onPagePress={handleRightPress}
+              onPencilTouch={() => {
+                if (displayRight !== null) handlePencilActivate(displayRight);
+              }}
+              onStrokeActivity={(pNum) => setActiveInkPage(pNum)}
             />
           </Pressable>
 
@@ -996,17 +1169,216 @@ export function BookView({
         </Animated.View>
       </GestureDetector>
 
-      {/* 右上「退出书页」退出按钮 */}
-      <Pressable
-        testID="book-exit-btn"
-        onPress={onExit}
-        style={[styles.closeBtnWrap, { top: closeTop }]}
-        accessibilityLabel="退出书页"
-      >
-        <GlassSurface borderRadius={19} style={styles.closeBtnPill}>
-          <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
-        </GlassSurface>
-      </Pressable>
+      {/* 右上角控制区：角色本含手写笔、全屏放大、笔记、草稿与退出书页 */}
+      <View style={[styles.topRightBar, { top: closeTop }]}>
+        {isRole ? (
+          <>
+            <Pressable
+              testID="book-pen-btn"
+              accessibilityRole="button"
+              accessibilityLabel={penBarOpen ? '收起手写笔工具' : '打开手写笔工具'}
+              accessibilityState={{ selected: penBarOpen }}
+              hitSlop={6}
+              onPress={() => {
+                playSfx('tap');
+                const next = !penBarOpen;
+                app.setReaderPenOpen?.(next);
+                if (nativePencilAvailable) {
+                  app.setPencilToolPickerVisible?.(next);
+                } else if (next && (app.readerNotes?.tool ?? 'off') === 'off') {
+                  app.readerNotes?.selectTool?.('pen');
+                }
+              }}
+            >
+              <GlassSurface
+                borderRadius={19}
+                tintColor={penBarOpen ? designAlpha(palette.brass, 0.22) : undefined}
+                style={[
+                  styles.toolIconPill,
+                  penBarOpen ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 } : null,
+                ]}
+              >
+                <AppIcon name="pen" size={16} color={penBarOpen ? palette.brass : palette.ink2} />
+              </GlassSurface>
+            </Pressable>
+            {onZoomPage ? (
+              <Pressable
+                testID="book-zoom-btn"
+                accessibilityRole="button"
+                accessibilityLabel={`全屏放大第 ${resolvedInkPage} 页`}
+                hitSlop={6}
+                onPress={() => {
+                  playSfx('tap');
+                  onZoomPage(resolvedInkPage);
+                }}
+              >
+                <GlassSurface borderRadius={19} style={styles.toolIconPill}>
+                  <AppIcon name="full" size={16} color={palette.ink2} />
+                </GlassSurface>
+              </Pressable>
+            ) : null}
+            <Pressable
+              testID="book-note-btn"
+              accessibilityRole="button"
+              accessibilityLabel="打开笔记"
+              accessibilityState={{ selected: Boolean(app.readerNotes?.notebookVisible) }}
+              hitSlop={6}
+              onPress={() => {
+                playSfx('tap');
+                toggleDrawerTab(app, 'note');
+              }}
+            >
+              <GlassSurface
+                borderRadius={19}
+                tintColor={app.readerNotes?.notebookVisible ? designAlpha(palette.brass, 0.22) : undefined}
+                style={[
+                  styles.toolIconPill,
+                  app.readerNotes?.notebookVisible ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 } : null,
+                ]}
+              >
+                <AppIcon name="note" size={16} color={app.readerNotes?.notebookVisible ? palette.brass : palette.ink2} />
+              </GlassSurface>
+            </Pressable>
+            <Pressable
+              testID="book-draft-btn"
+              accessibilityRole="button"
+              accessibilityLabel="打开草稿"
+              accessibilityState={{ selected: Boolean(app.scratchPanelOpen) }}
+              hitSlop={6}
+              onPress={() => {
+                playSfx('tap');
+                toggleDrawerTab(app, 'draft');
+              }}
+            >
+              <GlassSurface
+                borderRadius={19}
+                tintColor={app.scratchPanelOpen ? designAlpha(palette.brass, 0.22) : undefined}
+                style={[
+                  styles.toolIconPill,
+                  app.scratchPanelOpen ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 } : null,
+                ]}
+              >
+                <AppIcon name="draft" size={16} color={app.scratchPanelOpen ? palette.brass : palette.ink2} />
+              </GlassSurface>
+            </Pressable>
+          </>
+        ) : null}
+        <Pressable
+          testID="book-exit-btn"
+          accessibilityRole="button"
+          accessibilityLabel="退出书页"
+          hitSlop={6}
+          onPress={onExit}
+        >
+          <GlassSurface borderRadius={19} style={styles.closeBtnPill}>
+            <Text style={[styles.closeBtnText, { color: palette.ink2 }]}>退出书页</Text>
+          </GlassSurface>
+        </Pressable>
+      </View>
+
+      {/* 书本模式手写辅助栏（原生端提供撤销/重做/长按清空；非原生端提供完整 PensBar） */}
+      {isRole && penBarOpen ? (
+        nativePencilAvailable ? (
+          <View style={[styles.bookNativeBarWrap, { top: closeTop, left: 36 }]}>
+            <GlassSurface borderRadius={20} style={styles.bookNativeBarGlass}>
+              <View style={styles.bookNativeBarInner}>
+                {leftOpened && rightOpened && displayLeft !== null && displayRight !== null ? (
+                  <Pressable
+                    testID="book-ink-target-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel={`当前撤销与清空目标为第 ${resolvedInkPage} 页，点击切换左右页`}
+                    hitSlop={8}
+                    onPress={() => {
+                      playSfx('tap');
+                      setActiveInkPage(resolvedInkPage === displayLeft ? displayRight : displayLeft);
+                    }}
+                    style={[styles.bookPageBadge, { borderColor: palette.line }]}
+                  >
+                    <Text style={[styles.bookPageBadgeText, { color: palette.brass }, FONT.tabularNums]}>
+                      第 {resolvedInkPage} 页
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Text style={[styles.bookPageBadgeText, { color: palette.ink3 }, FONT.tabularNums]}>
+                    第 {resolvedInkPage} 页
+                  </Text>
+                )}
+                <Pressable
+                  testID="book-native-undo"
+                  accessibilityRole="button"
+                  accessibilityLabel={`撤销第 ${resolvedInkPage} 页笔画`}
+                  hitSlop={8}
+                  onPress={() => {
+                    playSfx('tap');
+                    void PencilKitBridge.undo(resolvedInkKey);
+                  }}
+                  style={styles.bookMiniIconHit}
+                >
+                  <AppIcon name="undo" size={16} color={palette.ink2} />
+                </Pressable>
+                <Pressable
+                  testID="book-native-redo"
+                  accessibilityRole="button"
+                  accessibilityLabel={`重做第 ${resolvedInkPage} 页笔画`}
+                  hitSlop={8}
+                  onPress={() => {
+                    playSfx('tap');
+                    void PencilKitBridge.redo(resolvedInkKey);
+                  }}
+                  style={styles.bookMiniIconHit}
+                >
+                  <AppIcon name="redo" size={16} color={palette.ink2} />
+                </Pressable>
+                <HoldButton
+                  testID="book-clear-ink-hold"
+                  variant="warn"
+                  durationMs={1100}
+                  height={32}
+                  borderRadius={16}
+                  label="清空本页"
+                  doneLabel="已清空"
+                  doneFillHidden
+                  isDone={pageIsCleared}
+                  onProgress={setEraseProgress}
+                  onComplete={handleClearActivePage}
+                  hitSlop={6}
+                  style={{ paddingLeft: 12, paddingRight: 12 }}
+                  textStyle={{ fontSize: 12 }}
+                />
+              </View>
+            </GlassSurface>
+          </View>
+        ) : (
+          <View style={[styles.bookPensWrap, { top: closeTop + 12, left: 24 }]}>
+            <PensBar
+              pageNum={resolvedInkPage}
+              pageKey={resolvedInkKey}
+              testIdPrefix="book-pen"
+              onStartDrawing={() =>
+                setClearedTick((prev) => ({ ...prev, [resolvedInkPage]: 0 }))
+              }
+            />
+            <View style={styles.bookClearWrap}>
+              <HoldButton
+                testID="book-clear-ink-hold"
+                variant="warn"
+                durationMs={1200}
+                height={40}
+                borderRadius={999}
+                label={`清空第 ${resolvedInkPage} 页`}
+                doneLabel="已清空"
+                doneFillHidden
+                isDone={pageIsCleared}
+                onProgress={setEraseProgress}
+                onComplete={handleClearActivePage}
+                leading={<AppIcon name="trash" size={14} color={pageIsCleared ? palette.ink3 : palette.warn} />}
+                style={{ paddingLeft: 12, paddingRight: 14 }}
+                textStyle={{ fontSize: 12 }}
+              />
+            </View>
+          </View>
+        )
+      ) : null}
 
       {/* 底部 600x52 液态玻璃页点拖拽条 + 悬浮页码 #tip */}
       <GestureDetector gesture={dotsGesture}>
@@ -1117,10 +1489,19 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     backfaceVisibility: 'hidden',
   },
-  closeBtnWrap: {
+  topRightBar: {
     position: 'absolute',
     right: 36,
     zIndex: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  toolIconPill: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   closeBtnPill: {
     height: 38,
@@ -1133,6 +1514,44 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     flexShrink: 0,
+  },
+  bookNativeBarWrap: {
+    position: 'absolute',
+    zIndex: 50,
+  },
+  bookNativeBarGlass: {
+    height: 40,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
+  },
+  bookNativeBarInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  bookPageBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  bookPageBadgeText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  bookMiniIconHit: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bookPensWrap: {
+    position: 'absolute',
+    zIndex: 50,
+    alignItems: 'flex-start',
+  },
+  bookClearWrap: {
+    marginTop: 10,
   },
   tipWrap: {
     position: 'absolute',
