@@ -36,7 +36,7 @@ import { NightFilterImage } from '../components/NightFilterImage';
 import { SingleSideCardCover } from '../components/SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
-import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
+import { cardImageSource, isCardFaceVisible, prefetchCardImages } from '../data/pageImages';
 import { cardFrontAspectRatio, type ClueCard } from '../data/models';
 import { getPref, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
@@ -314,15 +314,12 @@ export function CardsScreen() {
     }
   }, [selectedIndex, grid, position]);
   useEffect(() => {
-    if (selectedIndex < 0) return;
-    const sources = visibleCards
-      .slice(Math.max(0, selectedIndex - 4), Math.min(visibleCards.length, selectedIndex + 5))
-      .map((card) => cardImageSource(app, card.cardId, 'front'))
-      .filter((source) => source.kind === 'uri' && source.uri);
-    const uris = sources.map((source) => source.uri!);
-    const headers = sources.find((source) => source.headers)?.headers;
-    if (uris.length) void Image.prefetch(uris, { cachePolicy: 'memory-disk', ...(headers ? { headers } : {}) });
-  }, [selectedIndex, visibleCards, app]);
+    if (selectedIndex < 0 || typeof prefetchCardImages !== 'function') return;
+    const targets = visibleCards
+      .slice(Math.max(0, selectedIndex - 2), Math.min(visibleCards.length, selectedIndex + 3))
+      .map((card) => ({ cardId: card.cardId, side: 'front' as const }));
+    return prefetchCardImages(app, targets, { scope: 'cards:wall' });
+  }, [selectedIndex, visibleCards, app, app.online, app.networkImageVersion]);
   useEffect(() => {
     const c = visibleCards[selectedIndex];
     if (!c || grid) return;

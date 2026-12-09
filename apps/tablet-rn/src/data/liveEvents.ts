@@ -1,3 +1,5 @@
+import { computeJitteredBackoffMs } from './api';
+
 export interface LiveEventPayload {
   type: string;
   data: string;
@@ -17,8 +19,14 @@ export type LiveEventsConnector = (
   text?: () => Promise<string>;
 }>;
 
+export interface LiveEventsOptions {
+  rng?: () => number;
+  baseReconnectMs?: number;
+  maxReconnectMs?: number;
+}
+
 /**
- * 独立 SSE 连接，断开时通知调用方启用 2 秒轮询；重新连接沿用事件编号 Last-Event-ID。
+ * 独立 SSE 连接，断开时通知调用方启用 2 秒轮询；重新连接沿用事件编号 Last-Event-ID 与随机抖动退避。
  */
 export class LiveEvents {
   private closed = false;
@@ -28,10 +36,19 @@ export class LiveEvents {
   private activeXhr: XMLHttpRequest | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectResolve: (() => void) | null = null;
+  private reconnectAttempt = 0;
+  private _lastReconnectDelayMs = 0;
   private readonly base: string;
+  private readonly rng: () => number;
+  private readonly baseReconnectMs: number;
+  private readonly maxReconnectMs: number;
 
   get isConnected(): boolean {
     return this.connected && !this.closed;
+  }
+
+  get lastReconnectDelayMs(): number {
+    return this._lastReconnectDelayMs;
   }
 
   constructor(
@@ -42,8 +59,12 @@ export class LiveEvents {
     private readonly onEvent: (event?: LiveEventPayload) => void,
     private readonly secret?: string | null,
     private readonly connector?: LiveEventsConnector,
+    options?: LiveEventsOptions,
   ) {
     this.base = base.endsWith('/') ? base : `${base}/`;
+    this.rng = options?.rng ?? Math.random;
+    this.baseReconnectMs = options?.baseReconnectMs ?? 1000;
+    this.maxReconnectMs = options?.maxReconnectMs ?? 10000;
   }
 
   start(): void {
@@ -106,13 +127,21 @@ export class LiveEvents {
         }
       }
       if (!this.closed) {
+        this.reconnectAttempt += 1;
+        const delayMs = computeJitteredBackoffMs({
+          attempt: this.reconnectAttempt,
+          baseMs: this.baseReconnectMs,
+          maxMs: this.maxReconnectMs,
+          rng: this.rng,
+        });
+        this._lastReconnectDelayMs = delayMs;
         await new Promise<void>((r) => {
           this.reconnectResolve = r;
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
             this.reconnectResolve = null;
             r();
-          }, 2000);
+          }, delayMs);
         });
       }
     }
@@ -139,6 +168,7 @@ export class LiveEvents {
     }
     if (this.closed) return;
     this.connected = true;
+    this.reconnectAttempt = 0;
     this.onConnected();
     this.onEvent();
 
@@ -262,6 +292,7 @@ export class LiveEvents {
           connectedNotified = true;
           if (!this.closed) {
             this.connected = true;
+            this.reconnectAttempt = 0;
             this.onConnected();
             this.onEvent();
           }

@@ -633,7 +633,7 @@ export function BookView({
       (pairNow.right ?? page) + 1,
       (pairNow.right ?? page) + 2,
     ])).filter((n) => n >= 1 && n <= pageCount && (!isRole || n <= opened));
-    prefetchAdjacentPages(app, pageKind, prefetchNums);
+    return prefetchAdjacentPages(app, pageKind, prefetchNums, { scope: `book:${pageKind}` });
   }, [app, app.online, app.networkImageVersion, pageKind, page, pageCount, isRole, opened]);
 
   const triggerShake = () => {

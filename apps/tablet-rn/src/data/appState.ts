@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import {
   type CardInspectSource,
   classifyLinkFailure,
+  computeJitteredBackoffMs,
   describeLinkFailure,
   type FetchLike,
   type LinkFailure,
@@ -9,6 +10,7 @@ import {
   TabletApi,
   TabletApiError,
 } from './api';
+import { isAbortError, sharedImageLoadScheduler } from './imageLoadScheduler';
 import {
   getAvailableDiskSpace,
   OfflineReaderCache,
@@ -315,6 +317,44 @@ function mergePrivateMessages(current: readonly PrivateMessage[], incoming: read
   return Array.from(bySequence.values()).sort((a, b) => a.sequence - b.sequence);
 }
 
+function mergePublicMessages(
+  current: readonly PublicMessage[],
+  incoming: readonly PublicMessage[],
+): { merged: PublicMessage[]; addedCount: number; changed: boolean } {
+  if (incoming.length === 0) {
+    return { merged: current as PublicMessage[], addedCount: 0, changed: false };
+  }
+  const bySequence = new Map<number, PublicMessage>();
+  for (const message of current) bySequence.set(message.sequence, message);
+  let addedCount = 0;
+  let changed = false;
+  for (const message of incoming) {
+    const prev = bySequence.get(message.sequence);
+    if (!prev) {
+      addedCount += 1;
+      changed = true;
+      bySequence.set(message.sequence, message);
+    } else if (
+      prev.text !== message.text ||
+      prev.author !== message.author ||
+      prev.kind !== message.kind ||
+      prev.pending !== message.pending ||
+      prev.settled !== message.settled ||
+      !blocksEqual(prev.blocks, message.blocks)
+    ) {
+      changed = true;
+      bySequence.set(message.sequence, message);
+    }
+  }
+  if (!changed) {
+    return { merged: current as PublicMessage[], addedCount: 0, changed: false };
+  }
+  const merged = Array.from(bySequence.values()).sort((a, b) => a.sequence - b.sequence);
+  return { merged, addedCount, changed: true };
+}
+
+export type ConnectionHealth = 'online' | 'suspected' | 'offline';
+
 function newRandomHex32(): string {
   let out = '';
   for (let i = 0; i < 32; i++) {
@@ -425,12 +465,27 @@ export class AppState {
   paperTone: 'orig' | 'eye' | 'dark' = 'orig';
   flipMode: 'slide' | 'tap' = 'slide';
 
-  online = true;
+  private _connectionHealth: ConnectionHealth = 'online';
+  consecutiveControlFailures = 0;
+  disconnectCount = 0;
+  lastRetryDelayMs = 0;
   reconnectAttempt = 0;
   debugLastPollError: unknown = null;
   hostSpeaking = false;
   hostBusy = false;
   linkFailure: LinkFailure | null = null;
+
+  get connectionHealth(): ConnectionHealth {
+    return this._connectionHealth;
+  }
+
+  get online(): boolean {
+    return this._connectionHealth !== 'offline';
+  }
+
+  set online(value: boolean) {
+    this._connectionHealth = value ? 'online' : 'offline';
+  }
 
   get disconnectReason(): string | null {
     if (this.online) return null;
@@ -557,6 +612,7 @@ export class AppState {
   private liveRefreshPending = false;
   private sseConnected = false;
   private poller: ReturnType<typeof setInterval> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private pollIntervalMs = AppState.pollEveryMs;
   private connectToken = 0;
   private pollingForToken: number | null = null;
@@ -565,6 +621,7 @@ export class AppState {
   private readonly listeners = new Set<() => void>();
   private fetchFactory: (() => FetchLike | undefined) | null = null;
   private liveConnector: LiveEventsConnector | undefined;
+  private rng: () => number = Math.random;
   private _version = 0;
 
   get isSseConnected(): boolean {
@@ -593,9 +650,127 @@ export class AppState {
     }
   }
 
-  setTestTransport(opts: { fetchFn?: FetchLike; liveConnector?: LiveEventsConnector }): void {
+  setTestTransport(opts: { fetchFn?: FetchLike; liveConnector?: LiveEventsConnector; rng?: () => number }): void {
     this.fetchFactory = () => opts.fetchFn;
     this.liveConnector = opts.liveConnector;
+    if (opts.rng) {
+      this.rng = opts.rng;
+    }
+  }
+
+  setResilienceOptions(opts: { rng?: () => number }): void {
+    if (opts.rng) {
+      this.rng = opts.rng;
+    }
+  }
+
+  computeReconnectDelayMs(attempt = this.reconnectAttempt, health: ConnectionHealth = this._connectionHealth): number {
+    if (health === 'suspected') {
+      return computeJitteredBackoffMs({
+        attempt: Math.max(1, attempt),
+        baseMs: 350,
+        maxMs: 1200,
+        rng: this.rng,
+      });
+    }
+    return computeJitteredBackoffMs({
+      attempt: Math.max(1, attempt),
+      baseMs: 500,
+      maxMs: 8000,
+      rng: this.rng,
+    });
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  private scheduleControlRetry(api: TabletApi): void {
+    this.clearRetryTimer();
+    if (this.api !== api || this.stage === 'connect') return;
+    const delayMs = this.computeReconnectDelayMs(this.reconnectAttempt, this._connectionHealth);
+    this.lastRetryDelayMs = delayMs;
+    const expectedToken = this.connectToken;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.api === api && this.connectToken === expectedToken && this.stage !== 'connect') {
+        void this.poll();
+      }
+    }, delayMs);
+  }
+
+  private recordControlFailure(error: unknown, api: TabletApi): void {
+    this.debugLastPollError = error;
+    this.linkFailure = classifyLinkFailure(error);
+    this.reconnectAttempt += 1;
+    this.consecutiveControlFailures += 1;
+    const wasOnline = this.online;
+    if (this._connectionHealth !== 'offline') {
+      if (this.consecutiveControlFailures >= 3) {
+        this._connectionHealth = 'offline';
+        this.disconnectCount += 1;
+        this.readerCache.cancel();
+        sharedImageLoadScheduler.cancelScope('cache-prepare');
+      } else {
+        this._connectionHealth = 'suspected';
+      }
+    }
+    this.notify();
+    let activeApi = api;
+    if (
+      this.reconnectAttempt >= 2 &&
+      this.reconnectAttempt % 3 === 2 &&
+      this.serverAddress.length > 0 &&
+      api === this.api
+    ) {
+      const rotated = new TabletApi(
+        api.base,
+        api.device,
+        this.fetchFactory?.() ?? null,
+        api.secret,
+      );
+      this.api = rotated;
+      api.close();
+      ++this.connectToken;
+      activeApi = rotated;
+    }
+    if (wasOnline || this.poller !== null || this.stage !== 'connect') {
+      this.scheduleControlRetry(activeApi);
+    }
+  }
+
+  async ping(): Promise<boolean> {
+    const api = this.api;
+    const token = this.connectToken;
+    if (!api) return false;
+    try {
+      const response = await api.ping(3000);
+      if (token !== this.connectToken || api !== this.api) return false;
+      if (response.status === 404) {
+        return this.online;
+      }
+      if (response.status >= 500 || response.status === 0) {
+        throw new TabletApiError('other', `ping ${response.status}`);
+      }
+      const prevHealth = this._connectionHealth;
+      this.linkFailure = null;
+      this.reconnectAttempt = 0;
+      this.consecutiveControlFailures = 0;
+      this.debugLastPollError = null;
+      this.clearRetryTimer();
+      this._connectionHealth = 'online';
+      if (prevHealth !== 'online') {
+        this.notify();
+      }
+      return true;
+    } catch (error) {
+      if (token !== this.connectToken || api !== this.api) return false;
+      this.recordControlFailure(error, api);
+      return false;
+    }
   }
 
   get sessionId(): string | null {
@@ -868,22 +1043,191 @@ export class AppState {
     }
   }
 
+  private scheduleLiveRefresh(): void {
+    if (this.pollingForToken === this.connectToken) {
+      this.liveRefreshPending = true;
+    } else {
+      void this.poll();
+    }
+  }
+
   private onLiveEvent = (event?: LiveEventPayload): void => {
-    if (event?.type === 'whisper' && event.data && this.stage === 'inGame' && this.myRoleId) {
+    if (event?.data) {
       try {
         const decoded: unknown = JSON.parse(event.data);
-        if (isRecord(decoded) && decoded.type === 'whisper') {
-          const parsed = parsePrivateMessage(decoded.message);
-          if (parsed) {
-            const existed = this.whisperMessages.some((m) => m.sequence === parsed.sequence);
-            const merged = mergePrivateMessages(this.whisperMessages, [parsed]);
-            if (!privateMessagesEqual(this.whisperMessages, merged)) {
-              this.whisperMessages = merged;
-              if (!existed && this.section !== 'whisper' && parsed.role === 'assistant') {
-                this.unreadWhisper += 1;
-              }
-              this.notify();
+        if (isRecord(decoded)) {
+          const sessionMismatch =
+            typeof decoded.sessionId === 'string' &&
+            this._sessionId !== null &&
+            decoded.sessionId !== this._sessionId;
+          const generationMismatch =
+            typeof decoded.generation === 'number' &&
+            this._generation !== null &&
+            decoded.generation !== this._generation;
+          if (decoded.resyncRequired === true || sessionMismatch || generationMismatch) {
+            this.scheduleLiveRefresh();
+            return;
+          }
+
+          let handledInline = false;
+          let needsFallbackPoll = false;
+          let dirty = false;
+
+          const eventType = event.type || '';
+          const payloadType = typeof decoded.type === 'string' ? decoded.type : '';
+          const isWhisperPayload =
+            (eventType === 'whisper' || payloadType === 'whisper') &&
+            this.stage === 'inGame' &&
+            Boolean(this.myRoleId);
+
+          if (isWhisperPayload) {
+            if (typeof decoded.roleId === 'string' && decoded.roleId !== this.myRoleId) {
+              return;
             }
+            const rawWhisperList = Array.isArray(decoded.messages)
+              ? decoded.messages
+              : decoded.message
+                ? [decoded.message]
+                : decoded.whisper
+                  ? [decoded.whisper]
+                  : [];
+            const incomingWhispers = parsePrivateMessages(rawWhisperList);
+            if (incomingWhispers.length > 0) {
+              const existingSeqs = new Set(this.whisperMessages.map((m) => m.sequence));
+              const merged = mergePrivateMessages(this.whisperMessages, incomingWhispers);
+              if (!privateMessagesEqual(this.whisperMessages, merged)) {
+                this.whisperMessages = merged;
+                if (this.section !== 'whisper') {
+                  for (const msg of incomingWhispers) {
+                    if (!existingSeqs.has(msg.sequence) && msg.role === 'assistant') {
+                      this.unreadWhisper += 1;
+                    }
+                  }
+                }
+                dirty = true;
+              }
+              handledInline = true;
+            }
+          }
+
+          const hasPublicShape =
+            !isWhisperPayload &&
+            this.stage === 'inGame' &&
+            (eventType === 'message' ||
+              eventType === 'public' ||
+              eventType === 'chat' ||
+              payloadType === 'message' ||
+              payloadType === 'public' ||
+              payloadType === 'public_message' ||
+              payloadType === 'chat' ||
+              Array.isArray(decoded.messages) ||
+              isRecord(decoded.message) ||
+              isRecord(decoded.publicMessage) ||
+              (typeof decoded.sequence === 'number' && typeof decoded.text === 'string'));
+
+          if (hasPublicShape) {
+            const rawMessages: Array<Record<string, unknown>> = [];
+            if (Array.isArray(decoded.messages)) {
+              for (const item of decoded.messages) {
+                if (isRecord(item)) rawMessages.push(item);
+              }
+            } else if (isRecord(decoded.message)) {
+              rawMessages.push(decoded.message);
+            } else if (isRecord(decoded.publicMessage)) {
+              rawMessages.push(decoded.publicMessage);
+            } else if (typeof decoded.sequence === 'number' && typeof decoded.text === 'string') {
+              rawMessages.push(decoded);
+            }
+            const incomingPublic = rawMessages
+              .map((m) => parsePublicMessage(m))
+              .filter((m) => m.sequence > 0)
+              .sort((a, b) => a.sequence - b.sequence);
+            if (incomingPublic.length > 0) {
+              const firstSeq = incomingPublic[0]!.sequence;
+              if (this.nextSequence > 0 && firstSeq > this.nextSequence + 1) {
+                needsFallbackPoll = true;
+              }
+              const { merged, addedCount, changed } = mergePublicMessages(this.messages, incomingPublic);
+              if (changed) {
+                this.messages = merged;
+                if (this.section !== 'talk' && addedCount > 0) {
+                  this.unreadTalk += addedCount;
+                }
+                dirty = true;
+              }
+              const maxSeq = incomingPublic[incomingPublic.length - 1]!.sequence;
+              const explicitNext =
+                typeof decoded.nextSequence === 'number' && Number.isFinite(decoded.nextSequence)
+                  ? Math.trunc(decoded.nextSequence)
+                  : 0;
+              if (!needsFallbackPoll) {
+                const candidateSeq = Math.max(maxSeq, explicitNext);
+                if (candidateSeq > this.nextSequence) {
+                  this.nextSequence = candidateSeq;
+                }
+              }
+              handledInline = true;
+            }
+          }
+
+          if (isRecord(decoded.host)) {
+            if (typeof decoded.host.busy === 'boolean' && this.hostBusy !== decoded.host.busy) {
+              this.hostBusy = decoded.host.busy;
+              dirty = true;
+            }
+            if (typeof decoded.host.speaking === 'boolean' && this.hostSpeaking !== decoded.host.speaking) {
+              this.hostSpeaking = decoded.host.speaking;
+              dirty = true;
+            }
+            handledInline = true;
+          }
+
+          if (this.stage === 'inGame' && isRecord(decoded.ui)) {
+            const nextUi = parseTableUi(decoded.ui);
+            const uiMatchesSession =
+              (!nextUi.sessionId || this._sessionId === null || nextUi.sessionId === this._sessionId) &&
+              (this._generation === null || nextUi.contentGeneration === this._generation);
+            if (uiMatchesSession) {
+              if (!tableUiEquals(this.ui, nextUi)) {
+                this.ui = nextUi;
+                dirty = true;
+              }
+              handledInline = true;
+            } else {
+              needsFallbackPoll = true;
+            }
+          } else if (
+            this.stage === 'inGame' &&
+            (eventType === 'phase' ||
+              payloadType === 'phase' ||
+              typeof decoded.phaseTitle === 'string' ||
+              typeof decoded.phaseId === 'string')
+          ) {
+            const mergedUi = parseTableUi({
+              ...this.ui,
+              ...decoded,
+              sessionId: typeof decoded.sessionId === 'string' ? decoded.sessionId : this.ui.sessionId,
+              contentGeneration:
+                typeof decoded.contentGeneration === 'number'
+                  ? decoded.contentGeneration
+                  : this.ui.contentGeneration,
+            });
+            if (!tableUiEquals(this.ui, mergedUi)) {
+              this.ui = mergedUi;
+              dirty = true;
+            }
+            if (this.ui.reviewUnlocked && !this.truthUnlocked && !this.bookReloadPending) {
+              this.bookReloadPending = true;
+              needsFallbackPoll = true;
+              dirty = true;
+            }
+            handledInline = true;
+          }
+
+          if (dirty) {
+            this.notify();
+          }
+          if (handledInline && !needsFallbackPoll) {
             return;
           }
         }
@@ -891,11 +1235,7 @@ export class AppState {
         // 忽略格式异常的 SSE 载荷，继续走轮询兜底。
       }
     }
-    if (this.pollingForToken === this.connectToken) {
-      this.liveRefreshPending = true;
-    } else {
-      void this.poll();
-    }
+    this.scheduleLiveRefresh();
   };
 
   private startPollingWithInterval(intervalMs: number): void {
@@ -995,8 +1335,11 @@ export class AppState {
     this.nextSequence = 0;
     this._sessionId = null;
     this._generation = null;
-    this.online = false;
+    this._connectionHealth = 'offline';
+    this.consecutiveControlFailures = 0;
+    this.disconnectCount = 0;
     this.reconnectAttempt = 0;
+    this.clearRetryTimer();
     this.stage = 'waitingStory';
     this.notify();
 
@@ -1031,6 +1374,7 @@ export class AppState {
       this.onLiveEvent,
       api.secret,
       this.liveConnector,
+      { rng: this.rng },
     );
     this.liveEvents = live;
     live.start();
@@ -1040,6 +1384,8 @@ export class AppState {
     this.liveEvents?.close();
     this.liveEvents = null;
     this.sseConnected = false;
+    this.clearRetryTimer();
+    sharedImageLoadScheduler.cancelAll();
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(!preserveAddress);
     ++this.connectToken;
@@ -1055,7 +1401,9 @@ export class AppState {
     this.handbookPage = 1;
     this.resetCardViews();
     this.bookReloadPending = false;
-    this.online = true;
+    this._connectionHealth = 'online';
+    this.consecutiveControlFailures = 0;
+    this.disconnectCount = 0;
     this.reconnectAttempt = 0;
     this.stage = 'connect';
     this.notify();
@@ -1069,6 +1417,8 @@ export class AppState {
     this.liveEvents?.close();
     this.liveEvents = null;
     this.sseConnected = false;
+    this.clearRetryTimer();
+    sharedImageLoadScheduler.cancelAll();
     this.readerCache?.cancel();
     this.resetReaderAuthorization(false);
     ++this.connectToken;
@@ -1083,6 +1433,7 @@ export class AppState {
     const api = this.api;
     const token = this.connectToken;
     if (!api || this.pollingForToken === token) return;
+    this.clearRetryTimer();
     this.pollingForToken = token;
     const identity = captureTaskIdentity(this)!;
     try {
@@ -1152,10 +1503,9 @@ export class AppState {
       this.catalogConfirmedSinceConnect = true;
 
       const wasOffline = !this.online;
-      // 仅在冷启动离线快照待核验、或断线期间剧本/对局/代数/角色发生变化时，才清空内存校验状态并重验；
-      // 同一局同一角色的短暂断线抖动直接复用已校验的本地文件，避免页面闪断与全盘双倍重算 SHA-256。
+      // 仅当离线恢复后发现剧本/对局/代数/角色已变化时，才清空内存校验状态并重验；
+      // 同一局同一角色的短暂断线抖动或同局冷启快照重连，直接复用已校验的本地文件，后台静默核验不闪白屏。
       const sameLiveGame =
-        !this.readerSnapshotRestored &&
         this.stage === 'inGame' &&
         incoming.storyState === 'Ready' &&
         incoming.storyTitle === this.catalog.storyTitle &&
@@ -1183,6 +1533,7 @@ export class AppState {
       const prevIsAdmin = this.isAdmin;
       const prevSpeakerAll = this.speakerAll;
       const prevOnline = this.online;
+      const prevHealth = this._connectionHealth;
       const prevLinkFailure = this.linkFailure;
       const prevReconnectAttempt = this.reconnectAttempt;
       const prevHasNewCards = this.hasNewCards;
@@ -1312,10 +1663,15 @@ export class AppState {
 
       this.linkFailure = null;
       this.reconnectAttempt = 0;
+      this.consecutiveControlFailures = 0;
       this.debugLastPollError = null;
-      if (!this.online) {
-        this.online = true;
-        void TabletApi.saveAddress(this.serverAddress);
+      this.clearRetryTimer();
+      if (this._connectionHealth !== 'online') {
+        const recoveredFromOffline = this._connectionHealth === 'offline';
+        this._connectionHealth = 'online';
+        if (recoveredFromOffline) {
+          void TabletApi.saveAddress(this.serverAddress);
+        }
       }
       if (this.stage === 'inGame') {
         await this.syncReaderCache(api, !sameLiveGame && (wasOffline || this.readerSnapshotRestored));
@@ -1340,6 +1696,7 @@ export class AppState {
         prevIsAdmin !== this.isAdmin ||
         prevSpeakerAll !== this.speakerAll ||
         prevOnline !== this.online ||
+        prevHealth !== this._connectionHealth ||
         prevLinkFailure !== this.linkFailure ||
         prevReconnectAttempt !== this.reconnectAttempt ||
         prevHasNewCards !== this.hasNewCards ||
@@ -1353,29 +1710,7 @@ export class AppState {
       }
     } catch (error) {
       if (token !== this.connectToken || api !== this.api) return;
-      this.debugLastPollError = error;
-      this.linkFailure = classifyLinkFailure(error);
-      this.reconnectAttempt += 1;
-      if (this.online && this.reconnectAttempt >= 3) {
-        this.online = false;
-        this.readerCache.cancel();
-      }
-      this.notify();
-      if (
-        this.reconnectAttempt >= 2 &&
-        this.reconnectAttempt % 3 === 2 &&
-        this.serverAddress.length > 0 &&
-        api === this.api
-      ) {
-        this.api = new TabletApi(
-          api.base,
-          api.device,
-          this.fetchFactory?.() ?? null,
-          api.secret,
-        );
-        api.close();
-        ++this.connectToken;
-      }
+      this.recordControlFailure(error, api);
     } finally {
       if (this.pollingForToken === token) {
         this.pollingForToken = null;
@@ -1501,13 +1836,16 @@ export class AppState {
         const freshRaw = Array.isArray(pub.messages) ? pub.messages : [];
         const fresh = freshRaw.map((m) => parsePublicMessage(m as Record<string, unknown>));
         if (fresh.length > 0) {
-          this.messages = [...this.messages, ...fresh];
-          if (this.section !== 'talk') {
-            this.unreadTalk += fresh.length;
+          const { merged, addedCount, changed: msgChanged } = mergePublicMessages(this.messages, fresh);
+          if (msgChanged) {
+            this.messages = merged;
+            if (this.section !== 'talk' && addedCount > 0) {
+              this.unreadTalk += addedCount;
+            }
+            changed = true;
           }
-          changed = true;
         }
-        if (typeof pub.nextSequence === 'number' && this.nextSequence !== pub.nextSequence) {
+        if (typeof pub.nextSequence === 'number' && pub.nextSequence > this.nextSequence) {
           this.nextSequence = pub.nextSequence;
           changed = true;
         }
@@ -2400,9 +2738,20 @@ export class AppState {
   }
 
   setOnline(value: boolean): void {
-    this.online = value;
-    if (!value) this.readerCache.cancel();
-    this.reconnectAttempt = value ? 0 : 1;
+    if (value) {
+      this._connectionHealth = 'online';
+      this.consecutiveControlFailures = 0;
+      this.reconnectAttempt = 0;
+      this.clearRetryTimer();
+    } else {
+      if (this._connectionHealth !== 'offline') {
+        this._connectionHealth = 'offline';
+        this.disconnectCount += 1;
+      }
+      this.reconnectAttempt = 1;
+      this.readerCache.cancel();
+      sharedImageLoadScheduler.cancelScope('cache-prepare');
+    }
     this.notify();
   }
 
@@ -3062,25 +3411,35 @@ export class AppState {
         }
       }
 
-      for (let i = 0; i < pendingSizePaths.length; i += 6) {
+      for (let i = 0; i < pendingSizePaths.length; i += 2) {
         if (!current()) return;
-        const batch = pendingSizePaths.slice(i, i + 6);
+        const batch = pendingSizePaths.slice(i, i + 2);
         await Promise.all(
-          batch.map(async (path) => {
-            try {
-              const size = await client.contentLength(path);
-              if (!current()) return;
-              if (size !== null) {
-                this.downloadPathSizes.set(path, size);
-                totalBytes += size;
-              } else {
-                unknownCount += 1;
-              }
-            } catch {
-              networkErrors += 1;
-              unknownCount += 1;
-            }
-          }),
+          batch.map((path) =>
+            sharedImageLoadScheduler
+              .schedule({
+                key: `head:${path}`,
+                priority: 'low',
+                scope: 'cache-prepare',
+                task: async (signal) => {
+                  try {
+                    const size = await client.contentLength(path, { signal });
+                    if (!current()) return;
+                    if (size !== null) {
+                      this.downloadPathSizes.set(path, size);
+                      totalBytes += size;
+                    } else {
+                      unknownCount += 1;
+                    }
+                  } catch (err) {
+                    if (isAbortError(err)) return;
+                    networkErrors += 1;
+                    unknownCount += 1;
+                  }
+                },
+              })
+              .catch(() => {}),
+          ),
         );
       }
 
@@ -3117,7 +3476,12 @@ export class AppState {
         const cardPath = /^\/tablet\/cards\/([^/]+)\/(front|back)$/.exec(path);
         const key = cardPath ? this.cardKey(decodeURIComponent(cardPath[1]!), cardPath[2]!) : null;
         const hash = key?.slice(key.lastIndexOf('|') + 1);
-        const bytes = await client.imageBytes(hash ? this.cardDownloadPath(path, hash) : path);
+        const bytes = await sharedImageLoadScheduler.schedule({
+          key: `cache:${path}`,
+          priority: 'low',
+          scope: 'cache-prepare',
+          task: (signal) => client.imageBytes(hash ? this.cardDownloadPath(path, hash) : path, { signal }),
+        });
         if (!bytes || !current() || !this.readerCachePaths.has(path)) return null;
         return current() ? bytes : null;
       },
@@ -3138,6 +3502,7 @@ export class AppState {
   cancelReaderCache(): void {
     ++this.readerCacheEpoch;
     this.checkingReaderCache = false;
+    sharedImageLoadScheduler.cancelScope('cache-prepare');
     this.readerCache.cancel();
     this.notify();
   }

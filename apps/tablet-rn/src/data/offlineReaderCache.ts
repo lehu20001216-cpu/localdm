@@ -467,11 +467,27 @@ export class OfflineReaderCache {
   ): Promise<void> {
     const reuse = options?.reuse ?? true;
     const epoch = ++this.epoch;
+    const sameScope = this.scope !== null && this.scope.identity === scope.identity;
     this.scope = scope;
     this.allowed = new Set(allowed);
-    this.verifiedSizes.clear();
-    this.verifiedBytes.clear();
-    this.resolvedKeys.clear();
+    if (!reuse || !sameScope) {
+      this.verifiedSizes.clear();
+      this.verifiedBytes.clear();
+      this.resolvedKeys.clear();
+    } else {
+      for (const existingPath of Array.from(this.verifiedSizes.keys())) {
+        if (!this.allowed.has(existingPath)) {
+          this.verifiedSizes.delete(existingPath);
+          this.verifiedBytes.delete(existingPath);
+          this.resolvedKeys.delete(existingPath);
+        }
+      }
+      for (const existingPath of Array.from(this.resolvedKeys.keys())) {
+        if (!this.allowed.has(existingPath)) {
+          this.resolvedKeys.delete(existingPath);
+        }
+      }
+    }
     this._busy = false;
     this.lastError = null;
     if (!reuse) return;
@@ -480,6 +496,9 @@ export class OfflineReaderCache {
       await this.resourceOperations;
       if (epoch !== this.epoch) return;
       for (const path of this.allowed) {
+        if (sameScope && this.verifiedSizes.has(path) && this.resolvedKeys.has(path)) {
+          continue;
+        }
         try {
           const hashedKey = await scope.key(path);
           if (epoch !== this.epoch) return;
@@ -508,8 +527,16 @@ export class OfflineReaderCache {
   }
 
   async removePaths(scope: ReaderCacheScope, paths: Iterable<string>): Promise<void> {
+    const pathList = Array.from(paths);
+    if (this.scope?.identity === scope.identity) {
+      for (const path of pathList) {
+        this.verifiedSizes.delete(path);
+        this.verifiedBytes.delete(path);
+        this.resolvedKeys.delete(path);
+      }
+    }
     const operation = this.resourceOperations.then(async () => {
-      for (const path of paths) await this.store.remove(await scope.key(path));
+      for (const path of pathList) await this.store.remove(await scope.key(path));
     });
     this.resourceOperations = operation.then(() => {}, () => {});
     await operation;

@@ -439,12 +439,12 @@ export function ReaderScreen({
     else app.setHandbookPage(clamped);
   };
 
-  // 切换页码时后台静默预加载相邻页（page - 1 / +1 / +2），消除翻页白屏闪烁。
+  // 切换页码时后台静默预加载相邻页（page - 1 / +1 / +2），受并发背压约束且翻页立即取消过期请求。
   useEffect(() => {
     if (typeof prefetchAdjacentPages !== 'function') return;
     const candidates = [currentPage - 1, currentPage + 1, currentPage + 2]
       .filter((p) => p >= 1 && p <= pageCount && (!isRole || p <= openedPages));
-    prefetchAdjacentPages(app, pageKind, candidates);
+    return prefetchAdjacentPages(app, pageKind, candidates, { scope: `reader:${pageKind}` });
   }, [app, app.online, app.networkImageVersion, currentPage, isRole, openedPages, pageCount, pageKind]);
 
   const showToast = (msg: string) => {
