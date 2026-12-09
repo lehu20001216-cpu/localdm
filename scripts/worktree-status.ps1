@@ -41,6 +41,11 @@ foreach ($row in ($rows | Sort-Object -Property @{ Expression = '未提交'; Des
 }
 
 $pending = @($rows | Where-Object { $_.未提交 -gt 0 -or $_.未合并提交 -gt 0 })
+$normRoot = $repoRoot.Replace('/', '\').TrimEnd('\')
+$mainRow = $rows | Where-Object { [string]::Equals($_.路径.Replace('/', '\').TrimEnd('\'), $normRoot, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+if ($mainRow -and $mainRow.未提交 -gt 0) {
+    Write-Host "警告：主检出（$($mainRow.路径)）当前有 $($mainRow.未提交) 项未提交改动；开新 worktree 或合并分支前，请先提交或暂存，避免回并时撞冲突。"
+}
 if ($pending.Count -eq 0) {
     Write-Host "没有待合并的工作；基准 $Base = $($baseSha.Trim())"
 }

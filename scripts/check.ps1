@@ -364,6 +364,21 @@ try {
 
     # 主力平板 App（Expo / React Native）。
     if ($runTabletRn) {
+        # 新 worktree 里未跟踪的 docs/ui-redesign 缺失会导致 designSpecSync/motionCasesSync 报错；
+        # 若主检出存在该目录，自动联接一次，保证隔离 worktree 也能直接通过预提交检查。
+        $designDir = Join-Path $repoRoot 'docs\ui-redesign'
+        if (-not (Test-Path $designDir)) {
+            $mainWtLine = git worktree list --porcelain 2>$null | Select-String -Pattern '^worktree ' | Select-Object -First 1
+            if ($mainWtLine) {
+                $mainRoot = $mainWtLine.Line.Substring(9).Trim()
+                $mainDesignDir = Join-Path $mainRoot 'docs\ui-redesign'
+                if (-not [string]::Equals($mainRoot, $repoRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path $mainDesignDir)) {
+                    New-Item -ItemType Directory -Force -Path (Split-Path $designDir) | Out-Null
+                    New-Item -ItemType Junction -Path $designDir -Target $mainDesignDir | Out-Null
+                    Write-Host "[tablet-rn] 已自动联接主检出 docs/ui-redesign"
+                }
+            }
+        }
         Push-Location (Join-Path $repoRoot "apps/tablet-rn")
         try {
             if (-not (Test-Path 'node_modules/.bin/jest.cmd' -PathType Leaf)) {
