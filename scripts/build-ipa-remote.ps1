@@ -7,7 +7,9 @@ param(
     [string]$GhUser = 'xburner23412',
     [string]$Branch = 'main',
     [ValidateSet('release', 'dev-client')]
-    [string]$Profile = 'release'
+    [string]$Profile = 'release',
+    [ValidateSet('macos-26-intel', 'macos-15-intel', 'macos-latest', 'macos-15')]
+    [string]$Runner = 'macos-26-intel'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,8 +25,8 @@ try {
     & git -c credential.helper= -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $b64" push $remoteUrl "${Branch}:${Branch}"
     if ($LASTEXITCODE -ne 0) { throw "推送 $Branch 到 $MirrorRepo 失败。" }
 
-    & gh workflow run tablet-ipa.yml --repo $MirrorRepo --ref $Branch -f "profile=$Profile"
-    if ($LASTEXITCODE -ne 0) { throw "触发 tablet-ipa.yml (profile=$Profile) 失败。" }
+    & gh workflow run tablet-ipa.yml --repo $MirrorRepo --ref $Branch -f "profile=$Profile" -f "runner=$Runner"
+    if ($LASTEXITCODE -ne 0) { throw "触发 tablet-ipa.yml (profile=$Profile, runner=$Runner) 失败。" }
 
     $runId = $null
     for ($i = 0; $i -lt 10; $i++) {

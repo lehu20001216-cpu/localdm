@@ -15,10 +15,20 @@ on:
         options:
           - release
           - dev-client
+      runner:
+        description: 'GitHub macOS 构建机标签（arm64 拥堵时优先走 intel 池）'
+        required: false
+        default: 'macos-26-intel'
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-15-intel
+          - macos-latest
+          - macos-15
 
 jobs:
   ipa:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 60
     defaults:
       run:
