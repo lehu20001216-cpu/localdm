@@ -572,93 +572,110 @@ export class OfflineReaderCache {
 
   async prepare(
     fetchBytes: (path: string) => Promise<Uint8Array | null>,
-    options?: { onProgress?: () => void },
+    options?: { onProgress?: () => void; concurrency?: number },
   ): Promise<void> {
     const scope = this.scope;
     if (!scope || this._busy) return;
     const epoch = ++this.epoch;
     const paths = Array.from(this.allowed);
+    const concurrency = Math.max(1, Math.min(4, Math.trunc(options?.concurrency ?? 2)));
     this._busy = true;
     this.lastError = null;
     let lastProgressAt = 0;
-    try {
-      for (const path of paths) {
-        if (epoch !== this.epoch) return;
-        if (this.has(path)) continue;
-        let data: Uint8Array | null = null;
-        let fetchError: unknown = null;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          if (epoch !== this.epoch) return;
-          try {
-            data = await fetchBytes(path);
-            fetchError = null;
-            break;
-          } catch (err) {
-            fetchError = err;
-            if (attempt < 2) {
-              const delayMs = customRetryDelaysMs?.[attempt] ?? (attempt === 0 ? 500 : 1500);
-              await new Promise<void>((resolve) => {
-                const cancelSleep = () => {
-                  clearTimeout(timer);
-                  if (this.activeRetryCancel === cancelSleep) this.activeRetryCancel = null;
-                  resolve();
-                };
-                const timer = setTimeout(cancelSleep, delayMs);
-                this.activeRetryCancel = cancelSleep;
-              });
-            }
-          }
-        }
-        if (fetchError !== null) {
-          if (epoch !== this.epoch) return;
-          const detail = fetchError instanceof Error ? fetchError.message.trim() : String(fetchError);
-          this.lastError = detail
-            ? `资源下载失败（${path}）：${detail}`
-            : `资源下载失败（${path}），请重试。`;
-          continue;
-        }
+    let cursor = 0;
+    let quotaExceeded = false;
+
+    const processPath = async (path: string): Promise<void> => {
+      if (epoch !== this.epoch || quotaExceeded) return;
+      if (this.has(path)) return;
+      let data: Uint8Array | null = null;
+      let fetchError: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (epoch !== this.epoch || quotaExceeded) return;
         try {
-          if (epoch !== this.epoch) return;
-          if (!data || data.length === 0) {
-            this.lastError = '部分资源未下载成功，可以重试。';
-            continue;
-          }
-          if (this.usedBytes + data.length > this._maxBytes) {
-            this.lastError = '当前离线缓存配额不足，请清理后重试。';
-            break;
-          }
-          const digest = await sha256Hex(data);
-          const hashedKey = await scope.key(path);
-          if (epoch !== this.epoch) return;
-          this.resolvedKeys.set(path, hashedKey);
-          const writeOp = this.resourceOperations.then(async () => {
-            if (epoch === this.epoch) {
-              await this.store.write(hashedKey, data, digest);
-            }
-          });
-          this.resourceOperations = writeOp.then(
-            () => {},
-            () => {},
-          );
-          await writeOp;
-          if (epoch !== this.epoch) return;
-          this.recordVerified(path, data);
+          data = await fetchBytes(path);
+          fetchError = null;
+          break;
         } catch (err) {
-          if (epoch !== this.epoch) return;
-          const detail = err instanceof Error ? err.message.trim() : String(err);
-          this.lastError = detail
-            ? `离线资源写入失败（${path}）：${detail}`
-            : '离线资源写入失败，请检查存储空间或重试。';
-        } finally {
-          if (epoch === this.epoch) {
-            const now = Date.now();
-            if (now - lastProgressAt >= 150) {
-              lastProgressAt = now;
-              options?.onProgress?.();
-            }
+          fetchError = err;
+          if (attempt < 2) {
+            const delayMs = customRetryDelaysMs?.[attempt] ?? (attempt === 0 ? 500 : 1500);
+            await new Promise<void>((resolve) => {
+              const cancelSleep = () => {
+                clearTimeout(timer);
+                if (this.activeRetryCancel === cancelSleep) this.activeRetryCancel = null;
+                resolve();
+              };
+              const timer = setTimeout(cancelSleep, delayMs);
+              this.activeRetryCancel = cancelSleep;
+            });
           }
         }
       }
+      if (fetchError !== null) {
+        if (epoch !== this.epoch) return;
+        const detail = fetchError instanceof Error ? fetchError.message.trim() : String(fetchError);
+        this.lastError = detail
+          ? `资源下载失败（${path}）：${detail}`
+          : `资源下载失败（${path}），请重试。`;
+        return;
+      }
+      try {
+        if (epoch !== this.epoch || quotaExceeded) return;
+        if (!data || data.length === 0) {
+          this.lastError = '部分资源未下载成功，可以重试。';
+          return;
+        }
+        const digest = await sha256Hex(data);
+        const hashedKey = await scope.key(path);
+        if (epoch !== this.epoch || quotaExceeded) return;
+        const writeOp = this.resourceOperations.then(async () => {
+          if (epoch !== this.epoch || quotaExceeded) return;
+          if (this.usedBytes + data!.length > this._maxBytes) {
+            this.lastError = '当前离线缓存配额不足，请清理后重试。';
+            quotaExceeded = true;
+            return;
+          }
+          this.resolvedKeys.set(path, hashedKey);
+          await this.store.write(hashedKey, data!, digest);
+          if (epoch === this.epoch) {
+            this.recordVerified(path, data!);
+          }
+        });
+        this.resourceOperations = writeOp.then(
+          () => {},
+          () => {},
+        );
+        await writeOp;
+      } catch (err) {
+        if (epoch !== this.epoch) return;
+        const detail = err instanceof Error ? err.message.trim() : String(err);
+        this.lastError = detail
+          ? `离线资源写入失败（${path}）：${detail}`
+          : '离线资源写入失败，请检查存储空间或重试。';
+      } finally {
+        if (epoch === this.epoch) {
+          const now = Date.now();
+          if (now - lastProgressAt >= 150) {
+            lastProgressAt = now;
+            options?.onProgress?.();
+          }
+        }
+      }
+    };
+
+    try {
+      const workerCount = Math.min(concurrency, Math.max(1, paths.length));
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (cursor < paths.length && epoch === this.epoch && !quotaExceeded) {
+            const nextPath = paths[cursor++];
+            if (nextPath !== undefined) {
+              await processPath(nextPath);
+            }
+          }
+        }),
+      );
     } finally {
       if (epoch === this.epoch) {
         this._busy = false;

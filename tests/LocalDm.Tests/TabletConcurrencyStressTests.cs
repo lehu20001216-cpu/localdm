@@ -533,25 +533,30 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
                 Assert.Equal(HttpStatusCode.OK, flowResp.StatusCode);
                 Assert.True(dealSw.ElapsedMilliseconds < 200, $"发牌主响应被预热阻塞：{dealSw.ElapsedMilliseconds}ms");
 
-                // 等待后台静默预热将缩图落盘到 assets/tablet-sized
-                var expectedCacheFile = Path.Combine(content.TabletSizedCacheDirectory!, $"{cardHash}-2048.jpg");
+                // 等待后台静默预热将 2048px 缩图与 480px 缩略图均落盘到 assets/tablet-sized
+                var expectedCacheFile = Path.Combine(content.TabletSizedCacheDirectory!, $"{cardHash}-{TabletImageDefaults.MaxLongEdge}.jpg");
+                var expectedThumbCacheFile = Path.Combine(content.TabletSizedCacheDirectory!, $"{cardHash}-{TabletImageDefaults.ThumbMaxLongEdge}.jpg");
                 var deadline = Stopwatch.StartNew();
-                while (!File.Exists(expectedCacheFile) && deadline.Elapsed < TimeSpan.FromSeconds(5))
+                while ((!File.Exists(expectedCacheFile) || !File.Exists(expectedThumbCacheFile)) && deadline.Elapsed < TimeSpan.FromSeconds(5))
                 {
                     await Task.Delay(20, ct);
                 }
 
-                Assert.True(File.Exists(expectedCacheFile), "发牌后后台缩图预热未落盘。");
+                Assert.True(File.Exists(expectedCacheFile), "发牌后后台 2048px 缩图预热未落盘。");
+                Assert.True(File.Exists(expectedThumbCacheFile), "发牌后后台 480px 缩略图预热未落盘。");
                 var encodesAfterPrewarm = scaler.ScaleCalls;
-                Assert.Equal(1, encodesAfterPrewarm);
+                Assert.Equal(2, encodesAfterPrewarm);
 
-                // 6 台平板带不可变版本键同时点开新卡：全部命中热缓存（0 次新编码），且返回 immutable 强缓存头
+                // 6 台平板带不可变版本键同时点开新卡与缩略图：全部命中热缓存（0 次新编码），且返回 immutable 强缓存头
                 var cardUrl = $"/tablet/cards/card-mat1/front?generation=0&hash={cardHash}";
+                var thumbUrl = $"/tablet/cards/card-mat1/front?thumb=1&generation=0&hash={cardHash}";
                 var responses = await Task.WhenAll(clients.Select(async client =>
                 {
                     using var resp = await client.GetAsync(cardUrl, ct);
                     var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
-                    return (resp.StatusCode, resp.Headers.CacheControl, resp.Headers.ETag, bytes);
+                    using var thumbResp = await client.GetAsync(thumbUrl, ct);
+                    var thumbBytes = await thumbResp.Content.ReadAsByteArrayAsync(ct);
+                    return (resp.StatusCode, resp.Headers.CacheControl, resp.Headers.ETag, bytes, thumbStatus: thumbResp.StatusCode, thumbBytes);
                 }));
 
                 Assert.All(responses, r =>
@@ -562,6 +567,8 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
                     Assert.Equal(TimeSpan.FromDays(365), r.CacheControl?.MaxAge);
                     Assert.True(r.CacheControl?.Extensions.Any(e => string.Equals(e.Name, "immutable", StringComparison.OrdinalIgnoreCase)));
                     Assert.NotEmpty(r.bytes);
+                    Assert.Equal(HttpStatusCode.OK, r.thumbStatus);
+                    Assert.NotEmpty(r.thumbBytes);
                 });
                 Assert.Equal(encodesAfterPrewarm, scaler.ScaleCalls);
 

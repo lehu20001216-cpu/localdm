@@ -35,7 +35,7 @@ import { SideDrawer, toggleDrawerTab, setDrawerTab } from '../components/SideDra
 import { useAndroidBack } from '../components/androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
-import { cardImageSource, pageImageSource } from '../data/pageImages';
+import { cardThumbImageSource, pageImageSource } from '../data/pageImages';
 import { getPref, removePref, setPref } from '../data/storage';
 import type { Section } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
@@ -186,7 +186,7 @@ export function Shell() {
     if (app.section === 'cards') {
       const firstCard = app.catalog.cards.find((c) => c.isAvailable);
       if (firstCard) {
-        return resolveImageSource(cardImageSource(app, firstCard.cardId, 'front'));
+        return resolveImageSource(cardThumbImageSource(app, firstCard.cardId, 'front'));
       }
     }
     return null;

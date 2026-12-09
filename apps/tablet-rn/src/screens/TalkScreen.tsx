@@ -734,6 +734,14 @@ const TalkComposer = React.memo(function TalkComposer({
         : selectedCard
           ? { attachedCardId: selectedCard.cardId }
           : {};
+    const savedDraftState = draftState;
+    const savedPickerDraftIds = pickerDraftIds;
+    if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    draftRef.current = '';
+    setDraftState(EMPTY_TALK_DRAFT);
+    setPickerOpen(false);
+    setPickerDraftIds([]);
+    onScrolledAfterSend();
     const res = await app.say(trimmed, {
       asAll: app.isAdmin && app.speakerAll,
       ...attachOpts,
@@ -742,14 +750,14 @@ const TalkComposer = React.memo(function TalkComposer({
     });
     setSending(false);
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
-    if (res.ok) {
-      if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      draftRef.current = '';
-      setDraftState(EMPTY_TALK_DRAFT);
-      setPickerOpen(false);
-      setPickerDraftIds([]);
-      onScrolledAfterSend();
-    } else {
+    if (!res.ok) {
+      if (draftRef.current === '') {
+        draftRef.current = savedDraftState.text;
+        setDraftState(savedDraftState);
+      }
+      if (savedPickerDraftIds.length > 0) {
+        setPickerDraftIds(savedPickerDraftIds);
+      }
       onShowTip(res.message);
     }
   };

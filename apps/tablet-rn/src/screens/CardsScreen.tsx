@@ -36,7 +36,12 @@ import { NightFilterImage } from '../components/NightFilterImage';
 import { SingleSideCardCover } from '../components/SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
-import { cardImageSource, isCardFaceVisible, prefetchCardImages } from '../data/pageImages';
+import {
+  cardImageSource,
+  cardThumbImageSource,
+  isCardFaceVisible,
+  prefetchCardImages,
+} from '../data/pageImages';
 import { cardFrontAspectRatio, type ClueCard } from '../data/models';
 import { getPref, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
@@ -316,7 +321,7 @@ export function CardsScreen() {
   useEffect(() => {
     if (selectedIndex < 0 || typeof prefetchCardImages !== 'function') return;
     const targets = visibleCards
-      .slice(Math.max(0, selectedIndex - 2), Math.min(visibleCards.length, selectedIndex + 3))
+      .slice(Math.max(0, selectedIndex - 3), Math.min(visibleCards.length, selectedIndex + 5))
       .map((card) => ({ cardId: card.cardId, side: 'front' as const }));
     return prefetchCardImages(app, targets, { scope: 'cards:wall' });
   }, [selectedIndex, visibleCards, app, app.online, app.networkImageVersion]);
@@ -327,12 +332,77 @@ export function CardsScreen() {
     stripRef.current?.scrollTo({ x: Math.max(0, thumbX[selectedIndex]! + w / 2 - stripW / 2), animated: true });
   }, [selectedIndex, grid, stripW, thumbX, visibleCards]);
 
+  const gridRows = useMemo(() => {
+    const rows: ClueCard[][] = [];
+    for (let i = 0; i < visibleCards.length; i += columns) {
+      rows.push(visibleCards.slice(i, i + columns));
+    }
+    return rows;
+  }, [visibleCards, columns]);
+
+  const scrollToGridOffset = (offset: number) => {
+    gridScroll.current?.scrollTo({ y: offset, animated: false });
+  };
+
   const scrollSelectedRowIntoView = () => {
     const offset = selectedCard ? gridRowByCard.current.get(selectedCard.cardId) : undefined;
     if (offset !== undefined) {
-      gridScroll.current?.scrollTo({ y: offset, animated: false });
+      scrollToGridOffset(offset);
     }
   };
+
+  const renderGridRow = (
+    rowCards: ClueCard[],
+    gridGap: number,
+    isSearchGrid: boolean,
+    desktopRowH: number | undefined,
+  ) => (
+    <View
+      key={rowCards[0]?.cardId ?? 'row'}
+      style={[styles.gridRow, { gap: gridGap }]}
+      onLayout={(event) => {
+        const offset = event.nativeEvent.layout.y;
+        for (const item of rowCards) {
+          gridRowByCard.current.set(item.cardId, offset);
+        }
+        if (selectedCard && rowCards.some((item) => item.cardId === selectedCard.cardId)) {
+          scrollToGridOffset(offset);
+        }
+      }}
+    >
+      {rowCards.map((item) => {
+        const view = app.cardView(item.cardId);
+        const side = item.hasBack && view.showBack ? 'back' : 'front';
+        const src = resolveImageSource(cardThumbImageSource(app, item.cardId, side));
+        const isGridSel = selectedId !== null && !searchOpen && selectedCard?.cardId === item.cardId;
+        return (
+          <GridCardCell
+            key={item.cardId}
+            card={item}
+            side={side}
+            src={src}
+            isGridSel={isGridSel}
+            isFocused={focusedId === item.cardId}
+            seen={view.seen}
+            nightMode={app.night}
+            showDemoMode={app.showDemoMode}
+            isSearchGrid={isSearchGrid}
+            query={query}
+            columns={columns}
+            desktopRowH={desktopRowH}
+            brassColor={palette.brass}
+            onPressCard={handleGridCardPress}
+            registerCellRef={registerGridCellRef}
+          />
+        );
+      })}
+      {rowCards.length < columns
+        ? Array.from({ length: columns - rowCards.length }, (_, k) => (
+            <View key={`sp-${k}`} style={[styles.gridCard, { opacity: 0, maxWidth: `${100 / columns}%` }]} />
+          ))
+        : null}
+    </View>
+  );
 
   const pendingFocusCardId = app.pendingFocusCardId;
   useEffect(() => {
@@ -754,57 +824,7 @@ export function CardsScreen() {
                 ]}
                 onContentSizeChange={scrollSelectedRowIntoView}
               >
-                {visibleCards.map((card, index) => {
-                  if (index % columns !== 0) return null;
-                  const rowCards = visibleCards.slice(index, index + columns);
-                  return (
-                    <View
-                      key={card.cardId}
-                      style={[styles.gridRow, { gap: gridGap }]}
-                      onLayout={(event) => {
-                        const offset = event.nativeEvent.layout.y;
-                        for (const item of rowCards) {
-                          gridRowByCard.current.set(item.cardId, offset);
-                        }
-                        if (selectedCard && rowCards.some((item) => item.cardId === selectedCard.cardId)) {
-                          gridScroll.current?.scrollTo({ y: offset, animated: false });
-                        }
-                      }}
-                    >
-                      {rowCards.map((item) => {
-                        const view = app.cardView(item.cardId);
-                        const side = item.hasBack && view.showBack ? 'back' : 'front';
-                        const src = resolveImageSource(cardImageSource(app, item.cardId, side));
-                        const isGridSel = selectedId !== null && !searchOpen && selectedCard?.cardId === item.cardId;
-                        return (
-                          <GridCardCell
-                            key={item.cardId}
-                            card={item}
-                            side={side}
-                            src={src}
-                            isGridSel={isGridSel}
-                            isFocused={focusedId === item.cardId}
-                            seen={view.seen}
-                            nightMode={app.night}
-                            showDemoMode={app.showDemoMode}
-                            isSearchGrid={isSearchGrid}
-                            query={query}
-                            columns={columns}
-                            desktopRowH={desktopRowH}
-                            brassColor={palette.brass}
-                            onPressCard={handleGridCardPress}
-                            registerCellRef={registerGridCellRef}
-                          />
-                        );
-                      })}
-                      {rowCards.length < columns
-                        ? Array.from({ length: columns - rowCards.length }, (_, k) => (
-                            <View key={`sp-${k}`} style={[styles.gridCard, { opacity: 0, maxWidth: `${100 / columns}%` }]} />
-                          ))
-                        : null}
-                    </View>
-                  );
-                })}
+                {gridRows.map((rowCards) => renderGridRow(rowCards, gridGap, isSearchGrid, desktopRowH))}
               </ScrollView>
             </GestureDetector>
             )}
@@ -1088,7 +1108,10 @@ const GridCardCell = React.memo(function GridCardCell({
             <Image
               source={src}
               contentFit="cover"
-              blurRadius={18}
+              blurRadius={Platform.OS === 'web' ? 18 : 6}
+              transition={0}
+              cachePolicy="memory-disk"
+              recyclingKey={`grid-bg-${card.cardId}-${side}`}
               style={StyleSheet.absoluteFill}
             />
             <View style={[StyleSheet.absoluteFill, { backgroundColor: designAlpha(APP_COLORS.black, 0.45) }]} />
@@ -1096,6 +1119,7 @@ const GridCardCell = React.memo(function GridCardCell({
               source={src}
               nightMode={nightMode}
               contentFit="contain"
+              recyclingKey={`grid-fg-${card.cardId}-${side}`}
               style={StyleSheet.absoluteFill}
             />
           </>

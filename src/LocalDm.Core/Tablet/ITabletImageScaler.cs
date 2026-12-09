@@ -7,6 +7,11 @@ public static class TabletImageDefaults
     public const int MaxLongEdge = 2048;
 
     public const int JpegQuality = 80;
+
+    // 线索网格与模糊底图用的轻量缩略图档位，避免 90+ 卡同时解码 2048px 原图撑爆内存。
+    public const int ThumbMaxLongEdge = 480;
+
+    public const int ThumbJpegQuality = 78;
 }
 
 public readonly record struct TabletScaledImage(byte[] Bytes, string ContentType);

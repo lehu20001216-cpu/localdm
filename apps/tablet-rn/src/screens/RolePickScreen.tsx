@@ -555,6 +555,9 @@ export function RolePickScreen() {
                       <Image
                         source={introImageSource}
                         contentFit="contain"
+                        transition={0}
+                        cachePolicy="memory-disk"
+                        recyclingKey={`role-intro-${selectedRole.roleId}`}
                         style={{ width: '100%', height: 140, borderRadius: 12, marginBottom: 10 }}
                         onError={() => setIntroImageFailed(true)}
                       />
@@ -828,6 +831,9 @@ function RoleSeatCard({
             <Image
               source={imgSrc}
               contentFit="cover"
+              transition={0}
+              cachePolicy="memory-disk"
+              recyclingKey={`role-card-${role.roleId}`}
               style={StyleSheet.absoluteFill}
               onError={() => imageUrl && setFailedPortraitUrl(imageUrl)}
             />

@@ -26,7 +26,7 @@ import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
-import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
+import { cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { safeWithDelay, useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
@@ -95,8 +95,8 @@ function GalleryCard({
     };
   });
 
-  const frontImg = resolveImageSource(cardImageSource(app, card.cardId, 'front'));
-  const backImg = card.hasBack ? resolveImageSource(cardImageSource(app, card.cardId, 'back')) : null;
+  const frontImg = resolveImageSource(cardThumbImageSource(app, card.cardId, 'front'));
+  const backImg = card.hasBack ? resolveImageSource(cardThumbImageSource(app, card.cardId, 'back')) : null;
   const numStr = String(index + 1).padStart(2, '0');
   const lineWidths: readonly number[] = [0.78, 0.92, 0.84, 0.62];
 

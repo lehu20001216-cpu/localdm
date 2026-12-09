@@ -94,6 +94,40 @@ export function pageImageSource(
   return { kind: 'uri', uri: resolved.uri, headers: resolved.headers };
 }
 
+/** 线索卡网格缩略图入口（Resolution Pyramid）：联网优先走服务端 480px `?thumb=1` 并由 expo-image 内存磁盘不可变缓存，离线自动回落本地缓存。 */
+export function cardThumbImageSource(
+  app: ImageLookupState,
+  cardId: string,
+  side: CardSide,
+): ImageSourceDesc {
+  const started = Date.now();
+  const fakeKey = `${cardId}_${side}`;
+  const client = app.api;
+  if (!client) {
+    return { kind: 'fake', fakeKey };
+  }
+  if (app.readerAuthorizationPending) {
+    return { kind: 'unavailable' };
+  }
+
+  const apiPath = `/tablet/cards/${encodeURIComponent(cardId)}/${side}`;
+  if (app.online && typeof client.imageSource === 'function') {
+    const resolved = client.imageSource(appendQuery(`${apiPath}?thumb=1`, 'v', app.networkImageVersion));
+    if (resolved?.uri) {
+      logImageLookup('card-thumb', `${cardId}/${side}`, 'network', started);
+      return { kind: 'uri', uri: resolved.uri, headers: resolved.headers };
+    }
+  }
+
+  const local = localCachedUrl(app.readerCache, apiPath);
+  if (local) {
+    logImageLookup('card-thumb', `${cardId}/${side}`, 'local', started);
+    return { kind: 'uri', uri: local };
+  }
+
+  return { kind: 'unavailable' };
+}
+
 /** 线索卡正反面统一取图入口：先读本地缓存，未下完且在线再走网络。 */
 export function cardImageSource(
   app: ImageLookupState,
@@ -335,4 +369,43 @@ export function prefetchCardImages(
     priority: options?.priority ?? 'low',
     scheduler: options?.scheduler,
   });
+}
+
+/**
+ * 预热图片 URI 到 expo-image 内存/磁盘缓存，避免首次翻页或打开线索墙时分批解码闪烁。
+ * 分批让出事件循环，不阻塞界面交互。
+ */
+export function warmCachedImages(
+  uris: readonly string[],
+  options?: { batchSize?: number; headers?: Record<string, string> },
+): () => void {
+  const prefetchFn = resolveExpoImagePrefetch();
+  if (!prefetchFn || uris.length === 0) return () => {};
+  const batchSize = Math.max(1, options?.batchSize ?? 8);
+  const headers = options?.headers;
+  const unique = Array.from(new Set(uris.filter((u) => typeof u === 'string' && u.length > 0)));
+  if (unique.length === 0) return () => {};
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let index = 0;
+  const runNextBatch = () => {
+    if (cancelled || index >= unique.length) return;
+    const batch = unique.slice(index, index + batchSize);
+    index += batch.length;
+    void prefetchFn(batch, {
+      cachePolicy: 'memory-disk',
+      ...(headers ? { headers } : {}),
+    })
+      .catch(() => false)
+      .finally(() => {
+        if (!cancelled && index < unique.length) {
+          timer = setTimeout(runNextBatch, 0);
+        }
+      });
+  };
+  timer = setTimeout(runNextBatch, 0);
+  return () => {
+    cancelled = true;
+    if (timer) clearTimeout(timer);
+  };
 }

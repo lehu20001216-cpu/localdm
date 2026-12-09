@@ -14,12 +14,20 @@ public enum ImageResourceKind
     TruthPage = 4,
 }
 
+public enum TabletImageVariant
+{
+    Scaled = 0,
+    Full = 1,
+    Thumb = 2,
+}
+
 public readonly record struct ImageFlightKey(
     ITabletContent Content,
     ImageResourceKind Kind,
     string ResourceId,
     int SubIndex,
-    bool IsFull);
+    bool IsFull,
+    TabletImageVariant Variant = TabletImageVariant.Scaled);
 
 public sealed record ImagePipelineResult(
     bool Found,
@@ -95,14 +103,28 @@ public sealed class TabletImagePipeline : IDisposable
         string cardId,
         TabletCardSide side,
         bool isFull,
+        CancellationToken cancellationToken) =>
+        GetOrLoadCardImageAsync(
+            content,
+            cardId,
+            side,
+            isFull ? TabletImageVariant.Full : TabletImageVariant.Scaled,
+            cancellationToken);
+
+    public Task<ImagePipelineResult> GetOrLoadCardImageAsync(
+        ITabletContent content,
+        string cardId,
+        TabletCardSide side,
+        TabletImageVariant variant,
         CancellationToken cancellationToken)
     {
-        var key = new ImageFlightKey(content, ImageResourceKind.Card, cardId, (int)side, isFull);
+        var isFull = variant == TabletImageVariant.Full;
+        var key = new ImageFlightKey(content, ImageResourceKind.Card, cardId, (int)side, isFull, variant);
         return _singleflight.DoAsync(
             key,
             () => EnqueueWorkAsync(
                 _liveQueue,
-                () => LoadCardImage(content, cardId, side, isFull)),
+                () => LoadCardImage(content, cardId, side, variant)),
             cancellationToken);
     }
 
@@ -302,19 +324,28 @@ public sealed class TabletImagePipeline : IDisposable
                 return;
             }
 
-            if (target.Content.TryGetVerifiedCardAssetHash(target.CardId, target.Side, out var verifiedHash)
-                && _imageScaler.TryGetCachedTabletJpegLength(verifiedHash, cacheDir, out _))
+            var hasVerifiedHash = target.Content.TryGetVerifiedCardAssetHash(target.CardId, target.Side, out var verifiedHash);
+            if (!hasVerifiedHash || !_imageScaler.TryGetCachedTabletJpegLength(verifiedHash, cacheDir, out _))
             {
-                return;
+                var key = new ImageFlightKey(target.Content, ImageResourceKind.Card, target.CardId, (int)target.Side, IsFull: false, TabletImageVariant.Scaled);
+                await _singleflight.DoAsync(
+                    key,
+                    () => EnqueueWorkAsync(
+                        _prewarmQueue,
+                        () => LoadCardImage(target.Content, target.CardId, target.Side, TabletImageVariant.Scaled)),
+                    CancellationToken.None).ConfigureAwait(false);
             }
 
-            var key = new ImageFlightKey(target.Content, ImageResourceKind.Card, target.CardId, (int)target.Side, IsFull: false);
-            await _singleflight.DoAsync(
-                key,
-                () => EnqueueWorkAsync(
-                    _prewarmQueue,
-                    () => LoadCardImage(target.Content, target.CardId, target.Side, isFull: false)),
-                CancellationToken.None).ConfigureAwait(false);
+            if (!hasVerifiedHash || !_imageScaler.TryGetCachedTabletJpegLength(verifiedHash, cacheDir, out _, TabletImageDefaults.ThumbMaxLongEdge))
+            {
+                var thumbKey = new ImageFlightKey(target.Content, ImageResourceKind.Card, target.CardId, (int)target.Side, IsFull: false, TabletImageVariant.Thumb);
+                await _singleflight.DoAsync(
+                    thumbKey,
+                    () => EnqueueWorkAsync(
+                        _prewarmQueue,
+                        () => LoadCardImage(target.Content, target.CardId, target.Side, TabletImageVariant.Thumb)),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (_disposed)
         {
@@ -401,7 +432,7 @@ public sealed class TabletImagePipeline : IDisposable
         ITabletContent content,
         string cardId,
         TabletCardSide side,
-        bool isFull)
+        TabletImageVariant variant)
     {
         if (!content.TryGetCardImage(cardId, side, out var bytes, out var contentType, out var failure))
         {
@@ -411,7 +442,7 @@ public sealed class TabletImagePipeline : IDisposable
         var knownHash = content.TryGetVerifiedCardAssetHash(cardId, side, out var verifiedHash)
             ? verifiedHash
             : null;
-        return FinalizeImageResult(bytes, contentType, content, knownHash, isFull, allowPrivateCache: true, pagePrefix: null);
+        return FinalizeImageResult(bytes, contentType, content, knownHash, variant == TabletImageVariant.Full, allowPrivateCache: true, pagePrefix: null, isThumb: variant == TabletImageVariant.Thumb);
     }
 
     private ImagePipelineResult LoadRoleSourcePage(
@@ -483,7 +514,8 @@ public sealed class TabletImagePipeline : IDisposable
         string? knownSourceHash,
         bool isFull,
         bool allowPrivateCache,
-        string? pagePrefix)
+        string? pagePrefix,
+        bool isThumb = false)
     {
         var originalHash = !string.IsNullOrWhiteSpace(knownSourceHash)
             ? knownSourceHash.ToLowerInvariant()
@@ -492,11 +524,15 @@ public sealed class TabletImagePipeline : IDisposable
         var scaledApplied = false;
         if (!isFull && _imageScaler is not null)
         {
+            var maxLongEdge = isThumb ? TabletImageDefaults.ThumbMaxLongEdge : TabletImageDefaults.MaxLongEdge;
+            var quality = isThumb ? TabletImageDefaults.ThumbJpegQuality : TabletImageDefaults.JpegQuality;
             var scaled = _imageScaler.ScaleToTabletJpeg(
                 bytes,
                 contentType,
                 content.TabletSizedCacheDirectory,
-                originalHash);
+                originalHash,
+                maxLongEdge,
+                quality);
             bytes = scaled.Bytes;
             contentType = scaled.ContentType;
             scaledApplied = true;
@@ -505,7 +541,7 @@ public sealed class TabletImagePipeline : IDisposable
         string etag;
         if (scaledApplied)
         {
-            etag = BuildScaledETag(originalHash, allowPrivateCache);
+            etag = BuildScaledETag(originalHash, allowPrivateCache, isThumb);
         }
         else if (pagePrefix is not null)
         {
@@ -522,8 +558,8 @@ public sealed class TabletImagePipeline : IDisposable
         return new ImagePipelineResult(true, TabletQueryFailure.None, bytes, contentType, originalHash, etag);
     }
 
-    internal static string BuildScaledETag(string sourceHashLower, bool allowPrivateCache) =>
-        $"\"{(allowPrivateCache ? "priv" : "reval")}:scaled:{sourceHashLower.ToLowerInvariant()}\"";
+    internal static string BuildScaledETag(string sourceHashLower, bool allowPrivateCache, bool isThumb = false) =>
+        $"\"{(allowPrivateCache ? "priv" : "reval")}:{(isThumb ? "thumb" : "scaled")}:{sourceHashLower.ToLowerInvariant()}\"";
 
     internal static string BuildFullETag(string sourceHashLower, string? pagePrefix = null) =>
         pagePrefix is not null

@@ -596,6 +596,8 @@ public static partial class TabletWebHost
             }
 
             var isFull = string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal);
+            var isThumb = !isFull && string.Equals(context.Request.Query["thumb"], "1", StringComparison.Ordinal);
+            var variant = isFull ? TabletImageVariant.Full : isThumb ? TabletImageVariant.Thumb : TabletImageVariant.Scaled;
             var hasVerifiedHash = activeContent.TryGetVerifiedCardAssetHash(cardId, side, out var verifiedHash);
             if (!bound)
             {
@@ -607,18 +609,18 @@ public static partial class TabletWebHost
                 var cacheControl = ResolveImageCacheControl(allowPrivateCache: true, isImmutableVersioned);
                 if (imageScaler is not null
                     && hasVerifiedHash
-                    && TryServeCachedScaledImage(verifiedHash, activeContent, imageScaler, context, allowPrivateCache: true, cacheControl) is { } fastResult)
+                    && TryServeCachedScaledImage(verifiedHash, activeContent, imageScaler, context, allowPrivateCache: true, cacheControl, isThumb) is { } fastResult)
                 {
                     return fastResult;
                 }
 
-                if (hasVerifiedHash && TryReturnPrecomputedNotModified(context, verifiedHash, isFull, imageScaler is not null, allowPrivateCache: true, pagePrefix: null, cacheControl))
+                if (hasVerifiedHash && TryReturnPrecomputedNotModified(context, verifiedHash, isFull, imageScaler is not null, allowPrivateCache: true, pagePrefix: null, cacheControl, isThumb))
                 {
                     return Results.StatusCode(StatusCodes.Status304NotModified);
                 }
             }
 
-            var loaded = await pipeline.GetOrLoadCardImageAsync(activeContent, cardId, side, isFull, context.RequestAborted);
+            var loaded = await pipeline.GetOrLoadCardImageAsync(activeContent, cardId, side, variant, context.RequestAborted);
             if (!loaded.Found)
             {
                 // 「这一组暂停分发」与「没有这张卡」是两回事：
@@ -1355,7 +1357,8 @@ public static partial class TabletWebHost
         ITabletImageScaler? scaler,
         HttpContext context,
         bool allowPrivateCache,
-        string? cacheControlOverride = null)
+        string? cacheControlOverride = null,
+        bool isThumb = false)
     {
         if (scaler is null
             || string.IsNullOrWhiteSpace(verifiedSourceHash)
@@ -1370,13 +1373,14 @@ public static partial class TabletWebHost
             return null;
         }
 
-        if (!scaler.TryGetCachedTabletJpegLength(verifiedSourceHash, cacheDir, out var length))
+        var maxLongEdge = isThumb ? TabletImageDefaults.ThumbMaxLongEdge : TabletImageDefaults.MaxLongEdge;
+        if (!scaler.TryGetCachedTabletJpegLength(verifiedSourceHash, cacheDir, out var length, maxLongEdge))
         {
             return null;
         }
 
         var cacheControl = cacheControlOverride ?? (allowPrivateCache ? "private, max-age=3600" : "private, max-age=0, must-revalidate");
-        var cachedEtag = TabletImagePipeline.BuildScaledETag(verifiedSourceHash, allowPrivateCache);
+        var cachedEtag = TabletImagePipeline.BuildScaledETag(verifiedSourceHash, allowPrivateCache, isThumb);
         if (TryReturnNotModified(context, cachedEtag, cacheControl))
         {
             return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -1391,7 +1395,7 @@ public static partial class TabletWebHost
             return Results.StatusCode(StatusCodes.Status200OK);
         }
 
-        if (!scaler.TryReadCachedTabletJpeg(verifiedSourceHash, cacheDir, out var cached))
+        if (!scaler.TryReadCachedTabletJpeg(verifiedSourceHash, cacheDir, out var cached, maxLongEdge))
         {
             return null;
         }
@@ -1465,7 +1469,8 @@ public static partial class TabletWebHost
         bool hasScaler,
         bool allowPrivateCache,
         string? pagePrefix,
-        string cacheControl)
+        string cacheControl,
+        bool isThumb = false)
     {
         if (string.IsNullOrWhiteSpace(knownSourceHash) || context.Request.Headers.IfNoneMatch.Count == 0)
         {
@@ -1475,7 +1480,7 @@ public static partial class TabletWebHost
         string? candidateTag = null;
         if (!isFull && hasScaler)
         {
-            candidateTag = TabletImagePipeline.BuildScaledETag(knownSourceHash, allowPrivateCache);
+            candidateTag = TabletImagePipeline.BuildScaledETag(knownSourceHash, allowPrivateCache, isThumb);
         }
         else if (isFull)
         {

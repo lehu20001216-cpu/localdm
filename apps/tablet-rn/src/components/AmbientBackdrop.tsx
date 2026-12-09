@@ -94,7 +94,9 @@ export function AmbientBackdrop({
           <Image
             source={{ uri: wallpaperUri }}
             contentFit="cover"
-            transition={350}
+            transition={150}
+            cachePolicy="memory-disk"
+            recyclingKey={`ambient-wallpaper-${wallpaperUri}`}
             style={StyleSheet.absoluteFill}
           />
           <View
@@ -175,8 +177,14 @@ export function AmbientBackdrop({
             <Image
               source={ambientSource}
               contentFit="cover"
-              blurRadius={Platform.OS === 'web' ? 50 : 70}
-              transition={350}
+              blurRadius={Platform.OS === 'web' ? 50 : 24}
+              transition={0}
+              cachePolicy="memory-disk"
+              recyclingKey={
+                typeof ambientSource === 'object' && ambientSource !== null && 'uri' in ambientSource && typeof ambientSource.uri === 'string'
+                  ? `ambient-src-${ambientSource.uri}`
+                  : 'ambient-src'
+              }
               style={[
                 StyleSheet.absoluteFill,
                 {

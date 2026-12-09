@@ -406,4 +406,36 @@ describe('平板端防退化机械守卫', () => {
     expect(authBlock).not.toMatch(/handbook[\s\S]{0,120}openedPages/);
     expect(authBlock).not.toMatch(/cards[\s\S]{0,120}openedPages/);
   });
+
+  it('守卫 5：线索网格必须使用缩略图分级入口且图片组件统一开启 memory-disk、transition={0} 与 recyclingKey', () => {
+    const cardsScreen = readRel('screens/CardsScreen.tsx');
+    expect(cardsScreen).toContain('cardThumbImageSource');
+    const gridCellStart = cardsScreen.indexOf('const GridCardCell');
+    expect(gridCellStart).toBeGreaterThan(-1);
+    const gridCellEnd = cardsScreen.indexOf('const FlipFace', gridCellStart);
+    const gridCellBlock = cardsScreen.slice(gridCellStart, gridCellEnd);
+    expect(gridCellBlock).toContain('cachePolicy="memory-disk"');
+    expect(gridCellBlock).toContain('transition={0}');
+    expect(gridCellBlock).toContain('recyclingKey=');
+
+    const nightFilter = readRel('components/NightFilterImage.tsx');
+    expect(nightFilter).toContain('cachePolicy="memory-disk"');
+    expect(nightFilter).toContain('transition={0}');
+    expect(nightFilter).toContain('recyclingKey=');
+
+    for (const thumbRel of [
+      'components/ChatMessageBlocks.tsx',
+      'components/ClueAttachmentControl.tsx',
+      'components/ChatFanGalleryOverlay.tsx',
+      'screens/Shell.tsx',
+    ]) {
+      const text = readRel(thumbRel);
+      expect(text).toContain('cardThumbImageSource');
+      expect(text).not.toContain('cardImageSource(');
+    }
+
+    for (const imgRel of ['screens/RolePickScreen.tsx', 'components/ReadingSheet.tsx']) {
+      expect(readRel(imgRel)).toContain('cachePolicy="memory-disk"');
+    }
+  });
 });

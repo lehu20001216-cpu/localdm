@@ -16,6 +16,7 @@ export function NightFilterImage({
   paperTone = 'orig',
   contentFit = 'contain',
   blurRadius = 0,
+  recyclingKey,
   style,
 }: {
   source: ExpoImageSource | null;
@@ -23,9 +24,16 @@ export function NightFilterImage({
   paperTone?: 'orig' | 'eye' | 'dark';
   contentFit?: ImageContentFit;
   blurRadius?: number;
+  recyclingKey?: string;
   style?: StyleProp<ViewStyle>;
 }) {
   if (!source) return null;
+
+  const resolvedRecyclingKey =
+    recyclingKey ??
+    (typeof source === 'object' && source !== null && 'uri' in source && typeof source.uri === 'string'
+      ? source.uri
+      : undefined);
 
   const effNight: NightMode =
     paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : nightMode;
@@ -57,6 +65,7 @@ export function NightFilterImage({
         blurRadius={blurRadius}
         transition={0}
         cachePolicy="memory-disk"
+        recyclingKey={resolvedRecyclingKey}
         style={[StyleSheet.absoluteFill, webFilterStyle as never]}
       />
       {paperTone === 'eye' && !skipEyeFilter ? (

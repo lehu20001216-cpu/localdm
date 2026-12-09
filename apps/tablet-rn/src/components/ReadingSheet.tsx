@@ -192,7 +192,14 @@ export function ReadingSheet({
               </View>
               <View style={styles.wallpaperControls}>
                 {wallpaperUri ? (
-                  <Image source={{ uri: wallpaperUri }} contentFit="cover" style={styles.wallpaperPreview} />
+                  <Image
+                    source={{ uri: wallpaperUri }}
+                    contentFit="cover"
+                    transition={0}
+                    cachePolicy="memory-disk"
+                    recyclingKey={`sheet-wallpaper-${wallpaperUri}`}
+                    style={styles.wallpaperPreview}
+                  />
                 ) : (
                   <View style={[styles.wallpaperPreview, { backgroundColor: palette.deep, alignItems: 'center', justifyContent: 'center' }]}>
                     <Text style={{ color: palette.ink3, fontSize: 12 }}>默认</Text>

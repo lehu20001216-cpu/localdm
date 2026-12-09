@@ -7,8 +7,8 @@
 // 只输出统计数字，不输出任何卡名或内容。
 import { Agent, request } from 'undici';
 
-const [base, N, mode, durationS, label, parallelUi] = [
-  process.argv[2], +process.argv[3], process.argv[4], +(process.argv[5] ?? 30), process.argv[6] ?? '', process.argv[7] === 'par'];
+const [base, N, mode, durationS, label, parallelUi, jitterArg] = [
+  process.argv[2], +process.argv[3], process.argv[4], +(process.argv[5] ?? 30), process.argv[6] ?? '', process.argv[7] === 'par', +(process.argv[8] ?? 0)];
 const HB_TIMEOUT = 6000;
 const pct = (a, p) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p / 100 * s.length))]; };
 
@@ -38,7 +38,7 @@ async function tablet(i, cards) {
   await request(base + `/tablet/claim?roleId=${encodeURIComponent(cards.roles[i % cards.roles.length])}`,
     { method: 'POST', dispatcher: pollAgent, headers: { 'X-LocalDm-Device': dev } }).then(r => r.body.dump()).catch(() => {});
   let sseTask = Promise.resolve();
-  if (mode === 'rn') {
+  if (mode === 'rn' || mode === 'rn-pyramid') {
     sseTask = (async () => {
       try {
         const r = await request(base + '/tablet/events', {
@@ -84,7 +84,7 @@ async function tablet(i, cards) {
     await Promise.all([...fronts.map(id => one(imgAgent, id)), ...fronts.map(id => one(nativeAgent, id))]);
   } else if (mode === 'gpt') {
     for (let s = 0; s < fronts.length; s += 3) await Promise.all(fronts.slice(s, s + 3).map(id => one(imgAgent, id)));
-  } else if (mode === 'rn') {
+  } else if (mode === 'rn' || mode === 'rn-pyramid') {
     const bookRes = await get(pollAgent, '/tablet/role/book', dev, HB_TIMEOUT);
     const book = bookRes.ok ? JSON.parse(Buffer.from(bookRes.body).toString('utf8')) : {};
     const paths = [];
@@ -92,8 +92,9 @@ async function tablet(i, cards) {
     for (let p = 1; p <= (book.publicHandbookPageCount ?? book.handbookPageCount ?? 0); p++) paths.push(`/tablet/handbook/source/${p}`);
     for (let p = 1; p <= (book.truthPageCount ?? 0); p++) paths.push(`/tablet/truth/source/${p}`);
     for (const c of cards.all) {
-      paths.push(`/tablet/cards/${encodeURIComponent(c.cardId)}/front`);
-      if (c.hasBack) paths.push(`/tablet/cards/${encodeURIComponent(c.cardId)}/back`);
+      const cardBase = `/tablet/cards/${encodeURIComponent(c.cardId)}`;
+      paths.push(mode === 'rn-pyramid' ? `${cardBase}/front?thumb=1` : `${cardBase}/front`);
+      if (c.hasBack) paths.push(mode === 'rn-pyramid' ? `${cardBase}/back?thumb=1` : `${cardBase}/back`);
     }
     for (let s = 0; s < paths.length && !stop; s += 6) {
       await Promise.all(paths.slice(s, s + 6).map(async (p) => {
@@ -101,10 +102,14 @@ async function tablet(i, cards) {
         headMs.push(r.ms); if (!r.ok) headFail++;
       }));
     }
-    for (const p of paths) {
-      if (stop) break;
-      const r = await get(imgAgent, p, dev, 30000);
-      img.push(r.ms); imgBytes += r.bytes; if (!r.ok) imgFail++;
+    for (let s = 0; s < paths.length && !stop; s += 2) {
+      if (jitterArg > 0) {
+        await new Promise((r) => setTimeout(r, Math.floor(Math.random() * jitterArg)));
+      }
+      await Promise.all(paths.slice(s, s + 2).map(async (p) => {
+        const r = await get(imgAgent, p, dev, 30000);
+        img.push(r.ms); imgBytes += r.bytes; if (!r.ok) imgFail++;
+      }));
     }
   }
   await Promise.all([loop, sseTask]);

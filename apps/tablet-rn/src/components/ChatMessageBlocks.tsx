@@ -32,7 +32,7 @@ import {
   type ClueCardChatBlock,
   type EntityLinkChatBlock,
 } from '../data/models';
-import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
+import { cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT } from '../theme/tokens';
@@ -472,7 +472,7 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
   };
 
   const renderPreview = (item: ResolvedCardItem, fit: 'contain' | 'cover', darkBackFallback = false) => {
-    const imgSrc = resolveImageSource(cardImageSource(app, item.card.cardId, item.side));
+    const imgSrc = resolveImageSource(cardThumbImageSource(app, item.card.cardId, item.side));
     if (!imgSrc || app.showDemoMode) {
       return (
         <View
@@ -502,7 +502,7 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
   if (items.length === 1) {
     if (layout === 'photo') {
       const displayLabel = first.badge ?? `${first.label}${first.side === 'back' ? ' · 背面' : ''}`;
-      const imgSrc = resolveImageSource(cardImageSource(app, first.card.cardId, first.side));
+      const imgSrc = resolveImageSource(cardThumbImageSource(app, first.card.cardId, first.side));
       const handlePhotoPress = () => {
         if (!onOpenPhotoViewer) {
           open(false);
@@ -589,7 +589,7 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
     const clueTitle = first.badge ?? `${first.label}${first.side === 'back' ? ' · 背面' : ''}`;
     const seen = app.cardView(first.card.cardId).seen;
     const clueMeta = first.meta ?? `${first.card.groupName || '线索'} · ${seen ? '仅你已读' : '点击查看'}`;
-    const thumbSrc = resolveImageSource(cardImageSource(app, first.card.cardId, first.side));
+    const thumbSrc = resolveImageSource(cardThumbImageSource(app, first.card.cardId, first.side));
 
     return (
       <Pressable

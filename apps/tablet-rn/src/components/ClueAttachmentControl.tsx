@@ -24,7 +24,7 @@ import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppStateRef, useAppSelector } from '../data/useAppSelector';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
-import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
+import { cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
@@ -244,7 +244,7 @@ const CluePickerThumb = React.memo(function CluePickerThumb({
     transform: [{ scale: badgeScale.value }],
   }));
 
-  const src = resolveImageSource(cardImageSource(app, card.cardId, 'front'));
+  const src = resolveImageSource(cardThumbImageSource(app, card.cardId, 'front'));
   const line3Widths: readonly number[] = [70, 62, 76, 54];
   const line3Pct = `${line3Widths[index % line3Widths.length]}%` as `${number}%`;
 

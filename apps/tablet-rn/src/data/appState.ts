@@ -11,6 +11,7 @@ import {
   TabletApiError,
 } from './api';
 import { isAbortError, sharedImageLoadScheduler } from './imageLoadScheduler';
+import { cardThumbImageSource, warmCachedImages } from './pageImages';
 import {
   getAvailableDiskSpace,
   OfflineReaderCache,
@@ -3529,6 +3530,30 @@ export class AppState {
     if (current()) {
       if (this.readerCache.lastError !== null) {
         this.downloadFailed = true;
+      }
+      // 仅预热每类阅读页前 3 页 2048px 图与全部轻量 480px 线索缩略图，避免全量大图预解码触发 iOS Jetsam 内存强杀。
+      const warmLocalPages: string[] = [];
+      for (const path of this.readerCachePaths) {
+        if (/^\/tablet\/(role|handbook|truth)\/source\/([1-3])$/.test(path)) {
+          const uri = this.readerCache.fileUrl(path);
+          if (uri) warmLocalPages.push(uri);
+        }
+      }
+      if (warmLocalPages.length > 0) {
+        warmCachedImages(warmLocalPages);
+      }
+      const thumbUrls: string[] = [];
+      let thumbHeaders: Record<string, string> | undefined;
+      for (const card of this.catalog.cards) {
+        if (!card.isAvailable) continue;
+        const front = cardThumbImageSource(this, card.cardId, 'front');
+        if (front.kind === 'uri' && front.uri) {
+          thumbUrls.push(front.uri);
+          if (!thumbHeaders && front.headers) thumbHeaders = front.headers;
+        }
+      }
+      if (thumbUrls.length > 0) {
+        warmCachedImages(thumbUrls, { headers: thumbHeaders });
       }
       this.notify();
     }
