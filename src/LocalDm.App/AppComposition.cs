@@ -180,8 +180,19 @@ public sealed class AppComposition : IDisposable
         tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
         host.SetPrioritySpeakerSource(() => tablet.CurrentPrioritySpeaker);
         host.SetTabletRecordingSource(() => tablet.IsTabletRecording, tablet.TryRunIfNoTabletRecording);
-        host.Session.Committed += (_, _) => tablet.NotifyTabletEvent("state");
-        host.Messages.CollectionChanged += (_, _) => tablet.NotifyTabletEvent("public");
+        host.Session.Committed += (_, _) =>
+        {
+            tablet.NotifyTabletEvent("state");
+            var sessionSnapshot = host.Session.ReadSnapshot().Session;
+            if (sessionSnapshot is not null
+                && sessionSnapshot.State is SessionState.Playing or SessionState.Paused or SessionState.Revealed)
+            {
+                tablet.PrewarmMaterials(
+                    sessionSnapshot.ReleasedMaterialIds,
+                    includeAllAvailableWhenEmpty: true);
+            }
+        };
+        host.PublicMessageCommitted += (_, message) => tablet.NotifyPublicMessage(message);
         host.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(HostViewModel.IsBusy)

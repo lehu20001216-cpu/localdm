@@ -16,6 +16,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 {
     private readonly string _databasePath;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly object _publicMessagesCacheGate = new();
+    private readonly Dictionary<string, List<PublicMessage>> _publicMessagesCache = new(StringComparer.Ordinal);
+    private long _publicMessagesWriteEpoch;
     private bool _initialized;
 
     public SessionStore(string databasePath)
@@ -557,6 +560,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             }
 
             await transaction.CommitAsync(cancellationToken);
+            lock (_publicMessagesCacheGate)
+            {
+                _publicMessagesWriteEpoch++;
+                _publicMessagesCache.Remove(sessionId);
+            }
         }
         finally
         {
@@ -1404,6 +1412,15 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 }
 
                 await transaction.CommitAsync(cancellationToken);
+                lock (_publicMessagesCacheGate)
+                {
+                    _publicMessagesWriteEpoch++;
+                    if (_publicMessagesCache.TryGetValue(stored.SessionId, out var cached)
+                        && (cached.Count == 0 || cached[^1].Sequence < stored.Sequence))
+                    {
+                        cached.Add(stored);
+                    }
+                }
                 return stored;
             }
             catch (OperationCanceledException)
@@ -1452,11 +1469,47 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             limit = DefaultPublicMessagePageSize;
         }
 
+        long startEpoch;
+        lock (_publicMessagesCacheGate)
+        {
+            if (_publicMessagesCache.TryGetValue(sessionId, out var cached))
+            {
+                var snapshot = new List<PublicMessage>(Math.Min(limit, cached.Count));
+                foreach (var item in cached)
+                {
+                    if (item.Sequence > after)
+                    {
+                        snapshot.Add(item);
+                        if (snapshot.Count >= limit)
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                return snapshot;
+            }
+
+            startEpoch = _publicMessagesWriteEpoch;
+        }
+
         await InitializeAsync(cancellationToken);
         await using var connection = await OpenAsync(cancellationToken);
         try
         {
-            return await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
+            var messages = await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
+            if (after == 0 && messages.Count < limit)
+            {
+                lock (_publicMessagesCacheGate)
+                {
+                    if (_publicMessagesWriteEpoch == startEpoch && !_publicMessagesCache.ContainsKey(sessionId))
+                    {
+                        _publicMessagesCache[sessionId] = [.. messages];
+                    }
+                }
+            }
+
+            return messages;
         }
         catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
         {
@@ -1979,7 +2032,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             {
                 DataSource = _databasePath,
                 Mode = SqliteOpenMode.ReadOnly,
-                Cache = SqliteCacheMode.Shared,
+                // WAL 模式下禁止 Shared Cache，否则写事务刷盘期间会阻塞同进程并发只读快照。
+                Cache = SqliteCacheMode.Private,
                 Pooling = false,
             };
             using var connection = new SqliteConnection(builder.ToString());
@@ -2010,7 +2064,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             DataSource = _databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared,
+            // WAL 模式下使用 Private Cache，确保写盘提交不阻塞并发只读心跳查询。
+            Cache = SqliteCacheMode.Private,
             Pooling = false,
         };
         var connection = new SqliteConnection(builder.ToString());

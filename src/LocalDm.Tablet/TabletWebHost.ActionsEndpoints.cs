@@ -173,6 +173,7 @@ public static partial class TabletWebHost
             ITabletFlow flow,
             TabletSpeechService speechService,
             TabletEventStream events,
+            TabletImagePipeline imagePipeline,
             HttpContext context,
             CancellationToken cancellationToken) =>
         {
@@ -245,6 +246,16 @@ public static partial class TabletWebHost
             if (result.Ok)
             {
                 events.PublishEvent("state");
+                if (request.Kind is TabletUiControlKind.Start
+                    or TabletUiControlKind.ReleaseMaterials
+                    or TabletUiControlKind.BackfillMaterials)
+                {
+                    imagePipeline.EnqueuePrewarm(
+                        state.Content,
+                        state.ContentGeneration,
+                        request.MaterialIds,
+                        includeAllAvailableWhenFilterEmpty: request.Kind == TabletUiControlKind.Start);
+                }
             }
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
         });

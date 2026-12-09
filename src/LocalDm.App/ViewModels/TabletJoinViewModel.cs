@@ -407,6 +407,35 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>PC 端公屏消息落盘后立即向所有 SSE 平板直推增量消息包（&lt;150ms 上屏）。</summary>
+    public void NotifyPublicMessage(PublicMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (_server is not { } server) return;
+        try
+        {
+            server.Services.GetRequiredService<TabletEventStream>().PublishPublicMessage(message);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>开局/发牌/补发后后台静默预热对应线索卡的平板缩图（不阻塞主流程）。</summary>
+    public void PrewarmMaterials(IReadOnlyList<string>? materialIds = null, bool includeAllAvailableWhenEmpty = false)
+    {
+        if (_server is not { } server) return;
+        try
+        {
+            var pipeline = server.Services.GetRequiredService<TabletImagePipeline>();
+            var state = server.Services.GetRequiredService<TabletSpikeState>();
+            pipeline.EnqueuePrewarm(_content, state.ContentGeneration, materialIds, includeAllAvailableWhenEmpty);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
     /// <summary>某段音频已经听完的角色（未启动服务时为空）。</summary>
     public IReadOnlyList<string> PlayedRoles(string cueId)
     {

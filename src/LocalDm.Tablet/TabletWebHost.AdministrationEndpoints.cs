@@ -40,7 +40,7 @@ public static partial class TabletWebHost
                 : Results.Json(new { resyncRequired = true }, UiJson);
         });
 
-        app.MapPost("/tablet/administration", async (ITabletAdministration admin, TabletSpikeState state, TabletEventStream events, HttpContext context) =>
+        app.MapPost("/tablet/administration", async (ITabletAdministration admin, TabletSpikeState state, TabletEventStream events, TabletImagePipeline imagePipeline, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null)
@@ -93,6 +93,13 @@ public static partial class TabletWebHost
             if (result.Ok)
             {
                 events.PublishEvent("state");
+                if (request.Action is "open" or "restart" or "opening")
+                {
+                    imagePipeline.EnqueuePrewarm(
+                        state.Content,
+                        state.ContentGeneration,
+                        includeAllAvailableWhenFilterEmpty: true);
+                }
             }
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
         });
