@@ -19,6 +19,10 @@ using System.Windows.Threading;
 
 namespace LocalDm.Tests;
 
+[CollectionDefinition("TimingSensitive", DisableParallelization = true)]
+public sealed class TimingSensitiveCollectionDefinition;
+
+[Collection("TimingSensitive")]
 public sealed class ProactiveDirectorTests : IDisposable
 {
     private sealed class SilentTts : ITtsService

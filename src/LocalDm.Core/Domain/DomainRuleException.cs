@@ -22,6 +22,8 @@ public enum DomainErrorCode
     MODEL_FAILED = 16,
     STORAGE_FAILED = 17,
     UNSUPPORTED = 18,
+    CHECKPOINT_GATE_UNMET = 19,
+    AUTONOMY_FORBIDDEN = 20,
 }
 
 /// <summary>

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Net.Http.Headers;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -7,6 +8,7 @@ using System.Text.Json.Serialization;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.FileProviders;
 
 namespace LocalDm.Tablet;
@@ -51,7 +53,7 @@ public static partial class TabletWebHost
         }
 
         builder.Services.AddSingleton(content);
-        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath));
+        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time));
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton(source);
         builder.Services.AddSingleton<ISecretSubmissionStore>(source is ISecretSubmissionStore submissionStore
@@ -74,8 +76,14 @@ public static partial class TabletWebHost
         builder.Services.AddSingleton<TabletSubmissionService>();
         builder.Services.AddSingleton<TabletFloorQueue>();
         builder.Services.AddSingleton<TabletEventStream>();
+        builder.Services.AddSingleton(_ => new TabletImagePipeline(imageScaler));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<TabletEventStream>());
         var app = builder.Build();
+        var imagePipeline = app.Services.GetRequiredService<TabletImagePipeline>();
+        var spikeState = app.Services.GetRequiredService<TabletSpikeState>();
+        spikeState.CardsPrewarmRequested += (targetContent, generation, cardIds) =>
+            imagePipeline.EnqueuePrewarm(targetContent, generation, cardIds, includeAllAvailableWhenFilterEmpty: cardIds is null);
+        var clock = time ?? TimeProvider.System;
         // 当数据源未实现 IAuthoritativeSessionSource（仅测试替身/静态源）时串行化回退读取与会话状态更新；
         // 真实桌面会话通过 IAuthoritativeSessionSource 直接在 WPF Dispatcher 串行边界内完成实时校验与写入。
         var sessionSyncGate = new SemaphoreSlim(1, 1);
@@ -103,7 +111,9 @@ public static partial class TabletWebHost
         }
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/tablet") && context.Request.Path != "/tablet/identify")
+            if (context.Request.Path.StartsWithSegments("/tablet")
+                && context.Request.Path != "/tablet/identify"
+                && context.Request.Path != "/tablet/ping")
             {
                 var deviceKey = TabletSessions.KeyFor(context);
                 if (deviceKey is not null && !context.RequestServices.GetRequiredService<TabletSpikeState>()
@@ -119,6 +129,7 @@ public static partial class TabletWebHost
                 {
                     if ((context.Request.Method == "GET" || context.Request.Method == "HEAD")
                         && context.Response.StatusCode == StatusCodes.Status200OK
+                        && string.Equals(context.Response.Headers.CacheControl, "no-store", StringComparison.OrdinalIgnoreCase)
                         && !context.Request.Query.ContainsKey("expectedHash")
                         && !context.Request.Path.StartsWithSegments("/tablet/role/export")
                         && !context.Request.Path.StartsWithSegments("/tablet/handbook")
@@ -155,6 +166,17 @@ public static partial class TabletWebHost
             app = "localdm",
             version = typeof(TabletWebHost).Assembly.GetName().Version?.ToString() ?? "unknown"
         }));
+
+        // 零锁、零磁盘 I/O 的控制面健康探针：供平板 Failure Detector 在波动时秒级核验主机存活。
+        app.MapGet("/tablet/ping", (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Json(new
+            {
+                ok = true,
+                serverUtcMs = clock.GetUtcNow().ToUnixTimeMilliseconds(),
+            }, UiJson);
+        });
 
         // Debug 下 wwwroot 留在源目录；内容根指到输出目录时把它作为静态文件源。
         var sharedFrameworkRoot = Path.GetFullPath(Path.Combine(
@@ -290,6 +312,14 @@ public static partial class TabletWebHost
                     var taskIdentity = state.CaptureTaskIdentity(liveId, key);
                     if (identity != state.CaptureTaskIdentity(liveId))
                         return Results.Json(new { resyncRequired = true });
+
+                    var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}"));
+                    var catalogEtag = ComputeShortTag("cat", $"{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}");
+                    if (TryReturnNotModified(context, catalogEtag))
+                    {
+                        return Results.StatusCode(StatusCodes.Status304NotModified);
+                    }
+
                     return Results.Json(new
                     {
                         storyTitle, publicSynopsis, storyState = storyState.ToString(),
@@ -300,26 +330,47 @@ public static partial class TabletWebHost
                 context.RequestAborted);
         });
 
-        static bool TryParseCardRoute(string cardRoute, string suffix, out string cardId)
+        static bool TryParseCardRoute(HttpContext context, string cardRoute, string suffix, out string cardId)
         {
             cardId = string.Empty;
+            const string prefix = "/tablet/cards/";
+            var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
+            if (!string.IsNullOrEmpty(rawTarget))
+            {
+                var qIdx = rawTarget.IndexOf('?');
+                var rawPath = qIdx >= 0 ? rawTarget[..qIdx] : rawTarget;
+                if (rawPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && rawPath.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                    && rawPath.Length > prefix.Length + suffix.Length)
+                {
+                    var raw = rawPath[prefix.Length..^suffix.Length];
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        return false;
+                    }
+                    // 仅从原始请求目标单次解码，避免 ASP.NET Core 路由先解 %25 为 % 后再二次 Unescape 破坏含 % 的 cardId。
+                    cardId = Uri.UnescapeDataString(raw);
+                    return !string.IsNullOrWhiteSpace(cardId) && !cardId.Contains('\\') && !cardId.Contains("..");
+                }
+            }
+
             if (string.IsNullOrEmpty(cardRoute) || !cardRoute.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
-            var raw = cardRoute[..^suffix.Length];
-            if (string.IsNullOrWhiteSpace(raw))
+            var fallbackRaw = cardRoute[..^suffix.Length];
+            if (string.IsNullOrWhiteSpace(fallbackRaw))
             {
                 return false;
             }
-            cardId = Uri.UnescapeDataString(raw);
+            cardId = fallbackRaw.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
             return !string.IsNullOrWhiteSpace(cardId) && !cardId.Contains('\\') && !cardId.Contains("..");
         }
 
         // 全桌共享的线索卡翻看与单人查看回执：支持 cardId 含斜杠的历史包。
         app.MapPost("/tablet/cards/{**cardRoute}", async (string cardRoute, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
         {
-            if (TryParseCardRoute(cardRoute, "/view", out var viewCardId))
+            if (TryParseCardRoute(context, cardRoute, "/view", out var viewCardId))
             {
                 var cardId = viewCardId;
                 var key = TabletSessions.KeyFor(context);
@@ -383,7 +434,7 @@ public static partial class TabletWebHost
                 };
             }
 
-            if (TryParseCardRoute(cardRoute, "/inspect", out var inspectCardId))
+            if (TryParseCardRoute(context, cardRoute, "/inspect", out var inspectCardId))
             {
                 var cardId = inspectCardId;
                 var key = TabletSessions.KeyFor(context);
@@ -463,24 +514,25 @@ public static partial class TabletWebHost
         });
 
         // 卡面与卡背：支持 cardId 含斜杠的历史包，取不到就 404，不拿整页图顶替。
-        app.MapMethods("/tablet/cards/{**cardRoute}", ["GET", "HEAD"], (string cardRoute, ITabletContent content, TabletSpikeState state, HttpContext context) =>
+        app.MapMethods("/tablet/cards/{**cardRoute}", ["GET", "HEAD"], (string cardRoute, ITabletContent content, TabletSpikeState state, TabletImagePipeline pipeline, HttpContext context) =>
         {
-            if (TryParseCardRoute(cardRoute, "/front", out var frontId))
+            if (TryParseCardRoute(context, cardRoute, "/front", out var frontId))
             {
-                return CardImage(frontId, TabletCardSide.Front, content, state, context, imageScaler);
+                return CardImageAsync(frontId, TabletCardSide.Front, content, state, pipeline, context, imageScaler);
             }
-            if (TryParseCardRoute(cardRoute, "/back", out var backId))
+            if (TryParseCardRoute(context, cardRoute, "/back", out var backId))
             {
-                return CardImage(backId, TabletCardSide.Back, content, state, context, imageScaler);
+                return CardImageAsync(backId, TabletCardSide.Back, content, state, pipeline, context, imageScaler);
             }
-            return Results.NotFound();
+            return Task.FromResult<IResult>(Results.NotFound());
         });
 
-        static IResult CardImage(
+        static async Task<IResult> CardImageAsync(
             string cardId,
             TabletCardSide side,
             ITabletContent content,
             TabletSpikeState state,
+            TabletImagePipeline pipeline,
             HttpContext context,
             ITabletImageScaler? imageScaler)
         {
@@ -507,63 +559,109 @@ public static partial class TabletWebHost
                 !MatchesIdentity()))
                 return Results.Conflict(new { reason = "StaleMaterial" });
 
-            if (!bound
-                && imageScaler is not null
-                && state.TryGetVerifiedCardAssetHash(sessionKey, cardId, side, out var verifiedHash, out var cachedContent)
-                && TryServeCachedScaledImage(verifiedHash, cachedContent, imageScaler, context, allowPrivateCache: true) is { } fastResult)
+            if (!state.TryAuthorizeCardAccess(sessionKey, cardId, out var activeContent, out var requiresGrant, out var hasClaimedRole)
+                || activeContent is null)
             {
-                return fastResult;
-            }
-
-            if (!state.TryGetCardImage(sessionKey, cardId, side, out var bytes, out var contentType, out var failure))
-            {
-                // 「这一组暂停分发」与「没有这张卡」是两回事：
-                // 前者 409（换组别的卡），后者 404。网页据此给不同的提示。
-                if (state.Content.RequiresCardGrant(cardId) && state.RoleIdForSession(sessionKey) is not null)
+                if (requiresGrant && hasClaimedRole)
                 {
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
                 }
 
-                return failure is TabletQueryFailure.GroupNotReady or TabletQueryFailure.AssetMissing
-                    ? Results.Conflict(new { reason = failure.ToString() })
+                return Results.NotFound();
+            }
+
+            var isFull = string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal);
+            var hasVerifiedHash = activeContent.TryGetVerifiedCardAssetHash(cardId, side, out var verifiedHash);
+            if (!bound)
+            {
+                if (!TryValidateImmutableImageQuery(context, identity.Generation, hasVerifiedHash ? verifiedHash : null, out var isImmutableVersioned))
+                {
+                    return Results.Conflict(new { reason = "StaleMaterial" });
+                }
+
+                var cacheControl = ResolveImageCacheControl(allowPrivateCache: true, isImmutableVersioned);
+                if (imageScaler is not null
+                    && hasVerifiedHash
+                    && TryServeCachedScaledImage(verifiedHash, activeContent, imageScaler, context, allowPrivateCache: true, cacheControl) is { } fastResult)
+                {
+                    return fastResult;
+                }
+
+                if (hasVerifiedHash && TryReturnPrecomputedNotModified(context, verifiedHash, isFull, imageScaler is not null, allowPrivateCache: true, pagePrefix: null, cacheControl))
+                {
+                    return Results.StatusCode(StatusCodes.Status304NotModified);
+                }
+            }
+
+            var loaded = await pipeline.GetOrLoadCardImageAsync(activeContent, cardId, side, isFull, context.RequestAborted);
+            if (!loaded.Found)
+            {
+                // 「这一组暂停分发」与「没有这张卡」是两回事：
+                // 前者 409（换组别的卡），后者 404。网页据此给不同的提示。
+                if (requiresGrant && hasClaimedRole)
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+
+                return loaded.Failure is TabletQueryFailure.GroupNotReady or TabletQueryFailure.AssetMissing
+                    ? Results.Conflict(new { reason = loaded.Failure.ToString() })
                     : Results.NotFound();
             }
 
-            var originalHash = bound ? Convert.ToHexString(SHA256.HashData(bytes)) : null;
-            var knownHash = originalHash ?? (state.TryGetVerifiedCardAssetHash(sessionKey, cardId, side, out var cardHash, out _) ? cardHash : null);
-            (bytes, contentType) = MaybeScaleImage(bytes, contentType, content, imageScaler, context, knownHash);
-
             if (bound)
             {
-                var responseHash = Convert.ToHexString(SHA256.HashData(bytes));
+                var responseHash = Convert.ToHexString(SHA256.HashData(loaded.Bytes));
                 if (!MatchesIdentity() || (!string.Equals(expectedHash, responseHash, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(expectedHash, originalHash, StringComparison.OrdinalIgnoreCase)))
+                    && !string.Equals(expectedHash, loaded.OriginalHash, StringComparison.OrdinalIgnoreCase)))
                     return Results.Conflict(new { reason = "StaleMaterial" });
-                context.Response.ContentLength = bytes.Length;
-                return Results.File(bytes, contentType);
+                context.Response.ContentLength = loaded.Bytes.Length;
+                return Results.File(loaded.Bytes, loaded.ContentType);
             }
-            return CacheImage(bytes, contentType, context);
+
+            if (!TryValidateImmutableImageQuery(context, identity.Generation, loaded.OriginalHash, out var immutableAfterLoad))
+            {
+                return Results.Conflict(new { reason = "StaleMaterial" });
+            }
+
+            return CacheImageWithETag(loaded.Bytes, loaded.ContentType, loaded.ETag, ResolveImageCacheControl(allowPrivateCache: true, immutableAfterLoad), context);
         }
 
         // 公开人物图片：仅从审核通过且类型匹配的清单资产读取，不返回本地路径。
-        app.MapMethods("/tablet/roles/{roleId}/introduction/image", ["GET", "HEAD"], (string roleId, TabletSpikeState state, HttpContext context) =>
+        app.MapMethods("/tablet/roles/{roleId}/introduction/image", ["GET", "HEAD"], async (string roleId, TabletSpikeState state, TabletImagePipeline pipeline, HttpContext context) =>
         {
             if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
             var active = state.Content is SwitchableTabletContent sw ? sw.Snapshot.Inner : state.Content;
             if (active is PackageTabletContent content)
             {
+                var isFull = string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal);
+                var hasVerifiedHash = content.TryGetVerifiedPublicRoleImageHash(roleId, out var verifiedHash);
+                if (!TryValidateImmutableImageQuery(context, state.ContentGeneration, hasVerifiedHash ? verifiedHash : null, out var isImmutableVersioned))
+                {
+                    return Results.Conflict(new { reason = "StaleMaterial" });
+                }
+
+                var cacheControl = ResolveImageCacheControl(allowPrivateCache: true, isImmutableVersioned);
                 if (imageScaler is not null
-                    && content.TryGetVerifiedPublicRoleImageHash(roleId, out var verifiedHash)
-                    && TryServeCachedScaledImage(verifiedHash, content, imageScaler, context, allowPrivateCache: true) is { } fastResult)
+                    && hasVerifiedHash
+                    && TryServeCachedScaledImage(verifiedHash, content, imageScaler, context, allowPrivateCache: true, cacheControl) is { } fastResult)
                 {
                     return fastResult;
                 }
 
-                if (content.TryGetPublicRoleImage(roleId, out var bytes, out var type))
+                if (hasVerifiedHash && TryReturnPrecomputedNotModified(context, verifiedHash, isFull, imageScaler is not null, allowPrivateCache: true, pagePrefix: null, cacheControl))
                 {
-                    var knownHash = content.TryGetVerifiedPublicRoleImageHash(roleId, out var introHash) ? introHash : null;
-                    (bytes, type) = MaybeScaleImage(bytes, type, content, imageScaler, context, knownHash);
-                    return CacheImage(bytes, type, context);
+                    return Results.StatusCode(StatusCodes.Status304NotModified);
+                }
+
+                var loaded = await pipeline.GetOrLoadPublicRoleImageAsync(content, roleId, isFull, context.RequestAborted);
+                if (loaded.Found)
+                {
+                    if (!TryValidateImmutableImageQuery(context, state.ContentGeneration, loaded.OriginalHash, out var immutableAfterLoad))
+                    {
+                        return Results.Conflict(new { reason = "StaleMaterial" });
+                    }
+
+                    return CacheImageWithETag(loaded.Bytes, loaded.ContentType, loaded.ETag, ResolveImageCacheControl(allowPrivateCache: true, immutableAfterLoad), context);
                 }
             }
 
@@ -738,14 +836,15 @@ public static partial class TabletWebHost
         });
 
         // 原稿页核对入口：返回本人角色的原稿图，不给别人的，也不给物理路径。
-        app.MapMethods("/tablet/role/source", ["GET", "HEAD"], (TabletSpikeState state, HttpContext context) =>
-            RoleSourcePage(state, context, 1, imageScaler));
+        app.MapMethods("/tablet/role/source", ["GET", "HEAD"], (TabletSpikeState state, TabletImagePipeline pipeline, HttpContext context) =>
+            RoleSourcePageAsync(state, pipeline, context, 1, imageScaler));
 
-        app.MapMethods("/tablet/role/source/{page:int}", ["GET", "HEAD"], (int page, TabletSpikeState state, HttpContext context) =>
-            RoleSourcePage(state, context, page, imageScaler));
+        app.MapMethods("/tablet/role/source/{page:int}", ["GET", "HEAD"], (int page, TabletSpikeState state, TabletImagePipeline pipeline, HttpContext context) =>
+            RoleSourcePageAsync(state, pipeline, context, page, imageScaler));
 
-        static IResult RoleSourcePage(
+        static async Task<IResult> RoleSourcePageAsync(
             TabletSpikeState state,
+            TabletImagePipeline pipeline,
             HttpContext context,
             int page,
             ITabletImageScaler? imageScaler)
@@ -756,21 +855,38 @@ public static partial class TabletWebHost
                 return Results.NotFound();
             }
 
+            var isFull = string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal);
+            var hasVerifiedHash = activeContent.TryGetVerifiedRoleSourcePageHash(role.RoleId, page, out var verifiedHash);
+            if (!TryValidateImmutableImageQuery(context, state.ContentGeneration, hasVerifiedHash ? verifiedHash : null, out var isImmutableVersioned))
+            {
+                return Results.Conflict(new { reason = "StaleMaterial" });
+            }
+
+            var cacheControl = ResolveImageCacheControl(allowPrivateCache: true, isImmutableVersioned);
             if (imageScaler is not null
-                && activeContent.TryGetVerifiedRoleSourcePageHash(role.RoleId, page, out var verifiedHash)
-                && TryServeCachedScaledImage(verifiedHash, activeContent, imageScaler, context, allowPrivateCache: true) is { } fastResult)
+                && hasVerifiedHash
+                && TryServeCachedScaledImage(verifiedHash, activeContent, imageScaler, context, allowPrivateCache: true, cacheControl) is { } fastResult)
             {
                 return fastResult;
             }
 
-            if (!activeContent.TryGetRoleSourcePage(role.RoleId, page, out var bytes, out var contentType))
+            if (hasVerifiedHash && TryReturnPrecomputedNotModified(context, verifiedHash, isFull, imageScaler is not null, allowPrivateCache: true, pagePrefix: null, cacheControl))
+            {
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            }
+
+            var loaded = await pipeline.GetOrLoadRoleSourcePageAsync(activeContent, role.RoleId, page, isFull, context.RequestAborted);
+            if (!loaded.Found)
             {
                 return Results.NotFound();
             }
 
-            var knownHash = activeContent.TryGetVerifiedRoleSourcePageHash(role.RoleId, page, out var pageHash) ? pageHash : null;
-            (bytes, contentType) = MaybeScaleImage(bytes, contentType, activeContent, imageScaler, context, knownHash);
-            return CacheImage(bytes, contentType, context);
+            if (!TryValidateImmutableImageQuery(context, state.ContentGeneration, loaded.OriginalHash, out var immutableAfterLoad))
+            {
+                return Results.Conflict(new { reason = "StaleMaterial" });
+            }
+
+            return CacheImageWithETag(loaded.Bytes, loaded.ContentType, loaded.ETag, ResolveImageCacheControl(allowPrivateCache: true, immutableAfterLoad), context);
         }
 
         // PDF 导出是独立的全页访问能力。普通阅读接口及逐页拆封规则保持不变。
@@ -830,7 +946,7 @@ public static partial class TabletWebHost
         if (administration is not null) MapAdministrationEndpoints(app);
 
         // 停止主持朗读。
-        app.MapPost("/tablet/say/stop", (TabletSpeechService service, HttpContext context) =>
+        app.MapPost("/tablet/say/stop", (TabletSpeechService service, TabletEventStream events, HttpContext context) =>
         {
             var stopped = service.Stop(TabletSessions.KeyFor(context), out var failure);
             if (failure is TabletSayCode.NoSessionKey)
@@ -847,6 +963,10 @@ public static partial class TabletWebHost
                     statusCode: 403);
             }
 
+            if (stopped)
+            {
+                events.PublishEvent("state");
+            }
             return Results.Json(new { stopped });
         });
 
@@ -891,6 +1011,15 @@ public static partial class TabletWebHost
                     Messages = [],
                     NextSequence = 0,
                 };
+            }
+            else
+            {
+                var lastSeq = snapshot.Messages.Count > 0 ? snapshot.Messages[^1].Sequence : -1L;
+                var publicEtag = ComputeShortTag("pub", $"{snapshot.SessionId}|{liveIdentity.Generation}|{liveIdentity.TransitionEpoch}|{liveIdentity.InstanceId}|{snapshot.PhaseId}|{snapshot.PhaseTitle}|{after}|{snapshot.NextSequence}|{snapshot.Messages.Count}|{lastSeq}|{speechService.HostBusy}|{speechService.HostSpeaking}|{state.CardViewsVersion}");
+                if (TryReturnNotModified(context, publicEtag))
+                {
+                    return Results.StatusCode(StatusCodes.Status304NotModified);
+                }
             }
 
             return Results.Json(new
@@ -1004,14 +1133,58 @@ public static partial class TabletWebHost
                         return Results.Json(new { resyncRequired = true });
                     }
 
-                    var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(enriched, UiJson);
-                    var etag = $"\"ui:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payloadBytes))}\"";
-                    context.Response.Headers.ETag = etag;
-                    if (context.Request.Headers.IfNoneMatch.Contains(etag, StringComparer.Ordinal))
+                    var lastMsgSeq = enriched.Messages.Count > 0 ? enriched.Messages[^1].Sequence : -1L;
+                    var controlsKey = string.Join(';', enriched.Controls.Select(c => $"{(int)c.Kind}:{(c.Visible ? 1 : 0)}:{(c.Enabled ? 1 : 0)}:{c.Label}"));
+                    var backfillKey = enriched.BackfillableMaterialIds.Count == 0
+                        ? string.Empty
+                        : string.Join(',', enriched.BackfillableMaterialIds);
+                    var cursor = enriched.CuePlaybackCursor;
+                    var cursorKey = cursor is null
+                        ? string.Empty
+                        : $"{cursor.PhaseId}:{cursor.CurrentIndex}:{(int)cursor.PlayheadStatus}:{cursor.CommittedSpeechIndices.Count}:{cursor.LastError}";
+                    var hostActionsKey = enriched.HostActions is { } ha
+                        ? $"{ha.Opening}:{ha.AskStatus}:{ha.AskRules}:{ha.Replay}:{ha.ConfirmCorrection}:{ha.DismissCorrection}:{ha.CorrectionId}:{ha.CorrectionText}"
+                        : string.Empty;
+                    var voteProgressKey = voteProgress is { } vp
+                        ? $"{vp.SubmittedCount}:{vp.RequiredCount}:{vp.CanVote}:{vp.Roles.Count}"
+                        : string.Empty;
+                    var etag = ComputeShortTag("ui", string.Join('|',
+                        identity.SessionId,
+                        identity.Generation,
+                        identity.TransitionEpoch,
+                        identity.InstanceId,
+                        enriched.SessionId,
+                        enriched.Revision,
+                        enriched.State,
+                        enriched.PhaseId,
+                        enriched.Hint ?? string.Empty,
+                        after,
+                        enriched.NextSequence,
+                        enriched.Messages.Count,
+                        lastMsgSeq,
+                        enriched.HostBusy,
+                        enriched.HostSpeaking,
+                        isAdmin,
+                        coordinator.Version,
+                        voteProgressKey,
+                        enriched.VoteRoundId ?? string.Empty,
+                        enriched.VoteSummary?.TotalVotes ?? -1,
+                        enriched.PublicGuideCount,
+                        enriched.ReviewUnlocked,
+                        enriched.ReviewPageCount,
+                        enriched.RevealedTexts?.Count ?? -1,
+                        backfillKey,
+                        (int)enriched.HostAutonomyMode,
+                        cursorKey,
+                        hostActionsKey,
+                        controlsKey));
+                    if (recoveryAggregation is null && TryReturnNotModified(context, etag))
                     {
                         return Results.StatusCode(StatusCodes.Status304NotModified);
                     }
 
+                    context.Response.Headers.ETag = etag;
+                    var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(enriched, UiJson);
                     return Results.Bytes(payloadBytes, "application/json; charset=utf-8");
                 },
                 context.RequestAborted);
@@ -1156,7 +1329,8 @@ public static partial class TabletWebHost
         ITabletContent? content,
         ITabletImageScaler? scaler,
         HttpContext context,
-        bool allowPrivateCache)
+        bool allowPrivateCache,
+        string? cacheControlOverride = null)
     {
         if (scaler is null
             || string.IsNullOrWhiteSpace(verifiedSourceHash)
@@ -1171,14 +1345,22 @@ public static partial class TabletWebHost
             return null;
         }
 
+        if (!scaler.TryGetCachedTabletJpegLength(verifiedSourceHash, cacheDir, out var length))
+        {
+            return null;
+        }
+
+        var cacheControl = cacheControlOverride ?? (allowPrivateCache ? "private, max-age=3600" : "private, max-age=0, must-revalidate");
+        var cachedEtag = TabletImagePipeline.BuildScaledETag(verifiedSourceHash, allowPrivateCache);
+        if (TryReturnNotModified(context, cachedEtag, cacheControl))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
         if (HttpMethods.IsHead(context.Request.Method))
         {
-            if (!scaler.TryGetCachedTabletJpegLength(verifiedSourceHash, cacheDir, out var length))
-            {
-                return null;
-            }
-
-            context.Response.Headers.CacheControl = allowPrivateCache ? "private, max-age=3600" : "no-store";
+            context.Response.Headers.CacheControl = cacheControl;
+            context.Response.Headers.ETag = cachedEtag;
             context.Response.ContentType = "image/jpeg";
             context.Response.ContentLength = length;
             return Results.StatusCode(StatusCodes.Status200OK);
@@ -1189,13 +1371,164 @@ public static partial class TabletWebHost
             return null;
         }
 
-        if (allowPrivateCache)
+        context.Response.Headers.CacheControl = cacheControl;
+        context.Response.ContentLength = cached.Bytes.Length;
+        return Results.File(cached.Bytes, cached.ContentType, entityTag: new EntityTagHeaderValue(cachedEtag));
+    }
+
+    internal static bool TryValidateImmutableImageQuery(
+        HttpContext context,
+        int currentGeneration,
+        string? knownSourceHash,
+        out bool isImmutableVersioned)
+    {
+        isImmutableVersioned = false;
+        var q = context.Request.Query;
+        var genText = q.TryGetValue("generation", out var g1) && !string.IsNullOrWhiteSpace(g1)
+            ? g1.ToString()
+            : q.TryGetValue("gen", out var g2) && !string.IsNullOrWhiteSpace(g2)
+                ? g2.ToString()
+                : null;
+        if (genText is not null)
         {
-            return CacheImage(cached.Bytes, cached.ContentType, context);
+            if (!int.TryParse(genText, out var requestedGen) || requestedGen != currentGeneration)
+            {
+                return false;
+            }
+            isImmutableVersioned = true;
         }
 
-        context.Response.ContentLength = cached.Bytes.Length;
-        return Results.File(cached.Bytes, cached.ContentType);
+        var hashText = q.TryGetValue("hash", out var h1) && !string.IsNullOrWhiteSpace(h1)
+            ? h1.ToString()
+            : null;
+        if (hashText is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(knownSourceHash)
+                && !string.Equals(hashText, knownSourceHash, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            isImmutableVersioned = true;
+        }
+
+        if (!isImmutableVersioned)
+        {
+            isImmutableVersioned = (q.TryGetValue("v", out var v) && !string.IsNullOrWhiteSpace(v))
+                || (q.TryGetValue("version", out var ver) && !string.IsNullOrWhiteSpace(ver))
+                || (q.TryGetValue("etag", out var etag) && !string.IsNullOrWhiteSpace(etag));
+        }
+
+        return true;
+    }
+
+    internal static string ResolveImageCacheControl(bool allowPrivateCache, bool isImmutableVersioned)
+    {
+        if (isImmutableVersioned)
+        {
+            return "private, max-age=31536000, immutable";
+        }
+
+        return allowPrivateCache
+            ? "private, max-age=3600"
+            : "private, max-age=0, must-revalidate";
+    }
+
+    internal static bool TryReturnPrecomputedNotModified(
+        HttpContext context,
+        string knownSourceHash,
+        bool isFull,
+        bool hasScaler,
+        bool allowPrivateCache,
+        string? pagePrefix,
+        string cacheControl)
+    {
+        if (string.IsNullOrWhiteSpace(knownSourceHash) || context.Request.Headers.IfNoneMatch.Count == 0)
+        {
+            return false;
+        }
+
+        string? candidateTag = null;
+        if (!isFull && hasScaler)
+        {
+            candidateTag = TabletImagePipeline.BuildScaledETag(knownSourceHash, allowPrivateCache);
+        }
+        else if (isFull)
+        {
+            candidateTag = TabletImagePipeline.BuildFullETag(knownSourceHash, pagePrefix);
+        }
+        else if (pagePrefix is null)
+        {
+            candidateTag = $"\"priv:raw:{knownSourceHash.ToLowerInvariant()}\"";
+        }
+
+        return candidateTag is not null && TryReturnNotModified(context, candidateTag, cacheControl);
+    }
+
+    private static IResult CacheImageWithETag(
+        byte[] bytes,
+        string contentType,
+        string etag,
+        string cacheControl,
+        HttpContext context)
+    {
+        if (TryReturnNotModified(context, etag, cacheControl))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        context.Response.Headers.CacheControl = cacheControl;
+        context.Response.ContentLength = bytes.Length;
+        return Results.File(bytes, contentType, entityTag: new EntityTagHeaderValue(etag));
+    }
+
+    internal static string ComputeShortTag(string prefix, string composite)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(composite));
+        return $"\"{prefix}:{Convert.ToHexString(hash, 0, 16)}\"";
+    }
+
+    internal static bool TryReturnNotModified(HttpContext context, string etag, string? cacheControl = null)
+    {
+        if (!string.IsNullOrEmpty(cacheControl))
+        {
+            context.Response.Headers.CacheControl = cacheControl;
+        }
+
+        context.Response.Headers.ETag = etag;
+        var ifNoneMatch = context.Request.Headers.IfNoneMatch;
+        if (ifNoneMatch.Count == 0)
+        {
+            return false;
+        }
+
+        var targetNormalized = etag.StartsWith("W/", StringComparison.OrdinalIgnoreCase)
+            ? etag[2..].Trim()
+            : etag;
+        foreach (var headerValue in ifNoneMatch)
+        {
+            if (string.IsNullOrWhiteSpace(headerValue))
+            {
+                continue;
+            }
+
+            if (string.Equals(headerValue.Trim(), "*", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            foreach (var token in headerValue.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var normalized = token.StartsWith("W/", StringComparison.OrdinalIgnoreCase)
+                    ? token[2..].Trim()
+                    : token;
+                if (string.Equals(normalized, targetNormalized, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     internal static (byte[] Bytes, string ContentType) MaybeScaleImage(

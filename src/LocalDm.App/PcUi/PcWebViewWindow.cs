@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -32,12 +33,10 @@ public sealed class PcWebViewWindow : Window
     private bool _navigationStarted;
     private bool _documentLoaded;
     private PcShellCommandRouter? _router;
+    private PcSnapshotCoalescer? _coalescer;
     private readonly DispatcherTimer _updates = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly JsonSerializerOptions _wireJson = new(JsonSerializerDefaults.Web);
     private Guid _epoch;
-    private long _snapshotRevision;
-    private string? _lastSnapshot;
-    private bool _publishQueued;
     private Action<double>? _persistZoom;
     private readonly DockPanel _fallbackChrome;
     private HwndSource? _hwndSource;
@@ -112,10 +111,12 @@ public sealed class PcWebViewWindow : Window
             _hwndSource = null;
             _closed = true;
             _updates.Stop();
+            _coalescer?.Dispose();
+            _coalescer = null;
             _ready.TrySetCanceled();
             Browser.Dispose();
         };
-        _updates.Tick += (_, _) => PublishSnapshot();
+        _updates.Tick += (_, _) => _coalescer?.ScheduleThrottled();
         SourceInitialized += (_, _) =>
         {
             if (_closed) return;
@@ -219,41 +220,63 @@ public sealed class PcWebViewWindow : Window
         if (_initialization is not null || _router is not null) throw new InvalidOperationException("必须在加载前接入宿主。");
         _persistZoom = persistZoom;
         _router = new PcShellCommandRouter(shell, this, HandleWindowCommand);
+        _coalescer = new PcSnapshotCoalescer(
+            captureSnapshot: _router.Snapshot,
+            epochProvider: () => _epoch,
+            canEmit: CanEmitSnapshot,
+            emitEnvelope: envelope =>
+            {
+                if (Browser.CoreWebView2 is { } core && core.Source == PcIpcGuard.DocumentUri)
+                {
+                    core.PostWebMessageAsJson(envelope);
+                }
+            },
+            dispatchToUi: action =>
+            {
+                if (_closed) return;
+                if (Dispatcher.CheckAccess())
+                {
+                    action();
+                }
+                else
+                {
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Render, action);
+                }
+            });
         SubscribeShell(shell);
     }
+    private bool CanEmitSnapshot() =>
+        _router is not null && _documentLoaded && !_closed
+        && Browser.CoreWebView2 is { } core && core.Source == PcIpcGuard.DocumentUri;
+
     private void SubscribeShell(ShellViewModel shell)
     {
-        PropertyChangedEventHandler onChange = (_, _) => QueuePublish();
+        PropertyChangedEventHandler onChange = (_, e) => _coalescer?.NotifyChange(e.PropertyName);
+        NotifyCollectionChangedEventHandler onMessagesChanged = (_, _) => _coalescer?.NotifyChange("Messages");
         shell.PropertyChanged += onChange;
         shell.Host.PropertyChanged += onChange;
+        shell.Host.Messages.CollectionChanged += onMessagesChanged;
         shell.Host.Session.PropertyChanged += onChange;
         shell.Setup.PropertyChanged += onChange;
         shell.Library.PropertyChanged += onChange;
         if (shell.Library.Tablet is INotifyPropertyChanged tablet) tablet.PropertyChanged += onChange;
-        shell.PropertyChanged += (_, e) =>
+        PropertyChangedEventHandler onShellImportChanged = (_, e) =>
         {
             if (e.PropertyName == nameof(ShellViewModel.Import) && shell.Import is INotifyPropertyChanged imp)
                 imp.PropertyChanged += onChange;
         };
+        shell.PropertyChanged += onShellImportChanged;
         Closed += (_, _) =>
         {
             shell.PropertyChanged -= onChange;
+            shell.PropertyChanged -= onShellImportChanged;
             shell.Host.PropertyChanged -= onChange;
+            shell.Host.Messages.CollectionChanged -= onMessagesChanged;
             shell.Host.Session.PropertyChanged -= onChange;
             shell.Setup.PropertyChanged -= onChange;
             shell.Library.PropertyChanged -= onChange;
             if (shell.Library.Tablet is INotifyPropertyChanged t) t.PropertyChanged -= onChange;
         };
-    }
-    private void QueuePublish()
-    {
-        if (_closed || _publishQueued) return;
-        _publishQueued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
-        {
-            _publishQueued = false;
-            PublishSnapshot(force: false);
-        }));
     }
     private bool HandleWindowCommand(PcRequest request)
     {
@@ -282,27 +305,11 @@ public sealed class PcWebViewWindow : Window
             default: return false;
         }
     }
-    private long RefreshRevision()
-    {
-        if (_router is null) return _revision();
-        var json = JsonSerializer.Serialize(_router.Snapshot(), _wireJson);
-        if (!string.Equals(_lastSnapshot, json, StringComparison.Ordinal))
-        {
-            _lastSnapshot = json; _snapshotRevision++;
-        }
-        return _snapshotRevision;
-    }
-    private void PublishSnapshot(bool force = false)
-    {
-        if (_router is null || !_documentLoaded || _closed || Browser.CoreWebView2 is not { } core ||
-            core.Source != PcIpcGuard.DocumentUri) return;
-        var before = _snapshotRevision;
-        var revision = RefreshRevision();
-        if (!force && revision == before) return;
-        using var data = JsonDocument.Parse(_lastSnapshot!);
-        core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "snapshot", version = 1,
-            epoch = _epoch, revision, data = data.RootElement }, _wireJson));
-    }
+    private long RefreshRevision() =>
+        _coalescer is not null ? _coalescer.RefreshRevision() : _revision();
+
+    private void PublishSnapshot(bool force = false) =>
+        _coalescer?.PublishNow(force);
 
     public Task InitializeBrowserAsync() => _initialization ??= InitializeCoreAsync();
 

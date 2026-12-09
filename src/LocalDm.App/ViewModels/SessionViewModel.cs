@@ -25,8 +25,12 @@ public sealed class SessionViewModel : ObservableObject
     private bool _busy;
     private bool _narrationBusy;
     private bool _correctingVote;
+    private bool _checkpointGateBlocked;
     private EpistemicLedger _epistemicLedger = EpistemicLedger.Empty;
     private volatile SessionReadSnapshot _readSnapshot = SessionReadSnapshot.Empty;
+
+    /// <summary>由主持台注入当前自主模式；默认 Assisted 以兼容独立调用方。</summary>
+    public Func<HostAutonomyMode>? AutonomyModeProvider { get; set; }
 
     /// <summary>供平板后台/HTTP 线程无锁读取的不可变对局快照，切局与推进时原子替换，绝不与 WPF Dispatcher 互相阻塞。</summary>
     public sealed record SessionReadSnapshot(
@@ -66,6 +70,7 @@ public sealed class SessionViewModel : ObservableObject
         CompleteCommand = new RelayCommand(() => ExecuteAsync(GameCommandType.Complete));
         SubmitVoteCommand = new RelayCommand(SubmitVoteAsync);
         ReleaseMaterialsCommand = new RelayCommand(ReleaseMaterialsAsync);
+        BackfillMaterialsCommand = new RelayCommand(BackfillNextMaterialAsync);
         RestartCommand = new RelayCommand(() => { SetRestartConfirming(true); return Task.CompletedTask; });
         CancelRestartCommand = new RelayCommand(() => { SetRestartConfirming(false); return Task.CompletedTask; });
         ConfirmRestartCommand = new RelayCommand(() =>
@@ -109,6 +114,18 @@ public sealed class SessionViewModel : ObservableObject
     public ObservableCollection<string> PendingMaterials { get; } = [];
 
     public ObservableCollection<string> ReleasedMaterials { get; } = [];
+
+    public ObservableCollection<string> BackfillableMaterials { get; } = [];
+
+    public IReadOnlyList<string> BackfillableMaterialIds => _projection?.BackfillableMaterialIds ?? [];
+
+    public bool CanBackfillMaterials => !Busy && _projection is { BackfillableMaterialIds.Count: > 0 } && (IsPlaying || IsPaused || IsRevealed);
+
+    public bool CheckpointGateBlocked
+    {
+        get => _checkpointGateBlocked;
+        private set => SetProperty(ref _checkpointGateBlocked, value);
+    }
 
     /// <summary>阶段章标：整局的阶段顺序，标出已过与当前，供主持人一眼看清进度。</summary>
     public ObservableCollection<PhaseRailItem> PhaseRail { get; } = [];
@@ -237,6 +254,7 @@ public sealed class SessionViewModel : ObservableObject
                 ActiveSinceUtc = projection.ActiveSinceUtc,
                 VoteRoundSequence = projection.VoteRoundSequence,
                 ReleasedMaterialIds = projection.ReleasedMaterialIds,
+                BackfillableMaterialIds = projection.BackfillableMaterialIds,
                 VoteSummaryPhaseId = projection.VoteSummaryPhaseId,
                 VoteSummary = projection.VoteSummary is { } summary
                     ? new VoteSummary
@@ -319,6 +337,7 @@ public sealed class SessionViewModel : ObservableObject
         OnPropertyChanged(nameof(CanSubmitVote));
         OnPropertyChanged(nameof(CanReveal));
         OnPropertyChanged(nameof(CanReleaseMaterials));
+        OnPropertyChanged(nameof(CanBackfillMaterials));
         OnPropertyChanged(nameof(CanPauseResume));
         OnPropertyChanged(nameof(CanComplete));
         OnPropertyChanged(nameof(CanRestart));
@@ -582,6 +601,8 @@ public sealed class SessionViewModel : ObservableObject
 
     public RelayCommand ReleaseMaterialsCommand { get; }
 
+    public RelayCommand BackfillMaterialsCommand { get; }
+
     private bool IsCurrentPhaseVote => _projection?.CurrentPhase.PhaseId is { } id
                                        && _package?.Phases.FirstOrDefault(p => p.PhaseId == id)?.IsVotePhase == true;
 
@@ -595,11 +616,15 @@ public sealed class SessionViewModel : ObservableObject
         _submissionProgress = [];
         _epistemicLedger = EpistemicLedger.Empty;
         _correctingVote = false;
+        CheckpointGateBlocked = false;
         PublishReadSnapshot();
         PhaseRail.Clear();
         PhaseConditions.Clear();
         PendingMaterials.Clear();
         ReleasedMaterials.Clear();
+        BackfillableMaterials.Clear();
+        OnPropertyChanged(nameof(BackfillableMaterialIds));
+        OnPropertyChanged(nameof(CanBackfillMaterials));
         SetRestartConfirming(false);
         RefreshTruthBlocks();
         OnPropertyChanged(nameof(Projection));
@@ -614,6 +639,7 @@ public sealed class SessionViewModel : ObservableObject
     public void Attach(ScriptPackage package, Session session)
     {
         _correctingVote = false;
+        CheckpointGateBlocked = false;
         _package = package;
         _epistemicLedger = session.EpistemicLedger;
         _projection = PublicSessionProjector.Project(package, session);
@@ -642,7 +668,8 @@ public sealed class SessionViewModel : ObservableObject
     public async Task ExecuteAsync(
         GameCommandType type,
         IReadOnlyList<string>? materials = null,
-        VoteSummary? votes = null)
+        VoteSummary? votes = null,
+        bool overrideCheckpointGate = false)
     {
         if (Busy)
         {
@@ -665,16 +692,20 @@ public sealed class SessionViewModel : ObservableObject
             Type = type,
             MaterialIds = materials ?? [],
             Votes = votes,
+            OverrideCheckpointGate = overrideCheckpointGate,
+            Actor = AutonomyActor.HumanOperator,
         };
 
         SetCommandBusy(true);
         try
         {
-            var result = await _dispatcher.DispatchAsync(command, _package, CancellationToken.None);
+            var autonomyMode = AutonomyModeProvider?.Invoke() ?? HostAutonomyMode.Assisted;
+            var result = await _dispatcher.DispatchAsync(command, _package, CancellationToken.None, autonomyMode);
             switch (result.Outcome)
             {
                 case DispatchOutcome.Committed when result.Projection is not null:
                     _projection = result.Projection;
+                    CheckpointGateBlocked = false;
                     if (type != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
                     PublishReadSnapshot();
                     RefreshView(_package, _projection);
@@ -688,6 +719,10 @@ public sealed class SessionViewModel : ObservableObject
                     Status = "这条操作之前已经提交过，没有重复执行。";
                     break;
                 default:
+                    if (type == GameCommandType.Advance && result.Rejection?.Code == DomainErrorCode.CHECKPOINT_GATE_UNMET)
+                    {
+                        CheckpointGateBlocked = true;
+                    }
                     Status = result.Rejection?.PublicReason ?? "操作被拒绝。";
                     break;
             }
@@ -696,6 +731,27 @@ public sealed class SessionViewModel : ObservableObject
         {
             SetCommandBusy(false);
         }
+    }
+
+    public Task AdvanceWithOverrideAsync() =>
+        ExecuteAsync(GameCommandType.Advance, overrideCheckpointGate: true);
+
+    public Task BackfillMaterialAsync(string materialId) =>
+        BackfillMaterialsAsync([materialId]);
+
+    public Task BackfillMaterialsAsync(IReadOnlyList<string> materialIds) =>
+        ExecuteAsync(GameCommandType.BackfillMaterials, materials: materialIds);
+
+    private async Task BackfillNextMaterialAsync()
+    {
+        var material = BackfillableMaterialIds.FirstOrDefault();
+        if (material is null)
+        {
+            Status = "当前没有可补发的残余材料。";
+            return;
+        }
+
+        await BackfillMaterialsAsync([material]);
     }
 
     /// <summary>
@@ -736,6 +792,7 @@ public sealed class SessionViewModel : ObservableObject
             TabletUiControlKind.Complete => GameCommandType.Complete,
             TabletUiControlKind.PauseResume => IsPaused ? GameCommandType.Resume : GameCommandType.Pause,
             TabletUiControlKind.RevertPhase => GameCommandType.RevertPhase,
+            TabletUiControlKind.BackfillMaterials => GameCommandType.BackfillMaterials,
             _ => null,
         };
 
@@ -754,6 +811,22 @@ public sealed class SessionViewModel : ObservableObject
             }
 
             materials = [nextMaterial];
+        }
+        else if (commandType == GameCommandType.BackfillMaterials)
+        {
+            if (context.MaterialIds is { Count: > 0 } requested)
+            {
+                materials = requested.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
+            }
+            else if (BackfillableMaterialIds.Count > 0)
+            {
+                materials = [BackfillableMaterialIds[0]];
+            }
+
+            if (materials.Count == 0)
+            {
+                return new TabletFlowActionResult(false, "NO_BACKFILLABLE_MATERIALS", "当前没有可补发的残余材料。", 409);
+            }
         }
 
         VoteSummary? voteSummary = null;
@@ -778,16 +851,20 @@ public sealed class SessionViewModel : ObservableObject
             Type = commandType.Value,
             MaterialIds = materials,
             Votes = voteSummary,
+            OverrideCheckpointGate = context.OverrideCheckpointGate,
+            Actor = AutonomyActor.HumanOperator,
         };
 
         SetCommandBusy(true);
         try
         {
-            var result = await _dispatcher.DispatchAsync(command, _package, cancellationToken);
+            var autonomyMode = AutonomyModeProvider?.Invoke() ?? HostAutonomyMode.Assisted;
+            var result = await _dispatcher.DispatchAsync(command, _package, cancellationToken, autonomyMode);
             switch (result.Outcome)
             {
                 case DispatchOutcome.Committed when result.Projection is not null:
                     _projection = result.Projection;
+                    CheckpointGateBlocked = false;
                     if (commandType != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
                     PublishReadSnapshot();
                     RefreshView(_package, _projection);
@@ -798,6 +875,10 @@ public sealed class SessionViewModel : ObservableObject
                 case DispatchOutcome.Duplicate:
                     return new TabletFlowActionResult(true, "DUPLICATE", "操作已受理，没有重复执行。", 200);
                 default:
+                    if (commandType == GameCommandType.Advance && result.Rejection?.Code == DomainErrorCode.CHECKPOINT_GATE_UNMET)
+                    {
+                        CheckpointGateBlocked = true;
+                    }
                     var reason = result.Rejection?.PublicReason ?? "操作被拒绝。";
                     Status = reason;
                     StatusIsSuccess = false;
@@ -821,6 +902,7 @@ public sealed class SessionViewModel : ObservableObject
             GameCommandType.Start => $"本局已开始。现在是「{phase}」。",
             GameCommandType.Advance => $"已进入「{phase}」。",
             GameCommandType.ReleaseMaterials => "材料编号已公开。",
+            GameCommandType.BackfillMaterials => "已补发指定材料编号。",
             GameCommandType.SubmitVoteSummary => "票数汇总已生效。",
             GameCommandType.Reveal => "结局已公开。",
             GameCommandType.Pause => "本局已暂停，进度已保存。",
@@ -945,6 +1027,15 @@ public sealed class SessionViewModel : ObservableObject
         {
             ReleasedMaterials.Add(material);
         }
+
+        BackfillableMaterials.Clear();
+        foreach (var material in projection.BackfillableMaterialIds)
+        {
+            BackfillableMaterials.Add(material);
+        }
+
+        OnPropertyChanged(nameof(BackfillableMaterialIds));
+        OnPropertyChanged(nameof(CanBackfillMaterials));
 
         OnPropertyChanged(nameof(PhaseTitle));
         OnPropertyChanged(nameof(PhaseProgress));

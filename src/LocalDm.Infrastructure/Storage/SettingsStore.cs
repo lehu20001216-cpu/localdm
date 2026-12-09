@@ -150,6 +150,7 @@ public sealed class SettingsStore
             DictationVadSilenceMs = dto.DictationVadSilenceMs ?? ToolSettings.DefaultDictationVadSilenceMs,
             DictationDeviceName = dto.DictationDeviceName,
             LastSelectedPackageId = dto.LastSelectedPackageId,
+            HostAutonomyMode = dto.HostAutonomyMode ?? LocalDm.Core.Game.HostAutonomyMode.Assisted,
         };
     }
 
@@ -224,6 +225,7 @@ public sealed class SettingsStore
         DictationVadSilenceMs = settings.DictationVadSilenceMs,
         DictationDeviceName = settings.DictationDeviceName,
         LastSelectedPackageId = settings.LastSelectedPackageId,
+        HostAutonomyMode = settings.HostAutonomyMode,
     };
 
     private static string Serialize(ToolSettings settings)
@@ -347,6 +349,9 @@ public sealed class SettingsStore
 
         /// <summary>可空：上次在剧本库选中的剧本包 ID。</summary>
         public string? LastSelectedPackageId { get; set; }
+
+        /// <summary>可空：旧设置文件没有这一项时按 Assisted 处理。</summary>
+        public LocalDm.Core.Game.HostAutonomyMode? HostAutonomyMode { get; set; }
     }
 }
 

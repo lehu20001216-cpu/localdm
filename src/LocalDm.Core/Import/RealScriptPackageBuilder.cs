@@ -331,6 +331,7 @@ public static class RealScriptPackageBuilder
                 ? PackageValidationState.Ready
                 : PackageValidationState.NeedsReview,
             Tablet = tablet,
+            Storylets = flow?.Storylets,
         };
 
         return new BuildResult
@@ -434,6 +435,20 @@ public static class RealScriptPackageBuilder
             {
                 builder.Append("audio-cues=")
                     .Append(Sha256Text(JsonSerializer.Serialize(phase.AudioCues)))
+                    .Append('\n');
+            }
+
+            if (phase.ResidualPolicy is not null)
+            {
+                builder.Append("residual-policy=")
+                    .Append((int)phase.ResidualPolicy.Value)
+                    .Append('\n');
+            }
+
+            if (phase.Storylets is { Count: > 0 })
+            {
+                builder.Append("phase-storylets=")
+                    .Append(Sha256Text(JsonSerializer.Serialize(phase.Storylets)))
                     .Append('\n');
             }
         }
@@ -701,6 +716,8 @@ public static class RealScriptPackageBuilder
                 AudioCues = AudioCueRoleBinder.Bind(step.AudioCues, roleIds),
                 VerbatimSpeech = step.VerbatimSpeech,
                 ScriptedSequence = step.ScriptedSequence,
+                ResidualPolicy = step.ResidualPolicy,
+                Storylets = step.Storylets,
             });
         }
 

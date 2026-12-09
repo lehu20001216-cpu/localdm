@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using LocalDm.Core.Domain;
 
 namespace LocalDm.Tablet;
@@ -9,7 +10,8 @@ public sealed record TabletRecording(
     string RoleId,
     string DeviceKey,
     byte[] Wav,
-    double DurationSeconds);
+    double DurationSeconds,
+    string? ContentTag = null);
 
 /// <summary>
 /// 本局临时语音缓存：只留这一局里玩家录过、并且确实说出口的原声。
@@ -72,7 +74,8 @@ public sealed class TabletRecordingCache
                 _orderNodes.Remove(recordingId!);
             }
 
-            _clips[recordingId!] = new TabletRecording(recordingId!, sessionId, roleId!, deviceKey!, wav, duration);
+            var tag = $"\"rec:{generation}:{Convert.ToHexString(SHA256.HashData(wav), 0, 12)}\"";
+            _clips[recordingId!] = new TabletRecording(recordingId!, sessionId, roleId!, deviceKey!, wav, duration, tag);
             _orderNodes[recordingId!] = _order.AddLast(recordingId!);
             _totalBytes += wav.Length;
             Evict();

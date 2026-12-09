@@ -16,6 +16,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 {
     private readonly string _databasePath;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly object _publicMessagesCacheGate = new();
+    private readonly Dictionary<string, List<PublicMessage>> _publicMessagesCache = new(StringComparer.Ordinal);
+    private long _publicMessagesWriteEpoch;
     private bool _initialized;
 
     public SessionStore(string databasePath)
@@ -60,6 +63,18 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             "sessions",
             "vote_round_sequence",
             "ALTER TABLE sessions ADD COLUMN vote_round_sequence INTEGER NOT NULL DEFAULT 0;",
+            cancellationToken);
+        await EnsureColumnAsync(
+            connection,
+            "sessions",
+            "backfillable_materials",
+            "ALTER TABLE sessions ADD COLUMN backfillable_materials TEXT NOT NULL DEFAULT '[]';",
+            cancellationToken);
+        await EnsureColumnAsync(
+            connection,
+            "sessions",
+            "fired_storylets",
+            "ALTER TABLE sessions ADD COLUMN fired_storylets TEXT NOT NULL DEFAULT '[]';",
             cancellationToken);
         await EnsureColumnAsync(
             connection,
@@ -535,7 +550,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             await using var connection = await OpenAsync(cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var table in new[] { "secret_submissions", "checkpoint_progress", "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
+            foreach (var table in new[] { "phase_cue_playback", "secret_submissions", "checkpoint_progress", "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
             {
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
@@ -545,6 +560,11 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             }
 
             await transaction.CommitAsync(cancellationToken);
+            lock (_publicMessagesCacheGate)
+            {
+                _publicMessagesWriteEpoch++;
+                _publicMessagesCache.Remove(sessionId);
+            }
         }
         finally
         {
@@ -755,6 +775,87 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             command.Parameters.AddWithValue(
                 "$at",
                 progress.UpdatedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<CuePlaybackCursor?> ReadCuePlaybackCursorAsync(
+        string sessionId,
+        string phaseId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(phaseId))
+        {
+            return null;
+        }
+
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT current_index, playhead_status, committed_speech_indices, last_error " +
+            "FROM phase_cue_playback WHERE session_id = $s AND phase_id = $p";
+        command.Parameters.AddWithValue("$s", sessionId);
+        command.Parameters.AddWithValue("$p", phaseId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        var statusRaw = reader.GetInt32(1);
+        var status = Enum.IsDefined(typeof(CuePlayheadStatus), statusRaw)
+            ? (CuePlayheadStatus)statusRaw
+            : CuePlayheadStatus.Standby;
+        var committed = JsonSerializer.Deserialize<int[]>(reader.GetString(2)) ?? [];
+        return new CuePlaybackCursor
+        {
+            PhaseId = phaseId,
+            CurrentIndex = Math.Max(0, reader.GetInt32(0)),
+            PlayheadStatus = status,
+            CommittedSpeechIndices = committed,
+            LastError = reader.IsDBNull(3) ? null : reader.GetString(3),
+        };
+    }
+
+    public async Task UpsertCuePlaybackCursorAsync(
+        string sessionId,
+        CuePlaybackCursor cursor,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(cursor);
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(cursor.PhaseId))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "演出游标缺少对局或环节编号。");
+        }
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "INSERT INTO phase_cue_playback " +
+                "(session_id, phase_id, current_index, playhead_status, committed_speech_indices, last_error, updated_at) " +
+                "VALUES ($s, $p, $idx, $st, $ci, $err, $at) " +
+                "ON CONFLICT (session_id, phase_id) DO UPDATE SET " +
+                " current_index = excluded.current_index, " +
+                " playhead_status = excluded.playhead_status, " +
+                " committed_speech_indices = excluded.committed_speech_indices, " +
+                " last_error = excluded.last_error, " +
+                " updated_at = excluded.updated_at";
+            command.Parameters.AddWithValue("$s", sessionId);
+            command.Parameters.AddWithValue("$p", cursor.PhaseId);
+            command.Parameters.AddWithValue("$idx", Math.Max(0, cursor.CurrentIndex));
+            command.Parameters.AddWithValue("$st", (int)cursor.PlayheadStatus);
+            command.Parameters.AddWithValue("$ci", JsonSerializer.Serialize(cursor.CommittedSpeechIndices));
+            command.Parameters.AddWithValue("$err", (object?)cursor.LastError ?? DBNull.Value);
+            command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
         finally
@@ -1311,6 +1412,15 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 }
 
                 await transaction.CommitAsync(cancellationToken);
+                lock (_publicMessagesCacheGate)
+                {
+                    _publicMessagesWriteEpoch++;
+                    if (_publicMessagesCache.TryGetValue(stored.SessionId, out var cached)
+                        && (cached.Count == 0 || cached[^1].Sequence < stored.Sequence))
+                    {
+                        cached.Add(stored);
+                    }
+                }
                 return stored;
             }
             catch (OperationCanceledException)
@@ -1359,11 +1469,47 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             limit = DefaultPublicMessagePageSize;
         }
 
+        long startEpoch;
+        lock (_publicMessagesCacheGate)
+        {
+            if (_publicMessagesCache.TryGetValue(sessionId, out var cached))
+            {
+                var snapshot = new List<PublicMessage>(Math.Min(limit, cached.Count));
+                foreach (var item in cached)
+                {
+                    if (item.Sequence > after)
+                    {
+                        snapshot.Add(item);
+                        if (snapshot.Count >= limit)
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                return snapshot;
+            }
+
+            startEpoch = _publicMessagesWriteEpoch;
+        }
+
         await InitializeAsync(cancellationToken);
         await using var connection = await OpenAsync(cancellationToken);
         try
         {
-            return await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
+            var messages = await ReadPublicMessagesCoreAsync(connection, sessionId, after, limit, cancellationToken);
+            if (after == 0 && messages.Count < limit)
+            {
+                lock (_publicMessagesCacheGate)
+                {
+                    if (_publicMessagesWriteEpoch == startEpoch && !_publicMessagesCache.ContainsKey(sessionId))
+                    {
+                        _publicMessagesCache[sessionId] = [.. messages];
+                    }
+                }
+            }
+
+            return messages;
         }
         catch (SqliteException ex) when (IsMissingBlocksColumn(ex))
         {
@@ -1653,13 +1799,16 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.CommandText =
             "INSERT INTO sessions " +
             "(session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
-            " released_materials, vote_summary, resume_state, vote_round_sequence, updated_at) " +
-            "VALUES ($id, $p, $v, $h, $st, $ph, $r, $rm, $vs, $rs, $vrs, $at) " +
+            " released_materials, backfillable_materials, fired_storylets, vote_summary, resume_state, vote_round_sequence, updated_at) " +
+            "VALUES ($id, $p, $v, $h, $st, $ph, $r, $rm, $bm, $fs, $vs, $rs, $vrs, $at) " +
             "ON CONFLICT (session_id) DO UPDATE SET " +
             " package_id = excluded.package_id, package_version = excluded.package_version, " +
             " manifest_hash = excluded.manifest_hash, state = excluded.state, " +
             " current_phase_id = excluded.current_phase_id, revision = excluded.revision, " +
-            " released_materials = excluded.released_materials, vote_summary = excluded.vote_summary, " +
+            " released_materials = excluded.released_materials, " +
+            " backfillable_materials = excluded.backfillable_materials, " +
+            " fired_storylets = excluded.fired_storylets, " +
+            " vote_summary = excluded.vote_summary, " +
             " resume_state = excluded.resume_state, vote_round_sequence = excluded.vote_round_sequence, updated_at = excluded.updated_at";
         command.Parameters.AddWithValue("$id", session.SessionId);
         command.Parameters.AddWithValue("$p", session.PackageId);
@@ -1669,6 +1818,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.Parameters.AddWithValue("$ph", (object?)session.CurrentPhaseId ?? DBNull.Value);
         command.Parameters.AddWithValue("$r", session.Revision);
         command.Parameters.AddWithValue("$rm", JsonSerializer.Serialize(session.ReleasedMaterialIds));
+        command.Parameters.AddWithValue("$bm", JsonSerializer.Serialize(session.BackfillableMaterialIds));
+        command.Parameters.AddWithValue("$fs", JsonSerializer.Serialize(session.FiredStoryletIds));
         command.Parameters.AddWithValue("$vs", SerializeVotes(session));
         command.Parameters.AddWithValue(
             "$rs",
@@ -1687,7 +1838,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
     private const string SelectSessionSql =
         "SELECT session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
-        "released_materials, vote_summary, resume_state, vote_round_sequence FROM sessions";
+        "released_materials, vote_summary, resume_state, vote_round_sequence, backfillable_materials, fired_storylets FROM sessions";
 
     private static bool IsMissingBlocksColumn(SqliteException ex) =>
         ex.SqliteErrorCode == 1
@@ -1807,6 +1958,13 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             }
         }
 
+        var backfillable = reader.FieldCount > 11 && !reader.IsDBNull(11)
+            ? JsonSerializer.Deserialize<string[]>(reader.GetString(11)) ?? []
+            : [];
+        var firedStorylets = reader.FieldCount > 12 && !reader.IsDBNull(12)
+            ? JsonSerializer.Deserialize<string[]>(reader.GetString(12)) ?? []
+            : [];
+
         return new Session
         {
             SessionId = reader.GetString(0),
@@ -1817,6 +1975,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             CurrentPhaseId = reader.IsDBNull(5) ? null : reader.GetString(5),
             Revision = reader.GetInt32(6),
             ReleasedMaterialIds = released,
+            BackfillableMaterialIds = backfillable,
+            FiredStoryletIds = firedStorylets,
             VoteSummary = votes,
             VoteSummaryPhaseId = votePhaseId,
             VoteHistory = history,
@@ -1872,7 +2032,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             {
                 DataSource = _databasePath,
                 Mode = SqliteOpenMode.ReadOnly,
-                Cache = SqliteCacheMode.Shared,
+                // WAL 模式下禁止 Shared Cache，否则写事务刷盘期间会阻塞同进程并发只读快照。
+                Cache = SqliteCacheMode.Private,
                 Pooling = false,
             };
             using var connection = new SqliteConnection(builder.ToString());
@@ -1903,7 +2064,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             DataSource = _databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared,
+            // WAL 模式下使用 Private Cache，确保写盘提交不阻塞并发只读心跳查询。
+            Cache = SqliteCacheMode.Private,
             Pooling = false,
         };
         var connection = new SqliteConnection(builder.ToString());

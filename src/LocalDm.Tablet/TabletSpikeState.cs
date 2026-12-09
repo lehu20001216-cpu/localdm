@@ -121,8 +121,18 @@ public sealed class TabletSpikeState
 
     public event Action? Changed;
 
+    /// <summary>开局/切包/授权时请求后台静默预热卡片缩图（由图片管线订阅）。</summary>
+    public event Action<ITabletContent, int, IReadOnlyList<string>?>? CardsPrewarmRequested;
+
+    private long _stateVersion;
+    private long _cardViewsVersion;
+
+    public long StateVersion => Volatile.Read(ref _stateVersion);
+    public long CardViewsVersion => Volatile.Read(ref _cardViewsVersion);
+
     public void RaiseChanged()
     {
+        Interlocked.Increment(ref _stateVersion);
         Changed?.Invoke();
         TabletSessions.RaiseChanged();
     }
@@ -340,12 +350,14 @@ public sealed class TabletSpikeState
 
     private async Task ResetAllAndRaiseChangedAsync()
     {
+        ITabletContent? readyInner = null;
+        int readyGeneration = 0;
         await _claimMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
             lock (_claimGate)
             {
-                Interlocked.Increment(ref _contentGeneration);
+                readyGeneration = Interlocked.Increment(ref _contentGeneration);
                 foreach (var session in _sessions.Values)
                 {
                     session.RoleId = null;
@@ -356,14 +368,25 @@ public sealed class TabletSpikeState
                 }
 
                 _cardViews.Clear();
+                Interlocked.Increment(ref _cardViewsVersion);
+                Interlocked.Increment(ref _stateVersion);
                 _cardGrants.Clear();
                 _activeSessionId = null;
                 _startedSessionId = null;
+                var (storyState, inner) = ResolveActiveContent();
+                if (storyState == TabletStoryState.Ready && inner is not null)
+                {
+                    readyInner = inner;
+                }
             }
         }
         finally { _claimMutationGate.Release(); }
 
         RaiseChanged();
+        if (readyInner is not null)
+        {
+            CardsPrewarmRequested?.Invoke(readyInner, readyGeneration, null);
+        }
     }
 
     /// <summary>内容来源：合成探针或真实剧本包。</summary>
@@ -424,6 +447,22 @@ public sealed class TabletSpikeState
             }
         }
         RaiseChanged();
+        if (persisted && granted)
+        {
+            ITabletContent? readyContent;
+            int currentGeneration;
+            lock (_claimGate)
+            {
+                var (storyState, active) = ResolveActiveContent();
+                readyContent = storyState == TabletStoryState.Ready ? active : null;
+                currentGeneration = ContentGeneration;
+            }
+
+            if (readyContent is not null)
+            {
+                CardsPrewarmRequested?.Invoke(readyContent, currentGeneration, [cardId]);
+            }
+        }
         return persisted;
     }
 
@@ -489,6 +528,20 @@ public sealed class TabletSpikeState
 
     public bool SetSessionStarted(string sessionId, bool started, string? authoritativeSessionId)
     {
+        lock (_claimGate)
+        {
+            SyncSessionLocked(authoritativeSessionId);
+            if (string.IsNullOrEmpty(sessionId) ||
+                !string.Equals(sessionId, _activeSessionId, StringComparison.Ordinal)) return false;
+            var alreadyMatches = started
+                ? string.Equals(_startedSessionId, sessionId, StringComparison.Ordinal)
+                : _startedSessionId is null;
+            if (alreadyMatches) return true;
+        }
+
+        ITabletContent? prewarmContent = null;
+        int prewarmGeneration = 0;
+        bool result;
         lock (_grantPersistenceGate)
         {
             bool load;
@@ -502,6 +555,15 @@ public sealed class TabletSpikeState
                 var wasStarted = string.Equals(_startedSessionId, sessionId, StringComparison.Ordinal);
                 _startedSessionId = started ? sessionId : null;
                 generation = ContentGeneration;
+                if (started && !wasStarted)
+                {
+                    var (storyState, active) = ResolveActiveContent();
+                    if (storyState == TabletStoryState.Ready && active is not null)
+                    {
+                        prewarmContent = active;
+                        prewarmGeneration = generation;
+                    }
+                }
                 // 真实包全部卡面公开，不再每次轮询读写旧授权文件。
                 // 合成内容及扩展实现仍有调用方和测试覆盖，保留原契约。
                 var hasGrants = Content.Cards.Any(c => Content.RequiresCardGrant(c.CardId));
@@ -522,8 +584,15 @@ public sealed class TabletSpikeState
                 }
             }
             else if (forget) ForgetGrants(sessionId);
-            return true;
+            result = true;
         }
+
+        if (prewarmContent is not null)
+        {
+            CardsPrewarmRequested?.Invoke(prewarmContent, prewarmGeneration, null);
+        }
+
+        return result;
     }
 
     private sealed record SavedGrant(string CardId, string RoleId);
@@ -801,6 +870,7 @@ public sealed class TabletSpikeState
                 session.ReadingOffset = 0;
                 session.OpenedPages = 0;
                 session.Settings = session.Settings with { SourcePageNumber = 1 };
+                Interlocked.Increment(ref _stateVersion);
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
                 return ClaimResult.Claimed;
             }
@@ -820,6 +890,7 @@ public sealed class TabletSpikeState
             lock (_claimGate)
             {
                 ReleaseLocked(key, Session(key));
+                Interlocked.Increment(ref _stateVersion);
             }
         }
         finally { _claimMutationGate.Release(); }
@@ -1343,6 +1414,8 @@ public sealed class TabletSpikeState
                 _cardGrants.Clear();
                 _activeSessionId = null;
                 _startedSessionId = null;
+                Interlocked.Increment(ref _cardViewsVersion);
+                Interlocked.Increment(ref _stateVersion);
             }
 
             return;
@@ -1354,8 +1427,14 @@ public sealed class TabletSpikeState
             _cardViews.Clear();
             _cardGrants.Clear();
             _startedSessionId = null;
+            Interlocked.Increment(ref _cardViewsVersion);
+            Interlocked.Increment(ref _stateVersion);
         }
 
+        if (!string.Equals(_activeSessionId, normalized, StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref _stateVersion);
+        }
         _activeSessionId = normalized;
     }
 
@@ -1459,6 +1538,8 @@ public sealed class TabletSpikeState
             updated = new TabletCardViewState(nextSeen, currentVersion + 1);
             current = updated;
             _cardViews[cardId] = updated;
+            Interlocked.Increment(ref _cardViewsVersion);
+            Interlocked.Increment(ref _stateVersion);
             return CardViewUpdateStatus.Updated;
         }
     }
@@ -1487,6 +1568,8 @@ public sealed class TabletSpikeState
                 }
 
                 _cardViews[cardId] = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
+                Interlocked.Increment(ref _cardViewsVersion);
+                Interlocked.Increment(ref _stateVersion);
             }
         }
     }
@@ -1659,6 +1742,37 @@ public sealed class TabletSpikeState
         finally
         {
             gate.Release();
+        }
+    }
+
+    /// <summary>锁内只做卡图访问权限与活动内容快照判断，不触碰磁盘与缩放解码。</summary>
+    public bool TryAuthorizeCardAccess(
+        string? sessionKey,
+        string cardId,
+        out ITabletContent? activeContent,
+        out bool requiresGrant,
+        out bool hasClaimedRole)
+    {
+        lock (_claimGate)
+        {
+            (var storyState, activeContent) = ResolveActiveContent();
+            if (storyState != TabletStoryState.Ready || activeContent is null)
+            {
+                requiresGrant = false;
+                hasClaimedRole = false;
+                activeContent = null;
+                return false;
+            }
+
+            requiresGrant = activeContent.RequiresCardGrant(cardId);
+            hasClaimedRole = TryGetClaimedRoleLocked(sessionKey, out var roleId);
+            if (requiresGrant && (!hasClaimedRole || !_cardGrants.Contains((cardId, roleId))))
+            {
+                activeContent = null;
+                return false;
+            }
+
+            return true;
         }
     }
 

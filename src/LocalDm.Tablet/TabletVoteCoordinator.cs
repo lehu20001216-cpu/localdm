@@ -38,8 +38,11 @@ public sealed class TabletVoteCoordinator
     private readonly object _gate = new();
     private string? _roundKey;
     private AggregationState _aggState = AggregationState.NotReady;
+    private long _version;
     private readonly Dictionary<string, string> _ballots = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string RoundKey, string VoterRoleId, string TargetRoleId)> _seenOperations = new(StringComparer.Ordinal);
+
+    public long Version => Volatile.Read(ref _version);
 
     public TabletVoteProgress? GetProgress(TabletUiProjection projection, IReadOnlyList<string> allRoles)
     {
@@ -95,6 +98,7 @@ public sealed class TabletVoteCoordinator
 
                 _ballots[ballot.VoterRoleId] = ballot.TargetRoleId;
                 _seenOperations[ballot.OperationId] = operation;
+                Interlocked.Increment(ref _version);
             }
         }
     }
@@ -165,6 +169,7 @@ public sealed class TabletVoteCoordinator
 
             _seenOperations[operationId] = (voteRoundKey, voterRoleId, targetRoleId);
             _ballots[voterRoleId] = targetRoleId;
+            Interlocked.Increment(ref _version);
 
             var canAggregate = _ballots.Count >= allRoles.Count
                 && allRoles.Count > 0
@@ -194,6 +199,7 @@ public sealed class TabletVoteCoordinator
             if (string.Equals(_roundKey, voteRoundKey, StringComparison.Ordinal))
             {
                 _aggState = AggregationState.Committed;
+                Interlocked.Increment(ref _version);
             }
         }
     }
@@ -206,6 +212,7 @@ public sealed class TabletVoteCoordinator
                 && _aggState == AggregationState.Pending)
             {
                 _aggState = AggregationState.Failed;
+                Interlocked.Increment(ref _version);
             }
         }
     }
@@ -218,6 +225,7 @@ public sealed class TabletVoteCoordinator
             _aggState = AggregationState.NotReady;
             _ballots.Clear();
             _seenOperations.Clear();
+            Interlocked.Increment(ref _version);
         }
     }
 
@@ -229,6 +237,7 @@ public sealed class TabletVoteCoordinator
             _aggState = AggregationState.NotReady;
             _ballots.Clear();
             _seenOperations.Clear();
+            Interlocked.Increment(ref _version);
         }
     }
 

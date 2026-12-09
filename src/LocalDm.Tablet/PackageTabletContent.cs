@@ -20,6 +20,8 @@ public sealed class PackageTabletContent : ITabletContent
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _verifiedGroups = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _groupVerifyLocks = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, VerifiedAssetStamp> _verifiedAssets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SingleflightGroup<string, (bool Ok, byte[] Bytes, string Path)> _assetReadFlight = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     private readonly record struct VerifiedAssetStamp(long Length, long LastWriteTicksUtc, string ContentHash);
 
@@ -358,6 +360,22 @@ public sealed class PackageTabletContent : ITabletContent
             return false;
         }
 
+        // 同文件并发冷读与 SHA-256 校验通过 Singleflight 合并为 1 次。
+        var result = _assetReadFlight.Do(
+            $"{resolved}|{expectedHash}",
+            () => ReadAndVerifyAssetCore(resolved, expectedHash));
+        if (!result.Ok)
+        {
+            return false;
+        }
+
+        bytes = result.Bytes;
+        path = result.Path;
+        return true;
+    }
+
+    private (bool Ok, byte[] Bytes, string Path) ReadAndVerifyAssetCore(string resolved, string expectedHash)
+    {
         byte[] content;
         try
         {
@@ -366,18 +384,18 @@ public sealed class PackageTabletContent : ITabletContent
         }
         catch (FileNotFoundException)
         {
-            return false;
+            return (false, [], string.Empty);
         }
         catch (DirectoryNotFoundException)
         {
-            return false;
+            return (false, [], string.Empty);
         }
 
         var actualHash = Convert.ToHexStringLower(SHA256.HashData(content));
         if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
         {
             _verifiedAssets.TryRemove(resolved, out _);
-            return false;
+            return (false, [], string.Empty);
         }
 
         try
@@ -393,9 +411,7 @@ public sealed class PackageTabletContent : ITabletContent
             // ignore stat error; fallback stays full hash check
         }
 
-        bytes = content;
-        path = resolved;
-        return true;
+        return (true, content, resolved);
     }
 
     private bool TryGetVerifiedAssetHash(string relativePath, string expectedHash, out string contentHash)

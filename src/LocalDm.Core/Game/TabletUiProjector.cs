@@ -124,6 +124,18 @@ public static class TabletUiProjector
             Enabled = revertVisible && !hostBusy,
         };
 
+        var backfillVisible = playing && p.BackfillableMaterialIds.Count > 0;
+        var backfillLabel = p.BackfillableMaterialIds.Count > 0
+            ? $"补发材料 {p.BackfillableMaterialIds[0]}"
+            : "补发材料";
+        var backfillMaterials = new TabletUiControl
+        {
+            Kind = TabletUiControlKind.BackfillMaterials,
+            Label = backfillLabel,
+            Visible = backfillVisible,
+            Enabled = backfillVisible && !hostBusy,
+        };
+
         var controls = new TabletUiControl[]
         {
             start,
@@ -134,6 +146,7 @@ public static class TabletUiProjector
             complete,
             pauseResume,
             revertPhase,
+            backfillMaterials,
         };
 
         var currentPhaseIndex = -1;
@@ -191,6 +204,7 @@ public static class TabletUiProjector
             NextSequence = feed.NextSequence,
             HostBusy = hostBusy,
             HostSpeaking = hostSpeaking,
+            BackfillableMaterialIds = p.BackfillableMaterialIds,
         };
     }
 }

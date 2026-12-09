@@ -1958,6 +1958,32 @@
     line-height: 1.35;
   }
 }
+@media (max-height: 460px) {
+  .dg-host.fy-host:not(.is-prepared) .fy-stage-wrap {
+    padding-top: 34px;
+    padding-bottom: 6px;
+  }
+  .dg-host.fy-host:not(.is-prepared):has(.fy-timeline:not(.is-reveal)) .fy-stage-wrap {
+    padding-bottom: 24px;
+  }
+  .dg-host.fy-host:not(.is-prepared) .fy-stage-scroll {
+    padding-block: 4px;
+    min-height: 144px;
+  }
+  .dg-host .fy-chapter {
+    margin: 0;
+    padding: 0;
+  }
+  .dg-host .fy-chapter h1 {
+    font-size: var(--fs-18);
+    line-height: 1.15;
+    margin: 0;
+  }
+  .dg-host.fy-host:not(.is-prepared) .fy-composer-dock {
+    margin-top: 2px;
+    padding-block: 2px;
+  }
+}
 .app-shell[data-keyboard-open=true] .dg-host.fy-host:not(.is-prepared) .fy-stage-wrap {
   padding-top: calc(var(--chrome-height, 44px) + 6px);
 }

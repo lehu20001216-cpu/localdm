@@ -39,6 +39,378 @@ public sealed class ScriptedSequencePlayer
     }
 }
 
+/// <summary>
+/// QLab 风格固定演出协调器：支持断点暂停/续播、单步跳过、全部跳过、TTS 报错原地重试、
+/// 整幕重播，并通过 <see cref="CuePlaybackCursor.CommittedSpeechIndices"/> 保证台词不重复写入聊天记录。
+/// </summary>
+public sealed class ScriptedCueRunner
+{
+    private readonly Func<int, CancellationToken, Task> _pause;
+    private readonly object _gate = new();
+    private CancellationTokenSource? _activeCts;
+    private bool _pauseRequested;
+    private bool _skipOneRequested;
+    private bool _skipAllRequested;
+
+    public ScriptedCueRunner(Func<int, CancellationToken, Task>? pause = null) =>
+        _pause = pause ?? ((durationMs, cancellationToken) =>
+            durationMs == 0 ? Task.CompletedTask : Task.Delay(durationMs, cancellationToken));
+
+    public CuePlaybackCursor Cursor { get; private set; } = CuePlaybackCursor.Standby(string.Empty);
+
+    public void LoadCursor(CuePlaybackCursor cursor)
+    {
+        ArgumentNullException.ThrowIfNull(cursor);
+        lock (_gate)
+        {
+            Cursor = cursor with
+            {
+                CurrentIndex = Math.Max(0, cursor.CurrentIndex),
+                CommittedSpeechIndices = [.. cursor.CommittedSpeechIndices.Distinct().OrderBy(i => i)],
+            };
+        }
+    }
+
+    public void Reset(string phaseId)
+    {
+        CancelActive(pause: false, skipOne: false, skipAll: false);
+        lock (_gate)
+        {
+            Cursor = CuePlaybackCursor.Standby(phaseId);
+        }
+    }
+
+    public CuePlaybackCursor Pause(Action<CuePlaybackCursor>? onCursorChanged = null)
+    {
+        CancelActive(pause: true, skipOne: false, skipAll: false);
+        CuePlaybackCursor snapshot;
+        lock (_gate)
+        {
+            if (Cursor.PlayheadStatus is CuePlayheadStatus.Running or CuePlayheadStatus.Standby)
+            {
+                Cursor = Cursor with { PlayheadStatus = CuePlayheadStatus.Paused, LastError = null };
+            }
+
+            snapshot = Cursor;
+        }
+
+        onCursorChanged?.Invoke(snapshot);
+        return snapshot;
+    }
+
+    public CuePlaybackCursor SkipOne(int sequenceLength, Action<CuePlaybackCursor>? onCursorChanged = null)
+    {
+        CancelActive(pause: false, skipOne: true, skipAll: false);
+        CuePlaybackCursor snapshot;
+        lock (_gate)
+        {
+            var nextIndex = Math.Min(Math.Max(0, sequenceLength), Cursor.CurrentIndex + 1);
+            var nextStatus = nextIndex >= sequenceLength
+                ? CuePlayheadStatus.Completed
+                : CuePlayheadStatus.Paused;
+            Cursor = Cursor with
+            {
+                CurrentIndex = nextIndex,
+                PlayheadStatus = nextStatus,
+                LastError = null,
+            };
+            snapshot = Cursor;
+        }
+
+        onCursorChanged?.Invoke(snapshot);
+        return snapshot;
+    }
+
+    public CuePlaybackCursor SkipAll(int sequenceLength, Action<CuePlaybackCursor>? onCursorChanged = null)
+    {
+        CancelActive(pause: false, skipOne: false, skipAll: true);
+        CuePlaybackCursor snapshot;
+        lock (_gate)
+        {
+            Cursor = Cursor with
+            {
+                CurrentIndex = Math.Max(0, sequenceLength),
+                PlayheadStatus = CuePlayheadStatus.Skipped,
+                LastError = null,
+            };
+            snapshot = Cursor;
+        }
+
+        onCursorChanged?.Invoke(snapshot);
+        return snapshot;
+    }
+
+    public Task<CuePlaybackCursor> PlayFromCursorAsync(
+        string phaseId,
+        IReadOnlyList<PerformanceStep> sequence,
+        Func<int, SpeakPerformanceStep, Task>? commitSpeech,
+        Func<int, SpeakPerformanceStep, bool, CancellationToken, Task> speak,
+        Func<int, PlayAudioPerformanceStep, CancellationToken, Task> playAudio,
+        Action<CuePlaybackCursor>? onCursorChanged = null,
+        CancellationToken cancellationToken = default) =>
+        RunCoreAsync(phaseId, sequence, resetIndexToZero: false, commitSpeech, speak, playAudio, onCursorChanged, cancellationToken);
+
+    public Task<CuePlaybackCursor> ResumeAsync(
+        string phaseId,
+        IReadOnlyList<PerformanceStep> sequence,
+        Func<int, SpeakPerformanceStep, Task>? commitSpeech,
+        Func<int, SpeakPerformanceStep, bool, CancellationToken, Task> speak,
+        Func<int, PlayAudioPerformanceStep, CancellationToken, Task> playAudio,
+        Action<CuePlaybackCursor>? onCursorChanged = null,
+        CancellationToken cancellationToken = default) =>
+        RunCoreAsync(phaseId, sequence, resetIndexToZero: false, commitSpeech, speak, playAudio, onCursorChanged, cancellationToken);
+
+    public Task<CuePlaybackCursor> ReplayAllAsync(
+        string phaseId,
+        IReadOnlyList<PerformanceStep> sequence,
+        Func<int, SpeakPerformanceStep, Task>? commitSpeech,
+        Func<int, SpeakPerformanceStep, bool, CancellationToken, Task> speak,
+        Func<int, PlayAudioPerformanceStep, CancellationToken, Task> playAudio,
+        Action<CuePlaybackCursor>? onCursorChanged = null,
+        CancellationToken cancellationToken = default) =>
+        RunCoreAsync(phaseId, sequence, resetIndexToZero: true, commitSpeech, speak, playAudio, onCursorChanged, cancellationToken);
+
+    public async Task<CuePlaybackCursor> SkipOneAndResumeAsync(
+        string phaseId,
+        IReadOnlyList<PerformanceStep> sequence,
+        Func<int, SpeakPerformanceStep, Task>? commitSpeech,
+        Func<int, SpeakPerformanceStep, bool, CancellationToken, Task> speak,
+        Func<int, PlayAudioPerformanceStep, CancellationToken, Task> playAudio,
+        Action<CuePlaybackCursor>? onCursorChanged = null,
+        CancellationToken cancellationToken = default)
+    {
+        var skipped = SkipOne(sequence.Count, onCursorChanged);
+        if (skipped.CurrentIndex >= sequence.Count)
+        {
+            return skipped;
+        }
+
+        return await ResumeAsync(phaseId, sequence, commitSpeech, speak, playAudio, onCursorChanged, cancellationToken);
+    }
+
+    private async Task<CuePlaybackCursor> RunCoreAsync(
+        string phaseId,
+        IReadOnlyList<PerformanceStep> sequence,
+        bool resetIndexToZero,
+        Func<int, SpeakPerformanceStep, Task>? commitSpeech,
+        Func<int, SpeakPerformanceStep, bool, CancellationToken, Task> speak,
+        Func<int, PlayAudioPerformanceStep, CancellationToken, Task> playAudio,
+        Action<CuePlaybackCursor>? onCursorChanged,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(sequence);
+        ArgumentNullException.ThrowIfNull(speak);
+        ArgumentNullException.ThrowIfNull(playAudio);
+
+        CancelActive(pause: false, skipOne: false, skipAll: false);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        HashSet<int> committed;
+        CuePlaybackCursor initial;
+        lock (_gate)
+        {
+            _activeCts = linked;
+            _pauseRequested = false;
+            _skipOneRequested = false;
+            _skipAllRequested = false;
+
+            var samePhase = string.Equals(Cursor.PhaseId, phaseId, StringComparison.Ordinal);
+            var startIndex = resetIndexToZero || !samePhase ? 0 : Math.Clamp(Cursor.CurrentIndex, 0, sequence.Count);
+            committed = samePhase
+                ? new HashSet<int>(Cursor.CommittedSpeechIndices)
+                : [];
+            Cursor = new CuePlaybackCursor
+            {
+                PhaseId = phaseId,
+                CurrentIndex = startIndex,
+                PlayheadStatus = startIndex >= sequence.Count ? CuePlayheadStatus.Completed : CuePlayheadStatus.Running,
+                CommittedSpeechIndices = [.. committed.OrderBy(i => i)],
+                LastError = null,
+            };
+            initial = Cursor;
+        }
+
+        onCursorChanged?.Invoke(initial);
+        if (initial.PlayheadStatus == CuePlayheadStatus.Completed)
+        {
+            return initial;
+        }
+
+        try
+        {
+            while (true)
+            {
+                int index;
+                lock (_gate)
+                {
+                    if (!ReferenceEquals(_activeCts, linked))
+                    {
+                        return Cursor;
+                    }
+
+                    index = Cursor.CurrentIndex;
+                    if (index >= sequence.Count)
+                    {
+                        Cursor = Cursor with { PlayheadStatus = CuePlayheadStatus.Completed, LastError = null };
+                        break;
+                    }
+                }
+
+                linked.Token.ThrowIfCancellationRequested();
+                var step = sequence[index];
+                switch (step)
+                {
+                    case SpeakPerformanceStep speech:
+                        var alreadyCommitted = committed.Contains(index);
+                        if (!alreadyCommitted)
+                        {
+                            if (commitSpeech is not null)
+                            {
+                                await commitSpeech(index, speech);
+                            }
+
+                            committed.Add(index);
+                            CuePlaybackCursor committedCursor;
+                            lock (_gate)
+                            {
+                                Cursor = Cursor with
+                                {
+                                    CommittedSpeechIndices = [.. committed.OrderBy(i => i)],
+                                };
+                                committedCursor = Cursor;
+                            }
+
+                            onCursorChanged?.Invoke(committedCursor);
+                        }
+
+                        await speak(index, speech, alreadyCommitted, linked.Token);
+                        break;
+
+                    case PausePerformanceStep pauseStep:
+                        await _pause(pauseStep.DurationMs, linked.Token);
+                        break;
+
+                    case PlayAudioPerformanceStep audioStep:
+                        await playAudio(index, audioStep, linked.Token);
+                        break;
+
+                    default:
+                        throw new InvalidOperationException("Unknown scripted performance step.");
+                }
+
+                CuePlaybackCursor advanced;
+                lock (_gate)
+                {
+                    if (!ReferenceEquals(_activeCts, linked) || _pauseRequested || _skipOneRequested || _skipAllRequested)
+                    {
+                        return Cursor;
+                    }
+
+                    var nextIndex = index + 1;
+                    Cursor = Cursor with
+                    {
+                        CurrentIndex = nextIndex,
+                        PlayheadStatus = nextIndex >= sequence.Count ? CuePlayheadStatus.Completed : CuePlayheadStatus.Running,
+                        LastError = null,
+                    };
+                    advanced = Cursor;
+                }
+
+                onCursorChanged?.Invoke(advanced);
+                if (advanced.PlayheadStatus == CuePlayheadStatus.Completed)
+                {
+                    return advanced;
+                }
+            }
+
+            CuePlaybackCursor completed;
+            lock (_gate)
+            {
+                completed = Cursor;
+            }
+
+            onCursorChanged?.Invoke(completed);
+            return completed;
+        }
+        catch (OperationCanceledException)
+        {
+            CuePlaybackCursor cancelledCursor;
+            lock (_gate)
+            {
+                if (_skipAllRequested)
+                {
+                    Cursor = Cursor with { CurrentIndex = sequence.Count, PlayheadStatus = CuePlayheadStatus.Skipped, LastError = null };
+                }
+                else if (!_skipOneRequested)
+                {
+                    Cursor = Cursor with { PlayheadStatus = CuePlayheadStatus.Paused, LastError = null };
+                }
+
+                cancelledCursor = Cursor;
+            }
+
+            onCursorChanged?.Invoke(cancelledCursor);
+            return cancelledCursor;
+        }
+        catch (DomainRuleException ex)
+        {
+            CuePlaybackCursor faulted;
+            lock (_gate)
+            {
+                Cursor = Cursor with { PlayheadStatus = CuePlayheadStatus.Faulted, LastError = ex.PublicReason };
+                faulted = Cursor;
+            }
+
+            onCursorChanged?.Invoke(faulted);
+            return faulted;
+        }
+        catch (Exception ex)
+        {
+            CuePlaybackCursor faulted;
+            lock (_gate)
+            {
+                Cursor = Cursor with { PlayheadStatus = CuePlayheadStatus.Faulted, LastError = ex.Message };
+                faulted = Cursor;
+            }
+
+            onCursorChanged?.Invoke(faulted);
+            return faulted;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_activeCts, linked))
+                {
+                    _activeCts = null;
+                }
+            }
+        }
+    }
+
+    private void CancelActive(bool pause, bool skipOne, bool skipAll)
+    {
+        CancellationTokenSource? active;
+        lock (_gate)
+        {
+            _pauseRequested = pause;
+            _skipOneRequested = skipOne;
+            _skipAllRequested = skipAll;
+            active = _activeCts;
+        }
+
+        if (active is not null)
+        {
+            try
+            {
+                active.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+}
+
 public sealed class PhaseBgmController(IShowControlBus bus)
 {
     private string? _activePath;

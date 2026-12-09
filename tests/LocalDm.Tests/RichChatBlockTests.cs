@@ -279,7 +279,7 @@ public sealed class RichChatBlockTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
 
-        // 非法附卡：幻觉卡 -> 400；未发放卡 -> 403；专属卡 -> 403；多张卡 -> 400
+        // 非法附卡：幻觉卡 -> 400；未发放卡 -> 403；专属卡 -> 403；混选未发放卡(Fail-Closed) -> 403；超过 3 张卡 -> 400
         var badHallucinated = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "nope" }, ct);
         Assert.Equal(HttpStatusCode.BadRequest, badHallucinated.StatusCode);
 
@@ -289,7 +289,10 @@ public sealed class RichChatBlockTests : IDisposable
         var badExclusive = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "priv-role-a-m1" }, ct);
         Assert.Equal(HttpStatusCode.Forbidden, badExclusive.StatusCode);
 
-        var badTooMany = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看两张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased" } }, ct);
+        var badMixedUnreleased = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看两张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased" } }, ct);
+        Assert.Equal(HttpStatusCode.Forbidden, badMixedUnreleased.StatusCode);
+
+        var badTooMany = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看四张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased", "priv-role-a-m1", "priv-role-b-m1" } }, ct);
         Assert.Equal(HttpStatusCode.BadRequest, badTooMany.StatusCode);
 
         Assert.Empty(fixture.Gateway.Requests);
@@ -396,6 +399,136 @@ public sealed class RichChatBlockTests : IDisposable
         Assert.Equal("priv-role-a-m1", historyMessages[0].GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString());
         Assert.Equal("assistant", historyMessages[1].GetProperty("role").GetString());
         Assert.Equal("priv-role-a-m1", historyMessages[1].GetProperty("blocks")[1].GetProperty("cards")[0].GetProperty("cardId").GetString());
+    }
+
+    [Fact]
+    public void Multi_card_sanitizer_supports_up_to_three_cards_deduplicates_and_fails_closed()
+    {
+        var package = CreateRichPackage();
+        var session = StartedSession(package, releasedMaterials: ["M1", "M2"]);
+        var content = new RichTestTabletContent(package);
+
+        // 1. 去重去空白：重复传入等价于 2 张卡，合法放行
+        var dedupResult = ChatBlockSanitizer.ValidatePlayerAttachments(
+            ["pub-m1", " ", " pub-m1 ", "pub-m2-unreleased"],
+            new ChatBlockSanitizationContext
+            {
+                Content = content,
+                Package = package,
+                Session = session,
+                IsPrivate = false,
+            });
+        Assert.True(dedupResult.Ok);
+        Assert.Equal(["pub-m1", "pub-m2-unreleased"], dedupResult.Cards.Select(c => c.CardId));
+
+        // 2. 超过 3 张卡 -> 400 TOO_MANY_CARDS
+        var overLimit = ChatBlockSanitizer.ValidatePlayerAttachments(
+            ["pub-m1", "pub-m2-unreleased", "priv-role-a-m1", "priv-role-b-m1"],
+            new ChatBlockSanitizationContext
+            {
+                Content = content,
+                Package = package,
+                Session = session,
+                IsPrivate = true,
+                RoleId = "role-a",
+            });
+        Assert.False(overLimit.Ok);
+        Assert.Equal(400, overLimit.HttpStatus);
+        Assert.Equal("TOO_MANY_CARDS", overLimit.Code);
+
+        // 3. 公屏混选 [公开卡, 专属卡] -> Fail-Closed 整批拒绝 403，不剥卡放行
+        var publicMix = ChatBlockSanitizer.ValidatePlayerAttachments(
+            ["pub-m1", "priv-role-a-m1"],
+            new ChatBlockSanitizationContext
+            {
+                Content = content,
+                Package = package,
+                Session = session,
+                IsPrivate = false,
+            });
+        Assert.False(publicMix.Ok);
+        Assert.Equal(403, publicMix.HttpStatus);
+        Assert.Empty(publicMix.Cards);
+
+        // 4. 私聊(role-a)混选 [公开卡, role-a专属卡, role-b专属卡] -> Fail-Closed 整批拒绝 403
+        var privateMix = ChatBlockSanitizer.ValidatePlayerAttachments(
+            ["pub-m1", "priv-role-a-m1", "priv-role-b-m1"],
+            new ChatBlockSanitizationContext
+            {
+                Content = content,
+                Package = package,
+                Session = session,
+                IsPrivate = true,
+                RoleId = "role-a",
+                HasCardGrant = (_, _) => false,
+            });
+        Assert.False(privateMix.Ok);
+        Assert.Equal(403, privateMix.HttpStatus);
+        Assert.Empty(privateMix.Cards);
+
+        // 5. 私聊(role-a)合法 3 卡：[公开卡, role-a专属卡, 已授权grant卡] -> 200 全部通过
+        var privateOk = ChatBlockSanitizer.ValidatePlayerAttachments(
+            ["pub-m1", "priv-role-a-m1", "grant-only-m1"],
+            new ChatBlockSanitizationContext
+            {
+                Content = content,
+                Package = package,
+                Session = session,
+                IsPrivate = true,
+                RoleId = "role-a",
+                HasCardGrant = (cardId, roleId) => cardId == "grant-only-m1" && roleId == "role-a",
+            });
+        Assert.True(privateOk.Ok);
+        Assert.Equal(["pub-m1", "priv-role-a-m1", "grant-only-m1"], privateOk.Cards.Select(c => c.CardId));
+    }
+
+    [Fact]
+    public void Package_index_guarantees_all_three_attached_cards_hit_within_3200_char_budget()
+    {
+        var basePkg = CreateRichPackage();
+        var longText1 = "甲卡长文：" + new string('甲', 2200);
+        var longText2 = "乙卡长文：" + new string('乙', 2200);
+        var longText3 = "丙卡长文：" + new string('丙', 2200);
+
+        var pkg = basePkg with
+        {
+            Materials =
+            [
+                new Material { MaterialId = "M1", Label = "第一份材料", SourceSpanIds = ["sp-m1"] },
+                new Material { MaterialId = "M2", Label = "第二份材料", SourceSpanIds = ["sp-m2"] },
+                new Material { MaterialId = "M3", Label = "第三份材料", SourceSpanIds = ["sp-m3"] },
+            ],
+            Spans =
+            [
+                .. basePkg.Spans,
+                basePkg.Spans[0] with { SpanId = "sp-m1", OriginalText = longText1 },
+                basePkg.Spans[0] with { SpanId = "sp-m2", OriginalText = longText2 },
+                basePkg.Spans[0] with { SpanId = "sp-m3", OriginalText = longText3 },
+            ],
+            Segments =
+            [
+                new CanonicalSegment { SegmentId = "seg-m1", OriginalText = longText1, SourceSpanIds = ["sp-m1"], Visibility = SegmentVisibility.Public },
+                new CanonicalSegment { SegmentId = "seg-m2", OriginalText = longText2, SourceSpanIds = ["sp-m2"], Visibility = SegmentVisibility.Public },
+                new CanonicalSegment { SegmentId = "seg-m3", OriginalText = longText3, SourceSpanIds = ["sp-m3"], Visibility = SegmentVisibility.Public },
+            ],
+        };
+        var session = StartedSession(pkg, releasedMaterials: ["M1", "M2", "M3"]);
+        var index = ScriptPackageIndex.For(pkg);
+
+        var retrieved = index.RetrieveRelevantSegments(
+            session,
+            "请把三张卡对照看看",
+            [
+                new ClueCardRef { CardId = "M1", Label = "第一份材料" },
+                new ClueCardRef { CardId = "M2", Label = "第二份材料" },
+                new ClueCardRef { CardId = "M3", Label = "第三份材料" },
+            ]);
+
+        Assert.Equal(3, retrieved.Count);
+        Assert.Contains(retrieved, s => s.Segment.SegmentId == "seg-m1");
+        Assert.Contains(retrieved, s => s.Segment.SegmentId == "seg-m2");
+        Assert.Contains(retrieved, s => s.Segment.SegmentId == "seg-m3");
+        Assert.True(retrieved.Sum(s => s.Segment.OriginalText.Length) <= 3200);
     }
 
     [Fact]

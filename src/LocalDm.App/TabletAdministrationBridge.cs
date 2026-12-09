@@ -2,6 +2,7 @@ using System.Windows.Threading;
 using LocalDm.App.ViewModels;
 using LocalDm.App.PcUi;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Game;
 using LocalDm.Core.Tablet;
 using LocalDm.Tablet;
 
@@ -26,13 +27,34 @@ public sealed class TabletAdministrationBridge(
         host.HasPendingCorrection && !host.IsBusy,
         host.PendingCorrectionId, host.HasPendingCorrection ? host.PendingCorrectionText : null);
 
-    private TabletFlowActionResult ExecuteHostAction(string action, string? correctionId, TabletActionContext context)
+    private TabletFlowActionResult ExecuteHostAction(string action, string? argument, TabletActionContext context)
     {
         var host = Host;
-        if (host is null || host.IsBusy)
+        if (host is null)
+            return new(false, "BUSY", "主持暂不可操作。", 409);
+        if (action == "set-autonomy")
+        {
+            if (string.IsNullOrWhiteSpace(argument)
+                || !Enum.TryParse<HostAutonomyMode>(argument, ignoreCase: true, out var mode)
+                || !Enum.IsDefined(mode))
+            {
+                return new(false, "INVALID_REQUEST", "无效的自主模式。", 400);
+            }
+
+            host.HostAutonomyMode = mode;
+            return new(true, "COMMITTED", "自主模式已更新。", 200);
+        }
+        if (action == "pause-script")
+        {
+            if (!host.CanPauseScript)
+                return new(false, "UNAVAILABLE", "当前没有正在播放的固定演出。", 409);
+            host.PauseScriptedPerformance();
+            return new(true, "COMMITTED", "固定演出已暂停。", 200);
+        }
+        if (host.IsBusy)
             return new(false, "BUSY", "主持暂不可操作。", 409);
         if (action is "confirm-correction" or "dismiss-correction" &&
-            (correctionId is null || correctionId != host.PendingCorrectionId))
+            (argument is null || argument != host.PendingCorrectionId))
             return new(false, "STALE_CONTEXT", "纠错提议已变化，请重新同步。", 409);
         var last = host.Messages.LastOrDefault(m => m.CanReplay && !m.IsLocalOnly && m.ReplayCommand is not null);
         var command = action switch
@@ -41,6 +63,8 @@ public sealed class TabletAdministrationBridge(
             "ask-status" when host.ShowSuggestions => host.AskStatusCommand,
             "ask-rules" when host.ShowSuggestions => host.AskRulesCommand,
             "replay" => last?.ReplayCommand,
+            "resume-script" when host.CanResumeScript => host.ResumePhaseScriptCommand,
+            "skip-one-script" when host.CanSkipOneScriptStep => host.SkipOneScriptStepCommand,
             "confirm-correction" when host.HasPendingCorrection => host.ConfirmCorrectionCommand,
             "dismiss-correction" when host.HasPendingCorrection => host.DismissCorrectionCommand,
             _ => null
@@ -109,7 +133,7 @@ public sealed class TabletAdministrationBridge(
                     return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态或管理员权限已变化，请刷新后重试。", 409);
                 if (session.Busy)
                     return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
-                if (action is "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction")
+                if (action is "opening" or "ask-status" or "ask-rules" or "replay" or "resume-script" or "skip-one-script" or "pause-script" or "set-autonomy" or "confirm-correction" or "dismiss-correction")
                     return ExecuteHostAction(action, packageId, context);
                 if (action == "end")
                 {

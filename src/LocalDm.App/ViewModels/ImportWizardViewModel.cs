@@ -291,6 +291,8 @@ public sealed class ImportFlowStepRow : ObservableObject
             AudioCues = source?.AudioCues,
             VerbatimSpeech = source?.VerbatimSpeech,
             ScriptedSequence = source?.ScriptedSequence,
+            ResidualPolicy = source?.ResidualPolicy,
+            Storylets = source?.Storylets,
         };
     }
 }

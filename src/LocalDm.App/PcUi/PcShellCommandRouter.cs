@@ -1,6 +1,8 @@
+using System.Text.Json.Serialization;
 using System.Windows;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Game;
 using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.NativeCli;
@@ -16,7 +18,9 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     IReadOnlyList<string> PendingMaterials, IReadOnlyList<string> ReleasedMaterials,
     string? RevealedText, string? RestartWarning, IReadOnlyList<PcAction> Actions,
     string PrivateAudio = "",
-    IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null);
+    IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null,
+    [property: JsonIgnore] IReadOnlyList<string>? BackfillableMaterialIds = null,
+    [property: JsonIgnore] bool CheckpointGateBlocked = false);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
     PcMessageAudio? Audio = null);
@@ -29,7 +33,20 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     int? CurrentSpeechSentenceIndex = null, string? CurrentSpeechSentenceText = null, int? CurrentSpeechSentenceStart = null,
     string? CurrentBgmName = null, bool BgmMuted = false, bool ScriptedPerformanceActive = false,
     bool CanReplayScript = false, bool CanSkipScript = false, bool CanToggleBgmMute = false,
-    PcDictationClip? DictationClip = null, bool HasEarlierMessages = false, bool IsLoadingEarlierMessages = false);
+    PcDictationClip? DictationClip = null, bool HasEarlierMessages = false, bool IsLoadingEarlierMessages = false,
+    [property: JsonIgnore] string HostAutonomyMode = "Assisted",
+    [property: JsonIgnore] CuePlaybackCursor? CuePlaybackCursor = null,
+    [property: JsonIgnore] bool CanResumeScript = false,
+    [property: JsonIgnore] bool CanSkipOneScriptStep = false,
+    [property: JsonIgnore] bool CanPauseScript = false);
+public sealed record PcHostFlowState(
+    IReadOnlyList<string> BackfillableMaterialIds,
+    bool CheckpointGateBlocked,
+    string HostAutonomyMode,
+    CuePlaybackCursor? CuePlaybackCursor,
+    bool CanResumeScript,
+    bool CanSkipOneScriptStep,
+    bool CanPauseScript);
 public sealed record PcModel(string Id, string Provider, string Label, string Availability, IReadOnlyList<string>? SupportedReasoningEfforts = null);
 public sealed record PcVoice(string Id, string Label);
 public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom,
@@ -89,6 +106,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         Add(flow, session.IsAdvanceVisible, session.CanAdvance, "session.advance", session.AdvanceLabel);
         Add(flow, session.IsRevertVisible, session.CanRevert, "session.revert", session.PreviousPhaseTitle is { } prevTitle ? $"退回 · {prevTitle}" : "退回上一环");
         Add(flow, session.IsReleaseVisible, session.CanReleaseMaterials, "session.release", session.ReleaseLabel);
+        Add(flow, session.BackfillableMaterialIds.Count > 0, session.CanBackfillMaterials, "session.backfill-materials", "补发残余材料");
         Add(flow, session.IsVoteVisible, !session.Busy, "session.vote", session.SubmitVoteLabel);
         Add(flow, session.IsRevealVisible, session.CanReveal, "session.reveal", session.RevealLabel);
         Add(flow, session.IsCompleteVisible, session.CanComplete, "session.complete", session.CompleteLabel);
@@ -105,6 +123,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             "host.replay-script", "重播本幕台词");
         Add(hostActions, host.IsScriptedPerformanceActive, host.SkipPhaseScriptCommand.CanExecute(null),
             "host.skip-script", "跳过直读");
+        Add(hostActions, host.CanResumeScript, host.ResumePhaseScriptCommand.CanExecute(null),
+            "host.resume-script", "继续演出");
+        Add(hostActions, host.CanSkipOneScriptStep, host.SkipOneScriptStepCommand.CanExecute(null),
+            "host.skip-one-script", "跳过当前步");
+        Add(hostActions, host.CanPauseScript, host.PausePhaseScriptCommand.CanExecute(null),
+            "host.pause-script", "暂停演出");
         Add(hostActions, host.ShowSuggestions, host.AskStatusCommand.CanExecute(null), "host.ask-status", "询问状态");
         Add(hostActions, host.ShowSuggestions, host.AskRulesCommand.CanExecute(null), "host.ask-rules", "询问规则");
         Add(hostActions, host.CanRequestHint, host.RequestHintCommand.CanExecute(null), "host.request-hint", "要一条提示");
@@ -148,7 +172,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 session.PhaseRail.Select(p => new PcPhaseRow(p.Number, p.Title, p.IsCurrent, p.IsPast, p.Status)).ToArray(),
                 session.PhaseConditions.ToArray(), session.PendingMaterials.ToArray(), session.ReleasedMaterials.ToArray(),
                 session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null, flow,
-                host.PrivateAudioProgressText, session.SubmissionProgress.ToArray()),
+                host.PrivateAudioProgressText, session.SubmissionProgress.ToArray(),
+                session.BackfillableMaterialIds.ToArray(), session.CheckpointGateBlocked),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -163,7 +188,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     ? new PcDictationClip(clipId, $"/audio/dictation/{Uri.EscapeDataString(clipId)}", host.DictationClipSeconds)
                     : null,
                 host.HasEarlierMessages,
-                host.IsLoadingEarlierMessages),
+                host.IsLoadingEarlierMessages,
+                host.HostAutonomyMode.ToString(),
+                host.CuePlaybackCursor,
+                host.CanResumeScript,
+                host.CanSkipOneScriptStep,
+                host.CanPauseScript),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -181,6 +211,21 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
                 tablet.PrivateGrantStatus, tablet.FloorQueue, tablet.AdminCount, tablet.QrCodeDataUrl,
                 tablet.ConnectedDevices.Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online)).ToArray()));
+    }
+
+    /// <summary>返回向后兼容的混合控流补充快照（供 host.flow-state 查询）。</summary>
+    public PcHostFlowState FlowSnapshot()
+    {
+        var host = shell.Host;
+        var session = host.Session;
+        return new(
+            session.BackfillableMaterialIds.ToArray(),
+            session.CheckpointGateBlocked,
+            host.HostAutonomyMode.ToString(),
+            host.CuePlaybackCursor,
+            host.CanResumeScript,
+            host.CanSkipOneScriptStep,
+            host.CanPauseScript);
     }
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
@@ -212,6 +257,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var host = shell.Host; var session = host.Session; var setup = shell.Setup;
         var wizard = shell.Import; var tablet = shell.Library.Tablet;
         if (request.Command == PcCommand.StateGet) return Snapshot();
+        if (request.Command == PcCommand.HostFlowState) return FlowSnapshot();
         if (request.Command == PcCommand.LibraryConfirmIntro) return ConfirmIntro(request.ConfirmIntro);
         bool accepted = request.Command switch
         {
@@ -229,15 +275,20 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostToggleBgm => host.ToggleBgmMute(),
             PcCommand.HostReplayScript => Run(host.ReplayPhaseScriptCommand, host.CanReplayPhaseScript),
             PcCommand.HostSkipScript => Run(host.SkipPhaseScriptCommand, host.IsScriptedPerformanceActive),
+            PcCommand.HostResumeScript => Run(host.ResumePhaseScriptCommand, host.CanResumeScript),
+            PcCommand.HostSkipOneScript => Run(host.SkipOneScriptStepCommand, host.CanSkipOneScriptStep),
+            PcCommand.HostPauseScript => Run(host.PausePhaseScriptCommand, host.CanPauseScript),
+            PcCommand.HostSetAutonomyMode => SetAutonomyMode(request.Text),
             PcCommand.HostCompact => Run(host.CompactCommand, host.CanCompact),
             PcCommand.HostReplay => Replay(request.Text),
             PcCommand.HostLoadEarlierMessages => Run(host.LoadEarlierMessagesCommand, host.CanLoadEarlierMessages),
             PcCommand.HostConfirmCorrection => Run(host.ConfirmCorrectionCommand, host.HasPendingCorrection),
             PcCommand.HostDismissCorrection => Run(host.DismissCorrectionCommand, host.HasPendingCorrection),
             PcCommand.SessionStart => Run(session.StartCommand, session.CanStart),
-            PcCommand.SessionAdvance => Run(session.AdvanceCommand, session.CanAdvance),
+            PcCommand.SessionAdvance => AdvanceSession(request.OverrideCheckpointGate),
             PcCommand.SessionRevert => Run(session.RevertCommand, session.CanRevert),
             PcCommand.SessionRelease => Run(session.ReleaseMaterialsCommand, session.CanReleaseMaterials),
+            PcCommand.SessionBackfillMaterials => BackfillMaterials(request.MaterialIds),
             PcCommand.SessionPauseResume => Run(session.PauseResumeCommand, session.CanPauseResume),
             PcCommand.SessionReveal => Run(session.RevealCommand, session.CanReveal),
             PcCommand.SessionRevealSubmission => RevealSubmission(request.SubmissionId),
@@ -374,6 +425,48 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         {
             shell.Host.ReportProblem(ex.PublicReason);
         }
+    }
+
+    private bool AdvanceSession(bool overrideCheckpointGate)
+    {
+        var session = shell.Host.Session;
+        if (!session.CanAdvance) return false;
+        if (!overrideCheckpointGate) return Run(session.AdvanceCommand, session.CanAdvance);
+        _ = ObserveSessionTaskAsync(session.AdvanceWithOverrideAsync(), "推进环节未完成，请重试。");
+        return true;
+    }
+
+    private bool BackfillMaterials(IReadOnlyList<string>? materialIds)
+    {
+        var session = shell.Host.Session;
+        if (!session.CanBackfillMaterials || materialIds is not { Count: > 0 }) return false;
+        var valid = materialIds
+            .Where(id => session.BackfillableMaterialIds.Contains(id, StringComparer.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (valid.Length == 0) return false;
+        _ = ObserveSessionTaskAsync(session.BackfillMaterialsAsync(valid), "补发材料未完成，请重试。");
+        return true;
+    }
+
+    private bool SetAutonomyMode(string? modeText)
+    {
+        if (string.IsNullOrWhiteSpace(modeText)
+            || !Enum.TryParse<HostAutonomyMode>(modeText, ignoreCase: false, out var mode)
+            || !Enum.IsDefined(mode))
+        {
+            return false;
+        }
+
+        shell.Host.HostAutonomyMode = mode;
+        return true;
+    }
+
+    private async Task ObserveSessionTaskAsync(Task task, string fallbackMessage)
+    {
+        try { await task; }
+        catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
+        catch (Exception) { shell.Host.ReportProblem(fallbackMessage); }
     }
 
     private bool Replay(string? id)

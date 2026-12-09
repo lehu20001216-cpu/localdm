@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Builder;
@@ -74,13 +76,16 @@ public static partial class TabletWebHost
 
             // 音频是私有内容：禁止中间层缓存，但允许本机私有缓存方便拖动。
             context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
-            var lastModified = File.GetLastWriteTimeUtc(cue.FilePath);
+            var fileInfo = new FileInfo(cue.FilePath);
+            var lastModified = fileInfo.LastWriteTimeUtc;
+            var cueTagHex = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{cue.CueId}|{fileInfo.Length}|{lastModified.Ticks}")), 0, 12);
+            var cueEtag = new EntityTagHeaderValue($"\"cue:{cueTagHex}\"");
             return Results.File(
                 cue.FilePath,
                 cue.ContentType,
                 fileDownloadName: null,
                 lastModified: new DateTimeOffset(lastModified, TimeSpan.Zero),
-                entityTag: null,
+                entityTag: cueEtag,
                 enableRangeProcessing: true);
         });
 
@@ -90,6 +95,7 @@ public static partial class TabletWebHost
             TabletSpikeState state,
             TabletAudioReceipts receipts,
             TabletWhisperService whisper,
+            TabletEventStream events,
             IPublicFeedSource source,
             HttpContext context) =>
         {
@@ -147,6 +153,7 @@ public static partial class TabletWebHost
                 }),
                 context.RequestAborted);
             if (!committed) return StaleAudioIdentity();
+            events.PublishEvent("audio");
 
             var played = receipts.PlayedRoles(identity.Generation, identity.SessionId, cueId);
             var needed = cue.IsPrivate ? new[] { cue.TargetRoleId! } : state.ClaimedRoles.ToArray();

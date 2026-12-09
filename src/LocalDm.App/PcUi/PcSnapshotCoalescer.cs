@@ -1,0 +1,296 @@
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
+
+namespace LocalDm.App.PcUi;
+
+/// <summary>
+/// PC WebView2 快照合批节流与去重器：
+/// 1) 对高频变化（句级字幕进度、倒计时 tick、麦克风电平、平板设备心跳）在 16–50ms 窗口内合批，消除重绘抖动；
+/// 2) 对关键指令结果、停止/取消事件与核心状态切换走 0 延迟直通；
+/// 3) 后台线程单次 UTF-8 序列化 + 字节级去重 + Utf8JsonWriter 直拼外层信封（零 JsonDocument.Parse，未实质变化绝不 postMessage）。
+/// </summary>
+public sealed class PcSnapshotCoalescer : IDisposable
+{
+    public static readonly TimeSpan DefaultCoalesceWindow = TimeSpan.FromMilliseconds(32);
+
+    private static readonly HashSet<string> ThrottledProperties = new(StringComparer.Ordinal)
+    {
+        "CurrentSpeechSentenceIndex",
+        "CurrentSpeechSentenceText",
+        "CurrentSpeechSentenceStart",
+        "CountdownStatus",
+        "DictationPartial",
+        "DictationLevel",
+        "MicTestLevel",
+        "Status",
+        "FloorQueue",
+        "ConnectedDevices",
+        "JoinedSummary",
+    };
+
+    private readonly Func<PcShellSnapshot> _captureSnapshot;
+    private readonly Func<Guid> _epochProvider;
+    private readonly Func<bool> _canEmit;
+    private readonly Action<string> _emitEnvelope;
+    private readonly Action<Action> _dispatchToUi;
+    private readonly TimeSpan _coalesceWindow;
+    private readonly TimeProvider _timeProvider;
+    private readonly bool _offloadSerialization;
+    private readonly JsonSerializerOptions _wireJson = new(JsonSerializerDefaults.Web);
+
+    private readonly object _gate = new();
+    private ITimer? _coalesceTimer;
+    private bool _timerArmed;
+    private bool _dirty = true;
+    private bool _disposed;
+    private long _captureSeq;
+    private long _appliedSeq;
+    private long _snapshotRevision;
+    private byte[]? _lastSnapshotBytes;
+
+    private long _requestedCount;
+    private long _coalescedCount;
+    private long _deduplicatedSkippedCount;
+    private long _publishedCount;
+    private long _immediateCount;
+
+    public PcSnapshotCoalescer(
+        Func<PcShellSnapshot> captureSnapshot,
+        Func<Guid> epochProvider,
+        Func<bool> canEmit,
+        Action<string> emitEnvelope,
+        Action<Action> dispatchToUi,
+        TimeSpan? coalesceWindow = null,
+        TimeProvider? timeProvider = null,
+        bool offloadSerialization = true)
+    {
+        _captureSnapshot = captureSnapshot ?? throw new ArgumentNullException(nameof(captureSnapshot));
+        _epochProvider = epochProvider ?? throw new ArgumentNullException(nameof(epochProvider));
+        _canEmit = canEmit ?? throw new ArgumentNullException(nameof(canEmit));
+        _emitEnvelope = emitEnvelope ?? throw new ArgumentNullException(nameof(emitEnvelope));
+        _dispatchToUi = dispatchToUi ?? throw new ArgumentNullException(nameof(dispatchToUi));
+        _coalesceWindow = coalesceWindow ?? DefaultCoalesceWindow;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _offloadSerialization = offloadSerialization;
+    }
+
+    public long RequestedCount => Interlocked.Read(ref _requestedCount);
+    public long CoalescedCount => Interlocked.Read(ref _coalescedCount);
+    public long DeduplicatedSkippedCount => Interlocked.Read(ref _deduplicatedSkippedCount);
+    public long PublishedCount => Interlocked.Read(ref _publishedCount);
+    public long ImmediateCount => Interlocked.Read(ref _immediateCount);
+    public long SnapshotRevision { get { lock (_gate) return _snapshotRevision; } }
+
+    /// <summary>标记状态已变化；按属性名决定走合批窗口（32ms）还是 0 延迟直通。</summary>
+    public void NotifyChange(string? propertyName)
+    {
+        Interlocked.Increment(ref _requestedCount);
+        if (_disposed) return;
+
+        if (!string.IsNullOrEmpty(propertyName) && ThrottledProperties.Contains(propertyName))
+        {
+            ScheduleThrottled();
+        }
+        else
+        {
+            Interlocked.Increment(ref _immediateCount);
+            ScheduleImmediate();
+        }
+    }
+
+    /// <summary>由周期定时器或外部轮询触发：走合批防抖，仅在实质变化时推送。</summary>
+    public void ScheduleThrottled()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _dirty = true;
+            if (_timerArmed)
+            {
+                Interlocked.Increment(ref _coalescedCount);
+                return;
+            }
+
+            _timerArmed = true;
+            _coalesceTimer ??= _timeProvider.CreateTimer(OnCoalesceTimerFired, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _coalesceTimer.Change(_coalesceWindow, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    /// <summary>0 延迟直通（关键指令、停止/取消、强制刷新）。</summary>
+    public void ScheduleImmediate()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _dirty = true;
+            if (_timerArmed)
+            {
+                _timerArmed = false;
+                _coalesceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        _dispatchToUi(() => FlushCaptured(force: false));
+    }
+
+    /// <summary>同步刷新并立即推送（在 UI 线程调用，如 WebMessage 命令响应后）。</summary>
+    public void PublishNow(bool force = false)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _dirty = true;
+            if (_timerArmed)
+            {
+                _timerArmed = false;
+                _coalesceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        FlushCaptured(force);
+    }
+
+    /// <summary>同步核对当前快照版本；若未标脏且已有缓存则直接 O(1) 返回。</summary>
+    public long RefreshRevision()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return _snapshotRevision;
+            if (!_dirty && _lastSnapshotBytes is not null)
+            {
+                return _snapshotRevision;
+            }
+        }
+
+        var snapshot = _captureSnapshot();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, _wireJson);
+        lock (_gate)
+        {
+            _captureSeq++;
+            _appliedSeq = _captureSeq;
+            _dirty = false;
+            if (_lastSnapshotBytes is null || !bytes.AsSpan().SequenceEqual(_lastSnapshotBytes))
+            {
+                _lastSnapshotBytes = bytes;
+                _snapshotRevision++;
+            }
+
+            return _snapshotRevision;
+        }
+    }
+
+    private void OnCoalesceTimerFired(object? state)
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_timerArmed) return;
+            _timerArmed = false;
+        }
+
+        _dispatchToUi(() => FlushCaptured(force: false));
+    }
+
+    private void FlushCaptured(bool force)
+    {
+        if (_disposed || !_canEmit()) return;
+
+        var snapshot = _captureSnapshot();
+        var epoch = _epochProvider();
+        long seq;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            seq = ++_captureSeq;
+            _dirty = false;
+        }
+
+        if (_offloadSerialization && !force)
+        {
+            _ = Task.Run(() => ProcessAndEmit(snapshot, epoch, seq, force: false));
+        }
+        else
+        {
+            ProcessAndEmit(snapshot, epoch, seq, force);
+        }
+    }
+
+    private void ProcessAndEmit(PcShellSnapshot snapshot, Guid epoch, long seq, bool force)
+    {
+        if (_disposed) return;
+
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, _wireJson);
+        long revision;
+        bool changed;
+        lock (_gate)
+        {
+            if (_disposed || seq < _appliedSeq)
+            {
+                return;
+            }
+
+            _appliedSeq = seq;
+            changed = _lastSnapshotBytes is null || !bytes.AsSpan().SequenceEqual(_lastSnapshotBytes);
+            if (changed)
+            {
+                _lastSnapshotBytes = bytes;
+                _snapshotRevision++;
+            }
+
+            revision = _snapshotRevision;
+        }
+
+        if (!force && !changed)
+        {
+            Interlocked.Increment(ref _deduplicatedSkippedCount);
+            return;
+        }
+
+        var envelope = BuildEnvelopeJson(epoch, revision, bytes);
+        if (_offloadSerialization && !force)
+        {
+            _dispatchToUi(() =>
+            {
+                if (_disposed || !_canEmit()) return;
+                Interlocked.Increment(ref _publishedCount);
+                _emitEnvelope(envelope);
+            });
+        }
+        else
+        {
+            if (_disposed || !_canEmit()) return;
+            Interlocked.Increment(ref _publishedCount);
+            _emitEnvelope(envelope);
+        }
+    }
+
+    /// <summary>单次直拼快照信封，完全绕过 JsonDocument.Parse 二次解析。</summary>
+    private static string BuildEnvelopeJson(Guid epoch, long revision, byte[] snapshotUtf8)
+    {
+        var buffer = new ArrayBufferWriter<byte>(snapshotUtf8.Length + 128);
+        using var writer = new Utf8JsonWriter(buffer);
+        writer.WriteStartObject();
+        writer.WriteString("kind", "snapshot");
+        writer.WriteNumber("version", 1);
+        writer.WriteString("epoch", epoch);
+        writer.WriteNumber("revision", revision);
+        writer.WritePropertyName("data");
+        writer.WriteRawValue(snapshotUtf8, skipInputValidation: true);
+        writer.WriteEndObject();
+        writer.Flush();
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _timerArmed = false;
+            _coalesceTimer?.Dispose();
+            _coalesceTimer = null;
+        }
+    }
+}

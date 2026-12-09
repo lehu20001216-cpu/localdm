@@ -1,10 +1,11 @@
 using LocalDm.Core.Domain;
+using LocalDm.Core.Game;
 
 namespace LocalDm.Core.Tablet;
 
 public enum TabletUiPhaseStatus { Done = 0, Current = 1, Upcoming = 2 }
 
-public enum TabletUiControlKind { Start = 0, Advance = 1, ReleaseMaterials = 2, SubmitVote = 3, Reveal = 4, Complete = 5, PauseResume = 6, RevertPhase = 7 }
+public enum TabletUiControlKind { Start = 0, Advance = 1, ReleaseMaterials = 2, SubmitVote = 3, Reveal = 4, Complete = 5, PauseResume = 6, RevertPhase = 7, BackfillMaterials = 8 }
 
 public sealed record TabletVoteProgress(int SubmittedCount, int RequiredCount, bool CanVote, IReadOnlyList<string> Roles);
 
@@ -56,4 +57,7 @@ public sealed record TabletUiProjection
     public required bool HostBusy { get; init; }
     public required bool HostSpeaking { get; init; }
     public TabletHostActions? HostActions { get; init; }
+    public IReadOnlyList<string> BackfillableMaterialIds { get; init; } = [];
+    public HostAutonomyMode HostAutonomyMode { get; init; } = HostAutonomyMode.Assisted;
+    public CuePlaybackCursor? CuePlaybackCursor { get; init; }
 }

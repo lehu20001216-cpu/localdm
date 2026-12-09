@@ -20,7 +20,8 @@ public sealed class CommandDispatcher
     public async Task<DispatchResult> DispatchAsync(
         GameCommand command,
         ScriptPackage package,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        HostAutonomyMode autonomyMode = HostAutonomyMode.Assisted)
     {
         try
         {
@@ -42,7 +43,13 @@ public sealed class CommandDispatcher
                 return Rejected(DomainErrorCode.STALE_REVISION, "当前 revision 已变化，请重新读取阶段。");
             }
 
-            var next = GameEngine.Apply(current, package, command);
+            IReadOnlyList<CheckpointProgress>? checkpointProgress = null;
+            if (command.Type == GameCommandType.Advance)
+            {
+                checkpointProgress = await _store.ReadCheckpointProgressAsync(command.SessionId, cancellationToken);
+            }
+
+            var next = GameEngine.Apply(current, package, command, DateTimeOffset.UtcNow, checkpointProgress, autonomyMode);
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var receipt = new OperationReceipt
             {
@@ -105,6 +112,7 @@ public sealed class CommandDispatcher
             toPhase = after.CurrentPhaseId,
             materials = command.MaterialIds.Count > 0 ? command.MaterialIds : null,
             votes = command.Votes?.Total,
+            overrideCheckpointGate = command.OverrideCheckpointGate ? (bool?)true : null,
         });
 }
 

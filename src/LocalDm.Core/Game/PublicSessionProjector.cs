@@ -67,6 +67,7 @@ public static class PublicSessionProjector
                 .Select(p => new PublicPhaseTrackItem { PhaseId = p.PhaseId, Title = p.Title })
                 .ToArray(),
             ReleasedMaterialIds = session.ReleasedMaterialIds,
+            BackfillableMaterialIds = session.BackfillableMaterialIds,
             VoteSummary = votes is null
                 ? null
                 : new PublicVoteSummaryView

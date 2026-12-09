@@ -49,6 +49,16 @@ public static class FlowSpoilerCheck
             {
                 CheckOne(index, $"条件 {condition + 1}", step.Conditions[condition], truthPageTexts, hits);
             }
+
+            foreach (var storylet in step.Storylets ?? [])
+            {
+                CheckOne(index, $"Storylet 标题 ({storylet.StoryletId})", storylet.Title, truthPageTexts, hits);
+            }
+        }
+
+        foreach (var storylet in flow.Storylets ?? [])
+        {
+            CheckOne(-1, $"全局 Storylet 标题 ({storylet.StoryletId})", storylet.Title, truthPageTexts, hits);
         }
 
         return hits;

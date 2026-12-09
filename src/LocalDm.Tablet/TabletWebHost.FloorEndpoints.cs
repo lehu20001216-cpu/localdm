@@ -6,10 +6,15 @@ public static partial class TabletWebHost
 {
     private static void MapFloorEndpoints(WebApplication app)
     {
-        app.MapGet("/tablet/floor", (TabletSpikeState state, TabletFloorQueue floor) =>
+        app.MapGet("/tablet/floor", (TabletSpikeState state, TabletFloorQueue floor, HttpContext context) =>
         {
             var generation = state.ContentGeneration;
             var snapshot = floor.Read(generation);
+            var etag = $"\"floor:{generation}:{snapshot.Version}\"";
+            if (TryReturnNotModified(context, etag))
+            {
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            }
             return Results.Json(new { generation, version = snapshot.Version, queue = snapshot.Roles });
         });
 

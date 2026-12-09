@@ -5,10 +5,18 @@ using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
 
-public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource source, TabletSpeechService speech, TabletSpikeState state, TabletFloorQueue floor) : BackgroundService
+public sealed class TabletEventStream(
+    ITabletUiSource ui,
+    IPublicFeedSource source,
+    TabletSpeechService speech,
+    TabletSpikeState state,
+    TabletFloorQueue floor,
+    IHostApplicationLifetime? lifetime = null) : BackgroundService
 {
     private readonly object _gate = new();
     private readonly Queue<(long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)> _history = new();
+    private readonly CancellationTokenSource _shutdownCts = new();
+    private CancellationTokenRegistration _stoppingRegistration;
     private long _version;
     private TaskCompletionSource _changed = NewSignal();
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -19,6 +27,10 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
     {
         state.Changed += OnSessionChanged;
         floor.Changed += OnFloorChanged;
+        if (lifetime is not null)
+        {
+            _stoppingRegistration = lifetime.ApplicationStopping.Register(SignalShutdown);
+        }
         return base.StartAsync(cancellationToken);
     }
 
@@ -26,8 +38,21 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
     {
         state.Changed -= OnSessionChanged;
         floor.Changed -= OnFloorChanged;
+        _stoppingRegistration.Dispose();
+        SignalShutdown();
         await base.StopAsync(cancellationToken);
     }
+
+    private void SignalShutdown()
+    {
+        _shutdownCts.Cancel();
+        lock (_gate)
+        {
+            _changed.TrySetResult();
+        }
+    }
+
+    public void PublishEvent(string type, string? data = null) => Publish(type, data);
 
     private void Publish(string type, string? data = null, string? targetDeviceKey = null, TabletTaskIdentity? targetIdentity = null)
     {
@@ -39,6 +64,27 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
             _changed = NewSignal();
             old.TrySetResult();
         }
+    }
+
+    public void PublishPublicMessage(PublicMessage message, int? generation = null)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var wire = new WirePublicSseMessage(
+            message.Sequence,
+            message.MessageId,
+            message.Author.ToString(),
+            message.Kind.ToString(),
+            message.Text,
+            message.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            message.Blocks);
+        var data = JsonSerializer.Serialize(new
+        {
+            type = "public_message",
+            sessionId = message.SessionId,
+            generation = generation ?? state.ContentGeneration,
+            message = wire,
+        }, ChatMessageBlockJson.Options);
+        Publish("public_message", data);
     }
 
     public void PublishWhisper(string deviceKey, TabletTaskIdentity identity, PrivateMessage message)
@@ -55,6 +101,16 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
         }, ChatMessageBlockJson.Options);
         Publish("whisper", data, deviceKey, identity);
     }
+
+    private sealed record WirePublicSseMessage(
+        long Sequence,
+        string MessageId,
+        string Author,
+        string Kind,
+        string Text,
+        string CreatedAt,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<ChatMessageBlock>? Blocks = null);
 
     private sealed record WireWhisperSseMessage(
         long Sequence,
@@ -89,13 +145,30 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
                 if (projection is null)
                 {
                     var feed = await source.ReadAsync(long.MaxValue, stoppingToken);
-                    current = $"{state.ContentGeneration}:{speech.HostBusy}:{speech.HostSpeaking}:{feed.SessionId}:{feed.PhaseId}:{feed.NextSequence}";
+                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{feed.SessionId}:{feed.PhaseId}:{feed.NextSequence}";
                 }
                 else
                 {
-                    current = $"{state.ContentGeneration}:{sequence}:{speech.HostBusy}:{speech.HostSpeaking}:{JsonSerializer.Serialize(projection with { Messages = [], NextSequence = 0 })}";
+                    var cursor = projection.CuePlaybackCursor;
+                    current = string.Join('|',
+                        state.ContentGeneration,
+                        state.StateVersion,
+                        sequence,
+                        speech.HostBusy,
+                        speech.HostSpeaking,
+                        projection.SessionId,
+                        projection.Revision,
+                        projection.State,
+                        projection.PhaseId,
+                        projection.BackfillableMaterialIds.Count,
+                        projection.HostAutonomyMode,
+                        cursor?.PhaseId ?? string.Empty,
+                        cursor?.CurrentIndex ?? -1,
+                        cursor?.PlayheadStatus ?? CuePlayheadStatus.Standby,
+                        projection.VoteSummary?.TotalVotes ?? -1,
+                        projection.HostActions?.ConfirmCorrection ?? false,
+                        projection.HostActions?.CorrectionId ?? string.Empty);
                 }
-                current += JsonSerializer.Serialize(state.ConnectedDevices());
                 if (current != last) { last = current; Publish("state"); }
                 floor.RemoveUnclaimed(state.ContentGeneration, state.ClaimedRoles);
             }
@@ -137,12 +210,15 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
                 cursor = 0;
             }
         }
-        await context.Response.StartAsync(context.RequestAborted);
+        using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _shutdownCts.Token);
+        var streamToken = streamCts.Token;
+        await context.Response.StartAsync(streamToken);
         Task? heartbeat = null;
         CancellationTokenSource? heartbeatCts = null;
+        var cancelledTask = Task.Delay(Timeout.Infinite, streamToken);
         try
         {
-            while (!context.RequestAborted.IsCancellationRequested)
+            while (!streamToken.IsCancellationRequested)
             {
                 (long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)[] events;
                 Task signal;
@@ -163,24 +239,32 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
                     }
 
                     var data = item.Data ?? JsonSerializer.Serialize(new { type = item.Type, version = item.Id });
-                    await context.Response.WriteAsync($"id: {item.Id}\nevent: {item.Type}\ndata: {data}\n\n", context.RequestAborted);
+                    await context.Response.WriteAsync($"id: {item.Id}\nevent: {item.Type}\ndata: {data}\n\n", streamToken);
                 }
-                if (events.Length > 0) await context.Response.Body.FlushAsync(context.RequestAborted);
+                if (events.Length > 0) await context.Response.Body.FlushAsync(streamToken);
                 if (heartbeat is null)
                 {
-                    heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                    heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(streamToken);
                     heartbeat = Task.Delay(TimeSpan.FromSeconds(15), heartbeatCts.Token);
                 }
-                if (await Task.WhenAny(signal, heartbeat) == heartbeat)
+                var completed = await Task.WhenAny(signal, heartbeat, cancelledTask);
+                if (completed == cancelledTask || streamToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                if (completed == heartbeat)
                 {
                     state.TouchDevice(deviceKey);
-                    await context.Response.WriteAsync(": heartbeat\n\n", context.RequestAborted);
-                    await context.Response.Body.FlushAsync(context.RequestAborted);
+                    await context.Response.WriteAsync(": heartbeat\n\n", streamToken);
+                    await context.Response.Body.FlushAsync(streamToken);
                     heartbeatCts?.Dispose();
                     heartbeat = null;
                     heartbeatCts = null;
                 }
             }
+        }
+        catch (OperationCanceledException) when (streamToken.IsCancellationRequested)
+        {
         }
         finally
         {

@@ -12,7 +12,7 @@ public static partial class TabletWebHost
         Func<IPublicFeedSource, Func<string, TabletTaskIdentity>, CancellationToken, Task<TabletTaskIdentity>> invokeWithAuthoritativeSessionAsync)
     {
         // 平板发言：支持管理员切换「全体」身份（非管理员伪造 speakerMode=all 一律 403）。
-        app.MapPost("/tablet/say", async (TabletSpeechService service, TabletSpikeState state, TabletFloorQueue floor, TabletRecordingCache recordings, IPublicFeedSource source, HttpContext context) =>
+        app.MapPost("/tablet/say", async (TabletSpeechService service, TabletSpikeState state, TabletFloorQueue floor, TabletRecordingCache recordings, TabletEventStream events, IPublicFeedSource source, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             // 认领后可能还没有轮询目录或公开消息，不能把尚未同步的空会话 ID 当作请求身份。
@@ -52,6 +52,7 @@ public static partial class TabletWebHost
             {
                 var role = SessionRole(state, context);
                 if (role is not null && role.RoleId == identity.RoleId) floor.Change(identity.Generation, "done", role);
+                events.PublishEvent("state");
             }
             return Results.Json(
                 new
@@ -64,7 +65,7 @@ public static partial class TabletWebHost
         });
 
         // 平板玩家主动要一条当前环节提示：沿用 /tablet/say 的权威会话捕获、角色校验与防连点/忙碌门禁。
-        app.MapPost("/tablet/hint", async (TabletSpeechService service, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        app.MapPost("/tablet/hint", async (TabletSpeechService service, TabletSpikeState state, TabletEventStream events, IPublicFeedSource source, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             var identity = key is not null && source is IAuthoritativeSessionSource
@@ -89,6 +90,10 @@ public static partial class TabletWebHost
             }
 
             var result = await service.RequestHintAsync(key, identity);
+            if (result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed)
+            {
+                events.PublishEvent("state");
+            }
             return Results.Json(
                 new
                 {
@@ -167,6 +172,8 @@ public static partial class TabletWebHost
             ITabletUiSource ui,
             ITabletFlow flow,
             TabletSpeechService speechService,
+            TabletEventStream events,
+            TabletImagePipeline imagePipeline,
             HttpContext context,
             CancellationToken cancellationToken) =>
         {
@@ -232,8 +239,24 @@ public static partial class TabletWebHost
                 request.PhaseId,
                 request.ExpectedRevision.Value,
                 request.OperationId,
-                ExpectedIntent: request.Kind);
+                ExpectedIntent: request.Kind,
+                MaterialIds: request.MaterialIds,
+                OverrideCheckpointGate: request.OverrideCheckpointGate);
             var result = await flow.ExecuteAsync(request.Kind, actionContext, role.DisplayName, cancellationToken);
+            if (result.Ok)
+            {
+                events.PublishEvent("state");
+                if (request.Kind is TabletUiControlKind.Start
+                    or TabletUiControlKind.ReleaseMaterials
+                    or TabletUiControlKind.BackfillMaterials)
+                {
+                    imagePipeline.EnqueuePrewarm(
+                        state.Content,
+                        state.ContentGeneration,
+                        request.MaterialIds,
+                        includeAllAvailableWhenFilterEmpty: request.Kind == TabletUiControlKind.Start);
+                }
+            }
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
         });
 
@@ -244,6 +267,7 @@ public static partial class TabletWebHost
             ITabletFlow flow,
             TabletVoteCoordinator coordinator,
             TabletSpeechService speechService,
+            TabletEventStream events,
             HttpContext context,
             CancellationToken cancellationToken) =>
         {
@@ -411,6 +435,7 @@ public static partial class TabletWebHost
                 if (submitResult.Ok)
                 {
                     coordinator.MarkAggregationCommitted(roundKey);
+                    events.PublishEvent("state");
                 }
                 else
                 {
@@ -419,6 +444,10 @@ public static partial class TabletWebHost
                         new { ok = false, code = submitResult.Code, message = submitResult.Message },
                         statusCode: submitResult.HttpStatus);
                 }
+            }
+            else if (!ballot.Duplicate)
+            {
+                events.PublishEvent("vote");
             }
 
             return Results.Json(new
@@ -437,7 +466,9 @@ public static partial class TabletWebHost
         string? SessionId,
         int? ContentGeneration,
         string? PhaseId,
-        int? ExpectedRevision);
+        int? ExpectedRevision,
+        IReadOnlyList<string>? MaterialIds = null,
+        bool OverrideCheckpointGate = false);
 
     private sealed record VoteBallotRequest(
         string? TargetRoleId,

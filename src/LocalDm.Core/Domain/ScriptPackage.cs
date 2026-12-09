@@ -70,6 +70,10 @@ public sealed record ScriptPackage
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TabletManifest? Tablet { get; init; }
+
+    /// <summary>跨环节共享的条件剧情单元（Storylets）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseStorylet>? Storylets { get; init; }
 }
 
 /// <summary>选角前可公开给所有玩家的剧本简介。</summary>
@@ -185,6 +189,14 @@ public sealed record ScriptPhase
     /// <summary>进入本环节时按顺序执行的演出步骤；非空时优先于 VerbatimSpeech。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PerformanceStep>? ScriptedSequence { get; init; }
+
+    /// <summary>离开本环节时未发放材料的残余处理策略；为空时按 AutoDumpOnExit 兼容旧包。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MaterialResidualPolicy? ResidualPolicy { get; init; }
+
+    /// <summary>本环节绑定的条件剧情单元（Storylets）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseStorylet>? Storylets { get; init; }
 }
 
 public sealed record Material

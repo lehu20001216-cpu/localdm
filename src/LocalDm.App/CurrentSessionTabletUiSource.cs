@@ -50,7 +50,12 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
             }
 
             var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
-            return result with { HostActions = Host?.ReadTabletHostActionsSnapshot() };
+            return result with
+            {
+                HostActions = Host?.ReadTabletHostActionsSnapshot(),
+                HostAutonomyMode = Host?.ReadTabletAutonomyMode() ?? HostAutonomyMode.Assisted,
+                CuePlaybackCursor = Host?.ReadTabletCuePlaybackCursor(),
+            };
         }
 
         // 旧式委托兼容路径：包与会话在 UI 线程上一起读。
@@ -64,7 +69,12 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
             }
 
             var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
-            return result with { HostActions = Host is null ? null : TabletAdministrationBridge.ReadHostActions(Host) };
+            return result with
+            {
+                HostActions = Host is null ? null : TabletAdministrationBridge.ReadHostActions(Host),
+                HostAutonomyMode = Host?.HostAutonomyMode ?? HostAutonomyMode.Assisted,
+                CuePlaybackCursor = Host?.CuePlaybackCursor,
+            };
         }, DispatcherPriority.Normal, cancellationToken).Task;
     }
 }
