@@ -54,6 +54,7 @@ export function ReadingSheet({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="关闭阅读设置"
+          hitSlop={8}
           testID="rset-close-btn"
           onPress={() => {
             playSfx('tap');
@@ -139,6 +140,10 @@ export function ReadingSheet({
 
         {!app.showDemoMode ? (
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={moreOpen ? '收起平板设备与离线管理' : '展开平板设备与离线管理'}
+            accessibilityState={{ expanded: moreOpen }}
+            hitSlop={{ top: 10, bottom: 10 }}
             onPress={() => setMoreOpen((v) => !v)}
             style={[styles.moreToggle, { borderTopColor: palette.inkFaint }]}
           >
@@ -194,13 +199,27 @@ export function ReadingSheet({
                   </View>
                 )}
                 <View style={styles.wallpaperButtons}>
-                  <Pressable onPress={onChooseWallpaper} disabled={wallpaperBusy}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={wallpaperBusy ? '正在处理壁纸' : '选照片'}
+                    accessibilityState={{ disabled: wallpaperBusy }}
+                    hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+                    onPress={onChooseWallpaper}
+                    disabled={wallpaperBusy}
+                  >
                     <GlassSurface borderRadius={17} style={styles.smallBtn}>
                       <Text style={{ color: palette.ink, fontSize: 13 }}>{wallpaperBusy ? '处理中…' : '选照片'}</Text>
                     </GlassSurface>
                   </Pressable>
                   {wallpaperUri ? (
-                    <Pressable onPress={onResetWallpaper} disabled={wallpaperBusy}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="恢复默认壁纸"
+                      accessibilityState={{ disabled: wallpaperBusy }}
+                      hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+                      onPress={onResetWallpaper}
+                      disabled={wallpaperBusy}
+                    >
                       <GlassSurface borderRadius={17} style={styles.smallBtn}>
                         <Text style={{ color: palette.ink2, fontSize: 13 }}>恢复默认</Text>
                       </GlassSurface>
@@ -230,13 +249,22 @@ export function ReadingSheet({
 
               <View style={styles.offlineBtns}>
                 {app.readerCacheBusy ? (
-                  <Pressable onPress={() => app.cancelReaderCache()}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="取消下载"
+                    hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+                    onPress={() => app.cancelReaderCache()}
+                  >
                     <GlassSurface borderRadius={17} style={styles.smallBtn}>
                       <Text style={{ color: palette.ink, fontSize: 13 }}>取消下载</Text>
                     </GlassSurface>
                   </Pressable>
                 ) : (
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={app.readerCache.complete ? '检查已存' : '重新下载'}
+                    accessibilityState={{ disabled: !app.readerCacheCanPrepare }}
+                    hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                     disabled={!app.readerCacheCanPrepare}
                     onPress={() => void app.restartReaderDownload()}
                     style={{ opacity: app.readerCacheCanPrepare ? 1 : 0.45 }}
@@ -249,6 +277,10 @@ export function ReadingSheet({
                   </Pressable>
                 )}
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="清除已下载的剧本"
+                  accessibilityState={{ disabled: app.readerCacheBusy }}
+                  hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                   disabled={app.readerCacheBusy}
                   onPress={() => Alert.alert('清除已下载的剧本', '清除后需重新下载才能离线阅读。', [{ text: '取消', style: 'cancel' }, { text: '清除', style: 'destructive', onPress: () => void app.clearReaderCache() }])}
                   style={{ opacity: app.readerCacheBusy ? 0.45 : 1 }}

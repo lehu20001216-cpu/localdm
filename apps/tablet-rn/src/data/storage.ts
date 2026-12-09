@@ -40,6 +40,26 @@ let cachedSecureStore: {
   deleteItemAsync: (k: string) => Promise<void>;
 } | null | undefined;
 
+export function resolveWebSeatId(): string | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  try {
+    const raw = new URLSearchParams(window.location.search).get('seat')?.trim();
+    return raw && /^[a-zA-Z0-9_-]{1,32}$/.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function seatStoragePrefix(): string {
+  const seat = resolveWebSeatId();
+  return seat ? `localdm.seat.${seat}.` : '';
+}
+
+function scopePrefKey(key: string): string {
+  const prefix = seatStoragePrefix();
+  return prefix ? `${prefix}${key}` : key;
+}
+
 export function resetMemoryKeyValueStore(): void {
   memoryFallback.clear();
 }
@@ -87,43 +107,49 @@ function getSecureStore() {
 }
 
 export async function getPref(key: string): Promise<string | null> {
+  const scoped = scopePrefKey(key);
   try {
     const store = getAsyncStorage();
-    if (store) return await store.getItem(key);
+    if (store) return await store.getItem(scoped);
   } catch {
     // fallback
   }
-  return memoryFallback.getItem(key);
+  return memoryFallback.getItem(scoped);
 }
 
 export async function setPref(key: string, value: string): Promise<void> {
-  await memoryFallback.setItem(key, value);
+  const scoped = scopePrefKey(key);
+  await memoryFallback.setItem(scoped, value);
   try {
     const store = getAsyncStorage();
-    if (store) await store.setItem(key, value);
+    if (store) await store.setItem(scoped, value);
   } catch {
     // fallback already saved
   }
 }
 
 export async function removePref(key: string): Promise<void> {
-  await memoryFallback.removeItem(key);
+  const scoped = scopePrefKey(key);
+  await memoryFallback.removeItem(scoped);
   try {
     const store = getAsyncStorage();
-    if (store) await store.removeItem(key);
+    if (store) await store.removeItem(scoped);
   } catch {
     // ignore
   }
 }
 
 export async function getAllPrefKeys(): Promise<readonly string[]> {
+  const prefix = seatStoragePrefix();
+  let keys: readonly string[];
   try {
     const store = getAsyncStorage();
-    if (store) return await store.getAllKeys();
+    keys = store ? await store.getAllKeys() : await memoryFallback.getAllKeys();
   } catch {
-    // ignore
+    keys = await memoryFallback.getAllKeys();
   }
-  return memoryFallback.getAllKeys();
+  if (!prefix) return keys;
+  return keys.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
 }
 
 export async function getSecurePref(key: string): Promise<string | null> {

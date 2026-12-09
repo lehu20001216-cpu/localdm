@@ -625,7 +625,9 @@ export function PhaseSheet({
                 key={seg.kind}
                 testID={`phase-ctrl-${seg.key}`}
                 accessibilityRole="button"
-                accessibilityState={{ selected: t7ModeIndex === index }}
+                accessibilityLabel={seg.label}
+                accessibilityState={{ selected: t7ModeIndex === index, disabled: !seg.item?.enabled || submitting }}
+                hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
                 disabled={!seg.item?.enabled || submitting}
                 onPress={() => openT7Mode(seg.item, seg.kind)}
                 style={[styles.t7ModeBtn, { width: seg.width }]}
@@ -737,7 +739,9 @@ export function PhaseSheet({
                   key={key}
                   testID={`phase-tab-${key}`}
                   accessibilityRole="tab"
+                  accessibilityLabel={label}
                   accessibilityState={{ selected: on }}
+                  hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
                   onPress={() => {
                     playSfx('tap');
                     setSelectedTab(key);
@@ -848,6 +852,8 @@ export function PhaseSheet({
                       key={item.key}
                       testID={`phase-ctrl-${item.key}`}
                       accessibilityRole="button"
+                      accessibilityLabel={displayDetail ? `${displayLabel}，${displayDetail}` : displayLabel}
+                      accessibilityState={{ disabled: !item.enabled || submitting, selected: isLit }}
                       disabled={!item.enabled || submitting}
                       onPress={() => {
                         if (isHoldRow) return;
@@ -1086,7 +1092,8 @@ export function PhaseSheet({
                           key={roleLabel}
                           testID={`vote-cand-${roleLabel}`}
                           accessibilityRole="radio"
-                          accessibilityState={{ checked: selected }}
+                          accessibilityLabel={matchedRole?.displayName ?? roleLabel}
+                          accessibilityState={{ checked: selected, disabled: submitting || app.hasVotedThisPhase }}
                           disabled={submitting || app.hasVotedThisPhase}
                           onPress={() => {
                             if (Platform.OS !== 'web') void Haptics.selectionAsync();
@@ -1141,6 +1148,8 @@ export function PhaseSheet({
                     <Pressable
                       testID="vote-abstain-btn"
                       accessibilityRole="button"
+                      accessibilityLabel="弃票"
+                      accessibilityState={{ disabled: !vote.canVote || submitting || app.hasVotedThisPhase }}
                       disabled={!vote.canVote || submitting || app.hasVotedThisPhase}
                       onPress={() => {
                         playSfx('tap');
@@ -1160,6 +1169,8 @@ export function PhaseSheet({
                   <Pressable
                     testID="vote-cast-btn"
                     accessibilityRole="button"
+                    accessibilityLabel={app.hasVotedThisPhase ? '已投出' : '按住投出'}
+                    accessibilityState={{ disabled: !vote.canVote || !selectedVote || submitting || app.hasVotedThisPhase }}
                     disabled={!vote.canVote || !selectedVote || submitting || app.hasVotedThisPhase}
                     onPress={undefined}
                     onPressIn={() =>
@@ -1254,11 +1265,20 @@ export function PhaseSheet({
                 </View>
                 <Text style={[styles.dlgHint, { color: palette.ink3 }]}>所有平板将同步切换</Text>
                 <View style={styles.dlgBtns}>
-                  <Pressable onPress={() => setT7Mode(null)} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="取消推进"
+                    hitSlop={{ top: 2, bottom: 2 }}
+                    onPress={() => setT7Mode(null)}
+                    style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
+                  >
                     <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
                   </Pressable>
                   <Pressable
                     testID="t7-ok-next"
+                    accessibilityRole="button"
+                    accessibilityLabel={t7NextDone ? '已推进' : '确认推进'}
+                    hitSlop={{ top: 2, bottom: 2 }}
                     onPress={() => {
                       playSfx('done');
                       setT7NextDone(true);
@@ -1290,11 +1310,20 @@ export function PhaseSheet({
                   <Text style={{ color: palette.warn, fontSize: 15 }}>全桌会一起看到</Text>
                 </View>
                 <View style={styles.dlgBtns}>
-                  <Pressable onPress={() => setT7Mode(null)} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="取消公开真相"
+                    hitSlop={{ top: 2, bottom: 2 }}
+                    onPress={() => setT7Mode(null)}
+                    style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
+                  >
                     <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
                   </Pressable>
                   <Pressable
                     testID="t7-ok-truth"
+                    accessibilityRole="button"
+                    accessibilityLabel={t7TruthDone ? '已公开' : '按住公开真相'}
+                    hitSlop={{ top: 2, bottom: 2 }}
                     onPressIn={() =>
                       beginHold('t7-truth', dur('t7s5.holdTruth'), () => {
                         setT7TruthDone(true);
@@ -1340,11 +1369,20 @@ export function PhaseSheet({
                 </Text>
               </View>
               <View style={styles.dlgBtns}>
-                <Pressable onPress={() => setT7Mode(null)} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="取消"
+                  hitSlop={{ top: 2, bottom: 2 }}
+                  onPress={() => setT7Mode(null)}
+                  style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
+                >
                   <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
                 </Pressable>
                 <Pressable
                   testID="t7-ok-pause"
+                  accessibilityRole="button"
+                  accessibilityLabel={t7Paused ? '继续本局' : '暂停本局'}
+                  hitSlop={{ top: 2, bottom: 2 }}
                   onPress={() => {
                     playSfx('tap');
                     setT7Paused((v) => !v);
@@ -1402,12 +1440,18 @@ export function PhaseSheet({
             )}
             <View style={styles.dlgBtns}>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="取消"
+                hitSlop={{ top: 2, bottom: 2 }}
                 onPress={() => setPendingConfirm(null)}
                 style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
               >
                 <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
               </Pressable>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={pendingConfirm?.confirmActionText ?? '确认'}
+                hitSlop={{ top: 2, bottom: 2 }}
                 onPress={() => void runConfirmedAdmin()}
                 style={[
                   styles.dlgBtn,
@@ -1441,6 +1485,8 @@ export function PhaseSheet({
             packages.map((p) => (
               <Pressable
                 key={p.id}
+                accessibilityRole="button"
+                accessibilityLabel={`选择剧本 ${p.title}，${p.playerCount} 人`}
                 onPress={() => void handleSelectPackage(p)}
                 style={[styles.pkgRow, { borderBottomColor: palette.line }]}
               >
@@ -1457,6 +1503,9 @@ export function PhaseSheet({
           )}
         </ScrollView>
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="关闭剧本列表"
+          hitSlop={{ top: 2, bottom: 2 }}
           onPress={() => setPackages(null)}
           style={[styles.dlgBtn, { borderColor: palette.line, borderWidth: 1, flex: 0 }]}
         >

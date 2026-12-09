@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { getSecurePref, removeSecurePref, setSecurePref } from './storage';
 import {
   parseTabletSubmissionResponse,
@@ -245,10 +246,28 @@ export class TabletApi implements TabletSubmissionClient {
     await removeSecurePref('address');
   }
 
+  private static webDevProxyOrigin: string | null = null;
+
+  static enableWebDevProxyOrigin(origin: string): void {
+    if (Platform.OS !== 'web') return;
+    try {
+      const parsed = new URL(origin);
+      if (
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]')
+      ) {
+        TabletApi.webDevProxyOrigin = parsed.origin;
+      }
+    } catch {
+      // ignore invalid origin
+    }
+  }
+
   static resetMemoryCredentialsForTest(): void {
     memoryDevice = null;
     memorySecret = null;
     memoryAddress = null;
+    TabletApi.webDevProxyOrigin = null;
   }
 
   private async request(
@@ -418,9 +437,24 @@ export class TabletApi implements TabletSubmissionClient {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }
 
+  private decorateWebMediaUrl(rawUrl: string): string {
+    if (Platform.OS !== 'web' || !TabletApi.webDevProxyOrigin) return rawUrl;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.origin !== TabletApi.webDevProxyOrigin) return rawUrl;
+      parsed.searchParams.set('__dm_dev_device', this.device);
+      if (this.secret && this.secret.length > 0) {
+        parsed.searchParams.set('__dm_dev_secret', this.secret);
+      }
+      return parsed.toString();
+    } catch {
+      return rawUrl;
+    }
+  }
+
   imageSource(path: string): { uri: string; headers: Record<string, string> } {
     return {
-      uri: this.resolve(path),
+      uri: this.decorateWebMediaUrl(this.resolve(path)),
       headers: this.headers,
     };
   }
@@ -428,7 +462,7 @@ export class TabletApi implements TabletSubmissionClient {
   /** 音频源：与图片同一套设备会话与凭据，原生播放器不会自带 Cookie。 */
   audioSource(path: string): { uri: string; headers: Record<string, string> } {
     return {
-      uri: this.resolve(path),
+      uri: this.decorateWebMediaUrl(this.resolve(path)),
       headers: this.headers,
     };
   }

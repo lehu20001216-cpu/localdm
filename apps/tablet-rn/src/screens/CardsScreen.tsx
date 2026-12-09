@@ -605,6 +605,7 @@ export function CardsScreen() {
               }}
               accessibilityRole="button"
               accessibilityLabel="收起搜索"
+              hitSlop={6}
               style={styles.toolIconBtn}
             >
               <AppIcon name="x" size={15} color={palette.ink2} />
@@ -632,6 +633,7 @@ export function CardsScreen() {
               }}
               accessibilityRole="button"
               accessibilityLabel="搜索"
+              hitSlop={7}
               style={[styles.toolIconBtn, arrivalDeck ? null : styles.toolIconBtnWall]}
             >
               <AppIcon name="search" size={17} color={palette.ink2} />
@@ -645,6 +647,8 @@ export function CardsScreen() {
             }}
             accessibilityRole="button"
             accessibilityLabel={grid ? '轮播浏览' : '网格总览'}
+            accessibilityState={{ selected: grid }}
+            hitSlop={7}
             style={[
               styles.toolIconBtn,
               arrivalDeck ? null : styles.toolIconBtnWall,
@@ -711,6 +715,10 @@ export function CardsScreen() {
                   ].map((chip) => (
                     <Pressable
                       key={chip.key}
+                      accessibilityRole="button"
+                      accessibilityLabel={`筛选 ${chip.label}`}
+                      accessibilityState={{ selected: activeGroup === chip.key }}
+                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                       onPress={() => {
                         playSfx('tap');
                         setQuery('');
@@ -765,6 +773,9 @@ export function CardsScreen() {
                         return (
                           <Pressable
                             key={item.cardId}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${item.displayName}${!view.seen ? '，未读' : ''}${side === 'back' ? '，背面' : ''}`}
+                            accessibilityState={{ selected: isGridSel }}
                             ref={(node) => {
                               if (node) cellRefs.current.set(item.cardId, node);
                               else cellRefs.current.delete(item.cardId);
@@ -946,6 +957,10 @@ export function CardsScreen() {
                 </Text>
                 <Pressable
                   testID="cards-bar-seen-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel={app.cardView(selectedCard.cardId).seen ? '取消已看过' : '标为已看过'}
+                  accessibilityState={{ selected: app.cardView(selectedCard.cardId).seen }}
+                  hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                   onPress={() => { playSfx('tap'); void app.toggleCardSeen(selectedCard.cardId); }}
                   style={[styles.barGhostBtn, { borderColor: palette.line }]}
                 >
@@ -955,6 +970,15 @@ export function CardsScreen() {
                 </Pressable>
                 <Pressable
                   testID="cards-bar-flip-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    !selectedCard.hasBack
+                      ? (app.cardView(selectedCard.cardId).showBack ? '合上卡背' : '翻面')
+                      : app.cardView(selectedCard.cardId).showBack
+                        ? '看正面'
+                        : '翻到背面'
+                  }
+                  hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                   onPress={() => { playSfx('tap'); handleFlip(selectedCard); }}
                   style={[styles.barGhostBtn, { borderColor: palette.line }]}
                 >
@@ -1280,7 +1304,13 @@ function WallCard({
           landMotion ?? null,
         ]}
       >
-        <Pressable onPress={onSelect} style={StyleSheet.absoluteFill}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${card.displayName}${!seen || isFresh ? '，未读' : ''}${showBack ? '，背面' : ''}`}
+          accessibilityState={{ selected: !isWing }}
+          onPress={onSelect}
+          style={StyleSheet.absoluteFill}
+        >
           <View style={styles.tileFrame}>
             <FlipFace card={card} showBack={showBack} wireframeBack={isWing} artVariant={deckArrival ? 'arrival' : 'wall'} />
           </View>
@@ -1524,7 +1554,13 @@ function FocusLayer({
       <Animated.View
         style={[styles.focusRow, { top: regionTop + maxH + 18 }, rowStyle]}
       >
-        <Pressable onPress={() => { playSfx('tap'); void app.toggleCardSeen(card.cardId); }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={view.seen ? '取消已看过' : '标为已看过'}
+          accessibilityState={{ selected: view.seen }}
+          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+          onPress={() => { playSfx('tap'); void app.toggleCardSeen(card.cardId); }}
+        >
           <GlassSurface borderRadius={20} style={styles.barBtn}>
             <Text style={[styles.barBtnText, { color: view.seen ? palette.brass : palette.ink, fontFamily: FONT.sans }]}>
               {view.seen ? '取消已看过' : '标为已看过'}
@@ -1535,6 +1571,15 @@ function FocusLayer({
           {index + 1} / {cards.length}
         </Text>
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            !card.hasBack
+              ? (view.showBack ? '合上卡背' : '翻面')
+              : view.showBack
+                ? '看正面'
+                : '翻面'
+          }
+          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
           onPress={() => onFlip(card)}
           style={[styles.barPrimaryBtn, { backgroundColor: palette.brass }]}
         >
@@ -1747,6 +1792,10 @@ function FilterBar({
 
           <Pressable
             testID="cards-filter-ALL"
+            accessibilityRole="button"
+            accessibilityLabel={`全部 ${availableTotal} 张`}
+            accessibilityState={{ selected: activeGroup === 'ALL' }}
+            hitSlop={{ top: 7, bottom: 7 }}
             onLayout={onChipLayout('ALL')}
             onPress={() => onSelect('ALL')}
             style={styles.filterBtn}
@@ -1782,6 +1831,10 @@ function FilterBar({
               <Pressable
                 key={g.name}
                 testID={`cards-filter-${g.name}`}
+                accessibilityRole="button"
+                accessibilityLabel={`${g.name} ${avail.length} 张`}
+                accessibilityState={{ selected: on }}
+                hitSlop={{ top: 7, bottom: 7 }}
                 onLayout={onChipLayout(g.name)}
                 onPress={() => onSelect(g.name, avail[0]?.cardId)}
                 style={styles.filterBtn}
@@ -1876,6 +1929,9 @@ function StripThumb({
     <MotionView style={[styles.thumbWrap, { opacity: cur || isFresh ? 1 : 0.55 }, landMotion]}>
       <Pressable
         testID={`strip-thumb-${card.cardId}`}
+        accessibilityRole="button"
+        accessibilityLabel={`${card.displayName}${isFresh ? '，新线索' : ''}`}
+        accessibilityState={{ selected: cur }}
         onPress={onPress}
         style={[
           styles.thumb,

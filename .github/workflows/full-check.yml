@@ -70,6 +70,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - run: npx playwright install chromium
+      - run: npm run test:widescreen
 
   tablet-rn:
     runs-on: ubuntu-latest

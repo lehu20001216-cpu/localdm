@@ -54,12 +54,29 @@ jest.mock('react-native', () => {
       onPress,
       disabled,
       accessibilityLabel,
+      accessibilityRole,
+      accessibilityState,
+      hitSlop,
+      testID,
     }: {
       children: React.ReactNode;
       onPress?: () => void;
       disabled?: boolean;
       accessibilityLabel?: string;
-    }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel }, children),
+      accessibilityRole?: string;
+      accessibilityState?: { expanded?: boolean; selected?: boolean };
+      hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
+      testID?: string;
+    }) => React.createElement('button', {
+      onClick: onPress,
+      disabled,
+      role: accessibilityRole,
+      'aria-label': accessibilityLabel,
+      'aria-expanded': accessibilityState?.expanded,
+      'aria-selected': accessibilityState?.selected,
+      'data-testid': testID,
+      'data-hitslop': hitSlop !== undefined ? JSON.stringify(hitSlop) : undefined,
+    }, children),
   };
 });
 jest.mock('../src/data/storage', () => ({
@@ -171,6 +188,83 @@ test.each([true, false])('桌面对局顶栏仅对管理员显示「管理员」
       expect(container.textContent).toContain('顾言');
       expect(container.textContent).toContain('设为管理员');
     }
+  } finally {
+    await act(async () => root.unmount());
+    mockApp = undefined;
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  }
+});
+
+test('Shell 停止播报按钮与顶栏小型胶囊具备 ≥44pt 热区与无障碍语义', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const actGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previousAct = actGlobal.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  actGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const stopSpeaking = jest.fn();
+  mockApp = {
+    isAdmin: false,
+    night: 'dim',
+    immersive: false,
+    bookViewOpen: false,
+    section: 'book',
+    online: true,
+    scratchPanelOpen: false,
+    readerNotes: { notebookVisible: false },
+    cardsToPrepare: 0,
+    cardsPrepared: 0,
+    hostSpeaking: true,
+    hostBusy: false,
+    hasNewCards: false,
+    unreadTalk: 0,
+    readingSheetOpen: false,
+    phaseSheetOpen: false,
+    roleSheetOpen: false,
+    truthUnlocked: false,
+    truthPageCount: 0,
+    myRoleId: 'r1',
+    myRole: { roleId: 'r1', displayName: '沈知微' },
+    ui: { phaseTitle: '第一幕 · 相逢', phaseIndex: 1, phaseCount: 5 },
+    catalog: {
+      storyState: 'Running',
+      roles: [{ roleId: 'r1', displayName: '沈知微' }],
+      devices: [],
+    },
+    stopSpeaking,
+    notify: () => {},
+  };
+
+  const container = dom.window.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(<Shell />);
+    });
+
+    const stopBtn = container.querySelector('[data-testid="shell-stop-speaking-btn"]') as HTMLButtonElement;
+    expect(stopBtn).not.toBeNull();
+    expect(stopBtn.getAttribute('role')).toBe('button');
+    expect(stopBtn.getAttribute('aria-label')).toBe('停止播报');
+    const stopSlop = JSON.parse(stopBtn.getAttribute('data-hitslop')!) as { top: number; bottom: number };
+    expect(26 + stopSlop.top + stopSlop.bottom).toBeGreaterThanOrEqual(44);
+
+    await act(async () => {
+      stopBtn.click();
+    });
+    expect(stopSpeaking).toHaveBeenCalledTimes(1);
+
+    const settingsBtn = container.querySelector('[data-testid="tool-settings-btn"]') as HTMLButtonElement;
+    expect(settingsBtn.getAttribute('role')).toBe('button');
+    expect(settingsBtn.getAttribute('aria-label')).toBe('打开设置');
+    const toolSlop = JSON.parse(settingsBtn.getAttribute('data-hitslop')!) as { top: number; bottom: number; left: number; right: number };
+    expect(38 + toolSlop.top + toolSlop.bottom).toBeGreaterThanOrEqual(44);
+    expect(38 + toolSlop.left + toolSlop.right).toBeGreaterThanOrEqual(44);
   } finally {
     await act(async () => root.unmount());
     mockApp = undefined;

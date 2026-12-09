@@ -416,7 +416,13 @@ test('模型不可用或未选模型时的禁用态提示与交互保护', async
     })
   })
   await expect(page.getByRole('button', { name: '保存设置' })).toHaveCount(0)
-  await expect(page.getByRole('status')).toContainText('请先选择模型和音色')
+  await expect(page.getByRole('status')).toContainText('尚未选择模型或音色：常规外观、字幕与听写设置仍会自动保存。')
+  await page.locator('#actual-autoread').click()
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness
+      .getCommands()
+      .some(c => c.command === 'settings.save')
+  )).toBe(true)
 })
 
 test('听写中 isListening 与 dictationPartial 实时反馈、取消及结果填入', async ({ page }) => {
@@ -474,8 +480,14 @@ test('听写中 isListening 与 dictationPartial 实时反馈、取消及结果�
       host: { inputText: '我先去钟楼看看' }
     })
   })
-  await page.getByRole('button', { name: '填入听写结果' }).click()
+  await expect(page.getByRole('button', { name: '填入听写结果' })).toHaveCount(0)
+  await expect(page.getByTestId('dictation-status')).toHaveText('已整理')
   await expect(input).toHaveValue('草稿： 我先去钟楼看看')
+  await input.fill('草稿： 我先去钟楼看看，顺便核对线索')
+  await expect(input).toHaveValue('草稿： 我先去钟楼看看，顺便核对线索')
+  await page.getByRole('button', { name: '清空', exact: true }).click()
+  await expect(input).toHaveValue('草稿：')
+  await expect(page.getByTestId('dictation-status')).toHaveText('')
 })
 
 test('整理后的听写结果填入并通过 host.send 回显到主持台', async ({ page }) => {
@@ -486,17 +498,18 @@ test('整理后的听写结果填入并通过 host.send 回显到主持台', asy
   await page.getByRole('button', { name: '听写中 · 点击结束' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness
     .getCommands().filter(command => command.command === 'voice.toggle').length)).toBeGreaterThanOrEqual(2)
-  await expect(page.getByRole('button', { name: '填入听写结果' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '填入听写结果' })).toHaveCount(0)
 
   const input = page.getByRole('textbox', { name: '主持输入' })
-  await page.getByRole('button', { name: '填入听写结果' }).click()
+  await expect(page.getByTestId('dictation-status')).toHaveText('已整理')
   await expect(input).toHaveValue('请把地点甲的线索卡发给三号位。')
+  await input.fill('请把地点甲的线索卡发给三号位，顺便检查书桌。')
   await page.getByRole('button', { name: '发送', exact: true }).click()
 
-  await expect(page.getByTestId('current-subtitle')).toContainText('请把地点甲的线索卡发给三号位。')
+  await expect(page.getByTestId('current-subtitle')).toContainText('请把地点甲的线索卡发给三号位，顺便检查书桌。')
   const sent = await page.evaluate(() => (window as unknown as { __parityHarness: HostTestHarness }).__parityHarness
     .getCommands().find(command => command.command === 'host.send'))
-  expect(sent?.payload).toMatchObject({ text: '请把地点甲的线索卡发给三号位。' })
+  expect(sent?.payload).toMatchObject({ text: '请把地点甲的线索卡发给三号位，顺便检查书桌。' })
 })
 
 test('p4s5 窄窗场控把手与抽屉沿设计稿几何开合', async ({ page }) => {
@@ -537,13 +550,15 @@ test('p4s5 窄窗场控把手与抽屉沿设计稿几何开合', async ({ page }
       ancestors.push({ tag: node.tagName, className: typeof node.className === 'string' ? node.className : '', width: currentRect.width, x: currentRect.x, position: currentStyle.position })
       node = node.parentElement
     }
-    return { position: style.position, left: style.left, width: style.width, x: rect.x, rootClass: element.closest('.fy-host')?.className ?? '', ancestors }
+    const scroll = element.closest('.fy-stage-scroll')
+    const scrollRect = scroll?.getBoundingClientRect()
+    return { position: style.position, width: style.width, x: rect.x, scrollWidth: scrollRect?.width ?? 0, rootClass: element.closest('.fy-host')?.className ?? '', ancestors }
   })
   expect(geometry.rootClass).toContain('is-narrow-drawer')
-  expect(geometry.position).toBe('absolute')
-  expect(geometry.left, JSON.stringify(geometry.ancestors)).toBe('450px')
-  expect(geometry.width).toBe('660px')
-  expect(geometry.x).toBeCloseTo(120, 0)
+  expect(geometry.position).toBe('relative')
+  expect(geometry.scrollWidth).toBe(900)
+  expect(geometry.width).toBe('720px')
+  expect(geometry.x).toBeCloseTo(90, 0)
   expect(await page.locator('.phase').evaluate(element => element.getBoundingClientRect().width)).toBe(900)
 
   await page.getByRole('button', { name: '展开场控抽屉' }).click()

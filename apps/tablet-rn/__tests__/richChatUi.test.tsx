@@ -171,12 +171,25 @@ jest.mock('react-native', () => {
       onPress,
       disabled,
       accessibilityLabel,
+      accessibilityRole,
+      hitSlop,
+      testID,
     }: {
       children: React.ReactNode;
       onPress?: () => void;
       disabled?: boolean;
       accessibilityLabel?: string;
-    }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel }, children),
+      accessibilityRole?: string;
+      hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
+      testID?: string;
+    }) => React.createElement('button', {
+      onClick: onPress,
+      disabled,
+      role: accessibilityRole,
+      'aria-label': accessibilityLabel,
+      'data-testid': testID,
+      'data-hitslop': hitSlop !== undefined ? JSON.stringify(hitSlop) : undefined,
+    }, children),
   };
 });
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
@@ -933,6 +946,12 @@ describe('Rich Chat UI 组件与页面', () => {
     });
     expect(mockApp.requestHint).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('已请求提示');
+    const tipPill = container.querySelector<HTMLButtonElement>('[data-testid="talk-tip-pill"]');
+    expect(tipPill).not.toBeNull();
+    expect(tipPill?.getAttribute('role')).toBe('button');
+    expect(tipPill?.getAttribute('aria-label')).toContain('已请求提示');
+    const tipSlop = JSON.parse(tipPill?.getAttribute('data-hitslop') ?? '{}') as { top: number; bottom: number };
+    expect(36 + tipSlop.top + tipSlop.bottom).toBeGreaterThanOrEqual(44);
 
     // 忙碌时禁用
     mockApp = createAppMock({ myRoleId: 'role-1', hostBusy: true });

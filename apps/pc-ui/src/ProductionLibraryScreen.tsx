@@ -16,10 +16,11 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react'
 import { FileText } from 'lucide-react'
 import { playUiSound } from './ui-sound'
 import {
+  getVerticalTitleDensity,
   libraryRowKey,
   pickPersistedSelection,
   readLocalLastPlayed,
@@ -27,6 +28,7 @@ import {
   recordLocalLastPlayed,
   resolveShelfGridMove,
   sortShelfRows,
+  splitVerticalTitleTokens,
   writePersistedSelection
 } from './shelf-layout'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
@@ -62,6 +64,7 @@ function statusLabel(status: 'confirmed' | 'pending' | 'missing' | undefined) {
 }
 
 function reducedMotion() {
+  if (typeof document !== 'undefined' && document.querySelector('[data-motion="off"]')) return true
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
@@ -108,6 +111,16 @@ export function ProductionLibrary({
   const roleBadgeRef = useRef<HTMLSpanElement | null>(null)
   const segRef = useRef<HTMLDivElement | null>(null)
   const segIndicatorRef = useRef<HTMLElement | null>(null)
+  const shelfSourceBtnRef = useRef<HTMLButtonElement | null>(null)
+  const drawerCloseRef = useRef<HTMLButtonElement | null>(null)
+  const drawerTriggerRef = useRef<HTMLElement | null>(null)
+  const shouldFocusDrawerRef = useRef(false)
+  const shouldReturnDrawerFocusRef = useRef(false)
+  const roleBackBtnRef = useRef<HTMLButtonElement | null>(null)
+  const roleAnimRef = useRef<Animation | null>(null)
+  const pendingRoleFocusRef = useRef<string | null>(null)
+  const shouldFocusRoleDetailRef = useRef(false)
+  const closeLightboxRef = useRef<(() => void) | null>(null)
   const timersRef = useRef<number[]>([])
 
   const schedule = useCallback((callback: () => void, delay: number) => {
@@ -126,7 +139,7 @@ export function ProductionLibrary({
         if (!live) return
         const previousCountText = window.sessionStorage.getItem('paletale-pc-library-count')
         const previousCount = previousCountText === null ? null : Number(previousCountText)
-        if (previousCount !== null && list.length > previousCount && list.length > 0) {
+        if (previousCount === 0 && list.length === 1) {
           const arrival = (lastSelectedPackageId ? list.find(row => row.key.packageId === lastSelectedPackageId) : undefined) ?? list[0]
           setArrivalKey(libraryRowKey(arrival.key))
           setArrivalFill(0)
@@ -134,6 +147,8 @@ export function ProductionLibrary({
           setArrivalComplete(false)
           setArrivalSettled(false)
           setArrivalSpotlightReady(false)
+        } else {
+          setArrivalKey('')
         }
         window.sessionStorage.setItem('paletale-pc-library-count', String(list.length))
         setRows(list)
@@ -206,9 +221,9 @@ export function ProductionLibrary({
     () => sortShelfRows(rows, rows.length > 4, localLastPlayed),
     [rows, localLastPlayed]
   )
-  const hasFilledShelf = !arrivalKey && !drawerOpen && displayedRows.length === 4
-  const hasShelfSelection = hasFilledShelf && shelfPicked && Boolean(selected)
-  const visualSelectedKey = hasFilledShelf && !shelfPicked ? '' : selectedKey
+  const hasFilledShelf = !arrivalKey && !drawerOpen && displayedRows.length > 0
+  const hasShelfSelection = hasFilledShelf && (shelfPicked || displayedRows.length !== 4) && Boolean(selected)
+  const visualSelectedKey = hasFilledShelf && !shelfPicked && displayedRows.length === 4 ? '' : selectedKey
 
   // 设计稿 #sA L8132：四本书从 150ms 起每 110ms 依次加 .in 淡入
   const filledShelfCount = displayedRows.length
@@ -269,7 +284,7 @@ export function ProductionLibrary({
   const [counted, setCounted] = useState<number[]>([0, 0, 0, 0])
 
   useEffect(() => {
-    if (!drawerOpen || !preview) return
+    if (!drawerOpen) return
     if (reducedMotion()) { setCounted(stats.map(stat => stat.value)); return }
     const targets = stats.map(stat => stat.value)
     setCounted(targets.map(() => 0))
@@ -284,7 +299,7 @@ export function ProductionLibrary({
     }
     frame = requestAnimationFrame(step)
     return () => cancelAnimationFrame(frame)
-  }, [drawerOpen, preview, stats])
+  }, [drawerOpen, stats])
 
   // 流程页的时间线逐节点画出（设计稿 showPane('flow') 的 at(120 + i*95)）
   useEffect(() => {
@@ -304,9 +319,13 @@ export function ProductionLibrary({
   // ---- 动作 ----
   const selectBook = useCallback((row: PcLibraryRow) => {
     setError('')
+    roleAnimRef.current?.cancel()
+    roleAnimRef.current = null
+    pendingRoleFocusRef.current = null
+    shouldFocusRoleDetailRef.current = false
     setSelected({ ...row })
     setShelfPicked(true)
-    const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const reduced = reducedMotion()
     const commit = () => {
       setDetailRow({ ...row })
       setShelfTextSwap(false)
@@ -325,41 +344,54 @@ export function ProductionLibrary({
 
   useEffect(() => () => {
     if (shelfSwapTimer.current !== null) window.clearTimeout(shelfSwapTimer.current)
+    roleAnimRef.current?.cancel()
   }, [])
 
-  function openDrawer() {
+  const openDrawer = useCallback((trigger?: HTMLElement | null) => {
+    drawerTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    shouldFocusDrawerRef.current = true
     setDrawerOpen(true)
     playUiSound('tap')
-  }
+  }, [])
 
-  function openArrivedBook() {
+  function openArrivedBook(trigger?: HTMLElement | null) {
     const row = rows.find(item => libraryRowKey(item.key) === arrivalKey)
     if (!row) return
     setArrivalSettled(true)
     selectBook(row)
-    openDrawer()
+    openDrawer(trigger)
   }
 
-  function closeDrawer() {
+  const closeDrawer = useCallback((returnFocus = true) => {
+    roleAnimRef.current?.cancel()
+    roleAnimRef.current = null
+    pendingRoleFocusRef.current = null
+    shouldFocusRoleDetailRef.current = false
+    shouldReturnDrawerFocusRef.current = returnFocus
     setDrawerOpen(false)
     setView('ov')
     setRoleId(null)
-  }
+  }, [])
 
   function changeView(next: DrawerView) {
     if (next === view) return
+    roleAnimRef.current?.cancel()
+    roleAnimRef.current = null
+    pendingRoleFocusRef.current = null
+    shouldFocusRoleDetailRef.current = false
     setView(next)
     if (next !== 'roles') setRoleId(null)
     playUiSound('tap')
   }
 
   async function confirmIntro(kind: 'synopsis' | 'role', targetRoleId: string, text: string) {
-    if (!selected) return
+    if (!selected) throw new Error('no-selection')
     const key = libraryRowKey(selected.key)
     const updated = await adapter.confirmIntro({ package: selected.key, kind, roleId: targetRoleId, text, clearImage: false })
     setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
-    const refreshed = await adapter.previewLibrary(selected.key)
-    setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
+    void adapter.previewLibrary(selected.key).then(refreshed => {
+      setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
+    }).catch(() => {})
   }
 
   async function previewSource(source: PcIntroSource): Promise<string | null> {
@@ -383,6 +415,10 @@ export function ProductionLibrary({
 
   function openRole(role: { id: string; index: number }) {
     const key = role.id
+    roleAnimRef.current?.cancel()
+    roleAnimRef.current = null
+    pendingRoleFocusRef.current = null
+    shouldFocusRoleDetailRef.current = true
     const source = roleCardRefs.current[key]
     const detail = roleDetailRef.current
     setRoleId(key)
@@ -417,12 +453,18 @@ export function ProductionLibrary({
     }, 30)
   }
 
-  function closeRole() {
+  const closeRole = useCallback(() => {
     const key = roleId
-    const source = key ? roleCardRefs.current[key] : null
+    if (!key || roleAnimRef.current) return
+    const source = roleCardRefs.current[key] ?? null
     const detail = roleDetailRef.current
     const stage = stageRef.current
-    if (!source || !detail || !stage || reducedMotion() || typeof detail.animate !== 'function') { setRoleId(null); playUiSound('tap'); return }
+    if (!source || !detail || !stage || reducedMotion() || typeof detail.animate !== 'function') {
+      pendingRoleFocusRef.current = key
+      setRoleId(null)
+      playUiSound('tap')
+      return
+    }
     const scale = stage.getBoundingClientRect().width / stage.offsetWidth || 1
     const from = source.getBoundingClientRect()
     const to = detail.getBoundingClientRect()
@@ -430,9 +472,76 @@ export function ProductionLibrary({
       { transform: 'none', opacity: 1 },
       { transform: `translate(${(from.left - to.left) / scale}px,${(from.top - to.top) / scale}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: 0 }
     ], { duration: durationMs('--dur-340'), easing: designEase('--ease-0d4-0-0d2-1') })
-    animation.onfinish = () => { setRoleId(null); source.focus() }
+    roleAnimRef.current = animation
+    animation.onfinish = () => {
+      if (roleAnimRef.current !== animation) return
+      roleAnimRef.current = null
+      pendingRoleFocusRef.current = key
+      setRoleId(null)
+    }
+    animation.oncancel = () => {
+      if (roleAnimRef.current === animation) roleAnimRef.current = null
+    }
     playUiSound('tap')
-  }
+  }, [roleId])
+
+  useEffect(() => {
+    if (drawerOpen) {
+      if (!shouldFocusDrawerRef.current) return
+      shouldFocusDrawerRef.current = false
+      drawerCloseRef.current?.focus()
+      return
+    }
+    if (!shouldReturnDrawerFocusRef.current) return
+    shouldReturnDrawerFocusRef.current = false
+    const target = drawerTriggerRef.current
+    drawerTriggerRef.current = null
+    if (target && target.isConnected && !target.closest('[inert]')) {
+      target.focus()
+      return
+    }
+    if (shelfSourceBtnRef.current && shelfSourceBtnRef.current.isConnected) {
+      shelfSourceBtnRef.current.focus()
+      return
+    }
+    if (selectedKey) bookRefs.current[selectedKey]?.focus()
+  }, [drawerOpen, selectedKey])
+
+  useEffect(() => {
+    if (!drawerOpen || view !== 'roles') return
+    if (roleId) {
+      if (!shouldFocusRoleDetailRef.current) return
+      shouldFocusRoleDetailRef.current = false
+      roleBackBtnRef.current?.focus()
+      return
+    }
+    if (pendingRoleFocusRef.current) {
+      const targetKey = pendingRoleFocusRef.current
+      pendingRoleFocusRef.current = null
+      roleCardRefs.current[targetKey]?.focus()
+    }
+  }, [drawerOpen, view, roleId])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (view === 'source' && closeLightboxRef.current) {
+        event.preventDefault()
+        closeLightboxRef.current()
+        return
+      }
+      if (view === 'roles' && roleId) {
+        event.preventDefault()
+        closeRole()
+        return
+      }
+      event.preventDefault()
+      closeDrawer(true)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [drawerOpen, view, roleId, closeRole, closeDrawer])
 
   function handleBookKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
@@ -454,6 +563,7 @@ export function ProductionLibrary({
   // 空库、以及「新书正在落架」这一小段时间，走的都是设计稿 p1s1 的四道书架槽位：
   // 书影灌满、进度线推到位之后再交给真正的书架（设计稿只演示了落架那一刻）。
   const empty = displayedRows.length === 0 || (Boolean(arrivalKey) && !arrivalSettled)
+  const arrivingRow = arrivalKey ? rows.find(item => libraryRowKey(item.key) === arrivalKey) ?? selected : selected
   const stageClass = 'dg p1-stage' + (empty ? ' is-empty' : '') + (arrivalKey && !arrivalSettled ? ' importing' : '') + (displayedRows.length > 4 ? ' many' : '') + (drawerOpen && !empty ? ' open' : '') + (hasFilledShelf ? ' has-filled-shelf' : '')
   const drawerSubtitle = drawerOpen && view === 'source'
     ? '原件源页 · 按分类浏览'
@@ -486,18 +596,25 @@ export function ProductionLibrary({
                             className="book-body"
                             role={arriving ? 'button' : undefined}
                             tabIndex={arriving ? 0 : undefined}
-                            aria-label={arriving ? `${selected?.title ?? '新剧本'}，打开剧本详情` : undefined}
+                            aria-label={arriving ? `${arrivingRow?.title ?? '新剧本'}，打开剧本详情` : undefined}
                             style={{ '--fh': `${arrivalFill}%` } as CSSProperties}
-                            onClick={arriving ? openArrivedBook : undefined}
+                            onClick={arriving ? event => openArrivedBook(event.currentTarget) : undefined}
                             onKeyDown={arriving ? event => {
                               if (event.key === 'Enter' || event.key === ' ') {
                                 event.preventDefault()
-                                openArrivedBook()
+                                openArrivedBook(event.currentTarget)
                               }
                             } : undefined}
                           >
-                            <span className="bt">{selected?.title ?? '新剧本'}</span>
-                            <span className="bn">{selected ? `${cnNumber(selected.playerCount)}人` : ''}</span>
+                            <span
+                              className="bt"
+                              data-title-density={getVerticalTitleDensity(arrivingRow?.title ?? '新剧本')}
+                            >
+                              {splitVerticalTitleTokens(arrivingRow?.title ?? '新剧本').map((part, idx) =>
+                                part.atomic ? <span key={idx} className="bt-token">{part.text}</span> : part.text
+                              )}
+                            </span>
+                            <span className="bn">{arrivingRow ? `${cnNumber(arrivingRow.playerCount)}人` : ''}</span>
                           </div>
                         </div>
                         <div className="bprog"><i style={{ '--pw': `${arrivalProgress}%` } as CSSProperties} /></div>
@@ -539,13 +656,17 @@ export function ProductionLibrary({
                     data-book-tone={cover === 'tone' ? toneIndex : undefined}
                     aria-pressed={isSelected}
                     aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
-                    tabIndex={isSelected ? 0 : -1}
+                    tabIndex={isSelected || (!visualSelectedKey && index === 0) ? 0 : -1}
                     style={hasFilledShelf && cover === 'tone' ? undefined : { '--c1': bookToneVars[toneIndex][0], '--c2': bookToneVars[toneIndex][1], ...coverVars } as unknown as CSSProperties}
                     onClick={() => selectBook(row)}
-                    onDoubleClick={() => { selectBook(row); openDrawer() }}
+                    onDoubleClick={event => { selectBook(row); openDrawer(event.currentTarget) }}
                     onKeyDown={event => handleBookKeyDown(event, index)}
                   >
-                    <span className="bt">{row.title}</span>
+                    <span className="bt" data-title-density={getVerticalTitleDensity(row.title)}>
+                      {splitVerticalTitleTokens(row.title).map((part, idx) =>
+                        part.atomic ? <span key={idx} className="bt-token">{part.text}</span> : part.text
+                      )}
+                    </span>
                     <span className="bn">{`${cnNumber(row.playerCount)}人`}</span>
                   </button>
                 )
@@ -566,7 +687,7 @@ export function ProductionLibrary({
                 </div>
               )
             })()}
-            <button type="button" className="ghost press" data-testid="shelf-detail-source" tabIndex={hasFilledShelf && !hasShelfSelection ? -1 : undefined} onClick={openDrawer}>看原件</button>
+            <button ref={shelfSourceBtnRef} type="button" className="ghost press" data-testid="shelf-detail-source" tabIndex={hasFilledShelf && !hasShelfSelection ? -1 : undefined} onClick={event => openDrawer(event.currentTarget)}>看原件</button>
             <button
               type="button"
               className={'cta press' + ((detailRow ?? selected)?.canStart === false ? ' off' : '')}
@@ -586,10 +707,10 @@ export function ProductionLibrary({
       )}
 
       {!empty && selected && (
-        <aside className={'drawer glass'} aria-label="剧本详情" aria-hidden={!drawerOpen} data-testid="shelf-detail">
+        <aside className={'drawer glass'} aria-label="剧本详情" aria-hidden={!drawerOpen} inert={!drawerOpen} data-testid="shelf-detail">
           <div className="dhead">
             <div className="title-box">
-              <h3 className="disp" data-testid="shelf-detail-title">{selected.title}</h3>
+              <h3 className="disp" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h3>
               <p className="dmeta" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
             </div>
             {view !== 'source' ? (
@@ -597,13 +718,17 @@ export function ProductionLibrary({
             ) : (
               <button type="button" className="ghost press p1-source-entry" onClick={() => changeView('ov')}>返回剧本详情</button>
             )}
-            <button type="button" className="ghost press p1-drawer-close" aria-label="收起详情" onClick={closeDrawer}>收起</button>
+            <button ref={drawerCloseRef} type="button" className="ghost press p1-drawer-close" aria-label="收起详情" onClick={() => closeDrawer(true)}>收起</button>
             <button
               type="button"
-              className="cta press"
-              onClick={() => { if (!selected.canStart) { void run({ command: 'wizard.open', payload: {} }); return } void run({ command: 'library.open', payload: selected.key }) }}
+              className={'cta press' + (!selected.canStart ? ' off' : '')}
+              onClick={() => {
+                if (!selected.canStart) { void run({ command: 'wizard.open', payload: {} }); return }
+                setLocalLastPlayed(recordLocalLastPlayed(selected.key.packageId))
+                void run({ command: 'library.open', payload: selected.key })
+              }}
             >
-              进入主持台
+              {selected.canStart ? '进入主持台' : '继续准备'}
             </button>
           </div>
 
@@ -624,8 +749,9 @@ export function ProductionLibrary({
                 <button type="button" id="preview-seg-flow" role="tab" aria-selected={view === 'flow'} aria-pressed={view === 'flow'} onClick={() => changeView('flow')}>流程</button>
               </div>
               <div className="tbody">
-                <div className={'pane' + (view === 'ov' ? ' on' : '')} data-pane="ov" aria-hidden={view !== 'ov'}>
+                <div className={'pane' + (view === 'ov' ? ' on' : '')} data-pane="ov" aria-hidden={view !== 'ov'} inert={view !== 'ov'}>
                   <IntroCard
+                    key={`${selectedKey}:synopsis`}
                     label="剧本简介"
                     status={introReview?.synopsisStatus}
                     text={introReview?.synopsisText ?? preview?.synopsis ?? ''}
@@ -638,9 +764,9 @@ export function ProductionLibrary({
                   <div className="ov-sec"><div className="ov-hd">准备情况</div><div className="ready-line"><i className="ready-dot" />{selected.canStart ? '可以开局' : '还差材料'}</div></div>
                   <div className="ov-sec"><div className="ov-hd">资料信息</div><div className="kv"><span>来源</span><span>本机剧本库</span></div><div className="kv"><span>最近更新</span><span>{selected.key.packageVersion}</span></div></div>
                 </div>
-                <div className={'pane' + (view === 'roles' ? ' on' : '')} data-pane="roles" aria-hidden={view !== 'roles'}>
-                  <div className={'rgrid' + (activeRole ? ' hidden' : '')} ref={roleGridRef}>
-                    {roleList.map(role => (
+                <div className={'pane' + (view === 'roles' ? ' on' : '')} data-pane="roles" aria-hidden={view !== 'roles'} inert={view !== 'roles'}>
+                  <div className={'rgrid' + (activeRole ? ' hidden' : '')} ref={roleGridRef} aria-hidden={Boolean(activeRole)} inert={Boolean(activeRole)}>
+                    {roleList.length === 0 ? <p className="preview-empty">暂无已确认的角色资料</p> : roleList.map(role => (
                       <button
                         key={role.id}
                         ref={element => { roleCardRefs.current[role.id] = element }}
@@ -654,8 +780,8 @@ export function ProductionLibrary({
                       </button>
                     ))}
                   </div>
-                  <div className={'rdetail' + (activeRole ? ' on' : '')} ref={roleDetailRef}>
-                    <button type="button" className="back-btn press" onClick={closeRole}>角色列表</button>
+                  <div className={'rdetail' + (activeRole ? ' on' : '')} ref={roleDetailRef} aria-hidden={!activeRole} inert={!activeRole}>
+                    <button ref={roleBackBtnRef} type="button" className="back-btn press" onClick={closeRole}>角色列表</button>
                     <div className="rhero">
                       <div className="rbadge"><span className="rord" ref={roleBadgeRef}>{activeRole ? roleOrdinals[activeRole.index] ?? activeRole.index + 1 : ''}</span></div>
                       <div className="rmeta">
@@ -665,6 +791,7 @@ export function ProductionLibrary({
                     </div>
                     {activeRole && (
                       <IntroCard
+                        key={`${selectedKey}:role:${activeRole.id}`}
                         label="公开角色介绍"
                         status={activeRole.review?.status}
                         text={activeRole.review?.description ?? ''}
@@ -678,7 +805,7 @@ export function ProductionLibrary({
                     )}
                   </div>
                 </div>
-                <div className={'pane' + (view === 'flow' ? ' on' : '')} data-pane="flow" aria-hidden={view !== 'flow'}>
+                <div className={'pane' + (view === 'flow' ? ' on' : '')} data-pane="flow" aria-hidden={view !== 'flow'} inert={view !== 'flow'}>
                   {preview?.phases.length ? (
                     <div className="tline">
                       <div className="tline-track"><i style={{ height: flowDrawn ? '100%' : '0%' }} /></div>
@@ -698,7 +825,7 @@ export function ProductionLibrary({
           )}
 
           {view === 'source' && (
-            <SourcePages pages={pages} onPreview={previewSource} stageEl={stageRef.current} />
+            <SourcePages pages={pages} onPreview={previewSource} stageEl={stageRef.current} closeLightboxRef={closeLightboxRef} />
           )}
         </aside>
       )}
@@ -746,14 +873,26 @@ function IntroCard({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [flash, setFlash] = useState(false)
   const [thumb, setThumb] = useState<string | null>(null)
   const typingRef = useRef<number[]>([])
+  const flashTimerRef = useRef<number | null>(null)
   const confirmed = status === 'confirmed'
 
-  useEffect(() => () => { typingRef.current.forEach(window.clearTimeout) }, [])
+  const clearTyping = useCallback(() => {
+    typingRef.current.forEach(window.clearTimeout)
+    typingRef.current = []
+  }, [])
+
+  useEffect(() => () => {
+    clearTyping()
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
+  }, [clearTyping])
 
   function startEdit() {
+    clearTyping()
+    setSaveError('')
     setEditing(true)
     if (status !== 'confirmed' && !text) {
       // 设计稿 p1BindIntro 的 enterEdit(true)：逐字补全示例文案
@@ -771,15 +910,58 @@ function IntroCard({
     setDraft(text)
   }
 
-  async function save() {
-    if (saving) return
-    setSaving(true)
-    await onConfirm(draft)
-    setSaving(false)
+  function cancelEdit() {
+    clearTyping()
+    setSaveError('')
     setEditing(false)
+  }
+
+  function triggerFlash() {
     setFlash(true)
     playUiSound('land')
-    window.setTimeout(() => setFlash(false), 950)
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
+    flashTimerRef.current = window.setTimeout(() => setFlash(false), 950)
+  }
+
+  async function save() {
+    if (saving) return
+    if (!draft.trim()) {
+      setSaveError('公开内容不能为空，请填写后再保存。')
+      return
+    }
+    if (draft.length > 4000) {
+      setSaveError('公开内容不能超过 4000 字。')
+      return
+    }
+    setSaveError('')
+    setSaving(true)
+    try {
+      await onConfirm(draft)
+      setEditing(false)
+      triggerFlash()
+    } catch {
+      setSaveError('保存失败，请确认当前没有正在进行的任务后重试。')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function confirmDirect() {
+    if (saving) return
+    if (!text.trim()) {
+      setSaveError('当前暂无内容，请先点击「改写」补充后再公开。')
+      return
+    }
+    setSaveError('')
+    setSaving(true)
+    try {
+      await onConfirm(text)
+      triggerFlash()
+    } catch {
+      setSaveError('公开确认失败，请稍后重试。')
+    } finally {
+      setSaving(false)
+    }
   }
 
   function showThumb(source: PcIntroSource) {
@@ -802,10 +984,15 @@ function IntroCard({
           <textarea
             className="p1-edbox-input"
             autoFocus
+            maxLength={4000}
             value={draft}
             aria-label={`${label}内容`}
             data-testid={`preview-intro-text-${testId}`}
-            onChange={event => setDraft(event.target.value)}
+            onChange={event => {
+              clearTyping()
+              setDraft(event.target.value)
+              if (saveError) setSaveError('')
+            }}
           />
         ) : (
           <span className="edtxt" data-testid={`preview-intro-text-${testId}`}>{text || emptyText}</span>
@@ -825,11 +1012,16 @@ function IntroCard({
         </div>
       )}
       <div className="acts">
-        <button type="button" className={'cta press act-main' + (confirmed && !editing ? ' done' : '')} data-testid={`preview-intro-confirm-${testId}`} disabled={saving} onClick={() => { if (editing) void save(); else void onConfirm(text) }}>
-          {editing ? '保存并公开' : confirmed ? '已公开' : '确认公开'}
+        <button type="button" className={'cta press act-main' + (confirmed && !editing ? ' done' : '')} data-testid={`preview-intro-confirm-${testId}`} disabled={saving} onClick={() => { if (editing) void save(); else void confirmDirect() }}>
+          {editing ? (saving ? '保存中…' : '保存并公开') : confirmed ? '已公开' : '确认公开'}
         </button>
-        <button type="button" className="ghost press act-sub" onClick={() => (editing ? setEditing(false) : startEdit())}>{editing ? '取消改写' : '改写'}</button>
+        <button type="button" className="ghost press act-sub" disabled={saving} onClick={() => (editing ? cancelEdit() : startEdit())}>{editing ? '取消改写' : '改写'}</button>
       </div>
+      {saveError && (
+        <p role="alert" className="error-text p1-intro-error" data-testid={`preview-intro-error-${testId}`}>
+          {saveError}
+        </p>
+      )}
     </div>
   )
 }
@@ -839,7 +1031,17 @@ function sourcePageKey(page: SourcePageEntry) {
   return `${page.category}:${page.source.fileId}:${page.source.pageNumber}`
 }
 
-function SourcePages({ pages, onPreview, stageEl }: { pages: SourcePageEntry[]; onPreview: (source: PcIntroSource) => Promise<string | null>; stageEl: HTMLDivElement | null }) {
+function SourcePages({
+  pages,
+  onPreview,
+  stageEl,
+  closeLightboxRef
+}: {
+  pages: SourcePageEntry[]
+  onPreview: (source: PcIntroSource) => Promise<string | null>
+  stageEl: HTMLDivElement | null
+  closeLightboxRef?: MutableRefObject<(() => void) | null>
+}) {
   const [images, setImages] = useState<Map<string, string>>(new Map())
   const [hovered, setHovered] = useState<SourcePageEntry | null>(null)
   const [loupe, setLoupe] = useState<{ left: number; top: number } | null>(null)
@@ -849,6 +1051,9 @@ function SourcePages({ pages, onPreview, stageEl }: { pages: SourcePageEntry[]; 
   const galleryRef = useRef<HTMLDivElement | null>(null)
   const thumbsRef = useRef(new Map<string, HTMLButtonElement>())
   const lightboxPageRef = useRef<HTMLDivElement | null>(null)
+  const lbCloseRef = useRef<HTMLButtonElement | null>(null)
+  const lightboxAnimRef = useRef<Animation | null>(null)
+  const pendingThumbFocusKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -905,9 +1110,16 @@ function SourcePages({ pages, onPreview, stageEl }: { pages: SourcePageEntry[]; 
 
   const close = useCallback(() => {
     if (!selected || closing) return
-    const thumb = thumbsRef.current.get(sourcePageKey(selected))
+    const key = sourcePageKey(selected)
+    const thumb = thumbsRef.current.get(key)
     const page = lightboxPageRef.current
-    if (!thumb || !page || typeof page.animate !== 'function' || reducedMotion()) { setSelected(null); setHovered(null); playUiSound('tap'); return }
+    if (!thumb || !page || typeof page.animate !== 'function' || reducedMotion()) {
+      pendingThumbFocusKeyRef.current = key
+      setSelected(null)
+      setHovered(null)
+      playUiSound('tap')
+      return
+    }
     const from = thumb.getBoundingClientRect()
     const to = page.getBoundingClientRect()
     setClosing(true)
@@ -915,16 +1127,43 @@ function SourcePages({ pages, onPreview, stageEl }: { pages: SourcePageEntry[]; 
       { transform: 'none', opacity: 1 },
       { transform: `translate(${from.left + from.width / 2 - to.left - to.width / 2}px,${from.top + from.height / 2 - to.top - to.height / 2}px) scale(${from.width / to.width},${from.height / to.height})`, opacity: .35 }
     ], { duration: durationMs('--dur-340'), easing: designEase('--ease-0d4-0-0d2-1') })
-    animation.onfinish = () => { setSelected(null); setClosing(false); setHovered(null) }
+    lightboxAnimRef.current = animation
+    animation.onfinish = () => {
+      if (lightboxAnimRef.current !== animation) return
+      lightboxAnimRef.current = null
+      pendingThumbFocusKeyRef.current = key
+      setSelected(null)
+      setClosing(false)
+      setHovered(null)
+    }
+    animation.oncancel = () => {
+      if (lightboxAnimRef.current === animation) lightboxAnimRef.current = null
+    }
     playUiSound('tap')
   }, [selected, closing])
 
   useEffect(() => {
-    if (!selected) return
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selected, close])
+    if (closeLightboxRef) closeLightboxRef.current = selected ? close : null
+    return () => {
+      if (closeLightboxRef) closeLightboxRef.current = null
+    }
+  }, [closeLightboxRef, selected, close])
+
+  useEffect(() => () => {
+    lightboxAnimRef.current?.cancel()
+  }, [])
+
+  useEffect(() => {
+    if (selected && !closing) {
+      lbCloseRef.current?.focus()
+      return
+    }
+    if (!selected && pendingThumbFocusKeyRef.current) {
+      const targetKey = pendingThumbFocusKeyRef.current
+      pendingThumbFocusKeyRef.current = null
+      thumbsRef.current.get(targetKey)?.focus()
+    }
+  }, [selected, closing])
 
   const categories = useMemo(() => Array.from(new Set(pages.map(page => page.category))), [pages])
   const selectedImage = selected ? images.get(sourcePageKey(selected)) : undefined
@@ -960,7 +1199,12 @@ function SourcePages({ pages, onPreview, stageEl }: { pages: SourcePageEntry[]; 
                       }}
                       onPointerMove={event => moveLoupe(event)}
                       onPointerLeave={() => { if (!selected && !closing) setHovered(null) }}
-                      onFocus={() => setHovered(page as SourcePageEntry)}
+                      onFocus={event => {
+                        if (selected || closing) return
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        setHovered(page as SourcePageEntry)
+                        placeLoupeAt(rect.left + rect.width / 2, rect.top + rect.height / 2)
+                      }}
                       onBlur={() => setHovered(null)}
                       onClick={() => { setHovered(null); setSelected(page); playUiSound('land') }}
                     >
@@ -982,14 +1226,14 @@ function SourcePages({ pages, onPreview, stageEl }: { pages: SourcePageEntry[]; 
       </div>
       {(() => {
         const lightboxNode = (
-          <div className={'lightbox' + (selected && !closing ? ' on' : '')} role="dialog" aria-modal={Boolean(selected)} aria-hidden={!selected} aria-label={selected ? `${selected.category} · 第 ${selected.source.pageNumber} 页` : '原件预览'} onClick={event => { if (event.target === event.currentTarget) close() }}>
+          <div className={'lightbox' + (selected ? ' on' : '')} role="dialog" aria-modal={Boolean(selected)} aria-hidden={!selected} inert={!selected} aria-label={selected ? `${selected.category} · 第 ${selected.source.pageNumber} 页` : '原件预览'} onClick={event => { if (event.target === event.currentTarget) close() }}>
             <div ref={lightboxPageRef} className="lb-page">
               {selected ? (selectedImage ? <img className="p1-page-img" src={selectedImage} alt="" /> : <><i className="h" /><i /><i style={{ width: '84%' }} /><i /><i style={{ width: '70%' }} /></>) : null}
               <span className="lb-num">{selected ? String(selected.source.pageNumber).padStart(2, '0') : ''}</span>
             </div>
             <div className="lb-bar glass">
               <span className="lb-cap" data-testid="lightbox-caption">{selected ? `${selected.category} · 第 ${selected.source.pageNumber} 页` : ''}</span>
-              <button type="button" className="lb-close press" aria-label="关闭原件页" onClick={close}>✕</button>
+              <button ref={lbCloseRef} type="button" className="lb-close press" aria-label="关闭原件页" onClick={close}>✕</button>
             </div>
           </div>
         )

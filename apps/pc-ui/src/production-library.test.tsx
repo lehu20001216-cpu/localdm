@@ -1,16 +1,18 @@
+import '@testing-library/jest-dom/vitest'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ProductionShell, bookToneIndex } from './ProductionShell'
 import { WebView2Adapter } from './webview2-adapter'
-import { resolveShelfGridMove, sortShelfRows } from './shelf-layout'
-import type { PcEnvelope, PcLibraryRow, PcTransport } from './webview2-adapter'
+import { getVerticalTitleDensity, resolveShelfGridMove, sortShelfRows, splitVerticalTitleTokens } from './shelf-layout'
+import type { PcConfirmIntroInput, PcEnvelope, PcLibraryIntroReview, PcLibraryRow, PcTransport } from './webview2-adapter'
 import type { PcShellSnapshot } from './pc-shell-contract'
 import productionShellSource from './ProductionShell.tsx?raw'
 
 const tokensCssSource = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './generated/tokens.css'), 'utf8')
+const libraryCssSource = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './styles/ported/library.css'), 'utf8')
 
 function makeRows(count: number, overrides?: (index: number) => Partial<PcLibraryRow>): PcLibraryRow[] {
   return Array.from({ length: count }, (_, i) => {
@@ -196,6 +198,45 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(document.querySelector('.is-scroll')).toBeNull()
   })
 
+  it('5 本剧本与长混排书名在抽屉关闭时进入居中完整书架，打开详情后切回双栏，且混排书名不从连字符劈裂', async () => {
+    const rows = makeRows(5, index => ({
+      title: index === 2 ? 'K16-血色唐人街' : index === 4 ? 'K16-血色唐人街外传终章' : `测试剧本 ${index + 1}`,
+      canStart: true,
+    }))
+    mountShell(rows)
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(5))
+
+    const stage = screen.getByTestId('production-library')
+    expect(stage).toHaveClass('has-filled-shelf', 'many')
+    expect(stage).not.toHaveClass('open')
+
+    const shelfActs = document.querySelector('.p1-shelf-acts')
+    expect(shelfActs).toHaveClass('detail', 'glass', 'show')
+    expect(screen.getByTestId('shelf-scene-details').getAttribute('aria-hidden')).not.toBe('true')
+
+    const mixedBookTitle = screen.getByRole('button', { name: /K16-血色唐人街，/ }).querySelector('.bt')!
+    expect(mixedBookTitle).toHaveAttribute('data-title-density', 'compact')
+    expect(mixedBookTitle.querySelector('.bt-token')?.textContent).toBe('K16-')
+
+    const longBookTitle = screen.getByRole('button', { name: /K16-血色唐人街外传终章/ }).querySelector('.bt')!
+    expect(longBookTitle).toHaveAttribute('data-title-density', 'tight')
+
+    expect(getVerticalTitleDensity('示例剧目一')).toBe('normal')
+    expect(getVerticalTitleDensity('K16-血色唐人街')).toBe('compact')
+    expect(splitVerticalTitleTokens('K16-血色唐人街')).toEqual([
+      { text: 'K16-', atomic: true },
+      { text: '血色唐人街', atomic: false },
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    await waitFor(() => expect(stage).toHaveClass('open'))
+    expect(stage).not.toHaveClass('has-filled-shelf')
+
+    fireEvent.click(screen.getByRole('button', { name: '收起详情' }))
+    await waitFor(() => expect(stage).toHaveClass('has-filled-shelf'))
+    expect(stage).not.toHaveClass('open')
+  })
+
   it('整个书架只占 1 个 Tab 焦点（roving tabindex）且方向键上下左右移动焦点', async () => {
     const rows = makeRows(6)
     mountShell(rows)
@@ -373,5 +414,218 @@ describe('PC 端剧本库 3D 书架', () => {
         expect(ratio(vars['--ink2'], bg), `tone-${i} ink2`).toBeGreaterThanOrEqual(4.5)
       }
     }
+  })
+
+  it('IntroCard 保存失败后解除禁用并展示错误提示，且切换剧本或角色不串改草稿', async () => {
+    const rows = makeRows(2)
+    const reviews: Record<string, PcLibraryIntroReview> = {
+      'test-pkg-01': {
+        key: rows[0].key,
+        synopsisText: '甲书原始简介',
+        synopsisStatus: 'pending',
+        synopsisSources: [{ fileId: 'f1', fileName: '手册.pdf', pageNumber: 2 }],
+        roles: [
+          { roleId: 'r1', displayName: '林医生', description: '甲书林医生简介', status: 'pending', imageUrl: null, sources: [] },
+          { roleId: 'r2', displayName: '陈管家', description: '甲书陈管家简介', status: 'pending', imageUrl: null, sources: [] },
+        ],
+      },
+      'test-pkg-02': {
+        key: rows[1].key,
+        synopsisText: '乙书原始简介',
+        synopsisStatus: 'confirmed',
+        synopsisSources: [],
+        roles: [
+          { roleId: 'r3', displayName: '苏小姐', description: '乙书苏小姐简介', status: 'confirmed', imageUrl: null, sources: [] },
+        ],
+      },
+    }
+    let rejectNextSave = true
+    let receive: (data: unknown) => void = () => {}
+    const transport: PcTransport = {
+      send: msg => {
+        queueMicrotask(() => {
+          if (msg.command === 'state.get') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: makeSnapshot(null) })
+          } else if (msg.command === 'library.list') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: rows })
+          } else if (msg.command === 'library.preview') {
+            const pkg = msg.payload as PcLibraryRow['key']
+            const found = rows.find(r => r.key.packageId === pkg.packageId) ?? rows[0]
+            const rev = reviews[found.key.packageId]
+            receive({
+              version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true,
+              data: {
+                key: found.key, title: found.title, playerCount: found.playerCount, canStart: found.canStart,
+                materialCount: 12, synopsis: rev.synopsisText,
+                roles: rev.roles.map(r => ({ name: r.displayName, description: r.description })),
+                phases: [{ title: '开场' }],
+              },
+            })
+          } else if (msg.command === 'library.intro-review') {
+            const pkg = msg.payload as PcLibraryRow['key']
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: reviews[pkg.packageId] })
+          } else if (msg.command === 'library.confirm-intro') {
+            if (rejectNextSave) {
+              rejectNextSave = false
+              receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: false, error: 'busy' })
+              return
+            }
+            const input = msg.payload as PcConfirmIntroInput
+            const current = reviews[input.package.packageId]
+            const updated: PcLibraryIntroReview = input.kind === 'synopsis'
+              ? { ...current, synopsisText: input.text, synopsisStatus: 'confirmed' }
+              : {
+                ...current,
+                roles: current.roles.map(r => r.roleId === input.roleId ? { ...r, description: input.text, status: 'confirmed' } : r),
+              }
+            reviews[input.package.packageId] = updated
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: updated })
+          } else {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { accepted: true, command: msg.command } })
+          }
+        })
+      },
+      subscribe: listener => { receive = listener; return () => { receive = () => {} } },
+    }
+    const adapter = new WebView2Adapter(transport, { epoch: '11111111-1111-4111-8111-111111111111', revision: 1 })
+    render(<ProductionShell adapter={adapter} />)
+
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    const synopsisCard = await screen.findByTestId('preview-intro-synopsis')
+    await waitFor(() => expect(within(synopsisCard).getByTestId('preview-intro-text-synopsis')).toHaveTextContent('甲书原始简介'))
+
+    // 1. 空白提交被前端拦截且不卡死
+    fireEvent.click(within(synopsisCard).getByRole('button', { name: '改写' }))
+    const input = within(synopsisCard).getByTestId('preview-intro-text-synopsis') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.click(within(synopsisCard).getByTestId('preview-intro-confirm-synopsis'))
+    expect(await within(synopsisCard).findByTestId('preview-intro-error-synopsis')).toBeVisible()
+    expect(within(synopsisCard).getByTestId('preview-intro-confirm-synopsis')).not.toBeDisabled()
+
+    // 2. 宿主拒绝后恢复可再次保存，并且二次提交成功
+    fireEvent.change(input, { target: { value: '甲书新公开简介' } })
+    fireEvent.click(within(synopsisCard).getByTestId('preview-intro-confirm-synopsis'))
+    expect(await within(synopsisCard).findByTestId('preview-intro-error-synopsis')).toHaveTextContent('保存失败')
+    await waitFor(() => expect(within(synopsisCard).getByTestId('preview-intro-confirm-synopsis')).not.toBeDisabled())
+
+    fireEvent.click(within(synopsisCard).getByTestId('preview-intro-confirm-synopsis'))
+    await waitFor(() => expect(within(synopsisCard).getByTestId('preview-intro-status-synopsis')).toHaveTextContent('已公开'))
+
+    // 3. 切到角色标签并修改 r1 草稿后切书，再回到甲书切角色，草稿均干净重置
+    fireEvent.click(screen.getByRole('tab', { name: '角色' }))
+    fireEvent.click(await screen.findByRole('button', { name: /林医生/ }))
+    const roleCard = await screen.findByTestId('preview-intro-role')
+    fireEvent.click(within(roleCard).getByRole('button', { name: '改写' }))
+    fireEvent.change(within(roleCard).getByTestId('preview-intro-text-role'), { target: { value: '未保存角色草稿' } })
+
+    // 切换到乙书
+    fireEvent.click(screen.getByRole('button', { name: /测试剧本 02/ }))
+    const book2Synopsis = await screen.findByTestId('preview-intro-synopsis')
+    await waitFor(() => expect(within(book2Synopsis).getByTestId('preview-intro-text-synopsis')).toHaveTextContent('乙书原始简介'))
+    expect(within(book2Synopsis).queryByRole('textbox')).toBeNull()
+
+    // 切回甲书并进入陈管家，确认没有串入林医生的草稿
+    fireEvent.click(screen.getByRole('button', { name: /测试剧本 01/ }))
+    fireEvent.click(screen.getByRole('tab', { name: '角色' }))
+    fireEvent.click(await screen.findByRole('button', { name: /陈管家/ }))
+    expect(within(await screen.findByTestId('preview-intro-role')).getByTestId('preview-intro-text-role')).toHaveTextContent('甲书陈管家简介')
+  })
+
+  it('抽屉、非激活页签、隐藏角色网格与灯箱带 inert 防穿透，且 Esc 按灯箱 → 角色详情 → 抽屉优先级逐级收起并归还焦点', async () => {
+    const rows = makeRows(2)
+    const review: PcLibraryIntroReview = {
+      key: rows[0].key,
+      synopsisText: '简介文本',
+      synopsisStatus: 'confirmed',
+      synopsisSources: [{ fileId: 'f1', fileName: '手册.pdf', pageNumber: 1 }],
+      roles: [{ roleId: 'r1', displayName: '林医生', description: '医生介绍', status: 'confirmed', imageUrl: null, sources: [] }],
+    }
+    let receive: (data: unknown) => void = () => {}
+    const transport: PcTransport = {
+      send: msg => {
+        queueMicrotask(() => {
+          if (msg.command === 'state.get') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: makeSnapshot(null) })
+          } else if (msg.command === 'library.list') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: rows })
+          } else if (msg.command === 'library.preview') {
+            const pkg = msg.payload as PcLibraryRow['key']
+            const found = rows.find(r => r.key.packageId === pkg.packageId) ?? rows[0]
+            receive({
+              version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true,
+              data: { key: found.key, title: found.title, playerCount: found.playerCount, canStart: true, materialCount: 2, synopsis: '简介文本', roles: [{ name: '林医生', description: '医生介绍' }], phases: [{ title: '开场' }] },
+            })
+          } else if (msg.command === 'library.intro-review') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: review })
+          } else if (msg.command === 'library.preview-source') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { dataUrl: 'data:image/png;base64,AA==' } })
+          } else {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { accepted: true, command: msg.command } })
+          }
+        })
+      },
+      subscribe: listener => { receive = listener; return () => { receive = () => {} } },
+    }
+    const adapter = new WebView2Adapter(transport, { epoch: '11111111-1111-4111-8111-111111111111', revision: 1 })
+    render(<ProductionShell adapter={adapter} />)
+
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(2))
+    const drawer = screen.getByTestId('shelf-detail')
+    expect(drawer).toHaveAttribute('inert')
+
+    const openBtn = screen.getByTestId('shelf-detail-source')
+    openBtn.focus()
+    fireEvent.click(openBtn)
+    await waitFor(() => expect(drawer).not.toHaveAttribute('inert'))
+    expect(drawer.querySelector('[data-pane="ov"]')).not.toHaveAttribute('inert')
+    expect(drawer.querySelector('[data-pane="roles"]')).toHaveAttribute('inert')
+    expect(drawer.querySelector('[data-pane="flow"]')).toHaveAttribute('inert')
+
+    // 切到原件页并打开灯箱：第 1 次 Esc 只关灯箱并把焦点还给缩略图
+    fireEvent.click(screen.getByRole('button', { name: '查看原件源页' }))
+    const thumb = await screen.findByRole('button', { name: /公开资料 · 第 1 页/ })
+    fireEvent.click(thumb)
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).not.toHaveAttribute('inert')
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '关闭原件页' }))
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(dialog).toHaveAttribute('inert'))
+    expect(drawer.getAttribute('aria-hidden')).toBe('false')
+    expect(document.activeElement).toBe(thumb)
+
+    // 切到角色详情：第 2 次 Esc 只关角色详情并把焦点还给角色卡片
+    fireEvent.click(screen.getByRole('button', { name: '返回剧本详情' }))
+    fireEvent.click(screen.getByRole('tab', { name: '角色' }))
+    const roleCard = await screen.findByRole('button', { name: /林医生/ })
+    fireEvent.click(roleCard)
+    await waitFor(() => expect(drawer.querySelector('.rgrid')).toHaveAttribute('inert'))
+    expect(drawer.querySelector('.rdetail')).not.toHaveAttribute('inert')
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(drawer.querySelector('.rgrid')).not.toHaveAttribute('inert'))
+    expect(drawer.querySelector('.rdetail')).toHaveAttribute('inert')
+    expect(drawer.getAttribute('aria-hidden')).toBe('false')
+    expect(document.activeElement).toBe(roleCard)
+
+    // 第 3 次 Esc 收起抽屉并归还焦点到「看原件」触发按钮
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(drawer).toHaveAttribute('inert'))
+    expect(document.activeElement).toBe(openBtn)
+  })
+
+  it('非空剧本库新增或跨页返回时保持真实书架，不误进入「架上还空着」落架态', async () => {
+    window.sessionStorage.setItem('paletale-pc-library-count', '1')
+    mountShell(makeRows(2))
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(2))
+    expect(screen.queryByTestId('shelf-empty')).toBeNull()
+    expect(screen.queryByTestId('shelf-empty-title')).toBeNull()
+  })
+
+  it('抽屉内容区与超长标题具备防裁切滚动与单行省略保护', () => {
+    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.drawer\s+\.pane\s*\{[^}]*overflow-y:\s*auto[^}]*min-height:\s*0/s)
+    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.drawer\s+\.rdetail\s*\{[^}]*overflow-y:\s*auto[^}]*min-height:\s*0/s)
+    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.dhead\s+\.title-box\s+h3[\s\S]*text-overflow:\s*ellipsis/s)
   })
 })

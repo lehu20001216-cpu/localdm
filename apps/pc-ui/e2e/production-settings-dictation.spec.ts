@@ -151,7 +151,7 @@ test('设置页可配置听写方式、停顿阈值、刷新与测试麦克风�
   )
   expect(saved).toMatchObject({
     dictationMode: 'PushToTalk',
-    dictationVadSilenceMs: 1500,
+    dictationVadSilenceMs: 3000,
     dictationDevice: '阵列麦克风',
   })
 })

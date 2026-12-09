@@ -159,6 +159,10 @@ export function Shell() {
     let active = true;
     void getPref('localdm.wallpaper.uri').then((uri) => {
       if (!active || !uri) return;
+      if (Platform.OS === 'web') {
+        setWallpaperUri(uri);
+        return;
+      }
       const wallpaper = new File(uri);
       if (wallpaper.exists) {
         setWallpaperUri(uri);
@@ -224,6 +228,11 @@ export function Shell() {
       if (result.canceled || !result.assets[0]) return;
 
       const asset = result.assets[0];
+      if (Platform.OS === 'web') {
+        await setPref('localdm.wallpaper.uri', asset.uri);
+        setWallpaperUri(asset.uri);
+        return;
+      }
       const extension =
         asset.fileName?.match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase() ??
         asset.uri.match(/\.([a-zA-Z0-9]+)(?:$|\?)/)?.[1]?.toLowerCase() ??
@@ -257,6 +266,11 @@ export function Shell() {
     setWallpaperError(null);
     setWallpaperBusy(true);
     try {
+      if (Platform.OS === 'web') {
+        await removePref('localdm.wallpaper.uri');
+        setWallpaperUri(null);
+        return;
+      }
       const previous = new File(wallpaperUri);
       await removePref('localdm.wallpaper.uri');
       setWallpaperUri(null);
@@ -538,6 +552,9 @@ export function Shell() {
         pointerEvents={chromeHidden ? 'none' : 'box-none'}
       >
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`当前角色 ${roleName}，点击管理座位`}
+          hitSlop={{ top: 6, bottom: 6, left: 5, right: 5 }}
           onPress={() => {
             playSfx('tap');
             app.roleSheetOpen = true;
@@ -557,6 +574,9 @@ export function Shell() {
         {app.isAdmin ? (
           <Pressable
             testID="admin-devices-pill-btn"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: devicesOpen }}
+            hitSlop={{ top: 6, bottom: 6, left: 5, right: 5 }}
             onPress={() => {
               playSfx('tap');
               setDevicesOpen((v) => !v);
@@ -595,6 +615,7 @@ export function Shell() {
             accessibilityRole="button"
             accessibilityState={{ expanded: app.phaseSheetOpen }}
             accessibilityLabel={app.online ? '查看环节' : '正在重连，点击重试'}
+            hitSlop={{ top: 6, bottom: 6, left: 5, right: 5 }}
             onPress={() => {
               playSfx('tap');
               if (!app.online) {
@@ -665,6 +686,8 @@ export function Shell() {
             const isOnline = connState === 'online' || isReconn;
             return (
               <Pressable
+                accessibilityRole="button"
+                hitSlop={{ top: 6, bottom: 6, left: 5, right: 5 }}
                 onPress={() => {
                   playSfx('tap');
                   if (!app.online) void app.refreshNow();
@@ -753,6 +776,10 @@ export function Shell() {
               </Text>
               {app.hostSpeaking ? (
                 <Pressable
+                  testID="shell-stop-speaking-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="停止播报"
+                  hitSlop={{ top: 11, bottom: 11, left: 10, right: 10 }}
                   onPress={() => app.stopSpeaking()}
                   style={[styles.stopBtn, { backgroundColor: palette.high }]}
                 >
@@ -1013,6 +1040,7 @@ function ToolButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
+      hitSlop={{ top: 6, bottom: 6, left: 5, right: 5 }}
       onPress={() => {
         playSfx('tap');
         onPress();
@@ -1121,6 +1149,7 @@ function BottomCapsule({
               testID={`tab-${tab.key}`}
               accessibilityRole="button"
               accessibilityLabel={tab.label}
+              accessibilityState={{ selected: on }}
               onLayout={onTabLayout(tab.key)}
               onPress={() => onSelect(tab.key)}
               style={({ pressed }) => [

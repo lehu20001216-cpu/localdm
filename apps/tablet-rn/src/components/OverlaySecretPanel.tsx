@@ -265,6 +265,8 @@ export function OverlaySecretPanel({
                 </Text>
                 <Pressable
                   testID="secret-code"
+                  accessibilityRole="button"
+                  accessibilityLabel={`输入${secondary?.title ?? '暗号'}，已输入 ${draftVal.length} 位`}
                   onPress={() => inputRef.current?.focus()}
                   style={styles.ovCodeRow}
                 >
@@ -350,6 +352,9 @@ export function OverlaySecretPanel({
 
             <Pressable
               testID="secret-submit-btn"
+              accessibilityRole="button"
+              accessibilityLabel="私密提交"
+              accessibilityState={{ disabled: !ready }}
               disabled={!ready}
               onPress={onSubmit}
               style={[
@@ -470,6 +475,9 @@ function OptionCard({
     >
       <Pressable
         testID={`secret-opt-press-${index}`}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ selected: picked }}
         onPress={onPress}
         style={[
           StyleSheet.absoluteFill,

@@ -1,9 +1,11 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -19,9 +21,11 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { GlassSurface } from '../components/GlassSurface';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { useKeyboardInset } from '../components/useKeyboardInset';
 import { AppState } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
 import { useAppReducedMotion } from '../theme/motion';
@@ -46,6 +50,7 @@ const MODE_OPTIONS: ReadonlyArray<{ value: ConnectMode; label: string }> = [
 const PLACEHOLDERS = ['192', '168', '1', '20', '5188'] as const;
 const ARIA_LABELS = ['地址第一段', '地址第二段', '地址第三段', '地址第四段', '端口'] as const;
 const MAX_LENGTHS = [3, 3, 3, 3, 5] as const;
+const DEFAULT_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /**
  * 平板连接电脑端界面（1:1 对齐 t1s1 横屏 / t1s2 竖屏改造稿）：
@@ -60,16 +65,41 @@ export function ConnectScreen({
   const app = useAppState();
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
+  const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
+  const keyboardInset = useKeyboardInset();
   const { width: winW, height: winH } = useWindowDimensions();
   const isPortrait = winW < 900 || winW < winH;
   const isWeb = Platform?.OS === 'web';
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (Platform?.OS !== 'android' || typeof Keyboard?.addListener !== 'function') return;
+    const show = Keyboard.addListener('keyboardDidShow', (e) => {
+      setAndroidKeyboardHeight(e?.endCoordinates?.height ?? 300);
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  const topPad = insets.top > 0 ? insets.top + 14 : 36;
+  const sideLeft = Math.max(36, insets.left + 20);
+  const sideRight = Math.max(36, insets.right + 20);
+  const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 24;
+  const safeW = Math.max(320, winW - insets.left - insets.right);
+  const safeH = Math.max(320, winH - insets.top - insets.bottom);
+  const baseW = isPortrait ? 820 : 1180;
+  const baseH = isPortrait ? 1180 : 820;
+  const stageOffX = insets.left + Math.max(0, (safeW - baseW) / 2);
+  const stageOffY = insets.top + Math.max(0, (safeH - baseH) / 2);
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraDenied =
     forceCameraUnavailable ||
     (permission != null && !permission.granted && !permission.canAskAgain);
 
-  const [mode, setMode] = useState<ConnectMode>(() => (cameraDenied ? 'nocam' : 'scan'));
+  const [mode, setMode] = useState<ConnectMode>(() => (cameraDenied ? 'nocam' : isWeb ? 'manual' : 'scan'));
   const [qrLocked, setQrLocked] = useState<boolean>(false);
   const [okAddress, setOkAddress] = useState<string | null>(null);
   const [segs, setSegs] = useState<string[]>(['', '', '', '', '']);
@@ -95,7 +125,7 @@ export function ConnectScreen({
   //   四角呼吸 t1Breathe 2.8s、扫光 t1Scan 2.4s（50% 下移到 290px）、
   //   锁定金光 t1Flash .65s forwards、收角 inset .55s cubic-bezier(.3,1.4,.45,1)、
   //   二维码浮出 opacity .35s + transform .5s cubic-bezier(.3,1.4,.45,1)。
-  const vfSize = isPortrait ? Math.min(460, winW - 96) : 440;
+  const vfSize = isPortrait ? Math.min(460, safeW - 96) : 440;
   const cornerInset = qrLocked ? 134 : 54;
   const [flashCount, setFlashCount] = useState(0);
   useEffect(() => {
@@ -242,39 +272,62 @@ export function ConnectScreen({
     void app.connect(normalized);
   };
 
-  // 基础基准画布：横屏 1180x820，竖屏 820x1180；更大平板窗口居中且无溢出
-  const baseW = isPortrait ? 820 : 1180;
-  const baseH = isPortrait ? 1180 : 820;
-  const stageOffX = Math.max(0, (winW - baseW) / 2);
-  const stageOffY = Math.max(0, (winH - baseH) / 2);
+  const vfTop = isPortrait
+    ? Math.max(topPad + 56, Math.round(stageOffY + 128))
+    : Math.max(topPad + 56, Math.round(stageOffY + 190));
 
   const vfStyle = isPortrait
     ? {
-        left: Math.round((winW - vfSize) / 2),
-        top: Math.round(stageOffY + 128),
+        left: Math.round(insets.left + (safeW - vfSize) / 2),
+        top: vfTop,
         width: vfSize,
         height: vfSize,
       }
     : {
-        left: Math.round(stageOffX + 92),
-        top: Math.round(stageOffY + 190),
+        left: Math.max(insets.left + 24, Math.round(stageOffX + 92)),
+        top: vfTop,
         width: vfSize,
         height: vfSize,
       };
 
+  const rawPanelTop = isPortrait
+    ? Math.max(vfTop + vfSize + 24, Math.round(stageOffY + 654))
+    : Math.max(topPad + 56, Math.round(stageOffY + 256));
+  const panelHeightEst = isPortrait ? 270 : 210;
+  const panelTop =
+    androidKeyboardHeight > 0
+      ? Math.max(topPad + 52, Math.min(rawPanelTop, winH - panelHeightEst - bottomPad))
+      : rawPanelTop;
+  const maxLiftUp = Math.max(0, panelTop - (topPad + 52));
+  const winHeight = winH;
+  const bottomClearance = bottomPad;
+  const cpanelLiftStyle = useAnimatedStyle(() => {
+    if (keyboardInset.value <= 0) {
+      return { transform: [{ translateY: 0 }] };
+    }
+    const availableBottom = winHeight - keyboardInset.value - bottomClearance;
+    const overlap = Math.max(0, panelTop + panelHeightEst - availableBottom);
+    const shift = Math.min(maxLiftUp, overlap);
+    return { transform: [{ translateY: -shift }] };
+  });
+
   const panelStyle = isPortrait
     ? {
-        left: Math.max(24, Math.round(stageOffX + 110)),
-        right: Math.max(24, Math.round(stageOffX + 110)),
-        top: Math.round(stageOffY + 654),
+        left: Math.max(insets.left + 24, Math.round(stageOffX + 110)),
+        right: Math.max(insets.right + 24, Math.round(winW - stageOffX - baseW + 110)),
+        top: panelTop,
         alignItems: 'center' as const,
       }
     : {
         left: Math.round(stageOffX + 596),
-        right: Math.max(36, Math.round(winW - stageOffX - 1180 + 84)),
-        top: Math.round(stageOffY + 256),
+        right: Math.max(sideRight, Math.round(winW - stageOffX - 1180 + 84)),
+        top: panelTop,
         alignItems: 'flex-start' as const,
       };
+
+  const stageMinHeight = isPortrait
+    ? Math.max(winH, Math.round(panelTop + panelHeightEst + bottomPad))
+    : Math.max(winH, Math.round(vfTop + vfSize + bottomPad));
 
   const cornerBorderColor = palette.brass;
   const okText = okAddress ? `已连上 ${okAddress}` : '已连上 192.168.1.20';
@@ -282,7 +335,7 @@ export function ConnectScreen({
   return (
     <View style={styles.root}>
       {/* 顶部模式切换分段控件 */}
-      <View style={styles.tbar}>
+      <View testID="connect-tbar" style={[styles.tbar, { top: topPad, left: sideLeft, right: sideRight }]}>
         <View style={{ flex: 1 }} />
         <SegmentedControl
           options={MODE_OPTIONS}
@@ -293,6 +346,12 @@ export function ConnectScreen({
         />
       </View>
 
+      <ScrollView
+        testID="connect-scroll"
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.scrollContent, { minHeight: stageMinHeight }]}
+      >
       {/* 左 / 上：取景框 */}
       <GlassSurface
         borderRadius={32}
@@ -350,6 +409,8 @@ export function ConnectScreen({
           app.showDemoMode ? (
             <Pressable
               testID="connect-vf-demo-scan"
+              accessibilityRole="button"
+              accessibilityLabel="模拟扫码连接"
               onPress={() => handleBarcode({ data: '192.168.1.20:5188' })}
               style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}
             >
@@ -412,8 +473,9 @@ export function ConnectScreen({
       </GlassSurface>
 
       {/* 右 / 下：分段 IP + 端口输入面板 */}
-      <View style={[styles.cpanel, panelStyle]}>
+      <Animated.View testID="connect-panel" style={[styles.cpanel, panelStyle, cpanelLiftStyle]}>
         <Pressable
+          accessibilityLabel="连上主持电脑"
           onPress={() => {
             const now = Date.now();
             if (now - titleTapCountRef.current.ts < 900) {
@@ -511,6 +573,10 @@ export function ConnectScreen({
 
           <Pressable
             testID="connect-submit-btn"
+            accessibilityRole="button"
+            accessibilityLabel={allFilled ? '连接主持电脑' : '自动发现并连接主持电脑'}
+            accessibilityState={{ disabled: busy }}
+            hitSlop={{ top: 3, bottom: 3, left: 4, right: 4 }}
             onPress={() => void handleManualConnect()}
             style={({ pressed }) => [
               styles.connBtn,
@@ -568,7 +634,8 @@ export function ConnectScreen({
             </Text>
           </GlassSurface>
         </MotionView>
-      </View>
+      </Animated.View>
+      </ScrollView>
     </View>
   );
 }
@@ -577,6 +644,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     overflow: 'hidden',
+  },
+  scrollContent: {
+    position: 'relative',
   },
   tbar: {
     position: 'absolute',
@@ -669,6 +739,7 @@ const styles = StyleSheet.create({
   },
   cpanel: {
     position: 'absolute',
+    zIndex: 6,
   },
   heading: {
     fontWeight: '400',

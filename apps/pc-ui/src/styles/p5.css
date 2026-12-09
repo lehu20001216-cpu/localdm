@@ -10,10 +10,8 @@
 .p5-settings { position: relative; width: 100%; height: 100%; min-height: 0; overflow: auto; color: var(--ink); background: transparent; }
 .p5-settings h1, .p5-settings h2, .p5-settings h3, .fy-qr-dialog h3 { line-height: 1.6; font-weight: inherit; }
 .p5-settings .p5-ch { font-size: var(--fs-12); font-weight: var(--weight-400); line-height: 1.6; letter-spacing: .26em; }
-#p5s3.sc-layer { position: absolute; z-index: 2; inset: var(--chrome-height) 0 0 0; color: var(--ink); background: var(--deep); }
-/* 圆形扩散切换时这一层变成绝对定位（设计稿 #p5s3 .sc-layer 的 inset:0 是画布坐标）。
- * app 的舞台在顶栏下面：绝对定位的包含块是 .app-main 的 padding box，不含顶栏那 52px，
- * 所以这里把上边锚到 --chrome-height，与非绝对定位时的落位一致（否则会盖住顶栏）。 */
+#p5s3.sc-layer { position: absolute; z-index: 2; inset: 0; overflow: auto; color: var(--ink); background: var(--deep); }
+/* 舞台位于 .app-main 内（已在顶栏下方），因此 .sc-layer 必须使用 inset: 0 与其余分类对齐。 */
 #p5s3.sc-layer[data-local="day"] { --bg:var(--day-bg); --deep:var(--day-deep); --glow:var(--day-glow); --panel:var(--day-panel); --high:var(--day-high); --ink:var(--text); --ink2:var(--day-ink2); --ink3:var(--day-ink3); --line:var(--day-line); --brass:var(--accent); --on-brass:var(--day-on-brass); --warn:var(--day-warn); }
 #p5s3.sc-layer[data-local="day"] .bgx { background:radial-gradient(60% 55% at 45% 36%,var(--glow),transparent 72%),repeating-linear-gradient(90deg,rgba(120,80,50,.05) 0 1px,transparent 1px 24px),linear-gradient(180deg,var(--bg),var(--deep)); }
 #p5s3.sc-layer.sc-under { z-index: 1; pointer-events: none; }
@@ -48,6 +46,9 @@
 #p5s5 .cta:hover { box-shadow:0 10px 28px -6px color-mix(in srgb,var(--brass) 85%,transparent),inset 0 1px 0 rgba(255,255,255,.35); }
 #p5s5 .p5-chk.running .p5-pbar { opacity: 1; }
 #p5s5 .p5-chk.running .p5-pbar i { width: 100%; }
+#p5s5 .p5-dpaths { margin: 8px 0 0; font-size: var(--fs-12); color: var(--ink3); word-break: break-all; }
+#p5s5 .p5-dfoot { flex-wrap: wrap; gap: 10px; }
+#p5s5 .p5-actions { flex-wrap: wrap; }
 #p5s6 .p5-phead:disabled { cursor: default; opacity: .7; }
 #p5s6 .p5-vbar button { font-family: var(--token-font-sans); height: 26px; padding: 0 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink2); font-size: var(--fs-12); display: inline-flex; align-items: center; justify-content: center; }
 #p5s6 .p5-vbar button.ok { background: color-mix(in srgb, var(--brass) 24%, transparent); color: var(--brass); }
@@ -109,3 +110,4 @@
 @media (prefers-reduced-motion: reduce) {
   .p5-settings *, .fy-qr-dialog * { animation-duration: var(--dur-120) !important; transition-duration: var(--dur-120) !important; }
 }
+.fy-shell[data-motion="off"] .p5-settings *, .fy-shell[data-motion="off"] .fy-qr-dialog * { animation-duration: var(--dur-120) !important; transition-duration: var(--dur-120) !important; }

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -5,7 +8,16 @@ import { ProductionShell } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
-afterEach(cleanup)
+const here = dirname(fileURLToPath(import.meta.url))
+const p3CssSource = readFileSync(resolve(here, './styles/p3.css'), 'utf8')
+const hostCssSource = readFileSync(resolve(here, './styles/ported/host.css'), 'utf8')
+const stageCssSource = readFileSync(resolve(here, './styles/ported/stage.css'), 'utf8')
+const libraryCssSource = readFileSync(resolve(here, './styles/ported/library.css'), 'utf8')
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 function makeSnapshot(): PcShellSnapshot {
   return {
@@ -42,6 +54,7 @@ function renderHost(snapshot: PcShellSnapshot) {
     getShellState: () => snapshot,
     subscribeShell: () => () => {},
     readShellState: async () => snapshot,
+    listLibrary: vi.fn(async () => []),
     dispose: () => {},
     command: vi.fn(async (request: PcActionRequest) => {
       sent.push(request)
@@ -91,7 +104,7 @@ describe('生产主持台 P3', () => {
     expect(document.querySelector('.p3-countdown-hero')).toHaveClass('is-warn')
   })
 
-  it('打开 28 环目录并为目标环节显示跳转确认', () => {
+  it('打开 28 环目录后明确呈只读预览，无禁用假按钮且支持 Light Dismiss 与点击推进自动收起', () => {
     const snapshot = makeSnapshot()
     const acts = [
       ['第一幕', ['开场介绍', '角色阅本', '搜证环节', '自由讨论', '集中推理', '幕间休息']],
@@ -110,16 +123,95 @@ describe('生产主持台 P3', () => {
         status: '',
       }
     }))
-    renderHost(snapshot)
+    snapshot.session.actions = [{ command: 'session.advance', label: '进入开场交流', enabled: true }]
+    const { sent } = renderHost(snapshot)
 
-    fireEvent.click(screen.getByRole('button', { name: /打开全剧目录/ }))
-    expect(screen.getByRole('region', { name: '全部环节目录' })).toBeVisible()
+    const pill = screen.getByRole('button', { name: /打开全剧目录/ })
+    fireEvent.click(pill)
+    const catalog = screen.getByRole('region', { name: '全部环节目录' })
+    expect(catalog).toBeVisible()
+    expect(within(catalog).getByText('全剧流程预览')).toBeVisible()
+    expect(within(catalog).queryByText('点击任意环节可跳转')).toBeNull()
     expect(screen.getAllByTestId('phase-directory-item')).toHaveLength(28)
     expect(screen.getByRole('button', { name: '第 1 环，开场介绍' })).toBeVisible()
     expect(document.querySelector('.fy-directory-act h3')).toHaveTextContent('第一幕')
-    fireEvent.click(screen.getByRole('button', { name: '第 15 环，搜证环节' }))
-    expect(screen.getByRole('dialog', { name: '跳到第 15 环' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '跳过去' })).toBeDisabled()
+
+    const node15 = screen.getByRole('button', { name: '第 15 环，搜证环节' })
+    fireEvent.click(node15)
+    const detail = screen.getByRole('dialog', { name: '第 15 环详情' })
+    expect(detail).toBeVisible()
+    expect(detail).toHaveTextContent('仅支持预览')
+    expect(screen.queryByRole('button', { name: '跳过去' })).toBeNull()
+
+    // 全局 Esc 先关内层详情弹窗并把焦点还给触发节点，再关目录并把焦点还给目录开关
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '第 15 环详情' })).toBeNull()
+    expect(node15).toHaveFocus()
+    expect(catalog).toHaveClass('open')
+
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(catalog).not.toHaveClass('open')
+    expect(pill).toHaveFocus()
+
+    // 点击目录外部区域（如舞台区）关闭目录和详情弹窗
+    fireEvent.click(pill)
+    fireEvent.click(node15)
+    expect(screen.getByTestId('catalog-jump')).toHaveClass('show')
+    fireEvent.pointerDown(document.querySelector('.fy-stage-wrap')!)
+    expect(screen.getByTestId('catalog-jump')).not.toHaveClass('show')
+    expect(catalog).not.toHaveClass('open')
+
+    // 点击底部主推进按钮（flow-cta）时立即收起目录和详情弹窗
+    fireEvent.click(pill)
+    fireEvent.click(node15)
+    fireEvent.click(screen.getByTestId('flow-cta'))
+    expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
+    expect(screen.getByTestId('catalog-jump')).not.toHaveClass('show')
+    expect(catalog).not.toHaveClass('open')
+  })
+
+  it('prefers-reduced-motion 下关闭态目录与弹窗保持不可见，且舞台滚动区与底部进度条隔离并保留 focus-visible', () => {
+    const reducedBlock = p3CssSource.slice(p3CssSource.indexOf('@media (prefers-reduced-motion: reduce)'))
+    expect(reducedBlock).not.toMatch(/\.fy-phase-directory\s*,\s*\.p3-jump-confirm\s*\{[^}]*opacity\s*:\s*1/s)
+    expect(reducedBlock).toMatch(/\.fy-phase-directory\.open,\s*\.p3-jump-confirm\.show\s*\{[^}]*opacity\s*:\s*1/s)
+
+    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-stage-wrap\s*\{[^}]*display:\s*flex;\s*flex-direction:\s*column/s)
+    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\):has\(\.fy-timeline:not\(\.is-reveal\)\)\s+\.fy-stage-wrap[^{]*\{[^}]*padding-bottom:\s*110px/s)
+    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-stage-scroll\s*\{[^}]*flex:\s*1 1 0;[^}]*width:\s*100%;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;[^}]*scrollbar-color:[^}]*mask-image:/s)
+    expect(p3CssSource).not.toMatch(/\.fy-stage-scroll\s*\{[^}]*width:\s*min\(660px/s)
+    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.script-stack\s*\{[^}]*max-width:\s*min\(720px,\s*calc\(100% - 64px\)\);[^}]*margin-inline:\s*auto/s)
+    expect(hostCssSource).not.toMatch(/left:\s*150px/)
+    expect(stageCssSource).not.toMatch(/left:\s*120px/)
+    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-stage-wrap\s*>\s*\.fy-host-status\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto/s)
+    expect(p3CssSource).toMatch(/\.dg-host\.fy-host:not\(\.is-prepared\)\s+\.fy-composer-dock\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto/s)
+    expect(p3CssSource).toMatch(/\.dg-host\.fy-host\s+\.fy-timeline\s*\{[^}]*z-index:\s*10/s)
+    expect(hostCssSource).toMatch(/\.dg\s+\.composer:has\(\.cmp-input:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
+    expect(libraryCssSource).toMatch(/\.p1-stage\s+\.edbox:has\(\.p1-edbox-input:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
+    expect(libraryCssSource).toMatch(/\.p1-stage:not\(\.is-empty\)\s+\.src-pill:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--brass\)/s)
+
+    vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+
+    const snapshot = makeSnapshot()
+    snapshot.session.phases = Array.from({ length: 12 }, (_, index) => ({
+      number: index + 1, title: `测试环节 ${index + 1}`, isCurrent: index === 0, isPast: false, status: '',
+    }))
+    renderHost(snapshot)
+
+    const catalog = screen.getByTestId('catalog')
+    const jump = screen.getByTestId('catalog-jump')
+    expect(catalog).not.toHaveClass('open')
+    expect(catalog).toHaveAttribute('aria-hidden', 'true')
+    expect(jump).not.toHaveClass('show')
+    expect(jump).toHaveAttribute('aria-hidden', 'true')
   })
 
   it('模型菜单用五档滑块更新思考档位', () => {
@@ -228,5 +320,205 @@ describe('生产主持台 P3', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '记录' }))
     expect(document.querySelector('.fy-log-m.is-fresh')).toHaveTextContent('流程已调整')
+  })
+
+  it('主舞台区按显式纵向轨道排布章节头、居中滚动阅读列、状态提示与输入区，且时间轴位于外部底栏', () => {
+    const snapshot = makeSnapshot()
+    snapshot.host.status = '已恢复《请将我深埋》进度至『开场说明』。'
+    snapshot.host.pendingCorrection = '请把「第一轮搜证」调整为「公开讨论」。'
+    snapshot.host.actions = [{ command: 'host.confirm-correction', label: '同意', enabled: true }]
+    snapshot.host.messages = [
+      { id: 'm1', author: 'DM', text: '旧旁白内容', speechState: 'Done', speechNote: '', canReplay: false },
+      { id: 'm2', author: '二号位', text: '我想查看大厅线索', speechState: 'Done', speechNote: '', canReplay: false },
+      { id: 'm3', author: 'DM', text: '大厅线索已准备好。', speechState: 'Done', speechNote: '', canReplay: true },
+    ]
+    renderHost(snapshot)
+
+    const hostRoot = document.querySelector('.fy-host')!
+    expect(hostRoot).toHaveClass('dg', 'dg-host')
+    expect(hostRoot).not.toHaveClass('is-prepared')
+
+    const stageWrap = document.querySelector('.fy-stage-wrap')!
+    const children = [...stageWrap.children]
+    const chapter = stageWrap.querySelector(':scope > .fy-chapter.phase')!
+    const propose = stageWrap.querySelector(':scope > .fy-propose')!
+    const scroll = stageWrap.querySelector(':scope > .fy-stage-scroll')!
+    const status = stageWrap.querySelector(':scope > .fy-host-status')!
+    const dock = stageWrap.querySelector(':scope > .fy-composer-dock')!
+
+    expect(chapter).toBeTruthy()
+    expect(propose).toBeTruthy()
+    expect(scroll).toBeTruthy()
+    expect(status).toHaveTextContent('已恢复《请将我深埋》进度至『开场说明』。')
+    expect(dock.querySelector('.composer')).toBeTruthy()
+    expect(scroll.querySelector('.script-stack > .script')).toBeTruthy()
+    expect(children.indexOf(chapter)).toBeLessThan(children.indexOf(propose))
+    expect(children.indexOf(propose)).toBeLessThan(children.indexOf(scroll))
+    expect(children.indexOf(scroll)).toBeLessThan(children.indexOf(status))
+    expect(children.indexOf(status)).toBeLessThan(children.indexOf(dock))
+    expect(stageWrap.querySelector('.fy-timeline')).toBeNull()
+    expect(document.querySelector('.main-wrap > .fy-timeline')).toBeTruthy()
+  })
+
+  it('听写完成后直接写入可编辑输入框，整理中禁用麦克风且取消/Esc 原子退出', async () => {
+    let snapshot = makeSnapshot()
+    snapshot.host.dictationAvailable = true
+    snapshot.host.dictationProcessing = true
+    snapshot.host.dictationPartial = '先去大厅搜证'
+    const listeners = new Set<() => void>()
+    const sent: PcActionRequest[] = []
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } },
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: vi.fn(async (request: PcActionRequest) => {
+        sent.push(request)
+        if (request.command === 'voice.cancel') {
+          snapshot = { ...snapshot, host: { ...snapshot.host, isListening: false, dictationProcessing: false, inputText: '' } }
+          listeners.forEach(fn => fn())
+        }
+        return { accepted: true, command: request.command }
+      }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    expect(document.querySelector('.composer .mic-btn')).toBeDisabled()
+
+    snapshot = {
+      ...snapshot,
+      host: { ...snapshot.host, dictationProcessing: false, inputText: '请打开大厅线索。' },
+    }
+    listeners.forEach(fn => fn())
+
+    const textarea = await screen.findByRole('textbox', { name: '主持输入' }) as HTMLTextAreaElement
+    await waitFor(() => expect(textarea.value).toBe('请打开大厅线索。'))
+    const dgState = document.querySelector('.fy-composer-dock > .dg-state')!
+    expect(dgState).toHaveClass('polished', 'is-dictating')
+    expect(dgState).not.toHaveClass('dict')
+
+    fireEvent.change(textarea, { target: { value: '请打开大厅线索，再发手机卡。' } })
+    expect(textarea.value).toBe('请打开大厅线索，再发手机卡。')
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(sent).toContainEqual({ command: 'voice.cancel', payload: {} }))
+    expect(dgState).not.toHaveClass('is-dictating')
+    expect(dgState).not.toHaveClass('polished')
+    expect(document.querySelectorAll('.cmp-txt .clean-ch')).toHaveLength(0)
+  })
+
+  it('窄窗抽屉保留揭晓真相与复盘操作，私密提交已揭晓按钮禁用，暂停态不锁顶栏控制', async () => {
+    const origMatchMedia = window.matchMedia
+    vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+      matches: query === '(max-width: 1100px)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    try {
+      const snapshot = makeSnapshot()
+      snapshot.session.actions = [
+        { command: 'session.reveal', label: '揭示真相', enabled: true },
+        { command: 'session.pause-resume', label: '恢复本局', enabled: true },
+      ]
+      snapshot.session.submissionProgress = [{
+        submissionId: 'sub-1', title: '密室口令', submittedCount: 6, requiredCount: 6,
+        allCollected: true, revealed: true, unlockMaterialIds: [],
+      }]
+      const { sent } = renderHost(snapshot)
+      fireEvent.click(screen.getByRole('button', { name: '展开场控抽屉' }))
+      const drawer = screen.getByRole('complementary', { name: '场控抽屉' })
+      expect(within(drawer).getByRole('button', { name: '揭示真相' })).toBeVisible()
+      expect(within(drawer).getByRole('button', { name: '该项已完成' })).toBeDisabled()
+
+      cleanup()
+      snapshot.session.state = 'Paused'
+      const paused = renderHost(snapshot)
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+      fireEvent.click(screen.getByRole('button', { name: '剧本库' }))
+      expect(paused.sent).toContainEqual({ command: 'window.close', payload: {} })
+      expect(paused.sent).toContainEqual({ command: 'nav.library', payload: {} })
+      void sent
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
+
+  it('支持可调字幕字号、chatWidth 宽度类、Ctrl 缩放快捷键及逐字动画封顶与标点防掉行首', async () => {
+    localStorage.setItem('localdm.pc.narrationSize', 'comfort')
+    const snapshot = makeSnapshot()
+    snapshot.setup.chatWidth = 'Wide'
+    snapshot.host.isSpeaking = true
+    snapshot.host.messages = [{
+      id: 'long-1',
+      author: 'DM',
+      text: '「第一句。」' + '甲'.repeat(240) + '。',
+      speechState: 'Speaking',
+      speechNote: '',
+      canReplay: false,
+    }]
+    const { sent } = renderHost(snapshot)
+
+    const hostEl = document.querySelector('.fy-host') as HTMLElement
+    expect(hostEl).toHaveClass('is-width-wide')
+    expect(hostEl.style.getPropertyValue('--narration-fs')).toBe('var(--fs-24)')
+
+    const spans = [...document.querySelectorAll('[data-testid="current-subtitle"] span:not(.fy-caret)')] as HTMLElement[]
+    const keeps = [...document.querySelectorAll('[data-testid="current-subtitle"] .ink-keep')] as HTMLElement[]
+    expect(keeps.some(k => k.textContent === '「第')).toBe(true)
+    expect(keeps.some(k => k.textContent === '句。」')).toBe(true)
+    expect(keeps.some(k => k.textContent === '甲。')).toBe(true)
+    const maxDelay = Math.max(...spans.map(s => parseFloat(s.style.animationDelay || '0')))
+    expect(maxDelay + 550).toBeLessThanOrEqual(2200)
+
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    fireEvent.click(screen.getByTestId('narration-size-theater'))
+    expect(hostEl.style.getPropertyValue('--narration-fs')).toBe('var(--fs-30)')
+    expect(localStorage.getItem('localdm.pc.narrationSize')).toBe('theater')
+
+    fireEvent.keyDown(window, { key: '=', ctrlKey: true })
+    await waitFor(() => expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1.1 } }))
+    fireEvent.keyDown(window, { key: '0', ctrlKey: true })
+    await waitFor(() => expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1 } }))
+    localStorage.removeItem('localdm.pc.narrationSize')
+  })
+
+  it('全站错误横幅支持手动关闭，平板扫码 seats 视图含关闭按钮且开始本局后关闭弹窗', async () => {
+    const snapshot = makeSnapshot()
+    snapshot.session.state = 'Prepared'
+    snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
+    snapshot.tablet = {
+      running: true, summary: '2 / 2', status: '已开', error: null, localUrl: 'http://127.0.0.1:5188',
+      joinedRoles: ['一号位', '二号位'],
+      roles: ['一号位', '二号位'].map(label => ({ label, admin: false, cards: [] })),
+      qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      devices: [],
+    }
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: vi.fn(async (request: PcActionRequest) => {
+        if (request.command === 'window.minimize') throw new Error('timeout')
+        return { accepted: true, command: request.command }
+      }),
+    } as unknown as WebView2Adapter
+    render(<ProductionShell adapter={adapter} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '最小化' }))
+    const errBanner = await screen.findByTestId('production-error')
+    expect(errBanner).toHaveTextContent('宿主响应超时')
+    fireEvent.click(screen.getByRole('button', { name: '关闭错误提示' }))
+    expect(screen.queryByTestId('production-error')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '平板扫码' }))
+    expect(screen.getByRole('button', { name: '关闭平板扫码' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '开始本局' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '平板扫码连接' })).toBeNull())
   })
 })

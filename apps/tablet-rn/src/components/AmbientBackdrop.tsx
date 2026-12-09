@@ -1,4 +1,3 @@
-import { Blur, Canvas, Group, Oval, vec } from '@shopify/react-native-skia';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect } from 'react';
@@ -10,6 +9,7 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
+import { AmbientBackdropSkia } from './AmbientBackdropSkia';
 import type { ExpoImageSource } from '../data/fakeAssets';
 import { useTheme } from '../theme/ThemeContext';
 import { safeCancelAnimation, useAppReducedMotion } from '../theme/motion';
@@ -158,23 +158,18 @@ export function AmbientBackdrop({
               />
             </>
           ) : (
-            <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <Group origin={vec(230, 140)} transform={skiaT1}>
-                <Oval x={-80} y={-120} width={620} height={520} color={palette.blobA} opacity={0.55}>
-                  <Blur blur={80} mode="decal" />
-                </Oval>
-              </Group>
-              <Group origin={vec(blob2X + 260, blob2Y + 230)} transform={skiaT2}>
-                <Oval x={blob2X} y={blob2Y} width={520} height={460} color={palette.blobB} opacity={0.55}>
-                  <Blur blur={80} mode="decal" />
-                </Oval>
-              </Group>
-              <Group origin={vec(blob3X + 190, blob3Y + 190)} transform={skiaT3}>
-                <Oval x={blob3X} y={blob3Y} width={380} height={380} color={palette.blobC} opacity={0.55}>
-                  <Blur blur={80} mode="decal" />
-                </Oval>
-              </Group>
-            </Canvas>
+            <AmbientBackdropSkia
+              blobA={palette.blobA}
+              blobB={palette.blobB}
+              blobC={palette.blobC}
+              blob2X={blob2X}
+              blob2Y={blob2Y}
+              blob3X={blob3X}
+              blob3Y={blob3Y}
+              skiaT1={skiaT1}
+              skiaT2={skiaT2}
+              skiaT3={skiaT3}
+            />
           )}
           {ambientSource ? (
             <Image

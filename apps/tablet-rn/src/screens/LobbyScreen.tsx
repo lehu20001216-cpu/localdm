@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as RN from 'react-native';
 import {
   PanResponder,
@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { DevicesPopover } from '../components/DevicesPopover';
 import { GlassSurface } from '../components/GlassSurface';
 import { useAppState } from '../data/AppStateContext';
@@ -27,6 +28,7 @@ import { designTransition } from '../theme/designAnimation';
 const Platform = (RN as { Platform?: { OS?: string } }).Platform;
 
 const CN_ORD = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'] as const;
+const DEFAULT_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
 const COVER_GRADIENTS: ReadonlyArray<readonly [string, string]> = [
   [APP_COLORS.tint4B3A78, APP_COLORS.tint1A1230],
@@ -42,6 +44,7 @@ export function LobbyScreen() {
   const app = useAppState();
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
+  const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
   const { width: winW, height: winH } = useWindowDimensions();
   const isPortrait = winW < 900 || winW < winH;
   const isWeb = Platform?.OS === 'web';
@@ -212,9 +215,17 @@ export function LobbyScreen() {
   const devices = app.catalog.devices ?? [];
   const onlineCount = devices.filter((d) => d.online !== false).length || devices.length;
   const sidePad = isPortrait ? 24 : 36;
-  const topPad = isPortrait ? 24 : 36;
-  const stageOffX = isPortrait ? Math.max(0, (winW - 820) / 2) : Math.max(0, (winW - 1180) / 2);
-  const stageOffY = isPortrait ? Math.max(0, (winH - 1180) / 2) : Math.max(0, (winH - 820) / 2);
+  const topPad = insets.top > 0 ? insets.top + 14 : isPortrait ? 24 : 36;
+  const sideLeft = Math.max(sidePad, insets.left + 16);
+  const sideRight = Math.max(sidePad, insets.right + 16);
+  const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 0;
+  const safeW = Math.max(320, winW - insets.left - insets.right);
+  const safeH = Math.max(320, winH - insets.top - insets.bottom);
+  const baseW = isPortrait ? 820 : 1180;
+  const baseH = isPortrait ? 1180 : 820;
+  const stageOffX = insets.left + Math.max(0, (safeW - baseW) / 2);
+  const stageOffY = insets.top + Math.max(0, (safeH - baseH) / 2);
+  const portraitCarouselTop = Math.max(topPad + 52, 96);
 
   const activeGradient = COVER_GRADIENTS[safeIdx % COVER_GRADIENTS.length]!;
   const ringBorderDeg = Math.round(holdProg * 360);
@@ -222,7 +233,7 @@ export function LobbyScreen() {
   return (
     <View style={styles.root}>
       {/* 顶栏 */}
-      <View style={[styles.tbar, { left: sidePad, right: sidePad, top: topPad }]}>
+      <View testID="lobby-tbar" style={[styles.tbar, { left: sideLeft, right: sideRight, top: topPad }]}>
         <GlassSurface borderRadius={999} style={styles.topPill}>
           <View style={styles.topPillInner}>
             <View style={[styles.dot, { backgroundColor: palette.brass }]} />
@@ -233,6 +244,9 @@ export function LobbyScreen() {
         </GlassSurface>
 
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="换电脑"
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
           onPress={() => {
             playSfx('tap');
             void app.disconnect();
@@ -251,6 +265,9 @@ export function LobbyScreen() {
 
         <Pressable
           testID="lobby-devices-btn"
+          accessibilityRole="button"
+          accessibilityState={{ expanded: devicesOpen }}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
           onPress={() => {
             playSfx('tap');
             setDevicesOpen((v) => !v);
@@ -276,7 +293,17 @@ export function LobbyScreen() {
 
       {/* 空状态 (t1s5) */}
       {packages.length === 0 ? (
-        <View style={styles.emptyRoot}>
+        <View
+          style={[
+            styles.emptyRoot,
+            {
+              paddingTop: insets.top > 0 ? topPad + 40 : 24,
+              paddingBottom: bottomPad,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
+        >
           <View style={styles.stackWrap}>
             {[
               {
@@ -330,6 +357,9 @@ export function LobbyScreen() {
 
           <Pressable
             testID="lobby-refresh-btn"
+            accessibilityRole="button"
+            accessibilityLabel="刷新剧本列表"
+            accessibilityState={{ disabled: loading }}
             onPress={() => void refreshPackages()}
             disabled={loading}
           >
@@ -382,8 +412,8 @@ export function LobbyScreen() {
                 style={[
                   styles.carouselBox,
                   isPortrait
-                    ? { left: Math.round((winW - 624) / 2), top: 96, width: 624, height: 480 }
-                    : { left: stageOffX + 32, top: stageOffY + 128, width: 624, height: 560 },
+                    ? { left: Math.round(insets.left + (safeW - 624) / 2), top: portraitCarouselTop, width: 624, height: 480 }
+                    : { left: stageOffX + 32, top: Math.max(topPad + 52, stageOffY + 128), width: 624, height: 560 },
                   isWeb
                     ? ({
                         WebkitMaskImage:
@@ -411,6 +441,9 @@ export function LobbyScreen() {
                     <MotionPressable
                       key={pkg.id}
                       testID={`lobby-cover-${i}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${pkg.title}，${pkg.playerCount || pkg.roles?.length || 6} 人`}
+                      accessibilityState={{ selected: isActive }}
                       onPress={() => {
                         if (openingPhase !== 'idle') return;
                         playSfx('tap');
@@ -479,8 +512,8 @@ export function LobbyScreen() {
                 style={[
                   styles.dotsRow,
                   isPortrait
-                    ? { left: 0, right: 0, top: 576 }
-                    : { left: stageOffX + 32, width: 624, bottom: stageOffY + 92 },
+                    ? { left: insets.left, right: insets.right, top: portraitCarouselTop + 480 }
+                    : { left: stageOffX + 32, width: 624, bottom: Math.max(bottomPad + 24, winH - (stageOffY + 728)) },
                 ]}
               >
                 {packages.map((pkg, i) => {
@@ -489,6 +522,10 @@ export function LobbyScreen() {
                     <Pressable
                       key={pkg.id}
                       testID={`lobby-dot-${i}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`切换到第 ${i + 1} 本剧本 ${pkg.title}`}
+                      accessibilityState={{ selected: on }}
+                      hitSlop={{ top: 18, bottom: 18, left: 6, right: 6 }}
                       onPress={() => {
                         playSfx('tap');
                         setActiveIndex(i);
@@ -510,11 +547,12 @@ export function LobbyScreen() {
                 style={[
                   styles.infoCol,
                   isPortrait
-                    ? { left: 48, right: 48, top: 616 }
+                    ? { left: Math.max(48, insets.left + 24), right: Math.max(48, insets.right + 24), top: portraitCarouselTop + 520, paddingBottom: bottomPad }
                     : {
                         left: stageOffX + 692,
-                        right: Math.max(36, winW - stageOffX - 1180 + 54),
-                        top: stageOffY + 206,
+                        right: Math.max(sideRight, winW - stageOffX - 1180 + 54),
+                        top: Math.max(topPad + 52, stageOffY + 206),
+                        paddingBottom: bottomPad,
                       },
                 ]}
               >
@@ -559,6 +597,9 @@ export function LobbyScreen() {
                 {app.isAdmin ? (
                   <Pressable
                     testID="lobby-hold-open"
+                    accessibilityRole="button"
+                    accessibilityLabel="按住选定，开始选角"
+                    accessibilityState={{ disabled: busy }}
                     disabled={busy}
                     onPressIn={startHoldSelect}
                     onPressOut={cancelHoldSelect}
@@ -646,7 +687,18 @@ export function LobbyScreen() {
 
           {/* 淡出后进入「等其他平板」呼吸等待 */}
           {openingPhase === 'waiting' ? (
-            <View style={[StyleSheet.absoluteFill, styles.waitStage]}>
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                styles.waitStage,
+                {
+                  paddingTop: topPad,
+                  paddingBottom: bottomPad,
+                  paddingLeft: sideLeft,
+                  paddingRight: sideRight,
+                },
+              ]}
+            >
               <View style={styles.orbBox}>
                 {[0, 1].map((idx) => {
                   return (

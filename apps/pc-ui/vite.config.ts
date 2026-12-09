@@ -28,6 +28,14 @@ function woff2OnlyFonts() {
 
 export default defineConfig({
   base: './',
+  server: {
+    proxy: {
+      '/audio': {
+        target: `http://127.0.0.1:${process.env.LOCALDM_PC_WS_PORT || '5189'}`,
+        changeOrigin: false,
+      },
+    },
+  },
   plugins: [
     react(),
     tailwind(),

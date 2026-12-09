@@ -117,6 +117,10 @@ export function NotebookPanel() {
             </View>
             <Pressable
               testID="notebook-submit"
+              accessibilityRole="button"
+              accessibilityLabel="记下笔记"
+              accessibilityState={{ disabled: !hasText }}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               disabled={!hasText}
               onPress={handleSubmit}
               style={[
@@ -177,8 +181,7 @@ export function NotebookPanel() {
                         testID={newNoteId === entry.id ? 'notebook-note-drop' : undefined}
                         style={newNoteId === entry.id ? noteDropMotion : null}
                       >
-                        <Pressable
-                          onLongPress={() => setConfirmDeleteId(entry.id)}
+                        <View
                           style={[
                             styles.ncard,
                             {
@@ -187,19 +190,29 @@ export function NotebookPanel() {
                             },
                           ]}
                         >
-                          {entry.quote ? (
-                            <Text style={[styles.noteQuote, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                              {entry.quote}
-                            </Text>
-                          ) : null}
-                          {entry.text ? (
-                            <Text style={[styles.noteText, { color: palette.ink, fontFamily: FONT.sans }]}>
-                              {entry.text}
-                            </Text>
-                          ) : null}
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`笔记第 ${entry.page} 页${entry.text ? `，${entry.text}` : ''}，长按可删除`}
+                            onLongPress={() => setConfirmDeleteId(entry.id)}
+                          >
+                            {entry.quote ? (
+                              <Text style={[styles.noteQuote, { color: palette.ink2, fontFamily: FONT.sans }]}>
+                                {entry.quote}
+                              </Text>
+                            ) : null}
+                            {entry.text ? (
+                              <Text style={[styles.noteText, { color: palette.ink, fontFamily: FONT.sans }]}>
+                                {entry.text}
+                              </Text>
+                            ) : null}
+                          </Pressable>
                           <View style={styles.ncardFoot}>
                             <Pressable
                               testID={`note-jump-${entry.id}`}
+                              accessibilityRole="button"
+                              accessibilityLabel={`跳转到第 ${entry.page} 页`}
+                              accessibilityState={{ selected: isFocused }}
+                              hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
                               onPress={() => {
                                 playSfx('done');
                                 if (app.section === 'manual') {
@@ -251,7 +264,7 @@ export function NotebookPanel() {
                               {formatNoteTime(entry.createdAt)}
                             </Text>
                           </View>
-                        </Pressable>
+                        </View>
                       </MotionView>
                     );
                   })}
@@ -273,6 +286,7 @@ export function NotebookPanel() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="取消删除"
+            hitSlop={{ top: 2, bottom: 2 }}
             onPress={() => setConfirmDeleteId(null)}
             style={[styles.dlgBtn, { borderColor: palette.line, borderWidth: 1 }]}
           >
@@ -281,6 +295,7 @@ export function NotebookPanel() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="确认删除"
+            hitSlop={{ top: 2, bottom: 2 }}
             onPress={() => {
               if (confirmDeleteId) app.readerNotes.removeEntry(confirmDeleteId);
               setConfirmDeleteId(null);

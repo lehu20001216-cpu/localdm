@@ -62,6 +62,7 @@ __pycache__/
 
 # 本机运行数据（含剧本包全文）
 /.appdata/
+/.dev-data/
 /.archify/
 /.playwright-mcp/
 

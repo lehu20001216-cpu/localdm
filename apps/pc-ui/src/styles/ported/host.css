@@ -26,7 +26,7 @@
 }
 
 /* ---------- 输入条（#p3s6 / #p4s3 / #p4s1 .composer 原文，去画布几何） ---------- */
-.dg .composer { left: 150px; width: 500px; bottom: 110px; border-radius: 999px; display: flex; align-items: center; padding: 0 6px 0 20px; gap: 8px; color: var(--ink3); font-size: 13px; }
+.dg .composer { position: relative; left: auto; right: auto; bottom: auto; width: min(500px, 100%); border-radius: 999px; display: flex; align-items: center; padding: 0 6px 0 20px; gap: 8px; color: var(--ink3); font-size: 13px; }
 .dg .composer > span { flex: 1; }
 .dg .composer .ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb,var(--ink) 7%,transparent); color: var(--ink2); }
 .dg .composer .send { background: var(--brass); color: var(--on-brass); }
@@ -34,15 +34,16 @@
    仅在听写态（.is-dictating）启用 #p4s1 原文（L2022）的 48px/26px 与高度过渡。 */
 /* 基准态（非听写态）恢复设计稿常态 .composer（500×46px, bottom:110px, border-radius:999px），避免被 design.generated.css 的 #p4s1 48px/560px 覆盖；
    用 :where(...) 保持 (0,2,0) 低权重，不盖掉 .is-logged / .has-speaker-queue / .is-narrow-drawer / .dict。 */
-.dg .composer:where(.dg-state:not(.is-dictating) > .composer) { left: 150px; width: 500px; bottom: 110px; border-radius: 999px; flex-direction: row; align-items: center; padding: 0 6px 0 20px; transition: none; }
-.dg .composer:where(.dg-host:not(.has-drawer) .dg-state:not(.is-dictating) > .composer) { height: 46px; }
+.dg .composer:where(.dg-state:not(.is-dictating) > .composer) { position: relative; left: auto; right: auto; bottom: auto; width: 100%; border-radius: 999px; flex-direction: row; align-items: center; padding: 0 6px 0 20px; transition: none; }
+.dg .composer:where(.dg-host:not(.has-drawer) .dg-state:not(.is-dictating) > .composer) { min-height: 46px; height: auto; }
 .dg.dg-state.is-dictating > .composer { flex-direction: column; align-items: stretch; justify-content: flex-end; padding: 0; height: 48px; border-radius: 26px; transition: height .48s cubic-bezier(.3,1.3,.45,1), border-color .35s, box-shadow .4s; }
 .dg.dg-state.is-dictating.dict > .composer { height: 104px; border-color: color-mix(in srgb,var(--brass) 45%,transparent); box-shadow: 0 20px 50px -18px rgba(0,0,0,.65), 0 0 0 1px color-mix(in srgb,var(--brass) 25%,transparent); }
+.dg.dg-state.is-dictating.polished > .composer { height: auto; min-height: 92px; border-color: color-mix(in srgb,var(--brass) 45%,transparent); box-shadow: 0 20px 50px -18px rgba(0,0,0,.65), 0 0 0 1px color-mix(in srgb,var(--brass) 25%,transparent); }
 /* 非听写态下，右栏 .ctrl 按钮（如「发地点甲的卡」）在暂停/恢复切换禁用态时不跑设计稿没有的 opacity 过渡。 */
 .dg-host:not(.is-dictating) .ctrl .ui-button:not(.fy-reveal-cta):not(.fy-vote-reveal-button) { transition: transform .28s cubic-bezier(.3,1.7,.5,1), background .2s, box-shadow .25s; }
 .dg-host .ctrl .ui-button.fy-reveal-cta { transition: none; }
 .dg .cmp-top { display: flex; align-items: center; gap: 10px; padding: 12px 18px 4px; min-height: 46px; opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .4s; pointer-events: none; }
-.dg.dict .cmp-top { opacity: 1; transform: none; pointer-events: auto; }
+.dg.dict .cmp-top, .dg.polished .cmp-top { opacity: 1; transform: none; pointer-events: auto; }
 .dg .cmp-txt { flex: 1; font-size: 15px; line-height: 1.5; color: var(--ink2); transition: filter .45s cubic-bezier(.2,.8,.2,1), opacity .4s, letter-spacing .45s, color .45s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dg .cmp-txt .tok { display: inline-block; opacity: 0; transform: translateY(5px); animation: p4TokIn .35s cubic-bezier(.2,.8,.2,1) forwards; margin-right: 4px; }
 .dg.polish .cmp-txt { filter: blur(7px); opacity: .28; letter-spacing: .14em; }
@@ -51,6 +52,7 @@
 .dg .cmp-tag { font-size: 11px; letter-spacing: .14em; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb,var(--brass) 16%,transparent); color: var(--brass); flex: none; }
 .dg .cmp-bot { height: 48px; display: flex; align-items: center; padding: 0 6px 0 20px; gap: 8px; flex: none; }
 .dg.dict .cmp-bot { padding: 0 8px 0 10px; }
+.dg.polished:not(.dict) > .composer > .cmp-bot { height: auto; min-height: 48px; padding: 4px 8px 6px 18px; }
 /* 非听写态：设计稿的 .composer 是扁的一行（span + .ic + .ic.send 直接做子元素），app 多了 .cmp-top/.cmp-bot 两层定位壳。
    场景级规则（如 .dg.is-narrow-drawer .composer、.dg.is-paused .composer）会把 align-items 收回 center，
    内层壳就会跟着收成内容宽，麦克风与发送按钮跑到输入条中间；所以非听写态把壳铺满并去掉自身内边距。
@@ -66,6 +68,7 @@
 .dg .cmp-dict-acts { display: none; flex: 1; align-items: center; gap: 12px; }
 .dg.dict .cmp-dict-acts { display: flex; }
 .dg .mic-btn { position: relative; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--brass); color: var(--on-brass); flex: none; }
+.dg .mic-btn:disabled { opacity: .45; cursor: not-allowed; }
 .dg .mic-btn::before, .dg .mic-btn::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 1.5px solid var(--brass); opacity: 0; pointer-events: none; }
 .dg.listen .mic-btn::before { animation: p4PulseRing 1.6s ease-out infinite; }
 .dg.listen .mic-btn::after { animation: p4PulseRing 1.6s .8s ease-out infinite; }
@@ -103,17 +106,22 @@
 }
 .dg .composer .cmp-input::placeholder { color: var(--ink3); }
 .dg .composer .cmp-input:focus-visible { outline: none; }
+.dg .composer:has(.cmp-input:focus-visible) {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
 /* 「填入听写结果」：设计稿在整理完成后自动发出，app 保留「人工确认后填入输入框」的既有交互。 */
 .dg .cmp-fill { height: 28px; padding: 0 12px; font-size: 12px; flex: none; }
+.dg .cmp-polished-hint { font-size: 12px; color: var(--ink3); }
 .dg .cmp-hint { position: absolute; left: 20px; bottom: -18px; font-size: 11px; color: var(--ink3); letter-spacing: .08em; }
 .dg.dict .cmp-hint { display: none; }
 
 /* ---------- 台词区（#p4s1 / #sB 的 .script .old .plr .who .now .voice 原文） ---------- */
 .dg .script { text-align: center; }
-.dg .old { color: var(--ink3); opacity: .55; font-size: 14px; margin: 0 0 10px; -webkit-mask: linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent); }
+.dg .old { color: var(--ink3); opacity: .55; font-size: 14px; margin: 0 0 10px; -webkit-mask: none; }
 .dg .plr { font-size: 15px; color: var(--ink2); margin: 0 0 22px; }
 .dg .who { color: var(--brass); margin-right: 8px; font-size: 13px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb,var(--brass) 14%,transparent); }
-.dg .now { font-size: 30px; line-height: 1.75; letter-spacing: .06em; margin: 0; min-height: 106px; text-wrap: balance; }
+.dg .now { font-size: var(--narration-fs, 20px); line-height: 1.75; letter-spacing: .06em; margin: 0; min-height: 106px; text-wrap: pretty; }
 /* 设计稿 #sB 的逐字墨水只作用于句内的字 span；app 的朗读光标 `.fy-caret` 是自己加的，不该吃这条动画。 */
 .dg .now span:not(.fy-caret) { display: inline-block; opacity: 0; filter: blur(8px); transform: translateY(6px); animation: b1pc_ink .55s cubic-bezier(.2,.8,.3,1) forwards; }
 .dg .now .hl { color: var(--brass); }
@@ -126,6 +134,7 @@
 /* app 补充：设计稿 p4 组的 .now 里 .hl 是一段普通行内文字（`#p4s1 .now .hl` 只改颜色），
    不该跟着逐字 span 变成不可断行的行内块，否则整句会在 .hl 两侧硬换行。 */
 .dg .now .hl { display: inline; }
+.dg .now .ink-keep { display: inline; font-weight: inherit; white-space: nowrap; }
 
 /* app 补充：测试与读屏要一个整句容器（设计稿的 .now 里只有逐字 span），它自己不再做浮现动画。 */
 .dg .now > span.is-current { display: inline; opacity: 1; filter: none; transform: none; animation: none; }

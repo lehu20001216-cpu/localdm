@@ -178,6 +178,9 @@ export function RoleSheet({
           </Text>
         </View>
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="换电脑"
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
           onPress={() => {
             playSfx('tap');
             onClose();
@@ -227,6 +230,16 @@ export function RoleSheet({
           ) : null}
           <Pressable
             testID="role-export-pdf"
+            accessibilityRole="button"
+            accessibilityLabel={
+              effectiveExpStatus === 'running'
+                ? '正在导出角色本 PDF'
+                : effectiveExpStatus === 'done'
+                  ? '已导出角色本 PDF'
+                  : '导出角色本 PDF'
+            }
+            accessibilityState={{ disabled: effectiveExpStatus === 'running' }}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             disabled={effectiveExpStatus === 'running'}
             onPress={() => void handleExportPdf()}
             style={[
@@ -281,6 +294,7 @@ export function RoleSheet({
           variant="warn"
           durationMs={1100}
           height={36}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
           borderRadius={999}
           externalProgress={undefined}
           onComplete={handleReleaseRole}

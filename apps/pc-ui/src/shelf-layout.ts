@@ -176,3 +176,40 @@ export function resolveShelfGridMove(
   }
   return best.index
 }
+
+export type VerticalTitleDensity = 'normal' | 'compact' | 'tight'
+
+/**
+ * 估算竖排书封标题的视觉字高单位（ASCII/数字在 vertical-rl 中按侧排半宽计，中文按全高计），
+ * 用于长书名与中英混排书名的字号/字距退让。
+ */
+export function getVerticalTitleDensity(title: string): VerticalTitleDensity {
+  let units = 0
+  for (const ch of title.trim()) {
+    units += /[\x20-\x7E]/.test(ch) ? 0.58 : 1
+  }
+  if (units > 9) return 'tight'
+  if (units > 6.5) return 'compact'
+  return 'normal'
+}
+
+/**
+ * 将中英数字混排书名中的连续 ASCII/数字片段（如 `K16-`）拆成不可在连字符处生硬劈断的片段。
+ */
+export function splitVerticalTitleTokens(title: string): Array<{ text: string; atomic: boolean }> {
+  const parts: Array<{ text: string; atomic: boolean }> = []
+  const pattern = /([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-?)/g
+  let lastIndex = 0
+  for (const match of title.matchAll(pattern)) {
+    const start = match.index ?? 0
+    if (start > lastIndex) {
+      parts.push({ text: title.slice(lastIndex, start), atomic: false })
+    }
+    parts.push({ text: match[0], atomic: true })
+    lastIndex = start + match[0].length
+  }
+  if (lastIndex < title.length) {
+    parts.push({ text: title.slice(lastIndex), atomic: false })
+  }
+  return parts.length ? parts : [{ text: title, atomic: false }]
+}

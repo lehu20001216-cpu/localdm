@@ -86,21 +86,29 @@ jest.mock('react-native', () => {
     Text: block,
     ScrollView,
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
-    Pressable: ({ children, onPress, onPressIn, onPressOut, disabled, accessibilityRole, accessibilityState }: {
+    Pressable: ({ children, onPress, onPressIn, onPressOut, disabled, accessibilityRole, accessibilityLabel, accessibilityState, hitSlop, testID }: {
       children: React.ReactNode;
       onPress?: () => void;
       onPressIn?: () => void;
       onPressOut?: () => void;
       disabled?: boolean;
       accessibilityRole?: string;
-      accessibilityState?: { selected?: boolean };
+      accessibilityLabel?: string;
+      accessibilityState?: { selected?: boolean; checked?: boolean; disabled?: boolean };
+      hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
+      testID?: string;
     }) => React.createElement('button', {
       onClick: onPress,
       onPointerDown: onPressIn,
       onPointerUp: onPressOut,
       disabled,
       role: accessibilityRole,
+      'aria-label': accessibilityLabel,
       'aria-selected': accessibilityState?.selected,
+      'aria-checked': accessibilityState?.checked,
+      'aria-disabled': accessibilityState?.disabled,
+      'data-testid': testID,
+      'data-hitslop': hitSlop !== undefined ? JSON.stringify(hitSlop) : undefined,
     }, children),
   };
 });
@@ -391,4 +399,29 @@ test('有投票时玩家默认进入匿名投票，按住投出才提交', async
   expect(mockApp.submitVote).toHaveBeenCalledWith('r1');
   expect(container.textContent).toContain('投票已提交');
   restoreRafTimers();
+});
+
+test('PhaseSheet 分页胶囊与 t7s5 分段器具备 ≥44pt 垂直热区与完整无障碍语义', async () => {
+  mockApp.isAdmin = true;
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+
+  const roadmapTab = container.querySelector<HTMLButtonElement>('[data-testid="phase-tab-roadmap"]')!;
+  expect(roadmapTab.getAttribute('role')).toBe('tab');
+  expect(roadmapTab.getAttribute('aria-label')).toBe('全剧路线图');
+  const tabSlop = JSON.parse(roadmapTab.getAttribute('data-hitslop')!) as { top: number; bottom: number };
+  expect(32.8 + tabSlop.top + tabSlop.bottom).toBeGreaterThanOrEqual(44);
+
+  const advanceRow = container.querySelector<HTMLButtonElement>('[data-testid="phase-ctrl-Advance"]')!;
+  expect(advanceRow.getAttribute('role')).toBe('button');
+  expect(advanceRow.getAttribute('aria-label')).toContain('进入下一环');
+
+  await act(async () => advanceRow.click());
+  const seg = container.querySelector<HTMLElement>('[data-testid="t7-mode-seg"]')!;
+  expect(seg.style.height).toBe('38px');
+
+  const segAdvanceBtn = container.querySelector<HTMLButtonElement>('[data-testid="phase-ctrl-Advance"]')!;
+  expect(segAdvanceBtn.getAttribute('role')).toBe('button');
+  expect(segAdvanceBtn.getAttribute('aria-label')).toBe('推进环节');
+  const segSlop = JSON.parse(segAdvanceBtn.getAttribute('data-hitslop')!) as { top: number; bottom: number };
+  expect(32 + segSlop.top + segSlop.bottom).toBeGreaterThanOrEqual(44);
 });

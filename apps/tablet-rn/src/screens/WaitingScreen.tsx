@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -7,6 +7,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
   useAnimatedProps,
@@ -43,11 +44,13 @@ interface WaitingPeer {
 const PREP_CATEGORIES = ['角色本', '线索卡', '手册', '真相'] as const;
 const RING_R = 9;
 const RING_CIRC = 2 * Math.PI * RING_R; // ~56.55
+const DEFAULT_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
 export function WaitingScreen() {
   const app = useAppState();
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
+  const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
   const { width: winW } = useWindowDimensions();
   const isPortrait = winW < 900;
 
@@ -189,10 +192,13 @@ export function WaitingScreen() {
   }, [isPrepReady, preparing, reducedMotion]);
 
   const sidePad = isPortrait ? 24 : 36;
-  const topPad = isPortrait ? 24 : 36;
+  const topPad = insets.top > 0 ? insets.top + 14 : isPortrait ? 24 : 36;
+  const sideLeft = Math.max(sidePad, insets.left + 16);
+  const sideRight = Math.max(sidePad, insets.right + 16);
+  const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 0;
 
   if (preparing) {
-    const heroTop = isPrepReady ? 236 : 296;
+    const heroTop = Math.max(topPad + 64, isPrepReady ? 236 : 296);
     const sweepRule = designRuleFor('t1Sweep');
     const titleSweep = sweepRule
       ? designSweepAnimation(1.1, -0.1, {
@@ -207,8 +213,8 @@ export function WaitingScreen() {
       : null;
 
     return (
-      <View style={styles.root}>
-        <View style={[styles.t1Bar, { left: sidePad, right: sidePad, top: topPad, gap: 10 }]}>
+      <View testID="waiting-root" style={styles.root}>
+        <View testID="waiting-t1bar" style={[styles.t1Bar, { left: sideLeft, right: sideRight, top: topPad, gap: 10 }]}>
           <GlassSurface borderRadius={999} style={styles.connPill}>
             <View style={styles.connInner}>
               <MotionView style={[styles.connDot, { backgroundColor: palette.brass }, dotMotion]} />
@@ -217,7 +223,12 @@ export function WaitingScreen() {
               </Text>
             </View>
           </GlassSurface>
-          <Pressable onPress={() => { playSfx('tap'); void app.disconnect(); }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="换电脑"
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            onPress={() => { playSfx('tap'); void app.disconnect(); }}
+          >
             <GlassSurface borderRadius={999} style={styles.connPill}>
               <View style={styles.connInner}>
                 <Text style={[styles.connText, { color: palette.ink2, fontFamily: FONT.sans }]}>换电脑</Text>
@@ -226,7 +237,17 @@ export function WaitingScreen() {
           </Pressable>
         </View>
 
-        <View style={[styles.prepHero, { top: heroTop }]}>
+        <View
+          style={[
+            styles.prepHero,
+            {
+              top: heroTop,
+              left: Math.max(24, insets.left + 16),
+              right: Math.max(24, insets.right + 16),
+              paddingBottom: bottomPad,
+            },
+          ]}
+        >
           <Text style={[styles.kicker, { color: palette.brass, fontFamily: FONT.sans }]}>
             {isPrepReady ? '材料已齐' : '正在整理材料'}
           </Text>
@@ -267,6 +288,8 @@ export function WaitingScreen() {
 
           {isPrepReady ? (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="去选角色"
               onPress={() => {
                 playSfx('tap');
                 app.enterRolePick();
@@ -296,10 +319,14 @@ export function WaitingScreen() {
   }
 
   return (
-    <View style={styles.root}>
+    <View testID="waiting-root" style={styles.root}>
       {/* 左上连接小胶囊 */}
-      <View style={[styles.connWrap, { left: sidePad, top: topPad }]}>
+      <View testID="waiting-conn-wrap" style={[styles.connWrap, { left: sideLeft, top: topPad }]}>
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={app.online ? '已连主持电脑，点击切换换电脑选项' : `正在重连 ${app.serverAddress}`}
+          accessibilityState={{ expanded: confirmSwap }}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
           onPress={() => {
             playSfx('tap');
             setConfirmSwap((v) => !v);
@@ -322,6 +349,9 @@ export function WaitingScreen() {
         </Pressable>
         {confirmSwap ? (
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="换电脑"
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
             onPress={() => {
               playSfx('tap');
               void app.disconnect();
@@ -395,14 +425,25 @@ export function WaitingScreen() {
       </MotionView>
 
       {/* 等待标题 */}
-      <MotionView pointerEvents="none" style={[styles.msgWrap, msgExitStyle]}>
+      <MotionView pointerEvents="none" style={[styles.msgWrap, { left: insets.left, right: insets.right }, msgExitStyle]}>
         <Text style={[styles.msgTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
           {app.online ? '等主持人打开剧本' : '正在连接主持电脑'}
         </Text>
       </MotionView>
 
       {/* 下方已连上同伴气泡 */}
-      <MotionView pointerEvents="none" style={[styles.peersWrap, msgExitStyle]}>
+      <MotionView
+        pointerEvents="none"
+        style={[
+          styles.peersWrap,
+          {
+            left: Math.max(24, insets.left + 16),
+            right: Math.max(24, insets.right + 16),
+            paddingBottom: bottomPad,
+          },
+          msgExitStyle,
+        ]}
+      >
         {shownPeers.map((peer) => (
           <PeerPill key={peer.id} peer={peer} reducedMotion={reducedMotion} />
         ))}
@@ -414,7 +455,14 @@ export function WaitingScreen() {
         pointerEvents={isOpened ? 'auto' : 'none'}
         style={[
           styles.bookReveal,
-          { opacity: isOpened ? 1 : 0, transform: [{ scale: isOpened ? 1 : 0.94 }] },
+          {
+            left: insets.left,
+            right: insets.right,
+            top: Math.max(topPad + 56, 260),
+            paddingBottom: bottomPad,
+            opacity: isOpened ? 1 : 0,
+            transform: [{ scale: isOpened ? 1 : 0.94 }],
+          },
           bookRevealMotion,
         ]}
       >
@@ -430,6 +478,8 @@ export function WaitingScreen() {
           </Text>
           <Pressable
             testID="waiting-go-pick-role"
+            accessibilityRole="button"
+            accessibilityLabel="去选角色"
             onPress={() => {
               playSfx('tap');
               setStoryOpened(false);

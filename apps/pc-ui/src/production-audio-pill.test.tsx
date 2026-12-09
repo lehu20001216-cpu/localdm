@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { AudioProgressPill } from './AudioProgressPill'
 import { ProductionShell } from './ProductionShell'
 import type { PcActionRequest, PcHostMessage, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -179,5 +180,108 @@ describe('生产主持台单行语音胶囊', () => {
       command: 'host.send',
       payload: { text: '照着念也行', modelId: 'claude/sonnet-5.5', effort: 'default' },
     })
+  })
+
+  it('capsule 态支持方向键与指针拖动跳转，且已过期胶囊仍保留移除按钮', () => {
+    const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
+    const onRemove = vi.fn()
+    render(
+      <AudioProgressPill
+        testId="capsule-seek"
+        ariaLabel="玩家原声"
+        title="甲的原声"
+        url="/audio/recording/rec-2"
+        durationSeconds={100}
+        presentation="capsule"
+        onRemove={onRemove}
+      />,
+    )
+
+    const pill = screen.getByTestId('capsule-seek')
+    const slider = within(pill).getByRole('slider', { name: '点击或拖动跳转播放位置' })
+    vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 200, bottom: 22, width: 200, height: 22, x: 0, y: 0, toJSON: () => ({}),
+    })
+
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    expect(slider).toHaveAttribute('aria-valuenow', '5')
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    expect(slider).toHaveAttribute('aria-valuenow', '0')
+
+    fireEvent.pointerDown(slider, { button: 0, clientX: 50, pointerId: 1 })
+    fireEvent.pointerMove(slider, { clientX: 100, pointerId: 1 })
+    fireEvent.pointerUp(slider, { pointerId: 1 })
+    expect(slider).toHaveAttribute('aria-valuenow', '50')
+    expect(play).toHaveBeenCalled()
+
+    const { rerender } = render(
+      <AudioProgressPill
+        testId="capsule-expired"
+        ariaLabel="已过期语音"
+        title="过期条"
+        presentation="capsule"
+        onRemove={onRemove}
+      />,
+    )
+    const expired = screen.getByTestId('capsule-expired')
+    fireEvent.click(within(expired).getByRole('button', { name: '移除这段语音' }))
+    expect(onRemove).toHaveBeenCalledOnce()
+    rerender(<></>)
+    play.mockRestore()
+  })
+
+  it('重播中点暂停不会误触发重播，且优先调用 onStopReplay', () => {
+    const onReplay = vi.fn()
+    const onStopReplay = vi.fn()
+    const { rerender } = render(
+      <AudioProgressPill
+        testId="replay-pill"
+        ariaLabel="主持语音"
+        title="主持语音"
+        presentation="capsule"
+        speaking
+        onReplay={onReplay}
+      />,
+    )
+    const pauseWithoutStop = within(screen.getByTestId('replay-pill')).getByRole('button', { name: '暂停这段语音' })
+    expect(pauseWithoutStop).toBeDisabled()
+    fireEvent.click(pauseWithoutStop)
+    expect(onReplay).not.toHaveBeenCalled()
+
+    rerender(
+      <AudioProgressPill
+        testId="replay-pill"
+        ariaLabel="主持语音"
+        title="主持语音"
+        presentation="capsule"
+        speaking
+        onReplay={onReplay}
+        onStopReplay={onStopReplay}
+      />,
+    )
+    const pauseWithStop = within(screen.getByTestId('replay-pill')).getByRole('button', { name: '暂停这段语音' })
+    expect(pauseWithStop).not.toBeDisabled()
+    fireEvent.click(pauseWithStop)
+    expect(onReplay).not.toHaveBeenCalled()
+    expect(onStopReplay).toHaveBeenCalledOnce()
+  })
+
+  it('linear / waveform 音频加载损坏态禁用点击并展示明确提示', async () => {
+    const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockRejectedValue(new Error('Decode error'))
+    render(
+      <AudioProgressPill
+        testId="broken-linear"
+        ariaLabel="试听语音"
+        title="刚录好的语音"
+        url="/audio/dictation/broken"
+        durationSeconds={5}
+      />,
+    )
+    const pill = screen.getByTestId('broken-linear')
+    fireEvent.click(within(pill).getByRole('button', { name: '播放这段语音' }))
+    expect(await within(pill).findByText('语音已过期或无法播放')).toBeVisible()
+    expect(within(pill).getByRole('button', { name: '语音已过期或无法播放' })).toBeDisabled()
+    expect(within(pill).getByRole('slider')).toBeDisabled()
+    play.mockRestore()
   })
 })

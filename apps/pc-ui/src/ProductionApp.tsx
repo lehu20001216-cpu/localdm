@@ -7,6 +7,7 @@ import logoUrl from './assets/paletale.ico?url'
 import { ProductionShell } from './ProductionShell'
 import { WebView2Adapter,requireWebView2Transport } from './webview2-adapter'
 import type { PcContext,PcLibraryRow,PcLibraryPreview } from './webview2-adapter'
+import { connectDevWebSocketBridge,resolveDevBridgeUrl } from './dev-ws-bridge'
 
 function requireContext():PcContext{
   const context=(window as unknown as {__paletaleContext?:PcContext}).__paletaleContext
@@ -44,9 +45,35 @@ function ReadOnlyLibrary(){
     </main></div></TooltipProvider>
 }
 
+function DevBridgeShell({bridgeUrl}:{bridgeUrl:string}){
+  const [adapter,setAdapter]=useState<WebView2Adapter|null>(null)
+  const [error,setError]=useState<string|null>(null)
+  const [attempt,setAttempt]=useState(0)
+  useEffect(()=>{
+    let cancelled=false
+    let cleanup:(()=>void)|undefined
+    setError(null)
+    setAdapter(null)
+    void connectDevWebSocketBridge(bridgeUrl).then(session=>{
+      if(cancelled){session.dispose();return}
+      const next=new WebView2Adapter(session.transport,session.context)
+      cleanup=()=>{next.dispose();session.dispose()}
+      setAdapter(next)
+    }).catch(()=>{
+      if(!cancelled)setError('无法连接本机 SIL 宿主 WebSocket Bridge，请确认 .NET 后端正在运行。')
+    })
+    return()=>{cancelled=true;cleanup?.()}
+  },[bridgeUrl,attempt])
+  if(error)return <div role="alert" style={{padding:24,display:'grid',gap:12,justifyItems:'start'}}><p>{error}</p><Button variant="secondary" onClick={()=>setAttempt(n=>n+1)}>重新连接</Button></div>
+  if(!adapter)return <p role="status" style={{padding:24}}>正在连接本机 .NET 主持台…</p>
+  return <ProductionShell adapter={adapter}/>
+}
+
 export function ProductionApp(){
   const [mode]=useState(()=>(window as unknown as {__paletaleMode?:string}).__paletaleMode)
+  const [bridgeUrl]=useState(()=>import.meta.env.DEV&&!(window as unknown as {chrome?:{webview?:unknown}}).chrome?.webview?resolveDevBridgeUrl():null)
   const [shellAdapter]=useState(()=>{if(mode!=='shell')return null;try{return new WebView2Adapter(requireWebView2Transport(),requireContext())}catch{return null}})
+  if(bridgeUrl)return <DevBridgeShell bridgeUrl={bridgeUrl}/>
   if(mode==='shell')return shellAdapter?<ProductionShell adapter={shellAdapter}/>:<p role="alert">未连接真实 Windows 宿主。</p>
   return <ReadOnlyLibrary/>
 }

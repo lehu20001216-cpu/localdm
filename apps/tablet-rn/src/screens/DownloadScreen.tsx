@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useMemo } from 'react';
+import React, { useContext, useEffect, useMemo } from 'react';
 import {
   Platform,
   Pressable,
@@ -8,6 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { GlassSurface } from '../components/GlassSurface';
 import { useAppState } from '../data/AppStateContext';
@@ -32,6 +33,8 @@ interface TrackCat {
   total: number;
   broken?: boolean;
 }
+
+const DEFAULT_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
 function formatMb(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
@@ -114,6 +117,7 @@ export function DownloadScreen() {
   const app = useAppState();
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
+  const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
   const { width: winW, height: winH } = useWindowDimensions();
   const isPortrait = winW < 900 || winW < winH;
   const isWeb = Platform?.OS === 'web';
@@ -241,10 +245,16 @@ export function DownloadScreen() {
     },
   ];
 
+  const topPad = insets.top > 0 ? insets.top + 14 : 0;
+  const sideLeft = Math.max(36, insets.left + 20);
+  const sideRight = Math.max(36, insets.right + 20);
+  const bottomPad = insets.bottom > 0 ? insets.bottom + 12 : 0;
+  const safeW = Math.max(320, winW - insets.left - insets.right);
+  const safeH = Math.max(320, winH - insets.top - insets.bottom);
   const baseW = isPortrait ? 820 : 1180;
   const baseH = isPortrait ? 1180 : 820;
-  const stageOffX = Math.max(0, (winW - baseW) / 2);
-  const stageOffY = Math.max(0, (winH - baseH) / 2);
+  const stageOffX = insets.left + Math.max(0, (safeW - baseW) / 2);
+  const stageOffY = insets.top + Math.max(0, (safeH - baseH) / 2);
 
   const shortageOk = shortageState === 'ok' || shortageState === 'done';
   const availMb = shortage
@@ -258,13 +268,26 @@ export function DownloadScreen() {
   const gapMb = Math.max(0, needMb - availMb);
 
   return (
-    <View style={styles.root}>
+    <View
+      testID="download-root"
+      style={[
+        styles.root,
+        isPortrait
+          ? {
+              paddingTop: topPad,
+              paddingBottom: bottomPad,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            }
+          : null,
+      ]}
+    >
       {/* 左侧中性原稿预览 */}
       <View
         style={
           isPortrait
             ? { alignSelf: 'center', marginTop: 48, marginBottom: 24, transform: [{ scale: 0.72 }] }
-            : { position: 'absolute', left: stageOffX + 108, top: stageOffY + 116 }
+            : { position: 'absolute', left: Math.max(sideLeft, stageOffX + 108), top: Math.max(topPad + 12, stageOffY + 116) }
         }
       >
         <ManuscriptPreview swept={isComplete} reducedMotion={reducedMotion} />
@@ -272,14 +295,16 @@ export function DownloadScreen() {
 
       {/* 右侧状态与进度面板 */}
       <View
+        testID="download-panel"
         style={
           isPortrait
             ? { paddingHorizontal: 48 }
             : {
                 position: 'absolute',
                 left: stageOffX + 564,
-                right: Math.max(36, winW - stageOffX - 1180 + 104),
-                top: stageOffY + 156,
+                right: Math.max(sideRight, winW - stageOffX - 1180 + 104),
+                top: Math.max(topPad + 12, stageOffY + 156),
+                paddingBottom: bottomPad,
               }
         }
       >
@@ -357,6 +382,8 @@ export function DownloadScreen() {
             <View style={styles.actionsRow}>
               <Pressable
                 testID="download-skip-btn"
+                accessibilityRole="button"
+                accessibilityLabel={isComplete ? '开始阅读' : '先进去看'}
                 onPress={() => {
                   playSfx('tap');
                   app.skipDownload();
@@ -521,6 +548,16 @@ export function DownloadScreen() {
             <View style={styles.actionsRow}>
               <Pressable
                 testID="download-recheck-btn"
+                accessibilityRole="button"
+                accessibilityLabel={
+                  shortageState === 'checking'
+                    ? '检查中'
+                    : shortageState === 'ok'
+                      ? '正在存入'
+                      : shortageState === 'done'
+                        ? '都存好了'
+                        : '清理后重新检查'
+                }
                 onPress={handleRecheckShortage}
                 style={[
                   styles.ctaBtn,
@@ -545,6 +582,8 @@ export function DownloadScreen() {
 
               <Pressable
                 testID="download-skip-btn"
+                accessibilityRole="button"
+                accessibilityLabel="连着电脑看"
                 onPress={() => {
                   playSfx('tap');
                   app.skipDownload();
@@ -701,6 +740,8 @@ export function DownloadScreen() {
             <View style={styles.actionsRow}>
               <Pressable
                 testID="download-retry-btn"
+                accessibilityRole="button"
+                accessibilityLabel={app.online ? (displayPct >= 60 ? '继续存入' : '续传中') : '重试'}
                 onPress={handleRetryOffline}
                 style={[
                   styles.ctaBtn,
@@ -719,6 +760,8 @@ export function DownloadScreen() {
 
               <Pressable
                 testID="download-skip-btn"
+                accessibilityRole="button"
+                accessibilityLabel="先看已存的"
                 onPress={() => {
                   playSfx('tap');
                   app.skipDownload();

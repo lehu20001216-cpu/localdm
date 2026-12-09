@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
@@ -244,5 +246,139 @@ describe('生产壳 PC 导入向导 p2', () => {
       expect(saveIndex).toBeGreaterThanOrEqual(0)
       expect(finishIndex).toBeGreaterThan(saveIndex)
     })
+  })
+
+  it('Groups 与 Flow 显式展示 readiness/status 阻塞说明并支持 blank-confirm 与流程编辑入口', async () => {
+    const groupsSnap = makeSnapshot('Groups')
+    groupsSnap.wizard!.status = '角色本数量超过当前人数'
+    groupsSnap.wizard!.readiness = '请将角色本减至 4 份以内'
+    groupsSnap.wizard!.actions = groupsSnap.wizard!.actions.map(a => a.command === 'wizard.next' ? { ...a, enabled: false } : a)
+    const { adapter: groupsAdapter } = createMockAdapter(groupsSnap)
+
+    render(<ProductionShell adapter={groupsAdapter} />)
+    expect(screen.getByTestId('wizard-blockers').classList.contains('warn')).toBe(true)
+    expect(screen.getByTestId('wizard-status').textContent).toBe('角色本数量超过当前人数')
+    expect(screen.getByTestId('wizard-readiness').textContent).toBe('请将角色本减至 4 份以内')
+
+    cleanup()
+
+    const flowSnap = makeSnapshot('Flow')
+    flowSnap.wizard!.status = '存在空白或纯插图文件'
+    flowSnap.wizard!.readiness = '需确认空白文件不入包后才能建包'
+    flowSnap.wizard!.hasBlankFiles = true
+    flowSnap.wizard!.blankFilesConfirmed = false
+    flowSnap.wizard!.actions = [
+      ...flowSnap.wizard!.actions.map(a => a.command === 'wizard.next' ? { ...a, enabled: false } : a),
+      { command: 'wizard.add-step', label: '添加环节', enabled: true },
+      { command: 'wizard.confirm-public', label: '确认公共层审核', enabled: true },
+    ]
+    flowSnap.wizard!.flow = [
+      { title: '阅读剧本', kind: '阅读', hint: '', editable: true, canDelete: true },
+    ]
+    const { adapter: flowAdapter, commands } = createMockAdapter(flowSnap)
+
+    render(<ProductionShell adapter={flowAdapter} />)
+    expect(screen.getByTestId('wizard-status').textContent).toBe('存在空白或纯插图文件')
+    expect(screen.getByTestId('wizard-readiness').textContent).toBe('需确认空白文件不入包后才能建包')
+
+    const checkbox = screen.getByTestId('wizard-blank-confirm').querySelector('input')!
+    fireEvent.click(checkbox)
+    fireEvent.click(screen.getByRole('button', { name: '添加环节' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认公共层审核' }))
+    fireEvent.click(screen.getByRole('button', { name: '删除阅读剧本' }))
+
+    await waitFor(() => {
+      expect(commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'blank-confirm', row: 0, column: 0, cell: 0, value: 'true' },
+      })
+      expect(commands).toContainEqual({ command: 'wizard.add-step', payload: {} })
+      expect(commands).toContainEqual({ command: 'wizard.confirm-public', payload: {} })
+      expect(commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'flow-delete', row: 0, column: 0, cell: 0, value: '' },
+      })
+    })
+  })
+
+  it('p2.css 将 .p2-wizard 层级降至 20 且向导内点击平板扫码正常弹出二维码弹窗', () => {
+    const p2Css = readFileSync(path.resolve(__dirname, 'styles/p2.css'), 'utf8')
+    const match = p2Css.match(/\.p2-wizard\{[^}]*z-index\s*:\s*(\d+)/)
+    expect(match).not.toBeNull()
+    expect(Number(match![1])).toBeLessThan(50)
+    expect(Number(match![1])).toBe(20)
+
+    const snapshot = makeSnapshot('Folder')
+    snapshot.tablet = {
+      running: true,
+      summary: '已加入 0 / 6',
+      status: '已开启',
+      error: null,
+      localUrl: 'http://127.0.0.1:5188/',
+      joinedRoles: [],
+      addresses: ['http://192.168.1.101:5188/'],
+      selectedAddress: 'http://192.168.1.101:5188/',
+      qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    }
+    const { adapter } = createMockAdapter(snapshot)
+    render(<ProductionShell adapter={adapter} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '平板扫码' }))
+    expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()
+  })
+
+  it('向导顶栏导航、窗口控制、Step 4 上一步、IME 回车防误提与菜单 Esc 关闭均生效', async () => {
+    const snapshot = makeSnapshot('Flow')
+    snapshot.wizard!.flow = [
+      {
+        title: '阅读剧本', kind: '阅读', hint: '', editable: true,
+        options: [{ value: 'Read', label: '阅读' }, { value: 'Discuss', label: '讨论' }],
+      },
+    ]
+    const { adapter, commands } = createMockAdapter(snapshot)
+    render(<ProductionShell adapter={adapter} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '主持' }))
+    fireEvent.click(screen.getByRole('button', { name: '最小化' }))
+    fireEvent.click(screen.getByRole('button', { name: '最大化或还原' }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+
+    await waitFor(() => {
+      expect(commands).toContainEqual({ command: 'nav.host', payload: {} })
+      expect(commands).toContainEqual({ command: 'window.minimize', payload: {} })
+      expect(commands).toContainEqual({ command: 'window.maximize', payload: {} })
+      expect(commands).toContainEqual({ command: 'window.close', payload: {} })
+    })
+
+    const titleInput = screen.getByLabelText('环节1标题') as HTMLInputElement
+    titleInput.focus()
+    fireEvent.change(titleInput, { target: { value: 'zhangs' } })
+    fireEvent.keyDown(titleInput, { key: 'Enter', isComposing: true })
+    expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-title')).toBe(false)
+
+    const kindTrigger = screen.getByRole('button', { name: '环节1类别' })
+    fireEvent.click(kindTrigger)
+    expect(kindTrigger.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(kindTrigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(kindTrigger)
+
+    cleanup()
+
+    const doneSnap = makeSnapshot('Done')
+    doneSnap.wizard!.actions = doneSnap.wizard!.actions.map(a => a.command === 'wizard.back' ? { ...a, enabled: false } : a)
+    doneSnap.wizard!.cards = [{
+      name: '线索卡', requiresGrant: true, flipped: false, roles: ['（开局时选）', '一号位'],
+      sheets: [{ name: '第 1 张卡版', rows: 2, columns: 2, mirrored: false, hasFace: true, cells: [{ label: '线索 01', present: true, recipient: '（开局时选）' }] }],
+    }]
+    const { adapter: doneAdapter } = createMockAdapter(doneSnap)
+    render(<ProductionShell adapter={doneAdapter} />)
+
+    const prevButton = screen.getByTestId('wizard-prev') as HTMLButtonElement
+    expect(prevButton.disabled).toBe(true)
+    fireEvent.click(screen.getByTestId('wizard-next'))
+    expect((screen.getByTestId('wizard-prev') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByTestId('wizard-prev'))
+    expect(screen.getByTestId('p2-stage').id).toBe('p2s4')
   })
 })

@@ -47,6 +47,7 @@ export interface HoldButtonProps {
   contentGap?: number;
   shadow?: boolean;
   testID?: string;
+  hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
 }
 
 /**
@@ -75,6 +76,7 @@ export function HoldButton({
   contentGap = 8,
   shadow = true,
   testID,
+  hitSlop,
 }: HoldButtonProps) {
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
@@ -264,6 +266,9 @@ export function HoldButton({
     <Pressable
       testID={testID}
       accessibilityRole="button"
+      accessibilityLabel={done && doneLabel ? doneLabel : label}
+      accessibilityState={{ disabled }}
+      hitSlop={hitSlop}
       disabled={disabled}
       onPressIn={startHold}
       onPressOut={stopHold}

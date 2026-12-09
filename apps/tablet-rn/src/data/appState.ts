@@ -695,10 +695,45 @@ export class AppState {
 
   async autoConnect(discover: typeof findLocalDm = findLocalDm): Promise<void> {
     const initialToken = this.connectToken;
-    const saved = await TabletApi.savedAddress();
+    let silProxyHost: string | null = null;
+    let queryServer: string | null = null;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const rawServer = params.get('server');
+        if (rawServer) {
+          const normalized = AppState.normalizeAddress(rawServer);
+          if (normalized) queryServer = normalized;
+        }
+        const host = window.location.hostname?.toLowerCase();
+        if ((host === '127.0.0.1' || host === 'localhost' || host === '[::1]') && typeof fetch === 'function') {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 800);
+          try {
+            const resp = await fetch(`${window.location.origin}/__dm_sil_config.json`, { signal: ctrl.signal });
+            if (resp.ok) {
+              const cfg = (await resp.json()) as { devProxy?: unknown };
+              if (cfg?.devProxy === true && window.location.host) {
+                TabletApi.enableWebDevProxyOrigin(window.location.origin);
+                silProxyHost = window.location.host;
+              }
+            }
+          } catch {
+            // 非代理模式（如纯 Expo Metro 或 Jest）忽略即可
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      } catch {
+        // ignore URL/probe errors
+      }
+      if (initialToken !== this.connectToken) return;
+    }
+
+    const explicitOrProxy = queryServer ?? (await TabletApi.savedAddress()) ?? silProxyHost;
     if (initialToken !== this.connectToken) return;
-    if (saved) {
-      const pending = this.connect(saved);
+    if (explicitOrProxy) {
+      const pending = this.connect(explicitOrProxy);
       const attemptToken = this.connectToken;
       await pending;
       if (attemptToken !== this.connectToken || this.online) return;

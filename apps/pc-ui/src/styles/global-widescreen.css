@@ -1,0 +1,157 @@
+/* 全站宽屏居中覆盖与深色剧场细滚动条 */
+
+/* ---------- 1. 全站统一深色剧场细滚动条 ---------- */
+html,
+body,
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink) 32%, transparent);
+}
+
+/* ---------- 2. 真相揭秘复盘条（覆盖 ported/reveal.css 固定左右边距） ---------- */
+.dg-host.dg.is-reveal .recap {
+  left: 50%;
+  right: auto;
+  width: min(920px, calc(100% - 320px));
+  transform: translateX(-50%);
+}
+
+@media (max-width: 720px) {
+  .dg-host.dg.is-reveal .recap {
+    left: 24px;
+    right: 120px;
+    width: auto;
+    transform: none;
+  }
+}
+
+/* ---------- 3. 导入向导提取文本页（去除 1152x720 左侧固定坐标） ---------- */
+.fy-wizard.is-extracting .fy-steps {
+  left: max(70px, calc(50% - 550px));
+  right: max(70px, calc(50% - 550px));
+}
+
+.fy-wizard.is-extracting .fy-wiz-grid {
+  left: 50%;
+  right: auto;
+  width: min(1240px, 100%);
+  transform: translateX(-50%);
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+
+.fy-wizard.is-extracting .fy-wiz-foot {
+  left: max(24px, calc(50% - 596px));
+  right: max(24px, calc(50% - 596px));
+}
+
+.fy-wizard.is-extracting .fy-extract {
+  display: grid;
+  grid-template-columns: 166px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 42px;
+  row-gap: 36px;
+  align-items: start;
+}
+
+.fy-wizard.is-extracting .fy-extract-title {
+  grid-column: 1 / -1;
+}
+
+.fy-wizard.is-extracting .fy-extract-source {
+  position: relative;
+  left: auto;
+  top: auto;
+  margin-left: 16px;
+  margin-top: 28px;
+}
+
+.fy-wizard.is-extracting .fy-extract-bins {
+  position: static;
+  left: auto;
+  right: auto;
+  top: auto;
+  width: 100%;
+}
+
+@media (max-width: 900px) {
+  .fy-wizard.is-extracting .fy-steps {
+    left: 40px;
+    right: 40px;
+  }
+
+  .fy-wizard.is-extracting .fy-wiz-grid {
+    left: 0;
+    right: 0;
+    width: auto;
+    transform: none;
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+
+  .fy-wizard.is-extracting .fy-wiz-foot {
+    left: 24px;
+    right: 24px;
+  }
+
+  .fy-wizard.is-extracting .fy-extract {
+    grid-template-columns: 142px minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .fy-wizard.is-extracting .fy-extract-source {
+    margin-left: 10px;
+    width: 132px;
+  }
+}
+
+@media (max-width: 720px) {
+  .fy-wizard.is-extracting .fy-steps {
+    left: 12px;
+    right: 12px;
+  }
+
+  .fy-wizard.is-extracting .fy-wiz-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fy-wizard.is-extracting .fy-wiz-foot {
+    left: auto;
+    right: auto;
+  }
+}
+
+/* ---------- 4. 匿名投票揭晓板与票型计数居中 ---------- */
+.fy-host .fy-vote-tally {
+  left: 50%;
+  width: min(420px, calc(100% - 48px));
+  transform: translateX(-50%);
+}
+
+@media (min-width: 961px) {
+  .fy-host.is-voting .fy-vote-board {
+    left: max(0px, calc((100% - 352px - 800px) / 2));
+  }
+
+  .fy-host.is-voting.is-narrow-drawer .fy-vote-board,
+  .fy-host.is-voting:not(.has-drawer) .fy-vote-board {
+    left: max(0px, calc((100% - 800px) / 2));
+  }
+}

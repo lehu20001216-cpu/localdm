@@ -24,6 +24,8 @@ export interface AudioProgressPillProps {
   presentation?: 'linear' | 'waveform' | 'capsule'
   /** 重播模式下的播放键动作。 */
   onReplay?: () => void
+  /** 重播模式下：停止当前朗读。 */
+  onStopReplay?: () => void
   /** 给了就显示右侧移除按钮。 */
   onRemove?: () => void
   testId?: string
@@ -48,12 +50,15 @@ export function AudioProgressPill({
   speaking = false,
   presentation = 'linear',
   onReplay,
+  onStopReplay,
   onRemove,
   testId,
   ariaLabel,
 }: AudioProgressPillProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const stopRef = useRef<() => void>(() => {})
+  const draggingRef = useRef(false)
+  const pointerSoughtRef = useRef(false)
   const [playing, setPlaying] = useState(false)
   const [current, setCurrent] = useState(0)
   const [measured, setMeasured] = useState(0)
@@ -140,7 +145,12 @@ export function AudioProgressPill({
   }, [])
 
   const toggle = useCallback(() => {
+    if (unavailable) return
     if (!url) {
+      if (speaking) {
+        onStopReplay?.()
+        return
+      }
       onReplay?.()
       return
     }
@@ -149,12 +159,17 @@ export function AudioProgressPill({
       return
     }
     start()
-  }, [url, playing, onReplay, start])
+  }, [unavailable, url, speaking, playing, onStopReplay, onReplay, start])
 
   const seekTo = useCallback(
     (ratio: number) => {
+      if (unavailable) return
       const element = audioRef.current
-      if (!element || duration <= 0) return
+      if (!element) return
+      if (duration <= 0) {
+        if (!playing) start()
+        return
+      }
       const target = Math.min(duration, Math.max(0, ratio) * duration)
       try {
         element.currentTime = target
@@ -164,16 +179,47 @@ export function AudioProgressPill({
       setCurrent(target)
       if (!playing) start()
     },
-    [duration, playing, start],
+    [duration, playing, start, unavailable],
   )
 
-  const onSeek = (event: React.MouseEvent<HTMLButtonElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect()
+  const seekFromClientX = (target: HTMLElement, clientX: number) => {
+    const rect = target.getBoundingClientRect()
     if (rect.width <= 0) return
-    seekTo((event.clientX - rect.left) / rect.width)
+    seekTo((clientX - rect.left) / rect.width)
+  }
+
+  const onSeek = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (unavailable) return
+    if (pointerSoughtRef.current) {
+      pointerSoughtRef.current = false
+      return
+    }
+    seekFromClientX(event.currentTarget, event.clientX)
+  }
+
+  const onSeekPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (unavailable || event.button !== 0) return
+    draggingRef.current = true
+    pointerSoughtRef.current = true
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    seekFromClientX(event.currentTarget, event.clientX)
+  }
+
+  const onSeekPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (!draggingRef.current || unavailable) return
+    seekFromClientX(event.currentTarget, event.clientX)
+  }
+
+  const onSeekPointerUp = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (!draggingRef.current) return
+    draggingRef.current = false
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
   }
 
   const onSeekKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (unavailable) return
     if (event.key === 'ArrowRight') {
       event.preventDefault()
       seekTo(fraction + 0.05)
@@ -187,6 +233,7 @@ export function AudioProgressPill({
   }
 
   const replaying = !url && speaking
+  const playDisabled = unavailable || (!url && !onReplay && !speaking) || (replaying && !onStopReplay)
   const capsule = presentation === 'capsule'
   const capsuleExpired = capsule && (unavailable || (!url && !onReplay)) && !playing && !replaying
   if (capsule && capsuleExpired) {
@@ -198,6 +245,11 @@ export function AudioProgressPill({
         </button>
         <i className="vc-dash" aria-hidden="true" />
         <span className="vc-exp-txt">语音已过期</span>
+        {onRemove ? (
+          <button type="button" className="vc-btn press" aria-label="移除这段语音" onClick={onRemove}>
+            <X size={12} />
+          </button>
+        ) : null}
         <span className="sr-only">{title}</span>
       </div>
     )
@@ -206,20 +258,59 @@ export function AudioProgressPill({
     const percent = Math.round(fraction * 100)
     return (
       <div className={'vc' + (playing || replaying ? ' playing' : '')} data-testid={testId} role="group" aria-label={ariaLabel}>
-        <button type="button" className="vc-btn press" aria-label={playing || replaying ? '暂停这段语音' : '播放这段语音'} onClick={toggle}>
+        <button
+          type="button"
+          className="vc-btn press"
+          aria-label={playing || replaying ? '暂停这段语音' : '播放这段语音'}
+          disabled={playDisabled}
+          onClick={toggle}
+        >
           {playing || replaying ? <Pause size={13} /> : <Play size={13} />}
         </button>
-        <span className="vc-bars" role="img" aria-label="语音声纹" style={{ '--prog': fraction } as React.CSSProperties}
-          onClick={url ? onSeek as unknown as React.MouseEventHandler<HTMLSpanElement> : undefined}>
-          <span className="vc-row base" aria-hidden="true">
-            {waveformHeights.map((height, index) => <i key={index} style={{ height: `${height}px` }} />)}
+        <span className="vc-bars" style={{ '--prog': fraction } as React.CSSProperties}>
+          <span
+            role="img"
+            aria-label="语音声纹"
+            style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+          >
+            <span className="vc-row base" aria-hidden="true">
+              {waveformHeights.map((height, index) => <i key={index} style={{ height: `${height}px` }} />)}
+            </span>
+            <span className="vc-row lit" aria-hidden="true">
+              {waveformHeights.map((height, index) => <i key={index} style={{ height: `${height}px` }} />)}
+            </span>
+            <i className="vc-beam" aria-hidden="true" />
           </span>
-          <span className="vc-row lit" aria-hidden="true">
-            {waveformHeights.map((height, index) => <i key={index} style={{ height: `${height}px` }} />)}
-          </span>
-          <i className="vc-beam" aria-hidden="true" />
+          {url ? (
+            <button
+              type="button"
+              role="slider"
+              aria-label="点击或拖动跳转播放位置"
+              aria-valuemin={0}
+              aria-valuemax={Math.round(duration)}
+              aria-valuenow={Math.round(current)}
+              aria-valuetext={`${clock(current)} / ${duration > 0 ? clock(duration) : '未知时长'}`}
+              disabled={unavailable}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                background: 'transparent',
+                border: 0,
+                padding: 0,
+                cursor: unavailable ? 'default' : 'pointer',
+              }}
+              onClick={onSeek}
+              onPointerDown={onSeekPointerDown}
+              onPointerMove={onSeekPointerMove}
+              onPointerUp={onSeekPointerUp}
+              onPointerCancel={onSeekPointerUp}
+              onKeyDown={onSeekKey}
+            />
+          ) : null}
         </span>
-        <span className="vc-tm" aria-live="polite">{`${clock(current)} / ${duration > 0 ? clock(duration) : '--:--'}`}</span>
+        <span className="vc-tm">{`${clock(current)} / ${duration > 0 ? clock(duration) : '--:--'}`}</span>
         {onRemove ? (
           <button type="button" className="vc-btn press" aria-label="移除这段语音" onClick={onRemove}>
             <X size={12} />
@@ -252,7 +343,12 @@ export function AudioProgressPill({
           aria-valuemax={Math.round(duration)}
           aria-valuenow={Math.round(current)}
           aria-valuetext={`${clock(current)} / ${duration > 0 ? clock(duration) : '未知时长'}`}
+          disabled={unavailable}
           onClick={onSeek}
+          onPointerDown={onSeekPointerDown}
+          onPointerMove={onSeekPointerMove}
+          onPointerUp={onSeekPointerUp}
+          onPointerCancel={onSeekPointerUp}
           onKeyDown={onSeekKey}
         />
       ) : null}
@@ -260,10 +356,11 @@ export function AudioProgressPill({
         <button
           type="button"
           className="fy-audio-pill-btn"
-          aria-label={playing || replaying ? '暂停这段语音' : '播放这段语音'}
+          aria-label={unavailable ? '语音已过期或无法播放' : playing || replaying ? '暂停这段语音' : '播放这段语音'}
+          disabled={playDisabled}
           onClick={toggle}
         >
-          {unavailable && presentation === 'waveform' ? <VolumeX size={13} /> : playing || replaying ? <Pause size={13} /> : <Play size={13} />}
+          {unavailable ? <VolumeX size={13} /> : playing || replaying ? <Pause size={13} /> : <Play size={13} />}
         </button>
         {presentation === 'waveform' && (
           <span className="fy-audio-pill-wave" role="img" aria-label="语音声纹">

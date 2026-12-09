@@ -470,8 +470,11 @@ html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-s
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
   transition: border-color .25s, color .25s;}
-.p1-stage:not(.is-empty) .src-wrap:hover .src-pill{border-color: color-mix(in srgb, var(--brass) 50%, transparent);
+.p1-stage:not(.is-empty) .src-wrap:hover .src-pill,
+.p1-stage:not(.is-empty) .src-pill:focus-visible{border-color: color-mix(in srgb, var(--brass) 50%, transparent);
   color: var(--ink);}
+.p1-stage:not(.is-empty) .src-pill:focus-visible{outline: 2px solid var(--brass);
+  outline-offset: 2px;}
 .p1-stage:not(.is-empty) .thumb-pop{position: absolute;
   left: 0;
   bottom: calc(100% + 10px);
@@ -484,7 +487,8 @@ html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-s
   transform: translateY(8px) scale(.94);
   transform-origin: 24px 100%;
   transition: opacity .24s cubic-bezier(.2, .8, .2, 1), transform .28s cubic-bezier(.3, 1.4, .45, 1);}
-.p1-stage:not(.is-empty) .src-wrap:hover .thumb-pop{opacity: 1;
+.p1-stage:not(.is-empty) .src-wrap:hover .thumb-pop,
+.p1-stage:not(.is-empty) .src-wrap:focus-within .thumb-pop{opacity: 1;
   transform: translateY(0) scale(1);}
 .p1-stage:not(.is-empty) .thumb-sheet{width: 100%;
   aspect-ratio: 4 / 3;
@@ -786,6 +790,10 @@ html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-s
   field-sizing: content;
 }
 .p1-stage .edbox .p1-edbox-input:focus { outline: none; }
+.p1-stage .edbox:has(.p1-edbox-input:focus-visible) {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
 
 /* 原件出处胶囊最多显示一个，多出来的用一颗小圆角计数（数据里可能有多页引用）。 */
 .p1-stage .p1-src-more { margin-left: 6px; font-size: 11px; color: var(--ink3); }
@@ -807,5 +815,23 @@ html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-s
 .p1-stage .loupe { position: absolute; }
 
 /* 真实书封（app 数据里有 coverUrl / accentColor 时用它，没有就回到设计稿的两色渐变）。 */
-.p1-stage .book[data-cover="image"] { background-image: var(--book-cover-image); background-size: cover; background-position: center; }
+.p1-stage .book[data-cover="image"] { background-image: var(--book-cover-image), linear-gradient(150deg, var(--c1), var(--c2)); background-size: cover; background-position: center; }
 .p1-stage .book[data-cover="accent"] { background-image: linear-gradient(150deg, var(--book-accent), var(--c2)); }
+
+/* P1-6 / P1-7：关闭态抽屉阻断指针、长标题截断不压按钮、抽屉内容区可滚不裁切、窄屏开抽屉隐去书架 */
+.p1-stage:not(.is-empty) .drawer { pointer-events: none; }
+.p1-stage:not(.is-empty).open .drawer { pointer-events: auto; }
+.p1-stage .dhead .title-box { overflow: hidden; }
+.p1-stage .dhead .title-box h3,
+.p1-stage .dhead .dmeta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p1-stage .drawer .tbody { overflow: hidden; min-height: 0; }
+.p1-stage .drawer .pane { overflow-y: auto; overflow-x: hidden; min-height: 0; scrollbar-width: thin; }
+.p1-stage .drawer .rgrid { max-height: 100%; overflow-y: auto; overflow-x: hidden; min-height: 0; align-content: start; scrollbar-width: thin; }
+.p1-stage .drawer .rdetail { overflow-y: auto; overflow-x: hidden; min-height: 0; scrollbar-width: thin; }
+.p1-stage .edbox .p1-edbox-input { overflow-y: auto; }
+.p1-stage .edtxt { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
+.p1-stage .p1-intro-error { margin: 8px 0 0; font-size: var(--fs-12); }
+.p1-stage:not(.is-empty) .book { overflow: hidden; }
+@media (max-width: 780px) {
+  .dg.p1-stage.open:not(.is-empty) .shelf { display: none; }
+}

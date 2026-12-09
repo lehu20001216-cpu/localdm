@@ -33,11 +33,55 @@ const sections: { id: Section; label: string; Icon: typeof UserRound }[] = [
   { id: 'prompts', label: '提示词', Icon: BookText },
 ]
 
-function P5Select({ id, label, value, options, onChange }: {
+const NARRATION_SIZE_KEY = 'localdm.pc.narrationSize'
+const NARRATION_SIZE_EVENT = 'localdm:narration-size'
+type NarrationSize = '16' | '20' | '24' | '30'
+const narrationSizeOptions: { value: NarrationSize; label: string }[] = [
+  { value: '16', label: '紧凑 16px' },
+  { value: '20', label: '标准 20px' },
+  { value: '24', label: '舒适 24px' },
+  { value: '30', label: '剧场 30px' },
+]
+const zoomOptions = [
+  { value: '0.8', label: '80%' },
+  { value: '1', label: '100%' },
+  { value: '1.25', label: '125%' },
+  { value: '1.5', label: '150%' },
+] as const
+
+function normalizeNarrationSize(raw: string | null): NarrationSize {
+  if (!raw) return '20'
+  const v = raw.trim().toLowerCase()
+  if (v === '16' || v === '16px' || v === 'compact') return '16'
+  if (v === '24' || v === '24px' || v === 'comfortable') return '24'
+  if (v === '30' || v === '30px' || v === 'theater') return '30'
+  return '20'
+}
+
+function readNarrationSize(): NarrationSize {
+  try {
+    return typeof window !== 'undefined' ? normalizeNarrationSize(window.localStorage.getItem(NARRATION_SIZE_KEY)) : '20'
+  } catch {
+    return '20'
+  }
+}
+
+function isModelVoiceSelected(v: PcSettingsInput): boolean {
+  return !!v.modelId && v.modelId !== 'none' && !!v.voiceId && v.voiceId !== 'none'
+}
+
+function hasValidNumbers(v: PcSettingsInput): boolean {
+  const vad = v.dictationVadSilenceMs ?? 700
+  return Number.isSafeInteger(v.contextTokens) && v.contextTokens >= 8192 && v.contextTokens <= 2000000 &&
+    Number.isSafeInteger(vad) && vad >= 300 && vad <= 3000
+}
+
+function P5Select({ id, label, value, options, disabled = false, onChange }: {
   id?: string
   label: string
   value: string
   options: { value: string; label: string; disabled?: boolean }[]
+  disabled?: boolean
   onChange: (value: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -115,12 +159,14 @@ function P5Select({ id, label, value, options, onChange }: {
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
+        disabled={disabled}
         onClick={() => {
+          if (disabled) return
           const next = !open
           setOpen(next)
           if (next) requestAnimationFrame(() => focusOption('selected'))
         }}
-        onKeyDown={handleTriggerKeyDown}
+        onKeyDown={event => { if (!disabled) handleTriggerKeyDown(event) }}
       >
         <span>{current?.label ?? value}</span><ChevronDown size={14} aria-hidden="true" />
       </button>
@@ -172,6 +218,7 @@ function P5Segmented<T extends string>({ label, value, options, onChange, testId
     const root = rootRef.current
     const active = root?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
     if (active) setIndicator({ left: active.offsetLeft, width: active.offsetWidth })
+    else setIndicator({ left: 0, width: 0 })
   }, [value, options.length])
 
   return (
@@ -228,6 +275,18 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
   const [openPrompts, setOpenPrompts] = useState<string[]>([])
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null)
   const copyTimerRef = useRef<number | null>(null)
+  const [narrationSize, setNarrationSize] = useState<NarrationSize>(readNarrationSize)
+  const [saveError, setSaveError] = useState('')
+  const [tabletError, setTabletError] = useState('')
+  const [holdAttemptKeys, setHoldAttemptKeys] = useState<Record<string, number>>({})
+  const fallbackNumTimerRef = useRef<number | null>(null)
+  const dirtyNumberRef = useRef<'contextTokens' | 'dictationVadSilenceMs' | null>(null)
+  const latestInputRef = useRef({ value, activeMic, setup, micOptions })
+  latestInputRef.current = { value, activeMic, setup, micOptions }
+  const flushNumberRef = useRef(flushNumber)
+  flushNumberRef.current = flushNumber
+  const runRef = useRef(run)
+  runRef.current = run
 
   const measuredOnce = useRef(false)
   useEffect(() => {
@@ -252,30 +311,54 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
     setLocalTheme(activeLightTheme ? 'day' : 'night')
   }, [activeLightTheme])
 
+  useEffect(() => {
+    const onExternalNarrationSize = () => setNarrationSize(readNarrationSize())
+    window.addEventListener(NARRATION_SIZE_EVENT, onExternalNarrationSize)
+    return () => window.removeEventListener(NARRATION_SIZE_EVENT, onExternalNarrationSize)
+  }, [])
+
   useEffect(() => () => {
     if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current)
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
     checkTimersRef.current.forEach(timer => window.clearTimeout(timer))
     underRef.current?.remove()
+    if (fallbackNumTimerRef.current !== null) {
+      window.clearTimeout(fallbackNumTimerRef.current)
+      fallbackNumTimerRef.current = null
+      const latest = latestInputRef.current
+      if (!isModelVoiceSelected(latest.value) && !latest.setup.busy && hasValidNumbers(latest.value)) {
+        const mic = latest.micOptions.includes(latest.value.dictationDevice ?? '') ? (latest.value.dictationDevice ?? '系统默认') : latest.activeMic
+        void runRef.current({ command: 'settings.save', payload: { ...latest.value, dictationDevice: mic } })
+      }
+    } else if (dirtyNumberRef.current !== null) {
+      flushNumberRef.current(dirtyNumberRef.current)
+    }
   }, [])
 
   const pageId = section === 'host' ? 'p5s2' : section === 'dictation' || section === 'appearance' ? 'p5s3' : section === 'tablet' ? 'p5s4' : section === 'diagnostics' ? 'p5s5' : 'p5s6'
   const isAppearance = section === 'appearance'
+  const availableModels = setup.models.filter(model => model.availability !== 'Unavailable')
+  const unavailableSelected = value.modelId && value.modelId !== 'none' && !availableModels.some(m => m.id === value.modelId)
+    ? setup.models.find(m => m.id === value.modelId)
+    : undefined
   const modelOptions = [
     { value: 'none', label: '未选择' },
-    ...setup.models.filter(model => model.availability !== 'Unavailable').map(model => ({ value: model.id, label: cleanLabel(model.label) })),
+    ...availableModels.map(model => ({ value: model.id, label: cleanLabel(model.label) })),
+    ...(value.modelId && value.modelId !== 'none' && !availableModels.some(m => m.id === value.modelId)
+      ? [{ value: value.modelId, label: `${unavailableSelected ? cleanLabel(unavailableSelected.label) : value.modelId}（当前不可用）`, disabled: true }]
+      : []),
   ]
   const voiceOptions = [
     { value: 'none', label: '未选择' },
     ...setup.voices.map(voice => ({ value: voice.id, label: voice.label })),
   ]
   const contextMin = 8192
-  const contextMax = Math.max(131072, Math.min(2000000, value.contextTokens))
+  const contextMax = 2000000
   const contextValue = Math.min(contextMax, Math.max(contextMin, value.contextTokens))
   const contextPct = `${((contextValue - contextMin) / (contextMax - contextMin)) * 100}%`
   const vadValue = value.dictationVadSilenceMs ?? 700
   const vadMin = 300
-  const vadMax = Math.max(1500, Math.min(3000, vadValue))
+  const vadMax = 3000
   const vadPct = `${((Math.min(vadMax, Math.max(vadMin, vadValue)) - vadMin) / (vadMax - vadMin)) * 100}%`
   // 设计稿 `#p5s3 .meters i` 的 `--mh` 是写死的 9/14/…/22px（关键帧 100% 的终点值）。
   // 这里同样写死设计稿值，真实电平只用于 `--mlevel` 的整体纵向缩放（满电平=1，几何与设计稿一致）；
@@ -284,18 +367,85 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
   const meterScale = Math.min(1, Math.max(0, micLevel / 100))
   const widthValue = value.chatWidth ?? 'Standard'
   const dictationMode = value.dictationMode ?? 'Vad'
-  const hasSelection = !!value.modelId && value.modelId !== 'none' && !!value.voiceId && value.voiceId !== 'none'
+  const activeZoom = zoomOptions.find(option => Math.abs(Number(option.value) - value.zoom) < 0.01)?.value ?? ''
+  const hasSelection = isModelVoiceSelected(value)
   const fallbackStatus = !hasSelection
-    ? '请先选择模型和音色，设置更改会自动生效并保存。'
+    ? '尚未选择模型或音色：常规外观、字幕与听写设置仍会自动保存。'
     : setup.status && setup.status !== '就绪' && setup.status !== '已就绪' ? setup.status : ''
   const roles = state.tablet?.roles ?? []
   const devices = state.tablet?.devices ?? []
   const promptItems = [
     { id: 'host', title: '主持开场与控场', path: 'prompts/host_system.md', text: setup.hostPrompt ?? '' },
     { id: 'flow', title: '流程推进与纠偏', path: 'prompts/phase_flow.md', text: setup.flowPrompt ?? '' },
-    { id: 'clue', title: '线索分发与播报', path: 'prompts/clue_dispatch.md', text: '' },
-    { id: 'reveal', title: '揭秘与复盘总结', path: 'prompts/reveal_recap.md', text: '' },
   ]
+
+  function saveDirect(next: PcSettingsInput) {
+    const mic = micOptions.includes(next.dictationDevice ?? '') ? (next.dictationDevice ?? '系统默认') : activeMic
+    void run({ command: 'settings.save', payload: { ...next, dictationDevice: mic } }).then(ok => {
+      setSaveError(ok ? '' : '设置未能保存到宿主，请检查状态后重试。')
+    })
+  }
+
+  function commitImmediate<K extends keyof PcSettingsInput>(key: K, nextVal: PcSettingsInput[K]) {
+    if (fallbackNumTimerRef.current !== null) {
+      window.clearTimeout(fallbackNumTimerRef.current)
+      fallbackNumTimerRef.current = null
+    }
+    dirtyNumberRef.current = null
+    const next = { ...latestInputRef.current.value, [key]: nextVal }
+    latestInputRef.current.value = next
+    setSaveError('')
+    updateImmediate(key, nextVal)
+    if (!isModelVoiceSelected(next) && !setup.busy && hasValidNumbers(next)) {
+      saveDirect(next)
+    }
+  }
+
+  function commitNumber(key: 'contextTokens' | 'dictationVadSilenceMs', nextVal: number) {
+    const next = { ...latestInputRef.current.value, [key]: nextVal }
+    latestInputRef.current.value = next
+    dirtyNumberRef.current = key
+    updateNumber(key, nextVal)
+    if (fallbackNumTimerRef.current !== null) {
+      window.clearTimeout(fallbackNumTimerRef.current)
+      fallbackNumTimerRef.current = null
+    }
+    if (!isModelVoiceSelected(next) && !setup.busy && hasValidNumbers(next)) {
+      fallbackNumTimerRef.current = window.setTimeout(() => {
+        fallbackNumTimerRef.current = null
+        dirtyNumberRef.current = null
+        saveDirect(latestInputRef.current.value)
+      }, 350)
+    }
+  }
+
+  function commitFlushNumber(key: 'contextTokens' | 'dictationVadSilenceMs') {
+    dirtyNumberRef.current = null
+    if (fallbackNumTimerRef.current !== null) {
+      window.clearTimeout(fallbackNumTimerRef.current)
+      fallbackNumTimerRef.current = null
+      const next = latestInputRef.current.value
+      if (!isModelVoiceSelected(next) && !setup.busy && hasValidNumbers(next)) {
+        saveDirect(next)
+      }
+    }
+    flushNumber(key)
+  }
+
+  function changeNarrationSize(nextSize: NarrationSize) {
+    setNarrationSize(nextSize)
+    try {
+      window.localStorage.setItem(NARRATION_SIZE_KEY, nextSize)
+    } catch { /* 忽略无持久化存储的环境 */ }
+    window.dispatchEvent(new Event(NARRATION_SIZE_EVENT))
+  }
+
+  function changeZoom(nextZoomValue: string) {
+    const nextZoom = Number(nextZoomValue)
+    if (!Number.isFinite(nextZoom)) return
+    void run({ command: 'window.zoom', payload: { zoom: nextZoom } })
+    commitImmediate('zoom', nextZoom)
+  }
 
   function spreadTheme(target: 'night' | 'day', event: ReactMouseEvent<HTMLButtonElement>) {
     if (target === localTheme) return
@@ -304,7 +454,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
     const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     if (!scene || reduced) {
       setLocalTheme(target)
-      updateImmediate('lightTheme', target === 'day')
+      commitImmediate('lightTheme', target === 'day')
       return
     }
     underRef.current?.remove()
@@ -321,7 +471,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
     const cx = (cr.left + cr.width / 2 - sr.left) / scale
     const cy = (cr.top + cr.height / 2 - sr.top) / scale
     setLocalTheme(target)
-    updateImmediate('lightTheme', target === 'day')
+    commitImmediate('lightTheme', target === 'day')
     scene.style.transition = 'none'
     scene.style.clipPath = `circle(0px at ${cx}px ${cy}px)`
     void scene.offsetWidth
@@ -342,9 +492,10 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
     if (voicePreviewing) {
       if (voiceTimerRef.current !== null) { window.clearTimeout(voiceTimerRef.current); voiceTimerRef.current = null }
       setVoicePreviewing(false)
+      void run({ command: 'voice.stop-reading', payload: {} })
       return
     }
-    if (!value.voiceId || value.voiceId === 'none' || setup.busy) return
+    if (!value.voiceId || value.voiceId === 'none' || setup.busy || state.host.isBusy) return
     void run({ command: 'settings.preview-selected-voice', payload: { text: value.voiceId } }).then(ok => {
       if (!ok) return
       setVoicePreviewing(true)
@@ -353,8 +504,16 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
     })
   }
 
-  function toggleTabletEdit(operation: 'device-admin' | 'grant' | 'release-role', row: number, column = 0, desired = true) {
-    void run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
+  function toggleTabletEdit(operation: 'device-admin' | 'grant' | 'release-role', row: number, column = 0, desired = true, deviceId?: string) {
+    setTabletError('')
+    void run({ command: 'tablet.edit', payload: { operation, row, column, desired } }).then(ok => {
+      if (!ok) {
+        if (operation === 'device-admin' && !desired && deviceId) {
+          setHoldAttemptKeys(prev => ({ ...prev, [deviceId]: (prev[deviceId] ?? 0) + 1 }))
+        }
+        setTabletError('平板操作未生效，请重试。')
+      }
+    })
   }
 
   const currentModel = setup.models.find(model => model.id === value.modelId && model.availability !== 'Unavailable')
@@ -364,11 +523,55 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
     if (checking) return
     const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     const rows = [
-      { name: 'OCR 文字识别', description: '扫描件与图片剧本提取', check: async () => ({ ok: !!setup.ocrPythonPath, detail: setup.ocrPythonPath ? '解释器路径已配置' : '未指定 OCR 解释器' }) },
-      { name: 'PDF 解析', description: '页码拆分与版面读取', check: async () => ({ ok: !!setup.mineruExecutable, detail: setup.mineruExecutable ? '文档工具路径已配置' : '未指定文档工具' }) },
-      { name: '语音合成', description: '主持人台词朗读通道', check: async () => ({ ok: await run({ command: 'settings.check-voices', payload: {} }) && setup.voices.length > 0, detail: setup.voices.length > 0 ? '可用音色已列出' : '未发现可用音色' }) },
-      { name: '听写', description: '本地语音转文字引擎', check: async () => ({ ok: await run({ command: 'settings.refresh-microphones', payload: {} }) && setup.dictationAvailable !== false, detail: setup.dictationAvailable === false ? '宿主报告当前不可用' : `${micOptions.length} 个麦克风设备` }) },
-      { name: '模型连接', description: modelCheckDescription, check: async () => ({ ok: await run({ command: 'settings.refresh-models', payload: {} }) && setup.models.some(model => model.availability !== 'Unavailable'), detail: setup.models.some(model => model.availability !== 'Unavailable') ? '发现可用模型通道' : '未发现可用模型' }) },
+      {
+        name: 'OCR 文字识别',
+        description: '扫描件与图片剧本提取',
+        runCheck: async () => true,
+        evaluate: () => {
+          const currentSetup = latestInputRef.current.setup
+          return { ok: !!currentSetup.ocrPythonPath, detail: currentSetup.ocrPythonPath ? '解释器路径已配置' : '未指定 OCR 解释器' }
+        },
+      },
+      {
+        name: 'PDF 解析',
+        description: '页码拆分与版面读取',
+        runCheck: async () => true,
+        evaluate: () => {
+          const currentSetup = latestInputRef.current.setup
+          return { ok: !!currentSetup.mineruExecutable, detail: currentSetup.mineruExecutable ? '文档工具路径已配置' : '未指定文档工具' }
+        },
+      },
+      {
+        name: '语音合成',
+        description: '主持人台词朗读通道',
+        runCheck: () => run({ command: 'settings.check-voices', payload: {} }),
+        evaluate: (ranOk: boolean) => {
+          const currentSetup = latestInputRef.current.setup
+          if (!ranOk) return { ok: false, detail: '音色检测请求未通过' }
+          return { ok: currentSetup.voices.length > 0, detail: currentSetup.voices.length > 0 ? '可用音色已列出' : '未发现可用音色' }
+        },
+      },
+      {
+        name: '听写',
+        description: '本地语音转文字引擎',
+        runCheck: () => run({ command: 'settings.refresh-microphones', payload: {} }),
+        evaluate: (ranOk: boolean) => {
+          const { setup: currentSetup, micOptions: currentMics } = latestInputRef.current
+          if (!ranOk) return { ok: false, detail: '麦克风刷新请求未通过' }
+          return { ok: currentSetup.dictationAvailable !== false, detail: currentSetup.dictationAvailable === false ? '宿主报告当前不可用' : `${currentMics.length} 个麦克风设备` }
+        },
+      },
+      {
+        name: '模型连接',
+        description: modelCheckDescription,
+        runCheck: () => run({ command: 'settings.refresh-models', payload: {} }),
+        evaluate: (ranOk: boolean) => {
+          const currentSetup = latestInputRef.current.setup
+          if (!ranOk) return { ok: false, detail: '模型刷新请求未通过' }
+          const hasAvailable = currentSetup.models.some(model => model.availability !== 'Unavailable')
+          return { ok: hasAvailable, detail: hasAvailable ? '发现可用模型通道' : '未发现可用模型' }
+        },
+      },
     ]
     setChecking(true)
     setCheckSummary('正在逐项检查本地依赖与接口')
@@ -382,12 +585,13 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
       const startTimer = window.setTimeout(() => {
         setChecks(current => current.map((item, i) => i === index ? { ...item, status: 'running', detail: '检测中', duration } : item))
         const start = performance.now()
-        const settle = (ok: boolean, detail: string, elapsed: number) => {
+        const settle = (ranOk: boolean, elapsed: number, errorDetail?: string) => {
           const ms = Math.max(0, Math.round(elapsed))
           const remain = reduced ? 0 : Math.max(0, duration - elapsed)
           const finish = () => {
-            results[index] = ok
-            setChecks(current => current.map((item, i) => i === index ? { status: ok ? 'ok' : 'warn', detail, ms, duration } : item))
+            const evaluated = errorDetail ? { ok: false, detail: errorDetail } : row.evaluate(ranOk)
+            results[index] = evaluated.ok
+            setChecks(current => current.map((item, i) => i === index ? { status: evaluated.ok ? 'ok' : 'warn', detail: evaluated.detail, ms, duration } : item))
             completed += 1
             if (completed === rows.length) {
               const okCount = results.filter(Boolean).length
@@ -399,9 +603,9 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
           if (remain <= 0) finish()
           else checkTimersRef.current.push(window.setTimeout(finish, remain))
         }
-        void row.check().then(
-          result => settle(result.ok, result.detail, performance.now() - start),
-          () => settle(false, '宿主检查未完成', performance.now() - start),
+        void row.runCheck().then(
+          ranOk => settle(ranOk, performance.now() - start),
+          () => settle(false, performance.now() - start, '宿主检查未完成'),
         )
       }, reduced ? 0 : index * 180)
       checkTimersRef.current.push(startTimer)
@@ -411,11 +615,15 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
 
   async function copyPrompt(id: string, text: string) {
     if (!text || !navigator.clipboard?.writeText) return
-    await navigator.clipboard.writeText(text)
-    setCopiedPrompt(id)
-    playUiSound('done')
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = window.setTimeout(() => setCopiedPrompt(null), 1500)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedPrompt(id)
+      playUiSound('done')
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopiedPrompt(null), 1500)
+    } catch {
+      setSaveError('剪贴板写入失败，请手动复制。')
+    }
   }
 
   const scene = (
@@ -440,15 +648,15 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
               <div className="p5-ch ch"><span>主持人</span><span>悬停每行看说明</span></div>
               <P5Row label="模型" description="用于主持台词生成与场控决策" testId="settings-row-model">
                 <button type="button" className="p5-pbtn pbtn" data-testid="settings-row-refresh" disabled={setup.busy || setup.discovering} onClick={() => void run({ command: 'settings.refresh-models', payload: {} })}>刷新模型</button>
-                <P5Select id="actual-model" label="模型选择" value={value.modelId || 'none'} options={modelOptions} onChange={v => updateImmediate('modelId', v)} />
+                <P5Select id="actual-model" label="模型选择" value={value.modelId || 'none'} options={modelOptions} disabled={setup.busy} onChange={v => commitImmediate('modelId', v)} />
               </P5Row>
               <P5Row label="朗读音色" description="主持人开口时的合成声音">
                 <div className={'p5-vwave vwave' + (voicePreviewing ? ' go' : '')} aria-label={voicePreviewing ? '试听中' : undefined} aria-hidden={!voicePreviewing}>
                   {[8, 17, 11, 19, 13, 9].map((height, i) => <i key={i} style={{ '--h': `${height}px`, animationDelay: `${[0, .1, .22, .06, .18, .28][i]}s` } as CSSProperties} />)}
                 </div>
-                <button type="button" className={'p5-pbtn pbtn' + (voicePreviewing ? ' on' : '')} disabled={setup.busy || !value.voiceId || value.voiceId === 'none'} onClick={previewVoice}>试听</button>
+                <button type="button" className={'p5-pbtn pbtn' + (voicePreviewing ? ' on' : '')} disabled={setup.busy || (!voicePreviewing && (state.host.isBusy || !value.voiceId || value.voiceId === 'none'))} onClick={previewVoice}>试听</button>
                 <button type="button" className="p5-pbtn pbtn" disabled={setup.busy} onClick={() => void run({ command: 'settings.check-voices', payload: {} })}>检测</button>
-                <P5Select id="actual-voice" label="朗读音色" value={value.voiceId || 'none'} options={voiceOptions} onChange={v => updateImmediate('voiceId', v)} />
+                <P5Select id="actual-voice" label="朗读音色" value={value.voiceId || 'none'} options={voiceOptions} disabled={setup.busy} onChange={v => commitImmediate('voiceId', v)} />
               </P5Row>
               {/* 设计稿 #p5s2 主持人卡只有四行（模型 / 朗读音色 / 自动朗读 / 上下文长度）。
                 * 「按键声」是产品保留的功能，不单占一行：并进「自动朗读」行右侧的小开关，
@@ -456,12 +664,12 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
               <P5Row label="自动朗读" description="生成新台词后自动播报语音" labelId={autoReadLabelId}>
                 <span className="p5-sound-lbl" id={uiSoundLabelId}>按键声</span>
                 <button id="actual-uisound" data-slot="switch" type="button" className={'p5-sw sw' + (resolvedSoundEnabled ? ' on' : '')} role="switch" aria-labelledby={uiSoundLabelId} aria-checked={resolvedSoundEnabled} data-sound-skip onClick={handleToggleUiSound}><i /></button>
-                <button id="actual-autoread" data-slot="switch" type="button" className={'p5-sw sw' + (value.autoRead ? ' on' : '')} role="switch" aria-labelledby={autoReadLabelId} aria-checked={value.autoRead} onClick={() => updateImmediate('autoRead', !value.autoRead)}><i /></button>
+                <button id="actual-autoread" data-slot="switch" type="button" className={'p5-sw sw' + (value.autoRead ? ' on' : '')} role="switch" aria-labelledby={autoReadLabelId} aria-checked={value.autoRead} onClick={() => commitImmediate('autoRead', !value.autoRead)}><i /></button>
               </P5Row>
               <P5Row label="上下文长度" description="每局保留的最近对话记忆上限" className="p5-context-row" ctrlClassName="sldr" testId="settings-row-context">
                 <div className="p5-slider track" style={{ '--pct': contextPct } as CSSProperties}>
                   <div className="p5-rail railx"><div className="p5-fill fill" /><i className="p5-knob knob" /></div>
-                  <input aria-label="上下文长度" type="range" min={contextMin} max={contextMax} step={4096} value={contextValue} onChange={event => updateNumber('contextTokens', Number(event.currentTarget.value))} onBlur={() => flushNumber('contextTokens')} />
+                  <input aria-label="上下文长度" type="range" min={contextMin} max={contextMax} step={4096} value={contextValue} onChange={event => commitNumber('contextTokens', Number(event.currentTarget.value))} onBlur={() => commitFlushNumber('contextTokens')} />
                 </div>
                 <span className="p5-num num">{value.contextTokens}</span>
               </P5Row>
@@ -472,12 +680,12 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
             <section className="p5-card card glass">
               <h2 className="p5-ch ch">语音听写</h2>
               <P5Row label="听写方式" description="自动断句或按住说话">
-                <P5Segmented label="听写方式" value={dictationMode} options={[{ value: 'Vad', label: '免按住自动分段' }, { value: 'PushToTalk', label: '手动按住开关' }]} testIds={{ Vad: 'dictation-seg-auto', PushToTalk: 'dictation-seg-hold' }} onChange={v => updateImmediate('dictationMode', v)} />
+                <P5Segmented label="听写方式" value={dictationMode} options={[{ value: 'Vad', label: '免按住自动分段' }, { value: 'PushToTalk', label: '手动按住开关' }]} testIds={{ Vad: 'dictation-seg-auto', PushToTalk: 'dictation-seg-hold' }} onChange={v => commitImmediate('dictationMode', v)} />
               </P5Row>
               <P5Row label="停顿分段阈值" description="说话停顿超过该时长即收句" ctrlClassName="sldr" testId="dictation-pause-threshold">
                 <div className="p5-slider track" style={{ '--pct': vadPct } as CSSProperties}>
                   <div className="p5-rail railx"><div className="p5-fill fill" /><i className="p5-knob knob" /></div>
-                  <input aria-label="停顿分段阈值（毫秒）" type="range" min={vadMin} max={vadMax} step={50} value={vadValue} onChange={event => updateNumber('dictationVadSilenceMs', Number(event.currentTarget.value))} onBlur={() => flushNumber('dictationVadSilenceMs')} />
+                  <input aria-label="停顿分段阈值（毫秒）" type="range" min={vadMin} max={vadMax} step={50} value={vadValue} onChange={event => commitNumber('dictationVadSilenceMs', Number(event.currentTarget.value))} onBlur={() => commitFlushNumber('dictationVadSilenceMs')} />
                 </div>
                 <span className="p5-num num">{vadValue} ms</span>
               </P5Row>
@@ -489,50 +697,35 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
               </P5Row>
               <P5Row label="麦克风设备" description="选择桌上收音使用的设备">
                 <button type="button" className="p5-pbtn pbtn" disabled={setup.busy} onClick={() => void run({ command: 'settings.refresh-microphones', payload: {} })}>刷新</button>
-                <P5Select id="actual-mic" label="麦克风设备" value={activeMic} options={micOptions.map(option => ({ value: option, label: option }))} onChange={v => updateImmediate('dictationDevice', v)} />
+                <P5Select id="actual-mic" label="麦克风设备" value={activeMic} options={micOptions.map(option => ({ value: option, label: option }))} disabled={setup.busy} onChange={v => commitImmediate('dictationDevice', v)} />
               </P5Row>
             </section>
           )}
 
           {section === 'appearance' && (
-            <>
-              <section className="p5-card card glass">
-                <h2 className="p5-ch ch">语音听写</h2>
-                <P5Row label="听写方式" description="自动断句或按住说话">
-                  <P5Segmented label="听写方式" value={dictationMode} options={[{ value: 'Vad', label: '免按住自动分段' }, { value: 'PushToTalk', label: '手动按住开关' }]} testIds={{ Vad: 'dictation-seg-auto', PushToTalk: 'dictation-seg-hold' }} onChange={v => updateImmediate('dictationMode', v)} />
-                </P5Row>
-                <P5Row label="停顿分段阈值" description="说话停顿超过该时长即收句" ctrlClassName="sldr" testId="dictation-pause-threshold">
-                  <div className="p5-slider track p5-vad-slider" style={{ '--pct': vadPct } as CSSProperties}>
-                    <div className="p5-rail railx"><div className="p5-fill fill" /><i className="p5-knob knob" /></div>
-                    <input aria-label="停顿分段阈值（毫秒）" type="range" min={vadMin} max={vadMax} step={50} value={vadValue} onChange={event => updateNumber('dictationVadSilenceMs', Number(event.currentTarget.value))} onBlur={() => flushNumber('dictationVadSilenceMs')} />
-                  </div>
-                  <span className="p5-num num">{vadValue} ms</span>
-                </P5Row>
-                <P5Row label="麦克风电平" description="确认收音设备工作正常" className="p5-mic-row" ctrlClassName="micwrap">
-                  <div className={'p5-meters meters' + (setup.micTesting ? ' on' : '')} role="progressbar" aria-label="麦克风电平" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(micLevel)}>
-                    {[9, 14, 18, 12, 20, 16, 11, 21, 15, 19, 13, 22, 17, 12].map((height, i) => <i key={i} style={{ '--mh': `${height}px`, '--mlevel': meterScale, animationDelay: `${[0, .07, .14, .21, .05, .19, .11, .25, .09, .16, .04, .13, .22, .08][i]}s` } as CSSProperties} />)}
-                  </div>
-                  <button type="button" className={'p5-mbtn mbtn' + (setup.micTesting ? ' on' : '')} data-testid="dictation-mic-test" disabled={setup.busy || setup.dictationAvailable === false} onClick={() => void run({ command: 'settings.toggle-mic-test', payload: { device: activeMic } })}>{setup.micTesting ? '停止测试' : '测试麦克风'}</button>
-                </P5Row>
-              </section>
-              <section className="p5-card card glass">
-                <div className="p5-ch ch"><span>外观与主题</span><span>点击缩略台面切换</span></div>
-                <div className="p5-themes themes" role="group" aria-label="主题">
-                  {(['night', 'day'] as const).map(theme => (
-                    <button key={theme} type="button" aria-label={theme === 'night' ? '夜场' : '日场'} className={'p5-tcard tcard' + (localTheme === theme ? ' on' : '')} onClick={event => spreadTheme(theme, event)} aria-pressed={localTheme === theme}>
-                      <div className={'p5-mini-stage mini-stage ' + theme}>
-                        <div className="p5-mini-top mini-top"><i /><b /></div><div className="p5-mini-title mini-title"><i /><b /><em /></div>
-                        <div className="p5-mini-ctrl mini-ctrl"><i className="lit" /><i className="lit" /><i className="lit" /><i className="lit" /><i /><i /></div><div className="p5-mini-rail mini-rail"><i /></div>
-                      </div>
-                      <div className="p5-tfoot tfoot"><span>{theme === 'night' ? '夜场 · 暗红铜金' : '日场 · 暖纸朱红'}</span><i /></div>
-                    </button>
-                  ))}
-                </div>
-                <P5Row label="对话宽度" description="字幕与记录栏宽度" className="p5-width-row">
-                  <P5Segmented label="对话宽度" value={widthValue} options={[{ value: 'Standard', label: '标准' }, { value: 'Wide', label: '宽' }, { value: 'Full', label: '全宽' }]} onChange={v => updateImmediate('chatWidth', v)} />
-                </P5Row>
-              </section>
-            </>
+            <section className="p5-card card glass">
+              <div className="p5-ch ch"><span>外观与主题</span><span>点击缩略台面切换</span></div>
+              <div className="p5-themes themes" role="group" aria-label="主题">
+                {(['night', 'day'] as const).map(theme => (
+                  <button key={theme} type="button" aria-label={theme === 'night' ? '夜场' : '日场'} className={'p5-tcard tcard' + (localTheme === theme ? ' on' : '')} onClick={event => spreadTheme(theme, event)} aria-pressed={localTheme === theme}>
+                    <div className={'p5-mini-stage mini-stage ' + theme}>
+                      <div className="p5-mini-top mini-top"><i /><b /></div><div className="p5-mini-title mini-title"><i /><b /><em /></div>
+                      <div className="p5-mini-ctrl mini-ctrl"><i className="lit" /><i className="lit" /><i className="lit" /><i className="lit" /><i /><i /></div><div className="p5-mini-rail mini-rail"><i /></div>
+                    </div>
+                    <div className="p5-tfoot tfoot"><span>{theme === 'night' ? '夜场 · 暗红铜金' : '日场 · 暖纸朱红'}</span><i /></div>
+                  </button>
+                ))}
+              </div>
+              <P5Row label="对话宽度" description="字幕与记录栏宽度" className="p5-width-row">
+                <P5Segmented label="对话宽度" value={widthValue} options={[{ value: 'Standard', label: '标准' }, { value: 'Wide', label: '宽' }, { value: 'Full', label: '全宽' }]} onChange={v => commitImmediate('chatWidth', v)} />
+              </P5Row>
+              <P5Row label="主持字幕字号" description="调整主持台中央主字幕字号" className="p5-narration-size-row">
+                <P5Segmented label="主持字幕字号" value={narrationSize} options={narrationSizeOptions} testIds={{ '16': 'appearance-narration-16', '20': 'appearance-narration-20', '24': 'appearance-narration-24', '30': 'appearance-narration-30' }} onChange={changeNarrationSize} />
+              </P5Row>
+              <P5Row label="界面缩放" description="调整桌面端整体界面比例" className="p5-zoom-row">
+                <P5Segmented label="界面缩放" value={activeZoom} options={[...zoomOptions]} testIds={{ '0.8': 'appearance-zoom-80', '1': 'appearance-zoom-100', '1.25': 'appearance-zoom-125', '1.5': 'appearance-zoom-150' }} onChange={changeZoom} />
+              </P5Row>
+            </section>
           )}
 
           {section === 'tablet' && (
@@ -548,12 +741,13 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                       </div>
                       <div className="p5-devact devact devact">
                         {device.online && (device.admin
-                          ? <HoldButton className="p5-hold hold" data-testid="tablet-revoke-hold" variant="outline" tone="warning" size="sm" durationMs={900} onHoldComplete={() => toggleTabletEdit('device-admin', index, 0, false)}>按住撤销</HoldButton>
+                          ? <HoldButton key={`${device.id}-${holdAttemptKeys[device.id] ?? 0}`} className="p5-hold hold" data-testid="tablet-revoke-hold" variant="outline" tone="warning" size="sm" durationMs={900} onHoldComplete={() => toggleTabletEdit('device-admin', index, 0, false, device.id)}>按住撤销</HoldButton>
                           : <button type="button" className="p5-grant grant" data-testid="tablet-grant-admin" onClick={() => toggleTabletEdit('device-admin', index, 0, true)}>设为管理员</button>)}
                       </div>
                     </div>
                   ))}
                 </div> : <p className="p5-empty">平板连接服务未开启，在线设备会显示在这里。</p>}
+                {tabletError && <p role="alert" className="p5-empty">{tabletError}</p>}
               </section>
               <section className="p5-card card glass">
                 <div className="p5-ch ch"><span>角色专属卡授权</span></div>
@@ -584,8 +778,9 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                     ['OCR 文字识别', '扫描件与图片剧本提取'], ['PDF 解析', '页码拆分与版面读取'], ['语音合成', '主持人台词朗读通道'], ['听写', setup.dictationAvailable === false ? '本地语音转文字引擎 · 未发现可用模型' : '本地语音转文字引擎'], ['模型连接', modelCheckDescription],
                   ].map(([label, description], index) => {
                     const check = checks[index] ?? { status: 'idle' as const, detail: '待检查' }
+                    const detailLine = check.status === 'warn' || check.status === 'ok' ? `${description} · ${check.detail}` : description
                     return <div key={label} className={'p5-chk chk ' + check.status}>
-                      <div className="p5-nm nm"><strong data-testid="diagnostics-check-name">{label}</strong><span data-testid="diagnostics-check-detail">{description}</span></div>
+                      <div className="p5-nm nm"><strong data-testid="diagnostics-check-name">{label}</strong><span data-testid="diagnostics-check-detail">{detailLine}</span></div>
                       <div className="p5-res res"><span className="p5-ms ms">{check.ms !== undefined ? `${check.ms} ms` : ''}</span><span className="p5-st st"><i /><b>{check.status === 'idle' ? check.detail : check.status === 'running' ? '检测中' : check.status === 'ok' ? '正常' : '未就绪'}</b></span></div>
                       <div className="p5-pbar pbar" style={{ '--dur': `${check.duration ?? 700}ms` } as CSSProperties}><i /></div>
                     </div>
@@ -593,9 +788,25 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                 </div>
               </section>
               <section className="p5-card card glass p5-dfoot dfoot">
-                <span>工具路径与运行日志</span>
+                <div>
+                  <span>工具路径与运行日志</span>
+                  {(setup.ocrPythonPath || setup.mineruExecutable) && (
+                    <p className="p5-dpaths">
+                      {setup.ocrPythonPath ? `OCR: ${setup.ocrPythonPath}` : ''}
+                      {setup.ocrPythonPath && setup.mineruExecutable ? ' · ' : ''}
+                      {setup.mineruExecutable ? `文档工具: ${setup.mineruExecutable}` : ''}
+                    </p>
+                  )}
+                </div>
                 <div className="p5-actions actions">
                   <button type="button" data-testid="diagnostics-ocr-path" disabled={setup.busy} onClick={() => void run({ command: 'settings.pick-ocr', payload: {} })}>指定 OCR 路径</button>
+                  {setup.ocrPythonPath && (
+                    <button type="button" data-testid="diagnostics-clear-ocr" disabled={setup.busy} onClick={() => void run({ command: 'settings.clear-ocr', payload: {} })}>清除 OCR</button>
+                  )}
+                  <button type="button" data-testid="diagnostics-mineru-path" disabled={setup.busy} onClick={() => void run({ command: 'settings.pick-mineru', payload: {} })}>指定文档工具</button>
+                  {setup.mineruExecutable && (
+                    <button type="button" data-testid="diagnostics-clear-mineru" disabled={setup.busy} onClick={() => void run({ command: 'settings.clear-mineru', payload: {} })}>清除文档工具</button>
+                  )}
                   <button type="button" disabled={!setup.canExportLogs || setup.busy} onClick={() => void run({ command: 'settings.export-logs', payload: {} })}>导出日志</button>
                 </div>
               </section>
@@ -604,7 +815,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
 
           {section === 'prompts' && (
             <section className="p5-card card glass">
-              <div className="p5-ch ch"><span>固定提示词位置</span><span>点击展开源码 · 4 项</span></div>
+              <div className="p5-ch ch"><span>固定提示词位置</span><span>点击展开源码 · {promptItems.length} 项</span></div>
               <div className="p5-plist plist">
                 {promptItems.map((item, promptIndex) => {
                   const open = openPrompts.includes(item.id)
@@ -624,7 +835,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
           )}
         </div>
       </div>
-      {validationMessage ? <p role="alert" className="p5-validation">{validationMessage}</p> : fallbackStatus && <p role="status" className="p5-validation">{fallbackStatus}</p>}
+      {validationMessage ? <p role="alert" className="p5-validation">{validationMessage}</p> : saveError ? <p role="alert" className="p5-validation">{saveError}</p> : fallbackStatus && <p role="status" className="p5-validation">{fallbackStatus}</p>}
     </div>
   )
 

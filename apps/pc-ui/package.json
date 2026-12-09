@@ -16,6 +16,7 @@
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
     "test:e2e": "playwright test",
+    "test:widescreen": "playwright test e2e/widescreen-invariants.spec.ts",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:e2e",
     "test:visual": "playwright test e2e/visual-evidence.spec.ts",
     "tokens:build": "node tokens-build.mjs",

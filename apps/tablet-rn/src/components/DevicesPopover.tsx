@@ -122,6 +122,7 @@ export function DevicesPopover({
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={onClose}
+        accessibilityRole="button"
         accessibilityLabel="关闭平板列表"
       />
       <View
@@ -353,6 +354,10 @@ export function DevicesPopover({
                     useHoldRevoke ? (
                       <Pressable
                         testID={`device-action-${d.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`按住撤销 ${d.label} 管理员权限`}
+                        accessibilityState={{ disabled: busyId !== null }}
+                        hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                         disabled={busyId !== null}
                         onPressIn={() => startHoldRevoke(d.id)}
                         onPressOut={cancelHoldRevoke}
@@ -390,6 +395,10 @@ export function DevicesPopover({
                     ) : (
                       <Pressable
                         testID={`device-action-${d.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${d.isAdmin ? '撤销' : '设为管理员'} ${d.label}`}
+                        accessibilityState={{ disabled: busyId !== null }}
+                        hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                         disabled={busyId !== null}
                         onPress={() => void toggleAdmin(d.id, d.isAdmin)}
                         style={[

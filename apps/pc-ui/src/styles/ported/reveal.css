@@ -27,13 +27,18 @@ html[data-theme="light"] .dg.is-reveal .night { background:radial-gradient(70% 6
 .fy-host.is-reveal .fy-stage-wrap { isolation:isolate; }
 .fy-host.is-reveal .fy-stage-wrap > :not(.night):not(.fy-truth-reveal) { position:relative; z-index:1; }
 .fy-host.is-reveal .night { z-index:0; pointer-events:none; }
-.fy-host.is-reveal .fy-truth-reveal { position:absolute; inset:0; z-index:2; overflow:hidden; text-align:center; pointer-events:none; }
-.fy-host.is-reveal .fy-chapter,.fy-host.is-reveal .fy-stage-scroll,.fy-host.is-reveal .fy-host-status { opacity:0; pointer-events:none; }
+.fy-host.is-reveal:not(.is-lit) .fy-truth-reveal { position:absolute; inset:0; z-index:2; opacity:0; overflow:hidden; text-align:center; pointer-events:none; }
+.fy-host.is-reveal.is-lit .fy-truth-reveal { position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; overflow-y:auto; overflow-x:hidden; padding:clamp(72px, 14vh, 148px) 24px 128px; text-align:center; pointer-events:auto; }
+.fy-host.is-reveal.is-lit .fy-truth-phase { position:relative; left:auto; top:auto; width:100%; flex:none; }
+.fy-host.is-reveal.is-lit .fy-truth-slit { position:relative; left:auto; top:auto; margin:28px auto 34px; transform:scaleX(0); flex:none; }
+.fy-host.is-reveal.is-lit.t2 .fy-truth-slit { transform:scaleX(1); }
+.fy-host.is-reveal.is-lit .fy-truth-body { position:relative; left:auto; top:auto; transform:none; width:min(720px, 100%); max-width:100%; font-size:clamp(18px, 2.2vw, 24px); line-height:1.9; flex:1 0 auto; }
+.fy-host.is-reveal.is-lit .fy-chapter,.fy-host.is-reveal.is-lit .fy-stage-scroll,.fy-host.is-reveal.is-lit .fy-host-status,.fy-host.is-reveal.is-lit .fy-composer-dock { opacity:0; pointer-events:none; }
 .fy-host.is-lit .fy-log { opacity:.12; transition:opacity 1s; }
 :root:has(.fy-host.is-lit) .app-bar { opacity:.12; transition:opacity .8s; }
-.fy-host.is-reveal .fy-timeline.is-reveal { display:none; }
-.fy-host.is-reveal .fy-reveal-recap { pointer-events:none; }
+.fy-host.is-reveal.is-lit .fy-timeline.is-reveal { display:none; }
+.fy-host.is-reveal .fy-reveal-recap { pointer-events:none; z-index:3; }
 .fy-host.is-reveal.t3 .fy-reveal-recap { pointer-events:auto; }
 .fy-reveal-node { padding:0; border:0; background:transparent; cursor:pointer; }
 .fy-reveal-node:focus-visible { outline:2px solid var(--brass); outline-offset:4px; }
-.fy-host.is-reveal .fy-truth-end { z-index:2; pointer-events:auto; }
+.fy-host.is-reveal .fy-truth-end { z-index:3; pointer-events:auto; }

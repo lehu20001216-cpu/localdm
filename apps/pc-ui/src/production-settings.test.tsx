@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { ProductionSettings } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.useRealTimers(); localStorage.clear() })
 
 function createSnapshot(overrides?: Partial<PcShellSnapshot['setup']>): PcShellSnapshot {
   return {
@@ -338,6 +341,162 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(screen.getByText('3 项正常 · 2 项需关注')).toBeTruthy()
     expect(screen.getAllByText('正常')).toHaveLength(3)
     expect(screen.getAllByText('未就绪')).toHaveLength(2)
+    expect(screen.getByText(/未指定文档工具/)).toBeTruthy()
+    expect(screen.getByText(/宿主报告当前不可用/)).toBeTruthy()
+    vi.useRealTimers()
+  })
+
+  it('未选模型或音色时修改外观、自动朗读与听写设置仍正常保存，且外观页无重复听写卡和 52px 下移', async () => {
+    const p5Css = readFileSync(path.resolve(__dirname, 'styles/p5.css'), 'utf8')
+    expect(p5Css).toMatch(/#p5s3\.sc-layer\s*\{[^}]*inset\s*:\s*0\s*;/)
+    expect(p5Css).not.toMatch(/#p5s3\.sc-layer\s*\{[^}]*var\(--chrome-height\)/)
+
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={createSnapshot({ modelId: '', voiceId: '' })} run={run} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole('switch', { name: '自动朗读' }))
+    expect(sent).toContainEqual({
+      command: 'settings.save',
+      payload: expect.objectContaining({ autoRead: true }),
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
+    expect(screen.queryByRole('heading', { name: '语音听写' })).toBeNull()
+    expect(screen.queryByTestId('dictation-mic-test')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '全宽' }))
+    expect(sent).toContainEqual({
+      command: 'settings.save',
+      payload: expect.objectContaining({ chatWidth: 'Full' }),
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
+    fireEvent.click(screen.getByRole('button', { name: '手动按住开关' }))
+    expect(sent).toContainEqual({
+      command: 'settings.save',
+      payload: expect.objectContaining({ dictationMode: 'PushToTalk' }),
+    })
+  })
+
+  it('外观页支持主持字幕字号写 localStorage 并派发事件，支持界面缩放调用 window.zoom 并保存', () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
+    const onNarrationSize = vi.fn()
+    window.addEventListener('localdm:narration-size', onNarrationSize)
+
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={createSnapshot({ modelId: '', voiceId: '', zoom: 1 })} run={run} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
+    fireEvent.click(screen.getByTestId('appearance-narration-30'))
+    expect(localStorage.getItem('localdm.pc.narrationSize')).toBe('30')
+    expect(onNarrationSize).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('appearance-zoom-125'))
+    expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1.25 } })
+    expect(sent).toContainEqual({
+      command: 'settings.save',
+      payload: expect.objectContaining({ zoom: 1.25 }),
+    })
+
+    window.removeEventListener('localdm:narration-size', onNarrationSize)
+  })
+
+  it('提示词仅保留真实宿主项且 HoldButton 撤销失败后可重新按住重试', async () => {
+    let attempt = 0
+    const run = vi.fn(async (req: PcActionRequest) => {
+      if (req.command === 'tablet.edit') {
+        attempt += 1
+        return attempt >= 2
+      }
+      return true
+    })
+    const snapshot = createSnapshot()
+    snapshot.tablet = {
+      running: true,
+      summary: '已加入 1 / 5',
+      status: '已开启',
+      error: null,
+      localUrl: 'http://127.0.0.1:5188/',
+      joinedRoles: ['沈知微'],
+      roles: [{ label: '沈知微', admin: true, cards: [] }],
+      grantStatus: '',
+      floorQueue: [],
+      adminCount: 1,
+      devices: [{ id: 'd1', label: '平板 A', roleName: '沈知微', admin: true, online: true }],
+    }
+
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '提示词' }))
+    expect(screen.getByText('主持开场与控场')).toBeTruthy()
+    expect(screen.getByText('流程推进与纠偏')).toBeTruthy()
+    expect(screen.queryByText('线索分发与播报')).toBeNull()
+    expect(screen.queryByText('揭秘与复盘总结')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '平板' }))
+    vi.useFakeTimers()
+    fireEvent.pointerDown(screen.getByRole('button', { name: '按住撤销' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(900) })
+    expect(attempt).toBe(1)
+
+    // 失败后按钮复位，允许第二次按住重试
+    fireEvent.pointerDown(screen.getByRole('button', { name: '按住撤销' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(900) })
+    expect(attempt).toBe(2)
+    vi.useRealTimers()
+  })
+
+  it('依赖诊断读取最新状态而不受陈旧闭包影响', async () => {
+    vi.useFakeTimers()
+    const snapshot = createSnapshot({ voices: [], ocrPythonPath: 'C:/python.exe', mineruExecutable: 'C:/mineru.exe' })
+    let latestSnapshot = snapshot
+    let rerenderRef: ((ui: ReactElement) => void) | null = null
+    const run = vi.fn(async (req: PcActionRequest) => {
+      if (req.command === 'settings.check-voices') {
+        latestSnapshot = {
+          ...latestSnapshot,
+          setup: { ...latestSnapshot.setup, voices: [{ id: 'v1', label: '新音色' }] },
+        }
+        rerenderRef?.(
+          <TooltipProvider>
+            <ProductionSettings state={latestSnapshot} run={run} />
+          </TooltipProvider>
+        )
+      }
+      return true
+    })
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <ProductionSettings state={snapshot} run={run} />
+      </TooltipProvider>
+    )
+    rerenderRef = rerender
+
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    fireEvent.click(screen.getByRole('button', { name: '全部检查' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1800) })
+    expect(screen.getByText('5 项正常 · 0 项需关注')).toBeTruthy()
     vi.useRealTimers()
   })
 })

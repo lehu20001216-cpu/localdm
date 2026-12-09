@@ -364,6 +364,10 @@ export function TalkScreen({
   };
 
   const startHoldToTalk = async () => {
+    if (Platform.OS === 'web') {
+      showTip('浏览器 SIL 模式暂不支持原声录音，请直接输入文字发言（真机麦克风留待 HIL 验收）');
+      return;
+    }
     if (locked || recordingRef.current !== 'idle') return;
     const identity = captureTaskIdentity(app);
     if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
@@ -423,7 +427,7 @@ export function TalkScreen({
         recordingId,
         recordingSeq,
       }).catch(() => undefined);
-      if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (e) {
       const cancelled = wasCancelled() || !current();
       finishPreparation();
@@ -736,9 +740,16 @@ export function TalkScreen({
       </ScrollView>
 
       {statusTip ? (
-        <View style={[styles.tipPill, { backgroundColor: palette.ink }]}>
+        <Pressable
+          testID="talk-tip-pill"
+          accessibilityRole="button"
+          accessibilityLabel={`关闭提示：${statusTip}`}
+          hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
+          onPress={() => setStatusTip(null)}
+          style={[styles.tipPill, { backgroundColor: palette.ink }]}
+        >
           <Text style={{ color: palette.bg, fontSize: 13, fontFamily: FONT.sans }}>{statusTip}</Text>
-        </View>
+        </Pressable>
       ) : null}
 
       {/* 主持建议浮条 (.act / .act-ro) */}
@@ -834,6 +845,8 @@ export function TalkScreen({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="引用线索"
+                    accessibilityState={{ disabled: locked || voiceActive || voiceBusy }}
+                    hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                     disabled={locked || voiceActive || voiceBusy}
                     onPress={() => {
                       setMoreMenuOpen(false);
@@ -852,6 +865,8 @@ export function TalkScreen({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="要提示"
+                  accessibilityState={{ disabled: hintDisabled }}
+                  hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                   disabled={hintDisabled}
                   onPress={() => {
                     setMoreMenuOpen(false);
@@ -944,13 +959,22 @@ export function TalkScreen({
                 </View>
               ) : null}
               {voiceInsertion ? (
-                <Pressable onPress={retractVoice} style={styles.retractBtn}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="撤回语音识别"
+                  hitSlop={{ top: 11, bottom: 11, left: 8, right: 8 }}
+                  onPress={retractVoice}
+                  style={styles.retractBtn}
+                >
                   <Text style={{ color: palette.brass, fontSize: 13 }}>撤回</Text>
                 </Pressable>
               ) : null}
 
               {app.hostSpeaking ? (
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="停止播报"
+                  hitSlop={4}
                   onPress={() => app.stopSpeaking()}
                   style={[styles.cmpIconBtn, { backgroundColor: palette.high }]}
                 >
@@ -960,6 +984,8 @@ export function TalkScreen({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="发送"
+                  accessibilityState={{ disabled: !app.online || locked || voiceActive || voiceBusy }}
+                  hitSlop={4}
                   testID="talk-send-btn"
                   disabled={!app.online || locked || voiceActive || voiceBusy}
                   onPress={() => void handleSend()}
@@ -982,6 +1008,8 @@ export function TalkScreen({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={voiceActive ? '结束录音' : '按住说话'}
+                accessibilityState={{ selected: voiceActive }}
+                hitSlop={4}
                 {...(tapMode
                   ? {
                       onPress: () => {
@@ -1014,6 +1042,8 @@ export function TalkScreen({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="更多操作"
+                accessibilityState={{ expanded: moreMenuOpen }}
+                hitSlop={4}
                 testID="talk-more-btn"
                 onPress={() => {
                   playSfx('tap');
@@ -1246,6 +1276,9 @@ function FloatingProposalBar({
           <View style={styles.propBtns}>
             <Pressable
               testID="proposal-dismiss-btn"
+              accessibilityRole="button"
+              accessibilityLabel="稍后"
+              hitSlop={{ top: 2, bottom: 2 }}
               onPress={onDismiss}
               style={[
                 styles.propGhostBtn,
@@ -1258,6 +1291,9 @@ function FloatingProposalBar({
             </Pressable>
             <Pressable
               testID="proposal-confirm-btn"
+              accessibilityRole="button"
+              accessibilityLabel={ctaLabel}
+              hitSlop={{ top: 2, bottom: 2 }}
               onPress={onConfirm}
               style={[styles.propCtaBtn, { backgroundColor: palette.brass }]}
             >

@@ -35,6 +35,7 @@
   right: 0;
   top: 0;
   height: 52px;
+  z-index: 10;
   overflow: visible;
   user-select: none;
   -webkit-user-select: none;
@@ -89,8 +90,10 @@
   overflow: hidden;
 }
 .app-shell:has(> .dg-bar) > .app-main,
+.app-shell:has(> .dg-bar) .world-live:not(:has(> .app-main > .fy-host)) > .app-main,
 .app-shell .world-live:has(> .dg-bar) > .app-main {
-  padding-top: var(--chrome-height);
+  margin-top: var(--chrome-height);
+  padding-top: 0;
 }
 /* 主持台的舞台占满整个窗口（含顶栏那 52px），区块按设计稿画布坐标锚边。 */
 .app-shell:has(> .app-main > .fy-host) > .app-main,
@@ -99,6 +102,7 @@
   position: absolute;
   inset: 0;
   flex: none;
+  margin-top: 0;
   padding-top: 0;
 }
 
@@ -113,41 +117,56 @@
 .dg-host .fy-stage-wrap {
   position: absolute;
   inset: 0;
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   padding: 0;
   overflow: hidden;
 }
-/* 台词区的滚动框退成一块满舞台的定位框：设计稿的 .script 自己有画布坐标。 */
+/* 台词区的滚动框占满主舞台区可用轨道，居中阅读列由内部的 .script-stack 承担。 */
 .dg-host .fy-stage-scroll {
-  position: absolute;
-  inset: 0;
-  width: auto;
+  position: relative;
+  inset: auto;
+  flex: 1 1 0;
+  width: 100%;
   min-height: 0;
-  overflow: hidden;
-  padding: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 24px 32px 20px;
 }
-/* p4s5 的 main-wrap 覆盖窄舞台；旧 p3 滚动框的 660px 内容宽度不能当成画布宽度。 */
-.app-shell .fy-host.dg-host.is-narrow-drawer .fy-stage-scroll { width: auto; padding: 0; }
+.app-shell .fy-host.dg-host.is-narrow-drawer:not(.is-prepared) .fy-stage-scroll { width: 100%; }
 /* p4s5 centers the phase across the full narrow stage, not the legacy chapter max-width. */
 .dg-host.is-narrow-drawer .phase { max-width: none; }
 /* 设计稿 p3/p4 的 .phase 都是 800px 宽（#p4s2 是 left:380/right:20 两端锚定）；
    app 旧的 .fy-chapter 上限 680px 会让标题中心偏左 60px，按设计稿放开。 */
 .dg-host .phase { max-width: none; }
-/* #p4s1 输入条照设计稿画布坐标（#p4s1 .composer{left:120px;width:560px;bottom:106px}）；
-   同一份输入条组件在 p4s2–p4s7 仍是 150/500/110，所以用听写态专属的状态类与逐字 span 作限定，不写死场景属性。 */
+/* 听写态输入条由外层 .dg-state 撑宽至 560px，.composer 本身保持相对定位与居中。 */
 .dg.dict .composer,
 .dg.polished .composer,
-.dg .composer:has(.cmp-txt .clean-ch) { left: 120px; width: 560px; bottom: 106px; }
-/* 只带状态类的包装层（.dict/.listen/.polish、.script-stack）：不参与布局，
-   子元素直接以舞台为包含块，坐标就是设计稿的画布坐标。 */
+.dg .composer:has(.cmp-txt .clean-ch) { position: relative; left: auto; right: auto; bottom: auto; width: 100%; }
+/* 只带状态类的包装层：.script-stack 作为居中阅读列；.fy-composer-dock > .dg-state 作为输入条与更多菜单的相对定位容器。 */
 .dg-host .dg.dg-local.dg-state,
 .dg-host .dg-state {
-  position: static;
-  width: auto;
+  position: relative;
   height: auto;
   display: block;
   overflow: visible;
   transform-style: flat;
+}
+.dg-host:not(.is-prepared) .dg-state.script-stack {
+  width: 100%;
+  max-width: min(720px, calc(100% - 64px));
+  margin-inline: auto;
+}
+.dg-host.fy-host:not(.is-prepared).is-width-wide .dg-state.script-stack {
+  max-width: min(920px, calc(100% - 64px));
+}
+.dg-host.fy-host:not(.is-prepared).is-width-full .dg-state.script-stack {
+  max-width: calc(100% - 48px);
+}
+.dg.is-narrow-drawer .drawer {
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 /* p4s6 暗号数字格复用设计稿 .dg 类名，只取动画与尺寸，不继承舞台背景。 */
 .dg-host .dgs > .dg {
@@ -156,53 +175,58 @@
   -webkit-user-select: auto;
 }
 
-/* 虚拟键盘弹起时把贴底的输入条整块抬起来：设计稿的 bottom 是画布坐标，不能改，
-   用 margin-bottom 加键盘内衬高度（绝对定位元素设了 bottom 再加 margin-bottom 就是往上让）。 */
-/* 虚拟键盘弹起时 .app-shell 已有 padding-bottom: var(--kb-inset) 收窄舞台高度，输入栏按 bottom 锚边即可贴在键盘上方。 */
-.dg-host .fy-composer-dock > .fy-audio-pill { margin-bottom: var(--kb-inset, 0px); }
-
-/* 输入条与它上面那颗「刚录好的语音」胶囊：设计稿没有胶囊（app 既有元素），放在输入条上方。 */
+/* 虚拟键盘弹起时 .app-shell 已有 padding-bottom: var(--kb-inset) 收窄舞台高度，输入栏在纵向轨道底部自然跟随抬升。 */
 .dg-host .fy-composer-dock {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: auto;
-  pointer-events: none;
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, calc(100% - 64px));
+  margin: 0 auto;
+  pointer-events: auto;
 }
 .dg-host .fy-composer-dock > * { pointer-events: auto; }
 .dg-host .fy-composer-dock > .fy-audio-pill {
-  position: absolute;
-  left: 120px;
-  bottom: 168px;
-  width: 560px;
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: 100%;
 }
 
-/* app 补充元素：设计稿里没有，按锚边落位，避免和设计稿区块重叠。 */
+/* app 补充元素：在主舞台纵向轨道内独立占位，避免与旁白区或输入区重叠。 */
 .dg-host .fy-stage-wrap > .fy-host-status {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 176px;
-  margin: 0 auto;
-  width: min(660px, calc(100% - 80px));
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  flex: 0 0 auto;
+  width: fit-content;
+  max-width: min(660px, calc(100% - 64px));
+  margin: 8px auto 10px;
 }
 .dg-host .fy-stage-wrap > .fy-propose {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 232px;
-  margin: 0 auto;
-  width: min(660px, calc(100% - 80px));
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  flex: 0 0 auto;
+  margin: 0 auto 14px;
+  width: min(660px, calc(100% - 64px));
   display: flex;
   align-items: center;
   gap: 14px;
 }
-/* 阅本倒计时的环形主视觉（设计稿 #p3s2 .ring-hero 原文几何）。 */
+/* 阅本倒计时的环形主视觉：作为顶部安全轨道居中排布。 */
 .dg-host .p3-countdown-hero {
-  position: absolute;
-  left: 0;
-  top: 64px;
-  width: 800px;
+  position: relative;
+  left: auto;
+  top: auto;
+  flex: 0 0 auto;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -254,42 +278,9 @@ html[data-theme="light"] .dg-bar.is-narrow-drawer .topbar.main-wrap { filter: no
 @container (max-width: 900px) {
   .dg-host .fy-stage-wrap > .fy-chapter,
   .dg-host .p3-countdown-hero {
-    left: 0;
-    right: 0;
-    width: auto;
     padding: 0 24px;
-  }
-  .dg-host .phase {
-    left: 0;
-    right: 0;
-    width: auto;
-    padding: 0 24px;
-  }
-  .dg-host .script {
-    left: 24px;
-    right: 24px;
-    width: auto;
-  }
-  .dg-host .composer {
-    left: 24px;
-    right: 24px;
-    width: auto;
-  }
-  .dg-host .fy-composer-dock > .fy-audio-pill {
-    left: 24px;
-    right: 24px;
-    width: auto;
   }
   .dg-host .is-narrow-hidden { display: none; }
-}
-
-/* 620px 以下：设计稿 30px 的台词与 70px 的页边已经放不下，按可读性下限收一档。 */
-@container (max-width: 620px) {
-  .dg-host .phase,
-  .dg-host .p3-countdown-hero { top: 60px; }
-  .dg-host .script { top: 176px; }
-  .dg-host .composer { bottom: 96px; }
-  .dg-host .fy-composer-dock > .fy-audio-pill { bottom: 156px; }
 }
 
 /* p3s1（frags/p3.html L45-57）：圆桌光环与开局底栏 7 节点依次画出。 */
@@ -336,6 +327,6 @@ html[data-theme="light"] .dg-bar.is-narrow-drawer .topbar.main-wrap { filter: no
 @container (max-width: 900px) {
   .dg-host .more-menu {
     left: auto;
-    right: 24px;
+    right: 12px;
   }
 }

@@ -326,7 +326,7 @@ test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题
   const minRatios: Record<string, number> = {}
   const keyMinPairs: Array<{ theme: string; tone: string | null; ratio: number; design: number }> = []
   const designShortfalls: string[] = []
-  // 设计稿 sA 书封：墨色 #F6EBDD 叠在 --c1/--c2 渐变上，副文案是 72% 墨。
+  // 设计稿 sA 书封：墨色 #F6EBDD 叠在 --c1/--c2 渐变上，副文案是 70% 墨。
   // 两套主题都用这套深底浅墨（设计稿不再有浅色麻纸书衣）。
   const DESIGN_INK: [number, number, number] = [246, 235, 221]
   const toneStops: Record<string, string[]> = await page.evaluate(() => {
@@ -354,7 +354,7 @@ test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题
     })
     return ratios.length ? Number(Math.min(...ratios).toFixed(2)) : 0
   }
-  const expectedColor = (role: string) => role === 'title' ? DESIGN_INK.join(',') : role === 'meta' ? '246,235,221,0.72' : null
+  const expectedColor = (role: string) => role === 'title' ? DESIGN_INK.join(',') : role === 'meta' ? '246,235,221,0.7' : null
   for (const theme of ['dark', 'light'] as const) {
     if (theme === 'light') {
       await page.getByRole('button', { name: '切换主题' }).click()
@@ -455,7 +455,7 @@ test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题
           if (r < worstRatio) { worstRatio = r; worstBackground = bg }
         }
         if (item.role === 'title' && worstRatio < themeMin) themeMin = worstRatio
-        // 文字色必须就是设计稿的书封墨色 / 72% 墨，不能再用浅色麻纸 + 深墨字那套自造配色去凑 4.5:1。
+        // 文字色必须就是设计稿的书封墨色 / 70% 墨，不能再用浅色麻纸 + 深墨字那套自造配色去凑 4.5:1。
         const expected = book.mode === 'tone' ? expectedColor(item.role) : null
         if (expected) {
           expect(

@@ -536,14 +536,41 @@ p { overflow-wrap: anywhere; }
 
 .fy-stage-scroll {
   flex: 1 1 0;
-  min-height: 140px;
-  width: min(64vw, 100%);
+  min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   overflow-y: auto;
   padding: 12px 8px;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent;
+}
+.fy-stage-scroll::-webkit-scrollbar,
+.fy-drawer::-webkit-scrollbar,
+.fy-control-sheet-body::-webkit-scrollbar,
+.fy-phase-rail::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.fy-stage-scroll::-webkit-scrollbar-track,
+.fy-drawer::-webkit-scrollbar-track,
+.fy-control-sheet-body::-webkit-scrollbar-track,
+.fy-phase-rail::-webkit-scrollbar-track {
+  background: transparent;
+}
+.fy-stage-scroll::-webkit-scrollbar-thumb,
+.fy-drawer::-webkit-scrollbar-thumb,
+.fy-control-sheet-body::-webkit-scrollbar-thumb,
+.fy-phase-rail::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+.fy-stage-scroll::-webkit-scrollbar-thumb:hover,
+.fy-drawer::-webkit-scrollbar-thumb:hover,
+.fy-control-sheet-body::-webkit-scrollbar-thumb:hover,
+.fy-phase-rail::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink) 32%, transparent);
 }
 .fy-stage-scroll > :first-child { margin-top: auto; }
 .fy-stage-scroll > :last-child { margin-bottom: auto; }
@@ -778,6 +805,7 @@ p { overflow-wrap: anywhere; }
   flex-direction: column;
   gap: 10px;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent;
 }
 .fy-drawer h3,
 .fy-control-sheet-body h3 {
@@ -798,6 +826,7 @@ p { overflow-wrap: anywhere; }
   flex-direction: column;
   gap: 10px;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent;
 }
 .fy-seats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
 .fy-seat { position: relative; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 6px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink2); font-size: var(--fs-12); }
@@ -822,7 +851,7 @@ p { overflow-wrap: anywhere; }
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 16px;
+  bottom: calc(96px + var(--kb-inset, 0px));
   margin-inline: auto;
   width: min(560px, calc(100% - 48px));
   padding: 14px 18px;
@@ -830,7 +859,7 @@ p { overflow-wrap: anywhere; }
   display: flex;
   align-items: center;
   gap: 12px;
-  z-index: 7;
+  z-index: 25;
 }
 .fy-restart-bar p { flex: 1; font-size: var(--fs-14); color: var(--warn); }
 
@@ -932,7 +961,7 @@ p { overflow-wrap: anywhere; }
   .fy-flow-node span { display: none; }
   .fy-flow-node.is-cur span { display: block; }
 }
-.fy-phase-rail { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; }
+.fy-phase-rail { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent; }
 .fy-rail-act {
   flex-basis: 0;
   display: grid;
@@ -1221,6 +1250,24 @@ p { overflow-wrap: anywhere; }
 .fy-pair-address-link:hover { color: var(--brass); background: color-mix(in srgb, var(--brass) 10%, transparent); }
 .fy-pair-qrhint { font-size: var(--fs-12); color: var(--ink3); text-align: center; }
 .fy-pair-done { height: 40px; padding: 0 18px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); background: transparent; color: var(--ink2); font: 13px "Noto Sans SC", sans-serif; }
+.fy-pair-close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  width: 32px;
+  height: 32px;
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink2);
+  cursor: pointer;
+}
+.fy-pair-close:hover {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  color: var(--ink);
+}
 :root:has(.fy-qr-dialog.is-address) [data-slot=dialog-overlay] {
   background: color-mix(in srgb, var(--deep) 82%, transparent);
   backdrop-filter: blur(8px);
@@ -1813,7 +1860,43 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
 
 /* 向导内部编辑器与表格 */
 .production-action-strip { display: flex; gap: var(--s2); align-items: center; overflow-x: auto; max-width: 100%; white-space: nowrap; padding-block: var(--s1); }
-.production-error { margin: 0; padding: 4px 32px; color: var(--warn); font-size: var(--fs-13); }
+.production-error {
+  position: fixed;
+  top: calc(var(--chrome-height, 52px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  margin: 0;
+  padding: 8px 14px 8px 18px;
+  max-width: min(560px, calc(100vw - 32px));
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  box-shadow: 0 12px 32px -12px var(--shade);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--warn);
+  font-size: var(--fs-13);
+  pointer-events: auto;
+}
+.production-error-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+  cursor: pointer;
+}
+.production-error-close:hover {
+  background: color-mix(in srgb, var(--warn) 28%, transparent);
+}
 .fy-table { width: 100%; border-collapse: collapse; }
 .fy-table th { font-size: var(--fs-13); color: var(--ink3); text-align: left; font-weight: var(--weight-500); padding: 8px 0; }
 .fy-table td { padding: 12px 0; border-top: 1px solid var(--line); font-size: var(--fs-15); }
@@ -2001,7 +2084,7 @@ html[data-theme=light]:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filte
   .composer-status { height: 24px; min-height: 24px; margin-bottom: 0; }
   .composer-hint { display: none; }
   .fy-stage-wrap, .fy-host.has-drawer:not(.has-log) .fy-stage-wrap { padding: 4px 12px; }
-  .fy-stage-scroll { min-height: 140px; padding: 4px 6px; }
+  .fy-stage-scroll { min-height: 0; padding: 4px 6px; }
   .fy-chapter h1 { font-size: var(--fs-18); line-height: 1.2; margin-top: 0; }
   .fy-chapter-k { font-size: var(--fs-11); line-height: 16px; }
   .fy-timeline { padding: 4px 12px; gap: 4px; }
@@ -2169,7 +2252,7 @@ html[data-theme=light]:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filte
 .fy-host.is-voting .fy-stage-scroll,
 .fy-host.is-voting .fy-composer-dock,
 .fy-host.is-voting .fy-host-status { opacity: 0; pointer-events: none; }
-.fy-host.is-voting .fy-drawer { right: 20px; width: 240px; max-height: calc(100% - 32px); padding: 16px; z-index: 8; overflow-y: auto; }
+.fy-host.is-voting .fy-drawer { right: 20px; top: 64px; width: 240px; max-height: calc(100% - 162px); padding: 16px; z-index: 8; overflow-y: auto; }
 .fy-vote-control h3 { margin: 0 0 6px; font-size: var(--fs-13); color: var(--ink3); font-weight: var(--weight-500); display: flex; justify-content: space-between; }
 .fy-vote-roundtable { display: block; width: 100%; height: auto; overflow: visible; }
 .fy-vote-roundtable .s1 { stop-color: var(--high); }
@@ -2210,6 +2293,8 @@ html[data-theme=light]:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filte
 .fy-host.dg .fy-drawer .fy-vote-control .fy-vote-reveal-button { width: 100%; height: 38px; margin-top: 8px; background-color: transparent; color: var(--ink3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); pointer-events: none; transition: background-color var(--dur-400), color var(--dur-400), box-shadow var(--dur-400); }
 .fy-host.dg .fy-drawer .fy-vote-control .fy-vote-reveal-button:disabled { background-color: transparent; color: var(--ink3); border-color: transparent; opacity: 1; }
 .fy-host.dg .fy-drawer .fy-vote-control.is-full .fy-vote-reveal-button.is-ready { background-color: var(--brass); color: var(--on-brass); box-shadow: 0 10px 28px -8px color-mix(in srgb, var(--brass) 85%, transparent), inset 0 1px 0 rgba(255,255,255,.35); pointer-events: auto; animation: breathe 2.4s ease-in-out infinite; }
+.fy-vote-close { width: 100%; height: 32px; margin-top: 8px; font-size: var(--fs-12); }
+.fy-vote-board-close { pointer-events: auto; margin-top: 10px; height: 28px; padding: 0 14px; font-size: var(--fs-12); }
 .fy-vote-submit-row > input,
 .fy-vote-submit-row > button { transition: none !important; }
 .fy-vote-board { position: absolute; z-index: 3; left: 0; top: 72px; width: 800px; height: 540px; pointer-events: none; }
@@ -2254,20 +2339,93 @@ html[data-theme=light]:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filte
   .p1-stage .book { transform: none !important; transition-duration: 0s !important; }
 }
 
-/* More than four installed scripts need a browsable grid; p1s2–p1s5 keep the source's three-book shelf. */
+/* More than four installed scripts need a browsable shelf; closed drawer centers all scripts across the stage, open drawer uses the left column. */
 .p1-stage.is-empty .book-body[role="button"] { cursor: pointer; }
 .p1-stage.is-empty .book-body[role="button"]:focus-visible { outline: 2px solid var(--brass); outline-offset: -4px; }
-.p1-stage.many:not(.is-empty) .shelf { top: 66px; bottom: 78px; height: auto; width: 454px; align-items: stretch; perspective: none; overflow-y: auto; scrollbar-width: thin; }
-.p1-stage.many:not(.is-empty) .books { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 18px; height: auto; padding: 18px 10px 24px; transform-style: flat; }
-.p1-stage.many:not(.is-empty) .book { width: 100%; height: clamp(148px, 22vh, 184px); transform: none; }
-.p1-stage.many:not(.is-empty) .book.sel { z-index: 1; transform: translateY(-3px); }
-.p1-stage.many:not(.is-empty) .plank, .p1-stage.many:not(.is-empty) .refl, .p1-stage.many:not(.is-empty) .spot { display: none; }
-.p1-stage.many:not(.is-empty) .p1-shelf-acts { top: auto; bottom: 24px; }
+.dg.p1-stage.has-filled-shelf:not(.is-empty) .plank,
+.dg.p1-stage.has-filled-shelf:not(.is-empty) .refl {
+  width: min(940px, calc(100% - 48px));
+  flex: none;
+}
+.dg.p1-stage.has-filled-shelf:not(.is-empty) .detail {
+  width: min(720px, calc(100% - 48px));
+}
+.dg.p1-stage.has-filled-shelf.many:not(.is-empty) .shelf {
+  top: 84px;
+  bottom: 132px;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: auto;
+  justify-content: safe center;
+  align-items: center;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  padding: 28px 32px 12px;
+}
+.dg.p1-stage.has-filled-shelf.many:not(.is-empty) .books {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 28px;
+  width: min(980px, 100%);
+  height: auto;
+  padding: 0 8px;
+}
+.dg.p1-stage.has-filled-shelf.many:not(.is-empty) .book {
+  width: clamp(138px, 13vw, 168px);
+  height: clamp(196px, 18.5vw, 236px);
+}
+.p1-stage.many.open:not(.is-empty) .shelf { top: 66px; bottom: 78px; height: auto; width: 454px; align-items: stretch; perspective: none; overflow-y: auto; scrollbar-width: thin; }
+.p1-stage.many.open:not(.is-empty) .books { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 18px; height: auto; padding: 18px 10px 24px; transform-style: flat; }
+.p1-stage.many.open:not(.is-empty) .book { width: 100%; height: clamp(148px, 22vh, 184px); transform: none; }
+.p1-stage.many.open:not(.is-empty) .book.sel { z-index: 1; transform: translateY(-3px); }
+.p1-stage.many.open:not(.is-empty) .plank, .p1-stage.many.open:not(.is-empty) .refl, .p1-stage.many.open:not(.is-empty) .spot { display: none; }
+.p1-stage.many.open:not(.is-empty) .p1-shelf-acts { top: auto; bottom: 24px; }
+.p1-stage:not(.is-empty) .bt {
+  max-height: calc(100% - 44px);
+  line-height: 1.25;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.p1-stage:not(.is-empty) .bt .bt-token {
+  white-space: nowrap;
+}
+.dg.p1-stage.has-filled-shelf .bt[data-title-density="compact"] {
+  top: 16px;
+  right: 16px;
+  font-size: var(--fs-18);
+  letter-spacing: .1em;
+}
+.dg.p1-stage.has-filled-shelf .bt[data-title-density="tight"] {
+  top: 14px;
+  right: 14px;
+  font-size: var(--fs-15);
+  letter-spacing: .06em;
+}
+.p1-stage:not(.is-empty):not(.has-filled-shelf) .bt[data-title-density="compact"],
+.p1-stage.many.open:not(.is-empty) .bt[data-title-density="compact"] {
+  top: 14px;
+  right: 12px;
+  font-size: var(--fs-15);
+  letter-spacing: .08em;
+}
+.p1-stage:not(.is-empty):not(.has-filled-shelf) .bt[data-title-density="tight"],
+.p1-stage.many.open:not(.is-empty) .bt[data-title-density="tight"] {
+  top: 12px;
+  right: 10px;
+  font-size: var(--fs-13);
+  letter-spacing: .04em;
+}
 @media (max-width: 780px) {
-  .app-shell .p1-stage:not(.is-empty) .shelf { display: block; left: 12px; right: 12px; top: 66px; bottom: 64px; width: auto; overflow-y: auto; perspective: none; }
-  .app-shell .p1-stage:not(.is-empty) .books { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr)); align-items: stretch; gap: 16px 10px; height: auto; padding: 12px; transform-style: flat; }
+  .app-shell .p1-stage:not(.is-empty) .shelf { display: block; left: 12px; right: 12px; top: 66px; bottom: 96px; width: auto; height: auto; overflow-y: auto; perspective: none; padding: 0; }
+  .app-shell .p1-stage:not(.is-empty) .books { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr)); align-items: stretch; gap: 16px 10px; height: auto; width: 100%; padding: 12px; transform-style: flat; }
   .app-shell .p1-stage:not(.is-empty) .book { width: 100%; height: clamp(148px, 22vh, 184px); transform: none; }
   .app-shell .p1-stage:not(.is-empty) .book.sel { transform: translateY(-3px); }
   .app-shell .p1-stage:not(.is-empty) .plank, .app-shell .p1-stage:not(.is-empty) .refl, .app-shell .p1-stage:not(.is-empty) .spot { display: none; }
-  .app-shell .p1-stage:not(.is-empty) .p1-shelf-acts { left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; }
+  .app-shell .p1-stage:not(.is-empty) .p1-shelf-acts,
+  .app-shell .p1-stage.has-filled-shelf:not(.is-empty) .p1-shelf-acts.detail { left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; transform: translateY(30px); }
+  .app-shell .p1-stage.has-filled-shelf:not(.is-empty) .p1-shelf-acts.detail.show { transform: none; }
 }
