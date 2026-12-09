@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.FileProviders;
 
 namespace LocalDm.Tablet;
@@ -52,7 +53,7 @@ public static partial class TabletWebHost
         }
 
         builder.Services.AddSingleton(content);
-        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath));
+        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time));
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton(source);
         builder.Services.AddSingleton<ISecretSubmissionStore>(source is ISecretSubmissionStore submissionStore
@@ -329,26 +330,47 @@ public static partial class TabletWebHost
                 context.RequestAborted);
         });
 
-        static bool TryParseCardRoute(string cardRoute, string suffix, out string cardId)
+        static bool TryParseCardRoute(HttpContext context, string cardRoute, string suffix, out string cardId)
         {
             cardId = string.Empty;
+            const string prefix = "/tablet/cards/";
+            var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
+            if (!string.IsNullOrEmpty(rawTarget))
+            {
+                var qIdx = rawTarget.IndexOf('?');
+                var rawPath = qIdx >= 0 ? rawTarget[..qIdx] : rawTarget;
+                if (rawPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && rawPath.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                    && rawPath.Length > prefix.Length + suffix.Length)
+                {
+                    var raw = rawPath[prefix.Length..^suffix.Length];
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        return false;
+                    }
+                    // 仅从原始请求目标单次解码，避免 ASP.NET Core 路由先解 %25 为 % 后再二次 Unescape 破坏含 % 的 cardId。
+                    cardId = Uri.UnescapeDataString(raw);
+                    return !string.IsNullOrWhiteSpace(cardId) && !cardId.Contains('\\') && !cardId.Contains("..");
+                }
+            }
+
             if (string.IsNullOrEmpty(cardRoute) || !cardRoute.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
-            var raw = cardRoute[..^suffix.Length];
-            if (string.IsNullOrWhiteSpace(raw))
+            var fallbackRaw = cardRoute[..^suffix.Length];
+            if (string.IsNullOrWhiteSpace(fallbackRaw))
             {
                 return false;
             }
-            cardId = Uri.UnescapeDataString(raw);
+            cardId = fallbackRaw.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
             return !string.IsNullOrWhiteSpace(cardId) && !cardId.Contains('\\') && !cardId.Contains("..");
         }
 
         // 全桌共享的线索卡翻看与单人查看回执：支持 cardId 含斜杠的历史包。
         app.MapPost("/tablet/cards/{**cardRoute}", async (string cardRoute, IPublicFeedSource source, TabletSpikeState state, HttpContext context) =>
         {
-            if (TryParseCardRoute(cardRoute, "/view", out var viewCardId))
+            if (TryParseCardRoute(context, cardRoute, "/view", out var viewCardId))
             {
                 var cardId = viewCardId;
                 var key = TabletSessions.KeyFor(context);
@@ -412,7 +434,7 @@ public static partial class TabletWebHost
                 };
             }
 
-            if (TryParseCardRoute(cardRoute, "/inspect", out var inspectCardId))
+            if (TryParseCardRoute(context, cardRoute, "/inspect", out var inspectCardId))
             {
                 var cardId = inspectCardId;
                 var key = TabletSessions.KeyFor(context);
@@ -494,11 +516,11 @@ public static partial class TabletWebHost
         // 卡面与卡背：支持 cardId 含斜杠的历史包，取不到就 404，不拿整页图顶替。
         app.MapMethods("/tablet/cards/{**cardRoute}", ["GET", "HEAD"], (string cardRoute, ITabletContent content, TabletSpikeState state, TabletImagePipeline pipeline, HttpContext context) =>
         {
-            if (TryParseCardRoute(cardRoute, "/front", out var frontId))
+            if (TryParseCardRoute(context, cardRoute, "/front", out var frontId))
             {
                 return CardImageAsync(frontId, TabletCardSide.Front, content, state, pipeline, context, imageScaler);
             }
-            if (TryParseCardRoute(cardRoute, "/back", out var backId))
+            if (TryParseCardRoute(context, cardRoute, "/back", out var backId))
             {
                 return CardImageAsync(backId, TabletCardSide.Back, content, state, pipeline, context, imageScaler);
             }
