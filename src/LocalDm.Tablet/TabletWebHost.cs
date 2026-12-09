@@ -1,5 +1,6 @@
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Net.Http.Headers;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -290,6 +291,14 @@ public static partial class TabletWebHost
                     var taskIdentity = state.CaptureTaskIdentity(liveId, key);
                     if (identity != state.CaptureTaskIdentity(liveId))
                         return Results.Json(new { resyncRequired = true });
+
+                    var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}"));
+                    var catalogEtag = ComputeShortTag("cat", $"{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}");
+                    if (TryReturnNotModified(context, catalogEtag))
+                    {
+                        return Results.StatusCode(StatusCodes.Status304NotModified);
+                    }
+
                     return Results.Json(new
                     {
                         storyTitle, publicSynopsis, storyState = storyState.ToString(),
@@ -830,7 +839,7 @@ public static partial class TabletWebHost
         if (administration is not null) MapAdministrationEndpoints(app);
 
         // 停止主持朗读。
-        app.MapPost("/tablet/say/stop", (TabletSpeechService service, HttpContext context) =>
+        app.MapPost("/tablet/say/stop", (TabletSpeechService service, TabletEventStream events, HttpContext context) =>
         {
             var stopped = service.Stop(TabletSessions.KeyFor(context), out var failure);
             if (failure is TabletSayCode.NoSessionKey)
@@ -847,6 +856,10 @@ public static partial class TabletWebHost
                     statusCode: 403);
             }
 
+            if (stopped)
+            {
+                events.PublishEvent("state");
+            }
             return Results.Json(new { stopped });
         });
 
@@ -891,6 +904,15 @@ public static partial class TabletWebHost
                     Messages = [],
                     NextSequence = 0,
                 };
+            }
+            else
+            {
+                var lastSeq = snapshot.Messages.Count > 0 ? snapshot.Messages[^1].Sequence : -1L;
+                var publicEtag = ComputeShortTag("pub", $"{snapshot.SessionId}|{liveIdentity.Generation}|{liveIdentity.TransitionEpoch}|{liveIdentity.InstanceId}|{snapshot.PhaseId}|{snapshot.PhaseTitle}|{after}|{snapshot.NextSequence}|{snapshot.Messages.Count}|{lastSeq}|{speechService.HostBusy}|{speechService.HostSpeaking}|{state.CardViewsVersion}");
+                if (TryReturnNotModified(context, publicEtag))
+                {
+                    return Results.StatusCode(StatusCodes.Status304NotModified);
+                }
             }
 
             return Results.Json(new
@@ -1004,14 +1026,58 @@ public static partial class TabletWebHost
                         return Results.Json(new { resyncRequired = true });
                     }
 
-                    var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(enriched, UiJson);
-                    var etag = $"\"ui:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payloadBytes))}\"";
-                    context.Response.Headers.ETag = etag;
-                    if (context.Request.Headers.IfNoneMatch.Contains(etag, StringComparer.Ordinal))
+                    var lastMsgSeq = enriched.Messages.Count > 0 ? enriched.Messages[^1].Sequence : -1L;
+                    var controlsKey = string.Join(';', enriched.Controls.Select(c => $"{(int)c.Kind}:{(c.Visible ? 1 : 0)}:{(c.Enabled ? 1 : 0)}:{c.Label}"));
+                    var backfillKey = enriched.BackfillableMaterialIds.Count == 0
+                        ? string.Empty
+                        : string.Join(',', enriched.BackfillableMaterialIds);
+                    var cursor = enriched.CuePlaybackCursor;
+                    var cursorKey = cursor is null
+                        ? string.Empty
+                        : $"{cursor.PhaseId}:{cursor.CurrentIndex}:{(int)cursor.PlayheadStatus}:{cursor.CommittedSpeechIndices.Count}:{cursor.LastError}";
+                    var hostActionsKey = enriched.HostActions is { } ha
+                        ? $"{ha.Opening}:{ha.AskStatus}:{ha.AskRules}:{ha.Replay}:{ha.ConfirmCorrection}:{ha.DismissCorrection}:{ha.CorrectionId}:{ha.CorrectionText}"
+                        : string.Empty;
+                    var voteProgressKey = voteProgress is { } vp
+                        ? $"{vp.SubmittedCount}:{vp.RequiredCount}:{vp.CanVote}:{vp.Roles.Count}"
+                        : string.Empty;
+                    var etag = ComputeShortTag("ui", string.Join('|',
+                        identity.SessionId,
+                        identity.Generation,
+                        identity.TransitionEpoch,
+                        identity.InstanceId,
+                        enriched.SessionId,
+                        enriched.Revision,
+                        enriched.State,
+                        enriched.PhaseId,
+                        enriched.Hint ?? string.Empty,
+                        after,
+                        enriched.NextSequence,
+                        enriched.Messages.Count,
+                        lastMsgSeq,
+                        enriched.HostBusy,
+                        enriched.HostSpeaking,
+                        isAdmin,
+                        coordinator.Version,
+                        voteProgressKey,
+                        enriched.VoteRoundId ?? string.Empty,
+                        enriched.VoteSummary?.TotalVotes ?? -1,
+                        enriched.PublicGuideCount,
+                        enriched.ReviewUnlocked,
+                        enriched.ReviewPageCount,
+                        enriched.RevealedTexts?.Count ?? -1,
+                        backfillKey,
+                        (int)enriched.HostAutonomyMode,
+                        cursorKey,
+                        hostActionsKey,
+                        controlsKey));
+                    if (recoveryAggregation is null && TryReturnNotModified(context, etag))
                     {
                         return Results.StatusCode(StatusCodes.Status304NotModified);
                     }
 
+                    context.Response.Headers.ETag = etag;
+                    var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(enriched, UiJson);
                     return Results.Bytes(payloadBytes, "application/json; charset=utf-8");
                 },
                 context.RequestAborted);
@@ -1171,14 +1237,22 @@ public static partial class TabletWebHost
             return null;
         }
 
+        if (!scaler.TryGetCachedTabletJpegLength(verifiedSourceHash, cacheDir, out var length))
+        {
+            return null;
+        }
+
+        var cacheControl = allowPrivateCache ? "private, max-age=3600" : "private, max-age=0, must-revalidate";
+        var cachedEtag = $"\"{(allowPrivateCache ? "priv" : "reval")}:scaled:{verifiedSourceHash}\"";
+        if (TryReturnNotModified(context, cachedEtag, cacheControl))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
         if (HttpMethods.IsHead(context.Request.Method))
         {
-            if (!scaler.TryGetCachedTabletJpegLength(verifiedSourceHash, cacheDir, out var length))
-            {
-                return null;
-            }
-
-            context.Response.Headers.CacheControl = allowPrivateCache ? "private, max-age=3600" : "no-store";
+            context.Response.Headers.CacheControl = cacheControl;
+            context.Response.Headers.ETag = cachedEtag;
             context.Response.ContentType = "image/jpeg";
             context.Response.ContentLength = length;
             return Results.StatusCode(StatusCodes.Status200OK);
@@ -1189,13 +1263,59 @@ public static partial class TabletWebHost
             return null;
         }
 
-        if (allowPrivateCache)
+        context.Response.Headers.CacheControl = cacheControl;
+        context.Response.ContentLength = cached.Bytes.Length;
+        return Results.File(cached.Bytes, cached.ContentType, entityTag: new EntityTagHeaderValue(cachedEtag));
+    }
+
+    internal static string ComputeShortTag(string prefix, string composite)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(composite));
+        return $"\"{prefix}:{Convert.ToHexString(hash, 0, 16)}\"";
+    }
+
+    internal static bool TryReturnNotModified(HttpContext context, string etag, string? cacheControl = null)
+    {
+        if (!string.IsNullOrEmpty(cacheControl))
         {
-            return CacheImage(cached.Bytes, cached.ContentType, context);
+            context.Response.Headers.CacheControl = cacheControl;
         }
 
-        context.Response.ContentLength = cached.Bytes.Length;
-        return Results.File(cached.Bytes, cached.ContentType);
+        context.Response.Headers.ETag = etag;
+        var ifNoneMatch = context.Request.Headers.IfNoneMatch;
+        if (ifNoneMatch.Count == 0)
+        {
+            return false;
+        }
+
+        var targetNormalized = etag.StartsWith("W/", StringComparison.OrdinalIgnoreCase)
+            ? etag[2..].Trim()
+            : etag;
+        foreach (var headerValue in ifNoneMatch)
+        {
+            if (string.IsNullOrWhiteSpace(headerValue))
+            {
+                continue;
+            }
+
+            if (string.Equals(headerValue.Trim(), "*", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            foreach (var token in headerValue.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var normalized = token.StartsWith("W/", StringComparison.OrdinalIgnoreCase)
+                    ? token[2..].Trim()
+                    : token;
+                if (string.Equals(normalized, targetNormalized, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     internal static (byte[] Bytes, string ContentType) MaybeScaleImage(

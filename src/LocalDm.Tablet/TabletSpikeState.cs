@@ -121,8 +121,15 @@ public sealed class TabletSpikeState
 
     public event Action? Changed;
 
+    private long _stateVersion;
+    private long _cardViewsVersion;
+
+    public long StateVersion => Volatile.Read(ref _stateVersion);
+    public long CardViewsVersion => Volatile.Read(ref _cardViewsVersion);
+
     public void RaiseChanged()
     {
+        Interlocked.Increment(ref _stateVersion);
         Changed?.Invoke();
         TabletSessions.RaiseChanged();
     }
@@ -356,6 +363,8 @@ public sealed class TabletSpikeState
                 }
 
                 _cardViews.Clear();
+                Interlocked.Increment(ref _cardViewsVersion);
+                Interlocked.Increment(ref _stateVersion);
                 _cardGrants.Clear();
                 _activeSessionId = null;
                 _startedSessionId = null;
@@ -801,6 +810,7 @@ public sealed class TabletSpikeState
                 session.ReadingOffset = 0;
                 session.OpenedPages = 0;
                 session.Settings = session.Settings with { SourcePageNumber = 1 };
+                Interlocked.Increment(ref _stateVersion);
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
                 return ClaimResult.Claimed;
             }
@@ -820,6 +830,7 @@ public sealed class TabletSpikeState
             lock (_claimGate)
             {
                 ReleaseLocked(key, Session(key));
+                Interlocked.Increment(ref _stateVersion);
             }
         }
         finally { _claimMutationGate.Release(); }
@@ -1343,6 +1354,8 @@ public sealed class TabletSpikeState
                 _cardGrants.Clear();
                 _activeSessionId = null;
                 _startedSessionId = null;
+                Interlocked.Increment(ref _cardViewsVersion);
+                Interlocked.Increment(ref _stateVersion);
             }
 
             return;
@@ -1354,8 +1367,14 @@ public sealed class TabletSpikeState
             _cardViews.Clear();
             _cardGrants.Clear();
             _startedSessionId = null;
+            Interlocked.Increment(ref _cardViewsVersion);
+            Interlocked.Increment(ref _stateVersion);
         }
 
+        if (!string.Equals(_activeSessionId, normalized, StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref _stateVersion);
+        }
         _activeSessionId = normalized;
     }
 
@@ -1459,6 +1478,8 @@ public sealed class TabletSpikeState
             updated = new TabletCardViewState(nextSeen, currentVersion + 1);
             current = updated;
             _cardViews[cardId] = updated;
+            Interlocked.Increment(ref _cardViewsVersion);
+            Interlocked.Increment(ref _stateVersion);
             return CardViewUpdateStatus.Updated;
         }
     }
@@ -1487,6 +1508,8 @@ public sealed class TabletSpikeState
                 }
 
                 _cardViews[cardId] = new TabletCardViewState(ledger.PubliclyOpenedCardIds.Contains(cardId), version);
+                Interlocked.Increment(ref _cardViewsVersion);
+                Interlocked.Increment(ref _stateVersion);
             }
         }
     }

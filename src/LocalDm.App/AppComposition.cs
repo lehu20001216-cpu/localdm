@@ -147,7 +147,19 @@ public sealed class AppComposition : IDisposable
             },
             _dictation,
             ShowControlBus,
-            ProactiveOptions.Default);
+            ProactiveOptions.Default,
+            autonomyMode =>
+            {
+                try
+                {
+                    var current = Settings.Load();
+                    Settings.Save(current with { HostAutonomyMode = autonomyMode });
+                }
+                catch (Exception ex)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Settings", "保存自主模式失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.Message)));
+                }
+            });
         var library = new LibraryViewModel(Path.Combine(_context.DataRoot, "packages"));
         _host = host;
         var feedSource = new CurrentSessionPublicFeedSource(
@@ -168,6 +180,24 @@ public sealed class AppComposition : IDisposable
         tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
         host.SetPrioritySpeakerSource(() => tablet.CurrentPrioritySpeaker);
         host.SetTabletRecordingSource(() => tablet.IsTabletRecording, tablet.TryRunIfNoTabletRecording);
+        host.Session.Committed += (_, _) => tablet.NotifyTabletEvent("state");
+        host.Messages.CollectionChanged += (_, _) => tablet.NotifyTabletEvent("public");
+        host.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(HostViewModel.IsBusy)
+                or nameof(HostViewModel.IsSpeaking)
+                or nameof(HostViewModel.HasPendingCorrection)
+                or nameof(HostViewModel.PendingCorrectionId)
+                or nameof(HostViewModel.HostAutonomyMode)
+                or nameof(HostViewModel.CuePlaybackCursor))
+            {
+                tablet.NotifyTabletEvent("state");
+            }
+            else if (e.PropertyName is nameof(HostViewModel.CurrentSpeechSentenceIndex))
+            {
+                tablet.NotifyTabletEvent("speech");
+            }
+        };
         setup.Tablet = tablet;
         setup.Store = _context.Store as SessionStore;
         setup.ActiveSessionIdProvider = () => host.Session.Session?.SessionId;

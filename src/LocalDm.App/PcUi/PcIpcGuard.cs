@@ -8,8 +8,8 @@ namespace LocalDm.App.PcUi;
 public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
-    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostToggleBgm, HostReplayScript, HostSkipScript, HostCompact, HostReplay, HostLoadEarlierMessages,
-    SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
+    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostToggleBgm, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
+    SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionBackfillMaterials, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
@@ -27,7 +27,7 @@ public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cel
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
     PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
-    string? SubmissionId = null);
+    string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -44,10 +44,14 @@ public sealed class PcIpcGuard
         ["host.toggle-bgm"] = PcCommand.HostToggleBgm,
         ["host.replay-script"] = PcCommand.HostReplayScript,
         ["host.skip-script"] = PcCommand.HostSkipScript,
+        ["host.resume-script"] = PcCommand.HostResumeScript,
+        ["host.skip-one-script"] = PcCommand.HostSkipOneScript,
+        ["host.pause-script"] = PcCommand.HostPauseScript,
+        ["host.flow-state"] = PcCommand.HostFlowState,
         ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
         ["host.dismiss-correction"] = PcCommand.HostDismissCorrection,
         ["host.load-earlier-messages"] = PcCommand.HostLoadEarlierMessages,
-        ["session.start"] = PcCommand.SessionStart, ["session.advance"] = PcCommand.SessionAdvance,
+        ["session.start"] = PcCommand.SessionStart,
         ["session.revert"] = PcCommand.SessionRevert,
         ["session.release"] = PcCommand.SessionRelease, ["session.pause-resume"] = PcCommand.SessionPauseResume,
         ["session.reveal"] = PcCommand.SessionReveal, ["session.complete"] = PcCommand.SessionComplete,
@@ -117,6 +121,8 @@ public sealed class PcIpcGuard
             PcSourcePreviewInput? sourcePreview = null;
             PcConfirmIntroInput? confirmIntro = null;
             string? submissionId = null;
+            IReadOnlyList<string>? materialIds = null;
+            var overrideCheckpointGate = false;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -174,6 +180,33 @@ public sealed class PcIpcGuard
                     command = root.GetProperty("command").GetString() == "host.replay" ? PcCommand.HostReplay : PcCommand.SessionVote;
                     if (!ExactKeys(payload, "text") || !ReadText(payload.GetProperty("text"),
                         command == PcCommand.HostReplay ? 128 : 4096, out text)) return false;
+                    break;
+                case "session.advance":
+                    command = PcCommand.SessionAdvance;
+                    if (!HasRequiredAndOptionalKeys(payload, [], ["overrideCheckpointGate"])) return false;
+                    if (payload.TryGetProperty("overrideCheckpointGate", out var overrideProp)
+                        && !ReadBool(overrideProp, out overrideCheckpointGate)) return false;
+                    break;
+                case "session.backfill-materials":
+                    command = PcCommand.SessionBackfillMaterials;
+                    if (!ExactKeys(payload, "materialIds")
+                        || payload.GetProperty("materialIds").ValueKind != JsonValueKind.Array) return false;
+                    var rawMaterials = payload.GetProperty("materialIds");
+                    var matCount = rawMaterials.GetArrayLength();
+                    if (matCount is < 1 or > 64) return false;
+                    var parsedMaterials = new List<string>(matCount);
+                    foreach (var item in rawMaterials.EnumerateArray())
+                    {
+                        if (!ReadText(item, 256, out var matId)) return false;
+                        parsedMaterials.Add(matId);
+                    }
+                    materialIds = parsedMaterials;
+                    break;
+                case "host.set-autonomy-mode":
+                    command = PcCommand.HostSetAutonomyMode;
+                    if (!ExactKeys(payload, "mode")
+                        || !ReadText(payload.GetProperty("mode"), 32, out text)
+                        || text is not ("Manual" or "Assisted" or "AutoPilot")) return false;
                     break;
                 case "session.reveal-submission":
                     command = PcCommand.SessionRevealSubmission;
@@ -270,7 +303,7 @@ public sealed class PcIpcGuard
                 if (_accepted.Count >= ReplayCapacity || !_accepted.Add(id)) return false;
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
-                tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId);
+                tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate);
             error = "";
             return true;
         }

@@ -8,7 +8,9 @@ public sealed record TabletActionContext(
     int ExpectedRevision,
     string OperationId,
     string? VoteRoundId = null,
-    TabletUiControlKind? ExpectedIntent = null);
+    TabletUiControlKind? ExpectedIntent = null,
+    IReadOnlyList<string>? MaterialIds = null,
+    bool OverrideCheckpointGate = false);
 
 /// <summary>平板端流程/投票操作执行结果。</summary>
 public sealed record TabletFlowActionResult(bool Ok, string Code, string Message, int HttpStatus);

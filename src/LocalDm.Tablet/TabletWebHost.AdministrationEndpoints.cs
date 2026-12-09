@@ -9,7 +9,7 @@ public static partial class TabletWebHost
     private sealed record AdministrationRequest(string? Action, string? PackageId, string? SessionId,
         int? ContentGeneration, string? PhaseId, int? ExpectedRevision, string? OperationId,
         string? RoleId, long? ClaimEpoch, long? TransitionEpoch, string? InstanceId,
-        string? TargetDeviceId, string? CorrectionId);
+        string? TargetDeviceId, string? CorrectionId, string? AutonomyMode = null);
 
     private static void MapAdministrationEndpoints(WebApplication app)
     {
@@ -40,7 +40,7 @@ public static partial class TabletWebHost
                 : Results.Json(new { resyncRequired = true }, UiJson);
         });
 
-        app.MapPost("/tablet/administration", async (ITabletAdministration admin, TabletSpikeState state, HttpContext context) =>
+        app.MapPost("/tablet/administration", async (ITabletAdministration admin, TabletSpikeState state, TabletEventStream events, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             if (key is null)
@@ -50,10 +50,11 @@ public static partial class TabletWebHost
             AdministrationRequest? request;
             try { request = await context.Request.ReadFromJsonAsync<AdministrationRequest>(UiJson, context.RequestAborted); }
             catch { request = null; }
-            if (request is null || request.Action is not ("open" or "restart" or "end" or "opening" or "ask-status" or "ask-rules" or "replay" or "confirm-correction" or "dismiss-correction" or "grant-admin" or "revoke-admin") ||
+            if (request is null || request.Action is not ("open" or "restart" or "end" or "opening" or "ask-status" or "ask-rules" or "replay" or "resume-script" or "skip-one-script" or "pause-script" or "set-autonomy" or "confirm-correction" or "dismiss-correction" or "grant-admin" or "revoke-admin") ||
                 request.SessionId is null || request.ContentGeneration is null ||
                 request.PhaseId is null || request.ExpectedRevision is null ||
                 string.IsNullOrWhiteSpace(request.OperationId) || (request.Action == "open" && string.IsNullOrWhiteSpace(request.PackageId)) ||
+                (request.Action == "set-autonomy" && string.IsNullOrWhiteSpace(request.AutonomyMode)) ||
                 ((request.Action is "grant-admin" or "revoke-admin") && string.IsNullOrWhiteSpace(request.TargetDeviceId)) ||
                 ((request.Action is "confirm-correction" or "dismiss-correction") && string.IsNullOrWhiteSpace(request.CorrectionId)))
                 return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "操作参数不完整。" }, statusCode: 400);
@@ -82,8 +83,17 @@ public static partial class TabletWebHost
                         return failure;
                     }, context.RequestAborted)
                 : await admin.ExecuteAsync(request.Action,
-                    request.Action is "confirm-correction" or "dismiss-correction" ? request.CorrectionId : request.PackageId, actionContext,
+                    request.Action is "confirm-correction" or "dismiss-correction"
+                        ? request.CorrectionId
+                        : request.Action == "set-autonomy"
+                            ? request.AutonomyMode
+                            : request.PackageId,
+                    actionContext,
                     () => state.IsAdministrativeIdentityCurrent(identity, key), context.RequestAborted);
+            if (result.Ok)
+            {
+                events.PublishEvent("state");
+            }
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
         });
     }

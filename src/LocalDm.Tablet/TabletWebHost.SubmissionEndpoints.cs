@@ -23,6 +23,18 @@ public static partial class TabletWebHost
                     liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
                 : state.CaptureCurrentTaskIdentity(key);
             var result = await service.ReadAsync(key, identity, context.RequestAborted);
+            if (result.StatusCode == StatusCodes.Status200OK && result.Body is TabletSubmissionsView view)
+            {
+                var itemsKey = view.Items is null
+                    ? string.Empty
+                    : string.Join(';', view.Items.Select(i =>
+                        $"{i.SubmissionId}:{i.MySubmission?.SubmittedAt ?? ""}:{i.MySubmission?.Values.Count ?? 0}:{i.SubmittedCount}:{i.RequiredCount}:{(i.AllCollected ? 1 : 0)}:{(i.Revealed ? 1 : 0)}"));
+                var etag = ComputeShortTag("sub", $"{view.SessionId}|{view.Generation}|{view.PhaseId}|{view.Revision}|{identity.RoleId}|{itemsKey}");
+                if (TryReturnNotModified(context, etag))
+                {
+                    return Results.StatusCode(StatusCodes.Status304NotModified);
+                }
+            }
             return Results.Json(result.Body, statusCode: result.StatusCode, options: UiJson);
         });
 

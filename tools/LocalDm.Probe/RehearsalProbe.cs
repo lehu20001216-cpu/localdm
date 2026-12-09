@@ -1,11 +1,16 @@
 using System.Text;
 using System.Text.Json;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
+using LocalDm.Core.Tablet;
 using LocalDm.Infrastructure.Storage;
+using LocalDm.Tablet;
 
 namespace LocalDm.Infrastructure.Probe;
+
+public readonly record struct ProbeCheckOutcome(bool Passed, int TotalChecks, int Failures);
 
 public static class RehearsalProbe
 {
@@ -140,6 +145,10 @@ public static class RehearsalProbe
         }
 
         CheckMemo(package, report);
+        report.RecordResidualMaterial(ResidualMaterialCheck(package));
+        report.RecordAutonomyBoundary(AutonomyBoundaryCheck(package));
+        report.RecordCueResume(CueResumeCheck(package));
+        report.RecordMultiCardSanitizer(MultiCardSanitizerCheck(package));
     }
 
     private static string[] PhaseTexts(ScriptPhase phase) => DistinctText(
@@ -203,6 +212,463 @@ public static class RehearsalProbe
         report.CheckMemo(DmMemoCheck.UnsupportedTerms(sample, conversation, package).Count > 0);
         conversation.AppendUser(sample);
         report.CheckMemo(DmMemoCheck.UnsupportedTerms(sample, conversation, package).Count == 0);
+    }
+
+    /// <summary>1. 残余材料流转校验：验证 AutoDumpOnExit / CarryToBackfill / DiscardUnused 及 BackfillMaterials 命令语义。</summary>
+    public static ProbeCheckOutcome ResidualMaterialCheck(ScriptPackage package)
+    {
+        var total = 0;
+        var failures = 0;
+        void Check(bool ok) { total++; if (!ok) failures++; }
+
+        // a) 若剧本包自带 CarryToBackfill 阶段，验证其声明完整性；再用标准探针流程验证三种策略流转。
+        foreach (var phase in package.Phases)
+        {
+            if (phase.ResidualPolicy == MaterialResidualPolicy.CarryToBackfill && phase.RequiresAllMaterials)
+            {
+                Check(false);
+            }
+        }
+
+        var probePkg = BuildProbePackageForChecks(package);
+        const int materialPhaseIndex = 0;
+
+        // b) CarryToBackfill：未发材料进入 BackfillableMaterialIds，补发后进入 ReleasedMaterialIds 且不可重复补发。
+        var targetMat = probePkg.Phases[materialPhaseIndex].MaterialIds[0];
+        var carryPkg = WithPhasePolicy(probePkg, materialPhaseIndex, MaterialResidualPolicy.CarryToBackfill, requiredCheckpoint: false);
+        var started = StartToPhaseIndex(carryPkg, materialPhaseIndex);
+        var leftCarry = GameEngine.Apply(
+            started,
+            carryPkg,
+            new GameCommand { SessionId = started.SessionId, OperationId = "probe-leave-carry", ExpectedRevision = started.Revision, Type = GameCommandType.Advance });
+        Check(!leftCarry.ReleasedMaterialIds.Contains(targetMat, StringComparer.Ordinal));
+        Check(leftCarry.BackfillableMaterialIds.Contains(targetMat, StringComparer.Ordinal));
+
+        var backfilled = GameEngine.Apply(
+            leftCarry,
+            carryPkg,
+            new GameCommand
+            {
+                SessionId = leftCarry.SessionId,
+                OperationId = "probe-backfill",
+                ExpectedRevision = leftCarry.Revision,
+                Type = GameCommandType.BackfillMaterials,
+                MaterialIds = [targetMat],
+            });
+        Check(backfilled.ReleasedMaterialIds.Contains(targetMat, StringComparer.Ordinal));
+        Check(!backfilled.BackfillableMaterialIds.Contains(targetMat, StringComparer.Ordinal));
+
+        var dupBlocked = false;
+        try
+        {
+            GameEngine.Apply(
+                backfilled,
+                carryPkg,
+                new GameCommand
+                {
+                    SessionId = backfilled.SessionId,
+                    OperationId = "probe-backfill-dup",
+                    ExpectedRevision = backfilled.Revision,
+                    Type = GameCommandType.BackfillMaterials,
+                    MaterialIds = [targetMat],
+                });
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.INVALID_INPUT)
+        {
+            dupBlocked = true;
+        }
+        Check(dupBlocked);
+
+        // b) DiscardUnused：未发材料直接封存，不进 Released 也不进 Backfillable，且显式补发被拒绝。
+        var discardPkg = WithPhasePolicy(probePkg, materialPhaseIndex, MaterialResidualPolicy.DiscardUnused, requiredCheckpoint: false);
+        var startedDiscard = StartToPhaseIndex(discardPkg, materialPhaseIndex);
+        var leftDiscard = GameEngine.Apply(
+            startedDiscard,
+            discardPkg,
+            new GameCommand { SessionId = startedDiscard.SessionId, OperationId = "probe-leave-discard", ExpectedRevision = startedDiscard.Revision, Type = GameCommandType.Advance });
+        Check(!leftDiscard.ReleasedMaterialIds.Contains(targetMat, StringComparer.Ordinal));
+        Check(!leftDiscard.BackfillableMaterialIds.Contains(targetMat, StringComparer.Ordinal));
+        var discardBackfillBlocked = false;
+        try
+        {
+            GameEngine.Apply(
+                leftDiscard,
+                discardPkg,
+                new GameCommand
+                {
+                    SessionId = leftDiscard.SessionId,
+                    OperationId = "probe-backfill-discard",
+                    ExpectedRevision = leftDiscard.Revision,
+                    Type = GameCommandType.BackfillMaterials,
+                    MaterialIds = [targetMat],
+                });
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.INVALID_INPUT)
+        {
+            discardBackfillBlocked = true;
+        }
+        Check(discardBackfillBlocked);
+
+        // c) AutoDumpOnExit：未发材料自动全额转入 ReleasedMaterialIds。
+        var dumpPkg = WithPhasePolicy(probePkg, materialPhaseIndex, MaterialResidualPolicy.AutoDumpOnExit, requiredCheckpoint: false);
+        var startedDump = StartToPhaseIndex(dumpPkg, materialPhaseIndex);
+        var leftDump = GameEngine.Apply(
+            startedDump,
+            dumpPkg,
+            new GameCommand { SessionId = startedDump.SessionId, OperationId = "probe-leave-dump", ExpectedRevision = startedDump.Revision, Type = GameCommandType.Advance });
+        Check(leftDump.ReleasedMaterialIds.Contains(targetMat, StringComparer.Ordinal));
+        Check(leftDump.BackfillableMaterialIds.Count == 0);
+
+        return new ProbeCheckOutcome(failures == 0, total, failures);
+    }
+
+    /// <summary>2. 自主边界校验：验证 Hard-HumanOnly、AutoPilot 白名单限制以及必过暗表门控覆写权限。</summary>
+    public static ProbeCheckOutcome AutonomyBoundaryCheck(ScriptPackage package)
+    {
+        var total = 0;
+        var failures = 0;
+        void Check(bool ok) { total++; if (!ok) failures++; }
+
+        foreach (HostAutonomyMode mode in Enum.GetValues<HostAutonomyMode>())
+        {
+            foreach (var actor in new[] { AutonomyActor.AiDirector, AutonomyActor.AutoPilotScheduler })
+            {
+                foreach (var action in new[] { AutonomyActionKind.Reveal, AutonomyActionKind.RevertPhase, AutonomyActionKind.PlaySpoilerCue })
+                {
+                    var decision = AutonomyPolicy.EvaluateExecution(mode, actor, action);
+                    Check(!decision.Allowed && decision.ErrorCode == DomainErrorCode.AUTONOMY_FORBIDDEN);
+                }
+            }
+
+            Check(AutonomyPolicy.EvaluateExecution(mode, AutonomyActor.HumanOperator, AutonomyActionKind.Reveal).Allowed);
+        }
+
+        // AutoPilot 不可自动推进进入揭秘阶段
+        var intoReveal = AutonomyPolicy.EvaluateExecution(
+            HostAutonomyMode.AutoPilot, AutonomyActor.AutoPilotScheduler, AutonomyActionKind.AdvancePhase, nextPhaseIsReveal: true);
+        Check(!intoReveal.Allowed && intoReveal.ErrorCode == DomainErrorCode.AUTONOMY_FORBIDDEN);
+
+        // 必过暗表门控：未解决阻止推进，AutoPilot 伪造覆写被拒绝，真人覆写放行
+        var probePkg = WithPhasePolicy(BuildProbePackageForChecks(package), 0, MaterialResidualPolicy.CarryToBackfill, requiredCheckpoint: true);
+        var started = StartToPhaseIndex(probePkg, 0);
+
+        var gateBlocked = false;
+        try
+        {
+            GameEngine.Apply(
+                started,
+                probePkg,
+                new GameCommand { SessionId = started.SessionId, OperationId = "probe-gate-block", ExpectedRevision = started.Revision, Type = GameCommandType.Advance },
+                DateTimeOffset.UtcNow,
+                checkpointProgress: [],
+                autonomyMode: HostAutonomyMode.Assisted);
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.CHECKPOINT_GATE_UNMET)
+        {
+            gateBlocked = true;
+        }
+        Check(gateBlocked);
+
+        var aiOverrideBlocked = false;
+        try
+        {
+            GameEngine.Apply(
+                started,
+                probePkg,
+                new GameCommand
+                {
+                    SessionId = started.SessionId,
+                    OperationId = "probe-ai-override",
+                    ExpectedRevision = started.Revision,
+                    Type = GameCommandType.Advance,
+                    OverrideCheckpointGate = true,
+                    Actor = AutonomyActor.AutoPilotScheduler,
+                },
+                DateTimeOffset.UtcNow,
+                checkpointProgress: [],
+                autonomyMode: HostAutonomyMode.AutoPilot);
+        }
+        catch (DomainRuleException ex) when (ex.Code == DomainErrorCode.AUTONOMY_FORBIDDEN)
+        {
+            aiOverrideBlocked = true;
+        }
+        Check(aiOverrideBlocked);
+
+        var humanOverridden = GameEngine.Apply(
+            started,
+            probePkg,
+            new GameCommand
+            {
+                SessionId = started.SessionId,
+                OperationId = "probe-human-override",
+                ExpectedRevision = started.Revision,
+                Type = GameCommandType.Advance,
+                OverrideCheckpointGate = true,
+                Actor = AutonomyActor.HumanOperator,
+            },
+            DateTimeOffset.UtcNow,
+            checkpointProgress: [],
+            autonomyMode: HostAutonomyMode.Assisted);
+        Check(humanOverridden.CurrentPhaseId == probePkg.Phases[1].PhaseId);
+
+        return new ProbeCheckOutcome(failures == 0, total, failures);
+    }
+
+    /// <summary>3. QLab 播控游标断点续播校验：验证暂停、故障恢复、SkipOne 与重播零重复入账。</summary>
+    public static ProbeCheckOutcome CueResumeCheck(ScriptPackage package)
+    {
+        var total = 0;
+        var failures = 0;
+        void Check(bool ok) { total++; if (!ok) failures++; }
+
+        var phaseWithSeq = package.Phases.FirstOrDefault(p => p.ScriptedSequence is { Count: >= 2 });
+        var phaseId = phaseWithSeq?.PhaseId ?? "probe-phase";
+        PerformanceStep[] sequence =
+        [
+            new SpeakPerformanceStep { Text = "probe-step-0" },
+            new SpeakPerformanceStep { Text = "probe-step-1" },
+            new SpeakPerformanceStep { Text = "probe-step-2" },
+        ];
+
+        var runner = new ScriptedCueRunner();
+        var committed = new List<int>();
+        var spoken = new List<int>();
+        var failStep1 = true;
+
+        var afterFault = runner.PlayFromCursorAsync(
+            phaseId,
+            sequence,
+            (idx, _) => { committed.Add(idx); return Task.CompletedTask; },
+            (idx, _, _, _) =>
+            {
+                if (idx == 1 && failStep1)
+                {
+                    throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, "probe fault");
+                }
+
+                spoken.Add(idx);
+                return Task.CompletedTask;
+            },
+            (_, _, _) => Task.CompletedTask).GetAwaiter().GetResult();
+
+        Check(afterFault.PlayheadStatus == CuePlayheadStatus.Faulted);
+        Check(afterFault.CurrentIndex == 1);
+        Check(committed.SequenceEqual([0, 1]));
+        Check(spoken.SequenceEqual([0]));
+
+        // 故障恢复后原地重试 + 跳过第 2 步前的常规续播：已提交台词绝不重复写入
+        failStep1 = false;
+        var afterResume = runner.ResumeAsync(
+            phaseId,
+            sequence,
+            (idx, _) => { committed.Add(idx); return Task.CompletedTask; },
+            (idx, _, _, _) => { spoken.Add(idx); return Task.CompletedTask; },
+            (_, _, _) => Task.CompletedTask).GetAwaiter().GetResult();
+
+        Check(afterResume.PlayheadStatus == CuePlayheadStatus.Completed);
+        Check(committed.SequenceEqual([0, 1, 2]));
+        Check(spoken.SequenceEqual([0, 1, 2]));
+
+        // ReplayAll 重播绝不重复提交台词
+        var afterReplay = runner.ReplayAllAsync(
+            phaseId,
+            sequence,
+            (idx, _) => { committed.Add(idx); return Task.CompletedTask; },
+            (idx, _, _, _) => { spoken.Add(idx); return Task.CompletedTask; },
+            (_, _, _) => Task.CompletedTask).GetAwaiter().GetResult();
+        Check(afterReplay.PlayheadStatus == CuePlayheadStatus.Completed);
+        Check(committed.Count == 3);
+        Check(spoken.Count == 6);
+
+        // SkipOne 步进测试
+        runner.LoadCursor(new CuePlaybackCursor { PhaseId = phaseId, CurrentIndex = 1, PlayheadStatus = CuePlayheadStatus.Paused, CommittedSpeechIndices = [0, 1] });
+        var skipped = runner.SkipOne(sequence.Length);
+        Check(skipped.CurrentIndex == 2 && skipped.PlayheadStatus == CuePlayheadStatus.Paused);
+
+        return new ProbeCheckOutcome(failures == 0, total, failures);
+    }
+
+    /// <summary>4. 多卡附带权限与边界校验：验证 1–3 张放行、超限 400、未授权/未发放/跨角色 403。</summary>
+    public static ProbeCheckOutcome MultiCardSanitizerCheck(ScriptPackage package)
+    {
+        _ = package;
+        var total = 0;
+        var failures = 0;
+        void Check(bool ok) { total++; if (!ok) failures++; }
+
+        var content = new ProbeTabletContent();
+        var session = new Session
+        {
+            SessionId = "probe-multi-card",
+            PackageId = "probe-pkg",
+            PackageVersion = "1",
+            ManifestHash = new string('a', 64),
+            State = SessionState.Playing,
+            CurrentPhaseId = "p1",
+            Revision = 1,
+            ReleasedMaterialIds = ["g-pub", "g-priv-a", "g-priv-b"],
+        };
+
+        var publicCtx = new ChatBlockSanitizationContext
+        {
+            Content = content,
+            Session = session,
+            IsPrivate = false,
+            RoleId = "role-a",
+            HasCardGrant = (cardId, roleId) => cardId == "priv-a" && roleId == "role-a",
+        };
+        var privateCtx = publicCtx with { IsPrivate = true };
+
+        var ok1 = ChatBlockSanitizer.ValidatePlayerAttachments(["pub-1"], publicCtx);
+        Check(ok1.Ok && ok1.HttpStatus == 200 && ok1.Cards.Count == 1);
+
+        var ok3 = ChatBlockSanitizer.ValidatePlayerAttachments(["pub-1", "pub-2", "pub-3"], publicCtx);
+        Check(ok3.Ok && ok3.HttpStatus == 200 && ok3.Cards.Count == 3);
+
+        var tooMany = ChatBlockSanitizer.ValidatePlayerAttachments(["pub-1", "pub-2", "pub-3", "pub-4"], publicCtx);
+        Check(!tooMany.Ok && tooMany.HttpStatus == 400 && tooMany.Code == "TOO_MANY_CARDS");
+
+        var unknown = ChatBlockSanitizer.ValidatePlayerAttachments(["missing-card"], publicCtx);
+        Check(!unknown.Ok && unknown.HttpStatus == 400 && unknown.Code == "INVALID_CARD");
+
+        var unreleased = ChatBlockSanitizer.ValidatePlayerAttachments(["unreleased-1"], publicCtx);
+        Check(!unreleased.Ok && unreleased.HttpStatus == 403 && unreleased.Code == "CARD_FORBIDDEN");
+
+        var publicExclusive = ChatBlockSanitizer.ValidatePlayerAttachments(["priv-a"], publicCtx);
+        Check(!publicExclusive.Ok && publicExclusive.HttpStatus == 403 && publicExclusive.Code == "CARD_FORBIDDEN");
+
+        var privateOther = ChatBlockSanitizer.ValidatePlayerAttachments(["priv-b"], privateCtx);
+        Check(!privateOther.Ok && privateOther.HttpStatus == 403 && privateOther.Code == "CARD_FORBIDDEN");
+
+        var privateOwn = ChatBlockSanitizer.ValidatePlayerAttachments(["priv-a", "pub-1", "pub-2"], privateCtx);
+        Check(privateOwn.Ok && privateOwn.HttpStatus == 200 && privateOwn.Cards.Count == 3);
+
+        return new ProbeCheckOutcome(failures == 0, total, failures);
+    }
+
+    private static ScriptPackage BuildProbePackageForChecks(ScriptPackage source)
+    {
+        var p1 = new ScriptPhase
+        {
+            PhaseId = "probe-p1",
+            Title = "probe-p1",
+            PublicSegmentIds = [],
+            AllowedActions = [PublicAction.Advance, PublicAction.ReleaseMaterials],
+            Conditions = [],
+            RequiresAllMaterials = false,
+            MaterialIds = ["PROBE_M1"],
+            IsVotePhase = false,
+            IsRevealPhase = false,
+            SourceSpanIds = [],
+            AdvanceLabel = "next",
+        };
+        var p2 = new ScriptPhase
+        {
+            PhaseId = "probe-p2",
+            Title = "probe-p2",
+            PublicSegmentIds = [],
+            AllowedActions = [PublicAction.Reveal],
+            Conditions = [],
+            MaterialIds = [],
+            IsVotePhase = false,
+            IsRevealPhase = true,
+            SourceSpanIds = [],
+            RevealLabel = "reveal",
+        };
+        return source with { Phases = [p1, p2] };
+    }
+
+    private static ScriptPackage WithPhasePolicy(
+        ScriptPackage package,
+        int phaseIndex,
+        MaterialResidualPolicy? policy,
+        bool requiredCheckpoint)
+    {
+        var target = package.Phases[phaseIndex] with
+        {
+            RequiresAllMaterials = false,
+            ResidualPolicy = policy,
+            Checkpoints = requiredCheckpoint
+                ? [new PhaseCheckpoint("probe-cp", "probe-goal", "probe-hint", RequiredToAdvance: true)]
+                : package.Phases[phaseIndex].Checkpoints,
+        };
+        var updated = package.Phases.ToArray();
+        updated[phaseIndex] = target;
+        return package with { Phases = updated };
+    }
+
+    private static Session StartToPhaseIndex(ScriptPackage package, int phaseIndex)
+    {
+        var session = GameEngine.Apply(
+            new Session
+            {
+                SessionId = "probe-session",
+                PackageId = package.PackageId,
+                PackageVersion = package.Version,
+                ManifestHash = package.ManifestHash,
+                State = SessionState.Prepared,
+                CurrentPhaseId = package.Phases[0].PhaseId,
+                Revision = 0,
+                ReleasedMaterialIds = [],
+            },
+            package,
+            new GameCommand { SessionId = "probe-session", OperationId = "probe-start", ExpectedRevision = 0, Type = GameCommandType.Start });
+
+        for (var i = 0; i < phaseIndex; i++)
+        {
+            session = GameEngine.Apply(
+                session,
+                package,
+                new GameCommand { SessionId = session.SessionId, OperationId = $"probe-adv-{i}", ExpectedRevision = session.Revision, Type = GameCommandType.Advance },
+                DateTimeOffset.UtcNow,
+                checkpointProgress: null,
+                autonomyMode: HostAutonomyMode.Assisted);
+        }
+
+        return session;
+    }
+
+    private sealed class ProbeTabletContent : ITabletContent
+    {
+        public TabletStoryState StoryState => TabletStoryState.Ready;
+        public string StoryTitle => "probe";
+        public string? PublicSynopsis => null;
+        public IReadOnlyList<TabletRole> Roles { get; } =
+        [
+            new("role-a", "A"),
+            new("role-b", "B"),
+        ];
+        public IReadOnlyList<TabletCatalogItem> Cards { get; } =
+        [
+            MakeCard("pub-1", "g-pub", 1),
+            MakeCard("pub-2", "g-pub", 2),
+            MakeCard("pub-3", "g-pub", 3),
+            MakeCard("pub-4", "g-pub", 4),
+            MakeCard("unreleased-1", "g-unreleased", 5),
+            MakeCard("priv-a", "g-priv-a", 6),
+            MakeCard("priv-b", "g-priv-b", 7),
+        ];
+
+        private static TabletCatalogItem MakeCard(string cardId, string groupName, int order) => new()
+        {
+            CardId = cardId,
+            DisplayName = cardId,
+            Label = cardId,
+            GroupName = groupName,
+            SourceOrder = order,
+            IsAvailable = true,
+        };
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks { get; } = new Dictionary<string, RoleBookText>();
+        public bool RequiresCardGrant(string cardId) => cardId is "priv-a" or "priv-b";
+        public string? GetCardRecipientRoleId(string cardId) => cardId == "priv-a" ? "role-a" : cardId == "priv-b" ? "role-b" : null;
+        public bool TryGetCardImage(string cardId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure)
+        { bytes = []; contentType = "image/png"; failure = TabletQueryFailure.NotFound; return false; }
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType)
+        { bytes = []; contentType = "image/png"; return false; }
+        public bool TryGetHandbookPage(int pageNumber, out byte[] bytes, out string contentType)
+        { bytes = []; contentType = "image/png"; return false; }
+        public bool TryGetTruthPage(int pageNumber, out byte[] bytes, out string contentType)
+        { bytes = []; contentType = "image/png"; return false; }
     }
 
     private static bool AudioExists(string dataRoot, string relativePath)
@@ -331,8 +797,38 @@ public static class RehearsalProbe
         public int MissingAudio { get; set; }
         public int PrivatePassed { get; set; }
         public int MemoFailures { get; private set; }
+        public int ResidualMaterialFailures { get; private set; }
+        public int AutonomyBoundaryFailures { get; private set; }
+        public int CueResumeFailures { get; private set; }
+        public int MultiCardSanitizerFailures { get; private set; }
         public bool Incomplete { get; set; }
-        public bool Passed => !Incomplete && Phases.Count > 0 && Leaks + HintFailures + MissingAudio + MemoFailures == 0;
+        public bool Passed => !Incomplete && Phases.Count > 0
+            && Leaks + HintFailures + MissingAudio + MemoFailures
+            + ResidualMaterialFailures + AutonomyBoundaryFailures + CueResumeFailures + MultiCardSanitizerFailures == 0;
+
+        public void RecordResidualMaterial(ProbeCheckOutcome outcome)
+        {
+            Total += outcome.TotalChecks;
+            ResidualMaterialFailures += outcome.Failures;
+        }
+
+        public void RecordAutonomyBoundary(ProbeCheckOutcome outcome)
+        {
+            Total += outcome.TotalChecks;
+            AutonomyBoundaryFailures += outcome.Failures;
+        }
+
+        public void RecordCueResume(ProbeCheckOutcome outcome)
+        {
+            Total += outcome.TotalChecks;
+            CueResumeFailures += outcome.Failures;
+        }
+
+        public void RecordMultiCardSanitizer(ProbeCheckOutcome outcome)
+        {
+            Total += outcome.TotalChecks;
+            MultiCardSanitizerFailures += outcome.Failures;
+        }
 
         public void CheckLeak(bool leaked)
         {
@@ -366,6 +862,10 @@ public static class RehearsalProbe
                 .AppendLine($"| 缺失音频数 | {MissingAudio} |")
                 .AppendLine($"| 私聊隔离通过数 | {PrivatePassed} |")
                 .AppendLine($"| 备忘护栏失败数 | {MemoFailures} |")
+                .AppendLine($"| 残余材料流转校验失败数 | {ResidualMaterialFailures} |")
+                .AppendLine($"| 自主边界校验失败数 | {AutonomyBoundaryFailures} |")
+                .AppendLine($"| 播控断点续播校验失败数 | {CueResumeFailures} |")
+                .AppendLine($"| 多卡附带权限校验失败数 | {MultiCardSanitizerFailures} |")
                 .AppendLine().AppendLine("| 阶段序号 | 节点数量 |").AppendLine("| ---: | ---: |");
             foreach (var (number, nodes) in Phases) text.AppendLine($"| {number} | {nodes} |");
             return text.ToString();

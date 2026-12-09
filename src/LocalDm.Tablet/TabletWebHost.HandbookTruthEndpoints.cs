@@ -1,6 +1,8 @@
+using System.Security.Cryptography;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Net.Http.Headers;
 
 namespace LocalDm.Tablet;
 
@@ -46,9 +48,15 @@ public static partial class TabletWebHost
             var knownHash = truth
                 ? (snapshot.Content.TryGetVerifiedTruthPageHash(page, out var th) ? th : null)
                 : (snapshot.Content.TryGetVerifiedHandbookPageHash(page, out var hh) ? hh : null);
+            var isFull = string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal);
             (bytes, contentType) = MaybeScaleImage(bytes, contentType, snapshot.Content, imageScaler, context, knownHash);
+            context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
             context.Response.ContentLength = bytes.Length;
-            return Results.File(bytes, contentType);
+            var tagHex = !string.IsNullOrEmpty(knownHash) && isFull
+                ? knownHash
+                : Convert.ToHexString(SHA256.HashData(bytes), 0, 16);
+            var pageTag = new EntityTagHeaderValue($"\"{(truth ? "truth" : "hand")}:{(isFull ? "full" : "scaled")}:{tagHex}\"");
+            return Results.File(bytes, contentType, entityTag: pageTag);
         }
 
         app.MapMethods("/tablet/handbook/source/{page:int}", ["GET", "HEAD"], (int page, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>

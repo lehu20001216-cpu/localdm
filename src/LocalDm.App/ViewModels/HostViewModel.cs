@@ -71,6 +71,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// 落盘失败必须由调用方展示给主持人，不能静默吞掉。
     /// </summary>
     private readonly Func<string, string?>? _onVoiceChanged;
+    private readonly Action<HostAutonomyMode>? _onAutonomyModeChanged;
+    private HostAutonomyMode _hostAutonomyMode = HostAutonomyMode.Assisted;
+    private int _hostAutonomyModeInt = (int)HostAutonomyMode.Assisted;
+    private volatile CuePlaybackCursor? _cueCursorSnapshot;
     private readonly IDictationService? _dictation;
     private bool _dictationBusy;
     private DispatcherTimer? _dictationTimer;
@@ -144,7 +148,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         Func<string, string?>? onVoiceChanged = null,
         IDictationService? dictation = null,
         IShowControlBus? showControlBus = null,
-        ProactiveOptions? proactiveOptions = null)
+        ProactiveOptions? proactiveOptions = null,
+        Action<HostAutonomyMode>? onAutonomyModeChanged = null)
     {
         _director = director;
         _settingsProvider = settingsProvider;
@@ -157,6 +162,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _backgroundMusicControl = tts as IBackgroundMusicControl;
         _phaseBgmController = showControlBus is null ? null : new PhaseBgmController(showControlBus);
         _onVoiceChanged = onVoiceChanged;
+        _onAutonomyModeChanged = onAutonomyModeChanged;
+        var initialAutonomy = settingsProvider()?.HostAutonomyMode ?? HostAutonomyMode.Assisted;
+        _hostAutonomyMode = initialAutonomy;
+        Volatile.Write(ref _hostAutonomyModeInt, (int)initialAutonomy);
+        _cueCursorSnapshot = _scriptedCueRunner.Cursor;
         _dictation = dictation;
         if (showControlBus is not null && tts is IShowControlCueConsumer cueConsumer)
         {
@@ -202,6 +212,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         _session = dispatcher is null ? new SessionViewModel(new CommandDispatcher(new UnwiredSessionStore())) : new SessionViewModel(dispatcher);
+        _session.AutonomyModeProvider = () => HostAutonomyMode;
         _session.PropertyChanged += OnSessionPropertyChanged;
         if (_store is ISecretSubmissionStore submissionStore)
         {
@@ -262,6 +273,18 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         SkipPhaseScriptCommand = new RelayCommand(
             SkipCurrentPhaseScriptAsync,
             () => IsScriptedPerformanceActive,
+            allowReentry: true);
+        ResumePhaseScriptCommand = new RelayCommand(
+            ResumeScriptedPerformanceAsync,
+            () => CanResumeScript,
+            allowReentry: true);
+        SkipOneScriptStepCommand = new RelayCommand(
+            SkipOneScriptedStepAsync,
+            () => CanSkipOneScriptStep,
+            allowReentry: true);
+        PausePhaseScriptCommand = new RelayCommand(
+            () => { PauseScriptedPerformance(); return Task.CompletedTask; },
+            () => CanPauseScript,
             allowReentry: true);
         AskStatusCommand = new RelayCommand(
             () => AskAsync("现在这个环节需要做什么？"),
@@ -644,6 +667,50 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     public bool CanReplayPhaseScript => HasCurrentPhaseScript && !IsBusy;
 
+    public bool CanPauseScript => IsScriptedPerformanceActive;
+
+    public bool CanResumeScript =>
+        HasCurrentPhaseScript
+        && !IsBusy
+        && _scriptedCueRunner.Cursor is { PlayheadStatus: CuePlayheadStatus.Paused or CuePlayheadStatus.Faulted } cursor
+        && CurrentPhase() is { } phase
+        && cursor.CurrentIndex < PerformanceStepsFor(phase).Count;
+
+    public bool CanSkipOneScriptStep =>
+        HasCurrentPhaseScript
+        && !IsBusy
+        && CurrentPhase() is { } phase
+        && _scriptedCueRunner.Cursor.CurrentIndex < PerformanceStepsFor(phase).Count;
+
+    public HostAutonomyMode HostAutonomyMode
+    {
+        get => _hostAutonomyMode;
+        set => SetHostAutonomyMode(value, persist: true);
+    }
+
+    public HostAutonomyMode ReadTabletAutonomyMode() => (HostAutonomyMode)Volatile.Read(ref _hostAutonomyModeInt);
+
+    public CuePlaybackCursor? ReadTabletCuePlaybackCursor() => _cueCursorSnapshot;
+
+    public void ApplySettingsAutonomyMode(HostAutonomyMode mode) =>
+        SetHostAutonomyMode(mode, persist: false);
+
+    private void SetHostAutonomyMode(HostAutonomyMode mode, bool persist)
+    {
+        if (!Enum.IsDefined(mode) || _hostAutonomyMode == mode)
+        {
+            return;
+        }
+
+        _hostAutonomyMode = mode;
+        Volatile.Write(ref _hostAutonomyModeInt, (int)mode);
+        OnPropertyChanged(nameof(HostAutonomyMode));
+        if (persist)
+        {
+            _onAutonomyModeChanged?.Invoke(mode);
+        }
+    }
+
     public bool ToggleBgmMute()
     {
         if (!CanToggleBgmMute || _backgroundMusicControl is null)
@@ -744,6 +811,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     public RelayCommand SkipPhaseScriptCommand { get; }
 
+    public RelayCommand ResumePhaseScriptCommand { get; }
+
+    public RelayCommand SkipOneScriptStepCommand { get; }
+
+    public RelayCommand PausePhaseScriptCommand { get; }
+
     public RelayCommand AskStatusCommand { get; }
 
     public RelayCommand AskRulesCommand { get; }
@@ -830,11 +903,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ShowSuggestions));
         OnPropertyChanged(nameof(CanReplayPhaseScript));
+        OnPropertyChanged(nameof(CanResumeScript));
+        OnPropertyChanged(nameof(CanSkipOneScriptStep));
+        OnPropertyChanged(nameof(CanPauseScript));
         SendCommand.RaiseCanExecuteChanged();
         StopCommand.RaiseCanExecuteChanged();
         OpeningSpeechCommand.RaiseCanExecuteChanged();
         ReplayPhaseScriptCommand.RaiseCanExecuteChanged();
         SkipPhaseScriptCommand.RaiseCanExecuteChanged();
+        ResumePhaseScriptCommand.RaiseCanExecuteChanged();
+        SkipOneScriptStepCommand.RaiseCanExecuteChanged();
+        PausePhaseScriptCommand.RaiseCanExecuteChanged();
         AskStatusCommand.RaiseCanExecuteChanged();
         AskRulesCommand.RaiseCanExecuteChanged();
         RequestHintCommand.RaiseCanExecuteChanged();
@@ -1060,6 +1139,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 {
                     _scriptedCueRunner.Reset(session.CurrentPhaseId);
                 }
+                NotifyCueCursorChanged(_scriptedCueRunner.Cursor);
             }
 
             IReadOnlyList<PublicMessage> savedPublic = [];
@@ -1402,6 +1482,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 {
                     _scriptedCueRunner.Reset(session.CurrentPhaseId);
                 }
+                NotifyCueCursorChanged(_scriptedCueRunner.Cursor);
             }
 
             _activePendingPackage = package;
@@ -2313,6 +2394,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var package = _session.Package;
         var session = _session.Session;
         if (proactiveDirector is null || package is null || session is null
+            || (HostAutonomyMode == HostAutonomyMode.Manual && prioritySpeaker is null)
             || IsTabletRecording || _session.Busy || IsBusy || IsListening || _dictationBusy || HasPendingCorrection
             || !proactiveDirector.CanForecast(DateTimeOffset.UtcNow, urgent))
         {
@@ -2586,7 +2668,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         var phase = CurrentPhase();
         var sessionId = _session.Session?.SessionId;
-        var cursor = _scriptedCueRunner.Pause(updated => PersistCueCursorFireAndForget(sessionId, updated));
+        var cursor = _scriptedCueRunner.Pause(updated => PersistAndNotifyCueCursor(sessionId, updated));
+        NotifyCueCursorChanged(cursor);
         if (phase is not null && _isScriptedPerformanceActive)
         {
             _generation++;
@@ -2618,7 +2701,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         var sessionId = _session.Session?.SessionId;
-        var cursor = _scriptedCueRunner.SkipOne(sequence.Count, updated => PersistCueCursorFireAndForget(sessionId, updated));
+        var cursor = _scriptedCueRunner.SkipOne(sequence.Count, updated => PersistAndNotifyCueCursor(sessionId, updated));
+        NotifyCueCursorChanged(cursor);
         if (cursor.CurrentIndex < sequence.Count)
         {
             await PlayPhaseSequenceAsync(phase, sequence, replay: false);
@@ -2650,7 +2734,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var phase = CurrentPhase();
         var sequence = phase is null ? [] : PerformanceStepsFor(phase);
         var sessionId = _session.Session?.SessionId;
-        _scriptedCueRunner.SkipAll(sequence.Count, updated => PersistCueCursorFireAndForget(sessionId, updated));
+        var skipped = _scriptedCueRunner.SkipAll(sequence.Count, updated => PersistAndNotifyCueCursor(sessionId, updated));
+        NotifyCueCursorChanged(skipped);
         _generation++;
         CancelScriptedSequence();
         _director.Stop();
@@ -2697,6 +2782,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         _scriptedStepMessages.Clear();
         _scriptedCueRunner.Reset(phase.PhaseId);
+        NotifyCueCursorChanged(_scriptedCueRunner.Cursor);
         _phaseBgmController?.EnterPhase(phase);
         SetCurrentBgmName(_phaseBgmController?.CurrentCueId);
         return phase;
@@ -2811,7 +2897,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     CommitSpeechStepAsync,
                     SpeakStepAsync,
                     (_, cueStep, token) => PlayScriptedCueAsync(phase, cueStep.CueId, token),
-                    updated => PersistCueCursorFireAndForget(sessionId, updated),
+                    updated => PersistAndNotifyCueCursor(sessionId, updated),
                     cancellation.Token)
                 : await _scriptedCueRunner.PlayFromCursorAsync(
                     phase.PhaseId,
@@ -2819,8 +2905,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     CommitSpeechStepAsync,
                     SpeakStepAsync,
                     (_, cueStep, token) => PlayScriptedCueAsync(phase, cueStep.CueId, token),
-                    updated => PersistCueCursorFireAndForget(sessionId, updated),
+                    updated => PersistAndNotifyCueCursor(sessionId, updated),
                     cancellation.Token);
+            NotifyCueCursorChanged(finalCursor);
 
             if (generation == _generation)
             {
@@ -2887,10 +2974,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             {
                 CurrentSpeechSentence = null;
                 _speakingMessage = null;
+                _session.SetNarrationBusy(false);
                 IsGenerating = false;
                 IsSpeaking = false;
                 SetScriptedPerformanceActive(false);
-                _session.SetNarrationBusy(false);
                 if (Activity.IsActive)
                 {
                     Activity.Reset("就绪", PhaseDetail());
@@ -2960,6 +3047,27 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         SetScriptedPerformanceActive(false);
     }
 
+    private void PersistAndNotifyCueCursor(string? sessionId, CuePlaybackCursor cursor)
+    {
+        NotifyCueCursorChanged(cursor);
+        PersistCueCursorFireAndForget(sessionId, cursor);
+    }
+
+    private void NotifyCueCursorChanged(CuePlaybackCursor cursor)
+    {
+        _cueCursorSnapshot = cursor;
+        DispatchToUi(() =>
+        {
+            OnPropertyChanged(nameof(CuePlaybackCursor));
+            OnPropertyChanged(nameof(CanResumeScript));
+            OnPropertyChanged(nameof(CanSkipOneScriptStep));
+            OnPropertyChanged(nameof(CanPauseScript));
+            ResumePhaseScriptCommand.RaiseCanExecuteChanged();
+            SkipOneScriptStepCommand.RaiseCanExecuteChanged();
+            PausePhaseScriptCommand.RaiseCanExecuteChanged();
+        });
+    }
+
     private void PersistCueCursorFireAndForget(string? sessionId, CuePlaybackCursor cursor)
     {
         if (_store is null || string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(cursor.PhaseId))
@@ -2992,8 +3100,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _isScriptedPerformanceActive = active;
         OnPropertyChanged(nameof(IsScriptedPerformanceActive));
         OnPropertyChanged(nameof(CanReplayPhaseScript));
+        OnPropertyChanged(nameof(CanResumeScript));
+        OnPropertyChanged(nameof(CanSkipOneScriptStep));
+        OnPropertyChanged(nameof(CanPauseScript));
         ReplayPhaseScriptCommand.RaiseCanExecuteChanged();
         SkipPhaseScriptCommand.RaiseCanExecuteChanged();
+        ResumePhaseScriptCommand.RaiseCanExecuteChanged();
+        SkipOneScriptStepCommand.RaiseCanExecuteChanged();
+        PausePhaseScriptCommand.RaiseCanExecuteChanged();
     }
 
     private void SetCurrentBgmName(string? cueId)
@@ -4024,9 +4138,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             if (token == _generation)
             {
-                IsSpeaking = false;
                 _speakingMessage = null;
                 _session.SetNarrationBusy(false);
+                IsSpeaking = false;
                 if (Activity.IsActive)
                 {
                     Activity.Reset("就绪", PhaseDetail());
@@ -4383,8 +4497,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(CanRequestHint));
             OnPropertyChanged(nameof(HasCurrentPhaseScript));
             OnPropertyChanged(nameof(CanReplayPhaseScript));
+            OnPropertyChanged(nameof(CanResumeScript));
+            OnPropertyChanged(nameof(CanSkipOneScriptStep));
+            OnPropertyChanged(nameof(CanPauseScript));
             OpeningSpeechCommand.RaiseCanExecuteChanged();
             ReplayPhaseScriptCommand.RaiseCanExecuteChanged();
+            ResumePhaseScriptCommand.RaiseCanExecuteChanged();
+            SkipOneScriptStepCommand.RaiseCanExecuteChanged();
+            PausePhaseScriptCommand.RaiseCanExecuteChanged();
             AskStatusCommand.RaiseCanExecuteChanged();
             AskRulesCommand.RaiseCanExecuteChanged();
             RequestHintCommand.RaiseCanExecuteChanged();

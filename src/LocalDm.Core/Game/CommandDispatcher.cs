@@ -20,7 +20,8 @@ public sealed class CommandDispatcher
     public async Task<DispatchResult> DispatchAsync(
         GameCommand command,
         ScriptPackage package,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        HostAutonomyMode autonomyMode = HostAutonomyMode.Assisted)
     {
         try
         {
@@ -48,7 +49,7 @@ public sealed class CommandDispatcher
                 checkpointProgress = await _store.ReadCheckpointProgressAsync(command.SessionId, cancellationToken);
             }
 
-            var next = GameEngine.Apply(current, package, command, DateTimeOffset.UtcNow, checkpointProgress);
+            var next = GameEngine.Apply(current, package, command, DateTimeOffset.UtcNow, checkpointProgress, autonomyMode);
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var receipt = new OperationReceipt
             {

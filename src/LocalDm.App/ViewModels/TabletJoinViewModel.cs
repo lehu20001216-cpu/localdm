@@ -394,6 +394,19 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     /// <summary>DM 主动私发的推送出口；服务未启动时为 null（只落库，不实时推送）。</summary>
     public IPrivateWhisperPusher? WhisperPusher => _whisperPusher;
 
+    /// <summary>向所有已连接的 SSE 平板广播实时事件（阶段切换、补发、主机播控状态、公屏消息等）。</summary>
+    public void NotifyTabletEvent(string eventType = "state")
+    {
+        if (_server is not { } server) return;
+        try
+        {
+            server.Services.GetRequiredService<TabletEventStream>().PublishEvent(eventType);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
     /// <summary>某段音频已经听完的角色（未启动服务时为空）。</summary>
     public IReadOnlyList<string> PlayedRoles(string cueId)
     {

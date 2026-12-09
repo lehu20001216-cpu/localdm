@@ -78,6 +78,9 @@ public sealed record ToolSettings
     /// <summary>上次在剧本库选中的剧本包 ID；为空表示尚未记录。</summary>
     public string? LastSelectedPackageId { get; init; }
 
+    /// <summary>主持自主模式：Manual（人工主导）/ Assisted（AI 提议确认）/ AutoPilot（安全动作自动）。</summary>
+    public LocalDm.Core.Game.HostAutonomyMode HostAutonomyMode { get; init; } = LocalDm.Core.Game.HostAutonomyMode.Assisted;
+
     // 主持资料含全部角色本（ADR 0011），5 人本约 5 万 token，6.5 万的旧默认放不下对话。
     public const int DefaultContextWindowTokens = 1_000_000;
 

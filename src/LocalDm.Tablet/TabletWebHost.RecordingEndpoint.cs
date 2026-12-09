@@ -2,6 +2,7 @@ using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Net.Http.Headers;
 
 namespace LocalDm.Tablet;
 
@@ -42,7 +43,10 @@ public static partial class TabletWebHost
                 return Results.NotFound();
 
             context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
-            return Results.File(recording.Wav, Pcm16Wav.ContentType, enableRangeProcessing: true);
+            var etag = recording.ContentTag is { Length: > 0 } contentTag
+                ? new EntityTagHeaderValue(contentTag)
+                : new EntityTagHeaderValue($"\"rec:{identity.Generation}:{recording.Wav.Length}\"");
+            return Results.File(recording.Wav, Pcm16Wav.ContentType, entityTag: etag, enableRangeProcessing: true);
         });
     }
 }

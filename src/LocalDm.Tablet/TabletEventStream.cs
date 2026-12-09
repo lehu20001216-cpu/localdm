@@ -29,6 +29,8 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
         await base.StopAsync(cancellationToken);
     }
 
+    public void PublishEvent(string type, string? data = null) => Publish(type, data);
+
     private void Publish(string type, string? data = null, string? targetDeviceKey = null, TabletTaskIdentity? targetIdentity = null)
     {
         lock (_gate)
@@ -89,13 +91,30 @@ public sealed class TabletEventStream(ITabletUiSource ui, IPublicFeedSource sour
                 if (projection is null)
                 {
                     var feed = await source.ReadAsync(long.MaxValue, stoppingToken);
-                    current = $"{state.ContentGeneration}:{speech.HostBusy}:{speech.HostSpeaking}:{feed.SessionId}:{feed.PhaseId}:{feed.NextSequence}";
+                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{feed.SessionId}:{feed.PhaseId}:{feed.NextSequence}";
                 }
                 else
                 {
-                    current = $"{state.ContentGeneration}:{sequence}:{speech.HostBusy}:{speech.HostSpeaking}:{JsonSerializer.Serialize(projection with { Messages = [], NextSequence = 0 })}";
+                    var cursor = projection.CuePlaybackCursor;
+                    current = string.Join('|',
+                        state.ContentGeneration,
+                        state.StateVersion,
+                        sequence,
+                        speech.HostBusy,
+                        speech.HostSpeaking,
+                        projection.SessionId,
+                        projection.Revision,
+                        projection.State,
+                        projection.PhaseId,
+                        projection.BackfillableMaterialIds.Count,
+                        projection.HostAutonomyMode,
+                        cursor?.PhaseId ?? string.Empty,
+                        cursor?.CurrentIndex ?? -1,
+                        cursor?.PlayheadStatus ?? CuePlayheadStatus.Standby,
+                        projection.VoteSummary?.TotalVotes ?? -1,
+                        projection.HostActions?.ConfirmCorrection ?? false,
+                        projection.HostActions?.CorrectionId ?? string.Empty);
                 }
-                current += JsonSerializer.Serialize(state.ConnectedDevices());
                 if (current != last) { last = current; Publish("state"); }
                 floor.RemoveUnclaimed(state.ContentGeneration, state.ClaimedRoles);
             }

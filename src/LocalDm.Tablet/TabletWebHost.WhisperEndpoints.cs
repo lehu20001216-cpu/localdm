@@ -24,6 +24,15 @@ public static partial class TabletWebHost
                     liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
                 : state.CaptureCurrentTaskIdentity(key);
             var result = await service.ReadAsync(key, identity, context.RequestAborted);
+            if (result.Ok)
+            {
+                var lastSeq = result.Messages.Count > 0 ? result.Messages[^1].Sequence : -1L;
+                var etag = ComputeShortTag("wh", $"{identity.SessionId}|{identity.Generation}|{identity.RoleId}|{result.Messages.Count}|{lastSeq}");
+                if (TryReturnNotModified(context, etag))
+                {
+                    return Results.StatusCode(StatusCodes.Status304NotModified);
+                }
+            }
             return Results.Json(new
             {
                 ok = result.Ok,
