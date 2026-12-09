@@ -51,7 +51,13 @@ jobs:
             pods-${{ runner.os }}-
       - run: npm ci
       - run: npx tsc --noEmit
-      - run: npx jest --ci
+      - name: 运行平板单元测试（云端无本地未入库 docs/ui-redesign 时跳过 3 条设计稿生成器同步测试）
+        run: |
+          if [ -d "../../docs/ui-redesign" ]; then
+            npx jest --ci
+          else
+            npx jest --ci --testPathIgnorePatterns='(designKeyframesSync|designSpecSync|motionCasesSync)\.test\.ts$'
+          fi
       - name: 生成 iOS 原生工程
         run: npx expo prebuild --platform ios --clean
       - name: 探测并择优选择 Xcode（优先 Xcode 26 解锁 iOS 26 SpeechAnalyzer）
