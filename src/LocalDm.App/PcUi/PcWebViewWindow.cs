@@ -41,6 +41,10 @@ public sealed class PcWebViewWindow : Window
     private readonly DockPanel _fallbackChrome;
     private HwndSource? _hwndSource;
     private HwndSourceHook? _maximizeHook;
+#if DEBUG
+    private readonly Uri? _devUri;
+    private readonly string? _devOrigin;
+#endif
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
@@ -55,7 +59,11 @@ public sealed class PcWebViewWindow : Window
 
     public PcWebViewWindow(string assets, string profile, Func<IReadOnlyList<LibraryPackageRow>> catalog, Func<long> revision,
         Func<IReadOnlyDictionary<string, long>>? lastPlayedLookup = null,
-        Func<string, PcAudioPayload?>? audio = null)
+        Func<string, PcAudioPayload?>? audio = null
+#if DEBUG
+        , string? devUrl = null
+#endif
+        )
     {
         _assets = Path.GetFullPath(assets);
         _profile = Path.GetFullPath(profile);
@@ -63,6 +71,10 @@ public sealed class PcWebViewWindow : Window
         _revision = revision;
         _lastPlayedLookup = lastPlayedLookup;
         _audio = audio;
+#if DEBUG
+        _devUri = ResolveValidatedDevUrl(devUrl ?? Environment.GetEnvironmentVariable("LOCALDM_PC_DEV_URL"));
+        _devOrigin = _devUri?.GetLeftPart(UriPartial.Authority);
+#endif
         Title = "绘合 Paletale";
         Width = 1200; Height = 800; MinWidth = 320; MinHeight = 220;
         WindowStyle = WindowStyle.None;
@@ -226,7 +238,7 @@ public sealed class PcWebViewWindow : Window
             canEmit: CanEmitSnapshot,
             emitEnvelope: envelope =>
             {
-                if (Browser.CoreWebView2 is { } core && core.Source == PcIpcGuard.DocumentUri)
+                if (Browser.CoreWebView2 is { } core && IsAllowedDocumentSource(core.Source))
                 {
                     core.PostWebMessageAsJson(envelope);
                 }
@@ -247,7 +259,7 @@ public sealed class PcWebViewWindow : Window
     }
     private bool CanEmitSnapshot() =>
         _router is not null && _documentLoaded && !_closed
-        && Browser.CoreWebView2 is { } core && core.Source == PcIpcGuard.DocumentUri;
+        && Browser.CoreWebView2 is { } core && IsAllowedDocumentSource(core.Source);
 
     private void SubscribeShell(ShellViewModel shell)
     {
@@ -308,6 +320,48 @@ public sealed class PcWebViewWindow : Window
     private long RefreshRevision() =>
         _coalescer is not null ? _coalescer.RefreshRevision() : _revision();
 
+#if DEBUG
+    /// <summary>仅 Debug 下解析并严格校验开发期热预览 URL（只接受本机回环 http://）。</summary>
+    public static Uri? ResolveValidatedDevUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttp
+            || !uri.IsLoopback
+            || uri.UserInfo.Length != 0
+            || uri.Fragment.Length != 0)
+        {
+            throw new InvalidOperationException("LOCALDM_PC_DEV_URL 仅允许本机回环 http:// 地址（如 http://127.0.0.1:4173/）。");
+        }
+        return uri;
+    }
+
+    private string ActiveDocumentUri => _devUri?.AbsoluteUri ?? PcIpcGuard.DocumentUri;
+
+    private bool IsAllowedDocumentSource(string? source)
+    {
+        if (_devOrigin is null) return string.Equals(source, PcIpcGuard.DocumentUri, StringComparison.Ordinal);
+        return Uri.TryCreate(source, UriKind.Absolute, out var uri)
+            && uri.Scheme == Uri.UriSchemeHttp
+            && uri.IsLoopback
+            && uri.UserInfo.Length == 0
+            && string.Equals(uri.GetLeftPart(UriPartial.Authority), _devOrigin, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsAllowedDevResource(Uri uri) =>
+        _devUri is not null
+        && uri.UserInfo.Length == 0
+        && (uri.Scheme is "http" or "ws")
+        && uri.IsLoopback
+        && string.Equals(uri.Host, _devUri.Host, StringComparison.OrdinalIgnoreCase)
+        && uri.Port == _devUri.Port;
+#else
+    private static string ActiveDocumentUri => PcIpcGuard.DocumentUri;
+
+    private static bool IsAllowedDocumentSource(string? source) =>
+        string.Equals(source, PcIpcGuard.DocumentUri, StringComparison.Ordinal);
+#endif
+
     private void PublishSnapshot(bool force = false) =>
         _coalescer?.PublishNow(force);
 
@@ -317,23 +371,47 @@ public sealed class PcWebViewWindow : Window
     {
         try
         {
+#if DEBUG
+            if (_devUri is null && !File.Exists(Path.Combine(_assets, "index.html")))
+                throw new FileNotFoundException("缺少 PC 前端构建资源，请重新构建或安装程序。");
+#else
             if (!File.Exists(Path.Combine(_assets, "index.html")))
                 throw new FileNotFoundException("缺少 PC 前端构建资源，请重新构建或安装程序。");
+#endif
             var environment = await CoreWebView2Environment.CreateAsync(null, _profile);
             if (_closed) throw new OperationCanceledException();
             await Browser.EnsureCoreWebView2Async(environment);
             if (_closed) throw new OperationCanceledException();
             var core = Browser.CoreWebView2!;
             core.Settings.AreHostObjectsAllowed = false;
+#if DEBUG
+            core.Settings.AreDevToolsEnabled = _devUri is not null;
+#else
             core.Settings.AreDevToolsEnabled = false;
+#endif
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsWebMessageEnabled = true;
             core.Settings.IsNonClientRegionSupportEnabled = true;
+#if DEBUG
+            if (_devUri is null)
+            {
+                core.SetVirtualHostNameToFolderMapping("paletale.local", _assets, CoreWebView2HostResourceAccessKind.Deny);
+            }
+#else
             core.SetVirtualHostNameToFolderMapping("paletale.local", _assets, CoreWebView2HostResourceAccessKind.Deny);
+#endif
             core.NavigationStarting += (_, e) =>
             {
+#if DEBUG
+                if (_devUri is not null)
+                {
+                    if (!IsAllowedDocumentSource(e.Uri)) { e.Cancel = true; return; }
+                    _navigationStarted = true;
+                    return;
+                }
+#endif
                 // Only one top-level load for this endpoint lifetime; reload requires a fresh window/epoch.
                 if (_navigationStarted || !string.Equals(e.Uri, PcIpcGuard.DocumentUri, StringComparison.Ordinal)) { e.Cancel = true; return; }
                 _navigationStarted = true;
@@ -345,8 +423,29 @@ public sealed class PcWebViewWindow : Window
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, e) =>
             {
-                if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) ||
-                    uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
+                if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
+                {
+                    Forbid(e, environment);
+                    return;
+                }
+
+#if DEBUG
+                if (_devUri is not null)
+                {
+                    if (!IsAllowedDevResource(uri))
+                    {
+                        Forbid(e, environment);
+                        return;
+                    }
+                    if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
+                    {
+                        ServeAudio(e, environment, uri.AbsolutePath);
+                    }
+                    return;
+                }
+#endif
+
+                if (uri.Scheme != "https" || uri.Host != "paletale.local" || !uri.IsDefaultPort ||
                     uri.UserInfo.Length != 0 || uri.Query.Length != 0)
                 {
                     Forbid(e, environment);
@@ -359,48 +458,45 @@ public sealed class PcWebViewWindow : Window
                 // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
                 if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
                 {
-                    var payload = _audio?.Invoke(uri.AbsolutePath);
-                    if (payload is null)
-                    {
-                        e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain");
-                        return;
-                    }
-
-                    var response = PcAudioResource.Build(payload, ReadRangeHeader(e.Request));
-                    var headers = new System.Text.StringBuilder();
-                    foreach (var (name, value) in response.Headers)
-                    {
-                        // Content-Length 交给 WebView2 按流长度自己算，免得两者对不上导致拖动失效。
-                        if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
-                        headers.Append(name).Append(": ").Append(value).Append("\r\n");
-                    }
-
-                    e.Response = environment.CreateWebResourceResponse(
-                        new System.IO.MemoryStream(response.Body, writable: false),
-                        response.StatusCode, response.ReasonPhrase, headers.ToString());
+                    ServeAudio(e, environment, uri.AbsolutePath);
                     return;
                 }
 
                 Forbid(e, environment);
             };
             _epoch = Guid.NewGuid();
+#if DEBUG
+            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
+#else
             _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
+#endif
             var initial = JsonSerializer.Serialize(new { epoch = _epoch, revision = RefreshRevision() });
+#if DEBUG
+            var contextCondition = _devOrigin is not null
+                ? $"location.origin==={JsonSerializer.Serialize(_devOrigin)}"
+                : "location.href==='https://paletale.local/index.html'";
+#else
+            const string contextCondition = "location.href==='https://paletale.local/index.html'";
+#endif
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                "if(window===window.top&&location.href==='https://paletale.local/index.html'){Object.defineProperty(window,'__paletaleContext',{value:Object.freeze(" + initial + "),writable:false,configurable:false});Object.defineProperty(window,'__paletaleMode',{value:'" + (_router is null ? "library" : "shell") + "',writable:false,configurable:false});}");
+                $"if(window===window.top&&{contextCondition}){{Object.defineProperty(window,'__paletaleContext',{{value:Object.freeze({initial}),writable:false,configurable:false}});Object.defineProperty(window,'__paletaleMode',{{value:'{(_router is null ? "library" : "shell")}',writable:false,configurable:false}});}}");
             core.ContentLoading += (_, _) => { if (!_closed) _documentLoaded = true; };
             core.WebMessageReceived += (_, e) =>
             {
                 if (_closed || !_documentLoaded || _endpoint is null) return;
                 var response = _endpoint.Handle(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
-                if (response is not null && !_closed && core.Source == PcIpcGuard.DocumentUri)
+                if (response is not null && !_closed && IsAllowedDocumentSource(core.Source))
                     core.PostWebMessageAsJson(response);
                 // 先发送已执行请求的响应，再切换代次。旧信封永远不能在新 guard 中重放。
-                if (!_closed && core.Source == PcIpcGuard.DocumentUri && _endpoint.NeedsEpochRotation)
+                if (!_closed && IsAllowedDocumentSource(core.Source) && _endpoint.NeedsEpochRotation)
                 {
                     var previousEpoch = _epoch;
                     _epoch = Guid.NewGuid();
+#if DEBUG
+                    _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
+#else
                     _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
+#endif
                     core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "context-rotated", version = 1,
                         previousEpoch, epoch = _epoch, revision = RefreshRevision() }, _wireJson));
                 }
@@ -409,19 +505,42 @@ public sealed class PcWebViewWindow : Window
             core.NavigationCompleted += (_, e) =>
             {
                 if (_closed) return;
-                if (e.IsSuccess && core.Source == PcIpcGuard.DocumentUri)
+                if (e.IsSuccess && IsAllowedDocumentSource(core.Source))
                 { _documentLoaded = true; _ready.TrySetResult(); PublishSnapshot(force: true); if (_router is not null) _updates.Start(); }
                 else
                 { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
             };
             core.ProcessFailed += (_, _) => { _documentLoaded = false; _updates.Stop(); ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。")); };
-            core.Navigate(PcIpcGuard.DocumentUri);
+            core.Navigate(ActiveDocumentUri);
         }
         catch
         {
             if (!_closed) ShowFailure();
             throw;
         }
+    }
+
+    private void ServeAudio(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, string absolutePath)
+    {
+        var payload = _audio?.Invoke(absolutePath);
+        if (payload is null)
+        {
+            e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain");
+            return;
+        }
+
+        var response = PcAudioResource.Build(payload, ReadRangeHeader(e.Request));
+        var headers = new System.Text.StringBuilder();
+        foreach (var (name, value) in response.Headers)
+        {
+            // Content-Length 交给 WebView2 按流长度自己算，免得两者对不上导致拖动失效。
+            if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
+            headers.Append(name).Append(": ").Append(value).Append("\r\n");
+        }
+
+        e.Response = environment.CreateWebResourceResponse(
+            new MemoryStream(response.Body, writable: false),
+            response.StatusCode, response.ReasonPhrase, headers.ToString());
     }
 
     private void ShowFailure()

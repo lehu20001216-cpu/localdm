@@ -80,6 +80,9 @@ public sealed class PcIpcGuard
     };
     public const int ReplayCapacity = 4096;
     private readonly Guid _epoch;
+#if DEBUG
+    private readonly string? _devOrigin;
+#endif
     public bool NeedsEpochRotation { get { lock (_gate) return _accepted.Count >= ReplayCapacity; } }
     private readonly HashSet<Guid> _accepted = [];
     private readonly object _gate = new();
@@ -88,13 +91,43 @@ public sealed class PcIpcGuard
         if (epoch == Guid.Empty) throw new ArgumentException("Empty document epoch.", nameof(epoch));
         _epoch = epoch;
     }
+#if DEBUG
+    internal PcIpcGuard(Guid epoch, string? devOrigin) : this(epoch)
+    {
+        if (!string.IsNullOrWhiteSpace(devOrigin))
+        {
+            if (!Uri.TryCreate(devOrigin, UriKind.Absolute, out var uri)
+                || uri.Scheme != Uri.UriSchemeHttp
+                || !uri.IsLoopback
+                || uri.UserInfo.Length != 0)
+            {
+                throw new ArgumentException("Dev IPC origin must be a loopback http:// origin.", nameof(devOrigin));
+            }
+            _devOrigin = uri.GetLeftPart(UriPartial.Authority);
+        }
+    }
+#endif
+    private bool IsAllowedDocumentOrigin(string? value)
+    {
+#if DEBUG
+        if (_devOrigin is not null)
+        {
+            return Uri.TryCreate(value, UriKind.Absolute, out var uri)
+                && uri.Scheme == Uri.UriSchemeHttp
+                && uri.IsLoopback
+                && uri.UserInfo.Length == 0
+                && string.Equals(uri.GetLeftPart(UriPartial.Authority), _devOrigin, StringComparison.OrdinalIgnoreCase);
+        }
+#endif
+        return string.Equals(value, DocumentUri, StringComparison.Ordinal);
+    }
+
     public bool TryAccept(string? sender, string? topDocument, long revision, string? json,
         out PcRequest? request, out string error)
     {
         request = null;
         error = "origin-denied";
-        if (!string.Equals(sender, DocumentUri, StringComparison.Ordinal) ||
-            !string.Equals(topDocument, DocumentUri, StringComparison.Ordinal)) return false;
+        if (!IsAllowedDocumentOrigin(sender) || !IsAllowedDocumentOrigin(topDocument)) return false;
         error = "invalid-envelope";
         if (json is null || json.Length > 65536 || revision < 0) return false;
         try

@@ -1580,6 +1580,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         ModelCatalog.ValidateReasoningEffort(modelId, effort);
         var settings = _settingsProvider() with { ModelId = ModelCatalog.Canonicalize(modelId), ModelProvider = provider.ToString() };
         text = text.Trim();
+        InputText = string.Empty;
         if (_router.Route(text).Kind == HostIntentKind.Compact)
         {
             await ManualCompactAsync(settings, effort);
@@ -4609,6 +4610,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _dictationWrittenText = "";
         IsListening = false;
         DictationHint = "";
+        InputText = string.Empty;
     }
 
     private static void DispatchToUi(Action action)

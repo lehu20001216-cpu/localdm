@@ -30,6 +30,9 @@ public partial class App : Application
     }
 
     private AppComposition? _composition;
+#if DEBUG
+    private PcDevWebSocketBridge? _pcDevBridge;
+#endif
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -87,6 +90,13 @@ public partial class App : Application
                 window.IsEnabled = false;
                 try { await _composition.StopTabletAsync(); }
                 catch (Exception ex) { LogCrash("TabletShutdown", ex.GetType().Name); }
+#if DEBUG
+                if (_pcDevBridge is not null)
+                {
+                    try { await _pcDevBridge.DisposeAsync(); }
+                    catch (Exception ex) { LogCrash("PcDevBridgeShutdown", ex.GetType().Name); }
+                }
+#endif
                 try { await _composition.StopTtsAsync(); }
                 catch (Exception ex) { LogCrash("TtsShutdown", ex.GetType().Name); }
                 finally { closing = true; window.Close(); }
@@ -107,6 +117,17 @@ public partial class App : Application
                 try { await pc.InitializeBrowserAsync(); await pc.DocumentReady; }
                 catch (Exception ex) { LogCrash("PcBrowserInitialization", ex.GetType().Name); return; }
             }
+#if DEBUG
+            if (!stopping)
+            {
+                _pcDevBridge = await PcDevWebSocketBridge.TryStartAsync(
+                    shell,
+                    Dispatcher,
+                    () => shell.Library.Packages.ToArray(),
+                    () => (composition.Store as SessionStore)?.TryReadLastPlayedByPackage() ?? new Dictionary<string, long>(),
+                    path => PcAudioResource.Read(shell, path));
+            }
+#endif
             if (!stopping) await composition.StartTabletAsync();
         }
         catch (Exception ex)

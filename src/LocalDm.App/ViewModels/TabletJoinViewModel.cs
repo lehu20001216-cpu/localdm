@@ -26,6 +26,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 {
     public const int PreferredPort = 5188;
 
+    private static int ResolvePreferredPort() =>
+        int.TryParse(Environment.GetEnvironmentVariable("LOCALDM_TABLET_PORT"), out var port)
+        && port is >= 1024 and <= 65535
+            ? port
+            : PreferredPort;
+
     // 平板要从局域网连进来，正式软件监听全部网卡；测试设成 127.0.0.1，免得每个 worktree 的测试程序都触发防火墙弹窗
     private static string BindAddress => Environment.GetEnvironmentVariable("LOCALDM_TABLET_BIND") is { Length: > 0 } bind ? bind : "0.0.0.0";
 
@@ -318,7 +324,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             ErrorText = null;
             WebApplication? started = null;
             var fellBack = false;
-            foreach (var port in new[] { PreferredPort, 0 })
+            var preferredPort = ResolvePreferredPort();
+            foreach (var port in new[] { preferredPort, 0 })
             {
                 WebApplication? server = null;
                 try
@@ -366,7 +373,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             SelectedAddress = Addresses[0];
             if (fellBack)
             {
-                ErrorText = $"端口 {PreferredPort} 被别的程序占用，已改用 {actualPort}。网址变了：平板需要重新扫码一次。";
+                ErrorText = $"端口 {preferredPort} 被别的程序占用，已改用 {actualPort}。网址变了：平板需要重新扫码一次。";
             }
 
             SetReady(_package is null ? "电脑上还没有打开真实剧本，平板会先看到等待页。" : $"平板扫码后选角色，当前剧本：《{_package.Title}》。");

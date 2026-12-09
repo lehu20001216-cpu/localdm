@@ -13,7 +13,11 @@ public sealed record PcLibraryRow(PcPackageKey Key, string Title, int PlayerCoun
 /// No file access, mutation, or arbitrary dispatch; rejected messages receive no data.
 /// The WebView host must independently enforce top-level navigation and lifetime.</summary>
 public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPackageRow>> catalog,
-    Func<PcRequest, object?>? dispatch = null, Func<IReadOnlyDictionary<string, long>>? lastPlayedLookup = null)
+    Func<PcRequest, object?>? dispatch = null, Func<IReadOnlyDictionary<string, long>>? lastPlayedLookup = null
+#if DEBUG
+    , string? devOrigin = null
+#endif
+    )
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -32,7 +36,11 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         }
         catch (JsonException) { return "命令=? 前端版本=?"; }
     }
+#if DEBUG
+    private readonly PcIpcGuard _guard = new(epoch, devOrigin);
+#else
     private readonly PcIpcGuard _guard = new(epoch);
+#endif
     public bool NeedsEpochRotation => _guard.NeedsEpochRotation;
 
     public string? Handle(string? sender, string? topDocument, long revision, string? json)

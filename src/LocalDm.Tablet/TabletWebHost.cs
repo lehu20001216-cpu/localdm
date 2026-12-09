@@ -84,6 +84,31 @@ public static partial class TabletWebHost
         spikeState.CardsPrewarmRequested += (targetContent, generation, cardIds) =>
             imagePipeline.EnqueuePrewarm(targetContent, generation, cardIds, includeAllAvailableWhenFilterEmpty: cardIds is null);
         var clock = time ?? TimeProvider.System;
+        var allowDevLoopbackCors = app.Environment.IsDevelopment()
+            || string.Equals(Environment.GetEnvironmentVariable("LOCALDM_DEV_CORS"), "1", StringComparison.Ordinal);
+        if (allowDevLoopbackCors)
+        {
+            app.Use(async (context, next) =>
+            {
+                if (TryGetLoopbackOrigin(context.Request.Headers.Origin.ToString(), out var allowedOrigin))
+                {
+                    context.Response.Headers["Access-Control-Allow-Origin"] = allowedOrigin;
+                    context.Response.Headers["Vary"] = "Origin";
+                    context.Response.Headers["Access-Control-Allow-Methods"] = "GET, POST, HEAD, OPTIONS";
+                    context.Response.Headers["Access-Control-Allow-Headers"] =
+                        "Content-Type, X-LocalDm-Device, X-LocalDm-Secret, Last-Event-ID, Range, If-None-Match";
+                    context.Response.Headers["Access-Control-Expose-Headers"] =
+                        "Content-Range, Accept-Ranges, Content-Length, ETag";
+                    context.Response.Headers["Access-Control-Max-Age"] = "3600";
+                    if (HttpMethods.IsOptions(context.Request.Method))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status204NoContent;
+                        return;
+                    }
+                }
+                await next(context);
+            });
+        }
         // 当数据源未实现 IAuthoritativeSessionSource（仅测试替身/静态源）时串行化回退读取与会话状态更新；
         // 真实桌面会话通过 IAuthoritativeSessionSource 直接在 WPF Dispatcher 串行边界内完成实时校验与写入。
         var sessionSyncGate = new SemaphoreSlim(1, 1);
@@ -1700,6 +1725,22 @@ public static partial class TabletWebHost
         string? AttachedCardId = null,
         string? RecordingId = null,
         long? RecordingSeq = null);
+
+    private static bool TryGetLoopbackOrigin(string? rawOrigin, out string normalizedOrigin)
+    {
+        normalizedOrigin = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawOrigin)
+            || !Uri.TryCreate(rawOrigin.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || !uri.IsLoopback
+            || uri.UserInfo.Length != 0)
+        {
+            return false;
+        }
+
+        normalizedOrigin = uri.GetLeftPart(UriPartial.Authority);
+        return true;
+    }
 
     private sealed class NoTabletFlow : ITabletFlow
     {

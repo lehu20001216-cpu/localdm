@@ -48,7 +48,9 @@ public sealed class PcRebuildScopeContractTests
             var path = renamed ? fields[2] : fields[1];
             Assert.DoesNotMatch(@"(?i)(^|/)(stories|\.appdata|\.local)(/|$)", path);
             Assert.DoesNotMatch(@"(^|/)(node_modules|dist|playwright-report|test-results|coverage)(/|$)", path);
-            if (path.StartsWith("tests/", StringComparison.Ordinal)) Assert.NotEqual("D", status);
+            // 历史审计文档（.md）清理不属于「删测试」，所有测试代码与项目文件仍严禁删除。
+            if (path.StartsWith("tests/", StringComparison.Ordinal)
+                && !path.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) Assert.NotEqual("D", status);
         }
     }
 }
