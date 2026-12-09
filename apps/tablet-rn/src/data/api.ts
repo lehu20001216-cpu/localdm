@@ -179,6 +179,11 @@ export interface CardInspectContext {
   generation?: number;
 }
 
+export type ConditionalJsonResult<T> =
+  | { status: 'ok'; data: T; etag: string | null }
+  | { status: 'notModified'; etag: string | null }
+  | { status: 'error'; httpStatus: number };
+
 export class TabletApi implements TabletSubmissionClient {
   readonly base: string;
   readonly device: string;
@@ -186,6 +191,7 @@ export class TabletApi implements TabletSubmissionClient {
   private readonly fetchImpl: FetchLike;
   private closed = false;
   private readonly controllers = new Set<AbortController>();
+  private readonly etags = new Map<string, string>();
 
   constructor(
     base: string,
@@ -285,8 +291,12 @@ export class TabletApi implements TabletSubmissionClient {
     }
   }
 
-  async get(path: string, timeoutMs = 6000): Promise<HttpResponseLike> {
-    return this.request('GET', path, { timeoutMs });
+  clearEtags(): void {
+    this.etags.clear();
+  }
+
+  async get(path: string, timeoutMs = 6000, headers?: Record<string, string>): Promise<HttpResponseLike> {
+    return this.request('GET', path, { timeoutMs, headers });
   }
 
   async post(path: string, body?: unknown, timeoutMs?: number): Promise<HttpResponseLike> {
@@ -382,6 +392,33 @@ export class TabletApi implements TabletSubmissionClient {
     if (response.status !== 200) return null;
     const text = await response.text();
     return JSON.parse(text) as T;
+  }
+
+  async jsonConditional<T = Record<string, unknown>>(path: string): Promise<ConditionalJsonResult<T>> {
+    const cachedEtag = this.etags.get(path);
+    const response = await this.get(
+      path,
+      6000,
+      cachedEtag ? { 'If-None-Match': cachedEtag } : undefined,
+    );
+    const responseEtag = response.headers.get('etag') ?? response.headers.get('ETag');
+    if (response.status === 304) {
+      if (responseEtag && responseEtag.length > 0) {
+        this.etags.set(path, responseEtag);
+      }
+      return { status: 'notModified', etag: responseEtag ?? cachedEtag ?? null };
+    }
+    if (response.status !== 200) {
+      return { status: 'error', httpStatus: response.status };
+    }
+    const text = await response.text();
+    const data = JSON.parse(text) as T;
+    if (responseEtag && responseEtag.length > 0) {
+      this.etags.set(path, responseEtag);
+    } else {
+      this.etags.delete(path);
+    }
+    return { status: 'ok', data, etag: responseEtag };
   }
 
   private async readJson(response: HttpResponseLike): Promise<unknown> {

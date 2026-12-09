@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Headphones, Pause, Play, VolumeX, X } from 'lucide-react'
 
 /**
@@ -40,7 +40,7 @@ function clock(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
-export function AudioProgressPill({
+export const AudioProgressPill = memo(function AudioProgressPill({
   title,
   url,
   durationSeconds,
@@ -240,7 +240,7 @@ export function AudioProgressPill({
       <span
         className={'fy-audio-pill-fill' + (url ? '' : ' is-sweep')}
         aria-hidden="true"
-        style={url ? { width: `${Math.round(fraction * 100)}%` } : undefined}
+        style={url ? { transform: `scaleX(${fraction})` } : undefined}
       />
       {url ? (
         <button
@@ -294,4 +294,4 @@ export function AudioProgressPill({
       </span>
     </div>
   )
-}
+})

@@ -34,7 +34,7 @@ import { GlassSurface } from '../components/GlassSurface';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { SegmentedControl } from '../components/SegmentedControl';
-import { pageImageSource, pageImageUri } from '../data/pageImages';
+import { pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
 import { KINDS, shakeAt, type UnsealKind } from '../components/unseal/kinds';
 import { preloadUnsealSfx, playOpenSfx } from '../components/unseal/sfx';
 import { NumeralFill } from '../components/unseal/NumeralFill';
@@ -438,6 +438,14 @@ export function ReaderScreen({
     else if (showTruth) app.setTruthPage(clamped);
     else app.setHandbookPage(clamped);
   };
+
+  // 切换页码时后台静默预加载相邻页（page - 1 / +1 / +2），消除翻页白屏闪烁。
+  useEffect(() => {
+    if (typeof prefetchAdjacentPages !== 'function') return;
+    const candidates = [currentPage - 1, currentPage + 1, currentPage + 2]
+      .filter((p) => p >= 1 && p <= pageCount && (!isRole || p <= openedPages));
+    prefetchAdjacentPages(app, pageKind, candidates);
+  }, [app, app.online, app.networkImageVersion, currentPage, isRole, openedPages, pageCount, pageKind]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);

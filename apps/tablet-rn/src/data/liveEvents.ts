@@ -22,12 +22,17 @@ export type LiveEventsConnector = (
  */
 export class LiveEvents {
   private closed = false;
+  private connected = false;
   private lastId: string | null = null;
   private activeAbort: AbortController | null = null;
   private activeXhr: XMLHttpRequest | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectResolve: (() => void) | null = null;
   private readonly base: string;
+
+  get isConnected(): boolean {
+    return this.connected && !this.closed;
+  }
 
   constructor(
     base: string,
@@ -47,6 +52,7 @@ export class LiveEvents {
 
   close(): void {
     this.closed = true;
+    this.connected = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -94,6 +100,7 @@ export class LiveEvents {
       } finally {
         this.activeAbort = null;
         this.activeXhr = null;
+        this.connected = false;
         if (!this.closed) {
           this.onDisconnected();
         }
@@ -131,6 +138,7 @@ export class LiveEvents {
       throw new Error(`events ${response.status}`);
     }
     if (this.closed) return;
+    this.connected = true;
     this.onConnected();
     this.onEvent();
 
@@ -253,6 +261,7 @@ export class LiveEvents {
           }
           connectedNotified = true;
           if (!this.closed) {
+            this.connected = true;
             this.onConnected();
             this.onEvent();
           }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb,
@@ -623,7 +623,7 @@ function ActionButton({ action, run, variant = 'outline', size = 'default', clas
   )
 }
 
-function PhaseTimeline({ phases, advanceAction, revertAction, completeAction, run, revealMode = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
+const PhaseTimeline = memo(function PhaseTimeline({ phases, advanceAction, revertAction, completeAction, run, revealMode = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
   phases: PcShellSnapshot['session']['phases']
   advanceAction?: PcAction
   revertAction?: PcAction
@@ -1036,7 +1036,7 @@ function PhaseTimeline({ phases, advanceAction, revertAction, completeAction, ru
     )}
     </>
   )
-}
+})
 
 type PrivateAudioProgressCue = { label: string; delivered: boolean; played: number; total: number }
 
@@ -1111,7 +1111,7 @@ function PrivateSubmissionCodes({ codes, reducedMotion }: { codes: { roleIndex: 
   )
 }
 
-function StageControlBody({
+const StageControlBody = memo(function StageControlBody({
   state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction,
   joinedRoles, totalSeats, unjoinedCount, autoDeliveredMaterial, deliveryFlash, deliveryPulse, reducedMotion, onVoteSubmit, onOpenQr
 }: {
@@ -1479,9 +1479,9 @@ function StageControlBody({
       )}
     </>
   )
-}
+})
 
-function NarrowStageControlDrawer({ state, run, releaseAction, onClose }: {
+const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({ state, run, releaseAction, onClose }: {
   state: PcShellSnapshot
   run: Run
   releaseAction?: PcAction
@@ -1525,9 +1525,9 @@ function NarrowStageControlDrawer({ state, run, releaseAction, onClose }: {
       )}
     </>
   )
-}
+})
 
-function VoteControlPanel({ total, arriving, submitted, ready, revealing, final, seatLabels = [], joinedRoles = [], onReveal }: {
+const VoteControlPanel = memo(function VoteControlPanel({ total, arriving, submitted, ready, revealing, final, seatLabels = [], joinedRoles = [], onReveal }: {
   total:number
   arriving:number
   submitted:number
@@ -1624,7 +1624,7 @@ function VoteControlPanel({ total, arriving, submitted, ready, revealing, final,
       </Button>
     </aside>
   )
-}
+})
 
 function VoteRevealBoard({ votes, incoming, submitted, flipped, revealing, final }: {
   votes:VoteRevealState
@@ -1672,6 +1672,794 @@ function VoteRevealBoard({ votes, incoming, submitted, flipped, revealing, final
   )
 }
 
+const HostCountdownHero = memo(function HostCountdownHero({
+  phaseNumber,
+  phaseTitle,
+  countdownRemaining,
+  countdownEnded,
+  countdownWarn,
+  countdownFrac,
+}: {
+  phaseNumber?: number
+  phaseTitle: string
+  countdownRemaining: number | null
+  countdownEnded: boolean
+  countdownWarn: boolean
+  countdownFrac: number
+}) {
+  return (
+    <header className={'p3-countdown-hero' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-done' : '')}>
+      <div className="p3-ring-box">
+        <svg className="p3-ring-svg" viewBox="0 0 254 254" aria-hidden="true">
+          <circle className="p3-ring-track" cx="127" cy="127" r="116" />
+          <circle className="p3-ring-progress" cx="127" cy="127" r="116" style={{ strokeDasharray: 2 * Math.PI * 116, strokeDashoffset: 2 * Math.PI * 116 * (1 - countdownFrac) }} />
+        </svg>
+        <div className="p3-ring-inner" data-testid="countdown-ring">
+          <div className="fy-chapter-k" data-testid="phase-kick">{phaseNumber ? `第${toCnNum(phaseNumber)}环` : '阅本倒计时'}</div>
+          <h1 data-testid="countdown-title">{phaseTitle}</h1>
+          <div className="p3-countdown-time" data-testid="countdown-timer">{countdownRemaining === null ? '00:00' : `${String(Math.floor(countdownRemaining / 60)).padStart(2, '0')}:${String(countdownRemaining % 60).padStart(2, '0')}`}</div>
+          <div className="p3-countdown-ended" data-testid="countdown-timeup">阅读时间到</div>
+        </div>
+      </div>
+    </header>
+  )
+})
+
+const HostChatLogItem = memo(function HostChatLogItem({
+  message,
+  sessionLabel,
+  lineIndex,
+  isHostSpeaking,
+  onReplay,
+}: {
+  message: PcShellSnapshot['host']['messages'][number]
+  sessionLabel: string
+  lineIndex: number | undefined
+  isHostSpeaking: boolean
+  onReplay: (messageId: string) => void
+}) {
+  if (isEventAuthor(message.author)) {
+    return <div className="log-sep">{message.text}</div>
+  }
+  if (message.author === '流程已调整') {
+    return (
+      <div className="log-item fy-log-m is-fresh">
+        <div className="log-who">流程已调整{sessionLabel && <time> {sessionLabel}</time>}</div>
+        <p className="log-p">{message.text}</p>
+      </div>
+    )
+  }
+  const player = isPlayerAuthor(message.author)
+  const replayHandler = message.canReplay ? () => onReplay(message.id) : undefined
+  return (
+    <div className="log-item">
+      <div className={'log-who' + (player ? ' plr' : '')}>{player ? (message.author === '主持人' ? '玩家' : message.author) : '主持'}</div>
+      {message.audio && (
+        <AudioProgressPill
+          testId={`log-audio-${message.id}`}
+          ariaLabel={player ? '玩家原声' : '主持语音'}
+          title={message.audio.label || (player ? '玩家原声' : '主持语音')}
+          url={message.audio.kind === 'recording' ? message.audio.url : undefined}
+          durationSeconds={message.audio.durationSeconds}
+          presentation="capsule"
+          speaking={!player && isHostSpeaking && message.speechState === 'Speaking'}
+          onReplay={replayHandler}
+        />
+      )}
+      <p className="log-p" data-testid={`log-line-${lineIndex ?? ''}`}>{message.text}</p>
+    </div>
+  )
+})
+
+const HostChatLogPane = memo(function HostChatLogPane({
+  messages,
+  sessionLabel,
+  hasEarlierMessages,
+  isLoadingEarlierMessages,
+  isHostSpeaking,
+  logLineIndex,
+  onLoadEarlier,
+  onReplay,
+}: {
+  messages: PcShellSnapshot['host']['messages']
+  sessionLabel: string
+  hasEarlierMessages: boolean
+  isLoadingEarlierMessages: boolean
+  isHostSpeaking: boolean
+  logLineIndex: ReadonlyMap<string, number>
+  onLoadEarlier: () => void
+  onReplay: (messageId: string) => void
+}) {
+  const logScrollRef = useRef<HTMLDivElement>(null)
+  const logWasOpenRef = useRef(false)
+  const followLogRef = useRef(true)
+
+  useLayoutEffect(() => {
+    const viewport = logScrollRef.current
+    if (!viewport) return
+    if (!logWasOpenRef.current) {
+      logWasOpenRef.current = true
+      followLogRef.current = true
+    }
+    if (followLogRef.current) viewport.scrollTop = viewport.scrollHeight
+  }, [messages.length])
+
+  useEffect(() => {
+    const viewport = logScrollRef.current
+    if (!viewport) return
+    const updateFollow = () => {
+      followLogRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48
+    }
+    viewport.addEventListener('scroll', updateFollow, { passive: true })
+    updateFollow()
+    return () => viewport.removeEventListener('scroll', updateFollow)
+  }, [])
+
+  return (
+    <aside className="fy-log fy-glass glass log" aria-label="本局记录" data-testid="log-pane">
+      <div className="log-hd">
+        <span>本局记录</span>
+        <span>{sessionLabel}</span>
+      </div>
+      <ScrollArea className="fy-log-scroll" viewportRef={logScrollRef} viewportTestId="history-scroll">
+        <div>
+          {hasEarlierMessages && (
+            <button
+              type="button"
+              className="fy-text-link fy-history-more"
+              disabled={isLoadingEarlierMessages}
+              onClick={onLoadEarlier}
+            >
+              {isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
+            </button>
+          )}
+          {messages.map(m => (
+            <HostChatLogItem
+              key={m.id}
+              message={m}
+              sessionLabel={sessionLabel}
+              lineIndex={logLineIndex.get(m.id)}
+              isHostSpeaking={isHostSpeaking}
+              onReplay={onReplay}
+            />
+          ))}
+        </div>
+      </ScrollArea>
+    </aside>
+  )
+})
+
+const HostSubtitleStage = memo(function HostSubtitleStage({
+  revealMode,
+  prevHostText,
+  latestPlayerAuthor,
+  latestPlayerText,
+  latestNarrationId,
+  subtitleText,
+  isSpeaking,
+  isGenerating,
+  currentSpeechSentenceIndex,
+  currentSpeechSentenceText,
+  currentSpeechSentenceStart,
+  echoText,
+  sentEchoVoiceDisplay,
+  openingAction,
+  run,
+}: {
+  revealMode: boolean
+  prevHostText: string | null
+  latestPlayerAuthor: string | null
+  latestPlayerText: string | null
+  latestNarrationId: string | null
+  subtitleText: string
+  isSpeaking: boolean
+  isGenerating: boolean
+  currentSpeechSentenceIndex: number | null | undefined
+  currentSpeechSentenceText: string | null | undefined
+  currentSpeechSentenceStart: number | null | undefined
+  echoText: string | null
+  sentEchoVoiceDisplay: boolean
+  openingAction: PcAction | undefined
+  run: Run
+}) {
+  const subtitleKey = revealMode ? 'reveal-hidden' : (latestNarrationId ?? 'empty')
+  const sentenceCursor = !revealMode && isSpeaking
+    ? resolveSentenceRange(subtitleText, currentSpeechSentenceStart, currentSpeechSentenceText)
+    : null
+  const [renderedSub, setRenderedSub] = useState<{ key: string; text: string }>({ key: subtitleKey, text: subtitleText })
+  const [exitingSub, setExitingSub] = useState<string | null>(null)
+  const [readingWaveActive, setReadingWaveActive] = useState(false)
+  const [echoShown, setEchoShown] = useState(false)
+
+  useEffect(() => {
+    if (!isSpeaking) {
+      setReadingWaveActive(false)
+      return
+    }
+    const lineLength = [...(currentSpeechSentenceText ?? subtitleText)].length
+    setReadingWaveActive(false)
+    const startTimer = window.setTimeout(() => setReadingWaveActive(true), 450)
+    const endTimer = window.setTimeout(() => setReadingWaveActive(false), 600 + lineLength * 62 + 400)
+    return () => { window.clearTimeout(startTimer); window.clearTimeout(endTimer) }
+  }, [isSpeaking, currentSpeechSentenceText, subtitleText])
+
+  useEffect(() => {
+    if (subtitleKey !== renderedSub.key) {
+      if (renderedSub.text) setExitingSub(renderedSub.text)
+      setRenderedSub({ key: subtitleKey, text: subtitleText })
+      const t = window.setTimeout(() => setExitingSub(null), 240)
+      return () => window.clearTimeout(t)
+    }
+    if (subtitleText !== renderedSub.text) {
+      setRenderedSub({ key: subtitleKey, text: subtitleText })
+    }
+  }, [subtitleKey, subtitleText, renderedSub.key, renderedSub.text])
+
+  useEffect(() => {
+    if (!echoText) {
+      setEchoShown(false)
+      return
+    }
+    setEchoShown(false)
+    const raf = requestAnimationFrame(() => setEchoShown(true))
+    return () => cancelAnimationFrame(raf)
+  }, [echoText])
+
+  return (
+    <div className="fy-stage-scroll" data-testid="chat-scroll">
+      <div className="dg-state script-stack">
+        <div className="script">
+          {prevHostText !== null && (
+            <p className="old serif" data-testid="narration">{prevHostText}</p>
+          )}
+          {latestPlayerText !== null && latestPlayerAuthor !== null && (
+            <p className="plr" data-testid="narration-player">
+              <span className="who">{latestPlayerAuthor === '主持人' ? '玩家' : latestPlayerAuthor}</span>
+              {latestPlayerText}
+            </p>
+          )}
+          {exitingSub && (
+            <p className={'now serif fy-now-exit'} aria-hidden="true">{exitingSub}</p>
+          )}
+          <p key={renderedSub.key} data-testid="current-subtitle" className={'now serif' + (isSpeaking || isGenerating || exitingSub ? ' fy-now-enter' : '')}>
+            {sentenceCursor ? (
+              <>
+                {sentenceCursor.before}
+                <span key={currentSpeechSentenceIndex ?? 'active'} data-testid="current-speech-sentence" className="is-current">
+                  {inkChars(sentenceCursor.current, 'speech')}
+                </span>
+                {sentenceCursor.after}
+              </>
+            ) : (isSpeaking && renderedSub.text) ? (
+              /* 设计稿 #sB：主持人说话时整句逐字墨水晕开（其余场景的 .now 在设计稿里是整段文本）*/
+              <>{inkChars(renderedSub.text)}</>
+            ) : (renderedSub.text ? highlightPhrase(renderedSub.text) : (openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人'))}
+            {isGenerating && <span className="fy-caret" aria-hidden="true" />}
+            {!isGenerating && isSpeaking && <span className="fy-caret speaking" aria-hidden="true" />}
+          </p>
+          {(renderedSub.text ? (isSpeaking || readingWaveActive) : isSpeaking) && (
+            <div className={'voice' + (isSpeaking || readingWaveActive ? '' : ' idle') + (readingWaveActive ? ' is-active' : '')} data-testid="host-speech-wave" role="group" aria-label={isSpeaking ? '主持人正在朗读' : '主持人'}>
+              <div className="bars" aria-hidden="true">
+                {([9, 16, 12, 18, 8] as const).map((height, index) => (
+                  <i key={index} style={{ '--h': `${height}px`, animationDelay: `${[0, .1, .25, .05, .3][index]}s` } as CSSProperties} />
+                ))}
+              </div>
+              主持人
+              {isSpeaking && (
+                <button type="button" className="fy-reading-stop" title="正在朗读，点击停止" aria-label="停止朗读" onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
+                  <Square size={11} fill="currentColor" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+          {echoText && (
+            /* 设计稿 #p4s1：刚发出去的语音指令在这里另起一行 `p.plr.out-msg`，`.show` 加上后 opacity/transform 过渡。 */
+            <p className={'plr out-msg' + (echoShown ? ' show' : '')} data-testid="dictation-echo">
+              <span className="who">{sentEchoVoiceDisplay ? '语音指令' : '你'}</span>{echoText}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {!subtitleText && openingAction && isEmptyCommand(openingAction.command) && (
+        <div style={{ marginTop: 20 }}>
+          <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
+            {openingAction.label}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+})
+
+const HostComposerDock = memo(function HostComposerDock({
+  hasBaseTrigger,
+  canSendHost,
+  isBusy,
+  isListening,
+  isSpeaking,
+  dictationAvailable,
+  dictationProcessing,
+  dictationPartial,
+  dictationHint,
+  dictationClip,
+  inputText,
+  currentBgmName,
+  canToggleBgmMute,
+  bgmMuted,
+  canReplayScript,
+  scriptedPerformanceActive,
+  contextUsage,
+  prepared,
+  model,
+  effort,
+  spaceHeldRef,
+  pendingStopRef,
+  hintAction,
+  replayableMessageId,
+  quickHostActions,
+  restartAction,
+  run,
+  onEchoSent,
+  onDictatingChange,
+}: {
+  hasBaseTrigger: boolean
+  canSendHost: boolean
+  isBusy: boolean
+  isListening: boolean
+  isSpeaking: boolean
+  dictationAvailable: boolean
+  dictationProcessing: boolean | undefined
+  dictationPartial: string | undefined
+  dictationHint: string
+  dictationClip: PcShellSnapshot['host']['dictationClip']
+  inputText: string
+  currentBgmName: string | null | undefined
+  canToggleBgmMute: boolean | undefined
+  bgmMuted: boolean | undefined
+  canReplayScript: boolean | undefined
+  scriptedPerformanceActive: boolean | undefined
+  contextUsage: string
+  prepared: boolean
+  model: string
+  effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh'
+  spaceHeldRef: MutableRefObject<boolean>
+  pendingStopRef: MutableRefObject<boolean>
+  hintAction: PcAction | undefined
+  replayableMessageId: string | undefined
+  quickHostActions: readonly PcAction[]
+  restartAction: PcAction | undefined
+  run: Run
+  onEchoSent: (echo: { text: string; voiceDisplay: boolean }) => void
+  onDictatingChange: (dictating: boolean) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [dictationUsed, setDictationUsed] = useState('')
+  const [dictationHold, setDictationHold] = useState('')
+  const [dictTokens, setDictTokens] = useState<string[]>([])
+  const previousPartialRef = useRef('')
+  const composing = useRef(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const moreMenuRef = useRef<HTMLDivElement | null>(null)
+  const isListeningRef = useRef(isListening)
+  isListeningRef.current = isListening
+  const dictationAvailableRef = useRef(dictationAvailable)
+  dictationAvailableRef.current = dictationAvailable
+  const isSpeakingRef = useRef(isSpeaking)
+  isSpeakingRef.current = isSpeaking
+  const runRef = useRef(run)
+  runRef.current = run
+
+  useEffect(() => {
+    if (!moreOpen) return
+    const onPointerDown = (e: globalThis.PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreOpen(false)
+    }
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [moreOpen])
+
+  const polished = !isListening && !dictationProcessing && !!inputText && inputText !== dictationUsed
+  const dictActive = isListening || dictationProcessing || polished
+  const dictationTag = dictationProcessing ? '整理中' : isListening ? '正在听写' : polished ? '已整理' : (dictationHint || '')
+
+  useEffect(() => {
+    if (!isListening && !dictationProcessing) {
+      previousPartialRef.current = ''
+      setDictTokens([])
+      return
+    }
+    if (!isListening) return
+    const text = dictationPartial || ''
+    if (!text) return
+    const previous = previousPartialRef.current
+    if (previous && text.startsWith(previous)) {
+      const delta = text.slice(previous.length)
+      if (delta) setDictTokens(tokens => [...tokens, delta])
+    } else {
+      setDictTokens([text])
+    }
+    previousPartialRef.current = text
+  }, [isListening, dictationProcessing, dictationPartial])
+
+  useEffect(() => {
+    if (polished) setDictationHold(inputText)
+  }, [polished, inputText])
+
+  useEffect(() => {
+    if (isListening) setDictationHold('')
+  }, [isListening])
+
+  const dictDisplayText = polished ? inputText : dictationHold
+  const isDictating = dictActive || Boolean(dictationHold)
+  const prevDictatingRef = useRef(isDictating)
+  useEffect(() => {
+    if (prevDictatingRef.current !== isDictating) {
+      prevDictatingRef.current = isDictating
+      onDictatingChange(isDictating)
+    }
+  }, [isDictating, onDictatingChange])
+  useEffect(() => () => { onDictatingChange(false) }, [onDictatingChange])
+
+  const dictTokenList = dictActive && !polished ? dictTokens : null
+  const fillDictation = () => {
+    setDraft(old => (old ? old.trimEnd() + ' ' + inputText : inputText))
+    setDictationUsed(inputText)
+    textareaRef.current?.focus()
+  }
+
+  const handleVoiceToggle = useCallback(async (manual = false) => {
+    if (manual) {
+      spaceHeldRef.current = false
+      pendingStopRef.current = false
+    }
+    if (isSpeakingRef.current && !isListeningRef.current) {
+      await runRef.current({ command: 'voice.stop-reading', payload: {} })
+    }
+    await runRef.current({ command: 'voice.toggle', payload: {} })
+  }, [spaceHeldRef, pendingStopRef])
+
+  useEffect(() => {
+    if (prepared) return
+    const stopOrQueueStop = () => {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false
+        if (isListeningRef.current) {
+          pendingStopRef.current = false
+          void runRef.current({ command: 'voice.toggle', payload: {} })
+        } else {
+          pendingStopRef.current = true
+        }
+        return true
+      }
+      return false
+    }
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target as HTMLElement | null)?.closest('[role="menu"]')) return
+      const tag = (e.target as HTMLElement | null)?.tagName
+      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable
+      if (inField) return
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault()
+        textareaRef.current?.focus()
+        return
+      }
+      if (e.code === 'Space' && !e.repeat && dictationAvailableRef.current) {
+        if ((e.target as HTMLElement | null)?.closest('button, [role="button"]')) return
+        e.preventDefault()
+        if (!isListeningRef.current && !spaceHeldRef.current) {
+          spaceHeldRef.current = true
+          pendingStopRef.current = false
+          void handleVoiceToggle(false)
+        }
+      }
+    }
+    const onKeyUp = (e: globalThis.KeyboardEvent) => {
+      if (e.code === 'Space') {
+        stopOrQueueStop()
+      }
+    }
+    const onBlur = () => {
+      if (stopOrQueueStop()) return
+      if (isListeningRef.current) {
+        pendingStopRef.current = false
+        void runRef.current({ command: 'voice.toggle', payload: {} })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [prepared, handleVoiceToggle, spaceHeldRef, pendingStopRef])
+
+  const canSend = canSendHost && !!draft.trim() && !!model && model !== 'none' && !submitting
+
+  async function send() {
+    if (!canSend) return
+    const sent = draft
+    const voiceDisplay = !!dictationUsed && sent.includes(dictationUsed)
+    setSubmitting(true)
+    try {
+      if (await run({ command: 'host.send', payload: { text: sent, modelId: model, effort } })) {
+        setDraft(old => (old === sent ? '' : old))
+        onEchoSent({ text: sent, voiceDisplay })
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function onTextareaKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !composing.current && e.keyCode !== 229) {
+      e.preventDefault()
+      void send()
+    }
+  }
+
+  const contextPercent = contextUsage.match(/(\d{1,3})\s*%/)?.[1]
+  const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
+  const contextNeedsAttention = (contextPercentValue ?? 0) >= 80
+
+  if (!hasBaseTrigger && draft.trim().length === 0 && !moreOpen) return null
+
+  return (
+    <div className="fy-composer-dock">
+      {dictationClip && (
+        <AudioProgressPill
+          testId="dictation-clip"
+          ariaLabel="刚录好的语音，可试听后发送"
+          title="刚录好的语音"
+          url={dictationClip.url}
+          durationSeconds={dictationClip.durationSeconds}
+          onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
+        />
+      )}
+      <div ref={moreMenuRef} className={'dg dg-local dg-state' + (isDictating ? ' is-dictating' : '') + (dictActive ? ' dict' : '') + (isListening ? ' listen' : '') + (dictationProcessing ? ' polish' : '') + (polished ? ' polished' : '') + (moreOpen ? ' open' : '')}>
+        <div className={'more-menu glass' + (moreOpen ? ' open' : '')} role="menu" aria-hidden={!moreOpen} data-testid="more-menu">
+          <div className="m-grp">
+            <button
+              type="button"
+              role="menuitem"
+              className="m-item press"
+              disabled={!hintAction?.enabled}
+              aria-disabled={!hintAction?.enabled ? 'true' : undefined}
+              tabIndex={moreOpen ? 0 : -1}
+              onClick={() => {
+                setMoreOpen(false)
+                void run({ command: 'host.request-hint', payload: {} })
+              }}
+            >
+              <Lightbulb size={15} /><span className="lbl" data-testid="more-menu-item-1">{hintAction?.label || '要一条提示'}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="m-item press"
+              disabled={!replayableMessageId || isBusy}
+              aria-disabled={(!replayableMessageId || isBusy) ? 'true' : undefined}
+              tabIndex={moreOpen ? 0 : -1}
+              onClick={() => {
+                setMoreOpen(false)
+                if (replayableMessageId) void run({ command: 'host.replay', payload: { text: replayableMessageId } })
+              }}
+            >
+              <RotateCcw size={15} /><span className="lbl" data-testid="more-menu-item-2">重播</span>
+            </button>
+          </div>
+          {(currentBgmName || canReplayScript || scriptedPerformanceActive || quickHostActions.length > 0 || restartAction) && (
+            <div className="m-grp">
+              {currentBgmName && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="m-item press p3-bgm-item"
+                  disabled={!canToggleBgmMute}
+                  tabIndex={moreOpen ? 0 : -1}
+                  onClick={() => {
+                    void run({ command: 'host.toggle-bgm', payload: {} }).then(accepted => {
+                      if (accepted) playUiSound('done')
+                    })
+                  }}
+                >
+                  <Volume2 size={15} />
+                  <span className="lbl">静音背景音乐</span>
+                  <span className={'sw' + (bgmMuted ? ' on' : '')} aria-hidden="true"><i /></span>
+                </button>
+              )}
+              {canReplayScript && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="m-item press"
+                  tabIndex={moreOpen ? 0 : -1}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    void run({ command: 'host.replay-script', payload: {} })
+                  }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M5 7h14M5 12h10M5 17h12" />
+                  </svg>
+                  <span className="lbl">重播本幕台词</span>
+                </button>
+              )}
+              {scriptedPerformanceActive && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="m-item press"
+                  tabIndex={moreOpen ? 0 : -1}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    void run({ command: 'host.skip-script', payload: {} })
+                  }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="4" y="6" width="5" height="12" rx="1" />
+                    <rect x="12" y="6" width="5" height="12" rx="1" />
+                    <path d="M20 6v12" />
+                  </svg>
+                  <span className="lbl">跳过直读</span>
+                </button>
+              )}
+              {quickHostActions.map(a => (
+                <button
+                  key={a.command}
+                  type="button"
+                  role="menuitem"
+                  className="m-item press"
+                  disabled={!a.enabled}
+                  tabIndex={moreOpen ? 0 : -1}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
+                  }}
+                >
+                  <span className="lbl">{a.label}</span>
+                </button>
+              ))}
+              {restartAction && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="m-item press"
+                  disabled={!restartAction.enabled}
+                  aria-disabled={!restartAction.enabled ? 'true' : undefined}
+                  tabIndex={moreOpen ? 0 : -1}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
+                  }}
+                >
+                  <RotateCcw size={15} aria-hidden="true" />
+                  <span className="lbl">{restartAction.label}</span>
+                </button>
+              )}
+            </div>
+          )}
+          {contextUsage && (
+            <div className="m-grp">
+              <div className="ctx-row">
+                <div className="ctx-top">
+                  <span>上下文用量</span>
+                  {contextPercentValue !== null && <b>{contextPercentValue}%</b>}
+                </div>
+                {contextPercentValue !== null ? (
+                  <div className="ctx-bar" role="progressbar" aria-label="上下文用量"
+                    aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextPercentValue}>
+                    <i style={{ width: `${contextPercentValue}%` }} />
+                  </div>
+                ) : <span className="p3-context-raw">{contextUsage}</span>}
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="composer glass" data-testid="composer" data-p4-scenario="p4s1">
+          <div className="cmp-top">
+            <div className="cmp-txt" aria-live="polite">
+              {dictTokenList
+                ? <>{dictTokenList.map((chunk, index) => <span key={`tok-${index}`} className="tok">{chunk}</span>)}</>
+                : dictDisplayText
+                  ? <>{[...dictDisplayText].map((char, index) => <span key={`ch-${index}`} className="clean-ch" style={{ animationDelay: `${index * 24}ms` }}>{char}</span>)}</>
+                  : null}
+            </div>
+            <span className="cmp-tag" data-testid="dictation-status" role="status">{dictationTag}</span>
+            {polished && (
+              <button type="button" className="ghost press cmp-fill" onClick={fillDictation}>填入听写结果</button>
+            )}
+          </div>
+          <div className="cmp-bot">
+            <textarea
+              ref={textareaRef}
+              className="cmp-idle-hint cmp-input"
+              aria-label="主持输入"
+              placeholder="对主持人说点什么…"
+              value={draft}
+              rows={1}
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={onTextareaKey}
+              onCompositionStart={() => { composing.current = true }}
+              onCompositionEnd={() => { composing.current = false }}
+            />
+            <div className="cmp-idle-acts">
+              <button type="button" className="ic start-mic press"
+                aria-label={isSpeaking ? '打断播报并语音输入' : '开始听写'}
+                title={isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格'}
+                disabled={!dictationAvailable}
+                onClick={() => void handleVoiceToggle(true)}>
+                <Mic size={17} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={'ic more press' + (moreOpen ? ' on' : '')}
+                aria-label="更多主持操作"
+                aria-expanded={moreOpen}
+                aria-haspopup="menu"
+                aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
+                title={contextNeedsAttention ? `更多主持操作 · ${contextUsage}` : '更多主持操作'}
+                onClick={() => setMoreOpen(v => !v)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    setMoreOpen(v => !v)
+                  }
+                }}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                  <circle cx="6" cy="12" r="1" />
+                  <circle cx="12" cy="12" r="1" />
+                  <circle cx="18" cy="12" r="1" />
+                </svg>
+                {contextNeedsAttention && <i aria-hidden="true" />}
+              </button>
+              {isBusy ? (
+                <button type="button" className="ic stop press" aria-label="停止" title="停止生成"
+                  onClick={() => void run({ command: 'host.stop', payload: {} })}>
+                  <Square size={13} fill="currentColor" aria-hidden="true" />
+                </button>
+              ) : (
+                <Hint label="Enter 发送 · Shift + Enter 换行">
+                  <button type="button" className="ic send press" aria-label="发送"
+                    disabled={!canSend} onClick={() => void send()}>
+                    <b aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: 'currentColor', display: 'block' }} />
+                  </button>
+                </Hint>
+              )}
+            </div>
+            <div className="cmp-dict-acts">
+              <button type="button" className="mic-btn press"
+                aria-label={isListening ? '听写中 · 点击结束' : '听写中'}
+                onClick={() => void handleVoiceToggle(true)}>
+                <Mic size={17} aria-hidden="true" />
+              </button>
+              <div className="wave-live" role="img" aria-label="实时声纹" data-testid="dictation-wave">
+                {DICTATION_WAVE.map(([height, delay], index) => (
+                  <i key={index} style={{ '--h': `${height}px`, animationDelay: `${delay}s` } as CSSProperties} />
+                ))}
+              </div>
+              <button type="button" className="ghost press cancel-btn" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>取消</button>
+            </div>
+          </div>
+          {dictationHint && <p className="cmp-hint" role="status">{dictationHint}</p>}
+        </div>
+      </div>
+    </div>
+  )
+})
+
 function ProductionHost({
   state, run, logOpen, narrowDrawer, showEdgeHandle, stageControlOpen, setStageControlOpen,
   model, effort, spaceHeldRef, pendingStopRef, onOpenQr, reducedMotion, enteredFromEmpty = false, pauseRevealing = false, qrOpen = false
@@ -1693,7 +2481,7 @@ function ProductionHost({
   enteredFromEmpty?: boolean
   qrOpen?: boolean
 }) {
-  const [draft, setDraft] = useState('')
+  const [isDictating, setIsDictating] = useState(false)
   const [vote, setVote] = useState('')
   const [pendingVoteReveal, setPendingVoteReveal] = useState<{ revision: number; sessionId: string | null; phaseTitle: string; phaseNumber: number; counts: VoteCountRow[] } | null>(null)
   const [voteReveal, setVoteReveal] = useState<VoteRevealState | null>(null)
@@ -1703,28 +2491,13 @@ function ProductionHost({
   const [voteRevealStarted, setVoteRevealStarted] = useState(false)
   const [voteFinal, setVoteFinal] = useState(false)
   const voteAnimationTimersRef = useRef<number[]>([])
-  const [submitting, setSubmitting] = useState(false)
-  const [dictationUsed, setDictationUsed] = useState('')
-  // 设计稿 #p4s1：驱动脚本 at(4950) 只把 dict/listen/polish/polished 四个状态类撤掉，`.cmp-txt` 里的
-  // `.clean-ch` 逐字 span 留在 DOM 里（composer 收窄后只是被裁掉）。app 若在发出后卸载它们，
-  // 逐字动画节点就消失，与设计稿结构对不上（实测 15 条 clean-ch 全判不一致）。
-  const [dictationHold, setDictationHold] = useState('')
-  // 口语碎片按「本次听写收到的增量」逐段上屏（设计稿 `.tok` 就是驱动脚本一次一个短语）。
-  const [dictTokens, setDictTokens] = useState<string[]>([])
-  const previousPartialRef = useRef('')
   // 设计稿 #p4s1 把「发出去的语音指令」画成 .script 里的 `p.plr.out-msg`（who=语音指令），`.now` 仍是主持人旁白。
   const [sentEcho, setSentEcho] = useState<{ text: string; voiceDisplay: boolean } | null>(null)
-  const [echoShown, setEchoShown] = useState(false)
   const [correctionMerging, setCorrectionMerging] = useState(false)
   const [leavingCorrection, setLeavingCorrection] = useState<string | null>(null)
   const [exitingEmptyReady, setExitingEmptyReady] = useState(false)
   const prepReady = state.session.hasSession && (!enteredFromEmpty || exitingEmptyReady)
   const [launchDraw, setLaunchDraw] = useState(false)
-  const composing = useRef(false)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const logScrollRef = useRef<HTMLDivElement>(null)
-  const logWasOpenRef = useRef(false)
-  const followLogRef = useRef(true)
   const previousCorrectionRef = useRef(state.host.pendingCorrection)
   const correctionLeaveTimerRef = useRef<number | null>(null)
   const previousSessionStateRef = useRef(state.session.state)
@@ -1801,10 +2574,6 @@ function ProductionHost({
   }, [session.state])
   const correctionText = host.pendingCorrection ?? leavingCorrection
   const correctionRoute = correctionText ? parseCorrectionRoute(correctionText) : null
-  const canSend = host.canSend && !!draft.trim() && !!model && model !== 'none' && !submitting
-  const contextPercent = host.contextUsage.match(/(\d{1,3})\s*%/)?.[1]
-  const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
-  const contextNeedsAttention = (contextPercentValue ?? 0) >= 80
   const revealText = session.revealedText?.trim() ? session.revealedText : null
   const revealMode = Boolean(revealText) || session.actions.some(action => action.command === 'session.reveal')
   const revealLines = revealText ? revealText.split(/\r?\n+/).filter(Boolean) : []
@@ -1817,15 +2586,6 @@ function ProductionHost({
   const [revealVisibleLines, setRevealVisibleLines] = useState(0)
   const [revealRecapVisible, setRevealRecapVisible] = useState(false)
   const [revealNodeCount, setRevealNodeCount] = useState(0)
-
-  const isListeningRef = useRef(host.isListening)
-  isListeningRef.current = host.isListening
-  const dictationAvailableRef = useRef(host.dictationAvailable)
-  dictationAvailableRef.current = host.dictationAvailable
-  const isSpeakingRef = useRef(host.isSpeaking)
-  isSpeakingRef.current = host.isSpeaking
-  const runRef = useRef(run)
-  runRef.current = run
 
   const hostMessages = useMemo(() => host.messages.filter(m => isHostAuthor(m.author)), [host.messages])
   const logLineIndex = useMemo(() => {
@@ -1911,14 +2671,6 @@ function ProductionHost({
   }, [host.messages])
 
   const subtitleText = revealMode ? '' : (latestNarrationMsg?.text ?? '')
-  const subtitleKey = revealMode ? 'reveal-hidden' : (latestNarrationMsg?.id ?? 'empty')
-  const sentenceCursor = !revealMode && host.isSpeaking
-    ? resolveSentenceRange(latestNarrationMsg?.text ?? '', host.currentSpeechSentenceStart, host.currentSpeechSentenceText)
-    : null
-
-  const [renderedSub, setRenderedSub] = useState<{ key: string; text: string }>({ key: subtitleKey, text: subtitleText })
-  const [exitingSub, setExitingSub] = useState<string | null>(null)
-  const [readingWaveActive, setReadingWaveActive] = useState(false)
 
   useEffect(() => {
     setRevealLit(false)
@@ -1946,18 +2698,6 @@ function ProductionHost({
     for (let index = 0; index < revealPhaseCount; index++) at(11800 + index * 160, () => setRevealNodeCount(index + 1))
     return () => timers.forEach(window.clearTimeout)
   }, [revealText, revealLineCount, revealPhaseCount, reducedMotion])
-
-  useEffect(() => {
-    if (!host.isSpeaking) {
-      setReadingWaveActive(false)
-      return
-    }
-    const lineLength = [...(host.currentSpeechSentenceText ?? subtitleText)].length
-    setReadingWaveActive(false)
-    const startTimer = window.setTimeout(() => setReadingWaveActive(true), 450)
-    const endTimer = window.setTimeout(() => setReadingWaveActive(false), 600 + lineLength * 62 + 400)
-    return () => { window.clearTimeout(startTimer); window.clearTimeout(endTimer) }
-  }, [host.isSpeaking, host.currentSpeechSentenceText, subtitleText])
 
   useEffect(() => {
     if (!host.isSpeaking) {
@@ -1996,134 +2736,6 @@ function ProductionHost({
     if (deliveryPulseTimerRef.current !== null) window.clearTimeout(deliveryPulseTimerRef.current)
   }, [])
 
-  useEffect(() => {
-    if (subtitleKey !== renderedSub.key) {
-      if (renderedSub.text) setExitingSub(renderedSub.text)
-      setRenderedSub({ key: subtitleKey, text: subtitleText })
-      const t = window.setTimeout(() => setExitingSub(null), 240)
-      return () => window.clearTimeout(t)
-    }
-    if (subtitleText !== renderedSub.text) {
-      setRenderedSub({ key: subtitleKey, text: subtitleText })
-    }
-  }, [subtitleKey, subtitleText, renderedSub.key, renderedSub.text])
-
-  useLayoutEffect(() => {
-    if (!logOpen) {
-      logWasOpenRef.current = false
-      return
-    }
-    const viewport = logScrollRef.current
-    if (!viewport) return
-    if (!logWasOpenRef.current) {
-      logWasOpenRef.current = true
-      followLogRef.current = true
-    }
-    if (followLogRef.current) viewport.scrollTop = viewport.scrollHeight
-  }, [logOpen, host.messages.length])
-
-  useEffect(() => {
-    if (!logOpen) return
-    const viewport = logScrollRef.current
-    if (!viewport) return
-    const updateFollow = () => {
-      followLogRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48
-    }
-    viewport.addEventListener('scroll', updateFollow, { passive: true })
-    updateFollow()
-    return () => viewport.removeEventListener('scroll', updateFollow)
-  }, [logOpen])
-
-  const handleVoiceToggle = useCallback(async (manual = false) => {
-    if (manual) {
-      spaceHeldRef.current = false
-      pendingStopRef.current = false
-    }
-    if (isSpeakingRef.current && !isListeningRef.current) {
-      await runRef.current({ command: 'voice.stop-reading', payload: {} })
-    }
-    await runRef.current({ command: 'voice.toggle', payload: {} })
-  }, [spaceHeldRef, pendingStopRef])
-
-  useEffect(() => {
-    if (prepared) return
-    const stopOrQueueStop = () => {
-      if (spaceHeldRef.current) {
-        spaceHeldRef.current = false
-        if (isListeningRef.current) {
-          pendingStopRef.current = false
-          void runRef.current({ command: 'voice.toggle', payload: {} })
-        } else {
-          pendingStopRef.current = true
-        }
-        return true
-      }
-      return false
-    }
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || (e.target as HTMLElement | null)?.closest('[role="menu"]')) return
-      const tag = (e.target as HTMLElement | null)?.tagName
-      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable
-      if (inField) return
-      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault()
-        textareaRef.current?.focus()
-        return
-      }
-      if (e.code === 'Space' && !e.repeat && dictationAvailableRef.current) {
-        if ((e.target as HTMLElement | null)?.closest('button, [role="button"]')) return
-        e.preventDefault()
-        if (!isListeningRef.current && !spaceHeldRef.current) {
-          spaceHeldRef.current = true
-          pendingStopRef.current = false
-          void handleVoiceToggle(false)
-        }
-      }
-    }
-    const onKeyUp = (e: globalThis.KeyboardEvent) => {
-      if (e.code === 'Space') {
-        stopOrQueueStop()
-      }
-    }
-    const onBlur = () => {
-      if (stopOrQueueStop()) return
-      if (isListeningRef.current) {
-        pendingStopRef.current = false
-        void runRef.current({ command: 'voice.toggle', payload: {} })
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('keyup', onKeyUp)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('keyup', onKeyUp)
-      window.removeEventListener('blur', onBlur)
-    }
-  }, [prepared, handleVoiceToggle, spaceHeldRef, pendingStopRef])
-
-  async function send() {
-    if (!canSend) return
-    const sent = draft
-    const voiceDisplay = !!dictationUsed && sent.includes(dictationUsed)
-    setSubmitting(true)
-    try {
-      if (await run({ command: 'host.send', payload: { text: sent, modelId: model, effort } })) {
-        setDraft(old => (old === sent ? '' : old))
-        setSentEcho({ text: sent, voiceDisplay })
-      }
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  function onTextareaKey(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !composing.current && e.keyCode !== 229) {
-      e.preventDefault()
-      void send()
-    }
-  }
-
   const startAction = session.actions.find(a => a.command === 'session.start')
   const advanceAction = session.actions.find(a => a.command === 'session.advance')
   const revertAction = session.actions.find(a => a.command === 'session.revert')
@@ -2139,10 +2751,13 @@ function ProductionHost({
   const confirmCorrection = host.actions.find(a => a.command === 'host.confirm-correction')
   const dismissCorrection = host.actions.find(a => a.command === 'host.dismiss-correction')
   const hintAction = host.actions.find(a => a.command === 'host.request-hint')
-  const quickHostActions = host.actions.filter(
-    a => a.command !== 'host.request-hint' && !a.command.includes('correction')
-      && !['host.toggle-bgm', 'host.replay-script', 'host.skip-script'].includes(a.command)
-      && isEmptyCommand(a.command)
+  const quickHostActions = useMemo(
+    () => host.actions.filter(
+      a => a.command !== 'host.request-hint' && !a.command.includes('correction')
+        && !['host.toggle-bgm', 'host.replay-script', 'host.skip-script'].includes(a.command)
+        && isEmptyCommand(a.command)
+    ),
+    [host.actions],
   )
   const openingAction = host.actions.find(a => a.command === 'host.opening')
 
@@ -2206,9 +2821,12 @@ function ProductionHost({
   useEffect(() => () => {
     if (phaseSwapTimerRef.current !== null) window.clearTimeout(phaseSwapTimerRef.current)
   }, [])
-  const joinedRoles = tablet?.joinedRoles ?? []
+  const joinedRoles = useMemo(() => tablet?.joinedRoles ?? [], [tablet?.joinedRoles])
   const totalSeats = tablet ? parseTotalSeats(tablet.summary, joinedRoles.length) : 0
-  const seatNames = Array.from({ length: totalSeats }, (_, index) => tablet?.roles?.[index]?.label ?? `${toCnNum(index + 1)}号位`)
+  const seatNames = useMemo(
+    () => Array.from({ length: totalSeats }, (_, index) => tablet?.roles?.[index]?.label ?? `${toCnNum(index + 1)}号位`),
+    [totalSeats, tablet?.roles],
+  )
   const unjoinedCount = Math.max(0, totalSeats - joinedRoles.length)
   const hasControls = hasStageControlContent(state)
   const showInlineDrawer = !showLaunch && !logOpen && !narrowDrawer && hasControls
@@ -2237,76 +2855,16 @@ function ProductionHost({
       ? ' has-private-progress'
       : session.privateAudio ? ' has-private-audio' : ''
   const narrowDrawerClasses = showEdgeHandle ? ` is-narrow-drawer${stageControlOpen ? ' drawer-open' : ''}` : ''
-  const [moreOpen, setMoreOpen] = useState(false)
-  const moreMenuRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!moreOpen) return
-    const onPointerDown = (e: globalThis.PointerEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreOpen(false)
-    }
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setMoreOpen(false)
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [moreOpen])
-  // 输入条状态类照设计稿驱动脚本（#p4s1 的 dict / listen / polish / polished 四个 class）。
-  // 设计稿里 dict 从头戴到尾：听写 → 整理 → 已整理都保持展开，抛出结果后才收起（脚本 at(4950) 那段）。
-  const polished = !host.isListening && !host.dictationProcessing && !!host.inputText && host.inputText !== dictationUsed
-  const dictActive = host.isListening || host.dictationProcessing || polished
-  const dictationTag = host.dictationProcessing ? '整理中' : host.isListening ? '正在听写' : polished ? '已整理' : (host.dictationHint || '')
-  // 设计稿里正在听写显示逐词浮现的口语碎片，整理中仍保留这些碎片（at(2750) 只换状态类）。
-  // 增量上屏：每新收到一段 partial，只把新增的那段追加成一枚 `.tok`（设计稿 `.tok` 是驱动脚本一个短语一个）。
-  useEffect(() => {
-    if (!host.isListening && !host.dictationProcessing) {
-      previousPartialRef.current = ''
-      setDictTokens([])
-      return
-    }
-    if (!host.isListening) return
-    const text = host.dictationPartial || ''
-    if (!text) return
-    const previous = previousPartialRef.current
-    if (previous && text.startsWith(previous)) {
-      const delta = text.slice(previous.length)
-      if (delta) setDictTokens(tokens => [...tokens, delta])
-    } else {
-      setDictTokens([text])
-    }
-    previousPartialRef.current = text
-  }, [host.isListening, host.dictationProcessing, host.dictationPartial])
-  // 已整理的逐字 span 在发出后继续留在 DOM 里（设计稿 at(4950) 不清理 `.cmp-txt`），下次听写开始才换掉。
-  useEffect(() => {
-    if (polished) setDictationHold(host.inputText)
-  }, [polished, host.inputText])
-  useEffect(() => {
-    if (host.isListening) setDictationHold('')
-  }, [host.isListening])
-  // 设计稿的 `.plr.out-msg` 是「先在 DOM 里（opacity 0）再在 at(4950) 加 .show」，过渡才会跑。
-  useEffect(() => {
-    if (!echoMsg) {
-      setEchoShown(false)
-      return
-    }
-    setEchoShown(false)
-    const raf = requestAnimationFrame(() => setEchoShown(true))
-    return () => cancelAnimationFrame(raf)
-  }, [echoMsg])
-  const dictDisplayText = polished ? host.inputText : dictationHold
-  const isDictating = dictActive || Boolean(dictationHold)
-  // 听写/整理中照设计稿显示口语碎片（.tok）；已整理后换成逐字 span（.clean-ch），发出后仍保留。
-  const dictTokenList = dictActive && !polished ? dictTokens : null
-  const fillDictation = () => {
-    setDraft(old => (old ? old.trimEnd() + ' ' + host.inputText : host.inputText))
-    setDictationUsed(host.inputText)
-    textareaRef.current?.focus()
-  }
-  // 输入条不再按内容切换胶囊形状：设计稿只有 .dict 一个展开状态。
 
+  const handleLoadEarlierMessages = useCallback(() => {
+    void run({ command: 'host.load-earlier-messages', payload: {} })
+  }, [run])
+  const handleReplayMessage = useCallback((messageId: string) => {
+    void run({ command: 'host.replay', payload: { text: messageId } })
+  }, [run])
+  const handleCloseDrawer = useCallback(() => {
+    setStageControlOpen(false)
+  }, [setStageControlOpen])
 
   const runControlAction = useCallback(async (request: PcActionRequest) => {
     const accepted = await run(request)
@@ -2354,60 +2912,16 @@ function ProductionHost({
       <div className="main-wrap">
       <div className="fy-host-main">
         {logOpen && !prepared && (
-          <aside className="fy-log fy-glass glass log" aria-label="本局记录" data-testid="log-pane">
-            <div className="log-hd">
-              <span>本局记录</span>
-              <span>{session.label}</span>
-            </div>
-            <ScrollArea className="fy-log-scroll" viewportRef={logScrollRef} viewportTestId="history-scroll">
-              <div>
-                {host.hasEarlierMessages && (
-                  <button
-                    type="button"
-                    className="fy-text-link fy-history-more"
-                    disabled={host.isLoadingEarlierMessages}
-                    onClick={() => void run({ command: 'host.load-earlier-messages', payload: {} })}
-                  >
-                    {host.isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
-                  </button>
-                )}
-                {host.messages.map(m => {
-                  if (isEventAuthor(m.author)) {
-                    return <div key={m.id} className="log-sep">{m.text}</div>
-                  }
-                  if (m.author === '流程已调整') {
-                    return (
-                      <div key={m.id} className="log-item fy-log-m is-fresh">
-                        <div className="log-who">流程已调整{session.label && <time> {session.label}</time>}</div>
-                        <p className="log-p">{m.text}</p>
-                      </div>
-                    )
-                  }
-                  const player = isPlayerAuthor(m.author)
-                  return (
-                    <div key={m.id} className="log-item">
-                      <div className={'log-who' + (player ? ' plr' : '')}>{player ? (m.author === '主持人' ? '玩家' : m.author) : '主持'}</div>
-                      {m.audio && (
-                        <AudioProgressPill
-                          testId={`log-audio-${m.id}`}
-                          ariaLabel={player ? '玩家原声' : '主持语音'}
-                          title={m.audio.label || (player ? '玩家原声' : '主持语音')}
-                          url={m.audio.kind === 'recording' ? m.audio.url : undefined}
-                          durationSeconds={m.audio.durationSeconds}
-                          presentation="capsule"
-                          speaking={!player && host.isSpeaking && m.speechState === 'Speaking'}
-                          onReplay={m.canReplay
-                            ? () => void run({ command: 'host.replay', payload: { text: m.id } })
-                            : undefined}
-                        />
-                      )}
-                      <p className="log-p" data-testid={`log-line-${logLineIndex.get(m.id) ?? ''}`}>{m.text}</p>
-                    </div>
-                  )
-                })}
-              </div>
-            </ScrollArea>
-          </aside>
+          <HostChatLogPane
+            messages={host.messages}
+            sessionLabel={session.label}
+            hasEarlierMessages={!!host.hasEarlierMessages}
+            isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
+            isHostSpeaking={host.isSpeaking}
+            logLineIndex={logLineIndex}
+            onLoadEarlier={handleLoadEarlierMessages}
+            onReplay={handleReplayMessage}
+          />
         )}
 
         {showInlineDrawer && (
@@ -2508,20 +3022,14 @@ function ProductionHost({
           ) : (
             <>
               {hasCountdown ? (
-                <header className={'p3-countdown-hero' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-done' : '')}>
-                  <div className="p3-ring-box">
-                    <svg className="p3-ring-svg" viewBox="0 0 254 254" aria-hidden="true">
-                      <circle className="p3-ring-track" cx="127" cy="127" r="116" />
-                      <circle className="p3-ring-progress" cx="127" cy="127" r="116" style={{ strokeDasharray: 2 * Math.PI * 116, strokeDashoffset: 2 * Math.PI * 116 * (1 - countdownFrac) }} />
-                    </svg>
-                    <div className="p3-ring-inner" data-testid="countdown-ring">
-                      <div className="fy-chapter-k" data-testid="phase-kick">{currentPhase ? `第${toCnNum(currentPhase.number)}环` : '阅本倒计时'}</div>
-                      <h1 data-testid="countdown-title">{session.phaseTitle || currentPhase?.title || '阅读剧本'}</h1>
-                      <div className="p3-countdown-time" data-testid="countdown-timer">{countdownRemaining === null ? '00:00' : `${String(Math.floor(countdownRemaining / 60)).padStart(2, '0')}:${String(countdownRemaining % 60).padStart(2, '0')}`}</div>
-                      <div className="p3-countdown-ended" data-testid="countdown-timeup">阅读时间到</div>
-                    </div>
-                  </div>
-                </header>
+                <HostCountdownHero
+                  phaseNumber={currentPhase?.number}
+                  phaseTitle={session.phaseTitle || currentPhase?.title || '阅读剧本'}
+                  countdownRemaining={countdownRemaining}
+                  countdownEnded={countdownEnded}
+                  countdownWarn={countdownWarn}
+                  countdownFrac={countdownFrac}
+                />
               ) : (
                 <header className={'fy-chapter phase' + (phaseSwapping ? ' is-swapping' : '') + (displayedPhase.title.length > 10 ? ' is-long-title' : '')}>
                   {displayedPhase.number && <div className="fy-chapter-k" data-testid={revealMode ? undefined : 'phase-kick'}>第{toCnNum(displayedPhase.number)}环</div>}
@@ -2610,69 +3118,23 @@ function ProductionHost({
                 </div>
               )}
 
-              <div className="fy-stage-scroll" data-testid="chat-scroll">
-                <div className="dg-state script-stack">
-                  <div className="script">
-                    {prevHostMsg && (
-                      <p className="old serif" data-testid="narration">{prevHostMsg.text}</p>
-                    )}
-                    {latestPlayerMsg && (
-                      <p className="plr" data-testid="narration-player">
-                        <span className="who">{latestPlayerMsg.author === '主持人' ? '玩家' : latestPlayerMsg.author}</span>
-                        {latestPlayerMsg.text}
-                      </p>
-                    )}
-                    {exitingSub && (
-                      <p className={'now serif fy-now-exit'} aria-hidden="true">{exitingSub}</p>
-                    )}
-                    <p key={renderedSub.key} data-testid="current-subtitle" className={'now serif' + (host.isSpeaking || host.isGenerating || exitingSub ? ' fy-now-enter' : '')}>
-                      {sentenceCursor ? (
-                        <>
-                          {sentenceCursor.before}
-                          <span key={host.currentSpeechSentenceIndex ?? 'active'} data-testid="current-speech-sentence" className="is-current">
-                          {inkChars(sentenceCursor.current, 'speech')}
-                          </span>
-                          {sentenceCursor.after}
-                        </>
-                      ) : (host.isSpeaking && renderedSub.text) ? (
-                        /* 设计稿 #sB：主持人说话时整句逐字墨水晕开（其余场景的 .now 在设计稿里是整段文本）*/
-                        <>{inkChars(renderedSub.text)}</>
-                      ) : (renderedSub.text ? highlightPhrase(renderedSub.text) : (openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人'))}
-                      {host.isGenerating && <span className="fy-caret" aria-hidden="true" />}
-                      {!host.isGenerating && host.isSpeaking && <span className="fy-caret speaking" aria-hidden="true" />}
-                    </p>
-                    {(renderedSub.text ? (host.isSpeaking || readingWaveActive) : host.isSpeaking) && (
-                      <div className={'voice' + (host.isSpeaking || readingWaveActive ? '' : ' idle') + (readingWaveActive ? ' is-active' : '')} data-testid="host-speech-wave" role="group" aria-label={host.isSpeaking ? '主持人正在朗读' : '主持人'}>
-                        <div className="bars" aria-hidden="true">
-                          {([9, 16, 12, 18, 8] as const).map((height, index) => (
-                            <i key={index} style={{ '--h': `${height}px`, animationDelay: `${[0, .1, .25, .05, .3][index]}s` } as CSSProperties} />
-                          ))}
-                        </div>
-                        主持人
-                        {host.isSpeaking && (
-                          <button type="button" className="fy-reading-stop" title="正在朗读，点击停止" aria-label="停止朗读" onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
-                            <Square size={11} fill="currentColor" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {echoMsg && (
-                      /* 设计稿 #p4s1：刚发出去的语音指令在这里另起一行 `p.plr.out-msg`，`.show` 加上后 opacity/transform 过渡。 */
-                      <p className={'plr out-msg' + (echoShown ? ' show' : '')} data-testid="dictation-echo">
-                        <span className="who">{sentEcho?.voiceDisplay ? '语音指令' : '你'}</span>{echoMsg.text}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {!subtitleText && openingAction && isEmptyCommand(openingAction.command) && (
-                  <div style={{ marginTop: 20 }}>
-                    <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
-                      {openingAction.label}
-                    </Button>
-                  </div>
-                )}
-              </div>
+              <HostSubtitleStage
+                revealMode={revealMode}
+                prevHostText={prevHostMsg ? prevHostMsg.text : null}
+                latestPlayerAuthor={latestPlayerMsg ? latestPlayerMsg.author : null}
+                latestPlayerText={latestPlayerMsg ? latestPlayerMsg.text : null}
+                latestNarrationId={latestNarrationMsg?.id ?? null}
+                subtitleText={subtitleText}
+                isSpeaking={host.isSpeaking}
+                isGenerating={host.isGenerating}
+                currentSpeechSentenceIndex={host.currentSpeechSentenceIndex}
+                currentSpeechSentenceText={host.currentSpeechSentenceText}
+                currentSpeechSentenceStart={host.currentSpeechSentenceStart}
+                echoText={echoMsg?.text ?? null}
+                sentEchoVoiceDisplay={Boolean(sentEcho?.voiceDisplay)}
+                openingAction={openingAction}
+                run={run}
+              />
 
               {showHostStatus && !hasCountdown && (
                 <p
@@ -2684,249 +3146,37 @@ function ProductionHost({
                 </p>
               )}
 
-              {(hasControls || host.messages.length > 0 || host.isListening || host.dictationProcessing || host.isGenerating || host.isSpeaking || draft.trim().length > 0 || moreOpen || !!host.dictationClip || !!host.status) && (
-              <div className="fy-composer-dock">
-                {host.dictationClip && (
-                  <AudioProgressPill
-                    testId="dictation-clip"
-                    ariaLabel="刚录好的语音，可试听后发送"
-                    title="刚录好的语音"
-                    url={host.dictationClip.url}
-                    durationSeconds={host.dictationClip.durationSeconds}
-                    onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
-                  />
-                )}
-                <div ref={moreMenuRef} className={'dg dg-local dg-state' + (isDictating ? ' is-dictating' : '') + (dictActive ? ' dict' : '') + (host.isListening ? ' listen' : '') + (host.dictationProcessing ? ' polish' : '') + (polished ? ' polished' : '') + (moreOpen ? ' open' : '')}>
-                  <div className={'more-menu glass' + (moreOpen ? ' open' : '')} role="menu" aria-hidden={!moreOpen} data-testid="more-menu">
-                    <div className="m-grp">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="m-item press"
-                        disabled={!hintAction?.enabled}
-                        aria-disabled={!hintAction?.enabled ? 'true' : undefined}
-                        tabIndex={moreOpen ? 0 : -1}
-                        onClick={() => {
-                          setMoreOpen(false)
-                          void run({ command: 'host.request-hint', payload: {} })
-                        }}
-                      >
-                        <Lightbulb size={15} /><span className="lbl" data-testid="more-menu-item-1">{hintAction?.label || '要一条提示'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="m-item press"
-                        disabled={!replayableMessage || host.isBusy}
-                        aria-disabled={(!replayableMessage || host.isBusy) ? 'true' : undefined}
-                        tabIndex={moreOpen ? 0 : -1}
-                        onClick={() => {
-                          setMoreOpen(false)
-                          if (replayableMessage) void run({ command: 'host.replay', payload: { text: replayableMessage.id } })
-                        }}
-                      >
-                        <RotateCcw size={15} /><span className="lbl" data-testid="more-menu-item-2">重播</span>
-                      </button>
-                    </div>
-                    {(host.currentBgmName || host.canReplayScript || host.scriptedPerformanceActive || quickHostActions.length > 0 || restartAction) && (
-                      <div className="m-grp">
-                        {host.currentBgmName && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="m-item press p3-bgm-item"
-                            disabled={!host.canToggleBgmMute}
-                            tabIndex={moreOpen ? 0 : -1}
-                            onClick={() => {
-                              void run({ command: 'host.toggle-bgm', payload: {} }).then(accepted => {
-                                if (accepted) playUiSound('done')
-                              })
-                            }}
-                          >
-                            <Volume2 size={15} />
-                            <span className="lbl">静音背景音乐</span>
-                            <span className={'sw' + (host.bgmMuted ? ' on' : '')} aria-hidden="true"><i /></span>
-                          </button>
-                        )}
-                        {host.canReplayScript && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="m-item press"
-                            tabIndex={moreOpen ? 0 : -1}
-                            onClick={() => {
-                              setMoreOpen(false)
-                              void run({ command: 'host.replay-script', payload: {} })
-                            }}
-                          >
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M5 7h14M5 12h10M5 17h12" />
-                            </svg>
-                            <span className="lbl">重播本幕台词</span>
-                          </button>
-                        )}
-                        {host.scriptedPerformanceActive && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="m-item press"
-                            tabIndex={moreOpen ? 0 : -1}
-                            onClick={() => {
-                              setMoreOpen(false)
-                              void run({ command: 'host.skip-script', payload: {} })
-                            }}
-                          >
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <rect x="4" y="6" width="5" height="12" rx="1" />
-                              <rect x="12" y="6" width="5" height="12" rx="1" />
-                              <path d="M20 6v12" />
-                            </svg>
-                            <span className="lbl">跳过直读</span>
-                          </button>
-                        )}
-                        {quickHostActions.map(a => (
-                          <button
-                            key={a.command}
-                            type="button"
-                            role="menuitem"
-                            className="m-item press"
-                            disabled={!a.enabled}
-                            tabIndex={moreOpen ? 0 : -1}
-                            onClick={() => {
-                              setMoreOpen(false)
-                              if (isEmptyCommand(a.command)) void run({ command: a.command, payload: {} })
-                            }}
-                          >
-                            <span className="lbl">{a.label}</span>
-                          </button>
-                        ))}
-                        {restartAction && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="m-item press"
-                            disabled={!restartAction.enabled}
-                            aria-disabled={!restartAction.enabled ? 'true' : undefined}
-                            tabIndex={moreOpen ? 0 : -1}
-                            onClick={() => {
-                              setMoreOpen(false)
-                              if (isEmptyCommand(restartAction.command)) void run({ command: restartAction.command, payload: {} })
-                            }}
-                          >
-                            <RotateCcw size={15} aria-hidden="true" />
-                            <span className="lbl">{restartAction.label}</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {host.contextUsage && (
-                      <div className="m-grp">
-                        <div className="ctx-row">
-                          <div className="ctx-top">
-                            <span>上下文用量</span>
-                            {contextPercentValue !== null && <b>{contextPercentValue}%</b>}
-                          </div>
-                          {contextPercentValue !== null ? (
-                            <div className="ctx-bar" role="progressbar" aria-label="上下文用量"
-                              aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextPercentValue}>
-                              <i style={{ width: `${contextPercentValue}%` }} />
-                            </div>
-                          ) : <span className="p3-context-raw">{host.contextUsage}</span>}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <div className="composer glass" data-testid="composer" data-p4-scenario="p4s1">
-                    <div className="cmp-top">
-                      <div className="cmp-txt" aria-live="polite">
-                        {dictTokenList
-                          ? <>{dictTokenList.map((chunk, index) => <span key={`tok-${index}`} className="tok">{chunk}</span>)}</>
-                          : dictDisplayText
-                            ? <>{[...dictDisplayText].map((char, index) => <span key={`ch-${index}`} className="clean-ch" style={{ animationDelay: `${index * 24}ms` }}>{char}</span>)}</>
-                            : null}
-                      </div>
-                      <span className="cmp-tag" data-testid="dictation-status" role="status">{dictationTag}</span>
-                      {polished && (
-                        <button type="button" className="ghost press cmp-fill" onClick={fillDictation}>填入听写结果</button>
-                      )}
-                    </div>
-                    <div className="cmp-bot">
-                      <textarea
-                        ref={textareaRef}
-                        className="cmp-idle-hint cmp-input"
-                        aria-label="主持输入"
-                        placeholder="对主持人说点什么…"
-                        value={draft}
-                        rows={1}
-                        onChange={e => setDraft(e.target.value)}
-                        onKeyDown={onTextareaKey}
-                        onCompositionStart={() => { composing.current = true }}
-                        onCompositionEnd={() => { composing.current = false }}
-                      />
-                      <div className="cmp-idle-acts">
-                        <button type="button" className="ic start-mic press"
-                          aria-label={host.isSpeaking ? '打断播报并语音输入' : '开始听写'}
-                          title={host.isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格'}
-                          disabled={!host.dictationAvailable}
-                          onClick={() => void handleVoiceToggle(true)}>
-                          <Mic size={17} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className={'ic more press' + (moreOpen ? ' on' : '')}
-                          aria-label="更多主持操作"
-                          aria-expanded={moreOpen}
-                          aria-haspopup="menu"
-                          aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
-                          title={contextNeedsAttention ? `更多主持操作 · ${host.contextUsage}` : '更多主持操作'}
-                          onClick={() => setMoreOpen(v => !v)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
-                              e.preventDefault()
-                              setMoreOpen(v => !v)
-                            }
-                          }}
-                        >
-                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                            <circle cx="6" cy="12" r="1" />
-                            <circle cx="12" cy="12" r="1" />
-                            <circle cx="18" cy="12" r="1" />
-                          </svg>
-                          {contextNeedsAttention && <i aria-hidden="true" />}
-                        </button>
-                        {host.isBusy ? (
-                          <button type="button" className="ic stop press" aria-label="停止" title="停止生成"
-                            onClick={() => void run({ command: 'host.stop', payload: {} })}>
-                            <Square size={13} fill="currentColor" aria-hidden="true" />
-                          </button>
-                        ) : (
-                          <Hint label="Enter 发送 · Shift + Enter 换行">
-                            <button type="button" className="ic send press" aria-label="发送"
-                              disabled={!canSend} onClick={() => void send()}>
-                              <b aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: 'currentColor', display: 'block' }} />
-                            </button>
-                          </Hint>
-                        )}
-                      </div>
-                      <div className="cmp-dict-acts">
-                        <button type="button" className="mic-btn press"
-                          aria-label={host.isListening ? '听写中 · 点击结束' : '听写中'}
-                          onClick={() => void handleVoiceToggle(true)}>
-                          <Mic size={17} aria-hidden="true" />
-                        </button>
-                        <div className="wave-live" role="img" aria-label="实时声纹" data-testid="dictation-wave">
-                          {DICTATION_WAVE.map(([height, delay], index) => (
-                            <i key={index} style={{ '--h': `${height}px`, animationDelay: `${delay}s` } as CSSProperties} />
-                          ))}
-                        </div>
-                        <button type="button" className="ghost press cancel-btn" onClick={() => void run({ command: 'voice.cancel', payload: {} })}>取消</button>
-                      </div>
-                    </div>
-                    {host.dictationHint && <p className="cmp-hint" role="status">{host.dictationHint}</p>}
-                  </div>
-                </div>
-              </div>
-              )}
+              <HostComposerDock
+                hasBaseTrigger={hasControls || host.messages.length > 0 || host.isListening || host.dictationProcessing || host.isGenerating || host.isSpeaking || !!host.dictationClip || !!host.status}
+                canSendHost={host.canSend}
+                isBusy={host.isBusy}
+                isListening={host.isListening}
+                isSpeaking={host.isSpeaking}
+                dictationAvailable={host.dictationAvailable}
+                dictationProcessing={host.dictationProcessing}
+                dictationPartial={host.dictationPartial}
+                dictationHint={host.dictationHint}
+                dictationClip={host.dictationClip}
+                inputText={host.inputText}
+                currentBgmName={host.currentBgmName}
+                canToggleBgmMute={host.canToggleBgmMute}
+                bgmMuted={host.bgmMuted}
+                canReplayScript={host.canReplayScript}
+                scriptedPerformanceActive={host.scriptedPerformanceActive}
+                contextUsage={host.contextUsage}
+                prepared={prepared}
+                model={model}
+                effort={effort}
+                spaceHeldRef={spaceHeldRef}
+                pendingStopRef={pendingStopRef}
+                hintAction={hintAction}
+                replayableMessageId={replayableMessage?.id}
+                quickHostActions={quickHostActions}
+                restartAction={restartAction}
+                run={run}
+                onEchoSent={setSentEcho}
+                onDictatingChange={setIsDictating}
+              />
             </>
           )}
         </div>
@@ -2964,7 +3214,7 @@ function ProductionHost({
           <div className="scrim" aria-hidden="true" onClick={() => setStageControlOpen(false)} />
           <aside className="drawer glass" role="complementary" aria-label="场控抽屉"
             aria-hidden={!stageControlOpen} inert={!stageControlOpen} data-testid="host-control-drawer">
-            <NarrowStageControlDrawer state={state} run={run} releaseAction={releaseAction} onClose={() => setStageControlOpen(false)} />
+            <NarrowStageControlDrawer state={state} run={run} releaseAction={releaseAction} onClose={handleCloseDrawer} />
           </aside>
         </>
       )}
@@ -3598,6 +3848,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     if (state) document.documentElement.dataset.theme = effectiveLight ? 'light' : 'dark'
   }, [state, effectiveLight])
 
+  const openQrModal = useCallback(() => setQrOpen(true), [])
+
   const run: Run = useCallback(async request => {
     setError('')
     // 宿主丢弃带旧版本号的命令且不执行（界面随即收到新状态，表现为 context-changed），换新版本号重发是安全的
@@ -4106,7 +4358,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               pauseRevealing={pauseRevealing}
               enteredFromEmpty={enteredFromEmpty}
               qrOpen={qrOpen}
-              onOpenQr={() => setQrOpen(true)}
+              onOpenQr={openQrModal}
             />
           ) : effectivePage === 'settings' ? (
             <ProductionSettings

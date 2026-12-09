@@ -150,3 +150,43 @@ export function pageImageUri(
   const desc = pageImageSource(app, kind, page);
   return desc.kind === 'uri' ? (desc.uri ?? null) : null;
 }
+
+/** 后台静默预加载指定页列表，避免翻页瞬间白屏闪烁，并避开顶层强绑定原生模块。 */
+export function prefetchAdjacentPages(
+  app: ImageLookupState,
+  kind: PageImageKind,
+  pages: readonly number[],
+): void {
+  let prefetchFn:
+    | ((
+        urls: string | string[],
+        options?: { cachePolicy?: 'disk' | 'memory' | 'memory-disk'; headers?: Record<string, string> },
+      ) => Promise<boolean>)
+    | undefined;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-image') as {
+      Image?: {
+        prefetch?: (
+          urls: string | string[],
+          options?: { cachePolicy?: 'disk' | 'memory' | 'memory-disk'; headers?: Record<string, string> },
+        ) => Promise<boolean>;
+      };
+    };
+    if (typeof mod?.Image?.prefetch === 'function') {
+      prefetchFn = mod.Image.prefetch;
+    }
+  } catch {
+    return;
+  }
+  if (!prefetchFn) return;
+  for (const page of pages) {
+    const desc = pageImageSource(app, kind, page);
+    if (desc.kind === 'uri' && desc.uri) {
+      void prefetchFn(
+        desc.uri,
+        { cachePolicy: 'memory-disk', ...(desc.headers ? { headers: desc.headers } : {}) },
+      ).catch(() => {});
+    }
+  }
+}

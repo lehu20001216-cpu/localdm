@@ -2046,11 +2046,13 @@ html[data-theme=light]:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filte
 }
 .fy-audio-pill-fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
   height: 100%;
-  width: 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   background: color-mix(in srgb, var(--brass) 24%, transparent);
-  transition: width var(--dur-120) var(--ease-ease);
+  transition: transform var(--dur-120) var(--ease-ease);
   pointer-events: none;
   z-index: 0;
 }
@@ -2058,7 +2060,7 @@ html[data-theme=light]:has(.fy-revert-dialog) .dg-host .topbar.main-wrap { filte
   background: color-mix(in srgb, var(--brass) 32%, transparent);
 }
 .fy-audio-pill-fill.is-sweep {
-  width: 100%;
+  transform: scaleX(1);
   opacity: 0;
 }
 .fy-audio-pill.is-playing .fy-audio-pill-fill.is-sweep {

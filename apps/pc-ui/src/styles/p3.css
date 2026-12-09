@@ -589,6 +589,12 @@
  * 外观全部来自 design.generated.css（scripts/design-scope.json 里 p4s2 → .dg.is-logged）；
  * 旧的「时间轴 + 圆点 + 卡片」样式已删，p3s4 的记录面板待同法移植。 */
 .fy-log-scroll { min-height: 0; }
+/* 长局 200+ 条聊天记录下跳过视口外条目的布局与绘制，保持 60fps 滚动。 */
+.fy-log-scroll .log-item,
+.fy-log-scroll .log-sep {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
 /* 设计稿 #p3s4 .log-pane 宽 308px（p4s2 的 .log 为 348px 且含语音条），避免 p3s4 压到右侧并多出 40px 阴影。 */
 .dg-host.is-logged:not(:has(.fy-audio-pill)):not(:has(.vc)) .log { width: 308px; }
 .fy-log-m.is-fresh {
@@ -1451,8 +1457,10 @@
   bottom: 0;
   border-radius: 999px;
   background: var(--brass);
-  width: calc(var(--v, 0) * 25%);
-  transition: width var(--dur-480) var(--ease-0d3-1d4-0d45-1);
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(calc(var(--v, 0) * 0.25));
+  transition: transform var(--dur-480) var(--ease-0d3-1d4-0d45-1);
 }
 .think-ticks {
   position: absolute;

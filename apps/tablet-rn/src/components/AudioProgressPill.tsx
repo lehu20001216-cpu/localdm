@@ -54,7 +54,7 @@ export interface AudioProgressPillProps {
   testId?: string;
 }
 
-function WaveBar({
+const WaveBar = React.memo(function WaveBar({
   height,
   lit,
   active,
@@ -100,7 +100,7 @@ function WaveBar({
       ]}
     />
   );
-}
+});
 
 /**
  * 声纹语音胶囊：圆形播放钮、24 根声纹柱与等宽时长；

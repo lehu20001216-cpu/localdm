@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react';
 import { AppState } from './appState';
+import { AppStateInstanceContext } from './AppStateInstanceContext';
 
 interface AppStateContextValue {
   state: AppState;
@@ -45,7 +46,11 @@ export function AppStateProvider({
     [state, snapshot],
   );
 
-  return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+  return (
+    <AppStateInstanceContext.Provider value={state}>
+      <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>
+    </AppStateInstanceContext.Provider>
+  );
 }
 
 export function useAppState(): AppState {
