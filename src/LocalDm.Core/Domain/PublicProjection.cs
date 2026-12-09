@@ -114,6 +114,9 @@ public sealed record PublicSessionProjection
     /// <summary>已释放的材料编号，只有编号不含内容。</summary>
     public required IReadOnlyList<string> ReleasedMaterialIds { get; init; }
 
+    /// <summary>仍可显式补发的残余材料编号，只有编号不含内容。</summary>
+    public IReadOnlyList<string> BackfillableMaterialIds { get; init; } = [];
+
     public required PublicVoteSummaryView? VoteSummary { get; init; }
 
     /// <summary>已完成轮次的汇总，不包含投票者身份与未完成票数。</summary>

@@ -237,6 +237,7 @@ public sealed class SessionViewModel : ObservableObject
                 ActiveSinceUtc = projection.ActiveSinceUtc,
                 VoteRoundSequence = projection.VoteRoundSequence,
                 ReleasedMaterialIds = projection.ReleasedMaterialIds,
+                BackfillableMaterialIds = projection.BackfillableMaterialIds,
                 VoteSummaryPhaseId = projection.VoteSummaryPhaseId,
                 VoteSummary = projection.VoteSummary is { } summary
                     ? new VoteSummary
@@ -821,6 +822,7 @@ public sealed class SessionViewModel : ObservableObject
             GameCommandType.Start => $"本局已开始。现在是「{phase}」。",
             GameCommandType.Advance => $"已进入「{phase}」。",
             GameCommandType.ReleaseMaterials => "材料编号已公开。",
+            GameCommandType.BackfillMaterials => "已补发指定材料编号。",
             GameCommandType.SubmitVoteSummary => "票数汇总已生效。",
             GameCommandType.Reveal => "结局已公开。",
             GameCommandType.Pause => "本局已暂停，进度已保存。",

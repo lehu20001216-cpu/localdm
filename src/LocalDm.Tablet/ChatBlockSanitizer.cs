@@ -28,7 +28,7 @@ public sealed record CardAttachmentValidationResult(
 /// </summary>
 public static class ChatBlockSanitizer
 {
-    public const int MaxPlayerAttachedCards = 1;
+    public const int MaxPlayerAttachedCards = 3;
 
     private enum CardValidationStatus
     {
@@ -80,35 +80,44 @@ public static class ChatBlockSanitizer
                 []);
         }
 
-        var cardId = normalized[0];
-        var (status, card) = ValidateCard(cardId, context);
-        return status switch
+        var validatedCards = new List<ClueCardRef>(normalized.Count);
+        foreach (var cardId in normalized)
         {
-            CardValidationStatus.Allowed when card is not null => new CardAttachmentValidationResult(
-                true,
-                200,
-                "OK",
-                string.Empty,
-                [ToClueCardRef(card, side: null)]),
-            CardValidationStatus.NotFoundOrUnavailable => new CardAttachmentValidationResult(
-                false,
-                400,
-                "INVALID_CARD",
-                "引用的线索卡不存在或暂不可用。",
-                []),
-            CardValidationStatus.Unreleased => new CardAttachmentValidationResult(
-                false,
-                403,
-                "CARD_FORBIDDEN",
-                "这张线索卡尚未发放，不能引用。",
-                []),
-            _ => new CardAttachmentValidationResult(
-                false,
-                403,
-                "CARD_FORBIDDEN",
-                context.IsPrivate ? "你无权查看或引用这张专属线索卡。" : "公屏发言不能附带单人专属线索卡。",
-                []),
-        };
+            var (status, card) = ValidateCard(cardId, context);
+            if (status != CardValidationStatus.Allowed || card is null)
+            {
+                return status switch
+                {
+                    CardValidationStatus.NotFoundOrUnavailable => new CardAttachmentValidationResult(
+                        false,
+                        400,
+                        "INVALID_CARD",
+                        "引用的线索卡不存在或暂不可用。",
+                        []),
+                    CardValidationStatus.Unreleased => new CardAttachmentValidationResult(
+                        false,
+                        403,
+                        "CARD_FORBIDDEN",
+                        "这张线索卡尚未发放，不能引用。",
+                        []),
+                    _ => new CardAttachmentValidationResult(
+                        false,
+                        403,
+                        "CARD_FORBIDDEN",
+                        context.IsPrivate ? "你无权查看或引用这张专属线索卡。" : "公屏发言不能附带单人专属线索卡。",
+                        []),
+                };
+            }
+
+            validatedCards.Add(ToClueCardRef(card, side: null));
+        }
+
+        return new CardAttachmentValidationResult(
+            true,
+            200,
+            "OK",
+            string.Empty,
+            validatedCards);
     }
 
     public static IReadOnlyList<ChatMessageBlock>? Sanitize(

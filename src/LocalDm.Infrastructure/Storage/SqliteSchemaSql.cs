@@ -31,6 +31,8 @@ internal static class SqliteSchemaSql
             current_phase_id   TEXT,
             revision           INTEGER NOT NULL,
             released_materials TEXT NOT NULL DEFAULT '[]',
+            backfillable_materials TEXT NOT NULL DEFAULT '[]',
+            fired_storylets    TEXT NOT NULL DEFAULT '[]',
             vote_summary        TEXT,
             resume_state        INTEGER,
             vote_round_sequence INTEGER NOT NULL DEFAULT 0,
@@ -161,6 +163,18 @@ internal static class SqliteSchemaSql
             revealed      INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (session_id, phase_id, submission_id, role_id),
             FOREIGN KEY (session_id) REFERENCES sessions (session_id)
+        );
+
+        -- QLab 风格固定演出游标：按对局与环节持久化断点与已提交台词索引，防重启或重试时重复写聊天。
+        CREATE TABLE IF NOT EXISTS phase_cue_playback (
+            session_id               TEXT NOT NULL,
+            phase_id                 TEXT NOT NULL,
+            current_index            INTEGER NOT NULL,
+            playhead_status          INTEGER NOT NULL,
+            committed_speech_indices TEXT NOT NULL DEFAULT '[]',
+            last_error               TEXT NULL,
+            updated_at               TEXT NOT NULL,
+            PRIMARY KEY (session_id, phase_id)
         );
         """;
 }

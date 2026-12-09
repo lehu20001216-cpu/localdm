@@ -245,7 +245,7 @@ public sealed class ScriptPackageIndex
         string? queryText,
         IReadOnlyList<ClueCardRef>? attachedCards,
         HashSet<string>? alreadyIncludedIds = null,
-        int maxResults = 5,
+        int maxResults = 6,
         int maxChars = 3200)
     {
         if (string.IsNullOrWhiteSpace(queryText) && (attachedCards is null || attachedCards.Count == 0))
@@ -367,31 +367,131 @@ public sealed class ScriptPackageIndex
             }
         }
 
-        if (scored.Count == 0)
+        if (scored.Count == 0 || maxResults <= 0 || maxChars <= 0)
         {
             return [];
         }
 
+        var ordered = scored.OrderByDescending(x => x.Score).ToArray();
         var results = new List<IndexedSegment>(maxResults);
+        var selectedIds = new HashSet<string>(StringComparer.Ordinal);
         var totalChars = 0;
-        foreach (var (seg, _) in scored.OrderByDescending(x => x.Score).Take(maxResults * 2))
+
+        // 多卡附带场景：按卡数均分基础预算并保底每张卡至少命中 1 段，避免单张长卡把总预算吃光。
+        if (attachedCards is { Count: > 0 })
         {
-            if (results.Count >= maxResults)
+            var distinctCards = attachedCards
+                .Where(c => !string.IsNullOrWhiteSpace(c.CardId) || !string.IsNullOrWhiteSpace(c.Label))
+                .DistinctBy(c => string.IsNullOrWhiteSpace(c.CardId) ? c.Label : c.CardId, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (distinctCards.Length > 0)
+            {
+                var perCardBudget = Math.Max(1, maxChars / distinctCards.Length);
+                foreach (var card in distinctCards)
+                {
+                    if (results.Count >= maxResults || totalChars >= maxChars)
+                    {
+                        break;
+                    }
+
+                    var cardMatIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var cardNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (!string.IsNullOrWhiteSpace(card.CardId))
+                    {
+                        cardMatIds.Add(card.CardId);
+                        if (Package.Tablet?.Cards is { } cards && cards.TryGetValue(card.CardId, out var tabletCard))
+                        {
+                            if (!string.IsNullOrWhiteSpace(tabletCard.GroupName)) cardNames.Add(tabletCard.GroupName);
+                            if (!string.IsNullOrWhiteSpace(tabletCard.DisplayName)) cardNames.Add(tabletCard.DisplayName);
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(card.Label))
+                    {
+                        cardNames.Add(card.Label);
+                    }
+                    foreach (var mat in Package.Materials)
+                    {
+                        if ((!string.IsNullOrWhiteSpace(mat.Label) && cardNames.Contains(mat.Label))
+                            || cardNames.Any(n => !string.IsNullOrWhiteSpace(mat.Label) && mat.Label.Contains(n, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            cardMatIds.Add(mat.MaterialId);
+                        }
+                    }
+
+                    var matched = ordered.FirstOrDefault(x =>
+                        x.Seg.MaterialIds.Any(cardMatIds.Contains)
+                        || cardNames.Any(n => x.Seg.Segment.OriginalText.Contains(n, StringComparison.OrdinalIgnoreCase))).Seg;
+                    if (matched is null)
+                    {
+                        continue;
+                    }
+
+                    if (selectedIds.Contains(matched.Segment.SegmentId))
+                    {
+                        continue;
+                    }
+
+                    var budget = Math.Min(maxChars - totalChars, perCardBudget);
+                    if (budget <= 0)
+                    {
+                        break;
+                    }
+
+                    var fitted = FitSegmentToBudget(matched, budget);
+                    results.Add(fitted);
+                    selectedIds.Add(fitted.Segment.SegmentId);
+                    totalChars += fitted.Segment.OriginalText.Length;
+                }
+            }
+        }
+
+        foreach (var (seg, _) in ordered)
+        {
+            if (results.Count >= maxResults || totalChars >= maxChars)
             {
                 break;
             }
 
-            var len = seg.Segment.OriginalText.Length;
-            if (results.Count > 0 && totalChars + len > maxChars)
+            if (selectedIds.Contains(seg.Segment.SegmentId))
             {
                 continue;
             }
 
+            var remaining = maxChars - totalChars;
+            var len = seg.Segment.OriginalText.Length;
+            if (len > remaining)
+            {
+                if (results.Count == 0)
+                {
+                    var fitted = FitSegmentToBudget(seg, remaining);
+                    results.Add(fitted);
+                    selectedIds.Add(fitted.Segment.SegmentId);
+                    totalChars += fitted.Segment.OriginalText.Length;
+                }
+                continue;
+            }
+
             results.Add(seg);
+            selectedIds.Add(seg.Segment.SegmentId);
             totalChars += len;
         }
 
         return results;
+    }
+
+    private static IndexedSegment FitSegmentToBudget(IndexedSegment seg, int maxLen)
+    {
+        var text = seg.Segment.OriginalText;
+        if (text.Length <= maxLen)
+        {
+            return seg;
+        }
+
+        var truncated = maxLen >= 2 ? string.Concat(text.AsSpan(0, maxLen - 1), "…") : text[..maxLen];
+        return seg with
+        {
+            Segment = seg.Segment with { OriginalText = truncated },
+        };
     }
 
     private static HashSet<string> ExtractSearchBigrams(string text)

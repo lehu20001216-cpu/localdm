@@ -42,7 +42,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly IShowControlCuePlayer? _showControlCuePlayer;
     private readonly IBackgroundMusicControl? _backgroundMusicControl;
     private readonly PhaseBgmController? _phaseBgmController;
-    private readonly ScriptedSequencePlayer _scriptedSequencePlayer = new();
+    private readonly ScriptedCueRunner _scriptedCueRunner = new();
+    private readonly Dictionary<int, ChatMessage> _scriptedStepMessages = new();
     private readonly IDisposable? _showControlSubscription;
     private readonly SemaphoreSlim _conversationSaveGate = new(1, 1);
     private readonly ProactiveDirector? _proactiveDirector;
@@ -1044,6 +1045,23 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 await concrete.RegisterPackageAsync(package, CancellationToken.None);
             }
 
+            _scriptedStepMessages.Clear();
+            if (_store is not null && !string.IsNullOrWhiteSpace(session.CurrentPhaseId))
+            {
+                var savedCursor = await _store.ReadCuePlaybackCursorAsync(
+                    session.SessionId,
+                    session.CurrentPhaseId,
+                    CancellationToken.None);
+                if (savedCursor is not null)
+                {
+                    _scriptedCueRunner.LoadCursor(savedCursor);
+                }
+                else
+                {
+                    _scriptedCueRunner.Reset(session.CurrentPhaseId);
+                }
+            }
+
             IReadOnlyList<PublicMessage> savedPublic = [];
             PublicMessageHistoryPage? savedHistory = null;
             if (session.State != SessionState.Prepared)
@@ -1367,6 +1385,23 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             if (_store is SessionStore concrete)
             {
                 await concrete.RegisterPackageAsync(package, CancellationToken.None);
+            }
+
+            _scriptedStepMessages.Clear();
+            if (_store is not null && !string.IsNullOrWhiteSpace(session.CurrentPhaseId))
+            {
+                var savedCursor = await _store.ReadCuePlaybackCursorAsync(
+                    session.SessionId,
+                    session.CurrentPhaseId,
+                    CancellationToken.None);
+                if (savedCursor is not null)
+                {
+                    _scriptedCueRunner.LoadCursor(savedCursor);
+                }
+                else
+                {
+                    _scriptedCueRunner.Reset(session.CurrentPhaseId);
+                }
             }
 
             _activePendingPackage = package;
@@ -2545,6 +2580,57 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             : NarrateIntentAsync(HostNarrationIntent.OpenSession);
     }
 
+    public CuePlaybackCursor CuePlaybackCursor => _scriptedCueRunner.Cursor;
+
+    public void PauseScriptedPerformance()
+    {
+        var phase = CurrentPhase();
+        var sessionId = _session.Session?.SessionId;
+        var cursor = _scriptedCueRunner.Pause(updated => PersistCueCursorFireAndForget(sessionId, updated));
+        if (phase is not null && _isScriptedPerformanceActive)
+        {
+            _generation++;
+            _director.Stop();
+            IsSpeaking = false;
+            SpeechState = SpeechState.Cancelled;
+            SetScriptedPerformanceActive(false);
+            _session.SetNarrationBusy(false);
+            Status = $"固定演出已暂停（停在第 {cursor.CurrentIndex + 1} 步）。";
+        }
+    }
+
+    public Task ResumeScriptedPerformanceAsync()
+    {
+        var phase = CurrentPhase();
+        var sequence = phase is null ? [] : PerformanceStepsFor(phase);
+        return phase is null || sequence.Count == 0
+            ? Task.CompletedTask
+            : PlayPhaseSequenceAsync(phase, sequence, replay: false);
+    }
+
+    public async Task SkipOneScriptedStepAsync()
+    {
+        var phase = CurrentPhase();
+        var sequence = phase is null ? [] : PerformanceStepsFor(phase);
+        if (phase is null || sequence.Count == 0)
+        {
+            return;
+        }
+
+        var sessionId = _session.Session?.SessionId;
+        var cursor = _scriptedCueRunner.SkipOne(sequence.Count, updated => PersistCueCursorFireAndForget(sessionId, updated));
+        if (cursor.CurrentIndex < sequence.Count)
+        {
+            await PlayPhaseSequenceAsync(phase, sequence, replay: false);
+        }
+        else
+        {
+            SetScriptedPerformanceActive(false);
+            _session.SetNarrationBusy(false);
+            Status = "本幕固定演出已结束。";
+        }
+    }
+
     private Task ReplayCurrentPhaseScriptAsync()
     {
         var phase = CurrentPhase();
@@ -2561,6 +2647,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return Task.CompletedTask;
         }
 
+        var phase = CurrentPhase();
+        var sequence = phase is null ? [] : PerformanceStepsFor(phase);
+        var sessionId = _session.Session?.SessionId;
+        _scriptedCueRunner.SkipAll(sequence.Count, updated => PersistCueCursorFireAndForget(sessionId, updated));
         _generation++;
         CancelScriptedSequence();
         _director.Stop();
@@ -2578,6 +2668,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private ScriptPhase? HandlePhaseEntry(GameCommandType type)
     {
+        if (type == GameCommandType.Pause && _isScriptedPerformanceActive)
+        {
+            PauseScriptedPerformance();
+            return null;
+        }
+
         if (type is not (GameCommandType.Start or GameCommandType.Advance or GameCommandType.RevertPhase))
         {
             return null;
@@ -2599,6 +2695,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return null;
         }
 
+        _scriptedStepMessages.Clear();
+        _scriptedCueRunner.Reset(phase.PhaseId);
         _phaseBgmController?.EnterPhase(phase);
         SetCurrentBgmName(_phaseBgmController?.CurrentCueId);
         return phase;
@@ -2644,69 +2742,109 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         SetScriptedPerformanceActive(true);
         Activity.Begin(ActivityKind.Speaking, "正在按原文顺序演出…", ["固定台词", "音频", "停顿"], $"当前环节：{phase.Title}");
         var sentenceIndex = 0;
+        var sessionId = _session.Session?.SessionId;
+
+        string? ResolveVoice(string? voiceRole)
+        {
+            var settings = _settingsProvider();
+            var hostVoice = EffectiveVoice(settings);
+            var voiceIds = AvailableVoices.Select(voice => voice.Name).ToArray();
+            return PerformanceVoiceResolver.Resolve(voiceRole, hostVoice, voiceIds);
+        }
+
+        async Task CommitSpeechStepAsync(int stepIndex, SpeakPerformanceStep speech)
+        {
+            var voiceId = ResolveVoice(speech.VoiceRole);
+            var message = AppendScriptedHost(speech.Text, voiceId);
+            _scriptedStepMessages[stepIndex] = message;
+            _conversation.AppendAssistant(speech.Text, usage: null);
+            RefreshContextUsage();
+            await SaveConversationAsync(generation);
+        }
+
+        async Task SpeakStepAsync(int stepIndex, SpeakPerformanceStep speech, bool alreadyCommitted, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (generation != _generation)
+            {
+                throw new OperationCanceledException(token);
+            }
+
+            var voiceId = ResolveVoice(speech.VoiceRole);
+            _scriptedStepMessages.TryGetValue(stepIndex, out var message);
+            if (message is not null)
+            {
+                _speakingMessage = message;
+                message.SetSpeech(ChatSpeechState.Speaking, alreadyCommitted ? "正在按原文重播…" : "正在按原文朗读…");
+            }
+
+            CurrentSpeechSentence = new SentencePlaybackProgress(sentenceIndex++, speech.Text, 0);
+            var result = await _director.SpeakVerbatimAsync(speech.Text, voiceId, token);
+            if (generation != _generation)
+            {
+                throw new OperationCanceledException(token);
+            }
+
+            if (result.Item is not null && result.State == SpeechState.Idle)
+            {
+                message?.SetSpeech(ChatSpeechState.Spoken, replay || alreadyCommitted ? "已按原文重播" : "已按原文朗读");
+                _speakingMessage = null;
+                return;
+            }
+
+            if (token.IsCancellationRequested || result.State == SpeechState.Cancelled)
+            {
+                throw new OperationCanceledException(token);
+            }
+
+            var reason = result.PublicReason ?? "固定台词朗读未完成。";
+            message?.SetSpeech(ChatSpeechState.Failed, reason);
+            throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, reason);
+        }
 
         try
         {
-            await _scriptedSequencePlayer.PlayAsync(
-                sequence,
-                async (text, voiceRole, token) =>
-                {
-                    token.ThrowIfCancellationRequested();
-                    var settings = _settingsProvider();
-                    var hostVoice = EffectiveVoice(settings);
-                    var voiceIds = AvailableVoices.Select(voice => voice.Name).ToArray();
-                    var voiceId = PerformanceVoiceResolver.Resolve(voiceRole, hostVoice, voiceIds);
-                    ChatMessage? message = null;
-                    if (!replay)
-                    {
-                        message = AppendScriptedHost(text, voiceId);
-                        _conversation.AppendAssistant(text, usage: null);
-                        RefreshContextUsage();
-                        await SaveConversationAsync(generation);
-                    }
-
-                    if (generation != _generation)
-                    {
-                        throw new OperationCanceledException(token);
-                    }
-
-                    if (message is not null)
-                    {
-                        _speakingMessage = message;
-                        message.SetSpeech(ChatSpeechState.Speaking, "正在按原文朗读…");
-                    }
-
-                    CurrentSpeechSentence = new SentencePlaybackProgress(sentenceIndex++, text, 0);
-                    var result = await _director.SpeakVerbatimAsync(text, voiceId, token);
-                    if (generation != _generation)
-                    {
-                        throw new OperationCanceledException(token);
-                    }
-
-                    if (result.Item is not null && result.State == SpeechState.Idle)
-                    {
-                        message?.SetSpeech(ChatSpeechState.Spoken, replay ? "已按原文重播" : "已按原文朗读");
-                        _speakingMessage = null;
-                        return;
-                    }
-
-                    if (token.IsCancellationRequested || result.State == SpeechState.Cancelled)
-                    {
-                        throw new OperationCanceledException(token);
-                    }
-
-                    var reason = result.PublicReason ?? "固定台词朗读未完成。";
-                    message?.SetSpeech(ChatSpeechState.Failed, reason);
-                    throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, reason);
-                },
-                (cueId, token) => PlayScriptedCueAsync(phase, cueId, token),
-                cancellation.Token);
+            var finalCursor = replay
+                ? await _scriptedCueRunner.ReplayAllAsync(
+                    phase.PhaseId,
+                    sequence,
+                    CommitSpeechStepAsync,
+                    SpeakStepAsync,
+                    (_, cueStep, token) => PlayScriptedCueAsync(phase, cueStep.CueId, token),
+                    updated => PersistCueCursorFireAndForget(sessionId, updated),
+                    cancellation.Token)
+                : await _scriptedCueRunner.PlayFromCursorAsync(
+                    phase.PhaseId,
+                    sequence,
+                    CommitSpeechStepAsync,
+                    SpeakStepAsync,
+                    (_, cueStep, token) => PlayScriptedCueAsync(phase, cueStep.CueId, token),
+                    updated => PersistCueCursorFireAndForget(sessionId, updated),
+                    cancellation.Token);
 
             if (generation == _generation)
             {
-                Status = replay ? "本幕演出已按原文重播。" : "本幕固定台词已按原文演出。";
-                SpeechState = SpeechState.Idle;
-                Activity.Complete(replay ? "本幕演出已重播" : "本幕固定台词已演出");
+                switch (finalCursor.PlayheadStatus)
+                {
+                    case CuePlayheadStatus.Completed:
+                        Status = replay ? "本幕演出已按原文重播。" : "本幕固定台词已按原文演出。";
+                        SpeechState = SpeechState.Idle;
+                        Activity.Complete(replay ? "本幕演出已重播" : "本幕固定台词已演出");
+                        break;
+                    case CuePlayheadStatus.Paused:
+                    case CuePlayheadStatus.Skipped:
+                        SpeechState = SpeechState.Cancelled;
+                        Status = finalCursor.PlayheadStatus == CuePlayheadStatus.Skipped
+                            ? "已跳过本幕固定台词。"
+                            : $"固定演出已暂停（停在第 {finalCursor.CurrentIndex + 1}/{sequence.Count} 步）。";
+                        Activity.Reset("就绪", PhaseDetail());
+                        break;
+                    case CuePlayheadStatus.Faulted:
+                        SpeechState = SpeechState.Error;
+                        Status = "本幕演出未完整完成：" + (finalCursor.LastError ?? "固定台词朗读未完成。");
+                        Activity.Fail("本幕演出未完成", finalCursor.LastError ?? Status);
+                        break;
+                }
             }
         }
         catch (OperationCanceledException)
@@ -2820,6 +2958,28 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         cancellation.Cancel();
         SetScriptedPerformanceActive(false);
+    }
+
+    private void PersistCueCursorFireAndForget(string? sessionId, CuePlaybackCursor cursor)
+    {
+        if (_store is null || string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(cursor.PhaseId))
+        {
+            return;
+        }
+
+        _ = PersistCueCursorSafeAsync(sessionId, cursor);
+    }
+
+    private async Task PersistCueCursorSafeAsync(string sessionId, CuePlaybackCursor cursor)
+    {
+        try
+        {
+            await _store!.UpsertCuePlaybackCursorAsync(sessionId, cursor, CancellationToken.None);
+        }
+        catch
+        {
+            // 游标落盘失败不中断演出的安全停顿与重试；状态已保留在内存中。
+        }
     }
 
     private void SetScriptedPerformanceActive(bool active)

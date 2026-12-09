@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using LocalDm.Core.Game;
 
 namespace LocalDm.Core.Domain;
 
@@ -30,6 +31,12 @@ public sealed record Session
     public DateTimeOffset? ActiveSinceUtc { get; init; }
 
     public required IReadOnlyList<string> ReleasedMaterialIds { get; init; }
+
+    /// <summary>采用 CarryToBackfill 策略离开阶段后进入的可补发残余材料编号池。</summary>
+    public IReadOnlyList<string> BackfillableMaterialIds { get; init; } = [];
+
+    /// <summary>已触发过的一次性 Storylet ID 集合，用于幂等防重。</summary>
+    public IReadOnlyList<string> FiredStoryletIds { get; init; } = [];
 
     /// <summary>
     /// 当前生效的票数汇总。它是<b>某个投票环节</b>的汇总，不是整局共用的一个数 ——
@@ -177,6 +184,12 @@ public sealed record GameCommand
 
     public VoteSummary? Votes { get; init; }
 
+    /// <summary>真人操作入口可设为 true 以覆写未达标的必过暗表门控；AI/AutoPilot 通道硬编码 false。</summary>
+    public bool OverrideCheckpointGate { get; init; }
+
+    /// <summary>命令发起方身份；默认 HumanOperator 以兼容既有调用方。</summary>
+    public AutonomyActor Actor { get; init; } = AutonomyActor.HumanOperator;
+
     public void Validate()
     {
         SourceFile.RequireNonEmpty(SessionId, nameof(SessionId));
@@ -203,7 +216,9 @@ public sealed record GameCommand
             Type,
             ExpectedRevision,
             materials,
-            votes);
+            votes,
+            OverrideCheckpointGate ? "1" : "0",
+            (int)Actor);
     }
 }
 
@@ -219,6 +234,8 @@ public enum GameCommandType
     Complete = 7,
     /// <summary>退回上一环节：只由主持人点确认触发（ADR 0010）。</summary>
     RevertPhase = 8,
+    /// <summary>显式补发残余池（CarryToBackfill）中的指定材料编号。</summary>
+    BackfillMaterials = 9,
 }
 
 public sealed record GameEvent

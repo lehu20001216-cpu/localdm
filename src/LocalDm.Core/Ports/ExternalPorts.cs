@@ -316,6 +316,19 @@ public interface ISessionStore
         string sessionId,
         CheckpointProgress progress,
         CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>读取指定环节的 QLab 固定演出播控游标；未记录返回 null。</summary>
+    Task<CuePlaybackCursor?> ReadCuePlaybackCursorAsync(
+        string sessionId,
+        string phaseId,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<CuePlaybackCursor?>(null);
+
+    /// <summary>写入或覆盖指定环节的 QLab 固定演出播控游标。</summary>
+    Task UpsertCuePlaybackCursorAsync(
+        string sessionId,
+        CuePlaybackCursor cursor,
+        CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>已确认的单张平板选票；VoteRoundId 在同一存档的重开/回退时区分新一轮。</summary>

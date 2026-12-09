@@ -21,6 +21,12 @@ public sealed record ScriptFlow
     public ScriptLayering? Layering { get; init; }
 
     /// <summary>
+    /// 全局或跨阶段条件剧情单元（Storylets），由确定性求值器执行。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseStorylet>? Storylets { get; init; }
+
+    /// <summary>
     /// 流程声明自身的问题：空环节、重复/空步骤 ID、自相矛盾的声明。
     ///
     /// 这些问题必须让整包待复核：重复 ID 会让「推进」永远停在同一个环节（引擎按 ID 找下一环），
@@ -101,6 +107,41 @@ public sealed record ScriptFlow
                 }
             }
 
+            var knownStepIds = Steps.Select(s => s.StepId).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(StringComparer.Ordinal);
+            var seenStorylets = new HashSet<string>(StringComparer.Ordinal);
+            void ValidateStoryletList(IReadOnlyList<PhaseStorylet>? storylets, string scope)
+            {
+                if (storylets is null) return;
+                foreach (var storylet in storylets)
+                {
+                    if (string.IsNullOrWhiteSpace(storylet.StoryletId))
+                    {
+                        issues.Add($"FLOW_EMPTY_STORYLET_ID:{scope}");
+                    }
+                    else if (!seenStorylets.Add(storylet.StoryletId))
+                    {
+                        issues.Add($"FLOW_DUPLICATE_STORYLET_ID:{storylet.StoryletId}");
+                    }
+
+                    if (storylet.Condition.ComputeDepth() > StoryletCondition.MaxDepth)
+                    {
+                        issues.Add($"FLOW_STORYLET_CONDITION_TOO_DEEP:{storylet.StoryletId}");
+                    }
+
+                    if (storylet.Effect is SelectPhaseTransitionEffect transition
+                        && !knownStepIds.Contains(transition.TargetPhaseId))
+                    {
+                        issues.Add($"FLOW_STORYLET_UNKNOWN_TARGET:{storylet.StoryletId}:{transition.TargetPhaseId}");
+                    }
+                }
+            }
+
+            ValidateStoryletList(Storylets, "global");
+            foreach (var step in Steps)
+            {
+                ValidateStoryletList(step.Storylets, step.StepId);
+            }
+
             return issues;
         }
     }
@@ -170,6 +211,20 @@ public sealed record PausePerformanceStep : PerformanceStep
 public sealed record PlayAudioPerformanceStep : PerformanceStep
 {
     public required string CueId { get; init; }
+}
+
+/// <summary>离开可选发牌环节时未发完材料的处理策略。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum MaterialResidualPolicy
+{
+    /// <summary>兼容旧行为：离开阶段自动将剩余材料并入已发放集合。</summary>
+    AutoDumpOnExit = 0,
+
+    /// <summary>不自动公开，移入可补发残余池，仅允许显式 BackfillMaterials 补发。</summary>
+    CarryToBackfill = 1,
+
+    /// <summary>离开阶段直接封存归档，既不公开也不进入补发池。</summary>
+    DiscardUnused = 2,
 }
 
 /// <summary>一个环节的声明。字段全部来自剧本来源，不由软件推断。</summary>
@@ -246,6 +301,14 @@ public sealed record ScriptFlowStep
     /// <summary>有序演出步骤；非空时优先于 VerbatimSpeech。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PerformanceStep>? ScriptedSequence { get; init; }
+
+    /// <summary>离开本环节时未发放材料的残余处理策略；为空时按 AutoDumpOnExit 兼容旧包。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MaterialResidualPolicy? ResidualPolicy { get; init; }
+
+    /// <summary>本环节绑定的条件剧情单元（Storylets）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseStorylet>? Storylets { get; init; }
 
     public bool NeedsReview => string.IsNullOrWhiteSpace(SourceRef);
 }
