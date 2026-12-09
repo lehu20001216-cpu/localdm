@@ -27,9 +27,17 @@ export interface NativeImageViewerModule {
   openGallery(items: NativeImageViewerItem[], initialIndex: number, nightMode: string): Promise<number>;
 }
 
+export interface AppleSpeechNativeModule {
+  isAvailable(): Promise<boolean>;
+  prepare(locales?: string[]): Promise<string | null>;
+  transcribeFile(fileUri: string, locale: string): Promise<string | null>;
+  transcribeBase64(base64Audio: string, sampleRate: number, locale: string): Promise<string | null>;
+}
+
 let cachedPencilKit: PencilKitNativeModule | null | undefined;
 let cachedRolePdf: RolePdfNativeModule | null | undefined;
 let cachedImageViewer: NativeImageViewerModule | null | undefined;
+let cachedAppleSpeech: AppleSpeechNativeModule | null | undefined;
 
 export function getNativePencilKitModule(): PencilKitNativeModule | null {
   if (Platform.OS !== 'ios') return null;
@@ -52,6 +60,13 @@ export function getNativeImageViewerModule(): NativeImageViewerModule | null {
   return cachedImageViewer;
 }
 
+export function getNativeAppleSpeechModule(): AppleSpeechNativeModule | null {
+  if (Platform.OS !== 'ios') return null;
+  if (cachedAppleSpeech !== undefined) return cachedAppleSpeech;
+  cachedAppleSpeech = requireOptionalNativeModule<AppleSpeechNativeModule>('LocalDmAppleSpeech');
+  return cachedAppleSpeech;
+}
+
 export function isNativePencilKitAvailable(): boolean {
   return getNativePencilKitModule() != null;
 }
@@ -63,6 +78,52 @@ export function isNativeImageViewerAvailable(): boolean {
 export function isNativeRolePdfAvailable(): boolean {
   return getNativeRolePdfModule() != null;
 }
+
+export function isNativeAppleSpeechAvailable(): boolean {
+  return getNativeAppleSpeechModule() != null;
+}
+
+export const AppleSpeechBridge = {
+  async isAvailable(): Promise<boolean> {
+    const mod = getNativeAppleSpeechModule();
+    if (!mod) return false;
+    try {
+      return Boolean(await mod.isAvailable());
+    } catch {
+      return false;
+    }
+  },
+  async prepare(locales?: string[]): Promise<string | null> {
+    const mod = getNativeAppleSpeechModule();
+    if (!mod) return null;
+    try {
+      const selected = await mod.prepare(locales ?? []);
+      return typeof selected === 'string' && selected.trim() ? selected.trim() : null;
+    } catch {
+      return null;
+    }
+  },
+  async transcribeFile(fileUri: string, locale: string): Promise<string | null> {
+    const mod = getNativeAppleSpeechModule();
+    if (!mod) return null;
+    try {
+      const text = await mod.transcribeFile(fileUri, locale);
+      return typeof text === 'string' && text.trim() ? text.trim() : null;
+    } catch {
+      return null;
+    }
+  },
+  async transcribeBase64(base64Audio: string, sampleRate: number, locale: string): Promise<string | null> {
+    const mod = getNativeAppleSpeechModule();
+    if (!mod) return null;
+    try {
+      const text = await mod.transcribeBase64(base64Audio, sampleRate, locale);
+      return typeof text === 'string' && text.trim() ? text.trim() : null;
+    } catch {
+      return null;
+    }
+  },
+};
 
 export const PencilKitBridge = {
   async setToolPickerVisible(visible: boolean): Promise<void> {

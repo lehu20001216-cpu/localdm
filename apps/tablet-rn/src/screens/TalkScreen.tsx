@@ -59,6 +59,8 @@ import { useAppState } from '../data/AppStateContext';
 import { nextRecordingSequence } from '../data/api';
 import type { ClueCard, PublicMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
+import { defaultAppleSpeechController } from '../data/appleSpeechStrategy';
+import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
 import { finishVoiceInputTask } from '../data/voiceInputTask';
 import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
 import { useTheme } from '../theme/ThemeContext';
@@ -621,6 +623,12 @@ const TalkComposer = React.memo(function TalkComposer({
   const isPreparing = () => recordingRef.current === 'preparing';
   const wasCancelled = () => recordingRef.current === 'cancelled';
 
+  useEffect(() => {
+    if (Platform.OS === 'ios' && isNativeAppleSpeechAvailable()) {
+      void defaultAppleSpeechController.warmUp();
+    }
+  }, []);
+
   const updateDraft = useCallback((value: string) => {
     draftRef.current = value;
     setDraftState((previous) => ({
@@ -845,76 +853,128 @@ const TalkComposer = React.memo(function TalkComposer({
       recordingIdentityRef.current === identity && isTaskIdentityCurrent(app, identity);
     setVoiceActive(false);
     setVoiceBusy(true);
+    const clipCleanup: { current: (() => void) | null } = { current: null };
     try {
-      await finishVoiceInputTask({
+      await finishVoiceInputTask<
+        { wav: Uint8Array; fileUri: string; cleanup: () => void },
+        { before: string; after: string; serverRecordingSaved: boolean }
+      >({
         isCurrent: current,
         stopAndRead: async () => {
           // 过期也必须停录音、删临时文件；过期录音不再读入内存或上传。
-          try { await recorder.stop(); } finally { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }); }
+          let stopped = false;
+          try {
+            await recorder.stop();
+            stopped = true;
+          } finally {
+            await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false });
+            if (!stopped && recorder.uri) {
+              try { new File(recorder.uri).delete(); } catch { /* 临时文件尽力清理。 */ }
+            }
+          }
           const uri = recorder.uri;
           if (!uri) {
             if (current()) onShowTip('未录到声音，请按住后再说话');
             return null;
           }
           const file = new File(uri);
-          try {
-            return current() ? await file.bytes() : null;
-          } finally {
+          let cleaned = false;
+          const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
             try { file.delete(); } catch { /* 临时文件尽力清理。 */ }
+          };
+          if (!current()) {
+            cleanup();
+            return null;
+          }
+          try {
+            const wav = await file.bytes();
+            if (!current()) {
+              cleanup();
+              return null;
+            }
+            clipCleanup.current = cleanup;
+            return { wav, fileUri: uri, cleanup };
+          } catch (error) {
+            cleanup();
+            throw error;
           }
         },
-        transcribe: async (wav) => {
-          if (!identity || !current()) return null;
-          await recordingStartSignalRef.current;
-          const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
-            String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
-          if (Platform.OS === 'ios' && !isWav) {
-            onShowTip('没有收到有效的 WAV 录音，请重新按住说话');
-            return null;
+        transcribe: async (recording) => {
+          try {
+            const { wav, fileUri } = recording;
+            if (!identity || !current()) return null;
+            const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
+              String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
+            if (Platform.OS === 'ios' && !isWav) {
+              onShowTip('没有收到有效的 WAV 录音，请重新按住说话');
+              return null;
+            }
+            const result = await defaultAppleSpeechController.transcribeWithFallback({
+              fileUri,
+              wavBytes: wav,
+              isCurrent: current,
+              fallbackToServer: async () => {
+                await recordingStartSignalRef.current;
+                if (!current()) return null;
+                const resp = await identity.api.postAudio(
+                  wav,
+                  isWav ? 'audio/wav' : undefined,
+                  recordingIdRef.current ?? undefined,
+                  recordingSeqRef.current ?? undefined,
+                );
+                if (!current()) return null;
+                if (resp.status !== 200) {
+                  const message = resp.status === 429
+                    ? '语音识别队列繁忙，请稍后重新录音'
+                    : resp.status === 408
+                      ? '语音识别等待超时，请重试'
+                      : resp.status === 503
+                        ? '电脑语音模型未就绪，请检查主持端语音设置'
+                        : resp.status === 403
+                          ? '请先认领角色，再使用语音'
+                          : resp.status === 400
+                            ? '录音格式无效，请重新按住说话'
+                            : resp.status === 413
+                              ? '录音过长，请缩短后重试'
+                              : `识别失败（${resp.status}），请重试`;
+                  onShowTip(message);
+                  return null;
+                }
+                const payload: unknown = JSON.parse(await resp.text());
+                if (!current()) return null;
+                const recognized = typeof payload === 'object' && payload !== null &&
+                  'text' in payload && typeof payload.text === 'string' ? payload.text.trim() : '';
+                if (!recognized) {
+                  onShowTip('未识别到有效语音');
+                  return null;
+                }
+                const hasRecordingIdField =
+                  typeof payload === 'object' && payload !== null && 'recordingId' in payload;
+                const serverRecordingId =
+                  hasRecordingIdField && typeof (payload as { recordingId?: unknown }).recordingId === 'string'
+                    ? (payload as { recordingId: string }).recordingId.trim()
+                    : '';
+                const serverRecordingSaved = hasRecordingIdField ? serverRecordingId.length > 0 : true;
+                return { text: recognized, serverRecordingSaved };
+              },
+            });
+            if (!current() || !result) return null;
+            const before = draftRef.current;
+            const separator = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(result.text) ? ' ' : '';
+            const after = (before + separator + result.text).slice(0, 300);
+            if (after === before) {
+              onShowTip('输入框已满，先编辑或发送当前内容');
+              return null;
+            }
+            return { before, after, serverRecordingSaved: result.serverRecordingSaved };
+          } finally {
+            recording.cleanup();
           }
-          const resp = await identity.api.postAudio(
-            wav,
-            isWav ? 'audio/wav' : undefined,
-            recordingIdRef.current ?? undefined,
-            recordingSeqRef.current ?? undefined,
-          );
-          if (!current()) return null;
-          if (resp.status !== 200) {
-            const message = resp.status === 429
-              ? '语音识别队列繁忙，请稍后重新录音'
-              : resp.status === 408
-                ? '语音识别等待超时，请重试'
-                : resp.status === 503
-              ? '电脑语音模型未就绪，请检查主持端语音设置'
-              : resp.status === 403
-                ? '请先认领角色，再使用语音'
-                : resp.status === 400
-                  ? '录音格式无效，请重新按住说话'
-                  : resp.status === 413
-                    ? '录音过长，请缩短后重试'
-                    : `识别失败（${resp.status}），请重试`;
-            onShowTip(message);
-            return null;
-          }
-          const payload: unknown = JSON.parse(await resp.text());
-          if (!current()) return null;
-          const recognized = typeof payload === 'object' && payload !== null &&
-            'text' in payload && typeof payload.text === 'string' ? payload.text.trim() : '';
-          if (!recognized) {
-            onShowTip('未识别到有效语音');
-            return null;
-          }
-          const before = draftRef.current;
-          const separator = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(recognized) ? ' ' : '';
-          const after = (before + separator + recognized).slice(0, 300);
-          if (after === before) {
-            onShowTip('输入框已满，先编辑或发送当前内容');
-            return null;
-          }
-          return { before, after };
         },
         reveal: ({ before, after }) => playReveal(before, after.slice(before.length), current),
-        commit: ({ before, after }) => {
+        commit: ({ before, after, serverRecordingSaved }) => {
           setReveal(null);
           draftRef.current = after;
           const recordingId = recordingIdRef.current;
@@ -923,7 +983,7 @@ const TalkComposer = React.memo(function TalkComposer({
             ...previous,
             text: after,
             voiceInsertion: { before, after },
-            ...(identity && recordingId && recordingSeq !== null
+            ...(serverRecordingSaved && identity && recordingId && recordingSeq !== null
               ? { pendingVoice: { identity, recordingId, recordingSeq } }
               : {}),
           }));
@@ -935,6 +995,7 @@ const TalkComposer = React.memo(function TalkComposer({
     } catch (e) {
       if (current()) onShowTip(`语音识别失败：${String(e)}`);
     } finally {
+      clipCleanup.current?.();
       await finishServerRecording(identity);
       recordingRef.current = 'idle';
       recordingIdentityRef.current = null;

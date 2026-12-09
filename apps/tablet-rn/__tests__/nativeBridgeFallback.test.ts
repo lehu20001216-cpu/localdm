@@ -2,9 +2,12 @@ import { captureTaskIdentity, isTaskIdentityCurrent } from '../src/data/taskIden
 import type { TabletApi } from '../src/data/api';
 import { openImageViewerTask } from '../src/data/imageViewerTask';
 import {
+  AppleSpeechBridge,
+  getNativeAppleSpeechModule,
   getNativeImageViewerModule,
   getNativePencilKitModule,
   getNativeRolePdfModule,
+  isNativeAppleSpeechAvailable,
   isNativeImageViewerAvailable,
   isNativePencilKitAvailable,
   isNativeRolePdfAvailable,
@@ -16,9 +19,11 @@ describe('原生模块可选加载与 Expo Go 安全降级', () => {
     expect(getNativePencilKitModule()).toBeNull();
     expect(getNativeRolePdfModule()).toBeNull();
     expect(getNativeImageViewerModule()).toBeNull();
+    expect(getNativeAppleSpeechModule()).toBeNull();
     expect(isNativePencilKitAvailable()).toBe(false);
     expect(isNativeRolePdfAvailable()).toBe(false);
     expect(isNativeImageViewerAvailable()).toBe(false);
+    expect(isNativeAppleSpeechAvailable()).toBe(false);
 
     await expect(PencilKitBridge.setToolPickerVisible(true)).resolves.toBeUndefined();
     await expect(PencilKitBridge.undo('role_1')).resolves.toBeUndefined();
@@ -28,6 +33,11 @@ describe('原生模块可选加载与 Expo Go 安全降级', () => {
     await expect(PencilKitBridge.preloadImages(['http://pc/1'])).resolves.toBeUndefined();
     await expect(PencilKitBridge.preloadDrawings('s1', 'r1', ['role_1', 'role_2'])).resolves.toBeUndefined();
     await expect(PencilKitBridge.resetZoom('role_1')).resolves.toBeUndefined();
+
+    await expect(AppleSpeechBridge.isAvailable()).resolves.toBe(false);
+    await expect(AppleSpeechBridge.prepare(['zh-CN'])).resolves.toBeNull();
+    await expect(AppleSpeechBridge.transcribeFile('file:///voice.wav', 'zh-CN')).resolves.toBeNull();
+    await expect(AppleSpeechBridge.transcribeBase64('AQID', 16000, 'zh-CN')).resolves.toBeNull();
   });
 });
 

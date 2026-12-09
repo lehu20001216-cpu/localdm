@@ -24,6 +24,13 @@ export interface NativeImageViewerModule {
   openGallery(items: NativeImageViewerItem[], initialIndex: number, nightMode: string): Promise<number>;
 }
 
+export interface AppleSpeechNativeModule {
+  isAvailable(): Promise<boolean>;
+  prepare(locales?: string[]): Promise<string | null>;
+  transcribeFile(fileUri: string, locale: string): Promise<string | null>;
+  transcribeBase64(base64Audio: string, sampleRate: number, locale: string): Promise<string | null>;
+}
+
 export function getNativePencilKitModule(): PencilKitNativeModule | null {
   return null;
 }
@@ -33,6 +40,10 @@ export function getNativeRolePdfModule(): RolePdfNativeModule | null {
 }
 
 export function getNativeImageViewerModule(): NativeImageViewerModule | null {
+  return null;
+}
+
+export function getNativeAppleSpeechModule(): AppleSpeechNativeModule | null {
   return null;
 }
 
@@ -47,6 +58,25 @@ export function isNativeImageViewerAvailable(): boolean {
 export function isNativeRolePdfAvailable(): boolean {
   return false;
 }
+
+export function isNativeAppleSpeechAvailable(): boolean {
+  return false;
+}
+
+export const AppleSpeechBridge = {
+  async isAvailable(): Promise<boolean> {
+    return false;
+  },
+  async prepare(_locales?: string[]): Promise<string | null> {
+    return null;
+  },
+  async transcribeFile(_fileUri: string, _locale: string): Promise<string | null> {
+    return null;
+  },
+  async transcribeBase64(_base64Audio: string, _sampleRate: number, _locale: string): Promise<string | null> {
+    return null;
+  },
+};
 
 export const PencilKitBridge = {
   async setToolPickerVisible(_visible: boolean): Promise<void> {},

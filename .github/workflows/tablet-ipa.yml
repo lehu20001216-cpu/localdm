@@ -24,6 +24,23 @@ jobs:
       - run: npx jest --ci
       - name: 生成 iOS 原生工程
         run: npx expo prebuild --platform ios --clean
+      - name: 探测并择优选择 Xcode（优先 Xcode 26 解锁 iOS 26 SpeechAnalyzer）
+        run: |
+          CURRENT_SDK=$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")
+          CURRENT_MAJOR=${CURRENT_SDK%%.*}
+          if [ "${CURRENT_MAJOR:-0}" -lt 26 ]; then
+            XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | tail -1 || true)
+            if [ -n "$XCODE26" ] && [ -d "$XCODE26/Contents/Developer" ]; then
+              echo "检测到 $XCODE26，自动切换以解锁 iOS 26 SpeechAnalyzer"
+              sudo xcode-select -s "$XCODE26/Contents/Developer" || true
+            else
+              echo "未检测到 Xcode 26（当前 iphoneos SDK: $CURRENT_SDK），继续使用默认 Xcode 启用端侧 SFSpeechRecognizer 引擎"
+            fi
+          else
+            echo "当前 iphoneos SDK ($CURRENT_SDK) 已 >= 26"
+          fi
+          xcodebuild -version || true
+          xcrun --sdk iphoneos --show-sdk-version || true
       - name: 编译 Release（不签名）
         run: |
           WS=$(ls -d ios/*.xcworkspace | head -1)
