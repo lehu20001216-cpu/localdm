@@ -56,7 +56,7 @@ jobs:
           if [ -d "../../docs/ui-redesign" ]; then
             npx jest --ci
           else
-            npx jest --ci --testPathIgnorePatterns='(designKeyframesSync|designSpecSync|motionCasesSync)\.test\.ts$'
+            npx jest --ci '^(?!.*(designKeyframesSync|designSpecSync|motionCasesSync)\.test\.ts$).+'
           fi
       - name: 生成 iOS 原生工程
         run: npx expo prebuild --platform ios --clean
