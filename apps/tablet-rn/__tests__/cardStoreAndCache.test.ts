@@ -46,6 +46,7 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
     setReaderCacheTestAdapters({
       sha256: nodeSha256Hex,
       storageFactory: (dir) => new NodeFsReaderCacheStorage(dir),
+      retryDelaysMs: [10, 20],
     });
   });
 
@@ -280,6 +281,7 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
       sha256: nodeSha256Hex,
       storageFactory: (dir) => new NodeFsReaderCacheStorage(dir),
       availableDiskSpace: () => 500,
+      retryDelaysMs: [10, 20],
     });
 
     const state = new AppState();
@@ -326,6 +328,7 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
       sha256: nodeSha256Hex,
       storageFactory: (dir) => new NodeFsReaderCacheStorage(dir),
       availableDiskSpace: () => 10_000_000,
+      retryDelaysMs: [10, 20],
     });
     dropMidway = true;
     await state.restartReaderDownload();

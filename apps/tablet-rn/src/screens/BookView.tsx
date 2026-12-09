@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -30,7 +29,7 @@ import {
   limitBookPage,
 } from '../data/bookLayout';
 import { resolveImageSource } from '../data/fakeAssets';
-import { pageImageSource } from '../data/pageImages';
+import { pageImageSource, prefetchAdjacentPages } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, type Palette } from '../theme/tokens';
 import { AppState } from '../data/appState';
@@ -621,23 +620,21 @@ export function BookView({
     prevPair.current = next;
   }, [page, pageCount, leafDeg]);
 
-  // 预加载当前对开前后各一组页面
+  // 预加载当前对开及相邻页（page - 1 / +1 / +2），消除翻页白屏闪烁
   useEffect(() => {
+    if (typeof prefetchAdjacentPages !== 'function') return;
     const pairNow = bookPair(page, pageCount);
-    const prefetchNums = [
+    const prefetchNums = Array.from(new Set([
+      page - 1,
+      page + 1,
+      page + 2,
       (pairNow.left ?? page) - 2,
       (pairNow.left ?? page) - 1,
       (pairNow.right ?? page) + 1,
       (pairNow.right ?? page) + 2,
-    ].filter((n) => n >= 1 && n <= pageCount && (!isRole || n <= opened));
-
-    prefetchNums.forEach((n) => {
-      const src = resolveImageSource(pageImageSource(app, pageKind, n));
-      if (src && typeof src === 'object' && 'uri' in src && typeof src.uri === 'string') {
-        void Image.prefetch(src.uri).catch(() => {});
-      }
-    });
-  }, [app, pageKind, page, pageCount, isRole, opened]);
+    ])).filter((n) => n >= 1 && n <= pageCount && (!isRole || n <= opened));
+    return prefetchAdjacentPages(app, pageKind, prefetchNums, { scope: `book:${pageKind}` });
+  }, [app, app.online, app.networkImageVersion, pageKind, page, pageCount, isRole, opened]);
 
   const triggerShake = () => {
     shakeX.value = withSequence(

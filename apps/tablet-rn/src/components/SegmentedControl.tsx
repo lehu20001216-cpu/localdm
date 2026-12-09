@@ -129,13 +129,7 @@ export function SegmentedControl<T extends string>({
             accessibilityRole="button"
             accessibilityLabel={opt.label}
             accessibilityState={{ selected }}
-            hitSlop={
-              isSheet || isCompact
-                ? { top: 8, bottom: 8, left: 2, right: 2 }
-                : !isTall
-                  ? { top: 4, bottom: 4, left: 2, right: 2 }
-                  : undefined
-            }
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
             onLayout={onItemLayout(opt.value)}
             onPress={() => {
               playSfx('tap');

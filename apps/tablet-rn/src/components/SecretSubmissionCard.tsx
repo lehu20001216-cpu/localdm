@@ -37,6 +37,7 @@ export function SecretSubmissionCard({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [maskedLen, setMaskedLen] = useState<Record<string, number>>({});
   const maskTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -70,6 +71,7 @@ export function SecretSubmissionCard({
     setSelections({});
     setMaskedLen({});
     setSendingId(null);
+    setSubmitError(null);
   }, [scopeIdentity]);
 
   useEffect(() => {
@@ -137,6 +139,7 @@ export function SecretSubmissionCard({
 
   const updateSelection = (item: Extract<TabletSubmissionItem, { kind: 'SecretChoice' }>, option: string) => {
     playSfx('tap');
+    setSubmitError(null);
     setSelections((previous) => {
       const current = previous[item.submissionId] ?? item.mySubmission?.values ?? [];
       const next = item.allowMultiple
@@ -151,6 +154,7 @@ export function SecretSubmissionCard({
   const handlePasscodeChange = (submissionId: string, rawText: string) => {
     const clean = rawText.replace(/\s+/g, '').slice(0, 4);
     const prevLen = (drafts[submissionId] ?? '').length;
+    setSubmitError(null);
     setDrafts((previous) => ({ ...previous, [submissionId]: clean }));
     if (clean.length < prevLen) {
       setMaskedLen((p) => ({ ...p, [submissionId]: Math.min(p[submissionId] ?? 0, clean.length) }));
@@ -164,9 +168,8 @@ export function SecretSubmissionCard({
     }
   };
 
-  const submit = async (item: TabletSubmissionItem, values: readonly string[]) => {
-    if (!api || !sessionId || generation === null || !roleId || values.length === 0 || sendingId !== null) return;
-    playSfx('done');
+  const submit = async (item: TabletSubmissionItem, values: readonly string[]): Promise<boolean> => {
+    if (!api || !sessionId || generation === null || !roleId || values.length === 0 || sendingId !== null) return false;
     const identity = currentIdentity;
     const requestEpoch = requestEpochRef.current;
     const context: TabletSubmissionContext = {
@@ -176,11 +179,13 @@ export function SecretSubmissionCard({
       revision,
       roleId,
     };
+    setSubmitError(null);
     setSendingId(item.submissionId);
     try {
       const result = await api.submitSubmission(item.submissionId, context, values);
-      if (currentIdentityRef.current !== identity || requestEpochRef.current !== requestEpoch) return;
+      if (currentIdentityRef.current !== identity || requestEpochRef.current !== requestEpoch) return false;
       if (result.status === 200 && result.body?.ok) {
+        playSfx('done');
         const refreshed = await api.readSubmissions();
         if (
           currentIdentityRef.current === identity &&
@@ -194,9 +199,21 @@ export function SecretSubmissionCard({
         ) {
           setSnapshot(refreshed.body);
         }
+        return true;
+      } else {
+        const serverMsg = result.body?.message?.trim();
+        const fallback =
+          result.status === 409
+            ? '当前环节状态已变化，请刷新后重试'
+            : `提交失败（${result.status}），请稍后重试`;
+        setSubmitError(serverMsg || fallback);
+        return false;
       }
     } catch {
-      // 断线时保留本地草稿，下一次轮询会自动重新同步服务端状态。
+      if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch) {
+        setSubmitError('网络连接异常，草稿已保留，请稍后重试');
+      }
+      return false;
     } finally {
       if (currentIdentityRef.current === identity && requestEpochRef.current === requestEpoch) {
         setSendingId(null);
@@ -226,8 +243,13 @@ export function SecretSubmissionCard({
   };
 
   const submitAll = async () => {
-    if (choiceItem && selected.length > 0) await submit(choiceItem, [...selected]);
-    if (textItem && draftVal.trim().length > 0) await submit(textItem, [draftVal]);
+    if (choiceItem && selected.length > 0) {
+      const ok = await submit(choiceItem, [...selected]);
+      if (!ok) return;
+    }
+    if (textItem && draftVal.trim().length > 0) {
+      await submit(textItem, [draftVal]);
+    }
   };
 
   return (
@@ -240,13 +262,15 @@ export function SecretSubmissionCard({
       sent={sent}
       online={online}
       sending={sendingId !== null}
+      error={submitError}
       onPickOption={(opt) => {
         if (choiceItem) updateSelection(choiceItem, opt);
       }}
       onChangeCode={(txt) => handlePasscodeChange(textItem?.submissionId ?? primary.submissionId, txt)}
-      onChangeShort={(txt) =>
-        setDrafts((p) => ({ ...p, [textItem?.submissionId ?? primary.submissionId]: txt.slice(0, 60) }))
-      }
+      onChangeShort={(txt) => {
+        setSubmitError(null);
+        setDrafts((p) => ({ ...p, [textItem?.submissionId ?? primary.submissionId]: txt.slice(0, 60) }));
+      }}
       onSubmit={() => void submitAll()}
     />
   );

@@ -1,9 +1,26 @@
 import type { ImageSourceDesc } from './appState';
 import type { TabletApi } from './api';
+import {
+  createAbortError,
+  type ImageLoadPriority,
+  type ImageLoadScheduler,
+  sharedImageLoadScheduler,
+} from './imageLoadScheduler';
 import type { OfflineReaderCache } from './offlineReaderCache';
 
 export type PageImageKind = 'role' | 'handbook' | 'truth';
 export type CardSide = 'front' | 'back';
+
+export type ImagePrefetchRunner = (
+  uri: string,
+  options: { headers?: Record<string, string>; signal: AbortSignal },
+) => Promise<void>;
+
+let customPrefetchRunner: ImagePrefetchRunner | null = null;
+
+export function setImagePrefetchRunnerForTest(runner: ImagePrefetchRunner | null): void {
+  customPrefetchRunner = runner;
+}
 
 export interface ImageLookupState {
   readonly api: TabletApi | null;
@@ -25,8 +42,9 @@ function appendQuery(path: string, key: string, value: string): string {
   return `${path}${sep}${key}=${encodeURIComponent(value)}`;
 }
 
-function localCachedUrl(cache: OfflineReaderCache, apiPath: string): string | null {
-  return cache.fileUrl(apiPath) ?? cache.dataUri(apiPath);
+function localCachedUrl(cache: OfflineReaderCache | null | undefined, apiPath: string): string | null {
+  if (!cache) return null;
+  return cache.fileUrl?.(apiPath) ?? cache.dataUri?.(apiPath) ?? null;
 }
 
 /**
@@ -103,6 +121,9 @@ export function cardImageSource(
     return { kind: 'unavailable' };
   }
 
+  if (typeof client.imageSource !== 'function') {
+    return { kind: 'unavailable' };
+  }
   const resolved = client.imageSource(appendQuery(apiPath, 'v', app.networkImageVersion));
   if (!resolved?.uri) {
     return { kind: 'unavailable' };
@@ -149,4 +170,169 @@ export function pageImageUri(
 ): string | null {
   const desc = pageImageSource(app, kind, page);
   return desc.kind === 'uri' ? (desc.uri ?? null) : null;
+}
+
+function isRemoteHttpUri(uri: string): boolean {
+  return uri.startsWith('http://') || uri.startsWith('https://');
+}
+
+function resolveExpoImagePrefetch():
+  | ((
+      urls: string | string[],
+      options?: { cachePolicy?: 'disk' | 'memory' | 'memory-disk'; headers?: Record<string, string> },
+    ) => Promise<boolean>)
+  | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-image') as {
+      Image?: {
+        prefetch?: (
+          urls: string | string[],
+          options?: { cachePolicy?: 'disk' | 'memory' | 'memory-disk'; headers?: Record<string, string> },
+        ) => Promise<boolean>;
+      };
+    };
+    return typeof mod?.Image?.prefetch === 'function' ? mod.Image.prefetch : null;
+  } catch {
+    return null;
+  }
+}
+
+function runPrefetchWithAbort(
+  uri: string,
+  options: { headers?: Record<string, string>; signal: AbortSignal },
+): Promise<void> {
+  if (options.signal.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  if (customPrefetchRunner) {
+    return customPrefetchRunner(uri, options);
+  }
+  const prefetchFn = resolveExpoImagePrefetch();
+  if (!prefetchFn) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      reject(createAbortError());
+    };
+    options.signal.addEventListener('abort', onAbort, { once: true });
+    void prefetchFn(uri, {
+      cachePolicy: 'memory-disk',
+      ...(options.headers ? { headers: options.headers } : {}),
+    })
+      .then(() => {
+        if (done) return;
+        done = true;
+        options.signal.removeEventListener('abort', onAbort);
+        resolve();
+      })
+      .catch((err) => {
+        if (done) return;
+        done = true;
+        options.signal.removeEventListener('abort', onAbort);
+        reject(err);
+      });
+  });
+}
+
+function schedulePrefetchDescriptors(
+  targets: ReadonlyArray<{ key: string; desc: ImageSourceDesc }>,
+  options?: {
+    scope?: string;
+    priority?: ImageLoadPriority;
+    scheduler?: ImageLoadScheduler;
+  },
+): () => void {
+  const scope = options?.scope ?? 'prefetch:default';
+  const priority = options?.priority ?? 'low';
+  const scheduler = options?.scheduler ?? sharedImageLoadScheduler;
+
+  const remoteTargets = targets.filter(
+    (item): item is { key: string; desc: ImageSourceDesc & { uri: string } } =>
+      item.desc.kind === 'uri' && typeof item.desc.uri === 'string' && isRemoteHttpUri(item.desc.uri),
+  );
+
+  const keepKeys = new Set(remoteTargets.map((item) => item.key));
+  scheduler.replaceScope(scope, keepKeys);
+  if (remoteTargets.length === 0) {
+    return () => {};
+  }
+
+  const batchController = new AbortController();
+  for (const item of remoteTargets) {
+    if (scheduler.hasActiveKey(scope, item.key)) {
+      continue;
+    }
+    void scheduler
+      .schedule({
+        key: item.key,
+        priority,
+        scope,
+        signal: batchController.signal,
+        task: (signal) =>
+          runPrefetchWithAbort(item.desc.uri, {
+            headers: item.desc.headers,
+            signal,
+          }),
+      })
+      .catch(() => {});
+  }
+
+  return () => {
+    batchController.abort();
+  };
+}
+
+/** 后台静默预加载指定页列表，受全局 maxConcurrent = 2 背压控制并在切页时自动 abort() 过期请求。 */
+export function prefetchAdjacentPages(
+  app: ImageLookupState,
+  kind: PageImageKind,
+  pages: readonly number[],
+  options?: {
+    scope?: string;
+    priority?: ImageLoadPriority;
+    scheduler?: ImageLoadScheduler;
+  },
+): () => void {
+  const targets = pages.map((page) => {
+    const desc = pageImageSource(app, kind, page);
+    return {
+      key: `page:${kind}:${page}:${desc.uri ?? ''}`,
+      desc,
+    };
+  });
+  return schedulePrefetchDescriptors(targets, {
+    scope: options?.scope ?? `prefetch:${kind}`,
+    priority: options?.priority ?? 'low',
+    scheduler: options?.scheduler,
+  });
+}
+
+/** 后台静默预加载线索卡列表，受全局 maxConcurrent = 2 背压控制并在划走/关闭时自动取消。 */
+export function prefetchCardImages(
+  app: ImageLookupState,
+  cards: ReadonlyArray<{ cardId: string; side?: CardSide }>,
+  options?: {
+    scope?: string;
+    priority?: ImageLoadPriority;
+    scheduler?: ImageLoadScheduler;
+  },
+): () => void {
+  const targets = cards.map((item) => {
+    const side = item.side ?? 'front';
+    const desc = cardImageSource(app, item.cardId, side);
+    return {
+      key: `card:${item.cardId}:${side}:${desc.uri ?? ''}`,
+      desc,
+    };
+  });
+  return schedulePrefetchDescriptors(targets, {
+    scope: options?.scope ?? 'prefetch:cards',
+    priority: options?.priority ?? 'low',
+    scheduler: options?.scheduler,
+  });
 }

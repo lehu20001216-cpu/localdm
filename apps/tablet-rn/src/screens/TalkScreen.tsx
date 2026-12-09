@@ -10,6 +10,7 @@ import * as Haptics from 'expo-haptics';
 import * as Crypto from 'expo-crypto';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  FlatList,
   Platform,
   Keyboard,
   Pressable,
@@ -43,6 +44,7 @@ import {
   ClueAttachmentTray,
   ClueComposerChips,
   ClueFlyGhostsOverlay,
+  MAX_ATTACHED_CARDS,
   type ClueFlyGhost,
 } from '../components/ClueAttachmentControl';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
@@ -55,7 +57,7 @@ import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
 import { nextRecordingSequence } from '../data/api';
-import type { PublicMessage } from '../data/models';
+import type { ClueCard, PublicMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
 import { finishVoiceInputTask } from '../data/voiceInputTask';
 import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
@@ -108,34 +110,27 @@ const PCM_16K_PRESET = {
   },
 };
 
+const talkKeyExtractor = (m: PublicMessage) => `${m.sequence}-${m.text.slice(0, 8)}`;
+
 /**
  * 公开对话页（对照 a-glass/12.png、13.png）：
  * 剧场大字幕式主持人回应、输入框旁同尺寸麦克风按钮。
+ *
+ * 性能隔离：底部输入栏/语音/选卡状态完全隔离在 TalkComposer 内，
+ * 消息流拆为 React.memo(TalkMessageList) + React.memo(MessageRow)，确保打字期间消息气泡 0 次重渲染。
  */
 export function TalkScreen({
   draftState: sharedDraftState,
   onDraftStateChange: onSharedDraftStateChange,
+  initialDraftState,
+  onDraftPersist,
 }: {
   draftState?: TalkDraftState;
   onDraftStateChange?: React.Dispatch<React.SetStateAction<TalkDraftState>>;
+  initialDraftState?: TalkDraftState;
+  onDraftPersist?: (next: TalkDraftState) => void;
 } = {}) {
   const app = useAppState();
-  const [localDraftState, setLocalDraftState] = useState<TalkDraftState>(EMPTY_TALK_DRAFT);
-  const draftState = sharedDraftState ?? localDraftState;
-  const setDraftState = onSharedDraftStateChange ?? setLocalDraftState;
-  const isDraftControlled = sharedDraftState !== undefined && onSharedDraftStateChange !== undefined;
-  const keyboardInset = useKeyboardInset();
-  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
-  // 输入栏默认在底部胶囊上方 104；键盘起来时抬到键盘上方 12
-  const inputLiftStyle = useAnimatedStyle(() => ({
-    bottom: Math.max(androidKeyboardVisible ? 12 : 104, talkInputBottom(androidKeyboardVisible, keyboardInset.value)),
-  }));
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
   const { width } = useWindowDimensions();
@@ -147,84 +142,17 @@ export function TalkScreen({
   } | null>(null);
   const isNearBottomRef = useRef(true);
   const [hasPrivateSubmissions, setHasPrivateSubmissions] = useState(false);
-
-  const draft = draftState.text;
-  const [sending, setSending] = useState(false);
-  const [requestingHint, setRequestingHint] = useState(false);
-  const attachedCardIds = useMemo(() => {
-    if (draftState.attachedCardIds && draftState.attachedCardIds.length > 0) {
-      return draftState.attachedCardIds;
-    }
-    return draftState.attachedCardId ? [draftState.attachedCardId] : [];
-  }, [draftState.attachedCardId, draftState.attachedCardIds]);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerDraftIds, setPickerDraftIds] = useState<string[]>([]);
-  const [flyGhosts, setFlyGhosts] = useState<ClueFlyGhost[]>([]);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const [gallerySide, setGallerySide] = useState<'front' | 'back'>('front');
-  const flyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const doneSfxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const chipsTargetRef = useRef<{ x: number; y: number } | null>(null);
-  const [voiceActive, setVoiceActive] = useState(false);
-  const [voiceBusy, setVoiceBusy] = useState(false);
-  const voiceInsertion = draftState.voiceInsertion;
   const [statusTip, setStatusTip] = useState<string | null>(null);
-  const [secs, setSecs] = useState(0);
-  const [fieldW, setFieldW] = useState(0);
-  const [reveal, setReveal] = useState<{ before: string; added: string; count: number } | null>(null);
-  const tapMode = app.talkMode === 'tap';
-  const stopRef = useRef<() => Promise<void>>(async () => {});
+  const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const proposalFlyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
   const onSubmissionAvailabilityChange = useCallback((available: boolean) => {
     setHasPrivateSubmissions(available);
   }, []);
 
-  const expoRecorder = useAudioRecorder(PCM_16K_PRESET);
-  const androidRecorder = useAndroidPcmRecorder();
-  const recorder = androidRecorder ?? expoRecorder;
-  const recorderRef = useRef(recorder);
-  recorderRef.current = recorder;
-  const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
-  const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
-  const recordingIdRef = useRef<string | null>(null);
-  const recordingSeqRef = useRef<number | null>(null);
-  const recordingStartSignalRef = useRef<Promise<unknown> | null>(null);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
-  const isPreparing = () => recordingRef.current === 'preparing';
-  const wasCancelled = () => recordingRef.current === 'cancelled';
-  const updateDraft = (value: string) => {
-    draftRef.current = value;
-    setDraftState((previous) => ({
-      ...previous,
-      text: value,
-      ...(value.trim().length === 0 ? { voiceInsertion: null, pendingVoice: null } : {}),
-    }));
-  };
-  const updateAttachedCardIds = (cardIds: string[]) => {
-    setDraftState((previous) => ({
-      ...previous,
-      attachedCardIds: cardIds,
-      attachedCardId: cardIds[0] ?? null,
-    }));
-  };
-  const updateAttachedCardId = (cardId: string | null) => {
-    updateAttachedCardIds(cardId ? [cardId] : []);
-  };
-  const finishServerRecording = async (identity: TabletTaskIdentity | null) => {
-    const recordingId = recordingIdRef.current;
-    if (!identity || !recordingId) return;
-    const recordingSeq = recordingSeqRef.current;
-    const started = recordingStartSignalRef.current;
-    if (started) await started;
-    try { await identity.api.notifySpeechEnded(recordingId, recordingSeq ?? undefined); } catch { /* 录音租期会自动过期。 */ }
-    if (recordingStartSignalRef.current === started) recordingStartSignalRef.current = null;
-    if (recordingIdRef.current === recordingId) {
-      recordingIdRef.current = null;
-      recordingSeqRef.current = null;
-    }
-  };
   const setCardViewerOpenRef = useRef(app.setCardViewerOpen);
   setCardViewerOpenRef.current = app.setCardViewerOpen;
   const isViewerOpen = Boolean(viewerState && !viewerState.useFanGallery);
@@ -238,6 +166,495 @@ export function TalkScreen({
   useEffect(() => () => {
     mountedRef.current = false;
     if (tipTimer.current) clearTimeout(tipTimer.current);
+    if (proposalFlyTimerRef.current) clearTimeout(proposalFlyTimerRef.current);
+  }, []);
+
+  const prevIdentityRef = useRef(`${app.sessionId}|${app.generation}|${app.myRoleId}`);
+  useEffect(() => {
+    const nextIdentity = `${app.sessionId}|${app.generation}|${app.myRoleId}`;
+    if (prevIdentityRef.current !== nextIdentity) {
+      prevIdentityRef.current = nextIdentity;
+      setHasPrivateSubmissions(false);
+      isNearBottomRef.current = true;
+    }
+  }, [app.sessionId, app.generation, app.myRoleId]);
+
+  useEffect(() => {
+    if (isNearBottomRef.current) {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }
+  }, [app.messages.length]);
+
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
+    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    isNearBottomRef.current = distanceFromBottom <= 80;
+  }, []);
+
+  const handleScrolledAfterSend = useCallback(() => {
+    isNearBottomRef.current = true;
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
+  const showTip = useCallback((msg: string) => {
+    if (!mountedRef.current) return;
+    setStatusTip(msg);
+    if (tipTimer.current) clearTimeout(tipTimer.current);
+    tipTimer.current = setTimeout(() => {
+      if (mountedRef.current) setStatusTip(null);
+    }, 4200);
+  }, []);
+
+  const availableCards = useMemo(
+    () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
+    [app.catalog.cards],
+  );
+
+  const handleInspectComposerCard = useCallback((card: ClueCard) => {
+    setViewerState({
+      cards: [card],
+      initialSides: new Map([[card.cardId, 'front']]),
+    });
+  }, []);
+
+  const [proposalFlyOut, setProposalFlyOut] = useState(false);
+  const [proposalSubmitting, setProposalSubmitting] = useState(false);
+  const [localProposalDismissed, setLocalProposalDismissed] = useState(false);
+
+  useEffect(() => {
+    setLocalProposalDismissed(false);
+    setProposalFlyOut(false);
+  }, [app.ui.phaseId, app.ui.hint]);
+
+  const hostActions = app.ui.hostActions;
+  const hasPendingCorrection = Boolean(
+    hostActions?.confirmCorrection ||
+    hostActions?.dismissCorrection ||
+    hostActions?.correctionId ||
+    hostActions?.correctionText,
+  );
+  const hasActionCard = useMemo(
+    () => app.messages.some((m) => m.blocks?.some((b) => b.kind === 'action_card')),
+    [app.messages],
+  );
+  const hasUnhandledActionCard = hasActionCard && (app.api == null || hasPendingCorrection);
+  const hasProposalHint =
+    Boolean(app.ui.hint) &&
+    !localProposalDismissed &&
+    !hasPendingCorrection &&
+    !hasUnhandledActionCard;
+  const activeProposal = hasProposalHint
+    ? {
+        kicker: '主持提议',
+        label: app.ui.hint as string,
+        ctaLabel: '推进',
+      }
+    : null;
+
+  const backDimStyle = hasPrivateSubmissions
+    ? Platform.OS === 'web'
+      ? ({ filter: 'blur(5px)', opacity: 0.42 } as unknown as Record<string, unknown>)
+      : { opacity: 0.42 }
+    : null;
+
+  const latestFlowSequence = useMemo(() => {
+    let count = 0;
+    let lastSeq: number | null = null;
+    for (const m of app.messages) {
+      if (m.kind === 'FlowEvent') {
+        count += 1;
+        lastSeq = m.sequence;
+      }
+    }
+    return count > 1 ? lastSeq : null;
+  }, [app.messages]);
+
+  const scrollMarginBottom = activeProposal || app.isAdmin || isPortrait ? 256 : 184;
+
+  return (
+    <View style={styles.root}>
+      {/* 消息流（居中宽度）；私密提交浮层出现时整层虚化（设计稿 .back） */}
+      <View style={[styles.mainWrap, hasPrivateSubmissions ? backDimStyle : null]}>
+        <TalkMessageList
+          messages={app.messages}
+          latestFlowSequence={latestFlowSequence}
+          isPortrait={isPortrait}
+          reducedMotion={reducedMotion}
+          horizontalPad={horizontalPad}
+          marginBottom={scrollMarginBottom}
+          scrollRef={scrollRef}
+          onScroll={handleScroll}
+          onOpenCards={setViewerState}
+        />
+
+        {statusTip ? (
+          <Pressable
+            testID="talk-tip-pill"
+            accessibilityRole="button"
+            accessibilityLabel={`关闭提示：${statusTip}`}
+            hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
+            onPress={() => setStatusTip(null)}
+            style={[styles.tipPill, { backgroundColor: palette.ink }]}
+          >
+            <Text style={{ color: palette.bg, fontSize: 13, fontFamily: FONT.sans }}>{statusTip}</Text>
+          </Pressable>
+        ) : null}
+
+        {/* 主持提议浮条 (.act / .act-ro) */}
+        {activeProposal ? (
+          <FloatingProposalBar
+            kicker={activeProposal.kicker}
+            label={activeProposal.label}
+            ctaLabel={activeProposal.ctaLabel}
+            readonlyTag={app.isAdmin ? undefined : '仅管理员可确认'}
+            horizontalPad={horizontalPad}
+            isAdmin={app.isAdmin}
+            confirmDisabled={proposalSubmitting || !app.online || app.hostBusy}
+            flyingOut={proposalFlyOut}
+            flyDx={undefined}
+            flyDy={undefined}
+            reducedMotion={reducedMotion}
+            onDismiss={() => {
+              playSfx('tap');
+              setLocalProposalDismissed(true);
+            }}
+            onConfirm={() => {
+              if (!app.isAdmin || proposalSubmitting) return;
+              if (!app.online) {
+                showTip('当前离线，无法推进环节');
+                return;
+              }
+              if (app.hostBusy) {
+                showTip('主持人正在回应，请稍后再试');
+                return;
+              }
+              void (async () => {
+                playSfx('tap');
+                setProposalSubmitting(true);
+                const res = await app.executeFlow('Advance', {
+                  sessionId: app.ui.sessionId,
+                  contentGeneration: app.ui.contentGeneration,
+                  phaseId: app.ui.phaseId,
+                  expectedRevision: app.ui.revision,
+                });
+                if (!mountedRef.current) return;
+                setProposalSubmitting(false);
+                if (res.ok) {
+                  playSfx('done');
+                  setProposalFlyOut(true);
+                  if (proposalFlyTimerRef.current) clearTimeout(proposalFlyTimerRef.current);
+                  proposalFlyTimerRef.current = setTimeout(() => {
+                    if (!mountedRef.current) return;
+                    setLocalProposalDismissed(true);
+                    setProposalFlyOut(false);
+                  }, reducedMotion ? 20 : 700);
+                } else {
+                  setProposalFlyOut(false);
+                  showTip(res.message || '推进失败，请稍后再试');
+                }
+              })();
+            }}
+          />
+        ) : null}
+
+        {/* 输入栏（独立子组件，打字/录音态不重渲染消息列表） */}
+        <TalkComposer
+          app={app}
+          availableCards={availableCards}
+          horizontalPad={horizontalPad}
+          isPortrait={isPortrait}
+          reducedMotion={reducedMotion}
+          sharedDraftState={sharedDraftState}
+          onSharedDraftStateChange={onSharedDraftStateChange}
+          initialDraftState={initialDraftState}
+          onDraftPersist={onDraftPersist}
+          onShowTip={showTip}
+          onScrolledAfterSend={handleScrolledAfterSend}
+          onInspectCard={handleInspectComposerCard}
+        />
+      </View>
+
+      {/* 私密提交 / 简答：设计稿的全屏聚焦半屏浮层，常驻真实入口 */}
+      <SecretSubmissionCard
+        key={JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.myRoleId])}
+        api={app.api}
+        online={app.online}
+        sessionId={app.ui.sessionId}
+        generation={app.ui.contentGeneration}
+        phaseId={app.ui.phaseId}
+        revision={app.ui.revision}
+        roleId={app.myRoleId}
+        onAvailabilityChange={onSubmissionAvailabilityChange}
+      />
+
+      {viewerState && viewerState.useFanGallery ? (
+        <ChatFanGalleryOverlay
+          visible
+          cards={viewerState.cards}
+          initialSides={viewerState.initialSides}
+          side={gallerySide}
+          onChangeSide={(s) => setGallerySide(s)}
+          onClose={() => {
+            setViewerState(null);
+            setGallerySide('front');
+          }}
+        />
+      ) : viewerState ? (
+        <FullscreenCardViewer
+          cards={viewerState.cards}
+          initialSides={viewerState.initialSides}
+          onClose={() => setViewerState(null)}
+          onJumpToCard={(cardId) => {
+            setViewerState(null);
+            app.jumpToCard(cardId);
+          }}
+          onCardViewed={(cardId) => {
+            void app.inspectCard(cardId, 'chat');
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const TalkMessageList = React.memo(function TalkMessageList({
+  messages,
+  latestFlowSequence,
+  isPortrait,
+  reducedMotion,
+  horizontalPad,
+  marginBottom,
+  scrollRef,
+  onScroll,
+  onOpenCards,
+}: {
+  messages: readonly PublicMessage[];
+  latestFlowSequence: number | null;
+  isPortrait: boolean;
+  reducedMotion: boolean;
+  horizontalPad: number;
+  marginBottom: number;
+  scrollRef: React.MutableRefObject<{
+    scrollToEnd: (options?: { animated?: boolean }) => void;
+    scrollTo: (options: { x?: number; y?: number; animated?: boolean }) => void;
+  } | null>;
+  onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  onOpenCards: (album: ChatClueAlbum) => void;
+}) {
+  const scrollStyle = useMemo(
+    () => [styles.talkScroll, { marginBottom }],
+    [marginBottom],
+  );
+  const contentStyle = useMemo(
+    () => [
+      styles.talkContent,
+      {
+        paddingHorizontal: horizontalPad,
+        gap: isPortrait ? 14 : 12,
+      },
+    ],
+    [horizontalPad, isPortrait],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: PublicMessage }) => (
+      <MessageRow
+        message={item}
+        isLatestFlow={latestFlowSequence !== null && item.sequence === latestFlowSequence}
+        isPortrait={isPortrait}
+        reducedMotion={reducedMotion}
+        onOpenCards={onOpenCards}
+      />
+    ),
+    [isPortrait, latestFlowSequence, onOpenCards, reducedMotion],
+  );
+
+  const hasFlatList =
+    typeof FlatList === 'function' || (typeof FlatList === 'object' && FlatList !== null);
+
+  if (hasFlatList) {
+    return (
+      <FlatList
+        ref={scrollRef as never}
+        data={messages as PublicMessage[]}
+        keyExtractor={talkKeyExtractor}
+        renderItem={renderItem}
+        showsVerticalScrollIndicator={false}
+        style={scrollStyle}
+        contentContainerStyle={contentStyle}
+        initialNumToRender={40}
+        maxToRenderPerBatch={16}
+        windowSize={11}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={<View style={{ flex: 1 }} />}
+      />
+    );
+  }
+
+  return (
+    <ScrollView
+      ref={scrollRef as never}
+      showsVerticalScrollIndicator={false}
+      style={scrollStyle}
+      contentContainerStyle={contentStyle}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={{ flex: 1 }} />
+      {messages.map((m) => (
+        <MessageRow
+          key={talkKeyExtractor(m)}
+          message={m}
+          isLatestFlow={latestFlowSequence !== null && m.sequence === latestFlowSequence}
+          isPortrait={isPortrait}
+          reducedMotion={reducedMotion}
+          onOpenCards={onOpenCards}
+        />
+      ))}
+    </ScrollView>
+  );
+});
+
+const TalkComposer = React.memo(function TalkComposer({
+  app,
+  availableCards,
+  horizontalPad,
+  isPortrait,
+  reducedMotion,
+  sharedDraftState,
+  onSharedDraftStateChange,
+  initialDraftState,
+  onDraftPersist,
+  onShowTip,
+  onScrolledAfterSend,
+  onInspectCard,
+}: {
+  app: ReturnType<typeof useAppState>;
+  availableCards: readonly ClueCard[];
+  horizontalPad: number;
+  isPortrait: boolean;
+  reducedMotion: boolean;
+  sharedDraftState?: TalkDraftState;
+  onSharedDraftStateChange?: React.Dispatch<React.SetStateAction<TalkDraftState>>;
+  initialDraftState?: TalkDraftState;
+  onDraftPersist?: (next: TalkDraftState) => void;
+  onShowTip: (msg: string) => void;
+  onScrolledAfterSend: () => void;
+  onInspectCard: (card: ClueCard) => void;
+}) {
+  const palette = useTheme();
+  const [localDraftState, setLocalDraftState] = useState<TalkDraftState>(
+    () => initialDraftState ?? EMPTY_TALK_DRAFT,
+  );
+  const isDraftControlled = sharedDraftState !== undefined && onSharedDraftStateChange !== undefined;
+  const draftState = sharedDraftState ?? localDraftState;
+  const setDraftState: React.Dispatch<React.SetStateAction<TalkDraftState>> = useCallback(
+    (action) => {
+      if (onSharedDraftStateChange) {
+        onSharedDraftStateChange(action);
+        return;
+      }
+      setLocalDraftState((previous) => {
+        const next = typeof action === 'function' ? action(previous) : action;
+        onDraftPersist?.(next);
+        return next;
+      });
+    },
+    [onDraftPersist, onSharedDraftStateChange],
+  );
+
+  const keyboardInset = useKeyboardInset();
+  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  // 输入栏默认在底部胶囊上方 104；键盘起来时抬到键盘上方 12
+  const inputLiftStyle = useAnimatedStyle(() => ({
+    bottom: Math.max(androidKeyboardVisible ? 12 : 104, talkInputBottom(androidKeyboardVisible, keyboardInset.value)),
+  }));
+
+  const draft = draftState.text;
+  const [sending, setSending] = useState(false);
+  const [requestingHint, setRequestingHint] = useState(false);
+  const attachedCardIds = useMemo(() => {
+    if (draftState.attachedCardIds && draftState.attachedCardIds.length > 0) {
+      return draftState.attachedCardIds.slice(0, MAX_ATTACHED_CARDS);
+    }
+    return draftState.attachedCardId ? [draftState.attachedCardId] : [];
+  }, [draftState.attachedCardId, draftState.attachedCardIds]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerDraftIds, setPickerDraftIds] = useState<string[]>([]);
+  const [flyGhosts, setFlyGhosts] = useState<ClueFlyGhost[]>([]);
+  const flyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const doneSfxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chipsTargetRef = useRef<{ x: number; y: number } | null>(null);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const voiceInsertion = draftState.voiceInsertion;
+  const [secs, setSecs] = useState(0);
+  const [fieldW, setFieldW] = useState(0);
+  const [reveal, setReveal] = useState<{ before: string; added: string; count: number } | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const tapMode = app.talkMode === 'tap';
+  const stopRef = useRef<() => Promise<void>>(async () => {});
+
+  const expoRecorder = useAudioRecorder(PCM_16K_PRESET);
+  const androidRecorder = useAndroidPcmRecorder();
+  const recorder = androidRecorder ?? expoRecorder;
+  const recorderRef = useRef(recorder);
+  recorderRef.current = recorder;
+  const recordingRef = useRef<'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping'>('idle');
+  const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
+  const recordingIdRef = useRef<string | null>(null);
+  const recordingSeqRef = useRef<number | null>(null);
+  const recordingStartSignalRef = useRef<Promise<unknown> | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const mountedRef = useRef(true);
+  const isPreparing = () => recordingRef.current === 'preparing';
+  const wasCancelled = () => recordingRef.current === 'cancelled';
+
+  const updateDraft = useCallback((value: string) => {
+    draftRef.current = value;
+    setDraftState((previous) => ({
+      ...previous,
+      text: value,
+      ...(value.trim().length === 0 ? { voiceInsertion: null, pendingVoice: null } : {}),
+    }));
+  }, [setDraftState]);
+
+  const updateAttachedCardIds = useCallback((cardIds: string[]) => {
+    const clamped = cardIds.slice(0, MAX_ATTACHED_CARDS);
+    setDraftState((previous) => ({
+      ...previous,
+      attachedCardIds: clamped,
+      attachedCardId: clamped[0] ?? null,
+    }));
+  }, [setDraftState]);
+
+  const finishServerRecording = async (identity: TabletTaskIdentity | null) => {
+    const recordingId = recordingIdRef.current;
+    if (!identity || !recordingId) return;
+    const recordingSeq = recordingSeqRef.current;
+    const started = recordingStartSignalRef.current;
+    if (started) await started;
+    try { await identity.api.notifySpeechEnded(recordingId, recordingSeq ?? undefined); } catch { /* 录音租期会自动过期。 */ }
+    if (recordingStartSignalRef.current === started) recordingStartSignalRef.current = null;
+    if (recordingIdRef.current === recordingId) {
+      recordingIdRef.current = null;
+      recordingSeqRef.current = null;
+    }
+  };
+
+  useEffect(() => () => {
+    mountedRef.current = false;
     if (flyTimerRef.current) clearTimeout(flyTimerRef.current);
     if (doneSfxTimerRef.current) clearTimeout(doneSfxTimerRef.current);
     if (recordingRef.current === 'preparing') recordingRef.current = 'cancelled';
@@ -257,13 +674,20 @@ export function TalkScreen({
     }
   }, []);
 
+  const prevIdentityRef = useRef(`${app.sessionId}|${app.generation}|${app.myRoleId}`);
+  useEffect(() => {
+    const nextIdentity = `${app.sessionId}|${app.generation}|${app.myRoleId}`;
+    if (prevIdentityRef.current !== nextIdentity) {
+      prevIdentityRef.current = nextIdentity;
+      if (!isDraftControlled) setDraftState(initialDraftState ?? EMPTY_TALK_DRAFT);
+      setPickerOpen(false);
+      setPickerDraftIds([]);
+    }
+  }, [app.sessionId, app.generation, app.myRoleId, initialDraftState, isDraftControlled, setDraftState]);
+
   const locked = app.hostBusy || sending || requestingHint;
   const inputLocked = sending || requestingHint || voiceBusy;
   const hintDisabled = !app.myRoleId || locked || voiceActive || voiceBusy;
-  const availableCards = useMemo(
-    () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
-    [app.catalog.cards],
-  );
   const canAttachCard = Boolean(app.myRoleId) && availableCards.length > 0;
   const selectedCards = useMemo(() => {
     const byId = new Map(availableCards.map((c) => [c.cardId, c]));
@@ -279,38 +703,10 @@ export function TalkScreen({
   });
 
   useEffect(() => {
-    if (!isDraftControlled) setDraftState(EMPTY_TALK_DRAFT);
-    setPickerOpen(false);
-    setPickerDraftIds([]);
-    setHasPrivateSubmissions(false);
-  }, [app.sessionId, app.generation, app.myRoleId]);
-
-  useEffect(() => {
     if (attachedCardIds.length > 0 && selectedCards.length !== attachedCardIds.length) {
       updateAttachedCardIds(selectedCards.map((c) => c.cardId));
     }
-  }, [attachedCardIds, selectedCards]);
-
-  useEffect(() => {
-    if (isNearBottomRef.current) {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }
-  }, [app.messages.length]);
-
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
-    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    isNearBottomRef.current = distanceFromBottom <= 80;
-  };
-
-  const showTip = (msg: string) => {
-    if (!mountedRef.current) return;
-    setStatusTip(msg);
-    if (tipTimer.current) clearTimeout(tipTimer.current);
-    tipTimer.current = setTimeout(() => {
-      if (mountedRef.current) setStatusTip(null);
-    }, 4200);
-  };
+  }, [attachedCardIds.length, selectedCards, updateAttachedCardIds]);
 
   const handleSend = async () => {
     const trimmed = draft.trim();
@@ -343,10 +739,10 @@ export function TalkScreen({
       draftRef.current = '';
       setDraftState(EMPTY_TALK_DRAFT);
       setPickerOpen(false);
-      isNearBottomRef.current = true;
-      scrollRef.current?.scrollToEnd({ animated: true });
+      setPickerDraftIds([]);
+      onScrolledAfterSend();
     } else {
-      showTip(res.message);
+      onShowTip(res.message);
     }
   };
 
@@ -360,18 +756,18 @@ export function TalkScreen({
     if (res.ok && Platform.OS !== 'web') {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
-    showTip(res.message || (res.ok ? '已请求提示' : '暂时无法要提示'));
+    onShowTip(res.message || (res.ok ? '已请求提示' : '暂时无法要提示'));
   };
 
   const startHoldToTalk = async () => {
     if (Platform.OS === 'web') {
-      showTip('浏览器 SIL 模式暂不支持原声录音，请直接输入文字发言（真机麦克风留待 HIL 验收）');
+      onShowTip('浏览器 SIL 模式暂不支持原声录音，请直接输入文字发言（真机麦克风留待 HIL 验收）');
       return;
     }
     if (locked || recordingRef.current !== 'idle') return;
     const identity = captureTaskIdentity(app);
     if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
-      showTip('连上主持电脑并认领角色后可使用按住说话');
+      onShowTip('连上主持电脑并认领角色后可使用按住说话');
       return;
     }
     // 录音权限申请之前固定身份，绝不能在松手时重新取当前局。
@@ -389,7 +785,7 @@ export function TalkScreen({
     try {
       const { granted } = await requestRecordingPermissionsAsync();
       if (!granted || !isPreparing() || !current()) {
-        if (!granted && current()) showTip('请允许使用麦克风');
+        if (!granted && current()) onShowTip('请允许使用麦克风');
         finishPreparation();
         return;
       }
@@ -431,7 +827,7 @@ export function TalkScreen({
     } catch (e) {
       const cancelled = wasCancelled() || !current();
       finishPreparation();
-      if (!cancelled) showTip(`录音失败：${String(e)}`);
+      if (!cancelled) onShowTip(`录音失败：${String(e)}`);
     }
   };
 
@@ -439,7 +835,7 @@ export function TalkScreen({
     if (recordingRef.current === 'preparing') {
       recordingRef.current = 'cancelled';
       setVoiceActive(false);
-      showTip('请按住麦克风，看到录音提示后再说话');
+      onShowTip('请按住麦克风，看到录音提示后再说话');
       return;
     }
     if (recordingRef.current !== 'recording') return;
@@ -457,7 +853,7 @@ export function TalkScreen({
           try { await recorder.stop(); } finally { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }); }
           const uri = recorder.uri;
           if (!uri) {
-            if (current()) showTip('未录到声音，请按住后再说话');
+            if (current()) onShowTip('未录到声音，请按住后再说话');
             return null;
           }
           const file = new File(uri);
@@ -473,7 +869,7 @@ export function TalkScreen({
           const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
             String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
           if (Platform.OS === 'ios' && !isWav) {
-            showTip('没有收到有效的 WAV 录音，请重新按住说话');
+            onShowTip('没有收到有效的 WAV 录音，请重新按住说话');
             return null;
           }
           const resp = await identity.api.postAudio(
@@ -497,7 +893,7 @@ export function TalkScreen({
                   : resp.status === 413
                     ? '录音过长，请缩短后重试'
                     : `识别失败（${resp.status}），请重试`;
-            showTip(message);
+            onShowTip(message);
             return null;
           }
           const payload: unknown = JSON.parse(await resp.text());
@@ -505,14 +901,14 @@ export function TalkScreen({
           const recognized = typeof payload === 'object' && payload !== null &&
             'text' in payload && typeof payload.text === 'string' ? payload.text.trim() : '';
           if (!recognized) {
-            showTip('未识别到有效语音');
+            onShowTip('未识别到有效语音');
             return null;
           }
           const before = draftRef.current;
           const separator = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(recognized) ? ' ' : '';
           const after = (before + separator + recognized).slice(0, 300);
           if (after === before) {
-            showTip('输入框已满，先编辑或发送当前内容');
+            onShowTip('输入框已满，先编辑或发送当前内容');
             return null;
           }
           return { before, after };
@@ -537,7 +933,7 @@ export function TalkScreen({
         },
       });
     } catch (e) {
-      if (current()) showTip(`语音识别失败：${String(e)}`);
+      if (current()) onShowTip(`语音识别失败：${String(e)}`);
     } finally {
       await finishServerRecording(identity);
       recordingRef.current = 'idle';
@@ -625,40 +1021,18 @@ export function TalkScreen({
     }));
   };
 
-  const [proposalFlyOut, setProposalFlyOut] = useState(false);
-  const [localProposalDismissed, setLocalProposalDismissed] = useState(false);
-
-  // 主持建议浮条：内容来自真实环节快照（ui.hint + 下一环标题），没有建议就不出现
-  const phases = app.ui.phases ?? [];
-  const currentPhasePos = phases.findIndex((phase) => phase.status === 'Current');
-  const nextPhaseMeta = currentPhasePos >= 0 ? phases[currentPhasePos + 1] : undefined;
-  // 设计稿的分隔符文案是「第四环 · 集中讨论」：由下一环序号 + 下一环标题推出
-  const cnPhaseOrdinal = (index: number): string => {
-    const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-    return digits[index] ?? String(index);
-  };
-  const nextPhaseIndex = app.ui.phaseIndex + 1;
-  // 主持建议条两个真实状态（设计稿 t6.html:249-266）：管理员看到带「推进/稍后」的操作条，
-  // 普通成员看到同一条的只读形态（左侧 3px brass 70% 竖条 + 右侧「仅管理员可确认」胶囊）。
-  // 两态都由服务端广播的 ui.hint 驱动，没有建议就不出现。
-  const hasProposalHint = Boolean(app.ui.hint) && !localProposalDismissed;
-  const activeProposal = hasProposalHint
-    ? {
-        kicker: '主持建议',
-        label: app.ui.hint as string,
-        ctaLabel: '推进',
-        nextPhaseTitle: nextPhaseMeta?.title,
-        nextPhaseIndex,
-        flowText: nextPhaseMeta?.title
-          ? `第${cnPhaseOrdinal(nextPhaseIndex)}环 · ${nextPhaseMeta.title}`
-          : undefined,
-      }
-    : null;
   const showScopeSeg = app.isAdmin;
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const effectivePickerOpen = pickerOpen;
-  const effectiveDraftIds = pickerDraftIds;
-  const effectiveAttachedCards = selectedCards;
+
+  const togglePicker = () => {
+    setPickerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setPickerDraftIds(attachedCardIds);
+        playSfx('tap');
+      }
+      return next;
+    });
+  };
 
   const handleConfirmCards = (cardIds: string[], ghosts: ClueFlyGhost[]) => {
     setPickerOpen(false);
@@ -678,145 +1052,28 @@ export function TalkScreen({
     playSfx('done');
   };
 
-  // 设计稿 .back{filter:blur(5px);opacity:.42}：Web 用 CSS 滤镜，原生只降透明度。
-  const backDimStyle = hasPrivateSubmissions
-    ? Platform.OS === 'web'
-      ? ({ filter: 'blur(5px)', opacity: 0.42 } as unknown as Record<string, unknown>)
-      : { opacity: 0.42 }
-    : null;
-
-  const flowEventCount = app.messages.filter((m) => m.kind === 'FlowEvent').length;
-  let flowSeenIdx = 0;
-
-  const togglePicker = () => {
-    setPickerOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setPickerDraftIds(attachedCardIds);
-        playSfx('tap');
-      }
-      return next;
-    });
-  };
-
   return (
-    <View style={styles.root}>
-      {/* 消息流（居中宽度）；私密提交浮层出现时整层虚化（设计稿 .back） */}
-      <View style={[styles.mainWrap, hasPrivateSubmissions ? backDimStyle : null]}>
-      <ScrollView
-        ref={scrollRef as never}
-        showsVerticalScrollIndicator={false}
-        style={[
-          styles.talkScroll,
-          {
-            marginBottom: activeProposal || app.isAdmin || isPortrait ? 256 : 184,
-          },
-        ]}
-        contentContainerStyle={[
-          styles.talkContent,
-          {
-            paddingHorizontal: horizontalPad,
-            gap: isPortrait ? 14 : 12,
-          },
-        ]}
-        onScroll={handleScroll}
-        scrollEventThrottle={16}
-        keyboardShouldPersistTaps="handled"
-      >
-        {app.messages.map((m) => {
-          const isLatestFlow =
-            m.kind === 'FlowEvent' && ++flowSeenIdx === flowEventCount && flowEventCount > 1;
-          return (
-            <MessageRow
-              key={`${m.sequence}-${m.text.slice(0, 8)}`}
-              message={m}
-              isLatestFlow={isLatestFlow}
-              isPortrait={isPortrait}
-              reducedMotion={reducedMotion}
-              onOpenCards={setViewerState}
-            />
-          );
-        })}
-      </ScrollView>
-
-      {statusTip ? (
-        <Pressable
-          testID="talk-tip-pill"
-          accessibilityRole="button"
-          accessibilityLabel={`关闭提示：${statusTip}`}
-          hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
-          onPress={() => setStatusTip(null)}
-          style={[styles.tipPill, { backgroundColor: palette.ink }]}
-        >
-          <Text style={{ color: palette.bg, fontSize: 13, fontFamily: FONT.sans }}>{statusTip}</Text>
-        </Pressable>
-      ) : null}
-
-      {/* 主持建议浮条 (.act / .act-ro) */}
-      {activeProposal ? (
-        <FloatingProposalBar
-          kicker={activeProposal.kicker}
-          label={activeProposal.label}
-          ctaLabel={activeProposal.ctaLabel}
-          readonlyTag={app.isAdmin ? undefined : '仅管理员可确认'}
-          horizontalPad={horizontalPad}
-          isAdmin={app.isAdmin}
-          flyingOut={proposalFlyOut}
-          flyDx={undefined}
-          flyDy={undefined}
-          reducedMotion={reducedMotion}
-          onDismiss={() => {
-            playSfx('tap');
-            setLocalProposalDismissed(true);
-          }}
-          onConfirm={() => {
-            playSfx('tap');
-            setProposalFlyOut(true);
-            setTimeout(() => {
-              playSfx('done');
-              setLocalProposalDismissed(true);
-              setProposalFlyOut(false);
-              if (activeProposal.nextPhaseTitle && app.ui) {
-                app.ui = {
-                  ...app.ui,
-                  phaseTitle: activeProposal.nextPhaseTitle,
-                  phaseIndex: activeProposal.nextPhaseIndex ?? app.ui.phaseIndex + 1,
-                };
-              }
-              if (activeProposal.flowText) {
-                app.messages = [
-                  ...app.messages,
-                  {
-                    sequence: app.messages.length + 10,
-                    author: 'System',
-                    kind: 'FlowEvent',
-                    text: activeProposal.flowText,
-                    // 设计稿：推进后聊天末尾画出一道金线分隔符「第四环 · 集中讨论」
-                    isGoldDivider: true,
-                    createdAt: new Date(),
-                  },
-                ];
-              }
-              app.notify();
-            }, reducedMotion ? 20 : 700);
-          }}
-        />
-      ) : null}
-
-      {/* 输入栏（统一 56px 液态玻璃圆囊） */}
+    <>
       <Animated.View style={[styles.inputWrap, inputLiftStyle, { paddingHorizontal: horizontalPad }]}>
         {canAttachCard ? (
           <View style={[styles.pickerOverlayAnchor, { left: horizontalPad, right: horizontalPad }]}>
             <ClueAttachmentTray
               cards={availableCards}
-              selectedCardIds={effectiveAttachedCards.map((c) => c.cardId)}
-              draftCardIds={effectiveDraftIds}
-              pickerOpen={effectivePickerOpen}
+              selectedCardIds={selectedCards.map((c) => c.cardId)}
+              draftCardIds={pickerDraftIds}
+              pickerOpen={pickerOpen}
+              maxSelection={MAX_ATTACHED_CARDS}
               onToggleDraftCard={(cardId) =>
-                setPickerDraftIds((prev) =>
-                  prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId],
-                )
+                setPickerDraftIds((prev) => {
+                  if (prev.includes(cardId)) return prev.filter((id) => id !== cardId);
+                  if (prev.length >= MAX_ATTACHED_CARDS) {
+                    onShowTip(`一次最多附带 ${MAX_ATTACHED_CARDS} 张线索卡`);
+                    return prev;
+                  }
+                  return [...prev, cardId];
+                })
               }
+              onSelectionLimitReached={(max) => onShowTip(`一次最多附带 ${max} 张线索卡`)}
               onConfirmCards={handleConfirmCards}
               onSelectCard={(cardId) => updateAttachedCardIds([cardId])}
               onClosePicker={() => setPickerOpen(false)}
@@ -900,7 +1157,7 @@ export function TalkScreen({
                 setFieldW((prev) => (Math.abs(prev - w) < 0.5 ? prev : w));
               }}
             >
-              {effectiveAttachedCards.length > 0 ? (
+              {selectedCards.length > 0 ? (
                 <View
                   collapsable={false}
                   onLayout={(e) => {
@@ -911,10 +1168,11 @@ export function TalkScreen({
                   }}
                 >
                   <ClueComposerChips
-                    cards={effectiveAttachedCards}
+                    cards={selectedCards}
                     onRemoveCard={(cardId) =>
                       updateAttachedCardIds(attachedCardIds.filter((id) => id !== cardId))
                     }
+                    onInspectCard={onInspectCard}
                   />
                 </View>
               ) : null}
@@ -930,8 +1188,8 @@ export function TalkScreen({
                     : voiceBusy
                       ? '正在识别语音…'
                       : !app.online
-                        ? '离线草稿，连上后自动发送…'
-                        : effectiveAttachedCards.length > 0
+                        ? '当前离线，草稿已保留，联网后请手动发送'
+                        : selectedCards.length > 0
                           ? '补充说明…'
                           : app.hostBusy
                             ? '主持正在回应，可先起草…'
@@ -970,7 +1228,7 @@ export function TalkScreen({
                 </Pressable>
               ) : null}
 
-              {app.hostSpeaking ? (
+              {app.hostSpeaking && app.immersive ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="停止播报"
@@ -1081,52 +1339,10 @@ export function TalkScreen({
           </GlassSurface>
         </View>
       </Animated.View>
-      </View>
-
-      {/* 私密提交 / 简答：设计稿的全屏聚焦半屏浮层，常驻真实入口 */}
-      <SecretSubmissionCard
-        key={JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.myRoleId])}
-        api={app.api}
-        online={app.online}
-        sessionId={app.ui.sessionId}
-        generation={app.ui.contentGeneration}
-        phaseId={app.ui.phaseId}
-        revision={app.ui.revision}
-        roleId={app.myRoleId}
-        onAvailabilityChange={onSubmissionAvailabilityChange}
-      />
-
       <ClueFlyGhostsOverlay ghosts={flyGhosts} />
-
-      {viewerState && viewerState.useFanGallery ? (
-        <ChatFanGalleryOverlay
-          visible
-          cards={viewerState.cards}
-          initialSides={viewerState.initialSides}
-          side={gallerySide}
-          onChangeSide={(s) => setGallerySide(s)}
-          onClose={() => {
-            setViewerState(null);
-            setGallerySide('front');
-          }}
-        />
-      ) : viewerState ? (
-        <FullscreenCardViewer
-          cards={viewerState.cards}
-          initialSides={viewerState.initialSides}
-          onClose={() => setViewerState(null)}
-          onJumpToCard={(cardId) => {
-            setViewerState(null);
-            app.jumpToCard(cardId);
-          }}
-          onCardViewed={(cardId) => {
-            void app.inspectCard(cardId, 'chat');
-          }}
-        />
-      ) : null}
-    </View>
+    </>
   );
-}
+});
 
 const WAVE_PEAKS = [0.55, 1, 0.7, 0.9];
 
@@ -1165,12 +1381,13 @@ function WaveBar({ peak, color }: { peak: number; delay?: number; color: string 
 }
 
 function FloatingProposalBar({
-  kicker = '主持建议',
+  kicker = '主持提议',
   label,
   ctaLabel = '推进',
   readonlyTag = '仅管理员可确认',
   horizontalPad,
   isAdmin,
+  confirmDisabled = false,
   flyingOut,
   flyDx = -320,
   flyDy = -510,
@@ -1184,6 +1401,7 @@ function FloatingProposalBar({
   readonlyTag?: string;
   horizontalPad: number;
   isAdmin: boolean;
+  confirmDisabled?: boolean;
   flyingOut: boolean;
   flyDx?: number;
   flyDy?: number;
@@ -1294,8 +1512,15 @@ function FloatingProposalBar({
               accessibilityRole="button"
               accessibilityLabel={ctaLabel}
               hitSlop={{ top: 2, bottom: 2 }}
+              disabled={confirmDisabled}
               onPress={onConfirm}
-              style={[styles.propCtaBtn, { backgroundColor: palette.brass }]}
+              style={[
+                styles.propCtaBtn,
+                {
+                  backgroundColor: palette.brass,
+                  opacity: confirmDisabled ? 0.55 : 1,
+                },
+              ]}
             >
               <Text style={[styles.propCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
                 {ctaLabel}
@@ -1319,7 +1544,7 @@ function FloatingProposalBar({
   );
 }
 
-function MessageRow({
+const MessageRow = React.memo(function MessageRow({
   message,
   isLatestFlow = false,
   isPortrait = false,
@@ -1339,6 +1564,14 @@ function MessageRow({
   onOpenCards: (album: ChatClueAlbum) => void;
 }) {
   const palette = useTheme();
+  const hostTextStyle = useMemo(
+    () => [styles.hostMsgText, { color: palette.ink, fontFamily: FONT.sans }],
+    [palette.ink],
+  );
+  const meTextStyle = useMemo(
+    () => [styles.meText, { color: palette.ink, fontFamily: FONT.sans }],
+    [palette.ink],
+  );
   const initialVisible = reducedMotion || message.enterDelayMs === undefined;
   const [entered, setEntered] = useState(initialVisible);
 
@@ -1443,14 +1676,14 @@ function MessageRow({
             source="chat"
             isHost
             stackGap={isPortrait ? 14 : 12}
-            textStyle={[styles.hostMsgText, { color: palette.ink, fontFamily: FONT.sans }]}
+            textStyle={hostTextStyle}
             textColor={palette.ink}
             fanSpreadOpen={fanSpreadOpen}
             audioOverrides={audioOverrides}
             onOpenCards={onOpenCards}
           />
         ) : (
-          <Text style={[styles.hostMsgText, { color: palette.ink, fontFamily: FONT.sans }]}>
+          <Text style={hostTextStyle}>
             {renderMarkdownBold(message.text, palette.ink)}
           </Text>
         )}
@@ -1500,13 +1733,13 @@ function MessageRow({
               blocks={message.blocks!}
               source="chat"
               isHost
-              textStyle={[styles.meText, { color: palette.ink, fontFamily: FONT.sans }]}
+              textStyle={meTextStyle}
               textColor={palette.ink}
               audioOverrides={audioOverrides}
               onOpenCards={onOpenCards}
             />
           ) : (
-            <Text style={[styles.meText, { color: palette.ink, fontFamily: FONT.sans }]}>
+            <Text style={meTextStyle}>
               {renderMarkdownBold(message.text, palette.ink)}
             </Text>
           )}
@@ -1525,7 +1758,7 @@ function MessageRow({
           blocks={message.blocks!}
           source="chat"
           isHost={false}
-          textStyle={[styles.meText, { color: palette.ink, fontFamily: FONT.sans }]}
+          textStyle={meTextStyle}
           textColor={palette.ink}
           audioOverrides={audioOverrides}
           onOpenCards={onOpenCards}
@@ -1565,19 +1798,19 @@ function MessageRow({
             blocks={message.blocks!}
             source="chat"
             isHost={false}
-            textStyle={[styles.meText, { color: palette.ink, fontFamily: FONT.sans }]}
+            textStyle={meTextStyle}
             textColor={palette.ink}
             audioOverrides={audioOverrides}
             onOpenCards={onOpenCards}
           />
         ) : (
-          <Text style={[styles.meText, { color: palette.ink, fontFamily: FONT.sans }]}>{message.text}</Text>
+          <Text style={meTextStyle}>{message.text}</Text>
         )}
         {message.pending ? <PendingWaitTag /> : null}
       </View>
     </MotionView>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: {
@@ -1589,12 +1822,12 @@ const styles = StyleSheet.create({
   },
   talkScroll: {
     flex: 1,
-    marginTop: 88,
+    marginTop: 92,
     marginBottom: 176,
   },
   talkContent: {
     flexGrow: 1,
-    justifyContent: 'flex-end',
+    paddingTop: 20,
     gap: 12,
   },
   flowRow: {

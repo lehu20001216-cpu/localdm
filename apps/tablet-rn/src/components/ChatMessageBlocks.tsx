@@ -22,7 +22,7 @@ import { withAlpha } from './chatPalette';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
 import { renderMarkdownBold } from './markdownText';
-import { useAppState } from '../data/AppStateContext';
+import { useAppStateRef, useAppSelector } from '../data/useAppSelector';
 import { resolveImageSource } from '../data/fakeAssets';
 import {
   type ActionCardChatBlock,
@@ -202,7 +202,7 @@ function AudioClipCard({
   barSeedIndex?: number;
   demoOverride?: { playing?: boolean; fraction?: number };
 }) {
-  const app = useAppState();
+  const api = useAppSelector((app) => app.api);
   const palette = useTheme();
   const isPrivate = Boolean(block.isPrivate ?? block.targetRoleId);
   const deliveryParameter = Boolean(block.targetRoleId) && deliveryId !== undefined
@@ -212,8 +212,8 @@ function AudioClipCard({
     ? `${block.url}${block.url.includes('?') ? '&' : '?'}${deliveryParameter}`
     : block.url;
   const source = useMemo(
-    () => (app.api ? app.api.audioSource(audioUrl) : audioUrl),
-    [app.api, audioUrl],
+    () => (api ? api.audioSource(audioUrl) : audioUrl),
+    [api, audioUrl],
   );
   const reported = useRef(false);
   const reporting = useRef(false);
@@ -230,7 +230,6 @@ function AudioClipCard({
 
   const reportPlayed = useCallback(async () => {
     if (reported.current || reporting.current) return;
-    const api = app.api;
     if (!api) {
       setReportFailed(true);
       return;
@@ -250,7 +249,7 @@ function AudioClipCard({
       reporting.current = false;
       setReportingView(false);
     }
-  }, [app.api, block.cueId, deliveryParameter]);
+  }, [api, block.cueId, deliveryParameter]);
 
   const onPlaybackFinished = useCallback(() => {
     void reportPlayed();
@@ -282,7 +281,7 @@ function AudioClipCard({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="重新发送收听回执"
-            disabled={reportingView || !app.api}
+            disabled={reportingView || !api}
             onPress={() => void reportPlayed()}
           >
             <Text style={[styles.audioRetry, { color: palette.brass }]}>
@@ -371,7 +370,7 @@ function FanCardSheet({
   );
 }
 
-function ClueCardGalleryBlock({
+const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
   refs,
   layout,
   source,
@@ -388,7 +387,9 @@ function ClueCardGalleryBlock({
   onOpenCards: ChatMessageBlocksProps['onOpenCards'];
   onOpenPhotoViewer?: ChatMessageBlocksProps['onOpenPhotoViewer'];
 }) {
-  const app = useAppState();
+  const app = useAppStateRef();
+  const catalogCards = useAppSelector((s) => s.catalog.cards);
+  const nightMode = useAppSelector((s) => s.night);
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
   const [hovered, setHovered] = useState(false);
@@ -401,7 +402,7 @@ function ClueCardGalleryBlock({
   const spread = fanSpreadOpen || hovered || pressed;
 
   const items = useMemo<ResolvedCardItem[]>(() => {
-    const available = new Map(app.catalog.cards.filter((card) => card.isAvailable).map((card) => [card.cardId, card]));
+    const available = new Map(catalogCards.filter((card) => card.isAvailable).map((card) => [card.cardId, card]));
     const out: ResolvedCardItem[] = [];
     const seen = new Set<string>();
     for (const ref of refs) {
@@ -491,7 +492,7 @@ function ClueCardGalleryBlock({
     return (
       <NightFilterImage
         source={imgSrc}
-        nightMode={app.night}
+        nightMode={nightMode}
         contentFit={fit}
         style={StyleSheet.absoluteFill}
       />
@@ -569,7 +570,7 @@ function ClueCardGalleryBlock({
               {imgSrc && !app.showDemoMode ? (
                 <NightFilterImage
                   source={imgSrc}
-                  nightMode={app.night}
+                  nightMode={nightMode}
                   contentFit="cover"
                   style={StyleSheet.absoluteFill}
                 />
@@ -621,7 +622,7 @@ function ClueCardGalleryBlock({
             ) : (
               <NightFilterImage
                 source={thumbSrc}
-                nightMode={app.night}
+                nightMode={nightMode}
                 contentFit="cover"
                 style={StyleSheet.absoluteFill}
               />
@@ -695,14 +696,15 @@ function ClueCardGalleryBlock({
       </Text>
     </Pressable>
   );
-}
+});
 
-function EntityLinkChip({ block }: { block: EntityLinkChatBlock }) {
-  const app = useAppState();
+const EntityLinkChip = React.memo(function EntityLinkChip({ block }: { block: EntityLinkChatBlock }) {
+  const app = useAppStateRef();
+  const myRoleId = useAppSelector((s) => s.myRoleId);
   const palette = useTheme();
 
   const isForeignRolePage =
-    block.targetType === 'role_page' && Boolean(app.myRoleId) && block.targetId !== app.myRoleId;
+    block.targetType === 'role_page' && Boolean(myRoleId) && block.targetId !== myRoleId;
 
   const displayLabel =
     block.page && !block.label.includes(String(block.page))
@@ -743,23 +745,39 @@ function EntityLinkChip({ block }: { block: EntityLinkChatBlock }) {
       </Text>
     </Pressable>
   );
-}
+});
 
 function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
-  const app = useAppState();
+  const app = useAppStateRef();
+  const actionState = useAppSelector(
+    (s) => ({
+      isDemoOffline: s.api == null,
+      online: s.online,
+      hostBusy: s.hostBusy,
+      isAdmin: s.isAdmin,
+      confirmCorrection: Boolean(s.ui?.hostActions?.confirmCorrection),
+      dismissCorrection: Boolean(s.ui?.hostActions?.dismissCorrection),
+    }),
+    (a, b) =>
+      a.isDemoOffline === b.isDemoOffline &&
+      a.online === b.online &&
+      a.hostBusy === b.hostBusy &&
+      a.isAdmin === b.isAdmin &&
+      a.confirmCorrection === b.confirmCorrection &&
+      a.dismissCorrection === b.dismissCorrection,
+  );
   const palette = useTheme();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [demoHandled, setDemoHandled] = useState<'confirmed' | 'dismissed' | null>(null);
 
-  const isDemoOffline = app.api == null;
-  const hostActions = app.ui?.hostActions;
+  const isDemoOffline = actionState.isDemoOffline;
   const canConfirm = isDemoOffline
     ? demoHandled === null
-    : Boolean(app.online && !app.hostBusy && hostActions?.confirmCorrection);
+    : Boolean(actionState.online && !actionState.hostBusy && actionState.confirmCorrection);
   const canDismiss = isDemoOffline
     ? demoHandled === null
-    : Boolean(app.online && !app.hostBusy && hostActions?.dismissCorrection);
+    : Boolean(actionState.online && !actionState.hostBusy && actionState.dismissCorrection);
 
   const runAction = async (kind: 'confirm-correction' | 'dismiss-correction') => {
     if (busy) return;
@@ -795,14 +813,14 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
         <View style={[styles.actionBadge, { backgroundColor: palette.brass }]}>
           <Text style={[styles.actionBadgeText, { color: palette.on }]}>主持提议</Text>
         </View>
-        {!app.isAdmin ? (
+        {!actionState.isAdmin ? (
           <Text style={[styles.actionReadonly, { color: palette.ink3 }]}>仅管理员可确认</Text>
         ) : null}
       </View>
 
       <Text style={[styles.actionLabel, { color: palette.ink }]}>{block.label}</Text>
 
-      {app.isAdmin ? (
+      {actionState.isAdmin ? (
         <View style={styles.actionButtons}>
           <Pressable
             accessibilityRole="button"

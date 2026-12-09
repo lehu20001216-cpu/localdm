@@ -83,7 +83,8 @@ jest.mock('react-native', () => {
         style: { height, width },
       }, children);
     },
-    Text: block,
+    Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+      React.createElement('div', { 'data-testid': testID }, children),
     ScrollView,
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
     Pressable: ({ children, onPress, onPressIn, onPressOut, disabled, accessibilityRole, accessibilityLabel, accessibilityState, hitSlop, testID }: {
@@ -94,7 +95,7 @@ jest.mock('react-native', () => {
       disabled?: boolean;
       accessibilityRole?: string;
       accessibilityLabel?: string;
-      accessibilityState?: { selected?: boolean; checked?: boolean; disabled?: boolean };
+      accessibilityState?: { selected?: boolean; checked?: boolean; disabled?: boolean; expanded?: boolean };
       hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
       testID?: string;
     }) => React.createElement('button', {
@@ -107,6 +108,7 @@ jest.mock('react-native', () => {
       'aria-selected': accessibilityState?.selected,
       'aria-checked': accessibilityState?.checked,
       'aria-disabled': accessibilityState?.disabled,
+      'aria-expanded': accessibilityState?.expanded,
       'data-testid': testID,
       'data-hitslop': hitSlop !== undefined ? JSON.stringify(hitSlop) : undefined,
     }, children),
@@ -280,6 +282,7 @@ test.each([
   mockApp.isAdmin = true;
   mockApp.ui.controls.push({ kind, label, visible: true, enabled: true });
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  await act(async () => button('终局与高危操作').click());
   const row = button(label);
   await act(async () => {
     pointer(row, 'pointerdown');
@@ -306,6 +309,7 @@ test('公开真相走 warn 按住确认，按满才执行', async () => {
   mockApp.isAdmin = true;
   mockApp.ui.controls.push({ kind: 'Reveal', label: '公开真相', visible: true, enabled: true });
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  await act(async () => button('终局与高危操作').click());
   await act(async () => button('公开真相').click());
   expect(container.textContent).toContain('全桌会一起看到');
   const holdBtn = button('按住公开');
@@ -330,16 +334,17 @@ test('暂停 / 继续走轻量切换确认', async () => {
 });
 
 test.each([
-  ['重播上一句', '确认', 'replay', undefined],
-  ['结束本局，回到大厅', '结束本局', 'end', undefined],
-  ['重新开始', '重新开始', 'restart', undefined],
-])('管理员可二次确认「%s」', async (label, confirm, action, target) => {
+  ['主持快捷指令', '重播上一句', '确认', 'replay', undefined],
+  ['终局与高危操作', '结束本局，回到大厅', '结束本局', 'end', undefined],
+  ['终局与高危操作', '重新开始', '重新开始', 'restart', undefined],
+])('管理员可二次确认「%s」中的「%s」', async (groupLabel, label, confirm, action, target) => {
   mockApp.isAdmin = true;
   mockApp.ui.hostActions = {
     opening: false, askStatus: false, askRules: false, replay: true,
     confirmCorrection: false, dismissCorrection: false, correctionId: null, correctionText: null,
   };
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  await act(async () => button(groupLabel).click());
   await act(async () => button(label).click());
   expect(mockApp.adminAction).not.toHaveBeenCalled();
   const confirmButton = Array.from(container.querySelectorAll('button')).findLast(
@@ -369,6 +374,7 @@ test('管理员授权在面板里只留一行，点开设备弹层（逐台授�
 test('切换剧本先确认，再从列表选择目标剧本', async () => {
   mockApp.isAdmin = true;
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  await act(async () => button('终局与高危操作').click());
   await act(async () => button('切换剧本').click());
   expect(mockApp.fetchPackages).not.toHaveBeenCalled();
   await act(async () => button('选择剧本').click());
@@ -424,4 +430,58 @@ test('PhaseSheet 分页胶囊与 t7s5 分段器具备 ≥44pt 垂直热区与完
   expect(segAdvanceBtn.getAttribute('aria-label')).toBe('推进环节');
   const segSlop = JSON.parse(segAdvanceBtn.getAttribute('data-hitslop')!) as { top: number; bottom: number };
   expect(32 + segSlop.top + segSlop.bottom).toBeGreaterThanOrEqual(44);
+});
+
+test('UI-10：控场页首屏仅展开高频主动作，低频指令与高危操作默认折叠', async () => {
+  mockApp.isAdmin = true;
+  mockApp.ui.controls.push({ kind: 'ReleaseMaterials', label: '发材料', visible: true, enabled: true });
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+
+  expect(container.querySelector('[data-testid="phase-ctrl-Advance"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="phase-ctrl-ReleaseMaterials"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="phase-ctrl-opening"]')).toBeNull();
+  expect(container.querySelector('[data-testid="phase-ctrl-end"]')).toBeNull();
+
+  expect(button('主持快捷指令').getAttribute('aria-expanded')).toBe('false');
+  expect(button('终局与高危操作').getAttribute('aria-expanded')).toBe('false');
+
+  await act(async () => button('主持快捷指令').click());
+  expect(button('主持快捷指令').getAttribute('aria-expanded')).toBe('true');
+  expect(container.querySelector('[data-testid="phase-ctrl-opening"]')).not.toBeNull();
+
+  await act(async () => button('终局与高危操作').click());
+  expect(button('终局与高危操作').getAttribute('aria-expanded')).toBe('true');
+  expect(container.querySelector('[data-testid="phase-ctrl-end"]')).not.toBeNull();
+});
+
+test('UI-03：t7 二次确认失败时不乐观翻转状态并保留弹窗显示错误', async () => {
+  mockApp.isAdmin = true;
+  mockApp.ui.controls.push({ kind: 'PauseResume', label: '暂停 / 继续', visible: true, enabled: true });
+  mockApp.executeFlow = jest
+    .fn()
+    .mockResolvedValueOnce({ ok: false, message: '版本冲突（409）' })
+    .mockResolvedValueOnce({ ok: false, message: '网络超时' })
+    .mockResolvedValueOnce({ ok: true, message: '' });
+
+  await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+
+  // 推进失败：保持「确认推进」不变成「已推进」，并展示错误
+  await act(async () => button('进入下一环').click());
+  await act(async () => button('确认推进').click());
+  expect(container.querySelector('[data-testid="t7-confirm-error"]')?.textContent).toContain('版本冲突（409）');
+  expect(container.textContent).toContain('确认推进');
+  expect(container.textContent).not.toContain('已推进');
+
+  // 暂停失败：保持「暂停本局」不翻转成「继续本局」，并展示错误
+  await act(async () => button('取消').click());
+  await act(async () => button('暂停 / 继续').click());
+  await act(async () => button('暂停本局').click());
+  expect(container.querySelector('[data-testid="t7-confirm-error"]')?.textContent).toContain('网络超时');
+  expect(container.textContent).toContain('暂停本局');
+  expect(container.textContent).not.toContain('已暂停 · 全桌不可操作');
+
+  // 重试成功：才翻转为「继续本局」并清掉错误
+  await act(async () => button('暂停本局').click());
+  expect(container.querySelector('[data-testid="t7-confirm-error"]')).toBeNull();
+  expect(container.textContent).toContain('继续本局');
 });

@@ -19,17 +19,20 @@ let customSha256: ((data: Uint8Array | string) => Promise<string>) | null = null
 let customReaderCacheStorageFactory: ((dir: string) => ReaderCacheStorage) | null = null;
 let customExpoFileSystem: typeof import('expo-file-system') | null = null;
 let customAvailableDiskSpace: (() => number | null) | null = null;
+let customRetryDelaysMs: readonly number[] | null = null;
 
 export function setReaderCacheTestAdapters(opts: {
   sha256?: (data: Uint8Array | string) => Promise<string>;
   storageFactory?: (dir: string) => ReaderCacheStorage;
   expoFileSystem?: typeof import('expo-file-system');
   availableDiskSpace?: () => number | null;
+  retryDelaysMs?: readonly number[];
 } | null): void {
   customSha256 = opts?.sha256 ?? null;
   customReaderCacheStorageFactory = opts?.storageFactory ?? null;
   customExpoFileSystem = opts?.expoFileSystem ?? null;
   customAvailableDiskSpace = opts?.availableDiskSpace ?? null;
+  customRetryDelaysMs = opts?.retryDelaysMs ?? null;
 }
 
 export function getAvailableDiskSpace(): number | null {
@@ -294,6 +297,7 @@ export class OfflineReaderCache {
   lastError: string | null = null;
   private snapshotOperations: Promise<void> = Promise.resolve();
   private resourceOperations: Promise<void> = Promise.resolve();
+  private activeRetryCancel: (() => void) | null = null;
 
   private recordVerified(path: string, bytes: Uint8Array): void {
     this.verifiedSizes.set(path, bytes.length);
@@ -463,11 +467,27 @@ export class OfflineReaderCache {
   ): Promise<void> {
     const reuse = options?.reuse ?? true;
     const epoch = ++this.epoch;
+    const sameScope = this.scope !== null && this.scope.identity === scope.identity;
     this.scope = scope;
     this.allowed = new Set(allowed);
-    this.verifiedSizes.clear();
-    this.verifiedBytes.clear();
-    this.resolvedKeys.clear();
+    if (!reuse || !sameScope) {
+      this.verifiedSizes.clear();
+      this.verifiedBytes.clear();
+      this.resolvedKeys.clear();
+    } else {
+      for (const existingPath of Array.from(this.verifiedSizes.keys())) {
+        if (!this.allowed.has(existingPath)) {
+          this.verifiedSizes.delete(existingPath);
+          this.verifiedBytes.delete(existingPath);
+          this.resolvedKeys.delete(existingPath);
+        }
+      }
+      for (const existingPath of Array.from(this.resolvedKeys.keys())) {
+        if (!this.allowed.has(existingPath)) {
+          this.resolvedKeys.delete(existingPath);
+        }
+      }
+    }
     this._busy = false;
     this.lastError = null;
     if (!reuse) return;
@@ -476,6 +496,9 @@ export class OfflineReaderCache {
       await this.resourceOperations;
       if (epoch !== this.epoch) return;
       for (const path of this.allowed) {
+        if (sameScope && this.verifiedSizes.has(path) && this.resolvedKeys.has(path)) {
+          continue;
+        }
         try {
           const hashedKey = await scope.key(path);
           if (epoch !== this.epoch) return;
@@ -504,8 +527,16 @@ export class OfflineReaderCache {
   }
 
   async removePaths(scope: ReaderCacheScope, paths: Iterable<string>): Promise<void> {
+    const pathList = Array.from(paths);
+    if (this.scope?.identity === scope.identity) {
+      for (const path of pathList) {
+        this.verifiedSizes.delete(path);
+        this.verifiedBytes.delete(path);
+        this.resolvedKeys.delete(path);
+      }
+    }
     const operation = this.resourceOperations.then(async () => {
-      for (const path of paths) await this.store.remove(await scope.key(path));
+      for (const path of pathList) await this.store.remove(await scope.key(path));
     });
     this.resourceOperations = operation.then(() => {}, () => {});
     await operation;
@@ -523,6 +554,7 @@ export class OfflineReaderCache {
 
   invalidate(): void {
     ++this.epoch;
+    this.activeRetryCancel?.();
     this.scope = null;
     this.allowed = new Set();
     this.verifiedSizes.clear();
@@ -534,6 +566,7 @@ export class OfflineReaderCache {
 
   cancel(): void {
     ++this.epoch;
+    this.activeRetryCancel?.();
     this._busy = false;
   }
 
@@ -563,7 +596,16 @@ export class OfflineReaderCache {
           } catch (err) {
             fetchError = err;
             if (attempt < 2) {
-              await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 500 : 1500));
+              const delayMs = customRetryDelaysMs?.[attempt] ?? (attempt === 0 ? 500 : 1500);
+              await new Promise<void>((resolve) => {
+                const cancelSleep = () => {
+                  clearTimeout(timer);
+                  if (this.activeRetryCancel === cancelSleep) this.activeRetryCancel = null;
+                  resolve();
+                };
+                const timer = setTimeout(cancelSleep, delayMs);
+                this.activeRetryCancel = cancelSleep;
+              });
             }
           }
         }

@@ -43,6 +43,30 @@ export type FetchLike = (
   },
 ) => Promise<HttpResponseLike>;
 
+export interface JitterBackoffOptions {
+  attempt: number;
+  baseMs: number;
+  maxMs: number;
+  rng?: () => number;
+}
+
+/**
+ * 计算带随机抖动（[0.7, 1.3] 乘子）的指数退避毫秒数，避免多台平板同刻重连产生惊群效应。
+ */
+export function computeJitteredBackoffMs({
+  attempt,
+  baseMs,
+  maxMs,
+  rng = Math.random,
+}: JitterBackoffOptions): number {
+  const safeAttempt = Math.max(1, Math.trunc(attempt));
+  const raw = Math.min(maxMs, baseMs * Math.pow(2, safeAttempt - 1));
+  const sample = rng();
+  const unit = Number.isFinite(sample) ? Math.min(1, Math.max(0, sample)) : 0.5;
+  const factor = 0.7 + 0.6 * unit;
+  return Math.max(1, Math.round(raw * factor));
+}
+
 export class TabletApiError extends Error {
   constructor(
     public readonly kind: LinkFailure,
@@ -180,6 +204,11 @@ export interface CardInspectContext {
   generation?: number;
 }
 
+export type ConditionalJsonResult<T> =
+  | { status: 'ok'; data: T; etag: string | null }
+  | { status: 'notModified'; etag: string | null }
+  | { status: 'error'; httpStatus: number };
+
 export class TabletApi implements TabletSubmissionClient {
   readonly base: string;
   readonly device: string;
@@ -187,6 +216,7 @@ export class TabletApi implements TabletSubmissionClient {
   private readonly fetchImpl: FetchLike;
   private closed = false;
   private readonly controllers = new Set<AbortController>();
+  private readonly etags = new Map<string, string>();
 
   constructor(
     base: string,
@@ -277,15 +307,31 @@ export class TabletApi implements TabletSubmissionClient {
       headers?: Record<string, string>;
       body?: string | Uint8Array;
       timeoutMs?: number;
+      signal?: AbortSignal;
     },
   ): Promise<HttpResponseLike> {
     if (this.closed) {
       throw new TabletApiError('other', 'client closed');
     }
+    if (options?.signal?.aborted) {
+      const abortErr = new Error('request aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     const controller = new AbortController();
     this.controllers.add(controller);
     const timeoutMs = options?.timeoutMs ?? 6000;
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    let externallyAborted = false;
+    const onExternalAbort = () => {
+      externallyAborted = true;
+      controller.abort();
+    };
+    options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     try {
       return await this.fetchImpl(this.resolve(path), {
         method,
@@ -294,18 +340,37 @@ export class TabletApi implements TabletSubmissionClient {
         signal: controller.signal,
       });
     } catch (err) {
-      if (controller.signal.aborted) {
+      if (externallyAborted) {
+        const abortErr = new Error('request aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      if (timedOut || controller.signal.aborted) {
         throw new TabletApiError('timeout', 'request timed out');
       }
       throw err;
     } finally {
       clearTimeout(timer);
+      options?.signal?.removeEventListener('abort', onExternalAbort);
       this.controllers.delete(controller);
     }
   }
 
-  async get(path: string, timeoutMs = 6000): Promise<HttpResponseLike> {
-    return this.request('GET', path, { timeoutMs });
+  clearEtags(): void {
+    this.etags.clear();
+  }
+
+  async get(
+    path: string,
+    timeoutMs = 6000,
+    headers?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<HttpResponseLike> {
+    return this.request('GET', path, { timeoutMs, headers, signal });
+  }
+
+  async ping(timeoutMs = 3000, signal?: AbortSignal): Promise<HttpResponseLike> {
+    return this.request('GET', '/tablet/ping', { timeoutMs, signal });
   }
 
   async post(path: string, body?: unknown, timeoutMs?: number): Promise<HttpResponseLike> {
@@ -403,6 +468,33 @@ export class TabletApi implements TabletSubmissionClient {
     return JSON.parse(text) as T;
   }
 
+  async jsonConditional<T = Record<string, unknown>>(path: string): Promise<ConditionalJsonResult<T>> {
+    const cachedEtag = this.etags.get(path);
+    const response = await this.get(
+      path,
+      6000,
+      cachedEtag ? { 'If-None-Match': cachedEtag } : undefined,
+    );
+    const responseEtag = response.headers.get('etag') ?? response.headers.get('ETag');
+    if (response.status === 304) {
+      if (responseEtag && responseEtag.length > 0) {
+        this.etags.set(path, responseEtag);
+      }
+      return { status: 'notModified', etag: responseEtag ?? cachedEtag ?? null };
+    }
+    if (response.status !== 200) {
+      return { status: 'error', httpStatus: response.status };
+    }
+    const text = await response.text();
+    const data = JSON.parse(text) as T;
+    if (responseEtag && responseEtag.length > 0) {
+      this.etags.set(path, responseEtag);
+    } else {
+      this.etags.delete(path);
+    }
+    return { status: 'ok', data, etag: responseEtag };
+  }
+
   private async readJson(response: HttpResponseLike): Promise<unknown> {
     try {
       const parsed: unknown = JSON.parse(await response.text());
@@ -412,8 +504,8 @@ export class TabletApi implements TabletSubmissionClient {
     }
   }
 
-  async imageBytes(path: string): Promise<Uint8Array | null> {
-    const response = await this.get(path, 30000);
+  async imageBytes(path: string, options?: { signal?: AbortSignal }): Promise<Uint8Array | null> {
+    const response = await this.get(path, 30000, undefined, options?.signal);
     const type = response.headers.get('content-type') ?? '';
     if (response.status !== 200) {
       throw new TabletApiError('other', `HTTP ${response.status}`);
@@ -428,8 +520,8 @@ export class TabletApi implements TabletSubmissionClient {
     return new Uint8Array(buf);
   }
 
-  async contentLength(path: string): Promise<number | null> {
-    const response = await this.request('HEAD', path, { timeoutMs: 8000 });
+  async contentLength(path: string, options?: { signal?: AbortSignal }): Promise<number | null> {
+    const response = await this.request('HEAD', path, { timeoutMs: 8000, signal: options?.signal });
     if (response.status !== 200) return null;
     const raw = response.headers.get('content-length');
     if (!raw) return null;

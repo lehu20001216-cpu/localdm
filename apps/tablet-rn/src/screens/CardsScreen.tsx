@@ -3,7 +3,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -36,7 +36,7 @@ import { NightFilterImage } from '../components/NightFilterImage';
 import { SingleSideCardCover } from '../components/SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
-import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
+import { cardImageSource, isCardFaceVisible, prefetchCardImages } from '../data/pageImages';
 import { cardFrontAspectRatio, type ClueCard } from '../data/models';
 import { getPref, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
@@ -314,15 +314,12 @@ export function CardsScreen() {
     }
   }, [selectedIndex, grid, position]);
   useEffect(() => {
-    if (selectedIndex < 0) return;
-    const sources = visibleCards
-      .slice(Math.max(0, selectedIndex - 4), Math.min(visibleCards.length, selectedIndex + 5))
-      .map((card) => cardImageSource(app, card.cardId, 'front'))
-      .filter((source) => source.kind === 'uri' && source.uri);
-    const uris = sources.map((source) => source.uri!);
-    const headers = sources.find((source) => source.headers)?.headers;
-    if (uris.length) void Image.prefetch(uris, { cachePolicy: 'memory-disk', ...(headers ? { headers } : {}) });
-  }, [selectedIndex, visibleCards, app]);
+    if (selectedIndex < 0 || typeof prefetchCardImages !== 'function') return;
+    const targets = visibleCards
+      .slice(Math.max(0, selectedIndex - 2), Math.min(visibleCards.length, selectedIndex + 3))
+      .map((card) => ({ cardId: card.cardId, side: 'front' as const }));
+    return prefetchCardImages(app, targets, { scope: 'cards:wall' });
+  }, [selectedIndex, visibleCards, app, app.online, app.networkImageVersion]);
   useEffect(() => {
     const c = visibleCards[selectedIndex];
     if (!c || grid) return;
@@ -450,11 +447,20 @@ export function CardsScreen() {
     return root && cell ? { x: cell.x - root.x, y: cell.y - root.y, w: cell.w, h: cell.h } : null;
   };
 
-  const openFocus = async (card: ClueCard) => {
+  const openFocus = useCallback(async (card: ClueCard) => {
     const from = await getCellRect(card.cardId);
     setSelectedId(card.cardId);
     setFocus({ from });
-  };
+  }, []);
+  const openFocusRef = useRef(openFocus);
+  openFocusRef.current = openFocus;
+  const handleGridCardPress = useCallback((card: ClueCard) => {
+    void openFocusRef.current(card);
+  }, []);
+  const registerGridCellRef = useCallback((cardId: string, node: ViewRef | null) => {
+    if (node) cellRefs.current.set(cardId, node);
+    else cellRefs.current.delete(cardId);
+  }, []);
   // 焦点层在 Shell 的胶囊导航之下渲染，借沉浸模式收起顶/底 chrome
   const focusOpen = focus !== null;
   useEffect(() => {
@@ -771,74 +777,24 @@ export function CardsScreen() {
                         const src = resolveImageSource(cardImageSource(app, item.cardId, side));
                         const isGridSel = selectedId !== null && !searchOpen && selectedCard?.cardId === item.cardId;
                         return (
-                          <Pressable
+                          <GridCardCell
                             key={item.cardId}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${item.displayName}${!view.seen ? '，未读' : ''}${side === 'back' ? '，背面' : ''}`}
-                            accessibilityState={{ selected: isGridSel }}
-                            ref={(node) => {
-                              if (node) cellRefs.current.set(item.cardId, node);
-                              else cellRefs.current.delete(item.cardId);
-                            }}
-                            onPress={() => {
-                              void openFocus(item);
-                            }}
-                            style={[
-                              styles.gridCard,
-                              desktopRowH ? { aspectRatio: undefined, height: desktopRowH } : null,
-                              {
-                                maxWidth: `${100 / columns}%`,
-                                opacity: focusedId === item.cardId ? 0 : 1,
-                                borderRadius: 16,
-                                borderWidth: Platform.OS !== 'web' && isGridSel ? 2 : 0,
-                                borderColor: Platform.OS !== 'web' && isGridSel ? palette.brass : 'transparent',
-                                transform: isGridSel ? [{ translateY: -4 }] : undefined,
-                              },
-                              Platform.OS === 'web'
-                                ? ({
-                                    // 设计稿：#t5s4 `.gface` 0.68；#t5s3 `.scard` 0.65；
-                                    // 背面 `.scard.back`/`.gface.b` 0.78 + inset 1px ink 16%。
-                                    boxShadow: isGridSel
-                                      ? `0 28px 50px -22px ${designAlpha(APP_COLORS.black, 0.85)}, 0 0 0 2px ${palette.brass}`
-                                      : side === 'back'
-                                        ? `0 20px 44px -22px ${designAlpha(APP_COLORS.black, 0.78)}, inset 0 0 0 1px ${designAlpha(COLORS.night.ink, 0.16)}`
-                                        : `0 20px 44px -22px ${designAlpha(APP_COLORS.black, isSearchGrid ? 0.65 : 0.68)}`,
-                                  } as unknown as Record<string, unknown>)
-                                : null,
-                            ]}
-                          >
-                            <View style={[styles.gridCardClip, { borderRadius: 15 }]}>
-                              {!isCardFaceVisible(item, view.showBack) ? (
-                                <SingleSideCardCover card={item} compact />
-                              ) : src && !app.showDemoMode ? (
-                                <>
-                                  <Image
-                                    source={src}
-                                    contentFit="cover"
-                                    blurRadius={18}
-                                    style={StyleSheet.absoluteFill}
-                                  />
-                                  <View style={[StyleSheet.absoluteFill, { backgroundColor: designAlpha(APP_COLORS.black, 0.45) }]} />
-                                  <NightFilterImage
-                                    source={src}
-                                    nightMode={app.night}
-                                    contentFit="contain"
-                                    style={StyleSheet.absoluteFill}
-                                  />
-                                </>
-                              ) : (
-                                <AbstractClueFace
-                                  card={item}
-                                  back={side === 'back'}
-                                  compact
-                                  wireframeBack={isSearchGrid}
-                                  highlightQuery={query}
-                                  gridVariant={isSearchGrid ? 'search' : 'grid'}
-                                />
-                              )}
-                            </View>
-                            {!view.seen ? <CornerNewDot compact /> : null}
-                          </Pressable>
+                            card={item}
+                            side={side}
+                            src={src}
+                            isGridSel={isGridSel}
+                            isFocused={focusedId === item.cardId}
+                            seen={view.seen}
+                            nightMode={app.night}
+                            showDemoMode={app.showDemoMode}
+                            isSearchGrid={isSearchGrid}
+                            query={query}
+                            columns={columns}
+                            desktopRowH={desktopRowH}
+                            brassColor={palette.brass}
+                            onPressCard={handleGridCardPress}
+                            registerCellRef={registerGridCellRef}
+                          />
                         );
                       })}
                       {rowCards.length < columns
@@ -1062,8 +1018,105 @@ export function CardsScreen() {
   );
 }
 
+const GridCardCell = React.memo(function GridCardCell({
+  card,
+  side,
+  src,
+  isGridSel,
+  isFocused,
+  seen,
+  nightMode,
+  showDemoMode,
+  isSearchGrid,
+  query,
+  columns,
+  desktopRowH,
+  brassColor,
+  onPressCard,
+  registerCellRef,
+}: {
+  card: ClueCard;
+  side: 'front' | 'back';
+  src: ReturnType<typeof resolveImageSource>;
+  isGridSel: boolean;
+  isFocused: boolean;
+  seen: boolean;
+  nightMode: ReturnType<typeof useAppState>['night'];
+  showDemoMode: boolean;
+  isSearchGrid: boolean;
+  query: string;
+  columns: number;
+  desktopRowH: number | undefined;
+  brassColor: string;
+  onPressCard: (card: ClueCard) => void;
+  registerCellRef: (cardId: string, node: ViewRef | null) => void;
+}) {
+  const showBack = side === 'back';
+  return (
+    <Pressable
+      ref={(node) => registerCellRef(card.cardId, node as ViewRef | null)}
+      onPress={() => onPressCard(card)}
+      style={[
+        styles.gridCard,
+        desktopRowH ? { aspectRatio: undefined, height: desktopRowH } : null,
+        {
+          maxWidth: `${100 / columns}%`,
+          opacity: isFocused ? 0 : 1,
+          borderRadius: 16,
+          borderWidth: Platform.OS !== 'web' && isGridSel ? 2 : 0,
+          borderColor: Platform.OS !== 'web' && isGridSel ? brassColor : 'transparent',
+          transform: isGridSel ? [{ translateY: -4 }] : undefined,
+        },
+        Platform.OS === 'web'
+          ? ({
+              // 设计稿：#t5s4 `.gface` 0.68；#t5s3 `.scard` 0.65；
+              // 背面 `.scard.back`/`.gface.b` 0.78 + inset 1px ink 16%。
+              boxShadow: isGridSel
+                ? `0 28px 50px -22px ${designAlpha(APP_COLORS.black, 0.85)}, 0 0 0 2px ${brassColor}`
+                : showBack
+                  ? `0 20px 44px -22px ${designAlpha(APP_COLORS.black, 0.78)}, inset 0 0 0 1px ${designAlpha(COLORS.night.ink, 0.16)}`
+                  : `0 20px 44px -22px ${designAlpha(APP_COLORS.black, isSearchGrid ? 0.65 : 0.68)}`,
+            } as unknown as Record<string, unknown>)
+          : null,
+      ]}
+    >
+      <View style={[styles.gridCardClip, { borderRadius: 15 }]}>
+        {!isCardFaceVisible(card, showBack) ? (
+          <SingleSideCardCover card={card} compact />
+        ) : src && !showDemoMode ? (
+          <>
+            <Image
+              source={src}
+              contentFit="cover"
+              blurRadius={18}
+              style={StyleSheet.absoluteFill}
+            />
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: designAlpha(APP_COLORS.black, 0.45) }]} />
+            <NightFilterImage
+              source={src}
+              nightMode={nightMode}
+              contentFit="contain"
+              style={StyleSheet.absoluteFill}
+            />
+          </>
+        ) : (
+          <AbstractClueFace
+            card={card}
+            back={showBack}
+            compact
+            wireframeBack={isSearchGrid}
+            highlightQuery={query}
+            gridVariant={isSearchGrid ? 'search' : 'grid'}
+          />
+        )}
+      </View>
+      {!seen ? <CornerNewDot compact /> : null}
+    </Pressable>
+  );
+});
+
 /** 正反面 3D 翻转（rotateY），两面叠放在父容器内 */
-function FlipFace({
+const FlipFace = React.memo(function FlipFace({
   card,
   showBack,
   wireframeBack = false,
@@ -1147,7 +1200,7 @@ function FlipFace({
       </Animated.View>
     </>
   );
-}
+});
 
 /** 卡片右上角未读金色光点 */
 

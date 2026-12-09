@@ -628,4 +628,19 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(libraryCssSource).toMatch(/\.p1-stage\s+\.drawer\s+\.rdetail\s*\{[^}]*overflow-y:\s*auto[^}]*min-height:\s*0/s)
     expect(libraryCssSource).toMatch(/\.p1-stage\s+\.dhead\s+\.title-box\s+h3[\s\S]*text-overflow:\s*ellipsis/s)
   })
+
+  it('UI-17：空简介点击改写时保持空草稿并使用 placeholder，不注入示例文案', async () => {
+    mountShell(makeRows(1))
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    const drawer = await screen.findByTestId('shelf-detail')
+    await waitFor(() => expect(drawer.getAttribute('aria-hidden')).toBe('false'))
+
+    fireEvent.click(await screen.findByRole('button', { name: '改写' }))
+    const textarea = screen.getByTestId('preview-intro-text-synopsis') as HTMLTextAreaElement
+    expect(textarea.tagName).toBe('TEXTAREA')
+    expect(textarea.value).toBe('')
+    expect(textarea.placeholder).toBeTruthy()
+    expect(textarea.value).not.toContain('合成公开简介')
+  })
 })

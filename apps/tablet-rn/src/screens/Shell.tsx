@@ -71,8 +71,8 @@ interface ConversationDrafts {
 function emptyConversationDrafts(identity: string): ConversationDrafts {
   return {
     identity,
-    talk: { text: '', attachedCardId: null, voiceInsertion: null, pendingVoice: null },
-    whisper: { text: '', attachedCardId: null },
+    talk: { text: '', attachedCardId: null, attachedCardIds: [], voiceInsertion: null, pendingVoice: null },
+    whisper: { text: '', attachedCardId: null, attachedCardIds: [] },
   };
 }
 
@@ -92,38 +92,21 @@ export function Shell() {
     app.generation,
     app.myRoleId,
   ]);
-  const [savedConversationDrafts, setSavedConversationDrafts] = useState<ConversationDrafts>(
-    () => emptyConversationDrafts(conversationIdentity),
-  );
-  const conversationDrafts = savedConversationDrafts.identity === conversationIdentity
-    ? savedConversationDrafts
-    : emptyConversationDrafts(conversationIdentity);
-  useEffect(() => {
-    setSavedConversationDrafts((previous) => previous.identity === conversationIdentity
-      ? previous
-      : emptyConversationDrafts(conversationIdentity));
+  const draftsRef = useRef<ConversationDrafts>(emptyConversationDrafts(conversationIdentity));
+  if (draftsRef.current.identity !== conversationIdentity) {
+    draftsRef.current = emptyConversationDrafts(conversationIdentity);
+  }
+  const persistTalkDraft = useCallback((next: TalkDraftState) => {
+    if (draftsRef.current.identity !== conversationIdentity) {
+      draftsRef.current = emptyConversationDrafts(conversationIdentity);
+    }
+    draftsRef.current.talk = next;
   }, [conversationIdentity]);
-  const updateTalkDraft: React.Dispatch<React.SetStateAction<TalkDraftState>> = useCallback((action) => {
-    setSavedConversationDrafts((previous) => {
-      const current = previous.identity === conversationIdentity
-        ? previous
-        : emptyConversationDrafts(conversationIdentity);
-      return {
-        ...current,
-        talk: typeof action === 'function' ? action(current.talk) : action,
-      };
-    });
-  }, [conversationIdentity]);
-  const updateWhisperDraft: React.Dispatch<React.SetStateAction<WhisperDraftState>> = useCallback((action) => {
-    setSavedConversationDrafts((previous) => {
-      const current = previous.identity === conversationIdentity
-        ? previous
-        : emptyConversationDrafts(conversationIdentity);
-      return {
-        ...current,
-        whisper: typeof action === 'function' ? action(current.whisper) : action,
-      };
-    });
+  const persistWhisperDraft = useCallback((next: WhisperDraftState) => {
+    if (draftsRef.current.identity !== conversationIdentity) {
+      draftsRef.current = emptyConversationDrafts(conversationIdentity);
+    }
+    draftsRef.current.whisper = next;
   }, [conversationIdentity]);
   useAndroidBack(70, app.scratchPanelOpen || app.readerNotes.notebookVisible, () => {
     setDrawerTab(app, null);
@@ -534,13 +517,13 @@ export function Shell() {
             <CardsScreen />
           ) : activeSection === 'whisper' ? (
             <WhisperScreen
-              draftState={conversationDrafts.whisper}
-              onDraftStateChange={updateWhisperDraft}
+              initialDraftState={draftsRef.current.whisper}
+              onDraftPersist={persistWhisperDraft}
             />
           ) : (
             <TalkScreen
-              draftState={conversationDrafts.talk}
-              onDraftStateChange={updateTalkDraft}
+              initialDraftState={draftsRef.current.talk}
+              onDraftPersist={persistTalkDraft}
             />
           )}
         </View>

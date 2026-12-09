@@ -9,7 +9,8 @@ jest.mock('react-native', () => {
     Platform: { OS: 'web', select: (v: Record<string, unknown>) => v.web ?? v.ios ?? v.default },
     StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
     View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
-    Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
+    Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+      React.createElement('span', { 'data-testid': testID }, children),
     Pressable: ({
       children, onPress, disabled, accessibilityLabel, testID,
     }: {
@@ -295,6 +296,91 @@ test('重新进入时保留本机草稿，服务端已保存的答案也会回�
     });
     expect(offlineInput.value).toBe('2741');
   } finally {
+    await act(async () => root.unmount());
+    for (const [index, name] of ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].entries()) {
+      const descriptor = previousGlobals[index];
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
+test('UI-02：非 200/409 或网络异常不播完成音效并展示可重试错误', async () => {
+  const sfxModule = require('../src/utils/sfx') as { playSfx: (name: string) => void };
+  const sfxSpy = jest.spyOn(sfxModule, 'playSfx');
+  let current: TabletSubmissionsSnapshot = {
+    ...before,
+    items: [passcodeBefore],
+  };
+  const submitSubmission = jest
+    .fn()
+    .mockResolvedValueOnce({ status: 409, body: { ok: false, code: 'CONFLICT', message: '版本已过期（409）', item: null } })
+    .mockRejectedValueOnce(new Error('network error'))
+    .mockResolvedValueOnce({ status: 200, body: { ok: true, code: 'SUBMITTED', message: '已提交', item: null } });
+  const api: TabletSubmissionClient = {
+    readSubmissions: jest.fn(async () => ({ status: 200, body: current })),
+    submitSubmission,
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const previousGlobals = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].map((name) =>
+    Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom.window });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const container = document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <SecretSubmissionCard
+          api={api}
+          online
+          sessionId="session-1"
+          generation={4}
+          phaseId="phase-discuss"
+          revision={7}
+          roleId="role-a"
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="输入密码"]')!;
+    await act(async () => {
+      typeInto(input, '1234');
+    });
+    sfxSpy.mockClear();
+
+    // 409 失败：不播 done 音效，提示错误，按钮恢复可重点
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(sfxSpy).not.toHaveBeenCalledWith('done');
+    expect(document.querySelector('[data-testid="secret-submit-error"]')?.textContent).toContain('版本已过期（409）');
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.disabled).toBe(false);
+
+    // 网络异常：不播 done 音效，提示网络异常，按钮可重试
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(sfxSpy).not.toHaveBeenCalledWith('done');
+    expect(document.querySelector('[data-testid="secret-submit-error"]')?.textContent).toContain('网络连接异常');
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.disabled).toBe(false);
+
+    // 重试成功：才播 done 音效并清掉错误
+    current = {
+      ...before,
+      items: [{ ...passcodeBefore, mySubmission: { values: ['1234'], submittedAt }, submittedCount: 1, allCollected: true }],
+    };
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(sfxSpy).toHaveBeenCalledWith('done');
+    expect(document.querySelector('[data-testid="secret-submit-error"]')).toBeNull();
+  } finally {
+    sfxSpy.mockRestore();
     await act(async () => root.unmount());
     for (const [index, name] of ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].entries()) {
       const descriptor = previousGlobals[index];

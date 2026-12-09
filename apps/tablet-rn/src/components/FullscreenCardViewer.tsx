@@ -29,7 +29,7 @@ import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
 import { cardFrontAspectRatio } from '../data/models';
-import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
+import { cardImageSource, isCardFaceVisible, prefetchCardImages } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, MOTION } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
@@ -141,6 +141,19 @@ export function FullscreenCardViewer({
       onCardViewedRef.current?.(activeCard.cardId);
     }
   }, [activeCard?.cardId, scale, savedScale, tx, ty]);
+
+  useEffect(() => {
+    if (!hasMultiple || typeof prefetchCardImages !== 'function') return;
+    const neighbors: Array<{ cardId: string; side?: 'front' | 'back' }> = [];
+    if (canPrev && gallery[activeIdx - 1]) {
+      neighbors.push({ cardId: gallery[activeIdx - 1]!.cardId, side: 'front' });
+    }
+    if (canNext && gallery[activeIdx + 1]) {
+      neighbors.push({ cardId: gallery[activeIdx + 1]!.cardId, side: 'front' });
+    }
+    if (neighbors.length === 0) return;
+    return prefetchCardImages(app, neighbors, { scope: 'viewer:cards', priority: 'high' });
+  }, [activeIdx, app, app.online, app.networkImageVersion, canNext, canPrev, gallery, hasMultiple]);
 
   const closeViewer = () => {
     if (closingRef.current) return;

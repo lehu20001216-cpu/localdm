@@ -244,6 +244,8 @@
 html[data-theme="light"] .dg-bar.is-narrow-drawer .topbar.main-wrap { filter: none; }
 /* p4s5 抽屉内设备名与管理员标记保持同行（避免被 p4s4 的 flex-direction:column 覆盖）。 */
 .dg.is-narrow-drawer .drawer .auth-nm { flex-direction: row; }
+.dg.is-narrow-drawer:not(.drawer-open) .drawer { visibility: hidden; pointer-events: none; }
+.dg.is-narrow-drawer.drawer-open .drawer { visibility: visible; }
 /* 基准态右栏 .ctrl 照设计稿为普通块级（p4s4/p4s6/p4s7 在 design.generated.css 另有 flex 定义），
    同时把基准态标题 h3 / 座位 / 材料行对齐设计稿 .ctrl（不改 DOM 结构）。 */
 .dg-host .ctrl.fy-drawer { display: block; }

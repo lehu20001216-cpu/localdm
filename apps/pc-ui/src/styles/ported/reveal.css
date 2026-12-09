@@ -29,7 +29,9 @@ html[data-theme="light"] .dg.is-reveal .night { background:radial-gradient(70% 6
 .fy-host.is-reveal .night { z-index:0; pointer-events:none; }
 .fy-host.is-reveal:not(.is-lit) .fy-truth-reveal { position:absolute; inset:0; z-index:2; opacity:0; overflow:hidden; text-align:center; pointer-events:none; }
 .fy-host.is-reveal.is-lit .fy-truth-reveal { position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; overflow-y:auto; overflow-x:hidden; padding:clamp(72px, 14vh, 148px) 24px 128px; text-align:center; pointer-events:auto; }
-.fy-host.is-reveal.is-lit .fy-truth-phase { position:relative; left:auto; top:auto; width:100%; flex:none; }
+.fy-host.is-reveal.is-lit .fy-truth-phase { position:relative; left:auto; top:auto; width:100%; flex:none; display:flex; flex-direction:column; align-items:center; gap:10px; }
+.fy-host.is-reveal .fy-truth-kick { line-height:1.4; }
+.fy-host.is-reveal .fy-truth-title { line-height:1.2; margin:0; }
 .fy-host.is-reveal.is-lit .fy-truth-slit { position:relative; left:auto; top:auto; margin:28px auto 34px; transform:scaleX(0); flex:none; }
 .fy-host.is-reveal.is-lit.t2 .fy-truth-slit { transform:scaleX(1); }
 .fy-host.is-reveal.is-lit .fy-truth-body { position:relative; left:auto; top:auto; transform:none; width:min(720px, 100%); max-width:100%; font-size:clamp(18px, 2.2vw, 24px); line-height:1.9; flex:1 0 auto; }

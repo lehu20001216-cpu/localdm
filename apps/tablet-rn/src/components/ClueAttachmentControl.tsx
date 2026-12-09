@@ -21,7 +21,7 @@ import { withAlpha } from './chatPalette';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
 import { SingleSideCardCover } from './SingleSideCardCover';
-import { useAppState } from '../data/AppStateContext';
+import { useAppStateRef, useAppSelector } from '../data/useAppSelector';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
 import { cardImageSource, isCardFaceVisible } from '../data/pageImages';
@@ -45,6 +45,8 @@ export interface ClueFlyGhost {
   toX: number;
   toY: number;
 }
+
+export const MAX_ATTACHED_CARDS = 3;
 
 const EASE_POP = EASE.overshoot2;
 
@@ -91,12 +93,16 @@ export function ClueAttachButton({
   );
 }
 
-function ComposerChipItem({
+const ComposerChipItem = React.memo(function ComposerChipItem({
   card,
+  compact,
   onRemove,
+  onInspect,
 }: {
   card: ClueCard;
+  compact: boolean;
   onRemove: () => void;
+  onInspect?: () => void;
 }) {
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
@@ -104,77 +110,104 @@ function ComposerChipItem({
 
   return (
     <MotionView testID={`clue-chip-pop-${card.cardId}`} style={badgeMotion}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`移除引用 ${card.displayName}`}
-        onPress={onRemove}
-        style={({ pressed }) => [
+      <View
+        style={[
           styles.cchip,
+          compact && styles.cchipCompact,
           {
             backgroundColor: withAlpha(palette.brass, 0.16),
             borderColor: withAlpha(palette.brass, 0.48),
-            opacity: pressed ? 0.76 : 1,
           },
         ]}
       >
-        <View
-          style={[
-            styles.miniCard,
-            {
-              backgroundColor: palette.paper,
-              borderColor: withAlpha(palette.paperInk, 0.25),
-            },
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={onInspect ? `查看引用 ${card.displayName}` : `移除引用 ${card.displayName}`}
+          onPress={onInspect ?? onRemove}
+          style={({ pressed }) => [
+            styles.cchipMain,
+            { opacity: pressed ? 0.76 : 1 },
           ]}
         >
           <View
             style={[
-              styles.miniLine1,
-              { backgroundColor: withAlpha(palette.paperInk, 0.45) },
+              styles.miniCard,
+              {
+                backgroundColor: palette.paper,
+                borderColor: withAlpha(palette.paperInk, 0.25),
+              },
             ]}
-          />
-          <View
+          >
+            <View
+              style={[
+                styles.miniLine1,
+                { backgroundColor: withAlpha(palette.paperInk, 0.45) },
+              ]}
+            />
+            <View
+              style={[
+                styles.miniLine2,
+                { backgroundColor: withAlpha(palette.paperInk, 0.28) },
+              ]}
+            />
+          </View>
+          <Text
             style={[
-              styles.miniLine2,
-              { backgroundColor: withAlpha(palette.paperInk, 0.28) },
+              styles.cchipText,
+              compact && styles.cchipTextCompact,
+              { color: palette.ink, fontFamily: FONT.sans },
             ]}
-          />
-        </View>
-        <Text
-          style={[styles.cchipText, { color: palette.ink, fontFamily: FONT.sans }]}
-          numberOfLines={1}
-        >
-          {card.displayName}
-        </Text>
-      </Pressable>
+            numberOfLines={1}
+          >
+            {card.displayName}
+          </Text>
+        </Pressable>
+        {onInspect ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`移除引用 ${card.displayName}`}
+            onPress={onRemove}
+            hitSlop={4}
+            style={({ pressed }) => [styles.cchipRemove, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <AppIcon name="x" size={11} strokeWidth={1.8} color={palette.ink2} />
+          </Pressable>
+        ) : null}
+      </View>
     </MotionView>
   );
-}
+});
 
 /**
- * 输入框内部紧凑已选线索胶囊条（`.cmp-chips`）。
+ * 输入框内部紧凑已选线索胶囊条（`.cmp-chips`），最多横向展示 3 张。
  */
-export function ClueComposerChips({
+export const ClueComposerChips = React.memo(function ClueComposerChips({
   cards,
   onRemoveCard,
+  onInspectCard,
 }: {
   cards: readonly ClueCard[];
   onRemoveCard: (cardId: string) => void;
+  onInspectCard?: (card: ClueCard) => void;
 }) {
   if (cards.length === 0) return null;
+  const compact = cards.length > 1;
   return (
     <View style={styles.cmpChips}>
       {cards.map((card) => (
         <ComposerChipItem
           key={card.cardId}
           card={card}
+          compact={compact}
           onRemove={() => onRemoveCard(card.cardId)}
+          onInspect={onInspectCard ? () => onInspectCard(card) : undefined}
         />
       ))}
     </View>
   );
-}
+});
 
-function CluePickerThumb({
+const CluePickerThumb = React.memo(function CluePickerThumb({
   card,
   index,
   orderNumber,
@@ -192,7 +225,8 @@ function CluePickerThumb({
     node: { measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void } | null,
   ) => void;
 }) {
-  const app = useAppState();
+  const app = useAppStateRef();
+  const nightMode = useAppSelector((s) => s.night);
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
   const selected = orderNumber > 0;
@@ -277,7 +311,7 @@ function CluePickerThumb({
         ) : (
           <NightFilterImage
             source={src}
-            nightMode={app.night}
+            nightMode={nightMode}
             contentFit="cover"
             style={StyleSheet.absoluteFill}
           />
@@ -305,7 +339,7 @@ function CluePickerThumb({
       </Animated.View>
     </Pressable>
   );
-}
+});
 
 function FlyGhostCard({ ghost }: { ghost: ClueFlyGhost }) {
   const palette = useTheme();
@@ -373,7 +407,9 @@ export function ClueAttachmentTray({
   selectedCardIds,
   draftCardIds,
   pickerOpen,
+  maxSelection = MAX_ATTACHED_CARDS,
   onToggleDraftCard,
+  onSelectionLimitReached,
   onConfirmCards,
   onSelectCard,
   onClearCard,
@@ -385,7 +421,9 @@ export function ClueAttachmentTray({
   selectedCardIds?: readonly string[];
   draftCardIds?: readonly string[];
   pickerOpen: boolean;
+  maxSelection?: number;
   onToggleDraftCard?: (cardId: string) => void;
+  onSelectionLimitReached?: (max: number) => void;
   onConfirmCards?: (cardIds: string[], ghosts: ClueFlyGhost[]) => void;
   onSelectCard?: (cardId: string) => void;
   onClearCard?: () => void;
@@ -468,12 +506,21 @@ export function ClueAttachmentTray({
   const toggleDraft = (cardId: string) => {
     playSfx('tap');
     if (onToggleDraftCard) {
+      if (!activeDraftIds.includes(cardId) && activeDraftIds.length >= maxSelection) {
+        onSelectionLimitReached?.(maxSelection);
+        return;
+      }
       onToggleDraftCard(cardId);
       return;
     }
-    setLocalDraftIds((prev) =>
-      prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId],
-    );
+    setLocalDraftIds((prev) => {
+      if (prev.includes(cardId)) return prev.filter((id) => id !== cardId);
+      if (prev.length >= maxSelection) {
+        onSelectionLimitReached?.(maxSelection);
+        return prev;
+      }
+      return [...prev, cardId];
+    });
   };
 
   const handleConfirm = () => {
@@ -554,7 +601,7 @@ export function ClueAttachmentTray({
                   选择要引用的线索
                 </Text>
                 <Text style={[styles.cnt, { color: palette.ink3, fontFamily: FONT.sans }]}>
-                  {activeDraftIds.length > 0 ? `已选 ${activeDraftIds.length} 张` : '未选择'}
+                  {activeDraftIds.length > 0 ? `已选 ${activeDraftIds.length}/${maxSelection} 张` : `最多选 ${maxSelection} 张`}
                 </Text>
               </View>
 
@@ -632,7 +679,7 @@ export function ClueAttachmentTray({
 
       {selectedCard && selectedCardIds === undefined && onClearCard ? (
         <View style={styles.pillRow}>
-          <ComposerChipItem card={selectedCard} onRemove={onClearCard} />
+          <ComposerChipItem card={selectedCard} compact={false} onRemove={onClearCard} />
         </View>
       ) : null}
     </View>
@@ -656,13 +703,31 @@ const styles = StyleSheet.create({
   cchip: {
     height: 36,
     paddingLeft: 6,
-    paddingRight: 12,
+    paddingRight: 8,
     borderRadius: 999,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 4,
     flexShrink: 0,
+  },
+  cchipCompact: {
+    height: 32,
+    paddingLeft: 5,
+    paddingRight: 6,
+  },
+  cchipMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 2,
+  },
+  cchipRemove: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   miniCard: {
     width: 24,
@@ -685,6 +750,10 @@ const styles = StyleSheet.create({
   },
   cchipText: {
     fontSize: 13,
+  },
+  cchipTextCompact: {
+    fontSize: 12,
+    maxWidth: 78,
   },
   tray: {
     width: '100%',
