@@ -126,6 +126,9 @@ export function SegmentedControl<T extends string>({
           <Pressable
             key={opt.value}
             testID={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
             onLayout={onItemLayout(opt.value)}
             onPress={() => {
               playSfx('tap');

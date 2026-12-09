@@ -171,12 +171,14 @@ jest.mock('react-native', () => {
       onPress,
       disabled,
       accessibilityLabel,
+      testID,
     }: {
       children: React.ReactNode;
       onPress?: () => void;
       disabled?: boolean;
       accessibilityLabel?: string;
-    }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel }, children),
+      testID?: string;
+    }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel, 'data-testid': testID }, children),
   };
 });
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
@@ -246,6 +248,15 @@ function createAppMock(overrides: Record<string, unknown> = {}) {
     talkMode: 'hold',
     catalog: { cards: SAMPLE_CARDS, roles: [{ roleId: 'role-1', displayName: '角色1' }], devices: [] },
     ui: {
+      sessionId: 's1',
+      contentGeneration: 1,
+      phaseId: 'p1',
+      revision: 1,
+      phaseIndex: 1,
+      phaseCount: 4,
+      phaseTitle: '第一环',
+      phases: [],
+      hint: null,
       hostActions: {
         opening: false,
         askStatus: false,
@@ -274,6 +285,7 @@ function createAppMock(overrides: Record<string, unknown> = {}) {
     })),
     adminAction: jest.fn(async () => ({ ok: true, message: '已执行' })),
     say: jest.fn(async () => ({ ok: true, message: '已发送' })),
+    executeFlow: jest.fn(async () => ({ ok: true, message: '' })),
     requestHint: jest.fn(async () => ({ ok: true, message: '已请求提示' })),
     whisper: jest.fn(async () => ({ ok: true, message: '已发送私聊' })),
     setSpeakerAll: jest.fn(),
@@ -883,7 +895,7 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(send?.disabled).toBe(true);
     // 设计稿 t6s8 离线私聊：输入框占位仍是「只对主持人说…」，离线提示走输入栏上方的独立提示行。
     expect(input?.placeholder).toBe('只对主持人说…');
-    expect(container.textContent).toContain('离线草稿');
+    expect(container.textContent).toContain('当前离线，草稿已保留，联网后请手动发送');
     await act(async () => { send?.click(); });
     expect(mockApp.whisper).not.toHaveBeenCalled();
   }));
@@ -961,5 +973,105 @@ describe('Rich Chat UI 组件与页面', () => {
     }
     const unClaimedHintBtn = container.querySelector('button[aria-label="要提示"]') as HTMLButtonElement;
     expect(unClaimedHintBtn.disabled).toBe(true);
+  }));
+
+  test('UI-01 & UI-09：悬浮提议条真实调用 executeFlow 推进且失败不假跳；有 action_card/pendingCorrection 时隐藏', withDom(async (container, root) => {
+    const base = createAppMock();
+    const executeFlow = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: false, message: '状态冲突（409），请重试' })
+      .mockResolvedValueOnce({ ok: true, message: '' });
+    mockApp = createAppMock({
+      isAdmin: true,
+      executeFlow,
+      ui: {
+        ...base.ui,
+        hint: '可以进入集中讨论了',
+        hostActions: {
+          opening: false,
+          askStatus: false,
+          askRules: false,
+          replay: false,
+          confirmCorrection: false,
+          dismissCorrection: false,
+          correctionId: null,
+          correctionText: null,
+        },
+      },
+    });
+    await act(async () => {
+      root.render(<TalkScreen />);
+    });
+
+    expect(container.textContent).toContain('主持提议');
+    expect(container.textContent).toContain('可以进入集中讨论了');
+    const confirmBtn = container.querySelector<HTMLButtonElement>('[data-testid="proposal-confirm-btn"]')!;
+    expect(confirmBtn).not.toBeNull();
+
+    // 失败时（如 409）不假改本地阶段，显示错误并保留浮条可重试
+    await act(async () => {
+      confirmBtn.click();
+    });
+    expect(executeFlow).toHaveBeenCalledTimes(1);
+    expect(executeFlow).toHaveBeenCalledWith('Advance', {
+      sessionId: 's1',
+      contentGeneration: 1,
+      phaseId: 'p1',
+      expectedRevision: 1,
+    });
+    expect(mockApp.ui.phaseIndex).toBe(1);
+    expect(container.textContent).toContain('状态冲突（409），请重试');
+    expect(container.querySelector('[data-testid="proposal-confirm-btn"]')).not.toBeNull();
+
+    // 存在 pendingCorrection 或 action_card 时隐藏悬浮提议条，避免双提议打架
+    mockApp = createAppMock({
+      isAdmin: true,
+      executeFlow,
+      messages: [
+        {
+          sequence: 1,
+          author: 'Host',
+          kind: 'HostReply',
+          text: '建议推进',
+          createdAt: new Date(),
+          blocks: [{ kind: 'action_card', proposalKind: 'AdvancePhase', label: '推进到集中讨论' }],
+        },
+      ],
+      ui: {
+        ...base.ui,
+        hint: '可以进入集中讨论了',
+        hostActions: {
+          opening: false,
+          askStatus: false,
+          askRules: false,
+          replay: false,
+          confirmCorrection: true,
+          dismissCorrection: true,
+          correctionId: 'corr-1',
+          correctionText: '推进到集中讨论',
+        },
+      },
+    });
+    await act(async () => {
+      root.render(<TalkScreen />);
+    });
+    expect(container.textContent).toContain('推进到集中讨论');
+    expect(container.querySelector('[data-testid="proposal-confirm-btn"]')).toBeNull();
+  }));
+
+  test('UI-14 & UI-15：TalkScreen 离线文案准确且非沉浸态不重复渲染停止按钮', withDom(async (container, root) => {
+    const base = createAppMock();
+    mockApp = createAppMock({
+      online: false,
+      hostSpeaking: true,
+      immersive: false,
+      ui: { ...base.ui, hostActions: undefined },
+    });
+    await act(async () => {
+      root.render(<TalkScreen />);
+    });
+    const input = container.querySelector<HTMLInputElement>('input');
+    expect(input?.placeholder).toBe('当前离线，草稿已保留，联网后请手动发送');
+    expect(container.querySelector('[data-icon="stop"]')).toBeNull();
   }));
 });

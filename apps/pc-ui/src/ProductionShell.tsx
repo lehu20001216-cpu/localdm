@@ -736,11 +736,7 @@ function PhaseTimeline({ phases, advanceAction, revertAction, completeAction, ru
     if (revertHoldTimer.current !== null && !revertHoldFired.current) cancelRevertHold()
   }
 
-  function phaseTipText(phaseNumber: number, title: string) {
-    if (phaseNumber === 9) return '开放一楼大厅与书房搜证，每人限搜两处'
-    if (phaseNumber === 11) return '汇总前期线索并整理人物不在场时间线'
-    if (phaseNumber === 15) return '解锁二楼密室与阁楼，发放新线索卡'
-    if (phaseNumber === 27) return '全桌匿名投出指认票并同步揭晓结果'
+  function phaseTipText(_phaseNumber: number, title: string) {
     return `${title}阶段，所有平板同步推进`
   }
 
@@ -750,11 +746,11 @@ function PhaseTimeline({ phases, advanceAction, revertAction, completeAction, ru
     const dr = dir.getBoundingClientRect()
     const br = button.getBoundingClientRect()
     const w = dir.offsetWidth || dr.width || 1104
-    const h = dir.offsetHeight || dr.height || 408
+    const h = Math.max(dir.offsetHeight || dr.height || 408, dir.scrollHeight || 0)
     return {
       left: br.left - dr.left,
-      top: br.top - dr.top,
-      bottom: br.bottom - dr.top,
+      top: br.top - dr.top + dir.scrollTop,
+      bottom: br.bottom - dr.top + dir.scrollTop,
       width: w,
       height: h,
     }
@@ -1117,7 +1113,7 @@ function PrivateSubmissionCodes({ codes, reducedMotion }: { codes: { roleIndex: 
 
 function StageControlBody({
   state, run, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction,
-  joinedRoles, totalSeats, unjoinedCount, autoDeliveredMaterial, deliveryFlash, deliveryPulse, speechActive, reducedMotion, hasCountdown = false, onVoteSubmit, onOpenQr
+  joinedRoles, totalSeats, unjoinedCount, autoDeliveredMaterial, deliveryFlash, deliveryPulse, reducedMotion, onVoteSubmit, onOpenQr
 }: {
   state: PcShellSnapshot
   run: Run
@@ -1134,9 +1130,7 @@ function StageControlBody({
   autoDeliveredMaterial: string | null
   deliveryFlash: boolean
   deliveryPulse: boolean
-  speechActive: boolean
   reducedMotion: boolean
-  hasCountdown?: boolean
   onVoteSubmit:()=>void
   onOpenQr?: () => void
 }) {
@@ -1234,6 +1228,15 @@ function StageControlBody({
     }
   }
   const hasLongSeatName = joinedRoles.some(name => name.length > 4)
+  const activeSpeakerRole = state.host.messages.find(message => message.author !== 'DM' && message.speechState === 'Speaking')?.author
+    ?? tablet?.floorQueue?.[0]
+    ?? null
+  const deliveryTargetRole = deliveryPulse
+    ? (joinedRoles.find(role => autoDeliveredMaterial?.includes(role))
+      ?? (tablet?.floorQueue?.[0] && joinedRoles.includes(tablet.floorQueue[0]) ? tablet.floorQueue[0] : joinedRoles[0] ?? null))
+    : null
+  const deliveryCountMatch = autoDeliveredMaterial?.match(/(\d+)\s*张/)
+  const deliveryCount = deliveryCountMatch ? Number(deliveryCountMatch[1]) : 1
   const hasP4PrivatePanel = submissionProgress.length > 0 || !!session.privateAudio
   const hasSpeakerQueue = floorQueue.length > 0
   const hasP4Panel = hasSpeakerQueue || hasP4PrivatePanel
@@ -1255,7 +1258,7 @@ function StageControlBody({
           ) : (
             <>
               <h3>
-                <span>{hasCountdown ? '平板阅读进度' : '平板'}</span>
+                <span>平板</span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <span>{totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启')}</span>
                   {tablet.running && tablet.qrCodeDataUrl && onOpenQr && (
@@ -1264,44 +1267,21 @@ function StageControlBody({
                 </span>
               </h3>
               {joinedRoles.length > 0 || unjoinedCount > 0 ? (
-                hasCountdown ? (
-                  <div className={'p3-seats-reading' + (hasLongSeatName ? ' is-long-seats' : '')}>
-                    {joinedRoles.map((r, i) => (
-                      <div key={i} className="p3-seat-reading">
-                        <div className="p3-seat-reading-top">
-                          <span className="p3-seat-reading-name"><i className="dot" aria-hidden="true" />{r}</span>
-                          <span className="p3-seat-reading-pg">--</span>
-                        </div>
-                        <div className="p3-seat-reading-bar"><i style={{ width: '0%' }} /></div>
-                      </div>
-                    ))}
-                    {Array.from({ length: unjoinedCount }, (_, i) => (
-                      <div key={`off-${i}`} className="p3-seat-reading is-empty">
-                        <div className="p3-seat-reading-top">
-                          <span className="p3-seat-reading-name"><i className="dot" aria-hidden="true" />空位</span>
-                          <span className="p3-seat-reading-pg">--</span>
-                        </div>
-                        <div className="p3-seat-reading-bar"><i style={{ width: '0%' }} /></div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className={'fy-seats' + (hasLongSeatName ? ' is-long-seats' : '')}>
-                    {joinedRoles.map((r, i) => (
-                      <span key={i} className={'fy-seat' + (i === 1 && speechActive ? ' talk' : '')} data-testid={`ctrl-seat-${i + 1}`}>
-                        <i className="dot fy-seat-dot" aria-hidden="true" />
-                        {r}
-                        {i === 1 && deliveryPulse && <span className="fy-seat-plus">+3</span>}
-                      </span>
-                    ))}
-                    {Array.from({ length: unjoinedCount }, (_, i) => (
-                      <span key={`off-${i}`} className="fy-seat off">
-                        <i className="dot fy-seat-dot" aria-hidden="true" />
-                        空位
-                      </span>
-                    ))}
-                  </div>
-                )
+                <div className={'fy-seats' + (hasLongSeatName ? ' is-long-seats' : '')}>
+                  {joinedRoles.map((r, i) => (
+                    <span key={i} className={'fy-seat' + (activeSpeakerRole === r ? ' talk' : '')} data-testid={`ctrl-seat-${i + 1}`}>
+                      <i className="dot fy-seat-dot" aria-hidden="true" />
+                      {r}
+                      {deliveryTargetRole === r && <span className="fy-seat-plus">+{deliveryCount}</span>}
+                    </span>
+                  ))}
+                  {Array.from({ length: unjoinedCount }, (_, i) => (
+                    <span key={`off-${i}`} className="fy-seat off">
+                      <i className="dot fy-seat-dot" aria-hidden="true" />
+                      空位
+                    </span>
+                  ))}
+                </div>
               ) : (
                 <p className="muted">{tablet.summary || (tablet.running ? '等待玩家平板接入' : '连接服务未开启')}</p>
               )}
@@ -1314,7 +1294,7 @@ function StageControlBody({
         <StageMaterials pending={session.pendingMaterials} released={session.releasedMaterials} />
       ) : (session.pendingMaterials.length > 0 || session.releasedMaterials.length > 0) && (
         <div>
-          {!hasCountdown && <h3><span>本环材料</span></h3>}
+          <h3><span>本环材料</span></h3>
           {session.pendingMaterials.map((m, i) => (
             <div key={`p-${i}`} className={'fy-clue' + (m === autoDeliveredMaterial ? ' is-delivered' + (deliveryFlash ? ' is-flash' : '') : ' go')}>
               <span>{m}</span>
@@ -1547,22 +1527,26 @@ function NarrowStageControlDrawer({ state, run, releaseAction, onClose }: {
   )
 }
 
-function VoteControlPanel({ total, arriving, submitted, ready, revealing, final, onReveal }: {
+function VoteControlPanel({ total, arriving, submitted, ready, revealing, final, seatLabels = [], joinedRoles = [], onReveal }: {
   total:number
   arriving:number
   submitted:number
   ready:boolean
   revealing:boolean
   final:boolean
+  seatLabels?: readonly string[]
+  joinedRoles?: readonly string[]
   onReveal:()=>void
 }) {
   const svgId = useId().replace(/:/g, '')
   const beamRefs = useRef<Array<SVGLineElement | null>>([])
   const prevArrivingRef = useRef(0)
-  const names=['一号位','二号位','三号位','四号位','五号位','六号位']
-  const order=[0,2,1,5,3,4]
+  const seatCount = seatLabels.length > 0 ? Math.max(seatLabels.length, total) : Math.max(total, 1)
+  const names = Array.from({ length: seatCount }, (_, index) => seatLabels[index] ?? `${toCnNum(index + 1)}号位`)
+  const baseOrder = [0, 2, 1, 5, 3, 4].filter(index => index < seatCount)
+  const order = [...baseOrder, ...Array.from({ length: seatCount }, (_, index) => index).filter(index => !baseOrder.includes(index))]
   const seats=names.map((name,index)=>{
-    const angle=-Math.PI/2+index*Math.PI/3
+    const angle=-Math.PI/2+(index*2*Math.PI)/seatCount
     const x=132+Math.cos(angle)*116
     const y=106+Math.sin(angle)*66
     const depth=(Math.sin(angle)+1)/2
@@ -1570,7 +1554,8 @@ function VoteControlPanel({ total, arriving, submitted, ready, revealing, final,
     const below=Math.sin(angle)>.2
     const ty=below?y+20*scale:y-11*scale
     const ord=order.indexOf(index)
-    return {name,index,x,y,ty,scale,length:Math.hypot(132-x,106-y),ord,lit:ord>=0&&ord<arriving,empty:index===4&&total<6}
+    const empty = seatLabels.length > 0 ? !joinedRoles.includes(name) : index >= total
+    return {name,index,x,y,ty,scale,length:Math.hypot(132-x,106-y),ord,lit:ord>=0&&ord<arriving,empty}
   })
   useLayoutEffect(() => {
     const prev = prevArrivingRef.current
@@ -1579,6 +1564,7 @@ function VoteControlPanel({ total, arriving, submitted, ready, revealing, final,
     const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     for (let step = prev; step < arriving; step++) {
       const seatIndex = order[step]
+      if (seatIndex === undefined || !seats[seatIndex]) continue
       const el = beamRefs.current[seatIndex]
       const len = Math.hypot(132 - seats[seatIndex].x, 106 - seats[seatIndex].y)
       if (!el?.animate) continue
@@ -1634,7 +1620,7 @@ function VoteControlPanel({ total, arriving, submitted, ready, revealing, final,
         <ellipse className="fy-vote-rim rim" cx="132" cy="106" rx="88" ry="44"/>
       </svg>
       <Button className={'fy-vote-reveal-button' + (ready&&!revealing?' is-ready':'')} disabled={!ready||revealing||final} onClick={onReveal}>
-        {final||revealing?'已揭晓':ready?'揭晓票型':`还差 ${total-submitted} 票`}
+        {final||revealing?'已揭晓':ready?'揭晓票型':`还差 ${Math.max(0, total - submitted)} 票`}
       </Button>
     </aside>
   )
@@ -2334,8 +2320,10 @@ function ProductionHost({
       arriving={voteIncomingCount}
       submitted={voteSubmittedCount}
       ready={voteSubmittedCount >= voteReveal.ballots.length}
-        revealing={voteRevealStarted}
+      revealing={voteRevealStarted}
       final={voteFinal}
+      seatLabels={seatNames}
+      joinedRoles={joinedRoles}
       onReveal={revealVoteResults}
     />
   ) : (
@@ -2355,9 +2343,7 @@ function ProductionHost({
       autoDeliveredMaterial={autoDeliveredMaterial}
       deliveryFlash={deliveryFlash}
       deliveryPulse={deliveryPulse}
-      speechActive={host.isSpeaking}
       reducedMotion={reducedMotion}
-      hasCountdown={hasCountdown}
       onVoteSubmit={submitVoteSummary}
       onOpenQr={onOpenQr}
     />
@@ -3530,7 +3516,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high' | 'xhigh'>('default')
   const [soundEnabled, setSoundEnabled] = useState(isUiSoundEnabled)
   const narrowDrawer = useMediaQuery('(max-width: 1100px)')
-  const compactDrawer = useMediaQuery('(max-width: 960px)')
   const appReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const prevHostPage = useRef<PcShellSnapshot['page'] | null>(null)
   const spaceHeldRef = useRef(false)
@@ -3596,7 +3581,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
     && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && state.session.label === '0:00' && !state.host.countdownStatus
   const hasControls = !!state && hasStageControlContent(state)
-  const showStageControlTrigger = inActiveHost && hasControls && (logOpen || compactDrawer)
+  const showStageControlTrigger = inActiveHost && hasControls && (logOpen || narrowDrawer)
   const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
   const narrowDrawerBarClass = showNarrowDrawerHandle
     ? ` is-narrow-drawer${stageControlOpen ? ' drawer-open' : ''}`
@@ -3777,7 +3762,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const dimPhase = state.session.phases.find(p => p.isCurrent) ?? state.session.phases[0]
   const dimTotalSeats = state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0
   const dimSeatNames = Array.from({ length: dimTotalSeats }, (_, index) => state.tablet?.roles?.[index]?.label ?? seatRoleName(index))
-  const dimAdvance = state.session.actions.find(a => a.command === 'session.advance')
   const dimRelease = state.session.actions.find(a => a.command === 'session.release')
 
   return (
@@ -3857,22 +3841,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                       </div>
                     </div>
                   </div>
-                  <nav className={'fy-timeline flow' + (state.session.phases.length <= 8 ? ' is-node-rail' : '')}>
-                    <div className="rail">
-                      <span className="track" />
-                      <span className="fill" style={{ width: `${Math.max(0, state.session.phases.findIndex(p => p.isCurrent)) / Math.max(1, state.session.phases.length - 1) * 100}%` }} />
-                      {state.session.phases.map((p, index) => {
-                        const curIdx = state.session.phases.findIndex(item => item.isCurrent)
-                        return (
-                          <div key={p.number} className={'node' + (p.isCurrent ? ' cur' : curIdx >= 0 && index < curIdx ? ' done' : '')}>
-                            <b />
-                            <span>{p.title}</span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                    {dimAdvance && <button type="button" className="cta press" disabled>{dimAdvance.label}</button>}
-                  </nav>
                 </div>
               </div>
             </div>

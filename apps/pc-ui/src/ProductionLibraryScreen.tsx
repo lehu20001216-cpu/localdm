@@ -748,26 +748,10 @@ function IntroCard({
   const [saving, setSaving] = useState(false)
   const [flash, setFlash] = useState(false)
   const [thumb, setThumb] = useState<string | null>(null)
-  const typingRef = useRef<number[]>([])
   const confirmed = status === 'confirmed'
-
-  useEffect(() => () => { typingRef.current.forEach(window.clearTimeout) }, [])
 
   function startEdit() {
     setEditing(true)
-    if (status !== 'confirmed' && !text) {
-      // 设计稿 p1BindIntro 的 enterEdit(true)：逐字补全示例文案
-      const demo = '合成公开简介，等待人工复核。'
-      setDraft('')
-      if (reducedMotion()) { setDraft(demo); return }
-      const characters = [...demo]
-      characters.forEach((_, index) => {
-        typingRef.current.push(window.setTimeout(() => {
-          setDraft(characters.slice(0, index + 1).join(''))
-        }, 300 + index * 85))
-      })
-      return
-    }
     setDraft(text)
   }
 
@@ -803,6 +787,7 @@ function IntroCard({
             className="p1-edbox-input"
             autoFocus
             value={draft}
+            placeholder={emptyText || '输入公开简介…'}
             aria-label={`${label}内容`}
             data-testid={`preview-intro-text-${testId}`}
             onChange={event => setDraft(event.target.value)}

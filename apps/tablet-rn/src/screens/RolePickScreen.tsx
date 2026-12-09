@@ -227,6 +227,10 @@ export function RolePickScreen() {
           </Text>
         </GlassSurface>
         <Pressable
+          testID="rolepick-change-pc-btn"
+          accessibilityRole="button"
+          accessibilityLabel="换电脑"
+          hitSlop={6}
           onPress={() => {
             playSfx('tap');
             void app.disconnect();

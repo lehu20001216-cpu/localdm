@@ -240,7 +240,7 @@ export function WhisperScreen({
       <Animated.View style={[styles.inputWrap, inputLiftStyle, { left: privacyInset, right: privacyInset }]}>
         {!app.online ? (
           <Text accessibilityRole="status" style={[styles.offlineHint, { color: palette.ink2 }]}>
-            离线草稿，连接恢复后可发送。
+            当前离线，草稿已保留，联网后请手动发送
           </Text>
         ) : null}
         {error ? (
@@ -286,15 +286,26 @@ export function WhisperScreen({
                 onSubmitEditing={() => void handleSend()}
                 style={[styles.textInput, { color: palette.ink }]}
               />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="发送私聊"
-                disabled={!app.online || sending || draft.trim().length === 0}
-                onPress={() => void handleSend()}
-                style={[styles.circleBtn, { backgroundColor: palette.brass }]}
-              >
-                <AppIcon name="send" size={16} color={palette.on} />
-              </Pressable>
+              {(() => {
+                const canSend = app.online && !sending && draft.trim().length > 0;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="发送私聊"
+                    disabled={!canSend}
+                    onPress={() => void handleSend()}
+                    style={[
+                      styles.circleBtn,
+                      {
+                        backgroundColor: canSend ? palette.brass : alpha(palette.ink, 0.14),
+                        opacity: canSend ? 1 : 0.45,
+                      },
+                    ]}
+                  >
+                    <AppIcon name="send" size={16} color={canSend ? palette.on : palette.ink3} />
+                  </Pressable>
+                );
+              })()}
             </View>
           </GlassSurface>
         </View>

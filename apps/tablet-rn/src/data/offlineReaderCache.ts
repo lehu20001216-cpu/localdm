@@ -19,17 +19,20 @@ let customSha256: ((data: Uint8Array | string) => Promise<string>) | null = null
 let customReaderCacheStorageFactory: ((dir: string) => ReaderCacheStorage) | null = null;
 let customExpoFileSystem: typeof import('expo-file-system') | null = null;
 let customAvailableDiskSpace: (() => number | null) | null = null;
+let customRetryDelaysMs: readonly number[] | null = null;
 
 export function setReaderCacheTestAdapters(opts: {
   sha256?: (data: Uint8Array | string) => Promise<string>;
   storageFactory?: (dir: string) => ReaderCacheStorage;
   expoFileSystem?: typeof import('expo-file-system');
   availableDiskSpace?: () => number | null;
+  retryDelaysMs?: readonly number[];
 } | null): void {
   customSha256 = opts?.sha256 ?? null;
   customReaderCacheStorageFactory = opts?.storageFactory ?? null;
   customExpoFileSystem = opts?.expoFileSystem ?? null;
   customAvailableDiskSpace = opts?.availableDiskSpace ?? null;
+  customRetryDelaysMs = opts?.retryDelaysMs ?? null;
 }
 
 export function getAvailableDiskSpace(): number | null {
@@ -294,6 +297,7 @@ export class OfflineReaderCache {
   lastError: string | null = null;
   private snapshotOperations: Promise<void> = Promise.resolve();
   private resourceOperations: Promise<void> = Promise.resolve();
+  private activeRetryCancel: (() => void) | null = null;
 
   private recordVerified(path: string, bytes: Uint8Array): void {
     this.verifiedSizes.set(path, bytes.length);
@@ -523,6 +527,7 @@ export class OfflineReaderCache {
 
   invalidate(): void {
     ++this.epoch;
+    this.activeRetryCancel?.();
     this.scope = null;
     this.allowed = new Set();
     this.verifiedSizes.clear();
@@ -534,6 +539,7 @@ export class OfflineReaderCache {
 
   cancel(): void {
     ++this.epoch;
+    this.activeRetryCancel?.();
     this._busy = false;
   }
 
@@ -563,7 +569,16 @@ export class OfflineReaderCache {
           } catch (err) {
             fetchError = err;
             if (attempt < 2) {
-              await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 500 : 1500));
+              const delayMs = customRetryDelaysMs?.[attempt] ?? (attempt === 0 ? 500 : 1500);
+              await new Promise<void>((resolve) => {
+                const cancelSleep = () => {
+                  clearTimeout(timer);
+                  if (this.activeRetryCancel === cancelSleep) this.activeRetryCancel = null;
+                  resolve();
+                };
+                const timer = setTimeout(cancelSleep, delayMs);
+                this.activeRetryCancel = cancelSleep;
+              });
             }
           }
         }

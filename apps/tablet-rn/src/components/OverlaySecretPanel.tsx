@@ -55,6 +55,7 @@ export interface OverlaySecretPanelProps {
   sent: boolean;
   online: boolean;
   sending: boolean;
+  error?: string | null;
   onPickOption: (opt: string) => void;
   onChangeCode: (txt: string) => void;
   onChangeShort: (txt: string) => void;
@@ -71,6 +72,7 @@ export function OverlaySecretPanel({
   sent,
   online,
   sending,
+  error,
   onPickOption,
   onChangeCode,
   onChangeShort,
@@ -347,6 +349,16 @@ export function OverlaySecretPanel({
                 </View>
               </MotionView>
             )}
+
+            {error ? (
+              <Text
+                testID="secret-submit-error"
+                accessibilityRole="alert"
+                style={[styles.ovErrorText, { color: palette.warn, fontFamily: FONT.sans }]}
+              >
+                {error}
+              </Text>
+            ) : null}
 
             <Pressable
               testID="secret-submit-btn"
@@ -686,6 +698,12 @@ const styles = StyleSheet.create({
   ovSubText: {
     fontSize: 16,
     fontWeight: '600',
+  },
+  ovErrorText: {
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
+    marginBottom: 10,
   },
   ovSealedRow: {
     position: 'absolute',

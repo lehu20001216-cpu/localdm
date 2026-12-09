@@ -229,4 +229,41 @@ describe('生产主持台 P3', () => {
     fireEvent.click(screen.getByRole('button', { name: '记录' }))
     expect(document.querySelector('.fy-log-m.is-fresh')).toHaveTextContent('流程已调整')
   })
+
+  it('UI-12：去掉硬编码阅读进度条、28 环写死台词、固定 2 号位发声与假空座', () => {
+    const snapshot = makeSnapshot()
+    snapshot.host.isSpeaking = true
+    snapshot.host.countdownStatus = '倒计时 03:20'
+    snapshot.tablet = {
+      running: true,
+      summary: '4 / 4',
+      status: '',
+      error: null,
+      localUrl: '',
+      joinedRoles: ['一号位', '二号位', '三号位', '四号位'],
+      roles: ['一号位', '二号位', '三号位', '四号位'].map(label => ({ label, admin: false, cards: [] })),
+    }
+    snapshot.session.phases = Array.from({ length: 28 }, (_, index) => ({
+      number: index + 1,
+      title: `环节 ${index + 1}`,
+      isCurrent: index === 8,
+      isPast: index < 8,
+      status: '',
+    }))
+    renderHost(snapshot)
+
+    // 倒计时下不显示假 --/0% 阅读进度条
+    expect(document.querySelector('.p3-seats-reading')).toBeNull()
+    expect(screen.queryByText('--')).toBeNull()
+
+    // 主持说话时不写死高亮二号位或显示 +3
+    expect(screen.getByTestId('ctrl-seat-2')).not.toHaveClass('talk')
+    expect(document.querySelector('.fy-seat-plus')).toBeNull()
+
+    // 28 环目录不含写死的第 9/11/15/27 环台词
+    fireEvent.click(screen.getByRole('button', { name: /打开全剧目录/ }))
+    const dir = screen.getByRole('region', { name: '全部环节目录' })
+    expect(dir.innerHTML).not.toContain('开放一楼大厅与书房搜证')
+    expect(dir.innerHTML).not.toContain('解锁二楼密室与阁楼')
+  })
 })

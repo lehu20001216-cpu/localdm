@@ -823,6 +823,7 @@ export class AppState {
   dispose(): void {
     this.liveEvents?.close();
     this.liveEvents = null;
+    this.readerCache?.cancel();
     this.resetReaderAuthorization(false);
     ++this.connectToken;
     this.stopPolling();

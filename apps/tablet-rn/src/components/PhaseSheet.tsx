@@ -211,6 +211,9 @@ export function PhaseSheet({
   const [t7NextDone, setT7NextDone] = useState(false);
   const [t7TruthDone, setT7TruthDone] = useState(false);
   const [t7Paused, setT7Paused] = useState(false);
+  const [t7Error, setT7Error] = useState<string | null>(null);
+  const [auxExpanded, setAuxExpanded] = useState(false);
+  const [dangerExpanded, setDangerExpanded] = useState(false);
 
   const vote = ui.voteProgress;
   const tab = selectedTab && (selectedTab !== 'control' || app.isAdmin)
@@ -310,7 +313,12 @@ export function PhaseSheet({
   }, []);
 
   useEffect(() => {
-    if (!visible) setSelectedTab(null);
+    if (!visible) {
+      setSelectedTab(null);
+      setAuxExpanded(false);
+      setDangerExpanded(false);
+      setT7Error(null);
+    }
   }, [visible]);
 
   useEffect(() => {
@@ -372,8 +380,8 @@ export function PhaseSheet({
     };
   };
 
-  const adminSections: { title: string | null; items: AdminActionItem[] }[] = app.isAdmin
-    ? [{ title: null, items: [
+  const adminSections: { id: 'primary' | 'aux' | 'danger'; title: string | null; collapsible?: boolean; warn?: boolean; items: AdminActionItem[] }[] = app.isAdmin
+    ? [{ id: 'primary', title: null, items: [
         buildFlowItem('Advance', '进入下一环', {
           primary: true,
           detail: '同步全桌',
@@ -384,26 +392,14 @@ export function PhaseSheet({
           confirmDesc: '确认所有玩家已准备好，开始这一局。',
         })] : []),
         buildFlowItem('ReleaseMaterials', '发材料', {
+          primary: true,
           detail: `${dealtDone ? 0 : ui.pendingMaterialCount} 份待发`,
           confirmDesc: '将本环节待发材料与线索卡发放给全体平板。',
-        }),
-        buildFlowItem('RevertPhase', '退回上一环节', {
-          detail: '按住退回',
-          confirmDesc: `确认退回到上一环节「${ui.previousPhaseTitle ?? '上一环'}」？`,
-        }),
-        buildFlowItem('Reveal', '公开真相', {
-          detail: '按住公开',
-          confirmDesc: '确认公开全部真相？全桌将立即看到结局与复盘页。',
-        }),
-        buildFlowItem('Complete', '结束推进 · 复盘', {
-          detail: '按住结束',
-          confirmDesc: '确认结束推进并进入复盘？',
         }),
         buildFlowItem('PauseResume', '暂停 / 继续', {
           detail: t7Paused ? '已暂停 · 继续' : '全桌暂停',
           confirmDesc: '确认切换本局暂停/继续状态？',
         }),
-      ] }, { title: null, items: [
         {
           // 设计稿 t7s2 的第 7 行就是「管理员授权 · N 台设备」这一行（frags/t7.html L305–L309），
           // 点开就是设备弹层 t7s3；逐台授权/撤销在那一层里做，面板不再按设备铺行。
@@ -416,7 +412,7 @@ export function PhaseSheet({
           confirmActionText: '打开',
           onConfirm: async () => ({ ok: true, message: '' }),
         },
-      ] }, { title: '主持快捷指令', items:
+      ] }, { id: 'aux', title: '主持快捷指令', collapsible: true, items:
             ([
               ['opening', '开场白'],
               ['ask-status', '问进度'],
@@ -442,7 +438,19 @@ export function PhaseSheet({
               confirmActionText: '确认',
               onConfirm: () => app.adminAction(action, undefined, adminContext),
             })),
-          }, { title: '危险操作', items: [
+          }, { id: 'danger', title: '终局与高危操作', collapsible: true, warn: true, items: [
+            buildFlowItem('RevertPhase', '退回上一环节', {
+              detail: '按住退回',
+              confirmDesc: `确认退回到上一环节「${ui.previousPhaseTitle ?? '上一环'}」？`,
+            }),
+            buildFlowItem('Reveal', '公开真相', {
+              detail: '按住公开',
+              confirmDesc: '确认公开全部真相？全桌将立即看到结局与复盘页。',
+            }),
+            buildFlowItem('Complete', '结束推进 · 复盘', {
+              detail: '按住结束',
+              confirmDesc: '确认结束推进并进入复盘？',
+            }),
             {
               key: 'end',
               label: '结束本局，回到大厅',
@@ -498,7 +506,18 @@ export function PhaseSheet({
   };
 
   const triggerInlineDeal = (item: AdminActionItem) => {
-    if (dealProg !== null || dealtDone) return;
+    if (dealProg !== null || dealtDone || submitting) return;
+    const finishDeal = async () => {
+      setSubmitting(true);
+      const res = await item.onConfirm();
+      setSubmitting(false);
+      if (res.ok) {
+        setDealtDone(true);
+        playSfx('done');
+      } else if (res.message) {
+        setFeedback(res.message);
+      }
+    };
     setDealProg(0);
     const t0 = Date.now();
     const tick = () => {
@@ -507,9 +526,7 @@ export function PhaseSheet({
       if (p >= 1) {
         dealRaf.current = null;
         setDealProg(null);
-        setDealtDone(true);
-        playSfx('done');
-        void item.onConfirm();
+        void finishDeal();
         return;
       }
       if (typeof requestAnimationFrame !== 'undefined') {
@@ -519,8 +536,7 @@ export function PhaseSheet({
     if (typeof requestAnimationFrame !== 'undefined') {
       dealRaf.current = requestAnimationFrame(tick);
     } else {
-      setDealtDone(true);
-      void item.onConfirm();
+      void finishDeal();
     }
   };
 
@@ -600,6 +616,7 @@ export function PhaseSheet({
     setT7Target(item);
     setT7NextDone(false);
     setT7TruthDone(false);
+    setT7Error(null);
     setT7Mode(kind);
   };
 
@@ -808,149 +825,235 @@ export function PhaseSheet({
           }}
         >
           {ui.hint ? <Text style={[styles.hint, { color: palette.ink2 }]}>{ui.hint}</Text> : null}
-          {tab === 'control' && adminSections.map(({ title, items }, sIdx) => items.length > 0 && (
-            <View
-              key={title ?? `sec-${sIdx}`}
-              style={[
-                styles.actionGroup,
-                // 设计稿 `.alist` 是 gap:7 的一个整体列表（frags/t7.html L70），
-                // 首组不额外留白，无标题的后续组（管理员授权）按 7px 行间距接上。
-                { paddingTop: sIdx === 0 ? 0 : 7 },
-              ]}
-            >
-              {title ? <Text style={[styles.groupTitle, { color: palette.ink3 }]}>{title}</Text> : null}
-              <View style={styles.actionCardsWrap}>
-                {items.map((item) => {
-                  const isWarn =
-                    item.warn ||
-                    item.key === 'RevertPhase' ||
-                    item.key === 'Reveal' ||
-                    item.key === 'Complete';
-                  const color = isWarn ? palette.warn : palette.ink;
-                  const isHoldRow = item.key === 'RevertPhase' || item.key === 'Complete';
-                  const holdingThis = holdKey === item.key;
-                  const isDealRow = item.key === 'ReleaseMaterials';
-                  const isPauseRow = item.key === 'PauseResume';
-                  const isNextRow = item.key === 'Advance';
-                  const isLit = inlineLitKey === item.key || (isPauseRow && t7Paused);
-                  const displayLabel = isPauseRow && t7Paused ? '继续本局' : item.label;
-                  const displayDetail =
-                    isPauseRow && t7Paused
-                      ? '点击继续'
-                      : isNextRow && inlineLitKey === 'Advance'
-                        ? '已切换'
-                        : holdKey === 'RevertPhase' && holdProg >= 0.99
-                          ? '已退回'
-                          : item.detail;
+          {tab === 'control' && adminSections.map(({ id, title, collapsible, warn, items }, sIdx) => {
+            if (items.length === 0) return null;
+            const expanded = !collapsible || (id === 'aux' ? auxExpanded : dangerExpanded);
+            const heroItems = id === 'primary' ? items.filter((item) => item.primary) : [];
+            const listItems = id === 'primary' ? items.filter((item) => !item.primary) : items;
+            const renderControlCard = (item: AdminActionItem, compactHero = false) => {
+              const isWarn =
+                item.warn ||
+                item.key === 'RevertPhase' ||
+                item.key === 'Reveal' ||
+                item.key === 'Complete';
+              const color = isWarn ? palette.warn : palette.ink;
+              const isHoldRow = item.key === 'RevertPhase' || item.key === 'Complete';
+              const holdingThis = holdKey === item.key;
+              const isDealRow = item.key === 'ReleaseMaterials';
+              const isPauseRow = item.key === 'PauseResume';
+              const isNextRow = item.key === 'Advance';
+              const isLit = inlineLitKey === item.key || (isPauseRow && t7Paused);
+              const displayLabel = isPauseRow && t7Paused ? '继续本局' : item.label;
+              const displayDetail =
+                isPauseRow && t7Paused
+                  ? '点击继续'
+                  : isNextRow && inlineLitKey === 'Advance'
+                    ? '已切换'
+                    : holdKey === 'RevertPhase' && holdProg >= 0.99
+                      ? '已退回'
+                      : item.detail;
 
-                  return (
-                    <Pressable
-                      key={item.key}
-                      testID={`phase-ctrl-${item.key}`}
-                      accessibilityRole="button"
-                      disabled={!item.enabled || submitting}
-                      onPress={() => {
-                        if (isHoldRow) return;
-                        if (item.key === 'Devices') {
-                          playSfx('tap');
-                          onOpenDevices?.();
-                          return;
-                        }
-                        if (isDealRow) {
-                          triggerInlineDeal(item);
-                          return;
-                        }
-                        if (isNextRow || item.key === 'Reveal' || isPauseRow) {
-                          playSfx('tap');
-                          setT7Target(item);
-                          setT7NextDone(false);
-                          setT7TruthDone(false);
-                          setT7Mode(
-                            isNextRow ? 'next' : item.key === 'Reveal' ? 'truth' : 'pause',
-                          );
-                          return;
-                        }
-                        if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        setPendingConfirm(item);
-                      }}
-                      onPressIn={
-                        isHoldRow
-                          ? () =>
-                              beginHold(item.key, dur('t7s2.holdRevert'), () => {
+              return (
+                <Pressable
+                  key={item.key}
+                  testID={`phase-ctrl-${item.key}`}
+                  accessibilityRole="button"
+                  disabled={!item.enabled || submitting}
+                  onPress={() => {
+                    if (isHoldRow) return;
+                    if (item.key === 'Devices') {
+                      playSfx('tap');
+                      onOpenDevices?.();
+                      return;
+                    }
+                    if (isDealRow) {
+                      triggerInlineDeal(item);
+                      return;
+                    }
+                    if (isNextRow || item.key === 'Reveal' || isPauseRow) {
+                      playSfx('tap');
+                      setT7Target(item);
+                      setT7NextDone(false);
+                      setT7TruthDone(false);
+                      setT7Error(null);
+                      setT7Mode(
+                        isNextRow ? 'next' : item.key === 'Reveal' ? 'truth' : 'pause',
+                      );
+                      return;
+                    }
+                    if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setPendingConfirm(item);
+                  }}
+                  onPressIn={
+                    isHoldRow
+                      ? () =>
+                          beginHold(item.key, dur('t7s2.holdRevert'), () => {
+                            void (async () => {
+                              setSubmitting(true);
+                              const res = await item.onConfirm();
+                              setSubmitting(false);
+                              if (res.ok) {
                                 setInlineLitKey(item.key);
-                                void item.onConfirm();
-                              })
-                          : undefined
-                      }
-                      onPressOut={isHoldRow ? () => clearHold(true) : undefined}
+                              } else if (res.message) {
+                                setFeedback(res.message);
+                              }
+                            })();
+                          })
+                      : undefined
+                  }
+                  onPressOut={isHoldRow ? () => clearHold(true) : undefined}
+                  style={[
+                    compactHero ? styles.actionHeroCard : styles.actionCard,
+                    {
+                      borderColor: isLit
+                        ? `${palette.brass}8C`
+                        : compactHero
+                          ? `${palette.brass}4D`
+                          : lineCol,
+                      backgroundColor: isLit
+                        ? `${palette.brass}1A`
+                        : compactHero
+                          ? `${palette.brass}12`
+                          : inkFaintCol,
+                      opacity: item.enabled && !submitting ? 1 : 0.42,
+                    },
+                  ]}
+                >
+                  {isHoldRow && holdingThis ? (
+                    <View
+                      pointerEvents="none"
                       style={[
-                        styles.actionCard,
+                        styles.inlineFillBg,
                         {
-                          borderColor: isLit ? `${palette.brass}8C` : lineCol,
-                          backgroundColor: isLit ? `${palette.brass}1A` : inkFaintCol,
-                          opacity: item.enabled && !submitting ? 1 : 0.42,
+                          width: `${Math.round(holdProg * 100)}%`,
+                          backgroundColor: `${palette.warn}42`,
                         },
                       ]}
-                    >
-                      {isHoldRow && holdingThis ? (
-                        <View
-                          pointerEvents="none"
+                    />
+                  ) : null}
+                  <View style={[styles.actionIconBox, { backgroundColor: inkFaintCol }]}>
+                    <AppIcon name={controlIcon(item.key)} size={16} color={isWarn ? palette.warn : compactHero ? palette.brass : palette.ink2} />
+                  </View>
+                  <View style={compactHero ? styles.actionHeroTextWrap : styles.actionLabelWrap}>
+                    <Text style={[styles.actionLabel, { color, fontWeight: item.primary ? '500' : '400' }]} numberOfLines={1}>
+                      {displayLabel}
+                    </Text>
+                    {compactHero && displayDetail ? (
+                      <View style={styles.actionMetaRow}>
+                        {item.key === 'ReleaseMaterials' ? (
+                          <View
+                            style={[
+                              styles.dot,
+                              {
+                                backgroundColor:
+                                  dealtDone || ui.pendingMaterialCount === 0
+                                    ? palette.ink3
+                                    : palette.brass,
+                                opacity: dealtDone || ui.pendingMaterialCount === 0 ? 0.45 : 1,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                        <Text
                           style={[
-                            styles.inlineFillBg,
+                            styles.actionDetail,
+                            { color: isWarn ? `${palette.warn}C8` : palette.ink3 },
+                          ]}
+                        >
+                          {displayDetail}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  {!compactHero && displayDetail ? (
+                    <View style={styles.actionMetaRow}>
+                      {item.key === 'ReleaseMaterials' ? (
+                        <View
+                          style={[
+                            styles.dot,
                             {
-                              width: `${Math.round(holdProg * 100)}%`,
-                              backgroundColor: `${palette.warn}42`,
+                              backgroundColor:
+                                dealtDone || ui.pendingMaterialCount === 0
+                                  ? palette.ink3
+                                  : palette.brass,
+                              opacity: dealtDone || ui.pendingMaterialCount === 0 ? 0.45 : 1,
                             },
                           ]}
                         />
                       ) : null}
-                      <View style={[styles.actionIconBox, { backgroundColor: inkFaintCol }]}>
-                        <AppIcon name={controlIcon(item.key)} size={16} color={isWarn ? palette.warn : palette.ink2} />
-                      </View>
-                      <Text style={[styles.actionLabel, { color, fontWeight: item.primary ? '500' : '400' }]}>
-                        {displayLabel}
+                      <Text
+                        style={[
+                          styles.actionDetail,
+                          { color: isWarn ? `${palette.warn}C8` : palette.ink3 },
+                        ]}
+                      >
+                        {displayDetail}
                       </Text>
-                      {displayDetail ? (
-                        <View style={styles.actionMetaRow}>
-                          {item.key === 'ReleaseMaterials' ? (
-                            <View
-                              style={[
-                                styles.dot,
-                                {
-                                  backgroundColor:
-                                    dealtDone || ui.pendingMaterialCount === 0
-                                      ? palette.ink3
-                                      : palette.brass,
-                                  opacity: dealtDone || ui.pendingMaterialCount === 0 ? 0.45 : 1,
-                                },
-                              ]}
-                            />
-                          ) : null}
-                          <Text
-                            style={[
-                              styles.actionDetail,
-                              { color: isWarn ? `${palette.warn}C8` : palette.ink3 },
-                            ]}
-                          >
-                            {displayDetail}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {isDealRow && dealProg !== null ? (
-                        <View
-                          pointerEvents="none"
-                          style={[
-                            styles.dealProgLine,
-                            { width: `${Math.round(dealProg * 100)}%`, backgroundColor: palette.brass },
-                          ]}
-                        />
-                      ) : null}
+                    </View>
+                  ) : null}
+                  {isDealRow && dealProg !== null ? (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.dealProgLine,
+                        { width: `${Math.round(dealProg * 100)}%`, backgroundColor: palette.brass },
+                      ]}
+                    />
+                  ) : null}
+                </Pressable>
+              );
+            };
+            return (
+              <View
+                key={id}
+                style={[
+                  styles.actionGroup,
+                  { paddingTop: sIdx === 0 ? 0 : 10 },
+                ]}
+              >
+                {title ? (
+                  collapsible ? (
+                    <Pressable
+                      testID={`phase-section-toggle-${id}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded }}
+                      onPress={() => {
+                        playSfx('tap');
+                        if (id === 'aux') setAuxExpanded((v) => !v);
+                        else setDangerExpanded((v) => !v);
+                      }}
+                      style={[
+                        styles.sectionToggleRow,
+                        {
+                          borderColor: warn ? `${palette.warn}38` : lineCol,
+                          backgroundColor: warn ? `${palette.warn}0D` : inkFaintCol,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.groupTitleInline, { color: warn ? palette.warn : palette.ink2 }]}>
+                        {title}
+                      </Text>
+                      <Text style={[styles.sectionToggleMeta, { color: palette.ink3 }]}>
+                        {items.length} 项 · {expanded ? '收起' : '展开'}
+                      </Text>
                     </Pressable>
-                  );
-                })}
+                  ) : (
+                    <Text style={[styles.groupTitle, { color: palette.ink3 }]}>{title}</Text>
+                  )
+                ) : null}
+                {expanded ? (
+                  <View style={styles.actionCardsWrap}>
+                    {heroItems.length > 0 ? (
+                      <View style={styles.actionHeroGrid}>
+                        {heroItems.map((item) => renderControlCard(item, true))}
+                      </View>
+                    ) : null}
+                    {listItems.map((item) => renderControlCard(item, false))}
+                  </View>
+                ) : null}
               </View>
-            </View>
-          ))}
+            );
+          })}
 
           {tab === 'roadmap' && (groups.length ? groups.map(({ label, start, end }) => (
             <View key={start} style={styles.roadmapGroup}>
@@ -1233,6 +1336,7 @@ export function PhaseSheet({
           setPendingConfirm(null);
           setT7Mode(null);
           setT7Target(null);
+          setT7Error(null);
         }}
       >
         {isT7Confirm ? (
@@ -1253,28 +1357,44 @@ export function PhaseSheet({
                   </View>
                 </View>
                 <Text style={[styles.dlgHint, { color: palette.ink3 }]}>所有平板将同步切换</Text>
+                {t7Error ? (
+                  <Text testID="t7-confirm-error" accessibilityRole="alert" style={[styles.t7ErrorText, { color: palette.warn }]}>
+                    {t7Error}
+                  </Text>
+                ) : null}
                 <View style={styles.dlgBtns}>
-                  <Pressable onPress={() => setT7Mode(null)} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
+                  <Pressable onPress={() => { setT7Mode(null); setT7Error(null); }} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
                     <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
                   </Pressable>
                   <Pressable
                     testID="t7-ok-next"
+                    disabled={t7NextDone || submitting}
                     onPress={() => {
-                      playSfx('done');
-                      setT7NextDone(true);
-                      if (t7NextDone) return;
-                      setInlineLitKey('Advance');
-                      void t7Target?.onConfirm();
+                      if (!t7Target || t7NextDone || submitting) return;
+                      void (async () => {
+                        playSfx('tap');
+                        setSubmitting(true);
+                        setT7Error(null);
+                        const res = await t7Target.onConfirm();
+                        setSubmitting(false);
+                        if (res.ok) {
+                          playSfx('done');
+                          setT7NextDone(true);
+                          setInlineLitKey('Advance');
+                        } else {
+                          setT7Error(res.message || '推进失败，请重试');
+                        }
+                      })();
                     }}
                     style={[
                       styles.dlgBtn,
                       t7NextDone
                         ? { backgroundColor: `${palette.brass}2E`, borderWidth: 1, borderColor: `${palette.brass}80` }
-                        : { backgroundColor: palette.brass },
+                        : { backgroundColor: palette.brass, opacity: submitting ? 0.55 : 1 },
                     ]}
                   >
                     <Text style={{ color: t7NextDone ? palette.brass : palette.on, fontSize: 15, fontWeight: '600' }}>
-                      {t7NextDone ? '已推进' : '确认推进'}
+                      {t7NextDone ? '已推进' : submitting ? '推进中…' : '确认推进'}
                     </Text>
                   </Pressable>
                 </View>
@@ -1289,18 +1409,34 @@ export function PhaseSheet({
                 <View style={[styles.wbox, { backgroundColor: `${palette.warn}1A`, borderColor: `${palette.warn}59` }]}>
                   <Text style={{ color: palette.warn, fontSize: 15 }}>全桌会一起看到</Text>
                 </View>
+                {t7Error ? (
+                  <Text testID="t7-confirm-error" accessibilityRole="alert" style={[styles.t7ErrorText, { color: palette.warn }]}>
+                    {t7Error}
+                  </Text>
+                ) : null}
                 <View style={styles.dlgBtns}>
-                  <Pressable onPress={() => setT7Mode(null)} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
+                  <Pressable onPress={() => { setT7Mode(null); setT7Error(null); }} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
                     <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
                   </Pressable>
                   <Pressable
                     testID="t7-ok-truth"
-                    onPressIn={() =>
+                    disabled={t7TruthDone || submitting}
+                    onPressIn={() => {
+                      if (!t7Target || t7TruthDone || submitting) return;
                       beginHold('t7-truth', dur('t7s5.holdTruth'), () => {
-                        setT7TruthDone(true);
-                        void t7Target?.onConfirm();
-                      })
-                    }
+                        void (async () => {
+                          setSubmitting(true);
+                          setT7Error(null);
+                          const res = await t7Target.onConfirm();
+                          setSubmitting(false);
+                          if (res.ok) {
+                            setT7TruthDone(true);
+                          } else {
+                            setT7Error(res.message || '公开真相失败，请重试');
+                          }
+                        })();
+                      });
+                    }}
                     onPressOut={() => clearHold(true)}
                     style={[
                       styles.dlgBtn,
@@ -1309,6 +1445,7 @@ export function PhaseSheet({
                         backgroundColor: t7TruthDone ? palette.warn : `${palette.warn}38`,
                         borderWidth: 1,
                         borderColor: `${palette.warn}73`,
+                        opacity: submitting ? 0.55 : 1,
                       },
                     ]}
                   >
@@ -1322,7 +1459,7 @@ export function PhaseSheet({
                       />
                     ) : null}
                     <Text style={{ color: t7TruthDone ? APP_COLORS.white : palette.warn, fontSize: 15, fontWeight: '600' }}>
-                      {t7TruthDone ? '已公开' : '按住公开'}
+                      {t7TruthDone ? '已公开' : submitting ? '公开中…' : '按住公开'}
                     </Text>
                   </Pressable>
                 </View>
@@ -1339,22 +1476,38 @@ export function PhaseSheet({
                   {t7Paused ? '已暂停 · 全桌不可操作' : '当前运行中'}
                 </Text>
               </View>
+              {t7Error ? (
+                <Text testID="t7-confirm-error" accessibilityRole="alert" style={[styles.t7ErrorText, { color: palette.warn }]}>
+                  {t7Error}
+                </Text>
+              ) : null}
               <View style={styles.dlgBtns}>
-                <Pressable onPress={() => setT7Mode(null)} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
+                <Pressable onPress={() => { setT7Mode(null); setT7Error(null); }} style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}>
                   <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
                 </Pressable>
                 <Pressable
                   testID="t7-ok-pause"
+                  disabled={submitting}
                   onPress={() => {
-                    playSfx('tap');
-                    setT7Paused((v) => !v);
-                    void t7Target?.onConfirm();
+                    if (!t7Target || submitting) return;
+                    void (async () => {
+                      playSfx('tap');
+                      setSubmitting(true);
+                      setT7Error(null);
+                      const res = await t7Target.onConfirm();
+                      setSubmitting(false);
+                      if (res.ok) {
+                        setT7Paused((v) => !v);
+                      } else {
+                        setT7Error(res.message || '切换暂停状态失败，请重试');
+                      }
+                    })();
                   }}
                   style={[
                     styles.dlgBtn,
                     t7Paused
-                      ? { backgroundColor: `${palette.brass}2E`, borderWidth: 1, borderColor: `${palette.brass}80` }
-                      : { backgroundColor: palette.brass },
+                      ? { backgroundColor: `${palette.brass}2E`, borderWidth: 1, borderColor: `${palette.brass}80`, opacity: submitting ? 0.55 : 1 }
+                      : { backgroundColor: palette.brass, opacity: submitting ? 0.55 : 1 },
                   ]}
                 >
                   <Text style={{ color: t7Paused ? palette.brass : palette.on, fontSize: 15, fontWeight: '600' }}>
@@ -1579,6 +1732,51 @@ const styles = StyleSheet.create({
   },
   actionCardsWrap: {
     gap: 7,
+  },
+  actionHeroGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  actionHeroCard: {
+    position: 'relative',
+    flex: 1,
+    minWidth: 140,
+    minHeight: 62,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    overflow: 'hidden',
+  },
+  actionHeroTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  actionLabelWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  sectionToggleRow: {
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 7,
+  },
+  groupTitleInline: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  sectionToggleMeta: {
+    fontSize: 12,
   },
   actionCard: {
     position: 'relative',
@@ -1937,6 +2135,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 12,
     textAlign: 'center',
+  },
+  t7ErrorText: {
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
+    marginBottom: 14,
   },
   dlgTitle: {
     fontSize: 21,

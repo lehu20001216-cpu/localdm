@@ -164,6 +164,7 @@ export function TalkScreen({
   const [gallerySide, setGallerySide] = useState<'front' | 'back'>('front');
   const flyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doneSfxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const proposalFlyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chipsTargetRef = useRef<{ x: number; y: number } | null>(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -240,6 +241,7 @@ export function TalkScreen({
     if (tipTimer.current) clearTimeout(tipTimer.current);
     if (flyTimerRef.current) clearTimeout(flyTimerRef.current);
     if (doneSfxTimerRef.current) clearTimeout(doneSfxTimerRef.current);
+    if (proposalFlyTimerRef.current) clearTimeout(proposalFlyTimerRef.current);
     if (recordingRef.current === 'preparing') recordingRef.current = 'cancelled';
     if (recordingRef.current === 'recording') {
       recordingRef.current = 'stopping';
@@ -622,32 +624,39 @@ export function TalkScreen({
   };
 
   const [proposalFlyOut, setProposalFlyOut] = useState(false);
+  const [proposalSubmitting, setProposalSubmitting] = useState(false);
   const [localProposalDismissed, setLocalProposalDismissed] = useState(false);
 
-  // 主持建议浮条：内容来自真实环节快照（ui.hint + 下一环标题），没有建议就不出现
-  const phases = app.ui.phases ?? [];
-  const currentPhasePos = phases.findIndex((phase) => phase.status === 'Current');
-  const nextPhaseMeta = currentPhasePos >= 0 ? phases[currentPhasePos + 1] : undefined;
-  // 设计稿的分隔符文案是「第四环 · 集中讨论」：由下一环序号 + 下一环标题推出
-  const cnPhaseOrdinal = (index: number): string => {
-    const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-    return digits[index] ?? String(index);
-  };
-  const nextPhaseIndex = app.ui.phaseIndex + 1;
-  // 主持建议条两个真实状态（设计稿 t6.html:249-266）：管理员看到带「推进/稍后」的操作条，
+  useEffect(() => {
+    setLocalProposalDismissed(false);
+    setProposalFlyOut(false);
+  }, [app.ui.phaseId, app.ui.hint]);
+
+  // 主持提议浮条：内容来自真实环节快照（ui.hint），没有建议就不出现
+  // 主持提议条两个真实状态（设计稿 t6.html:249-266）：管理员看到带「推进/稍后」的操作条，
   // 普通成员看到同一条的只读形态（左侧 3px brass 70% 竖条 + 右侧「仅管理员可确认」胶囊）。
-  // 两态都由服务端广播的 ui.hint 驱动，没有建议就不出现。
-  const hasProposalHint = Boolean(app.ui.hint) && !localProposalDismissed;
+  // 当消息流或状态里已有未处理的 action_card / pendingCorrection 时隐藏浮条，避免同屏双提议冲突。
+  const hostActions = app.ui.hostActions;
+  const hasPendingCorrection = Boolean(
+    hostActions?.confirmCorrection ||
+    hostActions?.dismissCorrection ||
+    hostActions?.correctionId ||
+    hostActions?.correctionText,
+  );
+  const hasActionCard = app.messages.some((m) =>
+    m.blocks?.some((b) => b.kind === 'action_card'),
+  );
+  const hasUnhandledActionCard = hasActionCard && (app.api == null || hasPendingCorrection);
+  const hasProposalHint =
+    Boolean(app.ui.hint) &&
+    !localProposalDismissed &&
+    !hasPendingCorrection &&
+    !hasUnhandledActionCard;
   const activeProposal = hasProposalHint
     ? {
-        kicker: '主持建议',
+        kicker: '主持提议',
         label: app.ui.hint as string,
         ctaLabel: '推进',
-        nextPhaseTitle: nextPhaseMeta?.title,
-        nextPhaseIndex,
-        flowText: nextPhaseMeta?.title
-          ? `第${cnPhaseOrdinal(nextPhaseIndex)}环 · ${nextPhaseMeta.title}`
-          : undefined,
       }
     : null;
   const showScopeSeg = app.isAdmin;
@@ -719,6 +728,7 @@ export function TalkScreen({
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
       >
+        <View style={{ flex: 1 }} />
         {app.messages.map((m) => {
           const isLatestFlow =
             m.kind === 'FlowEvent' && ++flowSeenIdx === flowEventCount && flowEventCount > 1;
@@ -741,7 +751,7 @@ export function TalkScreen({
         </View>
       ) : null}
 
-      {/* 主持建议浮条 (.act / .act-ro) */}
+      {/* 主持提议浮条 (.act / .act-ro) */}
       {activeProposal ? (
         <FloatingProposalBar
           kicker={activeProposal.kicker}
@@ -750,6 +760,7 @@ export function TalkScreen({
           readonlyTag={app.isAdmin ? undefined : '仅管理员可确认'}
           horizontalPad={horizontalPad}
           isAdmin={app.isAdmin}
+          confirmDisabled={proposalSubmitting || !app.online || app.hostBusy}
           flyingOut={proposalFlyOut}
           flyDx={undefined}
           flyDy={undefined}
@@ -759,35 +770,40 @@ export function TalkScreen({
             setLocalProposalDismissed(true);
           }}
           onConfirm={() => {
-            playSfx('tap');
-            setProposalFlyOut(true);
-            setTimeout(() => {
-              playSfx('done');
-              setLocalProposalDismissed(true);
-              setProposalFlyOut(false);
-              if (activeProposal.nextPhaseTitle && app.ui) {
-                app.ui = {
-                  ...app.ui,
-                  phaseTitle: activeProposal.nextPhaseTitle,
-                  phaseIndex: activeProposal.nextPhaseIndex ?? app.ui.phaseIndex + 1,
-                };
+            if (!app.isAdmin || proposalSubmitting) return;
+            if (!app.online) {
+              showTip('当前离线，无法推进环节');
+              return;
+            }
+            if (app.hostBusy) {
+              showTip('主持人正在回应，请稍后再试');
+              return;
+            }
+            void (async () => {
+              playSfx('tap');
+              setProposalSubmitting(true);
+              const res = await app.executeFlow('Advance', {
+                sessionId: app.ui.sessionId,
+                contentGeneration: app.ui.contentGeneration,
+                phaseId: app.ui.phaseId,
+                expectedRevision: app.ui.revision,
+              });
+              if (!mountedRef.current) return;
+              setProposalSubmitting(false);
+              if (res.ok) {
+                playSfx('done');
+                setProposalFlyOut(true);
+                if (proposalFlyTimerRef.current) clearTimeout(proposalFlyTimerRef.current);
+                proposalFlyTimerRef.current = setTimeout(() => {
+                  if (!mountedRef.current) return;
+                  setLocalProposalDismissed(true);
+                  setProposalFlyOut(false);
+                }, reducedMotion ? 20 : 700);
+              } else {
+                setProposalFlyOut(false);
+                showTip(res.message || '推进失败，请稍后再试');
               }
-              if (activeProposal.flowText) {
-                app.messages = [
-                  ...app.messages,
-                  {
-                    sequence: app.messages.length + 10,
-                    author: 'System',
-                    kind: 'FlowEvent',
-                    text: activeProposal.flowText,
-                    // 设计稿：推进后聊天末尾画出一道金线分隔符「第四环 · 集中讨论」
-                    isGoldDivider: true,
-                    createdAt: new Date(),
-                  },
-                ];
-              }
-              app.notify();
-            }, reducedMotion ? 20 : 700);
+            })();
           }}
         />
       ) : null}
@@ -915,7 +931,7 @@ export function TalkScreen({
                     : voiceBusy
                       ? '正在识别语音…'
                       : !app.online
-                        ? '离线草稿，连上后自动发送…'
+                        ? '当前离线，草稿已保留，联网后请手动发送'
                         : effectiveAttachedCards.length > 0
                           ? '补充说明…'
                           : app.hostBusy
@@ -949,7 +965,7 @@ export function TalkScreen({
                 </Pressable>
               ) : null}
 
-              {app.hostSpeaking ? (
+              {app.hostSpeaking && app.immersive ? (
                 <Pressable
                   onPress={() => app.stopSpeaking()}
                   style={[styles.cmpIconBtn, { backgroundColor: palette.high }]}
@@ -1135,12 +1151,13 @@ function WaveBar({ peak, color }: { peak: number; delay?: number; color: string 
 }
 
 function FloatingProposalBar({
-  kicker = '主持建议',
+  kicker = '主持提议',
   label,
   ctaLabel = '推进',
   readonlyTag = '仅管理员可确认',
   horizontalPad,
   isAdmin,
+  confirmDisabled = false,
   flyingOut,
   flyDx = -320,
   flyDy = -510,
@@ -1154,6 +1171,7 @@ function FloatingProposalBar({
   readonlyTag?: string;
   horizontalPad: number;
   isAdmin: boolean;
+  confirmDisabled?: boolean;
   flyingOut: boolean;
   flyDx?: number;
   flyDy?: number;
@@ -1258,8 +1276,16 @@ function FloatingProposalBar({
             </Pressable>
             <Pressable
               testID="proposal-confirm-btn"
+              accessibilityRole="button"
+              disabled={confirmDisabled}
               onPress={onConfirm}
-              style={[styles.propCtaBtn, { backgroundColor: palette.brass }]}
+              style={[
+                styles.propCtaBtn,
+                {
+                  backgroundColor: palette.brass,
+                  opacity: confirmDisabled ? 0.55 : 1,
+                },
+              ]}
             >
               <Text style={[styles.propCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
                 {ctaLabel}
@@ -1553,12 +1579,12 @@ const styles = StyleSheet.create({
   },
   talkScroll: {
     flex: 1,
-    marginTop: 88,
+    marginTop: 92,
     marginBottom: 176,
   },
   talkContent: {
     flexGrow: 1,
-    justifyContent: 'flex-end',
+    paddingTop: 20,
     gap: 12,
   },
   flowRow: {
