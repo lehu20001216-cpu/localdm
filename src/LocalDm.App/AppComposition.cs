@@ -177,6 +177,9 @@ public sealed class AppComposition : IDisposable
         host.HasCardGrant = tablet.HasCardGrant;
         host.SetPrivateWhisperPusherSource(() => tablet.WhisperPusher);
         host.SetPrivateAudioReceiptSource(tablet.PlayedRoles);
+        tablet.PrivateAudioPlayed += (sessionId, cueId, roleId) =>
+            System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
+                _ = host.RecordPrivateAudioPlayedAsync(sessionId, cueId, roleId));
         tablet.FloorPrioritySpeakerChanged += host.OnPrioritySpeakerChanged;
         host.SetPrioritySpeakerSource(() => tablet.CurrentPrioritySpeaker);
         host.SetTabletRecordingSource(() => tablet.IsTabletRecording, tablet.TryRunIfNoTabletRecording);

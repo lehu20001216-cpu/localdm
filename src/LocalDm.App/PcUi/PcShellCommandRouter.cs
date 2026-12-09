@@ -12,6 +12,8 @@ namespace LocalDm.App.PcUi;
 
 public sealed record PcAction(string Command, string Label, bool Enabled);
 public sealed record PcPhaseRow(int Number, string Title, bool IsCurrent, bool IsPast, string Status);
+public sealed record PcPrivateClueOption(string CardId, string Label, string GroupName, string? RecipientRoleId = null);
+public sealed record PcPrivateClueReceipt(string RoleId, string CardId, string Label, string PhaseId);
 public sealed record PcSessionState(bool HasSession, string? SessionId, int Revision, string State, string Label,
     string Title, string PhaseTitle, string Guidance, string Status, bool StatusIsSuccess,
     IReadOnlyList<PcPhaseRow> Phases, IReadOnlyList<string> Conditions,
@@ -20,7 +22,10 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string PrivateAudio = "",
     IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null,
     [property: JsonIgnore] IReadOnlyList<string>? BackfillableMaterialIds = null,
-    [property: JsonIgnore] bool CheckpointGateBlocked = false);
+    [property: JsonIgnore] bool CheckpointGateBlocked = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
     PcMessageAudio? Audio = null);
@@ -173,7 +178,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 session.PhaseConditions.ToArray(), session.PendingMaterials.ToArray(), session.ReleasedMaterials.ToArray(),
                 session.HasRevealedText ? session.RevealedText : null, session.IsRestartConfirming ? session.RestartWarning : null, flow,
                 host.PrivateAudioProgressText, session.SubmissionProgress.ToArray(),
-                session.BackfillableMaterialIds.ToArray(), session.CheckpointGateBlocked),
+                session.BackfillableMaterialIds.ToArray(), session.CheckpointGateBlocked,
+                host.AvailableRoleIds is { Count: > 0 } roleIds ? roleIds : null,
+                host.AvailablePrivateClueOptions is { Count: > 0 } clueOptions
+                    ? clueOptions.Select(c => new PcPrivateClueOption(c.CardId, c.Label, c.GroupName, c.RecipientRoleId)).ToArray()
+                    : null,
+                host.PrivateClueReceipts is { Count: > 0 } clueReceipts
+                    ? clueReceipts.Select(r => new PcPrivateClueReceipt(r.RoleId, r.CardId, r.Label, r.PhaseId)).ToArray()
+                    : null),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -298,6 +310,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SessionConfirmRestart => Run(session.ConfirmRestartCommand, session.IsRestartConfirming && session.CanRestart),
             PcCommand.SessionCancelRestart => Run(session.CancelRestartCommand, session.IsRestartConfirming),
             PcCommand.SessionDispatchPrivateAudio => DispatchPrivateAudio(),
+            PcCommand.SessionSendPrivateClue => SendPrivateClue(request.RoleId, request.CardId),
             PcCommand.SettingsRefreshModels => Run(setup.CheckConnectionCommand, !setup.Busy),
             PcCommand.SettingsCheckVoices => Run(setup.CheckVoicesCommand, !setup.Busy),
             PcCommand.SettingsPreviewVoice => Run(setup.PreviewVoiceCommand, !setup.Busy && !host.IsBusy),
@@ -425,6 +438,16 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         {
             shell.Host.ReportProblem(ex.PublicReason);
         }
+    }
+
+    private bool SendPrivateClue(string? roleId, string? cardId)
+    {
+        var session = shell.Host.Session;
+        if (string.IsNullOrWhiteSpace(roleId) || string.IsNullOrWhiteSpace(cardId)) return false;
+        if (session.Session is null || session.SessionStateText is not (nameof(SessionState.Playing) or nameof(SessionState.Paused) or nameof(SessionState.Revealed)))
+            return false;
+        _ = ObserveSessionTaskAsync(shell.Host.SendPrivateClueAsync(roleId, cardId, CancellationToken.None), "私发线索卡未完成，请重试。");
+        return true;
     }
 
     private bool AdvanceSession(bool overrideCheckpointGate)

@@ -33,18 +33,27 @@ public static class AudioCueRoleBinder
 
     private static PhaseAudioCue BindOne(PhaseAudioCue cue, IReadOnlyList<string> known)
     {
+        var match = FindSingleRoleInFileName(cue.RelativePath, known);
+        return match is null ? cue : cue with { TargetRoleId = match };
+    }
+
+    internal static string? FindSingleRoleInFileName(string? relativePath, IReadOnlyList<string> known)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || known.Count == 0) return null;
+
         // 只看文件名：目录名里的角色名不能当成证据，同名目录下放着全桌共用的音乐很常见。
-        var fileName = Path.GetFileName(cue.RelativePath!.Replace('\\', '/'));
-        if (fileName.Length == 0) return cue;
+        var fileName = Path.GetFileName(relativePath.Replace('\\', '/'));
+        if (fileName.Length == 0) return null;
 
         string? match = null;
         foreach (var roleId in known)
         {
+            if (string.IsNullOrWhiteSpace(roleId)) continue;
             if (!fileName.Contains(roleId, StringComparison.OrdinalIgnoreCase)) continue;
-            if (match is not null) return cue; // 命中多个角色：当作没匹配，留空。
+            if (match is not null) return null; // 命中多个角色：当作没匹配，留空。
             match = roleId;
         }
 
-        return match is null ? cue : cue with { TargetRoleId = match };
+        return match;
     }
 }

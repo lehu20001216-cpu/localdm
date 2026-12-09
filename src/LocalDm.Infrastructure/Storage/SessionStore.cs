@@ -12,7 +12,7 @@ namespace LocalDm.Infrastructure.Storage;
 /// 事务失败时三者均不改变。单进程串行处理写操作（同一 SemaphoreSlim）。
 /// </summary>
 public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMessageHistory, IPrivateMessageStore,
-    ISecretSubmissionStore, ITabletVoteStore, IDisposable
+    IPrivateAssetDispatchStore, ISecretSubmissionStore, ITabletVoteStore, IDisposable
 {
     private readonly string _databasePath;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -550,7 +550,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             await using var connection = await OpenAsync(cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var table in new[] { "phase_cue_playback", "secret_submissions", "checkpoint_progress", "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
+            foreach (var table in new[] { "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "checkpoint_progress", "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
             {
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
@@ -2153,6 +2153,134 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
 
         return builder.ToImmutable();
+    }
+
+    public async Task<IReadOnlyList<PrivateAssetDispatchRecord>> ReadPrivateAssetDispatchesAsync(
+        string sessionId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        await InitializeAsync(cancellationToken);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT phase_id, asset_kind, asset_id, role_id, delivery_seq, dispatched_at, played_at " +
+            "FROM private_asset_dispatches WHERE session_id = $session " +
+            "ORDER BY dispatched_at, phase_id, asset_kind, asset_id, role_id";
+        command.Parameters.AddWithValue("$session", sessionId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var list = new List<PrivateAssetDispatchRecord>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            list.Add(new PrivateAssetDispatchRecord(
+                sessionId,
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.GetInt64(4),
+                ParseTimestamp(reader.GetString(5)),
+                reader.IsDBNull(6) ? null : ParseTimestamp(reader.GetString(6))));
+        }
+
+        return list;
+    }
+
+    public async Task<bool> TryRecordPrivateAssetDispatchAsync(
+        PrivateAssetDispatchRecord record,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (string.IsNullOrWhiteSpace(record.SessionId)
+            || string.IsNullOrWhiteSpace(record.PhaseId)
+            || string.IsNullOrWhiteSpace(record.AssetKind)
+            || string.IsNullOrWhiteSpace(record.AssetId)
+            || string.IsNullOrWhiteSpace(record.RoleId))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私发记录缺少对局、环节、资源或角色标识。");
+        }
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "INSERT OR IGNORE INTO private_asset_dispatches " +
+                "(session_id, phase_id, asset_kind, asset_id, role_id, delivery_seq, dispatched_at, played_at) " +
+                "VALUES ($session, $phase, $kind, $asset, $role, $seq, $dispatchedAt, $playedAt)";
+            command.Parameters.AddWithValue("$session", record.SessionId);
+            command.Parameters.AddWithValue("$phase", record.PhaseId);
+            command.Parameters.AddWithValue("$kind", record.AssetKind);
+            command.Parameters.AddWithValue("$asset", record.AssetId);
+            command.Parameters.AddWithValue("$role", record.RoleId);
+            command.Parameters.AddWithValue("$seq", record.DeliverySequence);
+            command.Parameters.AddWithValue("$dispatchedAt", record.DispatchedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$playedAt", record.PlayedAt is { } played
+                ? played.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                : DBNull.Value);
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task MarkPrivateAudioPlayedAsync(
+        string sessionId,
+        string phaseId,
+        string cueId,
+        string roleId,
+        DateTimeOffset playedAt,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(cueId)
+            || string.IsNullOrWhiteSpace(roleId))
+        {
+            return;
+        }
+
+        await InitializeAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            var playedAtText = playedAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+            if (!string.IsNullOrWhiteSpace(phaseId))
+            {
+                command.CommandText =
+                    "INSERT INTO private_asset_dispatches " +
+                    "(session_id, phase_id, asset_kind, asset_id, role_id, delivery_seq, dispatched_at, played_at) " +
+                    "VALUES ($session, $phase, 'audio', $asset, $role, 0, $playedAt, $playedAt) " +
+                    "ON CONFLICT (session_id, phase_id, asset_kind, asset_id, role_id) DO UPDATE SET " +
+                    "played_at = COALESCE(private_asset_dispatches.played_at, excluded.played_at)";
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$phase", phaseId);
+                command.Parameters.AddWithValue("$asset", cueId);
+                command.Parameters.AddWithValue("$role", roleId);
+                command.Parameters.AddWithValue("$playedAt", playedAtText);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+            else
+            {
+                command.CommandText =
+                    "UPDATE private_asset_dispatches SET played_at = COALESCE(played_at, $playedAt) " +
+                    "WHERE session_id = $session AND asset_kind = 'audio' AND asset_id = $asset AND role_id = $role";
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$asset", cueId);
+                command.Parameters.AddWithValue("$role", roleId);
+                command.Parameters.AddWithValue("$playedAt", playedAtText);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     private static string LoadSchema() => SqliteSchemaSql.Text;

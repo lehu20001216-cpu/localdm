@@ -10,7 +10,7 @@ public enum PcCommand
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
     HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostToggleBgm, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
     SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionBackfillMaterials, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
-    SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, HostConfirmCorrection, HostDismissCorrection,
+    SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, SessionSendPrivateClue, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
     WizardOpen, WizardChooseFolder, WizardNext, WizardBack, WizardCancel, WizardBuild, WizardFinish, WizardConfirmPublic, WizardSaveCards,
     WizardEdit, WizardAddStep, WizardRedraft, SettingsPickMineru, SettingsPickOcr, SettingsClearMineru, SettingsClearOcr, SettingsExportLogs, SettingsPreviewSelectedVoice, TabletEdit, TabletFloorNext, TabletFloorSelect,
@@ -27,7 +27,8 @@ public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cel
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
     PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
-    string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false);
+    string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false,
+    string? RoleId = null, string? CardId = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -156,6 +157,8 @@ public sealed class PcIpcGuard
             string? submissionId = null;
             IReadOnlyList<string>? materialIds = null;
             var overrideCheckpointGate = false;
+            string? targetRoleId = null;
+            string? targetCardId = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -245,6 +248,12 @@ public sealed class PcIpcGuard
                     command = PcCommand.SessionRevealSubmission;
                     if (!ExactKeys(payload, "submissionId")
                         || !ReadText(payload.GetProperty("submissionId"), 256, out submissionId)) return false;
+                    break;
+                case "session.send-private-clue":
+                    command = PcCommand.SessionSendPrivateClue;
+                    if (!ExactKeys(payload, "roleId", "cardId") ||
+                        !ReadText(payload.GetProperty("roleId"), 256, out targetRoleId) ||
+                        !ReadText(payload.GetProperty("cardId"), 256, out targetCardId)) return false;
                     break;
                 case "window.zoom":
                     command = PcCommand.WindowZoom;
@@ -336,7 +345,8 @@ public sealed class PcIpcGuard
                 if (_accepted.Count >= ReplayCapacity || !_accepted.Add(id)) return false;
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
-                tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate);
+                tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate,
+                targetRoleId, targetCardId);
             error = "";
             return true;
         }

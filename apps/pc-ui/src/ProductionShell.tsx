@@ -161,6 +161,8 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
     session.conditions.length > 0 ||
     hasAnyAction ||
     !!session.privateAudio ||
+    (session.privateClueCards?.length ?? 0) > 0 ||
+    (session.privateClueReceipts?.length ?? 0) > 0 ||
     (!session.statusIsSuccess && !!session.status)
   )
 }
@@ -1498,7 +1500,7 @@ function PrivateAudioSection({
               {privateAudioCues.map((cue, index) => {
                 const played = cue.played >= cue.total
                 const status = played ? '已播放' : cue.delivered ? '等待收听' : privateAudioSending ? '发送中…' : '待发送'
-                const recipient = cue.label.match(/[一二三四五六]号位/)?.[0] ?? cue.label
+                const recipient = cue.label.match(/[一二三四五六]号位/)?.[0] ?? cue.label.split('（')[0].trim()
                 return (
                   <div
                     key={`${cue.label}-${index}`}
@@ -1529,6 +1531,94 @@ function PrivateAudioSection({
         {privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : privateAudioAction.label}
       </button>
     </>
+  )
+}
+
+function PrivateClueSection({
+  session,
+  run,
+}: {
+  session: PcShellSnapshot['session']
+  run: Run
+}) {
+  const roleIds = session.roleIds ?? []
+  const cards = session.privateClueCards ?? []
+  const receipts = session.privateClueReceipts ?? []
+  const [selectedCardId, setSelectedCardId] = useState('')
+  const [selectedRoleId, setSelectedRoleId] = useState('')
+  const [sending, setSending] = useState(false)
+
+  const effectiveCardId = cards.some(c => c.cardId === selectedCardId) ? selectedCardId : (cards[0]?.cardId ?? '')
+  const activeCard = cards.find(c => c.cardId === effectiveCardId)
+  const lockedRoleId = activeCard?.recipientRoleId ?? ''
+  const effectiveRoleId = lockedRoleId || (roleIds.includes(selectedRoleId) ? selectedRoleId : (roleIds[0] ?? ''))
+  const canSend = (session.state === 'Playing' || session.state === 'Paused' || session.state === 'Revealed')
+    && !!effectiveCardId && !!effectiveRoleId && !sending
+
+  if (cards.length === 0 && receipts.length === 0) return null
+
+  async function submit() {
+    if (!canSend) return
+    setSending(true)
+    try {
+      await run({ command: 'session.send-private-clue', payload: { roleId: effectiveRoleId, cardId: effectiveCardId } })
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="mat-block" data-testid="private-clue-section">
+      <h5><span>私发线索卡</span>{receipts.length > 0 && <span>已发 {receipts.length} 条</span>}</h5>
+      {receipts.length > 0 && (
+        <div data-testid="private-clue-receipts" style={{ display: 'grid', gap: 4 }}>
+          {receipts.map((item, index) => (
+            <div key={`${item.phaseId}-${item.roleId}-${item.cardId}-${index}`} className="mat">
+              <span>{item.roleId} · {item.label}</span>
+              <span className="st sent">已私发</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {cards.length > 0 && roleIds.length > 0 && (
+        <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
+          <select
+            aria-label="选择私发线索卡"
+            value={effectiveCardId}
+            onChange={e => setSelectedCardId(e.target.value)}
+            style={{ fontSize: 'var(--fs-13)', padding: '4px 8px', background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)' }}
+          >
+            {cards.map(card => (
+              <option key={card.cardId} value={card.cardId}>
+                {card.label}（{card.groupName}）{card.recipientRoleId ? ` · 专属:${card.recipientRoleId}` : ''}
+              </option>
+            ))}
+          </select>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <select
+              aria-label="选择私发目标角色"
+              value={effectiveRoleId}
+              disabled={!!lockedRoleId}
+              onChange={e => setSelectedRoleId(e.target.value)}
+              style={{ flex: 1, fontSize: 'var(--fs-13)', padding: '4px 8px', background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)' }}
+            >
+              {roleIds.map(role => (
+                <option key={role} value={role}>{role}</option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="ctrl-send-private-clue"
+              disabled={!canSend}
+              onClick={() => void submit()}
+            >
+              {sending ? '私发中…' : '私发线索'}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -1651,6 +1741,7 @@ const StageControlBody = memo(function StageControlBody({
       {session.privateAudio && (
         <PrivateAudioSection privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run} />
       )}
+      <PrivateClueSection session={session} run={run} />
 
       {voteAction && (
         <div className="fy-vote-submit-row" style={{ display: 'flex', gap: 8 }}>
@@ -1737,6 +1828,7 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
           {session.privateAudio && (
             <PrivateAudioSection privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run} />
           )}
+          <PrivateClueSection session={session} run={run} />
           {tablet?.running && (tablet.devices?.length ?? 0) > 0 && (
             <div>
               <h5><span>专属卡授权</span></h5>

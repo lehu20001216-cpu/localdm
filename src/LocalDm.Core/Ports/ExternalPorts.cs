@@ -497,3 +497,40 @@ public sealed record DmConversationSnapshot
     /// <summary>最近一次真实 token 用量；没有就按估算。</summary>
     public MagpieUsage? LastUsage { get; init; }
 }
+
+public static class PrivateAssetDispatchKind
+{
+    public const string Audio = "audio";
+    public const string Clue = "clue";
+}
+
+/// <summary>一条私发音频或私发线索卡的持久化派发与播放回执记录。</summary>
+public sealed record PrivateAssetDispatchRecord(
+    string SessionId,
+    string PhaseId,
+    string AssetKind,
+    string AssetId,
+    string RoleId,
+    long DeliverySequence,
+    DateTimeOffset DispatchedAt,
+    DateTimeOffset? PlayedAt = null);
+
+/// <summary>私发音频/私发线索派发状态与收听回执存储契约（按 session/phase/asset/role 幂等持久化）。</summary>
+public interface IPrivateAssetDispatchStore
+{
+    Task<IReadOnlyList<PrivateAssetDispatchRecord>> ReadPrivateAssetDispatchesAsync(
+        string sessionId,
+        CancellationToken cancellationToken);
+
+    Task<bool> TryRecordPrivateAssetDispatchAsync(
+        PrivateAssetDispatchRecord record,
+        CancellationToken cancellationToken);
+
+    Task MarkPrivateAudioPlayedAsync(
+        string sessionId,
+        string phaseId,
+        string cueId,
+        string roleId,
+        DateTimeOffset playedAt,
+        CancellationToken cancellationToken);
+}

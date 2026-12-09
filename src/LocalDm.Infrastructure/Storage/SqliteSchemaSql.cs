@@ -176,5 +176,19 @@ internal static class SqliteSchemaSql
             updated_at               TEXT NOT NULL,
             PRIMARY KEY (session_id, phase_id)
         );
+
+        -- 私发音频与私发专属线索派发状态：按 (session_id, phase_id, asset_kind, asset_id, role_id) 持久化，
+        -- 重启恢复存档后保留已送达与已听完状态，避免重复派发刷屏。
+        CREATE TABLE IF NOT EXISTS private_asset_dispatches (
+            session_id    TEXT NOT NULL,
+            phase_id      TEXT NOT NULL,
+            asset_kind    TEXT NOT NULL,
+            asset_id      TEXT NOT NULL,
+            role_id       TEXT NOT NULL,
+            delivery_seq  INTEGER NOT NULL DEFAULT 0,
+            dispatched_at TEXT NOT NULL,
+            played_at     TEXT NULL,
+            PRIMARY KEY (session_id, phase_id, asset_kind, asset_id, role_id)
+        );
         """;
 }

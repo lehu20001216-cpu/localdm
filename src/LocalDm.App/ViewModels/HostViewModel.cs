@@ -61,6 +61,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     /// <summary>本局已分发过的本幕专属音频（sessionId|phaseId|cueId|roleId），重复点不重发。</summary>
     private readonly HashSet<string> _dispatchedPrivateAudio = new(StringComparer.Ordinal);
+    /// <summary>本局已私发过的线索卡（sessionId|phaseId|cardId|roleId），与 SQLite 同步。</summary>
+    private readonly HashSet<string> _dispatchedPrivateClues = new(StringComparer.Ordinal);
+    private readonly List<PrivateClueReceipt> _privateClueReceipts = [];
+    /// <summary>从存档恢复或实时收到的私密音频已听完回执（sessionId|cueId|roleId）。</summary>
+    private readonly HashSet<string> _persistedPrivateAudioPlayed = new(StringComparer.Ordinal);
     private readonly object _privateAudioGate = new();
     private Func<bool>? _tabletRecordingSource;
     private Func<Action, bool>? _tabletRecordingPublicationGate;
@@ -1125,6 +1130,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             _scriptedStepMessages.Clear();
+            ClearPrivateDispatchMemory();
+            if (_store is IPrivateAssetDispatchStore dispatchStore)
+            {
+                var savedDispatches = await dispatchStore.ReadPrivateAssetDispatchesAsync(session.SessionId, CancellationToken.None);
+                RestorePrivateDispatches(package, savedDispatches);
+            }
             if (_store is not null && !string.IsNullOrWhiteSpace(session.CurrentPhaseId))
             {
                 var savedCursor = await _store.ReadCuePlaybackCursorAsync(
@@ -1281,6 +1292,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             SetPendingProposal(null);
             _activePendingPackage = null;
             _session.Detach();
+            ClearPrivateDispatchMemory();
             Messages.Clear();
             ResetPublicHistory();
             InputText = string.Empty;
@@ -1338,6 +1350,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 _conversationSaveGate.Release();
             }
 
+            ClearPrivateDispatchMemory();
             await LoadPackageAsync(package);
         }
         finally
@@ -1468,6 +1481,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             _scriptedStepMessages.Clear();
+            ClearPrivateDispatchMemory();
+            if (_store is IPrivateAssetDispatchStore dispatchStore)
+            {
+                var savedDispatches = await dispatchStore.ReadPrivateAssetDispatchesAsync(session.SessionId, CancellationToken.None);
+                RestorePrivateDispatches(package, savedDispatches);
+            }
             if (_store is not null && !string.IsNullOrWhiteSpace(session.CurrentPhaseId))
             {
                 var savedCursor = await _store.ReadCuePlaybackCursorAsync(
@@ -2088,11 +2107,69 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             settings.ModelProvider).ConfigureAwait(false);
 
         var extraction = HostReplyProtocol.Extract(completion.Content);
-        var assistantBlocks = tabletContent is null
+        var cleanText = extraction.Text;
+        var rawBlocks = new List<ChatMessageBlock>(extraction.Blocks);
+        var guardedBlocks = new List<ChatMessageBlock>();
+
+        if (extraction.Proposal is { } proposal)
+        {
+            var decision = PrivateDispatchGuard.Evaluate(
+                package,
+                session,
+                HostAutonomyMode,
+                proposal,
+                whisperRoleId: roleId,
+                tabletContent?.Cards,
+                tabletContent is null ? null : tabletContent.GetCardRecipientRoleId,
+                HasCardGrant);
+            if (decision.Allowed)
+            {
+                if (proposal.Kind == HostProposalKind.SendPrivateClue && decision.Card is { } verifiedCard)
+                {
+                    var cardRef = new ClueCardRef
+                    {
+                        CardId = verifiedCard.CardId,
+                        Label = AuthoritativeCardLabel(verifiedCard),
+                        HasBack = verifiedCard.HasBack,
+                    };
+                    AppendUniqueCardBlock(rawBlocks, cardRef);
+                    AppendUniqueCardBlock(guardedBlocks, cardRef);
+                    await RecordPrivateClueDispatchAsync(session, verifiedCard.CardId, cardRef.Label, roleId, deliverySeq: 0, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else if (proposal.Kind == HostProposalKind.SendPrivateClue && !string.IsNullOrWhiteSpace(proposal.CardId))
+                {
+                    var cardRef = new ClueCardRef { CardId = proposal.CardId, Label = proposal.CardId };
+                    AppendUniqueCardBlock(rawBlocks, cardRef);
+                    AppendUniqueCardBlock(guardedBlocks, cardRef);
+                    await RecordPrivateClueDispatchAsync(session, proposal.CardId, proposal.CardId, roleId, deliverySeq: 0, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else if (proposal.Kind == HostProposalKind.SendPrivateCue && decision.Cue is { } cue)
+                {
+                    var audioBlock = BuildAudioClipBlock(cue);
+                    rawBlocks.Add(audioBlock);
+                    guardedBlocks.Add(audioBlock);
+                    await RecordPrivateAudioDispatchAsync(session, cue, deliverySeq: 0, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(proposal.CardId))
+                {
+                    RemoveCardFromBlocks(rawBlocks, proposal.CardId);
+                }
+
+                cleanText = PrivateDispatchGuard.SanitizeBlockedReply(cleanText, decision);
+            }
+        }
+
+        var sanitizedBlocks = tabletContent is null
             ? null
             : ChatBlockSanitizer.BuildMessageBlocks(
-                extraction.Text,
-                extraction.Blocks,
+                cleanText,
+                rawBlocks,
                 new ChatBlockSanitizationContext
                 {
                     Content = tabletContent,
@@ -2102,9 +2179,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     RoleId = roleId,
                     HasCardGrant = HasCardGrant,
                 });
-        var cleanReply = string.IsNullOrWhiteSpace(extraction.Text)
+        var assistantBlocks = MergeGuardedWhisperBlocks(cleanText, sanitizedBlocks, guardedBlocks);
+        var cleanReply = string.IsNullOrWhiteSpace(cleanText)
             ? (assistantBlocks is not null ? "请查看以下线索。" : "好的。")
-            : extraction.Text;
+            : cleanText;
 
         return await commitIfCurrent((isCurrent, commit) => privateStore.TryAppendPrivateTurnAsync(
             session.SessionId,
@@ -2188,17 +2266,53 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"音频「{cueId}」不是某个角色的专属音频。");
         }
 
-        return await SendPrivateWhisperAsync(cue.TargetRoleId!, AudioCueBlockText(cue), [BuildAudioClipBlock(cue)], cancellationToken)
+        var message = await SendPrivateWhisperAsync(cue.TargetRoleId!, AudioCueBlockText(cue), [BuildAudioClipBlock(cue)], cancellationToken)
             .ConfigureAwait(false);
+        await RecordPrivateAudioDispatchAsync(session, cue, message.Sequence, cancellationToken).ConfigureAwait(false);
+        return message;
     }
 
     /// <summary>把一张线索卡推送进指定角色的私聊（线索页本身仍对所有人开放，这里只是递到眼前）。</summary>
-    public Task<PrivateMessage> SendPrivateClueAsync(string roleId, string cardId, CancellationToken cancellationToken) =>
-        SendPrivateWhisperAsync(
+    public async Task<PrivateMessage> SendPrivateClueAsync(string roleId, string cardId, CancellationToken cancellationToken)
+    {
+        var (package, session) = RequireWhisperSession(
+            _session.Session?.SessionId ?? string.Empty,
+            roleId);
+        if (string.IsNullOrWhiteSpace(cardId))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "请选择要私发的线索卡。");
+        }
+
+        var label = cardId;
+        bool? hasBack = null;
+        var tabletContent = EffectiveTabletContent(package);
+        var hasCatalog = tabletContent is not null && (tabletContent.Cards.Count > 0 || package.Tablet is not null);
+        if (hasCatalog)
+        {
+            var card = tabletContent!.Cards.FirstOrDefault(c => string.Equals(c.CardId, cardId, StringComparison.Ordinal));
+            if (card is null || !card.IsAvailable)
+            {
+                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"线索卡「{cardId}」不存在或尚未准备好。");
+            }
+
+            var recipientRoleId = tabletContent.GetCardRecipientRoleId(card.CardId);
+            if (!string.IsNullOrEmpty(recipientRoleId) && !string.Equals(recipientRoleId, roleId, StringComparison.Ordinal))
+            {
+                throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"线索卡「{card.DisplayName}」属于「{recipientRoleId}」专属，不能私发给「{roleId}」。");
+            }
+
+            label = AuthoritativeCardLabel(card);
+            hasBack = card.HasBack;
+        }
+
+        var message = await SendPrivateWhisperAsync(
             roleId,
-            $"给你一张线索卡：{cardId}",
-            [new ClueCardChatBlock { Cards = [new ClueCardRef { CardId = cardId, Label = cardId }] }],
-            cancellationToken);
+            $"给你一张线索卡：{label}",
+            [new ClueCardChatBlock { Cards = [new ClueCardRef { CardId = cardId, Label = label, HasBack = hasBack }] }],
+            cancellationToken).ConfigureAwait(false);
+        await RecordPrivateClueDispatchAsync(session, cardId, label, roleId, message.Sequence, cancellationToken).ConfigureAwait(false);
+        return message;
+    }
 
     /// <summary>
     /// 一键把本环节所有「带 TargetRoleId」的专属音频按角色分发到各自私聊。
@@ -2236,8 +2350,113 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
         }
 
+        if (sent > 0)
+        {
+            NotifyPrivateAudioChanged();
+        }
+
         return sent;
     }
+
+    /// <summary>记录并持久化平板侧上报的专属音频已听完回执。</summary>
+    public async Task RecordPrivateAudioPlayedAsync(string sessionId, string cueId, string roleId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(cueId)
+            || string.IsNullOrWhiteSpace(roleId))
+        {
+            return;
+        }
+
+        var current = _session.ReadSnapshot().Session;
+        if (current is null || !string.Equals(current.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        lock (_privateAudioGate)
+        {
+            _persistedPrivateAudioPlayed.Add($"{sessionId}|{cueId}|{roleId}");
+        }
+
+        if (_store is IPrivateAssetDispatchStore dispatchStore)
+        {
+            try
+            {
+                await dispatchStore.MarkPrivateAudioPlayedAsync(
+                    sessionId,
+                    current.CurrentPhaseId ?? string.Empty,
+                    cueId,
+                    roleId,
+                    DateTimeOffset.UtcNow,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 回执持久化异常不影响内存态与界面刷新。
+            }
+        }
+
+        NotifyPrivateAudioChanged();
+    }
+
+    public IReadOnlyList<PrivateClueReceipt> PrivateClueReceipts
+    {
+        get
+        {
+            lock (_privateAudioGate)
+            {
+                return _privateClueReceipts.ToArray();
+            }
+        }
+    }
+
+    public IReadOnlyList<PrivateClueOption> AvailablePrivateClueOptions
+    {
+        get
+        {
+            var package = _session.Package;
+            var session = _session.Session;
+            if (package is null || session is null)
+            {
+                return [];
+            }
+
+            var content = EffectiveTabletContent(package);
+            if (content is null || content.Cards.Count == 0)
+            {
+                return [];
+            }
+
+            var currentPhase = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal));
+            var released = session.ReleasedMaterialIds.ToHashSet(StringComparer.Ordinal);
+            var currentMaterials = currentPhase?.MaterialIds.ToHashSet(StringComparer.Ordinal)
+                ?? new HashSet<string>(StringComparer.Ordinal);
+            if (released.Count == 0 && currentMaterials.Count == 0)
+            {
+                return [];
+            }
+
+            return content.Cards
+                .Where(card => card.IsAvailable)
+                .Where(card => released.Contains(card.GroupName)
+                               || released.Contains(card.CardId)
+                               || currentMaterials.Contains(card.GroupName)
+                               || currentMaterials.Contains(card.CardId))
+                .OrderBy(card => card.GroupName, StringComparer.Ordinal)
+                .ThenBy(card => card.SourceOrder)
+                .ThenBy(card => card.CardId, StringComparer.Ordinal)
+                .Select(card => new PrivateClueOption(
+                    card.CardId,
+                    AuthoritativeCardLabel(card),
+                    card.GroupName,
+                    content.GetCardRecipientRoleId(card.CardId)))
+                .ToArray();
+        }
+    }
+
+    public IReadOnlyList<string> AvailableRoleIds =>
+        _session.Package?.Roles.Select(r => r.RoleId).ToArray() ?? [];
 
     /// <summary>本环节是否还有未分发的专属音频（供界面决定按钮可用与文案）。</summary>
     public bool HasUndispatchedPrivateAudio
@@ -2257,6 +2476,215 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         var key = $"{sessionId}|{phaseId}|{cue.CueId}|{cue.TargetRoleId}";
         lock (_privateAudioGate) return _dispatchedPrivateAudio.Contains(key);
+    }
+
+    private void ClearPrivateDispatchMemory()
+    {
+        lock (_privateAudioGate)
+        {
+            _dispatchedPrivateAudio.Clear();
+            _dispatchedPrivateClues.Clear();
+            _privateClueReceipts.Clear();
+            _persistedPrivateAudioPlayed.Clear();
+        }
+        NotifyPrivateAudioChanged();
+        OnPropertyChanged(nameof(PrivateClueReceipts));
+    }
+
+    private void RestorePrivateDispatches(ScriptPackage package, IReadOnlyList<PrivateAssetDispatchRecord> records)
+    {
+        var cards = package.Tablet?.Cards;
+        lock (_privateAudioGate)
+        {
+            foreach (var rec in records)
+            {
+                if (string.Equals(rec.AssetKind, PrivateAssetDispatchKind.Audio, StringComparison.Ordinal))
+                {
+                    _dispatchedPrivateAudio.Add($"{rec.SessionId}|{rec.PhaseId}|{rec.AssetId}|{rec.RoleId}");
+                    if (rec.PlayedAt is not null)
+                    {
+                        _persistedPrivateAudioPlayed.Add($"{rec.SessionId}|{rec.AssetId}|{rec.RoleId}");
+                    }
+                }
+                else if (string.Equals(rec.AssetKind, PrivateAssetDispatchKind.Clue, StringComparison.Ordinal))
+                {
+                    var key = $"{rec.SessionId}|{rec.PhaseId}|{rec.AssetId}|{rec.RoleId}";
+                    if (_dispatchedPrivateClues.Add(key))
+                    {
+                        var label = cards is not null && cards.TryGetValue(rec.AssetId, out var card) && !string.IsNullOrWhiteSpace(card.DisplayName)
+                            ? card.DisplayName
+                            : rec.AssetId;
+                        _privateClueReceipts.Add(new PrivateClueReceipt(rec.RoleId, rec.AssetId, label, rec.PhaseId));
+                    }
+                }
+            }
+        }
+
+        NotifyPrivateAudioChanged();
+        OnPropertyChanged(nameof(PrivateClueReceipts));
+    }
+
+    private async Task RecordPrivateAudioDispatchAsync(
+        Session session,
+        PhaseAudioCue cue,
+        long deliverySeq,
+        CancellationToken cancellationToken)
+    {
+        var phaseId = session.CurrentPhaseId ?? string.Empty;
+        var key = $"{session.SessionId}|{phaseId}|{cue.CueId}|{cue.TargetRoleId}";
+        lock (_privateAudioGate)
+        {
+            _dispatchedPrivateAudio.Add(key);
+        }
+
+        if (_store is IPrivateAssetDispatchStore dispatchStore && !string.IsNullOrWhiteSpace(cue.TargetRoleId))
+        {
+            await dispatchStore.TryRecordPrivateAssetDispatchAsync(
+                new PrivateAssetDispatchRecord(
+                    session.SessionId,
+                    phaseId,
+                    PrivateAssetDispatchKind.Audio,
+                    cue.CueId,
+                    cue.TargetRoleId,
+                    deliverySeq,
+                    DateTimeOffset.UtcNow),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        NotifyPrivateAudioChanged();
+    }
+
+    private async Task RecordPrivateClueDispatchAsync(
+        Session session,
+        string cardId,
+        string label,
+        string roleId,
+        long deliverySeq,
+        CancellationToken cancellationToken)
+    {
+        var phaseId = session.CurrentPhaseId ?? string.Empty;
+        var key = $"{session.SessionId}|{phaseId}|{cardId}|{roleId}";
+        lock (_privateAudioGate)
+        {
+            if (_dispatchedPrivateClues.Add(key))
+            {
+                _privateClueReceipts.Add(new PrivateClueReceipt(roleId, cardId, label, phaseId));
+            }
+        }
+
+        if (_store is IPrivateAssetDispatchStore dispatchStore)
+        {
+            await dispatchStore.TryRecordPrivateAssetDispatchAsync(
+                new PrivateAssetDispatchRecord(
+                    session.SessionId,
+                    phaseId,
+                    PrivateAssetDispatchKind.Clue,
+                    cardId,
+                    roleId,
+                    deliverySeq,
+                    DateTimeOffset.UtcNow),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        OnPropertyChanged(nameof(PrivateClueReceipts));
+    }
+
+    private void NotifyPrivateAudioChanged()
+    {
+        OnPropertyChanged(nameof(HasUndispatchedPrivateAudio));
+        OnPropertyChanged(nameof(PrivateAudioProgressText));
+    }
+
+    private static string AuthoritativeCardLabel(TabletCatalogItem card) =>
+        string.IsNullOrWhiteSpace(card.Label) ? card.DisplayName : card.Label;
+
+    private static void AppendUniqueCardBlock(List<ChatMessageBlock> blocks, ClueCardRef cardRef)
+    {
+        var alreadyExists = blocks
+            .OfType<ClueCardChatBlock>()
+            .SelectMany(b => b.Cards)
+            .Any(c => string.Equals(c.CardId, cardRef.CardId, StringComparison.Ordinal));
+        if (!alreadyExists)
+        {
+            blocks.Add(new ClueCardChatBlock { Cards = [cardRef] });
+        }
+    }
+
+    private static void RemoveCardFromBlocks(List<ChatMessageBlock> blocks, string cardId)
+    {
+        for (var i = blocks.Count - 1; i >= 0; i--)
+        {
+            if (blocks[i] is not ClueCardChatBlock clueBlock)
+            {
+                continue;
+            }
+
+            var kept = clueBlock.Cards
+                .Where(c => !string.Equals(c.CardId, cardId, StringComparison.Ordinal))
+                .ToArray();
+            if (kept.Length == 0)
+            {
+                blocks.RemoveAt(i);
+            }
+            else if (kept.Length != clueBlock.Cards.Count)
+            {
+                blocks[i] = new ClueCardChatBlock { Cards = kept };
+            }
+        }
+    }
+
+    private static IReadOnlyList<ChatMessageBlock>? MergeGuardedWhisperBlocks(
+        string cleanText,
+        IReadOnlyList<ChatMessageBlock>? sanitized,
+        IReadOnlyList<ChatMessageBlock> guardedBlocks)
+    {
+        if (guardedBlocks.Count == 0)
+        {
+            return sanitized;
+        }
+
+        var merged = sanitized is { Count: > 0 }
+            ? new List<ChatMessageBlock>(sanitized)
+            : new List<ChatMessageBlock>();
+        var existingCardIds = merged
+            .OfType<ClueCardChatBlock>()
+            .SelectMany(b => b.Cards)
+            .Select(c => c.CardId)
+            .ToHashSet(StringComparer.Ordinal);
+        var existingCueIds = merged
+            .OfType<AudioClipChatBlock>()
+            .Select(a => a.CueId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var block in guardedBlocks)
+        {
+            if (block is ClueCardChatBlock clueBlock)
+            {
+                var missingCards = clueBlock.Cards
+                    .Where(c => existingCardIds.Add(c.CardId))
+                    .ToArray();
+                if (missingCards.Length > 0)
+                {
+                    merged.Add(new ClueCardChatBlock { Cards = missingCards });
+                }
+            }
+            else if (block is AudioClipChatBlock audio && existingCueIds.Add(audio.CueId))
+            {
+                merged.Add(audio);
+            }
+        }
+
+        if (merged.Count == 0)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(cleanText) && merged[0] is not TextChatBlock)
+        {
+            merged.Insert(0, new TextChatBlock { Text = cleanText });
+        }
+
+        return merged;
     }
 
     private static PhaseAudioCue? FindPhaseCue(ScriptPackage package, Session session, string cueId)
@@ -2309,11 +2737,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             return string.Join("；", cues.Select(cue =>
             {
-                var label = string.IsNullOrWhiteSpace(cue.TriggerNote) ? cue.CueId : cue.TriggerNote;
+                var baseLabel = string.IsNullOrWhiteSpace(cue.TriggerNote) ? cue.CueId : cue.TriggerNote;
+                var label = !string.IsNullOrWhiteSpace(cue.TargetRoleId)
+                    && !baseLabel.Contains(cue.TargetRoleId, StringComparison.Ordinal)
+                    ? $"{cue.TargetRoleId}（{baseLabel}）"
+                    : baseLabel;
                 var played = _privateAudioPlayedRoles?.Invoke(cue.CueId) ?? [];
-                var done = played.Count(role => string.Equals(role, cue.TargetRoleId, StringComparison.Ordinal));
+                var liveDone = played.Any(role => string.Equals(role, cue.TargetRoleId, StringComparison.Ordinal));
+                bool persistedDone;
+                lock (_privateAudioGate)
+                {
+                    persistedDone = _persistedPrivateAudioPlayed.Contains($"{session.SessionId}|{cue.CueId}|{cue.TargetRoleId}");
+                }
+                var done = liveDone || persistedDone;
                 var delivered = IsPrivateAudioDispatched(session.SessionId, phase?.PhaseId ?? string.Empty, cue);
-                return $"{label}：{(delivered ? "已送达" : "待发送")} · 已听完 {(done > 0 ? 1 : 0)}/1";
+                return $"{label}：{(delivered ? "已送达" : "待发送")} · 已听完 {(done ? 1 : 0)}/1";
             }));
         }
     }
@@ -3700,7 +4138,45 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var reply = string.IsNullOrWhiteSpace(shown)
                 ? (proposal is not null ? "好的，请在电脑上确认。" : "请查看以下线索。")
                 : shown;
-            var proposalAccepted = OfferProposal(proposal, hadProposalLine);
+            var tabletContent = EffectiveTabletContent(_session.Package);
+            var proposalAccepted = false;
+            if (proposal is { Kind: HostProposalKind.SendPrivateCue or HostProposalKind.SendPrivateClue }
+                && _session.Package is { } propPackage
+                && _session.Session is { } propSession)
+            {
+                var decision = PrivateDispatchGuard.Evaluate(
+                    propPackage,
+                    propSession,
+                    HostAutonomyMode,
+                    proposal,
+                    whisperRoleId: null,
+                    tabletContent?.Cards,
+                    tabletContent is null ? null : tabletContent.GetCardRecipientRoleId,
+                    HasCardGrant);
+                if (decision.Allowed)
+                {
+                    if (proposal.Kind == HostProposalKind.SendPrivateCue && proposal.CueId is { } autoCueId)
+                    {
+                        _ = SendPrivateAudioCueSafeAsync(autoCueId);
+                    }
+                    else if (proposal.Kind == HostProposalKind.SendPrivateClue
+                        && proposal.CardId is { } autoCardId
+                        && proposal.RoleId is { } autoRoleId)
+                    {
+                        _ = SendPrivateClueSafeAsync(autoRoleId, autoCardId);
+                    }
+
+                    OfferProposal(null, hadProposalLine);
+                }
+                else
+                {
+                    OfferProposal(null, hadProposalLine);
+                }
+            }
+            else
+            {
+                proposalAccepted = OfferProposal(proposal, hadProposalLine);
+            }
 
             var rawRichBlocks = new List<ChatMessageBlock>(extraction.Blocks);
             if (proposal is not null && proposalAccepted)
@@ -3708,7 +4184,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 rawRichBlocks.Add(HostReplyProtocol.ToActionCardBlock(proposal));
             }
 
-            var tabletContent = EffectiveTabletContent(_session.Package);
             var blocks = tabletContent is null
                 ? null
                 : ChatBlockSanitizer.BuildMessageBlocks(
@@ -4921,4 +5396,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 }
 
 public sealed record PublicHandbookSection(string Title, string Text);
+
+public sealed record PrivateClueReceipt(string RoleId, string CardId, string Label, string PhaseId);
+
+public sealed record PrivateClueOption(string CardId, string Label, string GroupName, string? RecipientRoleId);
 

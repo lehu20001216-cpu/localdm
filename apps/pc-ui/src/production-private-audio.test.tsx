@@ -89,4 +89,44 @@ describe('生产主持台本幕专属音频', () => {
     expect(screen.queryByRole('button', { name: '发本幕专属音频' })).toBeNull()
     expect(screen.queryByTestId('private-audio-progress')).toBeNull()
   })
+
+  it('角色名前缀在私密音频节点中清晰展示', () => {
+    renderHost(createSnapshot(
+      [{ command: 'session.dispatch-private-audio', label: '发本幕专属音频', enabled: true }],
+      '森田木果（该角色进暗室时播放。）：已送达 · 已听完 0/1；小野可可（该角色进暗室时播放。）：已送达 · 已听完 1/1',
+    ))
+
+    expect(screen.getByTestId('private-audio-node-1').textContent).toContain('森田木果')
+    expect(screen.getByTestId('private-audio-node-2').textContent).toContain('小野可可')
+  })
+
+  it('私发线索卡兜底入口与回执列表闭合联动', () => {
+    const base = createSnapshot([])
+    const snapshot: PcShellSnapshot = {
+      ...base,
+      session: {
+        ...base.session,
+        roleIds: ['小野可可', '森田木果'],
+        privateClueCards: [
+          { cardId: '手机解锁后-1', label: '小野可可', groupName: '手机解锁后', recipientRoleId: '小野可可' },
+          { cardId: '搜索结果-3', label: '铁锤', groupName: '搜索结果', recipientRoleId: null },
+        ],
+        privateClueReceipts: [
+          { roleId: '小野可可', cardId: '手机解锁后-1', label: '小野可可', phaseId: 'step-1.5' },
+        ],
+      },
+    }
+    const { sent } = renderHost(snapshot)
+
+    expect(screen.getByTestId('private-clue-receipts').textContent).toContain('小野可可 · 小野可可')
+    const cardSelect = screen.getByLabelText('选择私发线索卡') as HTMLSelectElement
+    fireEvent.change(cardSelect, { target: { value: '搜索结果-3' } })
+    const roleSelect = screen.getByLabelText('选择私发目标角色') as HTMLSelectElement
+    fireEvent.change(roleSelect, { target: { value: '森田木果' } })
+    fireEvent.click(screen.getByTestId('ctrl-send-private-clue'))
+    expect(sent).toContainEqual({
+      command: 'session.send-private-clue',
+      payload: { roleId: '森田木果', cardId: '搜索结果-3' },
+    })
+  })
 })

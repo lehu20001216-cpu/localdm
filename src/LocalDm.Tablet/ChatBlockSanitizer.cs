@@ -174,6 +174,15 @@ public static class ChatBlockSanitizer
                 case ActionCardChatBlock action when !context.IsPrivate:
                     otherBlocks.Add(action);
                     break;
+
+                case AudioClipChatBlock audio
+                    when context.IsPrivate
+                        && !string.IsNullOrWhiteSpace(audio.CueId)
+                        && !string.IsNullOrWhiteSpace(audio.Url)
+                        && (string.IsNullOrEmpty(audio.TargetRoleId)
+                            || string.Equals(audio.TargetRoleId, context.RoleId, StringComparison.Ordinal)):
+                    otherBlocks.Add(audio);
+                    break;
             }
         }
 

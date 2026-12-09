@@ -327,11 +327,27 @@ public static class RealScriptPackageBuilder
                 PrivateText = string.Join("\n", truthSegments.Select(s => s.OriginalText)),
                 IsConfirmedByHuman = false,
             },
+            Validation = PackageValidationState.NeedsReview,
+            Tablet = tablet,
+            Storylets = flow?.Storylets,
+        };
+
+        var lintReport = PackageStaticLinter.Lint(package);
+        foreach (var error in lintReport.Errors)
+        {
+            if (error.Code.StartsWith("UNKNOWN_PHASE_MATERIAL:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            readiness = Blocked(readiness, error.Code);
+        }
+
+        package = package with
+        {
             Validation = readiness.CanStart
                 ? PackageValidationState.Ready
                 : PackageValidationState.NeedsReview,
-            Tablet = tablet,
-            Storylets = flow?.Storylets,
         };
 
         return new BuildResult

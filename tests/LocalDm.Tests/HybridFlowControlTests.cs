@@ -209,7 +209,13 @@ public sealed class HybridFlowControlTests : IDisposable
         Assert.Equal(DomainErrorCode.AUTONOMY_FORBIDDEN, intoReveal.ErrorCode);
 
         var privateClue = AutonomyPolicy.EvaluateExecution(HostAutonomyMode.AutoPilot, AutonomyActor.AutoPilotScheduler, AutonomyActionKind.SendPrivateClue);
-        Assert.False(privateClue.Allowed);
+        Assert.True(privateClue.Allowed);
+        var privateCue = AutonomyPolicy.EvaluateExecution(HostAutonomyMode.Assisted, AutonomyActor.AiDirector, AutonomyActionKind.SendPrivateCue);
+        Assert.True(privateCue.Allowed);
+        var manualPrivateClue = AutonomyPolicy.EvaluateExecution(HostAutonomyMode.Manual, AutonomyActor.AiDirector, AutonomyActionKind.SendPrivateClue);
+        Assert.False(manualPrivateClue.Allowed);
+        var backfill = AutonomyPolicy.EvaluateExecution(HostAutonomyMode.AutoPilot, AutonomyActor.AutoPilotScheduler, AutonomyActionKind.BackfillMaterials);
+        Assert.False(backfill.Allowed);
     }
 
     [Fact]

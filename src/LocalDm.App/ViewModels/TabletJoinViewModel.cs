@@ -117,6 +117,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public RelayCommand ClearAdminsCommand { get; }
     public ITabletAdministration? Administration { get; set; }
     public event Action<TabletRole?>? FloorPrioritySpeakerChanged;
+    public event Action<string, string, string>? PrivateAudioPlayed;
     public string ToggleLabel => IsRunning ? "关闭平板连接" : "开启平板连接";
     public RelayCommand OpenCommand { get; }
     public RelayCommand CopyCommand { get; }
@@ -359,6 +360,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 
             _server = started;
             _audioReceipts = started.Services.GetRequiredService<TabletAudioReceipts>();
+            _audioReceipts.AudioPlayed += OnPrivateAudioPlayed;
             var audioState = started.Services.GetRequiredService<TabletSpikeState>();
             _whisperPusher = new TabletPrivateWhisperPusher(audioState, started.Services.GetRequiredService<TabletEventStream>());
             _floorQueue = started.Services.GetRequiredService<TabletFloorQueue>();
@@ -545,6 +547,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             .ToArray();
     }
 
+    private void OnPrivateAudioPlayed(string sessionId, string cueId, string roleId) =>
+        PrivateAudioPlayed?.Invoke(sessionId, cueId, roleId);
+
     private void OnFloorChanged() => OnPropertyChanged(nameof(FloorQueue));
 
     private void OnPrioritySpeakerChanged(TabletRole? speaker) => FloorPrioritySpeakerChanged?.Invoke(speaker);
@@ -589,11 +594,15 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             FloorPrioritySpeakerChanged?.Invoke(null);
         }
         DisposeDictationRecognizer();
+        if (_audioReceipts is not null)
+        {
+            _audioReceipts.AudioPlayed -= OnPrivateAudioPlayed;
+            _audioReceipts = null;
+        }
         if (_server is { } server)
         {
             _server = null;
             _whisperPusher = null;
-            _audioReceipts = null;
             // 这一局的声音随服务一起作废：再开一局不能听到上一局的原声。
             _recordingCache.Clear();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
