@@ -65,7 +65,7 @@ function createHostSnapshot(actions: PcAction[], isBusy = false): PcShellSnapsho
   }
 }
 
-function renderHost(snapshot: PcShellSnapshot) {
+function renderHost(snapshot: PcShellSnapshot, accepted = true) {
   const sent: PcActionRequest[] = []
   const adapter = {
     getShellState: () => snapshot,
@@ -74,7 +74,8 @@ function renderHost(snapshot: PcShellSnapshot) {
     dispose: () => {},
     command: vi.fn(async (req: PcActionRequest) => {
       sent.push(req)
-      return { accepted: true, command: req.command }
+      if (!accepted) throw new Error('host-rejected')
+      return { accepted, command: req.command }
     }),
   } as unknown as WebView2Adapter
   render(<ProductionShell adapter={adapter} />)
@@ -137,6 +138,21 @@ describe('生产主持台常驻输入框', () => {
     fireEvent.click(send)
     await waitFor(() => expect(input).toHaveValue(''))
     expect(sent[1]).toMatchObject({ command: 'host.send', payload: { text: '下一句' } })
+  })
+
+  it('宿主拒收主持请求时保留输入并显示拒收原因', async () => {
+    const { sent } = renderHost(createHostSnapshot([]), false)
+    const composer = within(screen.getByTestId('composer'))
+    const input = composer.getByRole('textbox', { name: '主持输入' })
+    fireEvent.change(input, { target: { value: '忙时合成追问' } })
+    fireEvent.click(composer.getByRole('button', { name: '发送' }))
+
+    expect(await screen.findByTestId('production-error')).toHaveTextContent('当前状态暂不允许该操作（请检查模型/音色或忙碌状态）。')
+    expect(input).toHaveValue('忙时合成追问')
+    expect(sent).toContainEqual({
+      command: 'host.send',
+      payload: { text: '忙时合成追问', modelId: 'claude/sonnet-5.5', effort: 'default' },
+    })
   })
 
   it('重播最近一条可重播的主持消息', () => {
