@@ -719,14 +719,16 @@ const WhisperComposer = React.memo(function WhisperComposer({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={voiceMode === 'recording' ? '完成私聊语音并转写' : '开始私聊语音输入'}
+              accessibilityState={{ selected: voiceMode === 'recording' }}
               disabled={sending || voiceMode === 'transcribing' || voiceMode === 'preparing'}
+              hitSlop={6}
               onPress={() => void (voiceMode === 'recording' ? handleStopVoice() : handleStartVoice())}
               style={[styles.voiceButton, { backgroundColor: voiceMode === 'recording' ? palette.brass : alpha(palette.ink, 0.1) }]}
             >
               <AppIcon name={voiceMode === 'recording' ? 'stop' : 'mic'} size={16} color={voiceMode === 'recording' ? palette.on : palette.ink2} />
             </Pressable>
             {voiceMode === 'recording' ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="取消私聊录音" onPress={() => void handleCancelVoice()}>
+              <Pressable accessibilityRole="button" accessibilityLabel="取消私聊录音" hitSlop={8} onPress={() => void handleCancelVoice()}>
                 <Text style={{ color: palette.ink2 }}>取消</Text>
               </Pressable>
             ) : null}

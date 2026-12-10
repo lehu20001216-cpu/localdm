@@ -482,7 +482,7 @@ export function ConnectScreen({
               相机不可用
             </Text>
             {!forceCameraUnavailable && permission && !permission.granted && !permission.canAskAgain ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="打开相机设置" onPress={() => void Linking.openSettings()}>
+              <Pressable accessibilityRole="button" accessibilityLabel="打开相机设置" hitSlop={12} onPress={() => void Linking.openSettings()}>
                 <Text style={[styles.nocamText, { color: palette.brass, fontFamily: FONT.sans }]}>打开系统设置</Text>
               </Pressable>
             ) : null}
