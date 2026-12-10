@@ -5,6 +5,13 @@ let mockApp: unknown;
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(), notificationAsync: jest.fn() }));
+jest.mock('expo-audio', () => ({
+  IOSOutputFormat: { LINEARPCM: 'lpcm' },
+  RecordingPresets: { HIGH_QUALITY: { extension: '.wav', ios: {} } },
+  requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: false })),
+  setAudioModeAsync: jest.fn(async () => {}),
+  useAudioRecorder: () => ({}),
+}));
 jest.mock('expo-crypto', () => ({}));
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: () => {} }));
 jest.mock('expo-file-system', () => ({ File: class { exists = false; } }));
