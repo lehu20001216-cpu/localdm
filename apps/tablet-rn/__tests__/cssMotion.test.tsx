@@ -250,6 +250,9 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
         expect(easingText(node.style.animationTimingFunction)).toBe(easingText(rule?.easing));
         expect(node.style.animationIterationCount).toBe('infinite');
       }
+      const firstOutline = cssRulesOf(lastFor('lobby-empty-outline-1'));
+      expect(firstOutline['0%']).toMatchObject({ transform: [{ translateX: -34 }, { translateY: 6 }, { rotate: '-11deg' }] });
+      expect(firstOutline['50%']).toMatchObject({ transform: [{ translateX: -38 }, { translateY: -4 }, { rotate: '-9deg' }] });
 
       await act(async () => {
         container.querySelector<HTMLButtonElement>('[data-testid="lobby-refresh-btn"]')?.click();

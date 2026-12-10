@@ -727,7 +727,7 @@ export const DESIGN_KEYFRAMES = {
   "t1Float1": {
     css: "@keyframes t1Float1{50%{transform:translate(-38px,-4px) rotate(-9deg)}}",
     keyframes: {
-      "50%": {"transform":[{"translateX":-38},{"translateY":-4},{"rotate":-9}]},
+      "50%": {"transform":[{"translateX":-38},{"translateY":-4},{"rotate":"-9deg"}]},
     },
     tokenColors: {
     },
@@ -739,7 +739,7 @@ export const DESIGN_KEYFRAMES = {
   "t1Float2": {
     css: "@keyframes t1Float2{50%{transform:translate(38px,-3px) rotate(8deg)}}",
     keyframes: {
-      "50%": {"transform":[{"translateX":38},{"translateY":-3},{"rotate":8}]},
+      "50%": {"transform":[{"translateX":38},{"translateY":-3},{"rotate":"8deg"}]},
     },
     tokenColors: {
     },
@@ -791,7 +791,7 @@ export const DESIGN_KEYFRAMES = {
   "t1Spin": {
     css: "@keyframes t1Spin{to{transform:rotate(360deg)}}",
     keyframes: {
-      "100%": {"transform":[{"rotate":360}]},
+      "100%": {"transform":[{"rotate":"360deg"}]},
     },
     tokenColors: {
     },
@@ -820,7 +820,7 @@ export const DESIGN_KEYFRAMES = {
   "t2_spin": {
     css: "@keyframes t2_spin{to{transform:rotate(360deg)}}",
     keyframes: {
-      "100%": {"transform":[{"rotate":360}]},
+      "100%": {"transform":[{"rotate":"360deg"}]},
     },
     tokenColors: {
     },
@@ -890,7 +890,7 @@ export const DESIGN_KEYFRAMES = {
   "t3Spin": {
     css: "@keyframes t3Spin{to{transform:rotate(360deg)}}",
     keyframes: {
-      "100%": {"transform":[{"rotate":360}]},
+      "100%": {"transform":[{"rotate":"360deg"}]},
     },
     tokenColors: {
     },
@@ -1062,7 +1062,7 @@ export const DESIGN_KEYFRAMES = {
   "t6spin": {
     css: "@keyframes t6spin{ to { transform: rotate(360deg); } }",
     keyframes: {
-      "100%": {"transform":[{"rotate":360}]},
+      "100%": {"transform":[{"rotate":"360deg"}]},
     },
     tokenColors: {
     },
@@ -1131,8 +1131,8 @@ export const DESIGN_ANIMATION_RULES: readonly DesignAnimationRule[] = [
   { selector: "#t1s3 .btitle", name: "t1Sweep", duration: 4200, delay: 0, easing: "ease-in-out", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Sweep 4.2s ease-in-out infinite", base: {} },
   { selector: "#t1s4 .wait .orb i:nth-child(2)", name: "t1Orb", duration: 3200, delay: 1600, easing: "ease-out", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Orb 3.2s (由 #t1s4 .wait .orb i:nth-child(2) 覆盖)", base: {"opacity":0} },
   { selector: "#t1s4 .wait .orb i", name: "t1Orb", duration: 3200, delay: 0, easing: "ease-out", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Orb 3.2s ease-out infinite", base: {"opacity":0} },
-  { selector: "#t1s5 .outline:nth-child(1)", name: "t1Float1", duration: 5400, delay: 0, easing: "ease-in-out", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Float1 5.4s ease-in-out infinite", base: {"transform":[{"translateX":-34},{"translateY":6},{"rotate":-11}]} },
-  { selector: "#t1s5 .outline:nth-child(2)", name: "t1Float2", duration: 6200, delay: 0, easing: "ease-in-out", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Float2 6.2s ease-in-out infinite", base: {"transform":[{"translateX":34},{"translateY":8},{"rotate":10}]} },
+  { selector: "#t1s5 .outline:nth-child(1)", name: "t1Float1", duration: 5400, delay: 0, easing: "ease-in-out", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Float1 5.4s ease-in-out infinite", base: {"transform":[{"translateX":-34},{"translateY":6},{"rotate":"-11deg"}]} },
+  { selector: "#t1s5 .outline:nth-child(2)", name: "t1Float2", duration: 6200, delay: 0, easing: "ease-in-out", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Float2 6.2s ease-in-out infinite", base: {"transform":[{"translateX":34},{"translateY":8},{"rotate":"10deg"}]} },
   { selector: "#t1s5 .outline:nth-child(3)", name: "t1Float3", duration: 4800, delay: 0, easing: "ease-in-out", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Float3 4.8s ease-in-out infinite", base: {"transform":[{"translateY":-4}]} },
   { selector: "#t1s5 .refbtn.spinning .arc svg", name: "t1Spin", duration: 850, delay: 0, easing: "linear", iterations: "infinite", direction: "normal", fillMode: "none", css: "t1Spin .85s linear infinite", base: {} },
   { selector: "#t2s3.done .paper::after", name: "t2_sweep", duration: 1200, delay: 0, easing: [0.2,0.8,0.2,1], iterations: 1, direction: "normal", fillMode: "forwards", css: "t2_sweep 1.2s cubic-bezier(.2,.8,.2,1) forwards", base: {} },

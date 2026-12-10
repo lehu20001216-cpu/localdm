@@ -114,15 +114,15 @@ describe('设计关键帧 → Reanimated CSS 动画（适配层）', () => {
     expect(breathe?.['50%']).toEqual({ opacity: 0.45, transform: [{ scale: 0.96 }] });
 
     const withBase = designKeyframes('t1Float1', undefined, {
-      transform: [{ translateX: -34 }, { translateY: 6 }, { rotate: -11 }],
+      transform: [{ translateX: -34 }, { translateY: 6 }, { rotate: '-11deg' }],
     });
-    expect(withBase?.['0%']).toEqual({ transform: [{ translateX: -34 }, { translateY: 6 }, { rotate: -11 }] });
-    expect(withBase?.['50%']).toEqual({ transform: [{ translateX: -38 }, { translateY: -4 }, { rotate: -9 }] });
-    expect(withBase?.['100%']).toEqual({ transform: [{ translateX: -34 }, { translateY: 6 }, { rotate: -11 }] });
+    expect(withBase?.['0%']).toEqual({ transform: [{ translateX: -34 }, { translateY: 6 }, { rotate: '-11deg' }] });
+    expect(withBase?.['50%']).toEqual({ transform: [{ translateX: -38 }, { translateY: -4 }, { rotate: '-9deg' }] });
+    expect(withBase?.['100%']).toEqual({ transform: [{ translateX: -34 }, { translateY: 6 }, { rotate: '-11deg' }] });
 
     const spin = designKeyframes('t6spin');
-    expect(spin?.['0%']).toEqual({ transform: [{ rotate: 0 }] });
-    expect(spin?.['100%']).toEqual({ transform: [{ rotate: 360 }] });
+    expect(spin?.['0%']).toEqual({ transform: [{ rotate: '0deg' }] });
+    expect(spin?.['100%']).toEqual({ transform: [{ rotate: '360deg' }] });
   });
 
   it('reducedMotion 时不下发任何动画属性', () => {

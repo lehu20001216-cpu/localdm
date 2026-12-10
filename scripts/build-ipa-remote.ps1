@@ -1,6 +1,6 @@
 ﻿# 经由备用私有镜像仓库 xburner23412/localdm-ipa 触发云端 macOS 打包并拉回未签名 IPA。
 # 用法：
-#   pwsh -File scripts/build-ipa-remote.ps1                     # 默认打 Release 正式离线包
+#   pwsh -File scripts/build-ipa-remote.ps1                     # 默认打未签名 Release 候选包
 #   pwsh -File scripts/build-ipa-remote.ps1 -Profile dev-client # 打开发调试壳（可连 Windows Metro 热更并跑全部 4 个原生 Swift 模块）
 param(
     [string]$MirrorRepo = 'xburner23412/localdm-ipa',
@@ -25,28 +25,26 @@ try {
     & git -c credential.helper= -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $b64" push $remoteUrl "${Branch}:${Branch}"
     if ($LASTEXITCODE -ne 0) { throw "推送 $Branch 到 $MirrorRepo 失败。" }
 
-    & gh workflow run tablet-ipa.yml --repo $MirrorRepo --ref $Branch -f "profile=$Profile" -f "runner=$Runner"
+    $dispatch = & gh workflow run tablet-ipa.yml --repo $MirrorRepo --ref $Branch -f "profile=$Profile" -f "runner=$Runner"
     if ($LASTEXITCODE -ne 0) { throw "触发 tablet-ipa.yml (profile=$Profile, runner=$Runner) 失败。" }
 
-    $runId = $null
-    for ($i = 0; $i -lt 10; $i++) {
-        Start-Sleep -Seconds 2
-        $runId = (& gh run list --repo $MirrorRepo --workflow=tablet-ipa.yml -L 1 --json databaseId --jq '.[0].databaseId').Trim()
-        if ($runId) { break }
+    if (($dispatch -join ' ') -notmatch 'https://github\.com/[^/]+/[^/]+/actions/runs/(\d+)') {
+        throw "触发请求未返回 CI run ID。请从 Actions 确认对应 run，避免下载到另一轮构建。"
     }
-    if (-not $runId) { throw "未查询到刚触发的运行记录。" }
+    $runId = $Matches[1]
+    $commit = (& git rev-parse $Branch).Trim()
 
     Write-Host "正在等待云端打包完成 (Profile: $Profile, Run ID: $runId)..."
     & gh run watch $runId --repo $MirrorRepo --exit-status
     if ($LASTEXITCODE -ne 0) { throw "云端打包失败 (Run ID: $runId)。" }
 
     $isDevClient = ($Profile -eq 'dev-client')
-    $artifactName = if ($isDevClient) { 'localdm-tablet-dev-ipa' } else { 'localdm-tablet-ipa' }
+    $artifactName = if ($isDevClient) { 'localdm-tablet-dev-ipa' } else { 'localdm-tablet-release-candidate' }
     $ipaFileName = if ($isDevClient) { 'localdm-tablet-dev-unsigned.ipa' } else { 'localdm-tablet-unsigned.ipa' }
 
-    $dateTag = (Get-Date -Format 'yyyyMMdd') + '-' + (& git rev-parse --short $Branch).Trim() # 同一天打多次不撞名
+    $dateTag = "$(Get-Date -Format 'yyyyMMdd')-$($commit.Substring(0, 8))-$runId"
     if ($isDevClient) { $dateTag = "$dateTag-dev" }
-    $outDir = Join-Path $repoRoot "artifacts/ipa/$dateTag"
+    $outDir = Join-Path $repoRoot "artifacts/ipa/candidates/$dateTag"
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     & gh run download $runId --repo $MirrorRepo -n $artifactName -D $outDir
     if ($LASTEXITCODE -ne 0) { throw "下载 $artifactName 产物失败。" }
@@ -70,11 +68,24 @@ try {
         $zip.Dispose()
     }
 
+    if (-not $isDevClient) {
+        $record = Get-Content (Join-Path $outDir 'build-record.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $ipaHash = (Get-FileHash -LiteralPath $ipa -Algorithm SHA256).Hash
+        if ($record.commit -ne $commit -or $record.run -ne "https://github.com/$MirrorRepo/actions/runs/$runId" -or $record.ipa_sha256 -ne $ipaHash) {
+            throw '候选包、提交或 CI run 与构建记录不符。'
+        }
+        & gh run download $runId --repo $MirrorRepo -n localdm-tablet-symbols -D $outDir
+        if ($LASTEXITCODE -ne 0) { throw "下载构建诊断文件失败 (Run ID: $runId)。" }
+    }
+
     $mb = [math]::Round((Get-Item -LiteralPath $ipa).Length / 1MB, 2)
-    Write-Host "IPA 已就绪 ($Profile)：$ipa ($mb MB)"
+    Write-Host "未签名候选 IPA ($Profile)：$ipa ($mb MB)"
     if ($isDevClient) {
         Write-Host "用 iloader 签名装上 iPad 后，运行以下命令即可热更新 JS 并测试全套原生模块："
         Write-Host "  pwsh -File apps/tablet-rn/scripts/dev-ipad.ps1 -DevClient"
+    }
+    else {
+        Write-Host '等待签名包及 iPad 验收凭据。通过 validate-tablet-ipa.py --acceptance 后才进入分发目录。'
     }
 }
 finally {

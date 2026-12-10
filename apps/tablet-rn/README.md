@@ -1,4 +1,4 @@
-# 本局主持 · iPad 平板端（Expo / React Native）
+# 绘合 Paletale · iPad 平板端（Expo / React Native）
 
 ## Windows 本机启动并用 iPad Expo Go 连接
 
@@ -34,6 +34,37 @@ cd apps\tablet-rn
 npx tsc --noEmit
 npx jest --no-cache
 npx expo export --platform ios
+```
+
+## iPad 正式包验收
+
+云端上传的是未签名候选包。保留候选 IPA、`build-record.json` 和同次构建的 `localdm-tablet-symbols.zip`。提高 `ios.buildNumber` 后再出新的发布版本。用分发所用的签名方式产出并保存最终签名 IPA，再安装这份文件做验收。覆盖故障装包时需要沿用原签名下的应用标识，以保留出问题时的数据。
+
+验收覆盖主屏名称与 Logo、扫码进入没有导入剧本的大厅、手输地址进入已有剧本的大厅、强退再开、主持电脑离线时启动、从故障版本覆盖升级。先做保留数据的升级测试，再用干净设备做首次安装验收。在签名后的文件上计算 SHA-256。每项填写实际结果及可追查的截图、录像或日志路径。
+
+```json
+{
+  "unsigned_ipa_sha256": "<build-record.json 中的 ipa_sha256>",
+  "signed_ipa_sha256": "<最终签名 IPA 的 SHA-256>",
+  "signed_bundle_id": "<安装后的应用标识>",
+  "device": "<iPad 型号>",
+  "ipados": "<iPadOS 版本>",
+  "tested_at": "<含时区的时间>",
+  "checks": {
+    "fresh_install_brand": {"result": "pending", "evidence": ""},
+    "scan_join_empty_lobby": {"result": "pending", "evidence": ""},
+    "manual_join": {"result": "pending", "evidence": ""},
+    "force_quit_reopen": {"result": "pending", "evidence": ""},
+    "host_offline_start": {"result": "pending", "evidence": ""},
+    "upgrade_from_faulty_build": {"result": "pending", "evidence": ""}
+  }
+}
+```
+
+在仓库根目录执行以下命令。只有全部检查为 `pass` 且通过产物比对的签名包，才会进入 `artifacts/ipa/verified/<SHA-256>/`。
+
+```powershell
+python scripts/validate-tablet-ipa.py signed.ipa --build-record build-record.json --acceptance device-acceptance.json
 ```
 
 ## Expo Go 与正式打包的差异

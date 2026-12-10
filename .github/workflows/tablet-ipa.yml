@@ -1,5 +1,4 @@
-# 用 GitHub 免费 macOS 机器给平板 App（apps/tablet-rn，Expo/React Native）出未签名 ipa。
-# 玩家用 iloader + 自己的 Apple ID 签名装到 iPad，7 天后重签。
+# 编译未签名的 iPad 候选包。签名真机验收后才进入分发目录。
 # 只手动触发（scripts/build-ipa-remote.ps1）：攒够改动、用户批准后打一次，macOS 按 10 倍扣额度。
 # 旧 Flutter 版（apps/tablet）11-29 起不再出 ipa。
 name: tablet-ipa
@@ -91,13 +90,15 @@ jobs:
             CONFIG="Release"
             OUT_DIR="Release-iphoneos"
             IPA_NAME="localdm-tablet-unsigned.ipa"
+            export SOURCEMAP_FILE="$PWD/build/main.jsbundle.map"
+            set -- DEBUG_INFORMATION_FORMAT=dwarf-with-dsym GCC_GENERATE_DEBUGGING_SYMBOLS=YES
           fi
           echo "BUILD_PROFILE=$BUILD_PROFILE CONFIG=$CONFIG IPA_NAME=$IPA_NAME"
           echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
           echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
           xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration "$CONFIG" \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -40
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "$@" build | tail -40
           exit ${PIPESTATUS[0]}
       - name: 打包成 ipa
         run: |
@@ -106,8 +107,29 @@ jobs:
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qr "$IPA_NAME" Payload
+      - name: 校验 Release 候选包并归档诊断文件
+        if: inputs.profile != 'dev-client'
+        run: |
+          python3 ../../scripts/validate-tablet-ipa.py "$IPA_NAME" --record build-record.json
+          PRODUCTS="build/Build/Products/${OUT_DIR}"
+          APP=$(ls -d "$PRODUCTS/"*.app | head -1)
+          test -d "$APP.dSYM"
+          test -s build/main.jsbundle.map
+          dwarfdump --uuid "$APP" "$APP.dSYM" | tee build/symbol-uuids.txt
+          test "$(awk '{print $2}' build/symbol-uuids.txt | sort -u | wc -l | tr -d ' ')" = 1
+          zip -qr localdm-tablet-symbols.zip "$PRODUCTS/"*.dSYM build/main.jsbundle.map build/symbol-uuids.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ (inputs.profile || 'release') == 'dev-client' && 'localdm-tablet-dev-ipa' || 'localdm-tablet-ipa' }}
-          path: apps/tablet-rn/${{ env.IPA_NAME }}
+          name: ${{ (inputs.profile || 'release') == 'dev-client' && 'localdm-tablet-dev-ipa' || 'localdm-tablet-release-candidate' }}
+          path: |
+            apps/tablet-rn/${{ env.IPA_NAME }}
+            apps/tablet-rn/build-record.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: inputs.profile != 'dev-client'
+        with:
+          name: localdm-tablet-symbols
+          path: apps/tablet-rn/localdm-tablet-symbols.zip
+          if-no-files-found: error
           retention-days: 30

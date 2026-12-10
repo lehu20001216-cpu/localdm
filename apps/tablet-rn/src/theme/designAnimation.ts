@@ -148,7 +148,7 @@ function identityTransform(transform: unknown): unknown {
     const [key, value] = pair;
     if (key === 'scale' || key === 'scaleX' || key === 'scaleY') return { [key]: 1 };
     if (key === 'skewX' || key === 'skewY') return { [key]: '0deg' };
-    if (key === 'rotate' || key === 'rotateX' || key === 'rotateY' || key === 'rotateZ') return { [key]: 0 };
+    if (key === 'rotate' || key === 'rotateX' || key === 'rotateY' || key === 'rotateZ') return { [key]: '0deg' };
     if (typeof value === 'string' && value.endsWith('%')) return { [key]: '0%' };
     return { [key]: 0 };
   });
@@ -182,7 +182,7 @@ function padImplicitEndpoints(
         result[property] = base[property];
       } else if (property === 'transform') {
         // 基础样式没有 transform 时，隐式端点是 `transform:none`；
-        // 这里写成同形状的恒等值（scale 1 / translate 0 / rotate 0），
+        // 这里写成同形状的恒等值（scale 1 / translate 0 / rotate 0deg），
         // 视觉与 none 相同，但立场间插值时不会缺项。
         result[property] = identityTransform(template.transform);
       } else if (property === 'opacity') {
