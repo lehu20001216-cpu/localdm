@@ -696,6 +696,11 @@ public static class RealScriptPackageBuilder
                 }
             }
 
+            if (step.Kind == ScriptStepKind.Search && stepMaterials.Count == 0)
+            {
+                issues.Add($"SEARCH_WITHOUT_MATERIALS:{step.StepId}");
+            }
+
             var (segmentIds, segmentIssues) = ResolvePublicSegments(step, publicSegments, knownSegmentIds);
             issues.AddRange(segmentIssues);
 
