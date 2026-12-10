@@ -5,6 +5,13 @@ import { WhisperScreen } from '../src/screens/WhisperScreen';
 let mockApp: any;
 const iconNames: string[] = [];
 let latestOnChangeText: ((v: string) => void) | undefined;
+const mockAudioRecorder = {
+  uri: null as string | null,
+  prepareToRecordAsync: jest.fn(async () => {}),
+  record: jest.fn(),
+  stop: jest.fn(async () => {}),
+};
+const mockWavBytes = new Uint8Array([82, 73, 70, 70, 38, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32, 16, 0, 0, 0, 1, 0, 1, 0, 128, 62, 0, 0, 0, 125, 0, 0, 2, 0, 16, 0, 100, 97, 116, 97, 2, 0, 0, 0, 0, 0]);
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
@@ -16,7 +23,28 @@ jest.mock('expo-haptics', () => ({
 }));
 jest.mock('expo-crypto', () => ({}));
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: () => {} }));
-jest.mock('expo-file-system', () => ({ File: class { exists = false; } }));
+jest.mock('expo-audio', () => ({
+  __esModule: true,
+  IOSOutputFormat: { LINEARPCM: 'lpcm' },
+  RecordingPresets: { HIGH_QUALITY: { extension: '.wav', ios: {} } },
+  requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: false })),
+  setAudioModeAsync: jest.fn(async () => {}),
+  useAudioRecorder: () => mockAudioRecorder,
+}));
+jest.mock('expo-file-system', () => ({ File: class { exists = false; constructor(_uri: string) {} bytes = async () => mockWavBytes; delete = () => {}; } }));
+jest.mock('../src/data/useAndroidPcmRecorder', () => ({ useAndroidPcmRecorder: () => null }));
+jest.mock('../src/data/appleSpeechStrategy', () => ({
+  defaultAppleSpeechController: {
+    warmUp: jest.fn(async () => null),
+    transcribeWithFallback: jest.fn(async () => ({ text: '私聊转写内容', source: 'device', serverRecordingSaved: false })),
+  },
+}));
+jest.mock('../src/data/nativeBridge', () => ({
+  isNativeAppleSpeechAvailable: () => false,
+  isNativePencilKitAvailable: () => false,
+  getNativeImageViewerModule: () => null,
+  PencilKitBridge: new Proxy({}, { get: () => jest.fn() }),
+}));
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-linear-gradient', () => ({
@@ -259,7 +287,7 @@ test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未�
   expect(container.textContent).toContain('TalkStage');
 }));
 
-test('WhisperScreen 支持发送私聊、展示消息与错误且不含语音按钮', withDom(async (container, root) => {
+test('WhisperScreen 支持私聊语音草稿、发送与错误重试', withDom(async (container, root) => {
   const whisperMock = jest
     .fn()
     .mockResolvedValueOnce({ ok: false, message: '私聊没有发出去，请重试。' })
@@ -279,7 +307,7 @@ test('WhisperScreen 支持发送私聊、展示消息与错误且不含语音按
 
   expect(container.textContent).toContain('我能单独搜书房吗');
   expect(container.textContent).toContain('书桌抽屉');
-  expect(iconNames).not.toContain('mic');
+  expect(container.querySelector('button[aria-label="开始私聊语音输入"]')).not.toBeNull();
 
   const input = container.querySelector('input') as HTMLInputElement;
   const sendBtn = container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement;
@@ -302,4 +330,84 @@ test('WhisperScreen 支持发送私聊、展示消息与错误且不含语音按
     (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click();
   });
   expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
+}));
+
+test('私聊录音插入草稿，确认后走私聊发送路径，不触发公聊语音接口', withDom(async (container, root) => {
+  const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
+  requestPermission.mockResolvedValue({ granted: true });
+  const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController.transcribeWithFallback as jest.Mock;
+  transcribe.mockClear().mockResolvedValue({ text: '私聊转写内容', source: 'device', serverRecordingSaved: false });
+  mockAudioRecorder.uri = 'file:///private-whisper.wav';
+  const whisper = jest.fn(async () => ({ ok: true, message: '已发送私聊' }));
+  const transcribeWhisperAudio = jest.fn();
+  mockApp = createBaseApp({ whisper, api: { transcribeWhisperAudio } });
+  await act(async () => { root.render(<WhisperScreen />); });
+
+  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
+  expect(mockAudioRecorder.record).toHaveBeenCalled();
+  await act(async () => {
+    (container.querySelector('button[aria-label="完成私聊语音并转写"]') as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(transcribe).toHaveBeenCalled();
+  expect(container.textContent).not.toContain('录音失败');
+  expect((container.querySelector('input') as HTMLInputElement).value).toContain('私聊转写内容');
+  expect(transcribeWhisperAudio).not.toHaveBeenCalled();
+  expect(whisper).not.toHaveBeenCalled();
+
+  await act(async () => { (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click(); });
+  expect(whisper).toHaveBeenCalledWith('私聊转写内容');
+}));
+
+test('私聊录音拒权与取消不会识别或发送', withDom(async (container, root) => {
+  mockAudioRecorder.uri = 'file:///cancelled-whisper.wav';
+  const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
+  requestPermission.mockReset().mockResolvedValueOnce({ granted: false }).mockResolvedValueOnce({ granted: true });
+  const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController.transcribeWithFallback as jest.Mock;
+  transcribe.mockClear();
+  const whisper = jest.fn();
+  mockApp = createBaseApp({ whisper });
+  await act(async () => { root.render(<WhisperScreen />); });
+
+  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
+  expect(container.textContent).toContain('请允许使用麦克风');
+  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
+  await act(async () => { (container.querySelector('button[aria-label="取消私聊录音"]') as HTMLButtonElement).click(); });
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(whisper).not.toHaveBeenCalled();
+}));
+
+test('私聊识别失败保留草稿，切换身份后的迟到结果丢弃', withDom(async (container, root) => {
+  mockAudioRecorder.uri = 'file:///late-whisper.wav';
+  const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
+  requestPermission.mockReset().mockResolvedValue({ granted: true });
+  const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController.transcribeWithFallback as jest.Mock;
+  transcribe.mockReset().mockResolvedValueOnce(null);
+  const whisper = jest.fn();
+  mockApp = createBaseApp({ whisper });
+  await act(async () => { root.render(<WhisperScreen />); });
+  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
+  await act(async () => {
+    (container.querySelector('button[aria-label="完成私聊语音并转写"]') as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(container.textContent).toContain('未识别到有效语音');
+  expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
+
+  let release!: (value: { text: string; source: 'device'; serverRecordingSaved: boolean }) => void;
+  transcribe.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
+  await act(async () => {
+    (container.querySelector('button[aria-label="完成私聊语音并转写"]') as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  mockApp.myRoleId = 'r2';
+  mockApp.taskIdentityEpoch = 1;
+  await act(async () => {
+    root.render(<WhisperScreen />);
+    release({ text: '不应写入的迟到转写', source: 'device', serverRecordingSaved: false });
+    await Promise.resolve();
+  });
+  expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
+  expect(whisper).not.toHaveBeenCalled();
 }));

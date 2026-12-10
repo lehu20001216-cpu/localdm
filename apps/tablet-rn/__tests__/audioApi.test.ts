@@ -41,6 +41,23 @@ describe('音频上传协议', () => {
     expect(contentType).toBe('audio/L16; rate=16000; channels=1');
   });
 
+  test('私聊转写只请求识别，不带公开录音编号或开口事件', async () => {
+    let url = '';
+    let request: Parameters<FetchLike>[1] | undefined;
+    const api = new TabletApi('http://pc/', 'device', async (input, init) => {
+      url = input;
+      request = init;
+      return response();
+    });
+
+    await api.transcribeWhisperAudio(new Uint8Array([1, 2]), 'audio/wav');
+
+    expect(url).toBe('http://pc/tablet/say/audio');
+    expect(request?.headers?.['x-localdm-whisper-transcription']).toBe('1');
+    expect(request?.headers?.['content-type']).toBe('audio/wav');
+    expect(request?.body).toEqual(new Uint8Array([1, 2]));
+  });
+
   test('录音开始时先发送带当前身份的轻量开口信号', async () => {
     let url = '';
     let request: Parameters<FetchLike>[1] | undefined;

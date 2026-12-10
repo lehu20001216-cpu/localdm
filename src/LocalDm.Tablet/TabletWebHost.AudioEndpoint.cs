@@ -31,6 +31,7 @@ public static partial class TabletWebHost
             }
 
             var recordingId = context.Request.Query.TryGetValue("recordingId", out var value) ? value.ToString() : null;
+            var whisperTranscription = context.Request.Headers["x-localdm-whisper-transcription"] == "1";
             long? recordingSeq = null;
             if (context.Request.Query.TryGetValue("recordingSeq", out var sequenceValue))
             {
@@ -40,7 +41,7 @@ public static partial class TabletWebHost
                 }
                 recordingSeq = parsedSequence;
             }
-            floor.EndTabletRecording(device, identity.Generation, recordingId, recordingSeq);
+            if (!whisperTranscription) floor.EndTabletRecording(device, identity.Generation, recordingId, recordingSeq);
             if (transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
             const int maximumBytes = 16000 * 2 * 60;
             if (context.Request.ContentLength is > maximumBytes) return Results.StatusCode(413);
@@ -87,7 +88,7 @@ public static partial class TabletWebHost
                 // 识别成功才留存原声：这段录音确实说出口了，才值得让人回听。
                 // 留存失败（过大 / 没有 recordingId / 已换局或认领变化）不影响识别结果。
                 var wav = Pcm16Wav.Build(bytes);
-                var stored = !string.IsNullOrEmpty(identity.SessionId) && await invokeWithCurrentSession(source,
+                var stored = !whisperTranscription && !string.IsNullOrEmpty(identity.SessionId) && await invokeWithCurrentSession(source,
                     liveId => state.TryCommitAudioIdentity(
                         identity,
                         device,

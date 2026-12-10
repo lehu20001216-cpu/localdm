@@ -405,6 +405,14 @@ export class TabletApi implements TabletSubmissionClient {
     });
   }
 
+  async transcribeWhisperAudio(bytes: Uint8Array, contentType = 'audio/L16; rate=16000; channels=1'): Promise<HttpResponseLike> {
+    return this.request('POST', '/tablet/say/audio', {
+      headers: { 'content-type': contentType, 'x-localdm-whisper-transcription': '1' },
+      body: bytes,
+      timeoutMs: 120000,
+    });
+  }
+
   async say(payload: SayRequestPayload): Promise<HttpResponseLike> {
     return this.post('/tablet/say', payload);
   }
