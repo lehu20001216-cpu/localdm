@@ -19,6 +19,14 @@ $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $publishDir = Join-Path $repo 'artifacts\publish\win-x64'
 $artifacts = Join-Path $repo 'artifacts'
 $zipPath = Join-Path $artifacts 'LocalDm-win-x64.zip'
+$signingScript = Join-Path $repo 'scripts\sign-windows-artifacts.ps1'
+
+# Formal publication is signed. Developer builds remain available through dotnet build/run.
+$signToolPath = & pwsh -NoProfile -File $signingScript -Action Validate
+if ($LASTEXITCODE -ne 0) { throw 'Trusted Windows code-signing configuration is missing or invalid; refusing to publish unsigned artifacts.' }
+$signToolPath = [string]$signToolPath
+$signingThumbprint = $env:LOCALDM_SIGNING_CERT_THUMBPRINT.Replace(' ', '').ToUpperInvariant()
+$timestampUrl = $env:LOCALDM_TIMESTAMP_URL.Trim()
 
 # 提交前只跑相关测试，全套放在出包前跑：没过就不出包。
 pwsh -NoProfile -File (Join-Path $repo 'scripts\check.ps1') -ForceCheck:$ForceCheck
@@ -50,6 +58,12 @@ foreach ($k in $lockBytes.Keys) { [IO.File]::WriteAllBytes($k, $lockBytes[$k]) }
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 if (-not (Test-Path (Join-Path $publishDir 'LocalDm.exe'))) { throw 'LocalDm.exe missing from publish output' }
 if (-not (Test-Path (Join-Path $publishDir 'wwwroot\app\index.html'))) { throw 'wwwroot\app\index.html missing from publish output' }
+
+Write-Host '==> signing portable executables' -ForegroundColor Cyan
+$executables = Get-ChildItem -Path $publishDir -Recurse -File -Filter '*.exe'
+if (-not $executables) { throw 'No executable artifacts were found to sign.' }
+& pwsh -NoProfile -File $signingScript -Action Sign -Path $executables.FullName
+if ($LASTEXITCODE -ne 0) { throw "Windows executable signing failed with exit code $LASTEXITCODE" }
 
 # 明确清掉任何可能混入的私有内容
 $forbidden = @('stories', '.appdata', 'sessions.db', 'settings.json', 'secrets')
@@ -83,8 +97,16 @@ elseif (-not $iscc) {
 }
 else {
     Write-Host "==> building installer with $iscc" -ForegroundColor Cyan
-    & $iscc "/DSourceDir=$publishDir" "/DOutputDir=$artifacts" (Join-Path $PSScriptRoot 'LocalDm.iss')
+    $signedUninstallerDir = Join-Path $artifacts 'signed-uninstaller'
+    New-Item -ItemType Directory -Force -Path $signedUninstallerDir | Out-Null
+    $signToolCommand = '"{0}" sign /sha1 {1} /fd SHA256 /tr "{2}" /td SHA256 $f' -f $signToolPath, $signingThumbprint, $timestampUrl
+    $signToolArgument = "--signtool=LocalDmSign=$signToolCommand"
+    & $iscc $signToolArgument "/DSourceDir=$publishDir" "/DOutputDir=$artifacts" "/DSignedUninstallerDir=$signedUninstallerDir" (Join-Path $PSScriptRoot 'LocalDm.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+    $uninstallerCopies = Get-ChildItem -LiteralPath $signedUninstallerDir -File -Filter '*.exe' | Select-Object -ExpandProperty FullName
+    if (-not $uninstallerCopies) { throw 'Inno Setup did not emit a signed uninstaller verification artifact.' }
+    & pwsh -NoProfile -File $signingScript -Action Verify -Path (@($setupPath) + $uninstallerCopies)
+    if ($LASTEXITCODE -ne 0) { throw "Installer or uninstaller signature verification failed with exit code $LASTEXITCODE" }
     Write-Host "installer: $setupPath"
 }
 
