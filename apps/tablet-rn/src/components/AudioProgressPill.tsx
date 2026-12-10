@@ -339,7 +339,7 @@ export function AudioProgressPill({
             : null),
         };
 
-  const resolvedMeta = metaLabel ?? (!isParitySource ? title : undefined);
+  const resolvedMeta = metaLabel ?? title;
   const resolvedHint = hintText ?? (isPrivate && !inferredExpired ? '这段语音只给你，请佩戴耳机收听' : null);
 
   return (

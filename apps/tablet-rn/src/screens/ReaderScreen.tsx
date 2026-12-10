@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Platform,
   Pressable,
@@ -86,6 +86,17 @@ export function ReaderScreen({
   modalBackdrop?: boolean;
 }) {
   const app = useAppState();
+  const subscribeReaderNotes = useCallback(
+    (listener: () => void) => typeof app.readerNotes?.subscribe === 'function'
+      ? app.readerNotes.subscribe(listener)
+      : () => {},
+    [app.readerNotes],
+  );
+  const getReaderNotesClearRevision = useCallback(
+    () => typeof app.readerNotes?.clearRevision === 'number' ? app.readerNotes.clearRevision : 0,
+    [app.readerNotes],
+  );
+  const clearRevision = useSyncExternalStore(subscribeReaderNotes, getReaderNotesClearRevision, getReaderNotesClearRevision);
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -331,6 +342,7 @@ export function ReaderScreen({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [eraseProgress, setEraseProgress] = useState(0);
   const [pageClearedTick, setPageClearedTick] = useState(0);
+  const lastClearRevisionRef = useRef(clearRevision);
   const [flashRimOn, setFlashRimOn] = useState(false);
   const flashRimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const effectiveEraseProgress = eraseProgress;
@@ -438,9 +450,15 @@ export function ReaderScreen({
   useEffect(() => {
     setPageClearedTick(0);
   }, [currentPage]);
+  useEffect(() => {
+    const notes = app.readerNotes;
+    if (!notes || clearRevision === lastClearRevisionRef.current) return;
+    lastClearRevisionRef.current = clearRevision;
+    if (notes.lastClearedPage === currentPage) setPageClearedTick((value) => value + 1);
+  }, [app.readerNotes, clearRevision, currentPage]);
   const pageStrokesForCurrent = app.readerNotes?.strokesFor?.(currentPage) ?? [];
   const pageIsCleared =
-    (pageClearedTick > 0 || app.parityPageCleared) && pageStrokesForCurrent.length === 0 && effectiveEraseProgress === 0;
+    pageClearedTick > 0 && pageStrokesForCurrent.length === 0 && effectiveEraseProgress === 0;
   const openedPages = isRole ? app.openedPages : pageCount;
   const viewerKind = useRef(pageKind);
   viewerKind.current = pageKind;
@@ -526,7 +544,7 @@ export function ReaderScreen({
 
   const isPreviewSettings = isRole && app.readingSheetOpen && !bookView;
   const offlineStripShown = Boolean(
-    isRole && !bookView && !isPreviewSettings && (!app.online || reconnectStripLatched || app.parityOfflineStrip),
+    isRole && !bookView && !isPreviewSettings && (!app.online || reconnectStripLatched),
   );
   const isPortraitRoleFull = isRole && isPortrait && !isPreviewSettings && !offlineStripShown && !bookView;
 
@@ -1316,7 +1334,6 @@ export function ReaderScreen({
               onProgress={(p) => setEraseProgress(p)}
               onComplete={() => {
                 setEraseProgress(0);
-                setPageClearedTick((v) => v + 1);
                 app.readerNotes?.clearPageStrokes?.(currentPage);
                 void PencilKitBridge.clearPage(
                   app.pencilSessionKey,
