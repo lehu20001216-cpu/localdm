@@ -11,6 +11,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -32,8 +33,6 @@ import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { renderMarkdownBold } from '../components/markdownText';
 import { useAndroidBack } from '../components/androidSystemUi';
-import { useKeyboardInset } from '../components/useKeyboardInset';
-import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
 import type { ClueCard, PrivateMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
@@ -87,6 +86,23 @@ export function WhisperScreen({
   const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
   const isNearBottomRef = useRef(true);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
+  const [composerHeight, setComposerHeight] = useState(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (event) => setKeyboardHeight(event.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const composerBottom = keyboardHeight > 0
+    ? Math.max(insets.bottom, keyboardHeight)
+    : Math.max(104, insets.bottom + 104);
+  const reportComposerLayout = useCallback((event: LayoutChangeEvent) => {
+    setComposerHeight((height) => height === event.nativeEvent.layout.height ? height : event.nativeEvent.layout.height);
+  }, []);
+  const listBottomObstruction = composerHeight + composerBottom;
 
   const availableCards = useMemo(
     () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
@@ -165,6 +181,7 @@ export function WhisperScreen({
         messages={app.whisperMessages}
         horizontalPad={horizontalPad}
         whisperPortrait={whisperPortrait}
+        bottomObstruction={listBottomObstruction}
         scrollRef={scrollRef}
         onScroll={handleScroll}
         onOpenCards={setViewerState}
@@ -175,6 +192,8 @@ export function WhisperScreen({
         app={app}
         availableCards={availableCards}
         privacyInset={privacyInset}
+        bottomInset={composerBottom}
+        onLayout={reportComposerLayout}
         sharedDraftState={sharedDraftState}
         onSharedDraftStateChange={onSharedDraftStateChange}
         initialDraftState={initialDraftState}
@@ -205,6 +224,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   messages,
   horizontalPad,
   whisperPortrait,
+  bottomObstruction,
   scrollRef,
   onScroll,
   onOpenCards,
@@ -212,6 +232,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   messages: readonly PrivateMessage[];
   horizontalPad: number;
   whisperPortrait: boolean;
+  bottomObstruction: number;
   scrollRef: React.MutableRefObject<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>;
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onOpenCards: (album: ChatClueAlbum) => void;
@@ -223,11 +244,12 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
       styles.whisperContent,
       {
         paddingHorizontal: horizontalPad,
+        paddingBottom: bottomObstruction + 24,
         gap: whisperPortrait ? 14 : 12,
         justifyContent: (hasMessages ? 'flex-end' : 'center') as 'flex-end' | 'center',
       },
     ],
-    [hasMessages, horizontalPad, whisperPortrait],
+    [bottomObstruction, hasMessages, horizontalPad, whisperPortrait],
   );
 
   const renderItem = useCallback(
@@ -295,6 +317,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
   app,
   availableCards,
   privacyInset,
+  bottomInset,
+  onLayout,
   sharedDraftState,
   onSharedDraftStateChange,
   initialDraftState,
@@ -305,6 +329,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
   app: ReturnType<typeof useAppState>;
   availableCards: readonly ClueCard[];
   privacyInset: number;
+  bottomInset: number;
+  onLayout: (event: LayoutChangeEvent) => void;
   sharedDraftState?: WhisperDraftState;
   onSharedDraftStateChange?: React.Dispatch<React.SetStateAction<WhisperDraftState>>;
   initialDraftState?: WhisperDraftState;
@@ -333,22 +359,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [onDraftPersist, onSharedDraftStateChange],
   );
 
-  const keyboardInset = useKeyboardInset();
-  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-
-  const inputLiftStyle = useAnimatedStyle(() => ({
-    // 设计稿 .cmp-row{bottom:104px}（t6.html:171）；Android 键盘弹起时让位。
-    bottom: Math.max(104, talkInputBottom(androidKeyboardVisible, keyboardInset.value)),
-  }));
+  const inputLiftStyle = useAnimatedStyle(() => ({ bottom: bottomInset }));
 
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -464,7 +475,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
   const canSend = app.online && !sending && draft.trim().length > 0;
 
   return (
-    <Animated.View style={[styles.inputWrap, inputLiftStyle, { left: privacyInset, right: privacyInset }]}>
+    <Animated.View onLayout={onLayout} style={[styles.inputWrap, inputLiftStyle, { left: privacyInset, right: privacyInset }]}>
       {!app.online ? (
         <Text accessibilityRole="status" style={[styles.offlineHint, { color: palette.ink2 }]}>
           当前离线，草稿已保留，联网后请手动发送
@@ -675,7 +686,6 @@ const styles = StyleSheet.create({
   },
   whisperScroll: {
     flex: 1,
-    marginBottom: 160,
   },
   whisperContent: {
     flexGrow: 1,
