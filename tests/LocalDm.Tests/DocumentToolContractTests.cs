@@ -2,6 +2,7 @@ using System.IO;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 using LocalDm.Infrastructure.Documents;
+using LocalDm.Infrastructure.Import;
 
 namespace LocalDm.Tests;
 
@@ -60,6 +61,51 @@ public sealed class DocumentToolContractTests
 
         Assert.False(result.Allowed);
         Assert.Equal("TOOL_TELEMETRY_UNKNOWN", result.ErrorCode);
+    }
+
+    [Fact]
+    public void Telemetry_service_not_running_has_a_specific_blocked_recovery_code()
+    {
+        var preflight = new MineruPrivacyPreflight(AppHome);
+        var (home, telemetry) = MineruPrivacyPreflight.ReadStatusJson(
+            """{"running":false,"mineru_home":"D:\\2\\dev\\dm\\.appdata\\mineru-home"}""",
+            """{"state":"server_not_running"}""");
+
+        var result = preflight.Evaluate(Identity(), home, telemetry);
+
+        Assert.False(result.Allowed);
+        Assert.Equal("TOOL_STATUS_SERVICE_NOT_RUNNING", result.ErrorCode);
+        Assert.Contains("遥测", result.PublicReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unset_mineru_path_resolves_to_the_existing_product_default()
+    {
+        var userProfile = Path.Combine(Path.GetTempPath(), "localdm-mineru-default-test");
+
+        var resolved = MineruPageExtractor.ResolveMineruExecutable(null, userProfile);
+
+        Assert.Equal(Path.Combine(userProfile, ".local", "bin", "mineru.exe"), resolved);
+        Assert.Equal("C:\\custom\\mineru.exe", MineruPageExtractor.ResolveMineruExecutable("C:\\custom\\mineru.exe", userProfile));
+    }
+
+    [Fact]
+    public void Default_mineru_detection_checks_the_effective_path_without_starting_the_tool()
+    {
+        var userProfile = Path.Combine(Path.GetTempPath(), "localdm-mineru-path-" + Guid.NewGuid().ToString("N"));
+        var executable = MineruPageExtractor.ResolveMineruExecutable(null, userProfile);
+        Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
+        File.WriteAllBytes(executable, [0x4D, 0x5A]);
+
+        try
+        {
+            Assert.True(MineruPageExtractor.IsMineruExecutableAvailable(null, userProfile));
+            Assert.False(MineruPageExtractor.IsMineruExecutableAvailable(Path.Combine(userProfile, "missing.exe"), userProfile));
+        }
+        finally
+        {
+            Directory.Delete(userProfile, recursive: true);
+        }
     }
 
     [Fact]

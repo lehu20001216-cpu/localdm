@@ -50,6 +50,14 @@ public sealed class MineruPrivacyPreflight
                 PrivacyDecision.Blocked);
         }
 
+        if (string.Equals(telemetryState, "server_not_running", StringComparison.OrdinalIgnoreCase))
+        {
+            return MineruPreflightResult.Blocked(
+                "TOOL_STATUS_SERVICE_NOT_RUNNING",
+                "MinerU 本地服务未运行，无法确认遥测已关闭；未提交材料。请在应用专属 MinerU 环境启动服务并确认遥测关闭，再从 LocalDm 导入重试。",
+                PrivacyDecision.Blocked);
+        }
+
         if (!string.Equals(telemetryState, "disabled", StringComparison.OrdinalIgnoreCase))
         {
             // 4.0.1 的 unset 不能当作 disabled

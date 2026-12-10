@@ -173,3 +173,32 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
   }
 });
+
+test('已连电脑但没有剧本时显示大厅空态和刷新入口', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const actGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previousAct = actGlobal.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  actGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+  mockApp = {
+    api: {}, serverAddress: '192.168.1.25:5188', online: true, isAdmin: false,
+    catalog: { devices: [] }, fetchPackages: jest.fn(async () => []),
+  };
+
+  const container = dom.window.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<LobbyScreen />));
+    expect(container.textContent).toContain('已连 · 192.168.1.25');
+    expect(container.textContent).toContain('电脑上还没有导入剧本');
+    expect(container.querySelector('button[aria-label="刷新剧本列表"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  }
+});

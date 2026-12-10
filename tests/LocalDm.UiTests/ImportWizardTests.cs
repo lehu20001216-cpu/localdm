@@ -54,10 +54,14 @@ public sealed class ImportWizardTests
                 Assert.True(wizard.IsFlowStep, wizard.Status);
 
                 var log = File.ReadAllText(Directory.GetFiles(logFolder, "run-*.log").Single());
-                Assert.Contains("识别完成：3 页有字，1 个文件出错", log, StringComparison.Ordinal);
-                Assert.Contains("识别完成：4 页有字，0 个文件出错", log, StringComparison.Ordinal);
+                Assert.Contains("识别完成：3 页有字，1 个文件出错，0 个文件没字；分组 3；失败页 ", log, StringComparison.Ordinal);
+                Assert.Matches(@"失败页 G\d+:P1；空白页 无", log);
+                Assert.Contains("识别完成：4 页有字，0 个文件出错，0 个文件没字；分组 3；失败页 无；空白页 无", log, StringComparison.Ordinal);
                 Assert.DoesNotContain(ExtractionMarker, log, StringComparison.Ordinal);
                 Assert.DoesNotContain(root.Path, log, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("组织-1", log, StringComparison.Ordinal);
+                Assert.DoesNotContain("张三", log, StringComparison.Ordinal);
+                Assert.DoesNotContain("书房", log, StringComparison.Ordinal);
             }
             finally
             {

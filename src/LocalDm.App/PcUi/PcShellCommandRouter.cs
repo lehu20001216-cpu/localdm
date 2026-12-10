@@ -63,7 +63,7 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     bool DictationAvailable = false, string DictationMode = "Vad", int DictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs,
     string DictationDevice = SetupViewModel.DefaultMicrophoneOption, IReadOnlyList<string>? Microphones = null,
     bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null, string? CloudVoiceNote = null,
-    string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false);
+    string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false, bool MineruAvailable = false);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -226,7 +226,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.HasDictation, setup.DictationMode.ToString(), setup.DictationVadSilenceMs,
                 setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
                 setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId, setup.CloudVoiceNote,
-                _updateStatus, _updateCheckBusy),
+                _updateStatus, _updateCheckBusy,
+                MineruPageExtractor.IsMineruExecutableAvailable(setup.MineruExecutable)),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),

@@ -14,6 +14,8 @@ const snapshot={
 describe('生产宿主快照契约',()=>{
   it('接受当前完整宿主快照，并拒绝未知字段和错误类型',()=>{
     expect(isShellSnapshot(snapshot)).toBe(true)
+    expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,mineruAvailable:true}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,mineruAvailable:'yes'}})).toBe(false)
     expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,models:[{...snapshot.setup.models[0],supportedReasoningEfforts:null}]}})).toBe(true)
     expect(isShellSnapshot({...snapshot,session:{...snapshot.session,submissionProgress:[{submissionId:'s1',title:'秘密抉择',submittedCount:2,requiredCount:2,allCollected:true,revealed:false,unlockMaterialIds:['M1']}]}})).toBe(true)
     expect(isShellSnapshot({...snapshot,session:{...snapshot.session,submissionProgress:[{submissionId:'s1',title:'秘密抉择',submittedCount:'2',requiredCount:2,allCollected:true,revealed:false,unlockMaterialIds:['M1']}]}})).toBe(false)

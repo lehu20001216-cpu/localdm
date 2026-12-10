@@ -344,6 +344,12 @@ export function ConnectScreen({
 
   const cornerBorderColor = palette.brass;
   const okText = okAddress ? `已连上 ${okAddress}` : '已连上 192.168.1.20';
+  const isDiscovering = app.discoveryStatus === 'searching';
+  const discoveryFeedback = isDiscovering
+    ? '正在同一局域网查找主持电脑…'
+    : app.discoveryStatus === 'notFound'
+      ? '未找到主持电脑。请确认双方在同一 Wi-Fi，或扫码或输入地址。'
+      : '';
 
   return (
     <View style={styles.root}>
@@ -593,7 +599,8 @@ export function ConnectScreen({
             testID="connect-submit-btn"
             accessibilityRole="button"
             accessibilityLabel={allFilled ? '连接主持电脑' : '自动发现并连接主持电脑'}
-            accessibilityState={{ disabled: busy }}
+            accessibilityState={{ disabled: busy || isDiscovering }}
+            disabled={busy || isDiscovering}
             hitSlop={{ top: 3, bottom: 3, left: 4, right: 4 }}
             onPress={() => void handleManualConnect()}
             style={({ pressed }) => [
@@ -620,9 +627,18 @@ export function ConnectScreen({
                 },
               ]}
             >
-              连接
+              {isDiscovering ? '搜索中…' : '连接'}
             </Text>
           </Pressable>
+          {discoveryFeedback ? (
+            <Text
+              testID="connect-discovery-feedback"
+              accessibilityRole="status"
+              style={[styles.discoveryFeedback, { color: palette.ink2, fontFamily: FONT.sans, textAlign: isPortrait ? 'center' : 'left' }]}
+            >
+              {discoveryFeedback}
+            </Text>
+          ) : null}
         </GlassSurface>
 
         <MotionView
@@ -817,6 +833,11 @@ const styles = StyleSheet.create({
   connBtnText: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  discoveryFeedback: {
+    marginTop: 10,
+    fontSize: 13,
+    lineHeight: 20,
   },
   okPillWrap: {
     marginTop: 20,

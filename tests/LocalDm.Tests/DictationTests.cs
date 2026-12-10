@@ -66,6 +66,9 @@ public sealed class DictationTests : IDisposable
 
         var secondError = await store.EnsureAsync(null, ct);
         Assert.Null(secondError);
+
+        var noExternalSource = new DictationModelStore(dataRoot, Path.Combine(_tempDir, "missing-source"));
+        Assert.Null(await noExternalSource.EnsureAsync(null, ct));
     }
 
     [Fact]
@@ -80,8 +83,17 @@ public sealed class DictationTests : IDisposable
         var error = await store.EnsureAsync(null, TestContext.Current.CancellationToken);
         Assert.NotNull(error);
         Assert.Contains(store.Destination, error);
-        Assert.Contains("没有找到语音模型", error);
+        Assert.Contains("没有找到 LocalDm 本机语音模型", error);
+        Assert.DoesNotContain("OpenLess", error, StringComparison.OrdinalIgnoreCase);
         Assert.False(store.IsReady);
+    }
+
+    [Fact]
+    public void Default_model_source_is_an_application_owned_resource_path()
+    {
+        var appBase = Path.Combine(_tempDir, "app");
+
+        Assert.Equal(Path.Combine(appBase, "models", DictationModelStore.ModelName), DictationModelStore.DefaultModelSourceDirectory(appBase));
     }
 
     [Fact]

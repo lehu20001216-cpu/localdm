@@ -75,6 +75,11 @@ public sealed record ScriptExtraction
     /// <summary>工具正常跑完但没识别出文字的文件（分组-文件名）：多半是插图或空白页，要人确认后才放行。</summary>
     public IReadOnlyList<string> BlankFiles { get; init; } = [];
 
+    /// <summary>失败/空白文件的脱敏位置：只含分组序号与组内页序号。</summary>
+    public IReadOnlyList<ImportIssueLocation> FailedLocations { get; init; } = [];
+
+    public IReadOnlyList<ImportIssueLocation> BlankLocations { get; init; } = [];
+
     /// <summary>有人确认过 <see cref="BlankFiles"/> 确实是插图或空白页；没确认时建包会被拒。</summary>
     public bool BlankFilesConfirmed { get; init; }
 
@@ -94,6 +99,8 @@ public sealed record ScriptExtraction
         BlockedReason = reason,
     };
 }
+
+public sealed record ImportIssueLocation(int GroupSequence, int FirstPageSequence, int LastPageSequence);
 
 /// <summary>建包结果：包文件与流程文件的位置。</summary>
 public sealed record ScriptImportResult

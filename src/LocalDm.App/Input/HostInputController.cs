@@ -5,7 +5,7 @@ namespace LocalDm.App.Input;
 
 /// <summary>
 /// 主持台输入分流：保留原生 WPF 组合输入语义，Enter 发送、Shift+Enter 换行，
-/// 状态意图只产生待确认提案。不使用输入停顿计时器，不模拟 OpenLess 快捷键。
+/// 状态意图只产生待确认提案。不使用输入停顿计时器，不模拟外部全局快捷键。
 /// </summary>
 public sealed class HostInputController
 {

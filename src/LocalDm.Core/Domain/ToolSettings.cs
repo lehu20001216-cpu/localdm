@@ -39,7 +39,7 @@ public sealed record ToolSettings
     /// <summary>云端音色 ID；v3 可填预置音色，v3.5 只能是自己的复刻音色。</summary>
     public string? CloudVoiceId { get; init; }
 
-    /// <summary>主持台输入框提示（OpenLess 焦点提示）。</summary>
+    /// <summary>主持台输入框提示。</summary>
     public string InputHint { get; init; } = DefaultInputHint;
 
     /// <summary>

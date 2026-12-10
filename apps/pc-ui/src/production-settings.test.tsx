@@ -341,6 +341,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     vi.useFakeTimers()
     const run = vi.fn(async () => true)
     const snapshot = createSnapshot({ ocrPythonPath: 'C:/python.exe', mineruExecutable: '', dictationAvailable: false })
+    Object.assign(snapshot.setup, { mineruAvailable: true })
     render(
       <TooltipProvider>
         <ProductionSettings state={snapshot} run={run} />
@@ -353,10 +354,10 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(2200) })
     expect(screen.getByRole('button', { name: '重新检查' })).toBeTruthy()
-    expect(screen.getByText('3 项正常 · 2 项需关注')).toBeTruthy()
-    expect(screen.getAllByText('正常')).toHaveLength(3)
-    expect(screen.getAllByText('未就绪')).toHaveLength(2)
-    expect(screen.getByText(/未指定文档工具/)).toBeTruthy()
+    expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
+    expect(screen.getAllByText('正常')).toHaveLength(4)
+    expect(screen.getAllByText('未就绪')).toHaveLength(1)
+    expect(screen.getAllByText(/MinerU 默认路径可用/)).toHaveLength(2)
     expect(screen.getByText(/宿主报告当前不可用/)).toBeTruthy()
     vi.useRealTimers()
   })
