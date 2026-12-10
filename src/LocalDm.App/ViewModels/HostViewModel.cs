@@ -533,9 +533,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>停止只在忙碌时出现：没在生成也没在念，就没有可停的东西。</summary>
     public bool ShowStop => IsBusy;
 
-    public bool CanSendWithModel => !IsBusy && !IsListening && !_dictationBusy && _session.Session is not null;
+    public bool CanSendWithModel => (!IsBusy || CanInterruptNarration) && !IsListening && !_dictationBusy && _session.Session is not null;
 
-    public bool CanSend => !IsBusy && !string.IsNullOrWhiteSpace(InputText);
+    public bool CanSend => (!IsBusy || CanInterruptNarration) && !string.IsNullOrWhiteSpace(InputText);
+
+    private bool CanInterruptNarration => IsSpeaking && !IsGenerating && !IsScriptedPerformanceActive;
 
     public bool DictationAvailable => _dictation is not null;
     public string DictationPartial => (_dictation as LocalDm.Infrastructure.Voice.Dictation.OnlineDictationService)?.Latest.Text ?? "";
@@ -1593,7 +1595,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(text)) return;
         CancelProactiveAndYield();
-        if (IsBusy || IsListening || _dictationBusy || _session.Session is null) return;
+        if (IsGenerating || IsListening || _dictationBusy || _session.Session is null) return;
+        if (CanInterruptNarration)
+        {
+            _generation++;
+            _tts?.Stop();
+            IsSpeaking = false;
+            CurrentSpeechSentence = null;
+            SpeechState = SpeechState.Cancelled;
+            _session.SetNarrationBusy(false);
+            Activity.Reset("就绪", PhaseDetail());
+        }
+        else if (IsBusy)
+        {
+            return;
+        }
         if (!ModelCatalog.TryResolveSelection(modelId, null, out var provider))
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "所选模型无效。");
         ModelCatalog.ValidateReasoningEffort(modelId, effort);

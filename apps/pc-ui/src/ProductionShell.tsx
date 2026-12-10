@@ -2349,6 +2349,7 @@ const HostComposerDock = memo(function HostComposerDock({
   hasBaseTrigger,
   canSendHost,
   isBusy,
+  isGenerating,
   isListening,
   isSpeaking,
   dictationAvailable,
@@ -2381,6 +2382,7 @@ const HostComposerDock = memo(function HostComposerDock({
   hasBaseTrigger: boolean
   canSendHost: boolean
   isBusy: boolean
+  isGenerating: boolean
   isListening: boolean
   isSpeaking: boolean
   dictationAvailable: boolean
@@ -2862,7 +2864,7 @@ const HostComposerDock = memo(function HostComposerDock({
                 </svg>
                 {contextNeedsAttention && <i aria-hidden="true" />}
               </button>
-              {isBusy ? (
+              {isBusy && !(isSpeaking && !isGenerating) ? (
                 <button type="button" className="ic stop press" aria-label="停止" title="停止生成"
                   onClick={() => void run({ command: 'host.stop', payload: {} })}>
                   <Square size={13} fill="currentColor" aria-hidden="true" />
@@ -2874,6 +2876,12 @@ const HostComposerDock = memo(function HostComposerDock({
                     <b aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: 'currentColor', display: 'block' }} />
                   </button>
                 </Hint>
+              )}
+              {isSpeaking && !isGenerating && (
+                <button type="button" className="ic stop press" aria-label="停止朗读" title="停止朗读"
+                  onClick={() => void run({ command: 'host.stop', payload: {} })}>
+                  <Square size={13} fill="currentColor" aria-hidden="true" />
+                </button>
               )}
             </div>
             <div className="cmp-dict-acts">
@@ -3621,6 +3629,7 @@ function ProductionHost({
                 hasBaseTrigger={hasControls || host.messages.length > 0 || host.isListening || host.dictationProcessing || host.isGenerating || host.isSpeaking || !!host.dictationClip || !!host.status}
                 canSendHost={host.canSend}
                 isBusy={host.isBusy}
+                isGenerating={host.isGenerating}
                 isListening={host.isListening}
                 isSpeaking={host.isSpeaking}
                 dictationAvailable={host.dictationAvailable}

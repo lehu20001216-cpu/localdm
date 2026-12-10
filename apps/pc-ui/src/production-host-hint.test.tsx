@@ -152,6 +152,7 @@ describe('生产主持台常驻输入框', () => {
 
   it('朗读时才出现独立播放控制，不移除输入框，停止不取消生成', () => {
     const snapshot = createHostSnapshot([], true)
+    snapshot.host.isGenerating = false
     snapshot.host.isSpeaking = true
     snapshot.host.dictationAvailable = true
     snapshot.host.messages = [
@@ -163,10 +164,31 @@ describe('生产主持台常驻输入框', () => {
     const composer = within(screen.getByTestId('composer'))
     expect(composer.getByRole('textbox', { name: '主持输入' })).toBeVisible()
     expect(composer.getByRole('button', { name: '打断播报并语音输入' })).toBeVisible()
-    expect(composer.getByRole('button', { name: '停止' })).toBeVisible()
-    expect(composer.queryByRole('button', { name: '停止朗读' })).not.toBeInTheDocument()
+    expect(composer.getByRole('button', { name: '停止朗读' })).toBeVisible()
     fireEvent.click(strip.getByRole('button', { name: '停止朗读' }))
     expect(sent).toEqual([{ command: 'voice.stop-reading', payload: {} }])
+  })
+
+  it('朗读中可用 Enter 和发送按钮追问，同时保留停止朗读', async () => {
+    const snapshot = createHostSnapshot([], true)
+    snapshot.host.isGenerating = false
+    snapshot.host.isSpeaking = true
+    snapshot.host.canSend = true
+    const { sent } = renderHost(snapshot)
+    const composer = within(screen.getByTestId('composer'))
+    const input = composer.getByRole('textbox', { name: '主持输入' })
+    const stop = composer.getByRole('button', { name: '停止朗读' })
+
+    fireEvent.change(input, { target: { value: '打断式追问' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(sent[0]).toMatchObject({ command: 'host.send', payload: { text: '打断式追问' } }))
+
+    fireEvent.change(input, { target: { value: '继续追问' } })
+    fireEvent.click(composer.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(sent[1]).toMatchObject({ command: 'host.send', payload: { text: '继续追问' } }))
+    expect(stop).toBeVisible()
+    fireEvent.click(stop)
+    expect(sent[2]).toEqual({ command: 'host.stop', payload: {} })
   })
 
   it('待机只保留输入、麦克风和发送，打开更多才看见上下文', () => {
