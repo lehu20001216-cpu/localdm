@@ -40,10 +40,10 @@ test('pairing credentials are isolated by the scanned certificate fingerprint', 
   expect(await loadHostPairing(secondHost)).toEqual({ deviceId: 'device-b', secret: 'secret-b' });
 });
 
-test('pinned handshake succeeds before credentials are sent', async () => {
+test('credentials are sent by the same pinned transport that completed the handshake', async () => {
   const host = fingerprint('c'.repeat(64));
-  const connectPinned = jest.fn(async () => ({ peerFingerprint: 'c'.repeat(64) }));
-  const sendCredentials = jest.fn(async () => undefined);
+  const sendPairing = jest.fn(async () => undefined);
+  const connectPinned = jest.fn(async () => ({ peerFingerprint: 'c'.repeat(64), sendPairing }));
 
   await sendPairingAfterPinnedHandshake({
     enabled: true,
@@ -51,37 +51,34 @@ test('pinned handshake succeeds before credentials are sent', async () => {
     fingerprint: host,
     credentials: { deviceId: 'device-c', secret: 'secret-c' },
     connectPinned,
-    sendCredentials,
   });
 
   expect(connectPinned).toHaveBeenCalledTimes(1);
-  expect(sendCredentials).toHaveBeenCalledWith('https://192.0.2.10:5188/', { deviceId: 'device-c', secret: 'secret-c' });
+  expect(sendPairing).toHaveBeenCalledWith({ deviceId: 'device-c', secret: 'secret-c' });
 });
 
 test('certificate mismatch rejects before credentials are sent', async () => {
   const host = fingerprint('c'.repeat(64));
-  const sendCredentials = jest.fn(async () => undefined);
+  const sendPairing = jest.fn(async () => undefined);
 
   await expect(sendPairingAfterPinnedHandshake({
     enabled: true,
     url: 'https://192.0.2.10:5188/',
     fingerprint: host,
     credentials: { deviceId: 'device-c', secret: 'secret-c' },
-    connectPinned: async () => ({ peerFingerprint: 'd'.repeat(64) }),
-    sendCredentials,
+    connectPinned: async () => ({ peerFingerprint: 'd'.repeat(64), sendPairing }),
   })).rejects.toThrow('host-certificate-mismatch');
-  expect(sendCredentials).not.toHaveBeenCalled();
+  expect(sendPairing).not.toHaveBeenCalled();
 });
 
 test('production gate and manual HTTP URL reject before opening a connection', async () => {
   const host = fingerprint('e'.repeat(64));
-  const connectPinned = jest.fn(async () => ({ peerFingerprint: 'e'.repeat(64) }));
+  const connectPinned = jest.fn(async () => ({ peerFingerprint: 'e'.repeat(64), sendPairing: jest.fn(async () => undefined) }));
   const args = {
     url: 'http://192.0.2.10:5188/',
     fingerprint: host,
     credentials: { deviceId: 'device-e', secret: 'secret-e' },
     connectPinned,
-    sendCredentials: jest.fn(async () => undefined),
   };
 
   await expect(sendPairingAfterPinnedHandshake({ ...args, enabled: false }))
@@ -89,5 +86,4 @@ test('production gate and manual HTTP URL reject before opening a connection', a
   await expect(sendPairingAfterPinnedHandshake({ ...args, enabled: true }))
     .rejects.toThrow('pinned-host-must-use-https');
   expect(connectPinned).not.toHaveBeenCalled();
-  expect(args.sendCredentials).not.toHaveBeenCalled();
 });

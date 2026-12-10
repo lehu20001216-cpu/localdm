@@ -9,8 +9,14 @@ export interface HostPairingCredentials {
   secret: string;
 }
 
-export interface PinnedHandshake {
+/**
+ * One connection whose TLS peer identity was checked by its adapter. The adapter
+ * must send `sendPairing` on that same connection and preserve normal TLS checks;
+ * it must not implement this method by opening a second fetch/request.
+ */
+export interface PinnedTransport {
   peerFingerprint: string;
+  sendPairing(credentials: HostPairingCredentials): Promise<void>;
 }
 
 function isHostFingerprint(value: string): value is HostFingerprint {
@@ -65,12 +71,11 @@ export async function sendPairingAfterPinnedHandshake(args: {
   url: string;
   fingerprint: HostFingerprint;
   credentials: HostPairingCredentials;
-  connectPinned: (url: string) => Promise<PinnedHandshake>;
-  sendCredentials: (url: string, credentials: HostPairingCredentials) => Promise<void>;
+  connectPinned: (url: string) => Promise<PinnedTransport>;
 }): Promise<void> {
   if (!args.enabled) throw new Error('development-trust-channel-disabled');
   if (!args.url.startsWith('https://')) throw new Error('pinned-host-must-use-https');
-  const handshake = await args.connectPinned(args.url);
-  verifyPeerFingerprint(args.fingerprint, handshake.peerFingerprint);
-  await args.sendCredentials(args.url, args.credentials);
+  const transport = await args.connectPinned(args.url);
+  verifyPeerFingerprint(args.fingerprint, transport.peerFingerprint);
+  await transport.sendPairing(args.credentials);
 }
