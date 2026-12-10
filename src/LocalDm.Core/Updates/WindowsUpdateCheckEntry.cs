@@ -4,15 +4,16 @@ using System.Text.Json;
 namespace LocalDm.Core.Updates;
 
 /// <summary>Checks a configured Windows release manifest. An unconfigured entry is inert.</summary>
-public sealed class WindowsUpdateCheckEntry(HttpClient client, string? manifestUrl, byte[]? publicKey)
+public sealed class WindowsUpdateCheckEntry(HttpClient client, string? manifestUrl, byte[]? publicKey,
+    string? currentVersion = null, long currentBuildNumber = 0)
 {
     private const int MaximumManifestBytes = 64 * 1024;
     private static readonly JsonSerializerOptions ManifestJsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-    public async Task<UpdateAvailability> CheckAsync(string currentVersion, long currentBuildNumber,
-        CancellationToken cancellationToken = default)
+    public async Task<UpdateAvailability> CheckAsync(CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(manifestUrl) || publicKey is not { Length: 32 }) return UpdateAvailability.Disabled;
+        if (string.IsNullOrWhiteSpace(manifestUrl) || publicKey is not { Length: 32 } ||
+            string.IsNullOrWhiteSpace(currentVersion) || currentBuildNumber <= 0) return UpdateAvailability.Disabled;
         if (!Uri.TryCreate(manifestUrl, UriKind.Absolute, out var source) || source.Scheme != Uri.UriSchemeHttps)
             return UpdateAvailability.Rejected;
 

@@ -98,7 +98,7 @@ public sealed record PcCommandReceipt(bool Accepted, string Command);
 public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = null,
     Func<PcRequest, bool>? windowCommands = null, WindowsUpdateCheckEntry? updateCheckEntry = null)
 {
-    private static readonly HttpClient UpdateHttpClient = new();
+    private static readonly HttpClient UpdateHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false });
     private readonly WindowsUpdateCheckEntry _updateCheckEntry = updateCheckEntry ??
         new WindowsUpdateCheckEntry(UpdateHttpClient, null, null);
     private CancellationTokenSource? _updateCheckCancellation;
@@ -563,7 +563,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     {
         try
         {
-            var result = await _updateCheckEntry.CheckAsync("0.1.0", 1, cancellation.Token).ConfigureAwait(false);
+            var result = await _updateCheckEntry.CheckAsync(cancellation.Token);
             _updateStatus = result switch
             {
                 UpdateAvailability.Disabled => "自动更新尚未配置",

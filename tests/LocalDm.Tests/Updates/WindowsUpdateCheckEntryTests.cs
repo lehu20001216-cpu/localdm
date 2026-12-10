@@ -17,11 +17,15 @@ public sealed class WindowsUpdateCheckEntryTests
         var manifest = Sign(Manifest(), key);
         using var client = new HttpClient(new ManifestHandler(JsonSerializer.Serialize(manifest)));
         var entry = new WindowsUpdateCheckEntry(client, "https://updates.example.invalid/windows/stable.json",
-            key.PublicKey.Export(KeyBlobFormat.RawPublicKey));
+            key.PublicKey.Export(KeyBlobFormat.RawPublicKey), "0.1.0", 1);
 
-        var result = await entry.CheckAsync("0.1.0", 1, TestContext.Current.CancellationToken);
+        var result = await entry.CheckAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(UpdateAvailability.UpdateAvailable, result);
+
+        var installed = new WindowsUpdateCheckEntry(client, "https://updates.example.invalid/windows/stable.json",
+            key.PublicKey.Export(KeyBlobFormat.RawPublicKey), "0.2.0", 2);
+        Assert.Equal(UpdateAvailability.UpToDate, await installed.CheckAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -32,16 +36,29 @@ public sealed class WindowsUpdateCheckEntryTests
         var manifest = Sign(Manifest(), key);
         using var client = new HttpClient(new ManifestHandler(JsonSerializer.Serialize(manifest)));
         var entry = new WindowsUpdateCheckEntry(client, "https://updates.example.invalid/windows/stable.json",
-            wrongKey.PublicKey.Export(KeyBlobFormat.RawPublicKey));
+            wrongKey.PublicKey.Export(KeyBlobFormat.RawPublicKey), "0.1.0", 1);
 
         Assert.Equal(UpdateAvailability.Rejected,
-            await entry.CheckAsync("0.1.0", 1, TestContext.Current.CancellationToken));
+            await entry.CheckAsync(TestContext.Current.CancellationToken));
 
         var handler = new CountingHandler();
         using var disabledClient = new HttpClient(handler);
         var disabled = new WindowsUpdateCheckEntry(disabledClient, null, null);
         Assert.Equal(UpdateAvailability.Disabled,
-            await disabled.CheckAsync("0.1.0", 1, TestContext.Current.CancellationToken));
+            await disabled.CheckAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(0, handler.RequestCount);
+    }
+
+    [Fact]
+    public async Task Missing_running_build_identity_does_not_send_requests()
+    {
+        using var key = Key.Create(SignatureAlgorithm.Ed25519);
+        var handler = new CountingHandler();
+        using var client = new HttpClient(handler);
+        var entry = new WindowsUpdateCheckEntry(client, "https://updates.example.invalid/windows/stable.json",
+            key.PublicKey.Export(KeyBlobFormat.RawPublicKey));
+
+        Assert.Equal(UpdateAvailability.Disabled, await entry.CheckAsync(TestContext.Current.CancellationToken));
         Assert.Equal(0, handler.RequestCount);
     }
 
@@ -51,11 +68,11 @@ public sealed class WindowsUpdateCheckEntryTests
         using var key = Key.Create(SignatureAlgorithm.Ed25519);
         using var client = new HttpClient(new PendingHandler());
         var entry = new WindowsUpdateCheckEntry(client, "https://updates.example.invalid/windows/stable.json",
-            key.PublicKey.Export(KeyBlobFormat.RawPublicKey));
+            key.PublicKey.Export(KeyBlobFormat.RawPublicKey), "0.1.0", 1);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         cancellation.CancelAfter(TimeSpan.FromMilliseconds(20));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => entry.CheckAsync("0.1.0", 1, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => entry.CheckAsync(cancellation.Token));
         Assert.True(File.Exists(Environment.ProcessPath));
     }
 
