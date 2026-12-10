@@ -1813,6 +1813,14 @@
 .ctx-row {
   padding: 8px 10px 6px;
 }
+.ctx-row.is-warning,
+.ctx-row.is-critical {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+.ctx-row.is-critical {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 32%, transparent);
+}
 .ctx-top {
   display: flex;
   justify-content: space-between;
@@ -1837,6 +1845,24 @@
   height: 100%;
   border-radius: 999px;
   background: var(--warn);
+}
+.ctx-row.is-normal .ctx-top b {
+  color: var(--brass);
+}
+.ctx-row.is-normal .ctx-bar i {
+  background: var(--brass);
+}
+.ctx-row.is-critical .ctx-bar {
+  height: 5px;
+}
+.ctx-warning {
+  margin: 7px 0 0;
+  color: var(--warn);
+  font-size: var(--fs-12);
+}
+.ctx-compact {
+  margin-top: 6px;
+  padding-inline: 8px;
 }
 .p3-context-head b {
   color: var(--warn);

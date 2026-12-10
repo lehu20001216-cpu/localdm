@@ -2364,6 +2364,7 @@ const HostComposerDock = memo(function HostComposerDock({
   canReplayScript,
   scriptedPerformanceActive,
   contextUsage,
+  compactAction,
   prepared,
   model,
   effort,
@@ -2397,6 +2398,7 @@ const HostComposerDock = memo(function HostComposerDock({
   canReplayScript: boolean | undefined
   scriptedPerformanceActive: boolean | undefined
   contextUsage: string
+  compactAction: PcAction | undefined
   prepared: boolean
   model: string
   effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh'
@@ -2635,6 +2637,7 @@ const HostComposerDock = memo(function HostComposerDock({
   const contextPercent = contextUsage.match(/(\d{1,3})\s*%/)?.[1]
   const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
   const contextNeedsAttention = (contextPercentValue ?? 0) >= 80
+  const contextAlertLevel = (contextPercentValue ?? 0) >= 90 ? 'critical' : contextNeedsAttention ? 'warning' : 'normal'
 
   if (!hasBaseTrigger && draft.trim().length === 0 && !moreOpen) return null
 
@@ -2796,7 +2799,7 @@ const HostComposerDock = memo(function HostComposerDock({
           )}
           {contextUsage && (
             <div className="m-grp">
-              <div className="ctx-row">
+              <div className={`ctx-row is-${contextAlertLevel}`}>
                 <div className="ctx-top">
                   <span>上下文用量</span>
                   {contextPercentValue !== null && <b>{contextPercentValue}%</b>}
@@ -2807,6 +2810,27 @@ const HostComposerDock = memo(function HostComposerDock({
                     <i style={{ width: `${contextPercentValue}%` }} />
                   </div>
                 ) : <span className="p3-context-raw">{contextUsage}</span>}
+                {contextAlertLevel !== 'normal' && (
+                  <p className="ctx-warning" role="status" aria-live="polite">
+                    {contextAlertLevel === 'critical' ? '上下文即将用尽，请立即整理。' : '接近上下文上限，建议整理。'}
+                  </p>
+                )}
+                {compactAction && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="m-item press ctx-compact"
+                    disabled={!compactAction.enabled}
+                    aria-disabled={!compactAction.enabled ? 'true' : undefined}
+                    tabIndex={moreOpen ? 0 : -1}
+                    onClick={() => {
+                      setMoreOpen(false)
+                      if (isEmptyCommand(compactAction.command)) void run({ command: compactAction.command, payload: {} })
+                    }}
+                  >
+                    <span className="lbl">{compactAction.label || '整理上下文'}</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -3213,11 +3237,12 @@ function ProductionHost({
   const quickHostActions = useMemo(
     () => host.actions.filter(
       a => a.command !== 'host.request-hint' && !a.command.includes('correction')
-        && !['host.toggle-bgm', 'host.replay-script', 'host.skip-script'].includes(a.command)
+        && !['host.toggle-bgm', 'host.replay-script', 'host.skip-script', 'host.compact'].includes(a.command)
         && isEmptyCommand(a.command)
     ),
     [host.actions],
   )
+  const compactAction = host.actions.find(a => a.command === 'host.compact')
   const openingAction = host.actions.find(a => a.command === 'host.opening')
 
   function submitVoteSummary() {
@@ -3644,6 +3669,7 @@ function ProductionHost({
                 canReplayScript={host.canReplayScript}
                 scriptedPerformanceActive={host.scriptedPerformanceActive}
                 contextUsage={host.contextUsage}
+                compactAction={compactAction}
                 prepared={prepared}
                 model={model}
                 effort={effort}

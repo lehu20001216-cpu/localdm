@@ -245,6 +245,50 @@ describe('生产主持台 P3', () => {
     expect(sent).toContainEqual({ command: 'host.toggle-bgm', payload: {} })
   })
 
+  it.each([
+    [79, ''],
+    [80, '接近上下文上限'],
+    [89, '接近上下文上限'],
+    [90, '上下文即将用尽'],
+  ])('上下文用量 %i%% 显示对应预警档位', (percent, warning) => {
+    const snapshot = makeSnapshot()
+    snapshot.host.contextUsage = `上下文 ${percent}%`
+    snapshot.host.actions = [{ command: 'host.compact', label: '整理上下文', enabled: true }]
+    renderHost(snapshot)
+
+    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
+    const menu = screen.getByRole('menu')
+    expect(within(menu).getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', String(percent))
+    if (warning) expect(within(menu).getByRole('status')).toHaveTextContent(warning)
+    else expect(within(menu).queryByText(/接近上下文上限|上下文即将用尽/)).not.toBeInTheDocument()
+  })
+
+  it('上下文整理入口使用宿主真实动作和启用状态', () => {
+    const snapshot = makeSnapshot()
+    snapshot.host.contextUsage = '上下文 90%'
+    snapshot.host.actions = [{ command: 'host.compact', label: '整理上下文', enabled: true }]
+    const { sent } = renderHost(snapshot)
+
+    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
+    const compact = within(screen.getByRole('menu')).getByRole('menuitem', { name: '整理上下文' })
+    expect(compact).toBeEnabled()
+    fireEvent.click(compact)
+    expect(sent).toContainEqual({ command: 'host.compact', payload: {} })
+  })
+
+  it('上下文整理入口在宿主不可整理时禁用', () => {
+    const snapshot = makeSnapshot()
+    snapshot.host.contextUsage = '上下文 90%'
+    snapshot.host.actions = [{ command: 'host.compact', label: '整理上下文', enabled: false }]
+    const { sent } = renderHost(snapshot)
+
+    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
+    const compact = within(screen.getByRole('menu')).getByRole('menuitem', { name: '整理上下文' })
+    expect(compact).toBeDisabled()
+    fireEvent.click(compact)
+    expect(sent).toEqual([])
+  })
+
   it('更正提议把两个阶段显示为起点与目标', () => {
     const snapshot = makeSnapshot()
     snapshot.session.phases[0].number = 3
