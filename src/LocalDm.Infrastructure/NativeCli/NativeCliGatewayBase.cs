@@ -86,7 +86,7 @@ public sealed record CliOutputStep(
     string? EventKind = null,
     string? DeltaSource = null);
 
-public sealed record CliCapabilityReport(string? Version, bool SupportsEffortFlag, IReadOnlyList<string> AdvertisedEfforts,
+public sealed record CliCapabilityReport(string? Version, bool? SupportsEffortFlag, IReadOnlyList<string>? AdvertisedEfforts,
     bool ModelEntitlementsVerified);
 
 public abstract class NativeCliGatewayBase : IMagpieGateway
@@ -124,7 +124,7 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
     public async Task<CliCapabilityReport> DiscoverCapabilitiesAsync(CancellationToken cancellationToken)
     {
         var executable = _resolve(Command);
-        if (string.IsNullOrWhiteSpace(executable)) return new(null, false, [], false);
+        if (string.IsNullOrWhiteSpace(executable)) return new(null, null, null, false);
         using var sandbox = CliSandbox.Create();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
@@ -147,17 +147,27 @@ public abstract class NativeCliGatewayBase : IMagpieGateway
             var versionMatch = System.Text.RegularExpressions.Regex.Match(rawVersion ?? "", @"\b\d+\.\d+\.\d+(?:[-.][A-Za-z0-9]+)*\b");
             var version = versionMatch.Success ? versionMatch.Value : null;
             var help = await ReadAsync(Provider == ModelProvider.ClaudeNative ? ["--help"] : ["exec", "--help"]);
-            if (version is null || help is null) return new(version, false, [], false);
+            if (version is null || help is null) return new(version, null, null, false);
+            if (Provider == ModelProvider.CodexNative)
+            {
+                // Codex exposes this as a legacy config override; its help mentions it in the
+                // --remote description, not as a value enum. Per-model values come from the
+                // catalog contract, so don't manufacture a help-derived list.
+                var supportsEffort = help.Contains("-c, --config <key=value>", StringComparison.Ordinal)
+                    && help.Contains("model_reasoning_effort", StringComparison.Ordinal);
+                return supportsEffort ? new(version, true, null, false) : new(version, null, null, false);
+            }
+
             var lines = help.Split('\n');
-            var option = lines.FirstOrDefault(line => line.Contains(Provider == ModelProvider.ClaudeNative
-                ? "--effort" : "model_reasoning_effort", StringComparison.Ordinal));
-            if (option is null) return new(version, false, [], false);
+            var option = lines.FirstOrDefault(line => System.Text.RegularExpressions.Regex.IsMatch(
+                line, @"^\s*--effort(?:\s|$)", System.Text.RegularExpressions.RegexOptions.CultureInvariant));
+            if (option is null) return new(version, null, null, false);
             var advertised = new[] { "low", "medium", "high", "xhigh", "max" }.Where(level =>
                 System.Text.RegularExpressions.Regex.IsMatch(option, @"\b" + level + @"\b")).ToArray();
-            return new(version, true, advertised, false);
+            return new(version, true, advertised.Length > 0 ? advertised : null, false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception) { return new(null, false, [], false); }
+        catch (Exception) { return new(null, null, null, false); }
     }
 
     public async Task<bool> IsLoggedInAsync(CancellationToken cancellationToken)

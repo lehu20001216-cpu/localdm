@@ -421,7 +421,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             !ModelCatalog.TryResolveSelection(request.ModelId, null, out _)) return false;
         var effort = request.Effort == "default" ? null : request.Effort;
         if (effort is not null && !shell.Setup.NativeModels.Any(m => m.ModelId == request.ModelId &&
-            m.Availability != ModelAvailability.Unavailable && m.SupportedReasoningEfforts.Contains(effort, StringComparer.Ordinal))) return false;
+            m.Availability != ModelAvailability.Unavailable && m.SupportedReasoningEfforts is { } supported &&
+            supported.Contains(effort, StringComparer.Ordinal))) return false;
         try { ModelCatalog.ValidateReasoningEffort(request.ModelId, effort); }
         catch (DomainRuleException) { return false; }
         _ = ObserveSendAsync(request.Text, request.ModelId, effort);

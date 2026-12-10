@@ -9,7 +9,7 @@ public sealed record ModelEntry(
     string ModelId, ModelProvider Provider, ModelAvailability Availability,
     string DisplayName, string DiscoveryMethod)
 {
-    public IReadOnlyList<string> SupportedReasoningEfforts { get; init; } = [];
+    public IReadOnlyList<string>? SupportedReasoningEfforts { get; init; }
     public string ProviderLabel => Provider == ModelProvider.ClaudeNative ? "Claude CLI" : "Codex CLI";
 }
 public sealed record ModelGroup(ModelProvider Provider, string Title);
@@ -102,9 +102,14 @@ public static class ModelCatalog
             ? ["low", "medium", "high"] : [];
     }
 
-    public static IReadOnlyList<string> IntersectAdvertisedEfforts(string modelId, CliCapabilityReport report) =>
-        report.SupportsEffortFlag ? AllowedReasoningEfforts(modelId)
-            .Where(level => report.AdvertisedEfforts.Contains(level, StringComparer.Ordinal)).ToArray() : [];
+    public static IReadOnlyList<string>? IntersectAdvertisedEfforts(string modelId, CliCapabilityReport report)
+    {
+        if (report.SupportsEffortFlag is null) return null;
+        if (report.SupportsEffortFlag is false) return [];
+        if (report.AdvertisedEfforts is { } advertised)
+            return AllowedReasoningEfforts(modelId).Where(level => advertised.Contains(level, StringComparer.Ordinal)).ToArray();
+        return ProviderFor(modelId) == ModelProvider.CodexNative ? AllowedReasoningEfforts(modelId) : null;
+    }
 
     public static void ValidateReasoningEffort(string modelId, string? effort)
     {

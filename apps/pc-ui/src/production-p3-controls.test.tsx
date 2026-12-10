@@ -214,19 +214,50 @@ describe('生产主持台 P3', () => {
     expect(jump).toHaveAttribute('aria-hidden', 'true')
   })
 
-  it('模型菜单用五档滑块更新思考档位', () => {
+  it('模型菜单默认选 Medium 并保留手动档位选择', () => {
     const snapshot = makeSnapshot()
     renderHost(snapshot)
 
     fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
     const menu = screen.getByRole('menu')
     const slider = within(menu).getByRole('slider', { name: '思考档位' })
+    expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('Medium')
     fireEvent.change(slider, { target: { value: '3' } })
 
     expect(slider).toHaveValue('3')
-    expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('深度')
+    expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('High')
     fireEvent.click(within(menu).getByRole('menuitem', { name: /Opus 4.6/ }))
-    expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('深度')
+    expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('High')
+  })
+
+  it('未手动调整时，主持 IPC 发送 Medium 档位', async () => {
+    const snapshot = makeSnapshot()
+    const { sent } = renderHost(snapshot)
+    const textarea = screen.getByRole('textbox', { name: '主持输入' })
+    fireEvent.change(textarea, { target: { value: '合成测试消息' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(sent).toContainEqual({
+      command: 'host.send', payload: { text: '合成测试消息', modelId: 'sonnet', effort: 'medium' },
+    }))
+  })
+
+  it('档位能力未知和明确无档位时分别说明原因并禁用不可用档位', () => {
+    const snapshot = makeSnapshot()
+    snapshot.setup.models[0] = { ...snapshot.setup.models[0], supportedReasoningEfforts: null }
+    renderHost(snapshot)
+    fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
+    const menu = screen.getByRole('menu')
+    expect(within(menu).getByRole('status')).toHaveTextContent('档位能力未知')
+    expect(within(menu).getByRole('button', { name: 'Default' })).toBeEnabled()
+    expect(within(menu).getByRole('button', { name: 'Medium' })).toBeDisabled()
+
+    cleanup()
+    const unsupported = makeSnapshot()
+    unsupported.setup.models[0] = { ...unsupported.setup.models[0], supportedReasoningEfforts: [] }
+    renderHost(unsupported)
+    fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
+    expect(within(screen.getByRole('menu')).getByRole('status')).toHaveTextContent('没有可确认的可调档位')
   })
 
   it('切换静音后让菜单保持打开并展示上下文百分比', () => {

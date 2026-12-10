@@ -58,6 +58,31 @@ public sealed class SetupViewModelBehaviorTests
     }
 
     [Fact]
+    public async Task Setup_prefers_registered_cloud_default_when_available_without_replacing_saved_voice()
+    {
+        using var root = new TempRoot();
+        var store = NewStore(root.Path);
+        const string preferredVoice = "dashscope:cosyvoice-v3.5-plus-realdm2-8cf5e5fbe538450a9992486e4b5bea69";
+        const string explicitVoice = "dashscope:longanyang";
+        var gateway = new StubGateway();
+        var tts = new SilentTts(
+            new TtsVoice { Name = "zh-CN-YunxiNeural", Culture = "zh-CN" },
+            new TtsVoice { Name = preferredVoice, Culture = "zh-CN" },
+            new TtsVoice { Name = explicitVoice, Culture = "zh-CN" });
+
+        var freshSetup = new SetupViewModel(store, gateway, tts, new HostDirector(gateway, tts));
+        await freshSetup.LoadAsync(CancellationToken.None);
+        Assert.Equal(preferredVoice, freshSetup.VoiceId);
+        Assert.Null(store.Load().VoiceId);
+
+        await store.SaveAsync(ToolSettings.Default with { VoiceId = explicitVoice }, CancellationToken.None);
+        var configuredSetup = new SetupViewModel(store, gateway, tts, new HostDirector(gateway, tts));
+        await configuredSetup.LoadAsync(CancellationToken.None);
+        Assert.Equal(explicitVoice, configuredSetup.VoiceId);
+        Assert.Equal(explicitVoice, store.Load().VoiceId);
+    }
+
+    [Fact]
     public async Task Busy_transition_raises_save_and_check_voices_can_execute_changed()
     {
         using var root = new TempRoot();

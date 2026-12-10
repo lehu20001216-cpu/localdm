@@ -208,11 +208,11 @@ function modelMenuHint(label: string, provider: string) {
 }
 
 const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
-  default: '默认',
-  low: '快速',
-  medium: '均衡',
-  high: '深度',
-  xhigh: '极深'
+  default: 'Default',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra High'
 }
 
 function isPlayerAuthor(author: string) {
@@ -4288,6 +4288,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     }
   }, [modelMenuOpen])
   const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high' | 'xhigh'>('default')
+  const [effortManuallySelected, setEffortManuallySelected] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(isUiSoundEnabled)
   const [narrationSize, setNarrationSize] = useNarrationSize()
   const narrowDrawer = useMediaQuery('(max-width: 1100px)')
@@ -4323,6 +4324,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   useEffect(() => {
     setModelOverride('')
+    setEffort('default')
+    setEffortManuallySelected(false)
   }, [state?.setup.modelId])
 
   useEffect(() => {
@@ -4602,11 +4605,23 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const candidates = state.setup.models.filter(m => m.availability !== 'Unavailable')
   const model = modelOverride || state.setup.modelId
   const currentModelObj = candidates.find(m => m.id === model)
-  const supported = currentModelObj?.supportedReasoningEfforts ?? []
-  const selectedEffort = effort === 'default' || supported.includes(effort) ? effort : 'default'
+  const supported = currentModelObj?.supportedReasoningEfforts
+  const selectedEffort = effortManuallySelected
+    ? effort === 'default' || supported?.includes(effort) ? effort : 'default'
+    : supported?.includes('medium') ? 'medium' : 'default'
+  const effortStatus = !currentModelObj
+    ? '选择已检测模型后再调整。'
+    : supported == null
+      ? '档位能力未知；本次使用宿主默认值。'
+      : supported.length === 0
+        ? '此模型没有可确认的可调档位；本次使用宿主默认值。'
+        : ''
+  const chooseEffort = (value: typeof effort) => {
+    setEffort(value)
+    setEffortManuallySelected(true)
+  }
   const modelLabel = currentModelObj ? cleanModelLabel(currentModelObj.label) : (model && model !== 'none' ? model : '未选模型')
   const effortIndex = ['default', 'low', 'medium', 'high', 'xhigh'].indexOf(selectedEffort)
-  const effortLabel = selectedEffort === 'xhigh' ? '极限' : effortLabels[selectedEffort]
   const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
   const startAction = state.session.actions.find(a => a.command === 'session.start')
   const pairReady = !!startAction?.enabled
@@ -4706,7 +4721,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         aria-label="模型与思考档位"
                         aria-expanded={modelMenuOpen}
                         aria-haspopup="menu"
-                        title={`当前思考档位：${effortLabel}`}
+                        title={`当前思考档位：${effortLabels[selectedEffort]}`}
                         onClick={() => setModelMenuOpen(v => !v)}
                         onKeyDown={e => {
                           if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
@@ -4744,7 +4759,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         <div className="think-wrap">
                           <div className="mdl-sec">
                             <span>思考档位</span>
-                            <b className="p3-effort-value">{selectedEffort === 'xhigh' ? '极限' : effortLabels[selectedEffort]}</b>
+                            <b className="p3-effort-value">{effortLabels[selectedEffort]}</b>
                           </div>
                           <div className="think-track">
                             <div className="think-rail">
@@ -4768,9 +4783,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                                 const options = ['default', 'low', 'medium', 'high', 'xhigh'] as const
                                 const requested = Number(event.currentTarget.value)
                                 const allowed = options.map((value, index) => ({ value, index }))
-                                  .filter(item => item.value === 'default' || supported.includes(item.value))
+                                  .filter(item => item.value === 'default' || supported?.includes(item.value))
                                 const closest = allowed.reduce((best, item) => Math.abs(item.index - requested) < Math.abs(best.index - requested) ? item : best)
-                                setEffort(closest.value)
+                                chooseEffort(closest.value)
                               }}
                               onPointerUp={() => playUiSound('tap')}
                             />
@@ -4781,15 +4796,16 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                               <button
                                 key={value}
                                 type="button"
-                                disabled={value !== 'default' && !supported.includes(value)}
+                                disabled={value !== 'default' && !supported?.includes(value)}
                                 className={'press' + (selectedEffort === value ? ' on' : '')}
                                 tabIndex={modelMenuOpen ? 0 : -1}
-                                onClick={() => setEffort(value)}
+                                onClick={() => chooseEffort(value)}
                               >
-                                {value === 'xhigh' ? '极限' : effortLabels[value]}
+                                {effortLabels[value]}
                               </button>
                             ))}
                           </div>
+                          {effortStatus && <small className="p3-effort-status" role="status">{effortStatus}</small>}
                         </div>
                       </div>
                     </div>
