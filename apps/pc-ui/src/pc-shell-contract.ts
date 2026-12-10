@@ -80,7 +80,13 @@ const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supporte
 const setupFields:Record<string,Validator>={modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))}
 const setupExtendedFields:Record<string,Validator>={...setupFields,chatWidth:x=>x==='Standard'||x==='Wide'||x==='Full',mineruExecutable:str,ocrPythonPath:str,hostPrompt:str,flowPrompt:str,canExportLogs:bool}
 const setupDictationFields:Record<string,Validator>={...setupExtendedFields,dictationAvailable:bool,dictationMode:x=>x==='Vad'||x==='PushToTalk',dictationVadSilenceMs:x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=300&&x<=3000,dictationDevice:str,microphones:array(str),micTesting:bool,micLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100}
-const setup:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str),mineruAvailable:bool})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,mineruAvailable:bool})(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str),mineruAvailable:bool})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),updateStatus:str,updateCheckBusy:bool,mineruAvailable:bool})(v)
+const setupLegacy:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),updateStatus:str,updateCheckBusy:bool})(v)
+const setup:Validator=v=>{
+  if(!isRecord(v))return false
+  if(!Object.hasOwn(v,'mineruAvailable'))return setupLegacy(v)
+  const {mineruAvailable,...legacy}=v
+  return bool(mineruAvailable)&&setupLegacy(legacy)
+}
 const wizardFields={step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,actions:array(action)}
 const choice=object({value:str,label:str}),checked=object({label:str,checked:bool})
 const card=object({name:str,requiresGrant:bool,flipped:bool,roles:array(str),sheets:array(object({name:str,rows:int,columns:int,mirrored:bool,hasFace:bool,cells:array(object({label:str,present:bool,recipient:str}))}))})
@@ -94,6 +100,7 @@ function strictObject(required:Record<string,Validator>,optional:Record<string,V
   return Object.keys(r).every(k=>Object.hasOwn(required,k)||(Object.hasOwn(optional,k)&&optional[k](r[k])))
   }
 }
+function isRecord(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
 const host:Validator=strictObject(hostFields,{
   dictationPartial:str,
   dictationLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1,
