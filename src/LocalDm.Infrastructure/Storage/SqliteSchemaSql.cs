@@ -36,6 +36,8 @@ internal static class SqliteSchemaSql
             vote_summary        TEXT,
             resume_state        INTEGER,
             vote_round_sequence INTEGER NOT NULL DEFAULT 0,
+            elapsed_active_seconds INTEGER NOT NULL DEFAULT 0,
+            active_since_utc    TEXT,
             updated_at          INTEGER NOT NULL
         );
 

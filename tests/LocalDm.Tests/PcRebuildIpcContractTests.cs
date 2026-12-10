@@ -32,6 +32,7 @@ public sealed class PcRebuildIpcContractTests
 
     [Theory]
     [InlineData("host.toggle-bgm", PcCommand.HostToggleBgm)]
+    [InlineData("host.toggle-bgm-play", PcCommand.HostToggleBgmPlay)]
     [InlineData("host.replay-script", PcCommand.HostReplayScript)]
     [InlineData("host.skip-script", PcCommand.HostSkipScript)]
     public void Scripted_performance_controls_use_the_empty_payload_contract(string command, PcCommand expected)
@@ -41,6 +42,43 @@ public sealed class PcRebuildIpcContractTests
 
         Assert.True(guard.TryAccept(Origin, Origin, 0, Request(Guid.NewGuid(), epoch, 0, command), out var parsed, out _));
         Assert.Equal(expected, parsed!.Command);
+    }
+
+    [Fact]
+    public void Bgm_select_and_volume_commands_validate_payloads_and_reject_out_of_range()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+
+        Assert.True(guard.TryAccept(Origin, Origin, 0,
+            Request(Guid.NewGuid(), epoch, 0, "host.select-bgm", """{"trackId":"bgm-1-continue"}"""),
+            out var selectReq, out _));
+        Assert.Equal(PcCommand.HostSelectBgm, selectReq!.Command);
+        Assert.Equal("bgm-1-continue", selectReq.Text);
+
+        Assert.True(guard.TryAccept(Origin, Origin, 0,
+            Request(Guid.NewGuid(), epoch, 0, "host.set-bgm-volume", """{"volume":65}"""),
+            out var volReq, out _));
+        Assert.Equal(PcCommand.HostSetBgmVolume, volReq!.Command);
+        Assert.Equal(65, volReq.BgmVolume);
+
+        Assert.False(guard.TryAccept(Origin, Origin, 0,
+            Request(Guid.NewGuid(), epoch, 0, "host.set-bgm-volume", """{"volume":101}"""),
+            out _, out _));
+    }
+
+    [Fact]
+    public void FormatBgmDisplayName_extracts_clean_title_and_hides_internal_ids()
+    {
+        Assert.Equal(
+            "暗流涌动",
+            LocalDm.App.ViewModels.HostViewModel.FormatBgmDisplayName(
+                new LocalDm.Core.Domain.PhaseAudioCue("bgm-1-continue", "bgm", "audio/bgm-01-暗流涌动.mp3")));
+        Assert.Equal(
+            "第一幕 · 配乐",
+            LocalDm.App.ViewModels.HostViewModel.FormatBgmDisplayName(
+                new LocalDm.Core.Domain.PhaseAudioCue("bgm-1-continue", "bgm", "bgm-1-continue.mp3"),
+                "第一幕"));
     }
 
     [Fact]

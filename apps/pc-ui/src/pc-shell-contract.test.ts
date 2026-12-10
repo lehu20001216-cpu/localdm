@@ -33,8 +33,13 @@ describe('生产宿主快照契约',()=>{
     expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,unexpected:true}})).toBe(false)
     expect(isShellSnapshot({...snapshot,setup:{...snapshot.setup,chatWidth:'unknown'}})).toBe(false)
     expect(isShellSnapshot({...snapshot,host:{...snapshot.host,dictationLevel:2}})).toBe(false)
-    expect(isShellSnapshot({...snapshot,host:{...snapshot.host,currentBgmName:'opening-music',bgmMuted:true,scriptedPerformanceActive:true,canReplayScript:false,canSkipScript:true,canToggleBgmMute:true}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,host:{...snapshot.host,currentBgmId:'bgm-1-continue',currentBgmName:'雨夜低语',bgmMuted:true,bgmPaused:true,bgmVolume:45,bgmTracks:[{id:'bgm-1-continue',title:'雨夜低语',phaseTitle:'第一幕'}],scriptedPerformanceActive:true,canReplayScript:false,canSkipScript:true,canToggleBgmMute:true,speakingMessageId:'m1'}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,host:{...snapshot.host,speakingMessageId:null}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,host:{...snapshot.host,speakingMessageId:123}})).toBe(false)
+    expect(isShellSnapshot({...snapshot,session:{...snapshot.session,phaseElapsedSeconds:90}})).toBe(true)
+    expect(isShellSnapshot({...snapshot,session:{...snapshot.session,phaseElapsedSeconds:-1}})).toBe(false)
     expect(isShellSnapshot({...snapshot,host:{...snapshot.host,bgmMuted:'yes'}})).toBe(false)
+    expect(isShellSnapshot({...snapshot,host:{...snapshot.host,bgmVolume:101}})).toBe(false)
     const withMessage=(msg:unknown)=>({...snapshot,host:{...snapshot.host,messages:[msg]}})
     const baseMessage={id:'m1',author:'主持',text:'先说一句',speechState:'Ready',speechNote:'',canReplay:true}
     // 宿主对没有声音的消息会序列化 audio: null；不能因此把整份快照判成非法。
@@ -48,6 +53,7 @@ describe('生产宿主快照契约',()=>{
     expect(isShellSnapshot({...snapshot,host:{...snapshot.host,dictationClip:{id:'clip-1',url:'/audio/dictation/clip-1',durationSeconds:'7'}}})).toBe(false)
     expect(isEmptyCommand('host.request-hint')).toBe(true)
     expect(isEmptyCommand('host.toggle-bgm')).toBe(true)
+    expect(isEmptyCommand('host.toggle-bgm-play')).toBe(true)
     expect(isEmptyCommand('host.replay-script')).toBe(true)
     expect(isEmptyCommand('host.skip-script')).toBe(true)
   })

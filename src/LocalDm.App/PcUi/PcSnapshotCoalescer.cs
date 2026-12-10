@@ -19,6 +19,8 @@ public sealed class PcSnapshotCoalescer : IDisposable
         "CurrentSpeechSentenceIndex",
         "CurrentSpeechSentenceText",
         "CurrentSpeechSentenceStart",
+        "SpeakingMessageId",
+        "PhaseElapsedSeconds",
         "CountdownStatus",
         "DictationPartial",
         "DictationLevel",
@@ -27,6 +29,7 @@ public sealed class PcSnapshotCoalescer : IDisposable
         "FloorQueue",
         "ConnectedDevices",
         "JoinedSummary",
+        "BgmVolume",
     };
 
     private readonly Func<PcShellSnapshot> _captureSnapshot;

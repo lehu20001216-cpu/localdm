@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
@@ -70,5 +71,50 @@ describe('退回上一环按住确认', () => {
       await Promise.resolve()
     })
     expect(sent.some(request => request.command === 'session.revert')).toBe(true)
+  })
+
+  it('底栏提供肉眼可见的「退回上一环」按钮，点击即可打开防误触确认弹窗', () => {
+    const snapshot: PcShellSnapshot = {
+      page: 'host',
+      session: {
+        hasSession: true, sessionId: 'session-1', revision: 1, state: 'Playing', label: '1:00',
+        title: '合成剧本', phaseTitle: '第一轮搜证', guidance: '', status: '', statusIsSuccess: true,
+        phases: [
+          { number: 1, title: '阅读剧本', isCurrent: false, isPast: true, status: '已完成' },
+          { number: 2, title: '第一轮搜证', isCurrent: true, isPast: false, status: '进行中' },
+        ],
+        conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null,
+        restartWarning: null, actions: [
+          { command: 'session.revert', label: '退回上一环', enabled: true },
+          { command: 'session.advance', label: '进入公开讨论', enabled: true },
+        ],
+      },
+      host: {
+        isBusy: false, isGenerating: false, isSpeaking: false, canSend: true, dictationAvailable: false,
+        isListening: false, dictationHint: '', inputText: '', status: '就绪', contextUsage: '',
+        pendingCorrection: null, messages: [], actions: [],
+      },
+      setup: {
+        modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
+        busy: false, discovering: false, status: '', models: [], voices: [],
+      },
+      wizard: null,
+      tablet: null,
+    }
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async () => ({ accepted: true, command: '' }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    const revertBtn = screen.getByTestId('flow-revert-btn')
+    expect(revertBtn).toBeEnabled()
+    expect(revertBtn).toHaveTextContent('退回上一环')
+    fireEvent.click(revertBtn)
+    expect(screen.getByTestId('revert-title')).toHaveTextContent('退回上一环')
+    expect(screen.getByRole('button', { name: '按住退回' })).toBeTruthy()
   })
 })

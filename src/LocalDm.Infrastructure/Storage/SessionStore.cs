@@ -78,6 +78,18 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             cancellationToken);
         await EnsureColumnAsync(
             connection,
+            "sessions",
+            "elapsed_active_seconds",
+            "ALTER TABLE sessions ADD COLUMN elapsed_active_seconds INTEGER NOT NULL DEFAULT 0;",
+            cancellationToken);
+        await EnsureColumnAsync(
+            connection,
+            "sessions",
+            "active_since_utc",
+            "ALTER TABLE sessions ADD COLUMN active_since_utc TEXT NULL;",
+            cancellationToken);
+        await EnsureColumnAsync(
+            connection,
             "public_messages",
             "blocks_json",
             "ALTER TABLE public_messages ADD COLUMN blocks_json TEXT NULL;",
@@ -1799,8 +1811,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         command.CommandText =
             "INSERT INTO sessions " +
             "(session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
-            " released_materials, backfillable_materials, fired_storylets, vote_summary, resume_state, vote_round_sequence, updated_at) " +
-            "VALUES ($id, $p, $v, $h, $st, $ph, $r, $rm, $bm, $fs, $vs, $rs, $vrs, $at) " +
+            " released_materials, backfillable_materials, fired_storylets, vote_summary, resume_state, vote_round_sequence, " +
+            " elapsed_active_seconds, active_since_utc, updated_at) " +
+            "VALUES ($id, $p, $v, $h, $st, $ph, $r, $rm, $bm, $fs, $vs, $rs, $vrs, $eas, $asu, $at) " +
             "ON CONFLICT (session_id) DO UPDATE SET " +
             " package_id = excluded.package_id, package_version = excluded.package_version, " +
             " manifest_hash = excluded.manifest_hash, state = excluded.state, " +
@@ -1809,7 +1822,9 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             " backfillable_materials = excluded.backfillable_materials, " +
             " fired_storylets = excluded.fired_storylets, " +
             " vote_summary = excluded.vote_summary, " +
-            " resume_state = excluded.resume_state, vote_round_sequence = excluded.vote_round_sequence, updated_at = excluded.updated_at";
+            " resume_state = excluded.resume_state, vote_round_sequence = excluded.vote_round_sequence, " +
+            " elapsed_active_seconds = excluded.elapsed_active_seconds, active_since_utc = excluded.active_since_utc, " +
+            " updated_at = excluded.updated_at";
         command.Parameters.AddWithValue("$id", session.SessionId);
         command.Parameters.AddWithValue("$p", session.PackageId);
         command.Parameters.AddWithValue("$v", session.PackageVersion);
@@ -1825,6 +1840,12 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             "$rs",
             session.ResumeState is null ? DBNull.Value : (int)session.ResumeState.Value);
         command.Parameters.AddWithValue("$vrs", session.VoteRoundSequence);
+        command.Parameters.AddWithValue("$eas", session.ElapsedActiveSeconds);
+        command.Parameters.AddWithValue(
+            "$asu",
+            session.ActiveSinceUtc is { } activeSince
+                ? activeSince.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                : DBNull.Value);
         command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         await command.ExecuteNonQueryAsync(cancellationToken);
 
@@ -1838,7 +1859,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
 
     private const string SelectSessionSql =
         "SELECT session_id, package_id, package_version, manifest_hash, state, current_phase_id, revision, " +
-        "released_materials, vote_summary, resume_state, vote_round_sequence, backfillable_materials, fired_storylets FROM sessions";
+        "released_materials, vote_summary, resume_state, vote_round_sequence, backfillable_materials, fired_storylets, " +
+        "elapsed_active_seconds, active_since_utc FROM sessions";
 
     private static bool IsMissingBlocksColumn(SqliteException ex) =>
         ex.SqliteErrorCode == 1
@@ -1964,6 +1986,17 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         var firedStorylets = reader.FieldCount > 12 && !reader.IsDBNull(12)
             ? JsonSerializer.Deserialize<string[]>(reader.GetString(12)) ?? []
             : [];
+        var elapsedActiveSeconds = reader.FieldCount > 13 && !reader.IsDBNull(13)
+            ? Math.Max(0, reader.GetInt64(13))
+            : 0L;
+        DateTimeOffset? activeSinceUtc = reader.FieldCount > 14 && !reader.IsDBNull(14)
+            && DateTimeOffset.TryParse(
+                reader.GetString(14),
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind,
+                out var parsedActiveSince)
+            ? parsedActiveSince
+            : null;
 
         return new Session
         {
@@ -1974,6 +2007,8 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             State = (SessionState)reader.GetInt32(4),
             CurrentPhaseId = reader.IsDBNull(5) ? null : reader.GetString(5),
             Revision = reader.GetInt32(6),
+            ElapsedActiveSeconds = elapsedActiveSeconds,
+            ActiveSinceUtc = activeSinceUtc,
             ReleasedMaterialIds = released,
             BackfillableMaterialIds = backfillable,
             FiredStoryletIds = firedStorylets,

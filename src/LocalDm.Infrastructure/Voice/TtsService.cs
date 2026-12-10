@@ -302,6 +302,14 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
 
     public void SetMuted(bool muted) => _mixer.IsBgmMuted = muted;
 
+    public bool IsPaused => _mixer.IsBgmPaused;
+
+    public void SetPaused(bool paused) => _mixer.IsBgmPaused = paused;
+
+    public int Volume => _mixer.BgmVolume;
+
+    public void SetVolume(int volume) => _mixer.BgmVolume = volume;
+
     public async Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
     {
         item.Validate();

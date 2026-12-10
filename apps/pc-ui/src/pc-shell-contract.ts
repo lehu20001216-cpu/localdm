@@ -1,6 +1,6 @@
 import type { PcPackageKey } from './webview2-adapter'
 export const emptyCommands=[
-  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.request-hint','host.opening','host.toggle-bgm','host.replay-script','host.skip-script','host.compact',
+  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.request-hint','host.opening','host.toggle-bgm','host.toggle-bgm-play','host.replay-script','host.skip-script','host.compact',
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.release','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.check-voices','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
@@ -15,6 +15,8 @@ export type PcActionRequest=
   |{command:'library.select'|'library.open';payload:PcPackageKey}
   |{command:'host.send';payload:{text:string;modelId:string;effort:'default'|'low'|'medium'|'high'|'xhigh'}}
   |{command:'host.replay'|'session.vote';payload:{text:string}}
+  |{command:'host.select-bgm';payload:{trackId:string}}
+  |{command:'host.set-bgm-volume';payload:{volume:number}}
   |{command:'session.reveal-submission';payload:{submissionId:string}}
   |{command:'session.send-private-clue';payload:{roleId:string;cardId:string}}
   |{command:'window.zoom';payload:{zoom:number}}
@@ -30,11 +32,12 @@ export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean
 export type PcPrivateClueOption={cardId:string;label:string;groupName:string;recipientRoleId?:string|null}
 export type PcPrivateClueReceipt={roleId:string;cardId:string;label:string;phaseId:string}
 export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[];choiceResults?:{label:string;count:number}[];passcodes?:{roleIndex:number;code:string}[]}
-export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[]}
+export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio}
-export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;currentBgmName?:string|null;bgmMuted?:boolean;scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
+export type PcBgmTrack={id:string;title:string;phaseTitle:string}
+export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]}
 export type PcVoice={id:string;label:string}
 export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null}
@@ -69,7 +72,7 @@ const submissionProgress=strictObject(
 )
 const privateClueOption=strictObject({cardId:str,label:str,groupName:str},{recipientRoleId:nullable(str)})
 const privateClueReceipt=object({roleId:str,cardId:str,label:str,phaseId:str})
-const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress),roleIds:array(str),privateClueCards:array(privateClueOption),privateClueReceipts:array(privateClueReceipt)})
+const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress),roleIds:array(str),privateClueCards:array(privateClueOption),privateClueReceipts:array(privateClueReceipt),phaseElapsedSeconds:int})
 const messageAudio=object({kind:x=>x==='recording'||x==='replay',label:str,url:str,durationSeconds:num})
 const messageFields={id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool}
 const message:Validator=v=>strictObject(messageFields,{audio:nullable(messageAudio)})(v)
@@ -102,8 +105,13 @@ const host:Validator=strictObject(hostFields,{
   currentSpeechSentenceIndex:nullable(int),
   currentSpeechSentenceText:nullable(str),
   currentSpeechSentenceStart:nullable(int),
+  speakingMessageId:nullable(str),
+  currentBgmId:nullable(str),
   currentBgmName:nullable(str),
   bgmMuted:bool,
+  bgmPaused:bool,
+  bgmVolume:x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0&&x<=100,
+  bgmTracks:array(object({id:str,title:str,phaseTitle:str})),
   scriptedPerformanceActive:bool,
   canReplayScript:bool,
   canSkipScript:bool,

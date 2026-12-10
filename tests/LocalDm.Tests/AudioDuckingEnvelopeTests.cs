@@ -69,6 +69,29 @@ public sealed class AudioDuckingEnvelopeTests
         lease.Dispose();
     }
 
+    [Fact]
+    public void Mixer_bgm_supports_volume_scaling_and_pause()
+    {
+        using var mixer = new AudioMixerHost(openOutputDevice: false);
+        Assert.True(mixer.TryAddBgm(new ConstantSampleProvider(1f), out var bgm));
+        using (bgm)
+        {
+            var output = new float[256];
+            mixer.BgmVolume = 50;
+            Assert.Equal(output.Length, mixer.Output.Read(output.AsSpan()));
+            Assert.All(output, sample => Assert.InRange(sample, 0.499f, 0.501f));
+
+            mixer.IsBgmPaused = true;
+            Assert.Equal(output.Length, mixer.Output.Read(output.AsSpan()));
+            Assert.All(output, sample => Assert.Equal(0f, sample));
+
+            mixer.IsBgmPaused = false;
+            mixer.BgmVolume = 100;
+            Assert.Equal(output.Length, mixer.Output.Read(output.AsSpan()));
+            Assert.All(output, sample => Assert.InRange(sample, 0.999f, 1.001f));
+        }
+    }
+
     private static float[] ReadFrames(DuckingGainSampleProvider provider, int frames)
     {
         var samples = new float[frames * 2];

@@ -80,12 +80,8 @@ function renderHost(snapshot: PcShellSnapshot) {
   return { sent }
 }
 
-function openLog() {
-  fireEvent.click(screen.getByRole('button', { name: '记录' }))
-}
-
 describe('生产主持台单行语音胶囊', () => {
-  it('本局记录里主持回复渲染单行胶囊，点播放键让宿主重播同一条', () => {
+  it('主持回复在对话流中只保留单枚 24px 音控图标，点击即可重播同一条', () => {
     const { sent } = renderHost(createHostSnapshot([
       {
         id: 'm1',
@@ -97,19 +93,14 @@ describe('生产主持台单行语音胶囊', () => {
         audio: { kind: 'replay', label: '主持语音', url: '', durationSeconds: 0 },
       },
     ]))
-    openLog()
 
-    const pill = screen.getByTestId('log-audio-m1')
-    expect(pill).toBeVisible()
-    expect(pill.textContent).toContain('主持语音')
-    // 没有真实音频：时钟留占位，不给假进度。
-    expect(pill.textContent).toContain('--:--')
-
-    fireEvent.click(within(pill).getByRole('button', { name: '播放这段语音' }))
+    const replayBtn = screen.getByRole('button', { name: '重播这一段' })
+    expect(replayBtn).toBeVisible()
+    fireEvent.click(replayBtn)
     expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'm1' } })
   })
 
-  it('玩家原声渲染真实音频胶囊：带时长刻度、播放不触发宿主指令', () => {
+  it('玩家原声在对话流气泡内渲染真实音频胶囊：带时长刻度、播放不触发宿主指令', () => {
     const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
     const messages: PcHostMessage[] = [
       {
@@ -123,13 +114,10 @@ describe('生产主持台单行语音胶囊', () => {
       },
     ]
     const { sent } = renderHost(createHostSnapshot(messages))
-    openLog()
 
-    const pill = screen.getByTestId('log-audio-m2')
+    const pill = screen.getByTestId('msg-audio-m2')
     expect(pill.textContent).toContain('甲 的原声')
     expect(pill.textContent).toContain('0:13')
-    // 设计稿的语音胶囊没有进度滑块（#p4s2 .vc 只有播放钮 + 声纹 + 等宽时间），
-    // 跳转靠点声纹条本身；这里只验时长刻度是真的。
     expect(pill.querySelectorAll('.vc-row i').length).toBeGreaterThan(0)
 
     fireEvent.click(within(pill).getByRole('button', { name: '播放这段语音' }))
@@ -138,15 +126,14 @@ describe('生产主持台单行语音胶囊', () => {
     play.mockRestore()
   })
 
-  it('本局记录无法回放玩家原声时显示原因', async () => {
+  it('对话流内无法回放玩家原声时显示原因', async () => {
     const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockRejectedValue(new Error('Unavailable'))
     try {
       renderHost(createHostSnapshot([{
         id: 'expired', author: '玩家', text: '公屏发言', speechState: 'Idle', speechNote: '', canReplay: false,
         audio: { kind: 'recording', label: '玩家原声', url: '/audio/recording/expired', durationSeconds: 3 },
       }]))
-      openLog()
-      const pill = within(screen.getByTestId('log-audio-expired'))
+      const pill = within(screen.getByTestId('msg-audio-expired'))
       fireEvent.click(pill.getByRole('button', { name: '播放这段语音' }))
       expect(await pill.findByText('语音已过期')).toBeVisible()
     } finally {

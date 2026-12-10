@@ -25,11 +25,13 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     [property: JsonIgnore] bool CheckpointGateBlocked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
+    long? PhaseElapsedSeconds = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
     PcMessageAudio? Audio = null);
 public sealed record PcDictationClip(string Id, string Url, double DurationSeconds);
+public sealed record PcBgmTrack(string Id, string Title, string PhaseTitle);
 public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking, bool CanSend, bool DictationAvailable,
     bool IsListening, string DictationHint, string InputText, string Status, string ContextUsage,
     string? PendingCorrection, IReadOnlyList<PcHostMessage> Messages,
@@ -43,7 +45,10 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     [property: JsonIgnore] CuePlaybackCursor? CuePlaybackCursor = null,
     [property: JsonIgnore] bool CanResumeScript = false,
     [property: JsonIgnore] bool CanSkipOneScriptStep = false,
-    [property: JsonIgnore] bool CanPauseScript = false);
+    [property: JsonIgnore] bool CanPauseScript = false,
+    string? CurrentBgmId = null, bool BgmPaused = false, int BgmVolume = 100,
+    IReadOnlyList<PcBgmTrack>? BgmTracks = null,
+    string? SpeakingMessageId = null);
 public sealed record PcHostFlowState(
     IReadOnlyList<string> BackfillableMaterialIds,
     bool CheckpointGateBlocked,
@@ -185,7 +190,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     : null,
                 host.PrivateClueReceipts is { Count: > 0 } clueReceipts
                     ? clueReceipts.Select(r => new PcPrivateClueReceipt(r.RoleId, r.CardId, r.Label, r.PhaseId)).ToArray()
-                    : null),
+                    : null,
+                host.PhaseElapsedSeconds),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
@@ -205,7 +211,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.CuePlaybackCursor,
                 host.CanResumeScript,
                 host.CanSkipOneScriptStep,
-                host.CanPauseScript),
+                host.CanPauseScript,
+                host.CurrentBgmId,
+                host.IsBgmPaused,
+                host.BgmVolume,
+                host.BgmTracks.Select(t => new PcBgmTrack(t.Id, t.Title, t.PhaseTitle)).ToArray(),
+                host.SpeakingMessageId),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -285,6 +296,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostRequestHint => Run(host.RequestHintCommand, host.CanRequestHint),
             PcCommand.HostOpening => Run(host.OpeningSpeechCommand, host.ShowOpeningSpeech),
             PcCommand.HostToggleBgm => host.ToggleBgmMute(),
+            PcCommand.HostToggleBgmPlay => host.ToggleBgmPlayPause(),
+            PcCommand.HostSelectBgm => host.SelectBgmTrack(request.Text),
+            PcCommand.HostSetBgmVolume => request.BgmVolume is { } vol && host.SetBgmVolume(vol),
             PcCommand.HostReplayScript => Run(host.ReplayPhaseScriptCommand, host.CanReplayPhaseScript),
             PcCommand.HostSkipScript => Run(host.SkipPhaseScriptCommand, host.IsScriptedPerformanceActive),
             PcCommand.HostResumeScript => Run(host.ResumePhaseScriptCommand, host.CanResumeScript),

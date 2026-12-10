@@ -53,6 +53,18 @@ public sealed class AudioMixerHost : IDisposable
         set => _mutedBgm.IsMuted = value;
     }
 
+    public bool IsBgmPaused
+    {
+        get => _mutedBgm.IsPaused;
+        set => _mutedBgm.IsPaused = value;
+    }
+
+    public int BgmVolume
+    {
+        get => _mutedBgm.VolumePercent;
+        set => _mutedBgm.VolumePercent = Math.Clamp(value, 0, 100);
+    }
+
     public ISampleProvider Output => _output;
 
     public bool HardwareOutputEnabled => _openOutputDevice;
@@ -140,6 +152,8 @@ public sealed class AudioMixerHost : IDisposable
     private sealed class MutedSampleProvider(ISampleProvider source) : ISampleProvider
     {
         private int _muted;
+        private int _paused;
+        private int _volumePercent = 100;
 
         public WaveFormat WaveFormat => source.WaveFormat;
 
@@ -149,12 +163,39 @@ public sealed class AudioMixerHost : IDisposable
             set => Volatile.Write(ref _muted, value ? 1 : 0);
         }
 
+        public bool IsPaused
+        {
+            get => Volatile.Read(ref _paused) != 0;
+            set => Volatile.Write(ref _paused, value ? 1 : 0);
+        }
+
+        public int VolumePercent
+        {
+            get => Volatile.Read(ref _volumePercent);
+            set => Volatile.Write(ref _volumePercent, Math.Clamp(value, 0, 100));
+        }
+
         public int Read(Span<float> buffer)
         {
+            if (IsPaused)
+            {
+                buffer.Clear();
+                return buffer.Length;
+            }
+
             var read = source.Read(buffer);
-            if (IsMuted)
+            var volume = VolumePercent;
+            if (IsMuted || volume <= 0)
             {
                 buffer[..read].Clear();
+            }
+            else if (volume < 100)
+            {
+                var gain = volume / 100f;
+                for (var i = 0; i < read; i++)
+                {
+                    buffer[i] *= gain;
+                }
             }
 
             return read;

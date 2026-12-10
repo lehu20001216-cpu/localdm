@@ -8,7 +8,7 @@ namespace LocalDm.App.PcUi;
 public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
-    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostToggleBgm, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
+    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostToggleBgm, HostToggleBgmPlay, HostSelectBgm, HostSetBgmVolume, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
     SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionBackfillMaterials, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, SessionSendPrivateClue, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
@@ -28,7 +28,7 @@ public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcComm
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
     PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
     string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false,
-    string? RoleId = null, string? CardId = null);
+    string? RoleId = null, string? CardId = null, int? BgmVolume = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -43,6 +43,7 @@ public sealed class PcIpcGuard
         ["host.ask-rules"] = PcCommand.HostAskRules, ["host.request-hint"] = PcCommand.HostRequestHint,
         ["host.opening"] = PcCommand.HostOpening,
         ["host.toggle-bgm"] = PcCommand.HostToggleBgm,
+        ["host.toggle-bgm-play"] = PcCommand.HostToggleBgmPlay,
         ["host.replay-script"] = PcCommand.HostReplayScript,
         ["host.skip-script"] = PcCommand.HostSkipScript,
         ["host.resume-script"] = PcCommand.HostResumeScript,
@@ -159,6 +160,7 @@ public sealed class PcIpcGuard
             var overrideCheckpointGate = false;
             string? targetRoleId = null;
             string? targetCardId = null;
+            int? bgmVolume = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -243,6 +245,18 @@ public sealed class PcIpcGuard
                     if (!ExactKeys(payload, "mode")
                         || !ReadText(payload.GetProperty("mode"), 32, out text)
                         || text is not ("Manual" or "Assisted" or "AutoPilot")) return false;
+                    break;
+                case "host.select-bgm":
+                    command = PcCommand.HostSelectBgm;
+                    if (!ExactKeys(payload, "trackId")
+                        || !ReadText(payload.GetProperty("trackId"), 256, out text)) return false;
+                    break;
+                case "host.set-bgm-volume":
+                    command = PcCommand.HostSetBgmVolume;
+                    if (!ExactKeys(payload, "volume")
+                        || !payload.GetProperty("volume").TryGetInt32(out var parsedVolume)
+                        || parsedVolume is < 0 or > 100) return false;
+                    bgmVolume = parsedVolume;
                     break;
                 case "session.reveal-submission":
                     command = PcCommand.SessionRevealSubmission;
@@ -346,7 +360,7 @@ public sealed class PcIpcGuard
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
                 tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate,
-                targetRoleId, targetCardId);
+                targetRoleId, targetCardId, bgmVolume);
             error = "";
             return true;
         }

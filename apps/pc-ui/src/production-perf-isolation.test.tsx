@@ -106,12 +106,10 @@ describe('PC 端 ProductionShell 热点子树隔离与流畅度回归测试', ()
 
     render(<ProductionShell adapter={adapter} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '记录' }))
-    fireEvent.click(screen.getByRole('button', { name: /场控/ }))
-    const logPane = screen.getByTestId('log-pane')
+    const chatScroll = screen.getByTestId('chat-scroll')
     const flowRail = screen.getByTestId('flow-rail')
     const subtitleEl = screen.getByTestId('current-subtitle')
-    const ctrlPane = screen.getByTestId('ctrl-drawer')
+    const ctrlPane = screen.getByTestId('host-ctrl')
 
     const callsBeforeTyping = groupPhasesSpy.mock.calls.length
     const mutationsOutsideComposer: string[] = []
@@ -123,7 +121,7 @@ describe('PC 端 ProductionShell 热点子树隔离与流畅度回归测试', ()
         }
       }
     })
-    observer.observe(logPane, { childList: true, subtree: true, characterData: true, attributes: true })
+    observer.observe(chatScroll, { childList: true, subtree: true, characterData: true, attributes: true })
     observer.observe(flowRail, { childList: true, subtree: true, characterData: true, attributes: true })
     observer.observe(subtitleEl, { childList: true, subtree: true, characterData: true, attributes: true })
     observer.observe(ctrlPane, { childList: true, subtree: true, characterData: true, attributes: true })
@@ -135,10 +133,10 @@ describe('PC 端 ProductionShell 热点子树隔离与流畅度回归测试', ()
 
     expect(textarea.value).toBe('主持连续打字隔离测试')
     expect(groupPhasesSpy.mock.calls.length - callsBeforeTyping).toBe(0)
-    expect(screen.getByTestId('log-pane')).toBe(logPane)
+    expect(screen.getByTestId('chat-scroll')).toBe(chatScroll)
     expect(screen.getByTestId('flow-rail')).toBe(flowRail)
     expect(screen.getByTestId('current-subtitle')).toBe(subtitleEl)
-    expect(screen.getByTestId('ctrl-drawer')).toBe(ctrlPane)
+    expect(screen.getByTestId('host-ctrl')).toBe(ctrlPane)
     expect(mutationsOutsideComposer).toEqual([])
     observer.disconnect()
   })

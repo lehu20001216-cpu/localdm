@@ -1,5 +1,6 @@
 import { defaultSelection, modelFor } from './model-capabilities'
 import type { Effort, ModelSelection } from './model-capabilities'
+import type { PcBgmTrack } from './pc-shell-contract'
 export type Phase = '开局前' | '进行中' | '暂停' | '等待确认' | '结束'
 export type TabletState = 'zero' | 'multi' | 'unknown' | 'offline' | 'reconnecting'
 export type Channel = 'Claude CLI' | 'Codex CLI'
@@ -8,14 +9,26 @@ export type Project = { id: string; title: string; detail: string; status: '已�
 export type Message = { id: number; author: '主持人' | '主持助手'; content: string; request?: ModelSelection }
 export type Dictation = {status:'idle'|'preparing'|'listening'|'recognizing'|'ready'|'error';text:string;level:number;problem?:string}
 export type AudioState = {status:'idle'|'buffering'|'playing'|'completed'|'stopped';messageId:number|null;played:number;available:number}
+export type BgmState = {currentBgmId:string|null;currentBgmName:string|null;bgmMuted:boolean;bgmPaused:boolean;bgmVolume:number;bgmTracks:PcBgmTrack[]}
 const idleDictation=():Dictation=>({status:'idle',text:'',level:0})
 const idleAudio=():AudioState=>({status:'idle',messageId:null,played:0,available:0})
+const defaultBgm=():BgmState=>({
+  currentBgmId:'bgm-opening',
+  currentBgmName:'序幕风声',
+  bgmMuted:false,
+  bgmPaused:false,
+  bgmVolume:80,
+  bgmTracks:[
+    {id:'bgm-opening',title:'序幕风声',phaseTitle:'开局前'},
+    {id:'bgm-investigate',title:'雨夜搜证',phaseTitle:'进行中'},
+  ],
+})
 const transcript='合成听写示例：请核对当前环节的准备情况。'
 export type Snapshot = {
   phase: Phase; tablet: TabletState; blocked: boolean; busy: boolean;
   messages: Message[]; feedback: string; settings: Settings; projects: Project[];
   selected: string; recording: boolean; cliFailed: boolean;
-  selection:ModelSelection; request:ModelSelection|null; dictation:Dictation; audio:AudioState; speechRate:number; bargeEnabled:boolean
+  selection:ModelSelection; request:ModelSelection|null; dictation:Dictation; audio:AudioState; bgm:BgmState; speechRate:number; bargeEnabled:boolean
 }
 export const phases: Phase[] = ['开局前', '进行中', '暂停', '等待确认', '结束']
 export const guidance: Record<Phase,string> = {
@@ -55,6 +68,10 @@ export interface PrototypeAdapter {
   replay(messageId:number):void
   setSpeechRate(rate:number):boolean
   setBargeEnabled(enabled:boolean):void
+  toggleBgmMute():void
+  toggleBgmPlay():void
+  selectBgmTrack(trackId:string):boolean
+  setBgmVolume(volume:number):boolean
   bargeIn():boolean
   saveSettings(settings:Settings):void
   selectProject(id:string):void
@@ -65,7 +82,7 @@ export interface PrototypeAdapter {
 function initial(): Snapshot { return {
   phase:'开局前',tablet:'zero',blocked:false,busy:false,messages:[],feedback:'',
   settings:{...initialSettings},projects:examples.map(p=>({...p})),selected:'sample-a',recording:false,cliFailed:false,
-  selection:defaultSelection(initialSettings.channel,initialSettings.model,initialSettings.effort),request:null,dictation:idleDictation(),audio:idleAudio(),speechRate:1.15,bargeEnabled:false
+  selection:defaultSelection(initialSettings.channel,initialSettings.model,initialSettings.effort),request:null,dictation:idleDictation(),audio:idleAudio(),bgm:defaultBgm(),speechRate:1.15,bargeEnabled:false
 } }
 const reply = '已收到本次合成输入。这里展示主持助手的流式回复效果；请在继续前核对当前环节及参与者状态。此内容不调用任何真实模型。'
 export class MockAdapter implements PrototypeAdapter {
@@ -165,6 +182,20 @@ export class MockAdapter implements PrototypeAdapter {
     this.patch({speechRate:rate});return true
   }
   setBargeEnabled(bargeEnabled:boolean){this.patch({bargeEnabled})}
+  toggleBgmMute(){this.patch({bgm:{...this.state.bgm,bgmMuted:!this.state.bgm.bgmMuted}})}
+  toggleBgmPlay(){this.patch({bgm:{...this.state.bgm,bgmPaused:!this.state.bgm.bgmPaused}})}
+  selectBgmTrack(trackId:string){
+    const track=this.state.bgm.bgmTracks.find(item=>item.id===trackId)
+    if(!track)return false
+    this.patch({bgm:{...this.state.bgm,currentBgmId:track.id,currentBgmName:track.title,bgmPaused:false}})
+    return true
+  }
+  setBgmVolume(volume:number){
+    if(!Number.isFinite(volume))return false
+    const clamped=Math.max(0,Math.min(100,Math.round(volume)))
+    this.patch({bgm:{...this.state.bgm,bgmVolume:clamped}})
+    return true
+  }
   bargeIn(){
     if(!this.state.bargeEnabled||this.state.phase!=='进行中'||(!this.state.busy&&this.state.audio.status!=='playing'&&this.state.audio.status!=='buffering'))return false
     this.stop();this.beginDictation();return true

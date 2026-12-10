@@ -419,6 +419,8 @@ public sealed class PhaseBgmController(IShowControlBus bus)
 
     public string? CurrentRelativePath => _activePath;
 
+    public PhaseAudioCue? CurrentCue { get; private set; }
+
     public bool EnterPhase(ScriptPhase phase)
     {
         var cue = phase.AudioCues?.FirstOrDefault(candidate =>
@@ -441,6 +443,7 @@ public sealed class PhaseBgmController(IShowControlBus bus)
         if (string.Equals(_activePath, cue.RelativePath, StringComparison.OrdinalIgnoreCase))
         {
             CurrentCueId = cue.CueId;
+            CurrentCue = cue;
             return false;
         }
 
@@ -451,7 +454,15 @@ public sealed class PhaseBgmController(IShowControlBus bus)
 
         _activePath = cue.RelativePath;
         CurrentCueId = cue.CueId;
+        CurrentCue = cue;
         return true;
+    }
+
+    public void Reset()
+    {
+        _activePath = null;
+        CurrentCueId = null;
+        CurrentCue = null;
     }
 }
 

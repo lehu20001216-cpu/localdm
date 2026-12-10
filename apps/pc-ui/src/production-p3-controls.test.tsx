@@ -229,9 +229,17 @@ describe('生产主持台 P3', () => {
     expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('深度')
   })
 
-  it('切换静音后让菜单保持打开并展示上下文百分比', () => {
+  it('右侧 Inspector 背景音乐胶囊支持左弹曲库切歌/播放暂停/静音/音量调节，更多菜单保留上下文百分比', () => {
     const snapshot = makeSnapshot()
-    snapshot.host.currentBgmName = '示例环境音'
+    snapshot.host.currentBgmId = 'bgm-1-continue'
+    snapshot.host.currentBgmName = '雨夜低语'
+    snapshot.host.bgmPaused = false
+    snapshot.host.bgmMuted = false
+    snapshot.host.bgmVolume = 75
+    snapshot.host.bgmTracks = [
+      { id: 'bgm-1-continue', title: '雨夜低语', phaseTitle: '第一幕' },
+      { id: 'bgm-2-reveal', title: '真相揭晓', phaseTitle: '终幕' },
+    ]
     snapshot.host.canToggleBgmMute = true
     snapshot.host.contextUsage = '上下文 84%'
     const { sent } = renderHost(snapshot)
@@ -239,10 +247,20 @@ describe('生产主持台 P3', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
     const menu = screen.getByRole('menu')
     expect(within(menu).getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', '84')
-    fireEvent.click(within(menu).getByRole('menuitem', { name: '静音背景音乐' }))
+    expect(within(menu).queryByRole('menuitem', { name: '静音背景音乐' })).toBeNull()
 
-    expect(screen.getByRole('menu')).toBeVisible()
+    const bgmStrip = screen.getByTestId('bgm-channel-strip')
+    expect(bgmStrip).not.toHaveTextContent('bgm-1-continue')
+    fireEvent.click(within(bgmStrip).getByTestId('bgm-mute-toggle'))
     expect(sent).toContainEqual({ command: 'host.toggle-bgm', payload: {} })
+    fireEvent.click(within(bgmStrip).getByTestId('bgm-play-toggle'))
+    expect(sent).toContainEqual({ command: 'host.toggle-bgm-play', payload: {} })
+    fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
+    const pop = within(bgmStrip).getByTestId('bgm-popover')
+    fireEvent.click(within(pop).getByRole('option', { name: /真相揭晓/ }))
+    expect(sent).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-2-reveal' } })
+    fireEvent.change(within(bgmStrip).getByRole('slider', { name: '背景音乐音量' }), { target: { value: '42' } })
+    expect(sent).toContainEqual({ command: 'host.set-bgm-volume', payload: { volume: 42 } })
   })
 
   it('更正提议把两个阶段显示为起点与目标', () => {
@@ -301,7 +319,7 @@ describe('生产主持台 P3', () => {
     expect(screen.getByText('阅读时间到')).toBeVisible()
   })
 
-  it('识别分位玩家发言、展示流程已调整卡片并在静音后更新状态文案', () => {
+  it('识别分位玩家发言、展示流程已调整铭牌并在右栏展示清晰背景音乐状态而不污染输入区', () => {
     const snapshot = makeSnapshot()
     snapshot.host.currentBgmName = '示例环境音'
     snapshot.host.bgmMuted = true
@@ -313,17 +331,20 @@ describe('生产主持台 P3', () => {
     ]
     renderHost(snapshot)
 
-    expect(screen.getByTestId('host-status')).toHaveTextContent('背景音乐：已静音')
+    expect(screen.queryByTestId('host-status')).toBeNull()
+    expect(screen.queryByTestId('host-toast')).toBeNull()
+    expect(screen.getByTestId('inspector-sec-bgm')).toHaveTextContent('已静音')
     expect(document.querySelector('.fy-host')).toHaveClass('is-bgm-muted')
     expect(screen.getByTestId('current-subtitle')).toHaveTextContent('新主句')
     expect(document.querySelector('.script .plr .who')).toHaveTextContent('二号位')
-
-    fireEvent.click(screen.getByRole('button', { name: '记录' }))
-    expect(document.querySelector('.fy-log-m.is-fresh')).toHaveTextContent('流程已调整')
+    expect(screen.getByTestId('chat-scroll')).toHaveTextContent('旧主句')
+    expect(document.querySelector('.fy-transcript-flow')).toHaveTextContent('流程已调整')
+    expect(screen.getByTestId('host-ctrl')).toBeVisible()
   })
 
-  it('主舞台区按显式纵向轨道排布章节头、居中滚动阅读列、状态提示与输入区，且时间轴位于外部底栏', () => {
+  it('主舞台区移除大号标题与静态状态栏，改为顶栏环节计时、右上角 Toast、居中滚动列与外部底栏时间轴', () => {
     const snapshot = makeSnapshot()
+    snapshot.session.phaseElapsedSeconds = 90
     snapshot.host.status = '已恢复《请将我深埋》进度至『开场说明』。'
     snapshot.host.pendingCorrection = '请把「第一轮搜证」调整为「公开讨论」。'
     snapshot.host.actions = [{ command: 'host.confirm-correction', label: '同意', enabled: true }]
@@ -338,24 +359,25 @@ describe('生产主持台 P3', () => {
     expect(hostRoot).toHaveClass('dg', 'dg-host')
     expect(hostRoot).not.toHaveClass('is-prepared')
 
+    expect(screen.getByTestId('topbar-timer')).toHaveTextContent('第三环 第一轮搜证')
+    expect(screen.getByTestId('topbar-timer')).toHaveTextContent('01:30')
+
     const stageWrap = document.querySelector('.fy-stage-wrap')!
     const children = [...stageWrap.children]
-    const chapter = stageWrap.querySelector(':scope > .fy-chapter.phase')!
+    const toast = stageWrap.querySelector(':scope > .fy-host-toast')!
     const propose = stageWrap.querySelector(':scope > .fy-propose')!
     const scroll = stageWrap.querySelector(':scope > .fy-stage-scroll')!
-    const status = stageWrap.querySelector(':scope > .fy-host-status')!
     const dock = stageWrap.querySelector(':scope > .fy-composer-dock')!
 
-    expect(chapter).toBeTruthy()
+    expect(stageWrap.querySelector(':scope > .fy-chapter.phase')).toBeNull()
+    expect(stageWrap.querySelector(':scope > .fy-host-status')).toBeNull()
+    expect(toast).toHaveTextContent('已恢复《请将我深埋》进度至『开场说明』。')
     expect(propose).toBeTruthy()
     expect(scroll).toBeTruthy()
-    expect(status).toHaveTextContent('已恢复《请将我深埋》进度至『开场说明』。')
     expect(dock.querySelector('.composer')).toBeTruthy()
     expect(scroll.querySelector('.script-stack > .script')).toBeTruthy()
-    expect(children.indexOf(chapter)).toBeLessThan(children.indexOf(propose))
     expect(children.indexOf(propose)).toBeLessThan(children.indexOf(scroll))
-    expect(children.indexOf(scroll)).toBeLessThan(children.indexOf(status))
-    expect(children.indexOf(status)).toBeLessThan(children.indexOf(dock))
+    expect(children.indexOf(scroll)).toBeLessThan(children.indexOf(dock))
     expect(stageWrap.querySelector('.fy-timeline')).toBeNull()
     expect(document.querySelector('.main-wrap > .fy-timeline')).toBeTruthy()
   })
@@ -448,7 +470,7 @@ describe('生产主持台 P3', () => {
     }
   })
 
-  it('支持可调字幕字号、chatWidth 宽度类、Ctrl 缩放快捷键及逐字动画封顶与标点防掉行首', async () => {
+  it('支持可调字幕字号、chatWidth 宽度类、Ctrl 缩放快捷键及静态句 span 原位渲染', async () => {
     localStorage.setItem('localdm.pc.narrationSize', 'comfort')
     const snapshot = makeSnapshot()
     snapshot.setup.chatWidth = 'Wide'
@@ -467,13 +489,9 @@ describe('生产主持台 P3', () => {
     expect(hostEl).toHaveClass('is-width-wide')
     expect(hostEl.style.getPropertyValue('--narration-fs')).toBe('var(--fs-24)')
 
-    const spans = [...document.querySelectorAll('[data-testid="current-subtitle"] span:not(.fy-caret)')] as HTMLElement[]
-    const keeps = [...document.querySelectorAll('[data-testid="current-subtitle"] .ink-keep')] as HTMLElement[]
-    expect(keeps.some(k => k.textContent === '「第')).toBe(true)
-    expect(keeps.some(k => k.textContent === '句。」')).toBe(true)
-    expect(keeps.some(k => k.textContent === '甲。')).toBe(true)
-    const maxDelay = Math.max(...spans.map(s => parseFloat(s.style.animationDelay || '0')))
-    expect(maxDelay + 550).toBeLessThanOrEqual(2200)
+    const sentenceSpans = [...document.querySelectorAll('[data-testid="current-subtitle"] span.fy-sent')] as HTMLElement[]
+    expect(sentenceSpans.length).toBeGreaterThanOrEqual(2)
+    expect(sentenceSpans.map(s => s.textContent).join('')).toBe('「第一句。」' + '甲'.repeat(240) + '。')
 
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByTestId('narration-size-theater'))
@@ -557,5 +575,60 @@ describe('生产主持台 P3', () => {
     const dir = screen.getByRole('region', { name: '全部环节目录' })
     expect(dir.innerHTML).not.toContain('开放一楼大厅与书房搜证')
     expect(dir.innerHTML).not.toContain('解锁二楼密室与阁楼')
+  })
+
+  it('Live Transcript 支持全量历史、加载更早记录、Sticky Auto-Scroll 锁定与回到底部，右栏多区独立折叠且永不隐藏发牌按钮', () => {
+    const snapshot = makeSnapshot()
+    snapshot.host.hasEarlierMessages = true
+    snapshot.host.messages = Array.from({ length: 8 }, (_, index) => ({
+      id: `msg-${index + 1}`,
+      author: index % 2 === 0 ? 'DM' : '二号位',
+      text: `历史对话第 ${index + 1} 条内容`,
+      speechState: 'Done',
+      speechNote: '',
+      canReplay: index % 2 === 0,
+    }))
+    snapshot.session.pendingMaterials = ['线索卡 A']
+    snapshot.session.actions = [{ command: 'session.release', label: '发线索卡 A', enabled: true }]
+    snapshot.session.privateAudio = '只给一号位的录音：已送达 · 已听完 0/1'
+    snapshot.tablet = {
+      running: true,
+      summary: '2 / 4',
+      status: '运行中',
+      error: null,
+      localUrl: 'http://127.0.0.1:5188',
+      joinedRoles: ['一号位', '二号位'],
+      floorQueue: ['二号位', '一号位'],
+    }
+    const { sent } = renderHost(snapshot)
+
+    // 1. 全量消息均在中央对话流渲染，且带加载更早记录入口
+    const chatScroll = screen.getByTestId('chat-scroll')
+    for (let i = 1; i <= 8; i++) {
+      expect(chatScroll).toHaveTextContent(`历史对话第 ${i} 条内容`)
+    }
+    fireEvent.click(screen.getByTestId('transcript-load-earlier'))
+    expect(sent).toContainEqual({ command: 'host.load-earlier-messages', payload: {} })
+
+    // 2. 向上滚动回看历史时锁定视角并出现「回到底部」按钮，点击后恢复跟随
+    Object.defineProperty(chatScroll, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(chatScroll, 'clientHeight', { value: 400, configurable: true })
+    Object.defineProperty(chatScroll, 'scrollTop', { value: 100, writable: true, configurable: true })
+    fireEvent.scroll(chatScroll)
+    const jumpBtn = screen.getByTestId('scroll-to-bottom')
+    expect(jumpBtn).toBeVisible()
+    fireEvent.click(jumpBtn)
+    expect(chatScroll.scrollTop).toBe(1200)
+    expect(screen.queryByTestId('scroll-to-bottom')).toBeNull()
+
+    // 3. 右侧多区 Inspector 即使同时存在发言队列和私密音频，也绝不隐藏发牌按钮；各区可独立折叠
+    const inspector = screen.getByTestId('stage-inspector')
+    expect(within(inspector).getByRole('button', { name: '发线索卡 A' })).toBeVisible()
+    const floorSec = screen.getByTestId('inspector-sec-floor-queue')
+    const floorToggle = within(floorSec).getByRole('button', { name: /发言队列/ })
+    expect(floorToggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(floorToggle)
+    expect(floorToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(inspector).getByRole('button', { name: '发线索卡 A' })).toBeVisible()
   })
 })

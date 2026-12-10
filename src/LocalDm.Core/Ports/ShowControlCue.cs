@@ -31,10 +31,18 @@ public interface IShowControlCuePlayer
     Task PlayCueAsync(PhaseAudioCue cue, CancellationToken cancellationToken);
 }
 
-/// <summary>PC 对环节背景音乐的静音控制。</summary>
+/// <summary>PC 对环节背景音乐的静音、播放与音量控制。</summary>
 public interface IBackgroundMusicControl
 {
     bool IsMuted { get; }
 
     void SetMuted(bool muted);
+
+    bool IsPaused => false;
+
+    void SetPaused(bool paused) { }
+
+    int Volume => 100;
+
+    void SetVolume(int volume) { }
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
-import type { PcShellSnapshot } from './pc-shell-contract'
+import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
 afterEach(() => {
@@ -11,10 +11,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('主持人朗读的逐字派发瞬间', () => {
-  it('按每字节奏显示墨水字幕，并在关键短语到达时更新材料和座位反馈', async () => {
+describe('主持人朗读的原位句级高亮与实时语音控制', () => {
+  it('直接绑定真实 isSpeaking 状态，按稳定句 DOM 推进高亮且不依赖固定硬编码例句', async () => {
     vi.useFakeTimers()
-    const text = '可以。地点甲和地点乙已记在你名下，线索卡马上出现在你的平板上。下一位想去哪里？'
+    const text = '第一句已读完。第二句正在朗读中，地点甲和地点乙线索卡马上出现在你的平板上。第三句等待朗读？'
+    const sent: PcActionRequest[] = []
+    const listeners = new Set<() => void>()
     const oscillators: Array<{ frequency: { setValueAtTime: ReturnType<typeof vi.fn> } }> = []
     const context = {
       currentTime: 2,
@@ -33,7 +35,7 @@ describe('主持人朗读的逐字派发瞬间', () => {
     vi.stubGlobal('AudioContext', vi.fn(() => context))
     localStorage.setItem('paletale-ui-sound', 'on')
 
-    const snapshot: PcShellSnapshot = {
+    let snapshot: PcShellSnapshot = {
       page: 'host',
       session: {
         hasSession: true, sessionId: 'session-1', revision: 1, state: 'Playing', label: '1:12',
@@ -47,7 +49,10 @@ describe('主持人朗读的逐字派发瞬间', () => {
         isListening: false, dictationHint: '', inputText: '', status: '', contextUsage: '',
         pendingCorrection: null,
         messages: [{ id: 'm1', author: 'DM', text, speechState: 'Speaking', speechNote: '', canReplay: true }],
-        actions: [], currentSpeechSentenceIndex: 1, currentSpeechSentenceText: text, currentSpeechSentenceStart: 0,
+        actions: [],
+        currentSpeechSentenceIndex: 0,
+        currentSpeechSentenceText: '第一句已读完。',
+        currentSpeechSentenceStart: 0,
       },
       setup: {
         modelId: '', voiceId: '', autoRead: false, lightTheme: false, zoom: 1, contextTokens: 32768,
@@ -62,42 +67,60 @@ describe('主持人朗读的逐字派发瞬间', () => {
     }
     const adapter = {
       getShellState: () => snapshot,
-      subscribeShell: () => () => {},
+      subscribeShell: (listener: () => void) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
       readShellState: async () => snapshot,
       dispose: () => {},
-      command: async () => ({ accepted: true, command: '' }),
+      command: async (request: PcActionRequest) => {
+        sent.push(request)
+        return { accepted: true, command: request.command }
+      },
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
     await act(async () => { await Promise.resolve() })
 
-    const sentence = screen.getByTestId('current-speech-sentence')
-    // 设计稿把每个字都包成 span，强调短语中的字逐个带 .hl。
-    expect(sentence.textContent).toBe(text)
-    const phraseText = '线索卡马上出现在你的平板上'
-    const glyphs = [...sentence.querySelectorAll('span')]
-    expect(glyphs.map(glyph => glyph.textContent).join('')).toBe(text)
-    expect(glyphs.filter(glyph => glyph.classList.contains('hl')).map(glyph => glyph.textContent).join('')).toBe(phraseText)
-    expect(glyphs.filter(glyph => !glyph.classList.contains('hl'))).toHaveLength([...text].length - [...phraseText].length)
+    // 1. 直接绑定后端 isSpeaking：首帧即呈现消息内声纹图标与「停止朗读」主控
     const wave = screen.getByTestId('host-speech-wave')
-    expect(wave.classList.contains('is-active')).toBe(false)
-    expect(screen.getByText('待发')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '发地点甲的卡' })).toBeTruthy()
-    expect(screen.queryByText('+3')).toBeNull()
+    expect(wave.classList.contains('speaking')).toBe(true)
+    expect(wave.querySelector('.mini-bars')?.classList.contains('is-active')).toBe(true)
+    const stopBtn = wave
+    expect(stopBtn.getAttribute('aria-label')).toBe('停止朗读')
 
-    const phrase = '线索卡马上出现在你的平板上'
-    const end = text.indexOf(phrase) + [...phrase].length
-    const deliveryAt = 500 + end * 62
-    await act(async () => { vi.advanceTimersByTime(449) })
-    expect(wave.classList.contains('is-active')).toBe(false)
-    await act(async () => { vi.advanceTimersByTime(1) })
-    expect(wave.classList.contains('is-active')).toBe(true)
-    await act(async () => { vi.advanceTimersByTime(deliveryAt - 451) })
-    expect(screen.getByText('待发')).toBeTruthy()
-    await act(async () => { vi.advanceTimersByTime(1) })
-    expect(screen.getByText('已发')).toBeTruthy()
-    expect(screen.getByText('+3')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '发下一组' })).toBeTruthy()
-    expect(oscillators.at(-1)?.frequency.setValueAtTime).toHaveBeenCalledWith(660, 2)
+    // 2. 任意普通句子（非硬编码例句）也可原位高亮，且切换句游标不重挂载 DOM span
+    const subtitle = screen.getByTestId('current-subtitle')
+    const sentenceSpansBefore = [...subtitle.querySelectorAll('span.fy-sent')]
+    expect(sentenceSpansBefore).toHaveLength(3)
+    expect(sentenceSpansBefore[0].classList.contains('is-current')).toBe(true)
+    expect(sentenceSpansBefore[1].classList.contains('is-current')).toBe(false)
+
+    // 推进到第 2 句
+    const secondSentence = '第二句正在朗读中，地点甲和地点乙线索卡马上出现在你的平板上。'
+    snapshot = {
+      ...snapshot,
+      host: {
+        ...snapshot.host,
+        currentSpeechSentenceIndex: 1,
+        currentSpeechSentenceText: secondSentence,
+        currentSpeechSentenceStart: text.indexOf(secondSentence),
+      },
+    }
+    await act(async () => {
+      listeners.forEach(fn => fn())
+      await Promise.resolve()
+    })
+
+    const sentenceSpansAfter = [...subtitle.querySelectorAll('span.fy-sent')]
+    expect(sentenceSpansAfter).toHaveLength(3)
+    expect(sentenceSpansAfter[0]).toBe(sentenceSpansBefore[0])
+    expect(sentenceSpansAfter[1]).toBe(sentenceSpansBefore[1])
+    expect(sentenceSpansAfter[2]).toBe(sentenceSpansBefore[2])
+    expect(sentenceSpansAfter[0].classList.contains('is-current')).toBe(false)
+    expect(sentenceSpansAfter[1].classList.contains('is-current')).toBe(true)
+
+    fireEvent.click(stopBtn)
+    expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })
   })
 })

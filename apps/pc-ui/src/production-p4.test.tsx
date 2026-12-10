@@ -124,16 +124,15 @@ describe('主持台 p4 场景', () => {
     expect(screen.queryByRole('button', { name: '填入听写结果' })).toBeNull()
   })
 
-  it('p4s2 记录中的真实录音显示声纹柱并保留播放控制', async () => {
+  it('p4s2 对话流中的真实录音显示声纹柱并保留播放控制', async () => {
     const snapshot = createSnapshot()
     snapshot.host.messages = [{
       id: 'voice-1', author: '玩家', text: '我先去钟楼。', speechState: 'Idle', speechNote: '', canReplay: false,
       audio: { kind: 'recording', label: '玩家原声', url: '/audio/recording/voice-1', durationSeconds: 13 },
     }]
     renderHost(snapshot)
-    fireEvent.click(await screen.findByRole('button', { name: '记录' }))
 
-    const capsule = await screen.findByTestId('log-audio-voice-1')
+    const capsule = await screen.findByTestId('msg-audio-voice-1')
     expect(within(capsule).getByRole('img', { name: '语音声纹' })).toBeVisible()
     expect(within(capsule).getByRole('button', { name: '播放这段语音' })).toBeVisible()
   })
@@ -146,9 +145,8 @@ describe('主持台 p4 场景', () => {
       audio: { kind: 'recording', label: '玩家原声', url: '/audio/recording/expired', durationSeconds: 13 },
     }]
     renderHost(snapshot)
-    fireEvent.click(await screen.findByRole('button', { name: '记录' }))
 
-    const capsule = await screen.findByTestId('log-audio-expired-voice')
+    const capsule = await screen.findByTestId('msg-audio-expired-voice')
     fireEvent.click(within(capsule).getByRole('button', { name: '播放这段语音' }))
     // 设计稿 #p4s2 .vc.exp：声纹换成虚线，右侧直接写「语音已过期」。
     expect(await within(capsule).findByText('语音已过期')).toBeVisible()

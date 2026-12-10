@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.IO;
+using System.Text.RegularExpressions;
 using System.Windows.Threading;
 using LocalDm.App.Demo;
 using LocalDm.Core.Domain;
@@ -139,8 +141,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>正在朗读的那条消息；停止时要把它的就地状态改成「已停止」。</summary>
     private ChatMessage? _speakingMessage;
     private SentencePlaybackProgress? _currentSpeechSentence;
+    private string? _phaseClockSessionId;
+    private string? _phaseClockPhaseId;
+    private long _phaseClockBaseElapsedSeconds;
     private CancellationTokenSource? _scriptedSequenceCts;
     private bool _isScriptedPerformanceActive;
+    private string? _currentBgmId;
     private string? _currentBgmName;
 
     public HostViewModel(
@@ -513,6 +519,42 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     }
 
     public bool IsBusy => IsGenerating || IsSpeaking;
+    public string? SpeakingMessageId => IsSpeaking ? _speakingMessage?.Id : null;
+    public long PhaseElapsedSeconds
+    {
+        get
+        {
+            var session = _session.Session;
+            if (session is null || session.State == SessionState.Prepared)
+            {
+                _phaseClockSessionId = session?.SessionId;
+                _phaseClockPhaseId = session?.CurrentPhaseId;
+                _phaseClockBaseElapsedSeconds = 0;
+                return 0;
+            }
+
+            var total = SessionClock.ElapsedSeconds(session, DateTimeOffset.UtcNow);
+            if (!string.Equals(_phaseClockSessionId, session.SessionId, StringComparison.Ordinal)
+                || !string.Equals(_phaseClockPhaseId, session.CurrentPhaseId, StringComparison.Ordinal))
+            {
+                _phaseClockSessionId = session.SessionId;
+                _phaseClockPhaseId = session.CurrentPhaseId;
+                _phaseClockBaseElapsedSeconds = total;
+                return 0;
+            }
+
+            return Math.Max(0, total - _phaseClockBaseElapsedSeconds);
+        }
+    }
+
+    private void SetSpeakingMessage(ChatMessage? message)
+    {
+        if (!ReferenceEquals(_speakingMessage, message))
+        {
+            _speakingMessage = message;
+            OnPropertyChanged(nameof(SpeakingMessageId));
+        }
+    }
     public int? CurrentSpeechSentenceIndex => _currentSpeechSentence?.Index;
     public string? CurrentSpeechSentenceText => _currentSpeechSentence?.Text;
     public int? CurrentSpeechSentenceStart => _currentSpeechSentence?.StartOffset;
@@ -657,11 +699,67 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _session.SessionStateText == nameof(SessionState.Playing)
         && _session.Projection?.CurrentPhase.CanOpenSession == true;
 
+    public sealed record BgmTrackOption(string Id, string Title, string PhaseTitle, PhaseAudioCue Cue);
+
+    public string? CurrentBgmId => _currentBgmId;
+
     public string? CurrentBgmName => _currentBgmName;
 
     public bool IsBgmMuted => _backgroundMusicControl?.IsMuted ?? false;
 
-    public bool CanToggleBgmMute => _backgroundMusicControl is not null && !string.IsNullOrWhiteSpace(CurrentBgmName);
+    public bool IsBgmPaused => _backgroundMusicControl?.IsPaused ?? false;
+
+    public int BgmVolume => _backgroundMusicControl?.Volume ?? 100;
+
+    public IReadOnlyList<BgmTrackOption> BgmTracks
+    {
+        get
+        {
+            var package = _session.Package;
+            if (package is null)
+            {
+                return [];
+            }
+
+            var list = new List<BgmTrackOption>();
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var phase in package.Phases)
+            {
+                if (phase.AudioCues is null)
+                {
+                    continue;
+                }
+
+                foreach (var cue in phase.AudioCues)
+                {
+                    if (!string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
+                        || cue.IsSpoilerCue
+                        || cue.IsPrivateCue
+                        || string.IsNullOrWhiteSpace(cue.RelativePath))
+                    {
+                        continue;
+                    }
+
+                    if (!seenPaths.Add(cue.RelativePath.Trim()))
+                    {
+                        continue;
+                    }
+
+                    list.Add(new BgmTrackOption(
+                        cue.CueId,
+                        FormatBgmDisplayName(cue, phase.Title),
+                        phase.Title,
+                        cue));
+                }
+            }
+
+            return list;
+        }
+    }
+
+    public bool CanToggleBgmMute =>
+        _backgroundMusicControl is not null
+        && (!string.IsNullOrWhiteSpace(CurrentBgmName) || BgmTracks.Count > 0);
 
     public bool IsScriptedPerformanceActive => _isScriptedPerformanceActive;
 
@@ -725,6 +823,74 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         _backgroundMusicControl.SetMuted(!_backgroundMusicControl.IsMuted);
         OnPropertyChanged(nameof(IsBgmMuted));
+        return true;
+    }
+
+    public bool ToggleBgmPlayPause()
+    {
+        if (_backgroundMusicControl is null)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(CurrentBgmId))
+        {
+            var first = BgmTracks.FirstOrDefault();
+            return first is not null && SelectBgmTrack(first.Id);
+        }
+
+        _backgroundMusicControl.SetPaused(!_backgroundMusicControl.IsPaused);
+        OnPropertyChanged(nameof(IsBgmPaused));
+        return true;
+    }
+
+    public bool SelectBgmTrack(string? trackId)
+    {
+        if (string.IsNullOrWhiteSpace(trackId))
+        {
+            return false;
+        }
+
+        var tracks = BgmTracks;
+        var match = tracks.FirstOrDefault(t =>
+            string.Equals(t.Id, trackId, StringComparison.Ordinal)
+            || string.Equals(t.Cue.RelativePath, trackId, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            return false;
+        }
+
+        if (_phaseBgmController is not null)
+        {
+            var switched = _phaseBgmController.SwitchTo(match.Cue);
+            var alreadySelected = string.Equals(_phaseBgmController.CurrentRelativePath, match.Cue.RelativePath, StringComparison.OrdinalIgnoreCase);
+            if (!switched && !alreadySelected)
+            {
+                return false;
+            }
+        }
+        else if (_showControlBus is null
+                 || !_showControlBus.TryPublish(new ShowControlCue(ShowControlCueKind.Bgm, match.Cue.RelativePath)))
+        {
+            return false;
+        }
+
+        _backgroundMusicControl?.SetPaused(false);
+        SetCurrentBgm(match.Cue, match.Title);
+        OnPropertyChanged(nameof(IsBgmPaused));
+        return true;
+    }
+
+    public bool SetBgmVolume(int volume)
+    {
+        if (_backgroundMusicControl is null)
+        {
+            return false;
+        }
+
+        var clamped = Math.Clamp(volume, 0, 100);
+        _backgroundMusicControl.SetVolume(clamped);
+        OnPropertyChanged(nameof(BgmVolume));
         return true;
     }
 
@@ -904,6 +1070,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(IsBusy));
         OnPropertyChanged(nameof(ShowStop));
+        OnPropertyChanged(nameof(SpeakingMessageId));
         OnPropertyChanged(nameof(CanSend));
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ShowSuggestions));
@@ -1105,6 +1272,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 }
 
                 session = result.Session;
+                if (session.State == SessionState.Playing && session.ActiveSinceUtc is null)
+                {
+                    session = session with { ActiveSinceUtc = DateTimeOffset.UtcNow };
+                    await _store.SaveSessionAsync(session, CancellationToken.None);
+                }
             }
             else
             {
@@ -1184,9 +1356,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             _activePendingPackage = package;
             StopCountdown();
+            _phaseBgmController?.Reset();
+            SetCurrentBgm(null);
             _session.Attach(package, session);
+            OnPropertyChanged(nameof(BgmTracks));
+            OnPropertyChanged(nameof(CanToggleBgmMute));
             _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
             OnPropertyChanged(nameof(SessionSummary));
+            OnPropertyChanged(nameof(PhaseElapsedSeconds));
 
             AnnounceLoadedSession(
                 package,
@@ -1387,7 +1564,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var currentPhase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
             var phaseTitle = currentPhase?.Title ?? "当前环节";
             Status = $"已恢复「{displayName}」进度至「{phaseTitle}」。";
-            AppendEvent($"已恢复「{displayName}」到「{phaseTitle}」。");
             if (!suppressFallbackHostNotice)
             {
                 AppendHost($"上一局停在「{phaseTitle}」，进度已经接上。安静开始，不会自动朗读。", fromModel: false);
@@ -1506,9 +1682,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             _activePendingPackage = package;
             StopCountdown();
+            _phaseBgmController?.Reset();
+            SetCurrentBgm(null);
             _session.Attach(package, session);
+            OnPropertyChanged(nameof(BgmTracks));
+            OnPropertyChanged(nameof(CanToggleBgmMute));
             _dictation?.SetHotwords(ScriptHotwordsExtractor.Extract(package));
             OnPropertyChanged(nameof(SessionSummary));
+            OnPropertyChanged(nameof(PhaseElapsedSeconds));
 
             AnnounceLoadedSession(
                 package,
@@ -1553,7 +1734,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         // 恢复的这一局就是「这一局」：对话记忆必须绑上去，否则后面聊的天不会存档。
         BindConversationSession(result.Session.SessionId);
         Status = "已恢复上一次的进度。不会自动重播。";
-        AppendEvent($"已恢复至「{result.Session.CurrentPhaseId}」所在环节。");
         await LoadConversationAsync(result.Session.SessionId);
     }
 
@@ -3180,7 +3360,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _director.Stop();
         CurrentSpeechSentence = null;
         _speakingMessage?.SetSpeech(ChatSpeechState.Stopped, "已跳过本幕直读");
-        _speakingMessage = null;
+        SetSpeakingMessage(null);
         IsGenerating = false;
         IsSpeaking = false;
         SpeechState = SpeechState.Cancelled;
@@ -3208,7 +3388,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _director.Stop();
         CurrentSpeechSentence = null;
         _speakingMessage?.SetSpeech(ChatSpeechState.Stopped, "已切换环节");
-        _speakingMessage = null;
+        SetSpeakingMessage(null);
         IsGenerating = false;
         IsSpeaking = false;
         SpeechState = SpeechState.Idle;
@@ -3223,7 +3403,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _scriptedCueRunner.Reset(phase.PhaseId);
         NotifyCueCursorChanged(_scriptedCueRunner.Cursor);
         _phaseBgmController?.EnterPhase(phase);
-        SetCurrentBgmName(_phaseBgmController?.CurrentCueId);
+        SetCurrentBgm(_phaseBgmController?.CurrentCue, phase.Title);
         return phase;
     }
 
@@ -3299,7 +3479,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _scriptedStepMessages.TryGetValue(stepIndex, out var message);
             if (message is not null)
             {
-                _speakingMessage = message;
+                SetSpeakingMessage(message);
                 message.SetSpeech(ChatSpeechState.Speaking, alreadyCommitted ? "正在按原文重播…" : "正在按原文朗读…");
             }
 
@@ -3313,7 +3493,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             if (result.Item is not null && result.State == SpeechState.Idle)
             {
                 message?.SetSpeech(ChatSpeechState.Spoken, replay || alreadyCommitted ? "已按原文重播" : "已按原文朗读");
-                _speakingMessage = null;
+                SetSpeakingMessage(null);
                 return;
             }
 
@@ -3412,7 +3592,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             if (generation == _generation)
             {
                 CurrentSpeechSentence = null;
-                _speakingMessage = null;
+                SetSpeakingMessage(null);
                 _session.SetNarrationBusy(false);
                 IsGenerating = false;
                 IsSpeaking = false;
@@ -3449,7 +3629,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 throw new DomainRuleException(DomainErrorCode.TTS_UNAVAILABLE, "当前背景音乐通道未就绪。");
             }
 
-            SetCurrentBgmName(_phaseBgmController.CurrentCueId);
+            SetCurrentBgm(_phaseBgmController.CurrentCue ?? cue, phase.Title);
             return;
         }
 
@@ -3549,14 +3729,62 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         PausePhaseScriptCommand.RaiseCanExecuteChanged();
     }
 
-    private void SetCurrentBgmName(string? cueId)
+    private void SetCurrentBgm(PhaseAudioCue? cue, string? phaseTitle = null)
     {
-        if (!string.Equals(_currentBgmName, cueId, StringComparison.Ordinal))
+        var nextId = cue?.CueId;
+        var nextName = cue is null ? null : FormatBgmDisplayName(cue, phaseTitle);
+        var idChanged = !string.Equals(_currentBgmId, nextId, StringComparison.Ordinal);
+        var nameChanged = !string.Equals(_currentBgmName, nextName, StringComparison.Ordinal);
+        if (idChanged)
         {
-            _currentBgmName = cueId;
+            _currentBgmId = nextId;
+            OnPropertyChanged(nameof(CurrentBgmId));
+        }
+
+        if (nameChanged)
+        {
+            _currentBgmName = nextName;
             OnPropertyChanged(nameof(CurrentBgmName));
+        }
+
+        if (idChanged || nameChanged)
+        {
             OnPropertyChanged(nameof(CanToggleBgmMute));
         }
+    }
+
+    public static string FormatBgmDisplayName(PhaseAudioCue cue, string? phaseTitle = null)
+    {
+        var relative = (cue.RelativePath ?? string.Empty).Replace('\\', '/').Trim();
+        var fileName = Path.GetFileNameWithoutExtension(relative).Trim();
+        var stripped = Regex.Replace(fileName, @"^(?:bgm[-_\s]*\d*[-_\s]+|\d{1,3}[-_.\s]+)", string.Empty, RegexOptions.IgnoreCase);
+        var candidate = string.IsNullOrWhiteSpace(stripped) ? fileName : stripped;
+        candidate = Regex.Replace(candidate, @"[_\s]+", " ").Trim(' ', '-', '·');
+        var looksLikeInternalId =
+            string.Equals(candidate, "continue", StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith("bgm-", StringComparison.OrdinalIgnoreCase)
+            || (string.Equals(fileName, cue.CueId, StringComparison.OrdinalIgnoreCase)
+                && cue.CueId.StartsWith("bgm-", StringComparison.OrdinalIgnoreCase));
+
+        if (!string.IsNullOrWhiteSpace(candidate) && !looksLikeInternalId)
+        {
+            return candidate;
+        }
+
+        if (!string.IsNullOrWhiteSpace(cue.TriggerNote)
+            && !string.Equals(cue.TriggerNote.Trim(), cue.CueId, StringComparison.OrdinalIgnoreCase))
+        {
+            return cue.TriggerNote.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(candidate)
+            && !string.Equals(candidate, "continue", StringComparison.OrdinalIgnoreCase)
+            && !candidate.StartsWith("bgm-", StringComparison.OrdinalIgnoreCase))
+        {
+            return candidate;
+        }
+
+        return string.IsNullOrWhiteSpace(phaseTitle) ? "环境配乐" : $"{phaseTitle} · 配乐";
     }
 
     /// <summary>公共开场：把“开场”这个意图交给模型，由模型组织措辞。</summary>
@@ -4040,7 +4268,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                         Messages.Add(streamingMessage);
                         OnPropertyChanged(nameof(HasConversation));
                         OnPropertyChanged(nameof(ShowSuggestions));
-                        _speakingMessage = settings.AutoRead ? streamingMessage : null;
+                        SetSpeakingMessage(settings.AutoRead ? streamingMessage : null);
                         if (settings.AutoRead)
                         {
                             IsSpeaking = true;
@@ -4275,7 +4503,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             {
                 IsGenerating = false;
                 IsSpeaking = false;
-                _speakingMessage = null;
+                SetSpeakingMessage(null);
                 CurrentSpeechSentence = null;
                 _session.SetNarrationBusy(false);
                 if (Activity.IsActive)
@@ -4532,7 +4760,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _session.SetTruthReadingIndex(-1);
 
         _speakingMessage?.SetSpeech(ChatSpeechState.Stopped, "已停止朗读");
-        _speakingMessage = null;
+        SetSpeakingMessage(null);
 
 
         IsGenerating = false;
@@ -4568,7 +4796,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         };
 
         var token = ++_generation;
-        _speakingMessage = message;
+        CurrentSpeechSentence = null;
+        SetSpeakingMessage(message);
         IsSpeaking = true;
         _session.SetNarrationBusy(true);
         message.SetSpeech(ChatSpeechState.Speaking, "正在重播…");
@@ -4614,7 +4843,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             if (token == _generation)
             {
-                _speakingMessage = null;
+                CurrentSpeechSentence = null;
+                SetSpeakingMessage(null);
                 _session.SetNarrationBusy(false);
                 IsSpeaking = false;
                 if (Activity.IsActive)
@@ -4968,6 +5198,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             or nameof(SessionViewModel.PhaseTitle))
         {
             OnPropertyChanged(nameof(SessionSummary));
+            OnPropertyChanged(nameof(PhaseElapsedSeconds));
             OnPropertyChanged(nameof(ShowOpeningSpeech));
             OnPropertyChanged(nameof(ShowSuggestions));
             OnPropertyChanged(nameof(CanRequestHint));
