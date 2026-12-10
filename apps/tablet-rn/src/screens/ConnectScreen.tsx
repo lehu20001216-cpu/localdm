@@ -3,6 +3,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -95,6 +96,7 @@ export function ConnectScreen({
   const stageOffY = insets.top + Math.max(0, (safeH - baseH) / 2);
 
   const [permission, requestPermission] = useCameraPermissions();
+  const initialScanPermissionRequested = useRef(false);
   const cameraDenied =
     forceCameraUnavailable ||
     (permission != null && !permission.granted && !permission.canAskAgain);
@@ -106,6 +108,17 @@ export function ConnectScreen({
   const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
   const [poppedIdx, setPoppedIdx] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (cameraDenied) {
+      setMode('nocam');
+      return;
+    }
+    if (isWeb || forceCameraUnavailable || app.showDemoMode || mode !== 'scan' || !permission || permission.granted ||
+      !permission.canAskAgain || initialScanPermissionRequested.current) return;
+    initialScanPermissionRequested.current = true;
+    void requestPermission();
+  }, [app.showDemoMode, cameraDenied, forceCameraUnavailable, isWeb, mode, permission, requestPermission]);
 
   const inputRefs = useRef<Array<React.ComponentRef<typeof TextInput> | null>>([null, null, null, null, null]);
   const titleTapCountRef = useRef<{ count: number; ts: number }>({ count: 0, ts: 0 });
@@ -468,6 +481,11 @@ export function ConnectScreen({
             <Text style={[styles.nocamText, { color: palette.ink2, fontFamily: FONT.sans }]}>
               相机不可用
             </Text>
+            {!forceCameraUnavailable && permission && !permission.granted && !permission.canAskAgain ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="打开相机设置" onPress={() => void Linking.openSettings()}>
+                <Text style={[styles.nocamText, { color: palette.brass, fontFamily: FONT.sans }]}>打开系统设置</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
       </GlassSurface>

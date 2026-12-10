@@ -15,6 +15,8 @@ import type { TabletSubmissionItem } from '../src/data/models';
 let mockApp: Record<string, unknown>;
 let mockKeyboardInset = { value: 0 };
 let mockWindow = { width: 1180, height: 820 };
+let mockCameraPermission = { granted: false, canAskAgain: false };
+const mockRequestCameraPermission = jest.fn(async () => mockCameraPermission);
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/components/useKeyboardInset', () => ({
@@ -23,7 +25,7 @@ jest.mock('../src/components/useKeyboardInset', () => ({
 
 jest.mock('expo-camera', () => ({
   CameraView: () => null,
-  useCameraPermissions: () => [{ granted: false, canAskAgain: false }, jest.fn()],
+  useCameraPermissions: () => [mockCameraPermission, mockRequestCameraPermission],
 }));
 jest.mock('expo-haptics', () => ({
   selectionAsync: jest.fn(),
@@ -385,6 +387,8 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
   beforeEach(() => {
     mockWindow = { width: 1180, height: 820 };
     mockKeyboardInset = { value: 0 };
+    mockCameraPermission = { granted: false, canAskAgain: false };
+    mockRequestCameraPermission.mockClear();
   });
 
   test('ConnectScreen 接入 SafeAreaInsets、ScrollView 键盘避让与无障碍语义', withDom(async (container, root) => {
@@ -422,6 +426,37 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     const modeScan = container.querySelector<HTMLButtonElement>('[data-testid="connect-mode-scan"]')!;
     expect(modeScan.getAttribute('role')).toBe('button');
     expect(modeScan.getAttribute('aria-label')).toBe('扫码');
+    expect(container.querySelector('[aria-label="打开相机设置"]')).not.toBeNull();
+  }));
+
+  test('首次进入原生扫码只请求一次相机权限', withDom(async (container, root) => {
+    mockApp = makeBaseApp();
+    mockCameraPermission = { granted: false, canAskAgain: true };
+
+    await act(async () => {
+      root.render(<ConnectScreen />);
+    });
+    expect(mockRequestCameraPermission).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.render(<ConnectScreen />);
+    });
+    expect(mockRequestCameraPermission).toHaveBeenCalledTimes(1);
+  }));
+
+  test('模拟夹具与已授权扫码不弹相机权限', withDom(async (container, root) => {
+    mockCameraPermission = { granted: false, canAskAgain: true };
+    mockApp = makeBaseApp({ showDemoMode: true });
+    await act(async () => {
+      root.render(<ConnectScreen />);
+    });
+    expect(mockRequestCameraPermission).not.toHaveBeenCalled();
+
+    mockCameraPermission = { granted: true, canAskAgain: false };
+    await act(async () => {
+      root.render(<ConnectScreen />);
+    });
+    expect(mockRequestCameraPermission).not.toHaveBeenCalled();
   }));
 
   test('LobbyScreen / DownloadScreen / WaitingScreen 接入安全区内边距与交互无障碍', withDom(async (container, root) => {
