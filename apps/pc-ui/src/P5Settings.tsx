@@ -808,6 +808,12 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                     <button type="button" data-testid="diagnostics-clear-mineru" disabled={setup.busy} onClick={() => void run({ command: 'settings.clear-mineru', payload: {} })}>清除文档工具</button>
                   )}
                   <button type="button" disabled={!setup.canExportLogs || setup.busy} onClick={() => void run({ command: 'settings.export-logs', payload: {} })}>导出日志</button>
+                  <span role="status" data-testid="update-check-status">{setup.updateStatus ?? '尚未检查'}</span>
+                  {setup.updateCheckBusy ? (
+                    <button type="button" onClick={() => void run({ command: 'settings.cancel-update-check', payload: {} })}>取消检查</button>
+                  ) : (
+                    <button type="button" disabled={setup.busy} onClick={() => void run({ command: 'settings.check-updates', payload: {} })}>检查更新</button>
+                  )}
                 </div>
               </section>
             </>

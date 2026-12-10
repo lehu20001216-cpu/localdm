@@ -34,6 +34,8 @@ public sealed class PcRebuildIpcContractTests
     [InlineData("host.toggle-bgm", PcCommand.HostToggleBgm)]
     [InlineData("host.replay-script", PcCommand.HostReplayScript)]
     [InlineData("host.skip-script", PcCommand.HostSkipScript)]
+    [InlineData("settings.check-updates", PcCommand.SettingsCheckUpdates)]
+    [InlineData("settings.cancel-update-check", PcCommand.SettingsCancelUpdateCheck)]
     public void Scripted_performance_controls_use_the_empty_payload_contract(string command, PcCommand expected)
     {
         var epoch = Guid.NewGuid();

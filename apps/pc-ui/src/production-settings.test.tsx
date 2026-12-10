@@ -57,6 +57,21 @@ function createSnapshot(overrides?: Partial<PcShellSnapshot['setup']>): PcShellS
 }
 
 describe('生产设置页即时生效与二维码展示', () => {
+  it('通过设置页生产 IPC 发起或取消更新检查并显示宿主状态', () => {
+    const run = vi.fn(async () => true)
+    render(<TooltipProvider><ProductionSettings state={createSnapshot({ updateStatus: '自动更新尚未配置' })} run={run} /></TooltipProvider>)
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    expect(screen.getByTestId('update-check-status').textContent).toBe('自动更新尚未配置')
+    fireEvent.click(screen.getByRole('button', { name: '检查更新' }))
+    expect(run).toHaveBeenCalledWith({ command: 'settings.check-updates', payload: {} })
+
+    cleanup()
+    render(<TooltipProvider><ProductionSettings state={createSnapshot({ updateCheckBusy: true })} run={run} /></TooltipProvider>)
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    fireEvent.click(screen.getByRole('button', { name: '取消检查' }))
+    expect(run).toHaveBeenLastCalledWith({ command: 'settings.cancel-update-check', payload: {} })
+  })
+
   it('移除保存按钮，点击主题与听写设置立即自动保存并保留设备操作', async () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {

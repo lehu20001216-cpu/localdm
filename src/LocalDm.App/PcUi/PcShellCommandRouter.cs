@@ -1,9 +1,11 @@
 using System.Text.Json.Serialization;
+using System.Net.Http;
 using System.Windows;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
 using LocalDm.Core.Tablet;
+using LocalDm.Core.Updates;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.NativeCli;
 using Microsoft.Win32;
@@ -60,7 +62,8 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     string HostPrompt = "", string FlowPrompt = "", bool CanExportLogs = false,
     bool DictationAvailable = false, string DictationMode = "Vad", int DictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs,
     string DictationDevice = SetupViewModel.DefaultMicrophoneOption, IReadOnlyList<string>? Microphones = null,
-    bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null, string? CloudVoiceNote = null);
+    bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null, string? CloudVoiceNote = null,
+    string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -93,8 +96,15 @@ public sealed record PcCommandReceipt(bool Accepted, string Command);
 /// Actual revision, public projection and ViewModel status determine completion.
 /// Must be called on the WPF dispatcher; never serialize a ViewModel or a raw package.</summary>
 public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = null,
-    Func<PcRequest, bool>? windowCommands = null)
+    Func<PcRequest, bool>? windowCommands = null, WindowsUpdateCheckEntry? updateCheckEntry = null)
 {
+    private static readonly HttpClient UpdateHttpClient = new();
+    private readonly WindowsUpdateCheckEntry _updateCheckEntry = updateCheckEntry ??
+        new WindowsUpdateCheckEntry(UpdateHttpClient, null, null);
+    private CancellationTokenSource? _updateCheckCancellation;
+    private string _updateStatus = "尚未检查";
+    private bool _updateCheckBusy;
+
     public PcShellSnapshot Snapshot()
     {
         var host = shell.Host;
@@ -215,7 +225,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.HostPromptText, setup.FlowDraftPromptText, setup.ExportLogsCommand.CanExecute(null),
                 setup.HasDictation, setup.DictationMode.ToString(), setup.DictationVadSilenceMs,
                 setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
-                setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId, setup.CloudVoiceNote),
+                setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId, setup.CloudVoiceNote,
+                _updateStatus, _updateCheckBusy),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -312,6 +323,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SessionDispatchPrivateAudio => DispatchPrivateAudio(),
             PcCommand.SessionSendPrivateClue => SendPrivateClue(request.RoleId, request.CardId),
             PcCommand.SettingsRefreshModels => Run(setup.CheckConnectionCommand, !setup.Busy),
+            PcCommand.SettingsCheckUpdates => CheckUpdates(),
+            PcCommand.SettingsCancelUpdateCheck => CancelUpdateCheck(),
             PcCommand.SettingsCheckVoices => Run(setup.CheckVoicesCommand, !setup.Busy),
             PcCommand.SettingsPreviewVoice => Run(setup.PreviewVoiceCommand, !setup.Busy && !host.IsBusy),
             PcCommand.SettingsRefreshMicrophones => Run(setup.RefreshMicrophonesCommand, !setup.Busy),
@@ -528,6 +541,54 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
         catch (Exception) { shell.Host.ReportProblem("私密提交揭晓未完成，请同步后重试。"); }
     }
+
+    private bool CheckUpdates()
+    {
+        if (_updateCheckBusy) return false;
+        _updateCheckCancellation = new CancellationTokenSource();
+        _updateCheckBusy = true;
+        _updateStatus = "检查中";
+        _ = ObserveUpdateCheckAsync(_updateCheckCancellation);
+        return true;
+    }
+
+    private bool CancelUpdateCheck()
+    {
+        if (!_updateCheckBusy || _updateCheckCancellation is null) return false;
+        _updateCheckCancellation.Cancel();
+        return true;
+    }
+
+    private async Task ObserveUpdateCheckAsync(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            var result = await _updateCheckEntry.CheckAsync("0.1.0", 1, cancellation.Token).ConfigureAwait(false);
+            _updateStatus = result switch
+            {
+                UpdateAvailability.Disabled => "自动更新尚未配置",
+                UpdateAvailability.UpdateAvailable => "发现可用更新",
+                UpdateAvailability.UpToDate => "当前已是最新版本",
+                UpdateAvailability.ManualUpgradeRequired => "需要手动升级",
+                _ => "清单未通过验证"
+            };
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            _updateStatus = "检查已取消；应用仍可继续使用";
+        }
+        catch (Exception)
+        {
+            _updateStatus = "检查失败；应用仍可继续使用";
+        }
+        finally
+        {
+            _updateCheckBusy = false;
+            _updateCheckCancellation = null;
+            cancellation.Dispose();
+        }
+    }
+
     private bool Save(PcSettingsInput? input)
     {
         var setup = shell.Setup;

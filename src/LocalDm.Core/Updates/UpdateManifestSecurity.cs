@@ -24,6 +24,7 @@ public sealed record UpdateManifest(
 
 public enum UpdateAvailability
 {
+    Disabled,
     Rejected,
     UpToDate,
     UpdateAvailable,
