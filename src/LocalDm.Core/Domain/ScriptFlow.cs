@@ -310,6 +310,10 @@ public sealed record ScriptFlowStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PhaseStorylet>? Storylets { get; init; }
 
+    /// <summary>本环节需要玩家在平板上秘密提交的题目；题目标题玩家可见，答案只进主持端。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseSubmissionPrompt>? Submissions { get; init; }
+
     public bool NeedsReview => string.IsNullOrWhiteSpace(SourceRef);
 }
 

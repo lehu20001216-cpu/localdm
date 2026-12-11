@@ -82,6 +82,10 @@ public sealed class ImportWizardTests
             VerbatimSpeech = "固定原文。",
             ScriptedSequence = [new PlayAudioPerformanceStep { CueId = "door" }],
             AudioCues = [new PhaseAudioCue("door", "sfx", "door.wav")],
+            Checkpoints = [new PhaseCheckpoint("cp", "目标", "轻", TopicLabel: "议题")],
+            PhaseErrata = ["勘误"],
+            PhaseRules = ["规则"],
+            Submissions = [new PhaseSubmissionPrompt { SubmissionId = "quiz", Title = "题目", Kind = PhaseSubmissionKind.SecretText }],
         };
         var row = new ImportFlowStepRow
         {
@@ -95,6 +99,10 @@ public sealed class ImportWizardTests
         Assert.Equal(source.VerbatimSpeech, step.VerbatimSpeech);
         Assert.Equal(source.ScriptedSequence, step.ScriptedSequence);
         Assert.Equal(source.AudioCues, step.AudioCues);
+        Assert.Equal(source.Checkpoints, step.Checkpoints);
+        Assert.Equal(source.PhaseErrata, step.PhaseErrata);
+        Assert.Equal(source.PhaseRules, step.PhaseRules);
+        Assert.Equal(source.Submissions, step.Submissions);
     }
 
     [Fact]

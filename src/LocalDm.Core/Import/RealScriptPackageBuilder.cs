@@ -739,6 +739,7 @@ public static class RealScriptPackageBuilder
                 ScriptedSequence = step.ScriptedSequence,
                 ResidualPolicy = step.ResidualPolicy,
                 Storylets = step.Storylets,
+                Submissions = step.Submissions,
             });
         }
 

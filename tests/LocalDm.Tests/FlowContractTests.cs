@@ -429,6 +429,7 @@ public sealed class FlowContractTests
                         new PlayAudioPerformanceStep { CueId = "door" },
                     ],
                     AudioCues = [new PhaseAudioCue("door", "sfx", "door.wav")],
+                    Submissions = [new PhaseSubmissionPrompt { SubmissionId = "quiz", Title = "题目", Kind = PhaseSubmissionKind.SecretText }],
                 },
                 TwoStepFlow().Steps[1],
             ],
@@ -440,6 +441,7 @@ public sealed class FlowContractTests
         Assert.Equal("固定原文。", read.VerbatimSpeech);
         Assert.Equal(flow.Steps[0].ScriptedSequence, read.ScriptedSequence);
         Assert.Equal("door.wav", Assert.Single(read.AudioCues!).RelativePath);
+        Assert.Equal("题目", Assert.Single(read.Submissions!).Title);
 
         var changedFlow = flow with
         {

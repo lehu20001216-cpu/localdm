@@ -271,7 +271,8 @@ public sealed class ImportFlowStepRow : ObservableObject
     public ScriptFlowStep ToStep(int index)
     {
         var source = Source;
-        return new ScriptFlowStep
+        // 用 with 而不是逐个抄字段：暗表、规则、答题这些界面上看不到的内容，漏抄就会悄悄丢掉。
+        return (source ?? new ScriptFlowStep { StepId = string.Empty, Title = string.Empty }) with
         {
             StepId = string.IsNullOrWhiteSpace(source?.StepId) ? $"step-{index + 1}" : source!.StepId,
             Title = Title.Trim(),
@@ -279,20 +280,9 @@ public sealed class ImportFlowStepRow : ObservableObject
             Hint = string.IsNullOrWhiteSpace(Hint) ? null : Hint.Trim(),
             Conditions = Conditions,
             SourceRef = string.IsNullOrWhiteSpace(SourceRef) ? null : SourceRef,
-            AdvanceLabel = source?.AdvanceLabel,
-            RevealLabel = source?.RevealLabel,
             MaterialIds = MaterialChoices.Count > 0
                 ? [.. MaterialChoices.Where(c => c.IsChecked).Select(c => c.Name)]
                 : source?.MaterialIds ?? [],
-            RequiresAllMaterials = source?.RequiresAllMaterials ?? false,
-            PublicSegmentIds = source?.PublicSegmentIds ?? [],
-            PublicGroups = source?.PublicGroups ?? [],
-            OffersOpeningSpeech = source?.OffersOpeningSpeech ?? false,
-            AudioCues = source?.AudioCues,
-            VerbatimSpeech = source?.VerbatimSpeech,
-            ScriptedSequence = source?.ScriptedSequence,
-            ResidualPolicy = source?.ResidualPolicy,
-            Storylets = source?.Storylets,
         };
     }
 }
