@@ -501,6 +501,7 @@ export function ConnectScreen({
         <Pressable
           accessibilityLabel="连上主持电脑"
           onPress={() => {
+            if (!__DEV__ && Platform.OS !== 'web') return;
             const now = Date.now();
             if (now - titleTapCountRef.current.ts < 900) {
               titleTapCountRef.current.count += 1;

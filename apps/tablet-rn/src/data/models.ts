@@ -692,6 +692,30 @@ export function parseTabletSubmissionResponse(raw: unknown): TabletSubmissionRes
   return { ok: raw.ok, code: raw.code, message: raw.message, item };
 }
 
+export function emptyCatalog(): Catalog {
+  return {
+    storyTitle: '',
+    storyState: 'None',
+    generation: 0,
+    sessionId: null,
+    roles: [],
+    cards: [],
+    claimedRoles: new Set<string>(),
+    mine: null,
+    isAdmin: false,
+    devices: [],
+    hasCardViews: false,
+    cardViews: {},
+  };
+}
+
+export function emptyRoleBook(): RoleBook {
+  return {
+    storyTitle: '',
+    chapters: [],
+  };
+}
+
 export function waitingTableUi(): TableUi {
   return {
     sessionId: '',

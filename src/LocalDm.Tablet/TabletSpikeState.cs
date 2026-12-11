@@ -90,6 +90,11 @@ public sealed class TabletSpikeState
     private readonly object _adminPersistenceGate = new();
     private readonly Action<string, string> _writeAdminFile;
     private readonly TimeProvider _timeProvider;
+    private readonly object _catalogLogGate = new();
+    private readonly HashSet<string> _loggedJoinedDevices = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string StoryState, string? SessionId)> _loggedCatalogStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _lastCatalogFailureLogAt = new(StringComparer.Ordinal);
+    private static readonly TimeSpan CatalogFailureLogCooldown = TimeSpan.FromSeconds(30);
     private string? _activeSessionId;
     private string? _startedSessionId;
 
@@ -1860,6 +1865,64 @@ public sealed class TabletSpikeState
     {
         var id = key.StartsWith("app-", StringComparison.Ordinal) ? key[4..] : key;
         return id.Length > 6 ? id[..6] : id;
+    }
+
+    public void RecordDeviceJoin(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+        lock (_catalogLogGate)
+        {
+            if (!_loggedJoinedDevices.Add(key))
+            {
+                return;
+            }
+        }
+        RunLog.Write("Tablet", $"设备 {Short(key)} 首次加入 状态=Joined");
+    }
+
+    public void RecordCatalogObserved(string key, string storyState, string? storyTitle, string? sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+        var normalizedSession = string.IsNullOrWhiteSpace(sessionId) ? null : sessionId;
+        lock (_catalogLogGate)
+        {
+            if (_loggedCatalogStates.TryGetValue(key, out var prev)
+                && string.Equals(prev.StoryState, storyState, StringComparison.Ordinal)
+                && string.Equals(prev.SessionId, normalizedSession, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _loggedCatalogStates[key] = (storyState, normalizedSession);
+        }
+        var titleText = string.IsNullOrWhiteSpace(storyTitle) ? "（无）" : $"《{storyTitle}》";
+        var sessionText = normalizedSession ?? "（无）";
+        RunLog.Write("Tablet", $"设备 {Short(key)} 目录状态={storyState} 剧本={titleText} 会话={sessionText}");
+    }
+
+    public void RecordCatalogFailure(string? key, string failureKind, string? storyState = null, string? storyTitle = null, string? sessionId = null)
+    {
+        var deviceLabel = string.IsNullOrWhiteSpace(key) ? "匿名" : Short(key);
+        var bucket = $"{deviceLabel}|{failureKind}";
+        var now = _timeProvider.GetUtcNow();
+        lock (_catalogLogGate)
+        {
+            if (_lastCatalogFailureLogAt.TryGetValue(bucket, out var last)
+                && now - last < CatalogFailureLogCooldown)
+            {
+                return;
+            }
+            _lastCatalogFailureLogAt[bucket] = now;
+        }
+        var titleText = string.IsNullOrWhiteSpace(storyTitle) ? "（无）" : $"《{storyTitle}》";
+        var sessionText = string.IsNullOrWhiteSpace(sessionId) ? "（无）" : sessionId;
+        var stateText = string.IsNullOrWhiteSpace(storyState) ? "未知" : storyState;
+        RunLog.Write("Tablet", $"设备 {deviceLabel} 目录失败={failureKind} 状态={stateText} 剧本={titleText} 会话={sessionText}");
     }
 
     public sealed class SessionEntry

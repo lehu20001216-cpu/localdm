@@ -510,6 +510,12 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     expect(skipBtn.getAttribute('role')).toBe('button');
     expect(skipBtn.getAttribute('aria-label')).toBe('先进去看');
 
+    mockApp = makeBaseApp({
+      catalog: {
+        ...(makeBaseApp().catalog as Record<string, unknown>),
+        storyState: 'Ready',
+      },
+    });
     await act(async () => {
       root.render(
         <SafeAreaInsetsContext.Provider value={insets}>

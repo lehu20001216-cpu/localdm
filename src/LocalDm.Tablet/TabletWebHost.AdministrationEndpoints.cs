@@ -22,6 +22,7 @@ public static partial class TabletWebHost
                 string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString()))
                 return Results.Unauthorized();
             state.TouchDevice(key);
+            state.RecordDeviceJoin(key);
             return Results.Json(new { ok = true, isAdmin = state.IsAdmin(key) }, UiJson);
         });
 

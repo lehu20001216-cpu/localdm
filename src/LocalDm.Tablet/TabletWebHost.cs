@@ -144,6 +144,8 @@ public static partial class TabletWebHost
                 if (deviceKey is not null && !context.RequestServices.GetRequiredService<TabletSpikeState>()
                     .AuthenticateDevice(deviceKey, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
                 {
+                    if (context.Request.Path == "/tablet/catalog")
+                        context.RequestServices.GetRequiredService<TabletSpikeState>().RecordCatalogFailure(deviceKey, "403");
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await context.Response.WriteAsJsonAsync(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据不匹配。" });
                     return;
@@ -303,56 +305,71 @@ public static partial class TabletWebHost
             var key = TabletSessions.KeyFor(context);
             if (key is null)
             {
+                state.RecordCatalogFailure(null, "401");
                 return Results.Unauthorized();
             }
 
-            return await InvokeWithAuthoritativeSessionAsync<IResult>(
-                source,
-                liveId =>
-                {
-                    var identity = state.CaptureTaskIdentity(liveId);
-                    if (source is IEpistemicLedgerReader ledgerReader &&
-                        ledgerReader.ReadCurrentEpistemicLedger(liveId) is { } ledger)
+            try
+            {
+                return await InvokeWithAuthoritativeSessionAsync<IResult>(
+                    source,
+                    liveId =>
                     {
-                        state.RestorePublicCardViews(liveId, ledger);
-                    }
+                        var identity = state.CaptureTaskIdentity(liveId);
+                        if (source is IEpistemicLedgerReader ledgerReader &&
+                            ledgerReader.ReadCurrentEpistemicLedger(liveId) is { } ledger)
+                        {
+                            state.RestorePublicCardViews(liveId, ledger);
+                        }
 
-                    var (storyState, storyTitle, publicSynopsis, roles) = content is SwitchableTabletContent switchable
-                        ? switchable.Snapshot is var snap
-                            ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.PublicSynopsis, snap.Inner?.Roles ?? [])
-                            : default
-                        : (content.StoryState, content.StoryTitle, content.PublicSynopsis, content.Roles);
-                    var claimedRoles = state.ClaimedRoles;
-                    var mine = state.Session(key).RoleId ?? string.Empty;
-                    var cardViews = state.CardViewsSnapshot(state.RoleIdForSession(key));
-                    var cards = state.CardsForSession(key);
-                    var isAdmin = state.IsAdmin(key);
-                    if (identity != state.CaptureTaskIdentity(liveId))
-                    {
-                        return Results.Json(new { resyncRequired = true });
-                    }
-                    state.JoinCurrentSession(key, liveId);
-                    state.TouchDevice(key);
-                    var devices = state.ConnectedDevices(key);
-                    var taskIdentity = state.CaptureTaskIdentity(liveId, key);
-                    if (identity != state.CaptureTaskIdentity(liveId))
-                        return Results.Json(new { resyncRequired = true });
+                        var (storyState, storyTitle, publicSynopsis, roles) = content is SwitchableTabletContent switchable
+                            ? switchable.Snapshot is var snap
+                                ? (snap.State, snap.Inner?.StoryTitle ?? snap.Title, snap.Inner?.PublicSynopsis, snap.Inner?.Roles ?? [])
+                                : default
+                            : (content.StoryState, content.StoryTitle, content.PublicSynopsis, content.Roles);
+                        var claimedRoles = state.ClaimedRoles;
+                        var mine = state.Session(key).RoleId ?? string.Empty;
+                        var cardViews = state.CardViewsSnapshot(state.RoleIdForSession(key));
+                        var cards = state.CardsForSession(key);
+                        var isAdmin = state.IsAdmin(key);
+                        if (identity != state.CaptureTaskIdentity(liveId))
+                        {
+                            state.RecordCatalogFailure(key, "resyncRequired", storyState.ToString(), storyTitle, identity.SessionId);
+                            return Results.Json(new { resyncRequired = true });
+                        }
+                        state.JoinCurrentSession(key, liveId);
+                        state.TouchDevice(key);
+                        var devices = state.ConnectedDevices(key);
+                        var taskIdentity = state.CaptureTaskIdentity(liveId, key);
+                        if (identity != state.CaptureTaskIdentity(liveId))
+                        {
+                            state.RecordCatalogFailure(key, "resyncRequired", storyState.ToString(), storyTitle, identity.SessionId);
+                            return Results.Json(new { resyncRequired = true });
+                        }
 
-                    var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}"));
-                    var catalogEtag = ComputeShortTag("cat", $"{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}");
-                    if (TryReturnNotModified(context, catalogEtag))
-                    {
-                        return Results.StatusCode(StatusCodes.Status304NotModified);
-                    }
+                        state.RecordCatalogObserved(key, storyState.ToString(), storyTitle, identity.SessionId);
 
-                    return Results.Json(new
-                    {
-                        storyTitle, publicSynopsis, storyState = storyState.ToString(),
-                        generation = identity.Generation, sessionId = identity.SessionId,
-                        roles, cards, claimedRoles, mine, isAdmin, cardViews, taskIdentity, devices,
-                    });
-                },
-                context.RequestAborted);
+                        var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}"));
+                        var catalogEtag = ComputeShortTag("cat", $"{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}");
+                        if (TryReturnNotModified(context, catalogEtag))
+                        {
+                            return Results.StatusCode(StatusCodes.Status304NotModified);
+                        }
+
+                        return Results.Json(new
+                        {
+                            storyTitle, publicSynopsis, storyState = storyState.ToString(),
+                            generation = identity.Generation, sessionId = identity.SessionId,
+                            roles, cards, claimedRoles, mine, isAdmin, cardViews, taskIdentity, devices,
+                        });
+                    },
+                    context.RequestAborted);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                state.RecordCatalogFailure(key, $"异常:{ex.GetType().Name}");
+                throw;
+            }
         });
 
         static bool TryParseCardRoute(HttpContext context, string cardRoute, string suffix, out string cardId)

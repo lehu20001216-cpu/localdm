@@ -63,7 +63,7 @@ export function WaitingScreen() {
 
   const storyReady = app.catalog.storyState === 'Ready' && Boolean(app.catalog.storyTitle);
   useEffect(() => {
-    if (storyReady) setStoryOpened(true);
+    setStoryOpened(storyReady);
   }, [storyReady]);
 
   const isOpened = storyOpened;
@@ -253,7 +253,7 @@ export function WaitingScreen() {
           </Text>
           <View style={styles.btitleSweepWrap}>
             <Text style={[styles.btitle, { color: palette.ink, fontFamily: FONT.disp }]}>
-              {app.catalog.storyTitle || '雨停之前'}
+              {app.catalog.storyTitle}
             </Text>
             <DesignSweepLayer
               animation={titleSweep}
@@ -466,48 +466,50 @@ export function WaitingScreen() {
           bookRevealMotion,
         ]}
       >
-        <MotionView style={[styles.bookRevealInner, bookBlurStyle, bookBlurMotion]}>
-          <Text style={[styles.bookKicker, { color: palette.brass, fontFamily: FONT.sans }]}>
-            主持人打开了
-          </Text>
-          <Text style={[styles.bookTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
-            {app.catalog.storyTitle || '雨停之前'}
-          </Text>
-          <Text style={[styles.bookMeta, { color: palette.ink3, fontFamily: FONT.sans }]}>
-            {app.catalog.roles.length || 6} 人 · 约 240 分钟
-          </Text>
-          <Pressable
-            testID="waiting-go-pick-role"
-            accessibilityRole="button"
-            accessibilityLabel="去选角色"
-            onPress={() => {
-              playSfx('tap');
-              setStoryOpened(false);
-              app.enterRolePick();
-            }}
-            style={({ pressed }) => [
-              styles.heroCta,
-              {
-                backgroundColor: palette.brass,
-                transform: [{ scale: pressed ? 0.95 : 1 }],
-              },
-              Platform.OS === 'web'
-                ? ({
-                    boxShadow: `0 6px 20px -6px ${palette.isDark ? designAlpha(COLORS.night.brass, 0.75) : designAlpha(COLORS.night.accent, 0.65)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
-                  } as unknown as Record<string, unknown>)
-                : {
-                    shadowColor: palette.brass,
-                    shadowOpacity: 0.65,
-                    shadowRadius: 16,
-                    shadowOffset: { width: 0, height: 6 },
-                  },
-            ]}
-          >
-            <Text style={[styles.heroCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
-              去选角色
+        {isOpened ? (
+          <MotionView style={[styles.bookRevealInner, bookBlurStyle, bookBlurMotion]}>
+            <Text style={[styles.bookKicker, { color: palette.brass, fontFamily: FONT.sans }]}>
+              主持人打开了
             </Text>
-          </Pressable>
-        </MotionView>
+            <Text style={[styles.bookTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
+              {app.catalog.storyTitle}
+            </Text>
+            <Text style={[styles.bookMeta, { color: palette.ink3, fontFamily: FONT.sans }]}>
+              {app.catalog.roles.length > 0 ? `${app.catalog.roles.length} 人 · 约 240 分钟` : ''}
+            </Text>
+            <Pressable
+              testID="waiting-go-pick-role"
+              accessibilityRole="button"
+              accessibilityLabel="去选角色"
+              onPress={() => {
+                playSfx('tap');
+                setStoryOpened(false);
+                app.enterRolePick();
+              }}
+              style={({ pressed }) => [
+                styles.heroCta,
+                {
+                  backgroundColor: palette.brass,
+                  transform: [{ scale: pressed ? 0.95 : 1 }],
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      boxShadow: `0 6px 20px -6px ${palette.isDark ? designAlpha(COLORS.night.brass, 0.75) : designAlpha(COLORS.night.accent, 0.65)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.35)}`,
+                    } as unknown as Record<string, unknown>)
+                  : {
+                      shadowColor: palette.brass,
+                      shadowOpacity: 0.65,
+                      shadowRadius: 16,
+                      shadowOffset: { width: 0, height: 6 },
+                    },
+              ]}
+            >
+              <Text style={[styles.heroCtaText, { color: palette.on, fontFamily: FONT.sans }]}>
+                去选角色
+              </Text>
+            </Pressable>
+          </MotionView>
+        ) : null}
       </MotionView>
     </View>
   );

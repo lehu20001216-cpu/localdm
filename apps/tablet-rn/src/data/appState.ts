@@ -31,6 +31,8 @@ import {
   type Catalog,
   type ChatMessageBlock,
   type DraftPaperStyle,
+  emptyCatalog,
+  emptyRoleBook,
   type GlassStylePref,
   type TalkMode,
   type NightMode,
@@ -372,8 +374,8 @@ export class AppState {
 
   api: TabletApi | null = null;
   serverAddress = '';
-  rolePageCount = 12;
-  handbookPageCount = 4;
+  rolePageCount = 0;
+  handbookPageCount = 0;
   truthPageCount = 0;
   truthUnlocked = false;
   viewingTruthInHandbook = false;
@@ -383,8 +385,8 @@ export class AppState {
   hasVotedThisPhase = false;
   private lastVotePhaseKey: string | null = null;
 
-  catalog: Catalog = parseCatalog(FIXTURE_CATALOG);
-  book: RoleBook = parseRoleBook(FIXTURE_ROLE_BOOK);
+  catalog: Catalog = emptyCatalog();
+  book: RoleBook = emptyRoleBook();
   ui: TableUi = waitingTableUi();
   messages: PublicMessage[] = [];
   whisperMessages: PrivateMessage[] = [];
@@ -1357,6 +1359,18 @@ export class AppState {
 
     this.serverAddress = trimmed;
     this.showDemoMode = false;
+    this.catalog = emptyCatalog();
+    this.book = emptyRoleBook();
+    this.rolePageCount = 0;
+    this.handbookPageCount = 0;
+    this.truthPageCount = 0;
+    this.truthUnlocked = false;
+    this.viewingTruthInHandbook = false;
+    this.truthPage = 1;
+    this.isAdmin = false;
+    this.speakerAll = false;
+    this.hasVotedThisPhase = false;
+    this.lastVotePhaseKey = null;
     this.page = 1;
     this.handbookPage = 1;
     this.openedPages = 0;
@@ -1430,6 +1444,18 @@ export class AppState {
     if (!preserveAddress) await TabletApi.clearAddress();
     this.myRoleId = null;
     void this.readerNotes.bind(null, null);
+    this.catalog = emptyCatalog();
+    this.book = emptyRoleBook();
+    this.rolePageCount = 0;
+    this.handbookPageCount = 0;
+    this.truthPageCount = 0;
+    this.truthUnlocked = false;
+    this.viewingTruthInHandbook = false;
+    this.truthPage = 1;
+    this.isAdmin = false;
+    this.speakerAll = false;
+    this.hasVotedThisPhase = false;
+    this.lastVotePhaseKey = null;
     this.openedPages = 0;
     this.page = 1;
     this.handbookPage = 1;
