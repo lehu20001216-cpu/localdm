@@ -214,8 +214,9 @@ public sealed class TabletActionsAndVoteTests
             using var anonymous = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             using (var marker = JsonDocument.Parse(await anonymous.GetStringAsync("/tablet/identify", ct)))
             {
-                Assert.Equal(new[] { "app", "version" }, marker.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
+                Assert.Equal(new[] { "app", "hostId", "version" }, marker.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(p => p, StringComparer.Ordinal).ToArray());
                 Assert.Equal("localdm", marker.RootElement.GetProperty("app").GetString());
+                Assert.False(string.IsNullOrWhiteSpace(marker.RootElement.GetProperty("hostId").GetString()));
             }
             Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/tablet/packages", ct)).StatusCode);
             using var client = new HttpClient { BaseAddress = anonymous.BaseAddress };

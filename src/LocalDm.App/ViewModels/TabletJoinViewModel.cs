@@ -25,6 +25,22 @@ namespace LocalDm.App.ViewModels;
 public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
 {
     public const int PreferredPort = 5188;
+    public const int FallbackPortStart = 5188;
+    public const int FallbackPortEnd = 5197;
+
+    internal static IReadOnlyList<int> BuildCandidatePorts(int preferredPort)
+    {
+        var ports = new List<int> { preferredPort };
+        for (var port = FallbackPortStart; port <= FallbackPortEnd; port++)
+        {
+            if (port != preferredPort)
+            {
+                ports.Add(port);
+            }
+        }
+        ports.Add(0);
+        return ports;
+    }
 
     private static int ResolvePreferredPort() =>
         int.TryParse(Environment.GetEnvironmentVariable("LOCALDM_TABLET_PORT"), out var port)
@@ -59,6 +75,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private string? _qrCodeDataUrl;
     private volatile bool _disposed;
     private readonly string? _grantStorePath;
+    private readonly string _hostId;
     private readonly ITabletImageScaler _imageScaler;
     private readonly object _dictationGate = new();
     private DictationRecognizer? _dictationRecognizer;
@@ -82,6 +99,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     {
         _feed = feed;
         _grantStorePath = grantStorePath;
+        _hostId = TabletHostIdentity.LoadOrCreate(string.IsNullOrEmpty(grantStorePath) ? null : Path.GetDirectoryName(grantStorePath));
         _imageScaler = imageScaler ?? new WicTabletImageScaler();
         _webRoot = contentRoot ?? AppContext.BaseDirectory;
         _speech = speech;
@@ -113,6 +131,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         TabletSessions.Changed += RefreshJoined;
     }
 
+    public string HostId => _hostId;
     public RelayCommand ToggleCommand { get; }
     public RelayCommand ClearAdminsCommand { get; }
     public ITabletAdministration? Administration { get; set; }
@@ -326,7 +345,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             WebApplication? started = null;
             var fellBack = false;
             var preferredPort = ResolvePreferredPort();
-            foreach (var port in new[] { preferredPort, 0 })
+            foreach (var port in BuildCandidatePorts(preferredPort))
             {
                 WebApplication? server = null;
                 try
@@ -334,10 +353,11 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     server = TabletWebHost.Create(_content, _feed, ["--urls", $"http://{BindAddress}:{port}"], _webRoot, _speech, ui: _ui, flow: _flow, grantStorePath: _grantStorePath,
                         transcribe: TranscribeAudio, administration: Administration, imageScaler: _imageScaler, whisper: _whisper,
                         audioLibrary: _audioLibrary, recordingCache: _recordingCache,
-                        voteStore: (_feed as CurrentSessionPublicFeedSource)?.VoteStore);
+                        voteStore: (_feed as CurrentSessionPublicFeedSource)?.VoteStore,
+                        hostId: _hostId);
                     await server.StartAsync();
                     started = server;
-                    fellBack = port == 0;
+                    fellBack = port != preferredPort;
                     break;
                 }
                 catch (Exception ex)
@@ -373,6 +393,10 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             foreach (var address in LanAddresses()) { Addresses.Add($"http://{address}:{actualPort}/"); }
             if (Addresses.Count == 0) { Addresses.Add(LocalUrl); }
             SelectedAddress = Addresses[0];
+            if (actualPort != preferredPort)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"端口 {preferredPort} 被占用，已改用 {actualPort}");
+            }
             if (fellBack)
             {
                 ErrorText = $"端口 {preferredPort} 被别的程序占用，已改用 {actualPort}。网址变了：平板需要重新扫码一次。";

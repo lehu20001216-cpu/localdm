@@ -430,19 +430,24 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
   }));
 
   test('自动发现时显示搜索状态与失败恢复方式', withDom(async (container, root) => {
+    mockApp = makeBaseApp({ discoveryStatus: 'probingSaved' });
+    await act(async () => root.render(<ConnectScreen />));
+    expect(container.textContent).toContain('正在找上次连过的电脑');
+
     mockApp = makeBaseApp({ discoveryStatus: 'searching' });
     await act(async () => root.render(<ConnectScreen />));
 
     const submit = container.querySelector<HTMLButtonElement>('[data-testid="connect-submit-btn"]')!;
-    expect(container.textContent).toContain('正在同一局域网查找主持电脑');
+    expect(container.textContent).toContain('正在局域网里找主持电脑');
     expect(submit.disabled).toBe(true);
 
     mockApp = makeBaseApp({ discoveryStatus: 'notFound' });
     await act(async () => root.render(<ConnectScreen />));
 
-    expect(container.textContent).toContain('未找到主持电脑');
-    expect(container.textContent).toContain('扫码或输入地址');
+    expect(container.textContent).toContain('没找到，扫电脑上的二维码或输入房间码');
     expect(submit.disabled).toBe(false);
+    expect(container.querySelector('[data-testid="connect-room-code-input"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="connect-toggle-ip-mode"]')).not.toBeNull();
   }));
 
   test('首次进入原生扫码只请求一次相机权限', withDom(async (container, root) => {

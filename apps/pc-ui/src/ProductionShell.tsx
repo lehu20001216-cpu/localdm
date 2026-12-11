@@ -529,6 +529,19 @@ function p5AddressHost(address: string) {
   catch { return address.replace(/^https?:\/\//, '').replace(/\/$/, '') }
 }
 
+// 房间码假设平板与 PC 在同一 /24 网段（与局域网发现一致）：IPv4 最后一段补齐 3 位 + (端口 - 5188)。
+function formatRoomCode(address: string | null | undefined): string | null {
+  if (!address) return null
+  const hostPort = p5AddressHost(address)
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d+)$/.exec(hostPort)
+  if (!match) return null
+  const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])]
+  if (octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return null
+  const port = Number(match[5])
+  if (!Number.isInteger(port) || port < 5188 || port > 5197) return null
+  return `${String(octets[3]).padStart(3, '0')}${port - 5188}`
+}
+
 function financialSeatNumber(name: string) {
   const numeral = name.match(/[一二三四五六]/)?.[0]
   return ({ '一': '壹', '二': '贰', '三': '叁', '四': '肆', '五': '伍', '六': '陆' } as Record<string, string>)[numeral ?? ''] ?? '·'
@@ -5476,15 +5489,16 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const effortIndex = ['default', 'low', 'medium', 'high', 'xhigh'].indexOf(selectedEffort)
   const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
   const startAction = state.session.actions.find(a => a.command === 'session.start')
-  const pairReady = !!startAction?.enabled
   const pairTotalSeats = state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0
   const seatCount = state.tablet?.joinedRoles.length ?? 0
+  const pairReady = pairTotalSeats > 0 && seatCount >= pairTotalSeats
+  const pairRoomCode = formatRoomCode(pairAddress)
   const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => state.tablet?.roles?.[index]?.label ?? seatRoleName(index))
   const seatDevices = new Map<string, string>()
   for (const device of state.tablet?.devices ?? []) seatDevices.set(device.roleName, device.label)
   const seatHint = pairReady
     ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
-    : '同一个 Wi-Fi，平板扫左边的码'
+    : '同一个 Wi-Fi，平板扫左边的码加入'
 
   const showPauseWorld = effectivePage === 'host' && (shellPaused || pauseRevealing)
   const dimPhase = state.session.phases.find(p => p.isCurrent) ?? state.session.phases[0]
@@ -5592,13 +5606,26 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             )}
 
             {effectivePage === 'library' && (
-              <button
-                type="button"
-                className="pill fy-pill fy-import-top"
-                onClick={() => void run({ command: 'wizard.open', payload: {} })}
-              >
-                导入剧本
-              </button>
+              <>
+                {state.tablet?.running && state.tablet.qrCodeDataUrl && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="pill fy-pill"
+                    data-testid="library-connect-tablet"
+                    onClick={() => setQrOpen(true)}
+                  >
+                    连接平板
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  className="pill fy-pill fy-import-top"
+                  onClick={() => void run({ command: 'wizard.open', payload: {} })}
+                >
+                  导入剧本
+                </button>
+              </>
             )}
 
             {effectivePage === 'wizard' && (
@@ -5779,11 +5806,19 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     <TabletQrCard tablet={{ ...state.tablet, selectedAddress: pairAddress }} size={212} />
                     <P5QrGrid address={pairAddress} />
                   </div>
-                  <div className="fy-pair-url url" data-testid="pairing-url">
-                    <code data-testid="pairing-url-value">http://{p5AddressHost(pairAddress)}</code>
-                    <button type="button" className={'fy-pair-copy copy' + (qrCopied ? ' ok' : '')} data-testid="pairing-copy" onClick={copyTabletLink}>
-                      {qrCopied ? '已复制' : '复制'}
-                    </button>
+                  <div className="fy-pair-addr-row">
+                    {pairRoomCode && (
+                      <div className="fy-pair-room-code" data-testid="pairing-room-code" aria-label={`房间码 ${pairRoomCode}`}>
+                        <span className="fy-pair-room-label">房间码</span>
+                        <strong className="fy-pair-room-digits">{pairRoomCode}</strong>
+                      </div>
+                    )}
+                    <div className="fy-pair-url url" data-testid="pairing-url">
+                      <code data-testid="pairing-url-value">http://{p5AddressHost(pairAddress)}</code>
+                      <button type="button" className={'fy-pair-copy copy' + (qrCopied ? ' ok' : '')} data-testid="pairing-copy" onClick={copyTabletLink}>
+                        {qrCopied ? '已复制' : '复制'}
+                      </button>
+                    </div>
                   </div>
                   {pairView === 'address'
                     ? <div className="fy-pair-qrhint qrhint" data-testid="pairing-qr-hint">同一个局域网，平板扫上方二维码</div>
@@ -5840,7 +5875,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         )
                       })}
                     </div>
-                    <Button className={'fy-pair-start go' + (pairReady ? ' is-ready ready' : '')} variant="default" data-testid="pairing-cta" disabled={!pairReady || !startAction?.enabled} onClick={() => {
+                    <Button className={'fy-pair-start go' + (startAction?.enabled ? ' is-ready ready' : '')} variant="default" data-testid="pairing-cta" disabled={!startAction?.enabled} onClick={() => {
                       if (startAction && isEmptyCommand(startAction.command)) {
                         void run({ command: 'session.start', payload: {} }).then(accepted => {
                           if (accepted) setQrOpen(false)

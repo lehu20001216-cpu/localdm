@@ -59,7 +59,7 @@ import { PencilKitBridge } from './nativeBridge';
 import { ReaderNotes } from './readerNotes';
 import { getPref, setPref } from './storage';
 import { captureTaskIdentity, isTaskIdentityCurrent } from './taskIdentity';
-import { findLocalDm } from './discovery';
+import { findLocalDm, probeIdentify, type ProbeFetch } from './discovery';
 
 export interface ImageSourceDesc {
   kind: 'uri' | 'fake' | 'unavailable';
@@ -1282,10 +1282,19 @@ export class AppState {
     }
   };
 
-  discoveryStatus: 'idle' | 'searching' | 'notFound' = 'idle';
+  discoveryStatus: 'idle' | 'probingSaved' | 'searching' | 'notFound' = 'idle';
+  private activeAutoConnectAbort: AbortController | null = null;
+  private pendingHostId: string | null = null;
 
   async autoConnect(discover: typeof findLocalDm = findLocalDm): Promise<void> {
     const initialToken = this.connectToken;
+    this.activeAutoConnectAbort?.abort();
+    const autoAbort = new AbortController();
+    this.activeAutoConnectAbort = autoAbort;
+    const probeFetch: ProbeFetch | undefined = this.fetchFactory
+      ? (this.fetchFactory() as unknown as ProbeFetch)
+      : undefined;
+
     let silProxyHost: string | null = null;
     let queryServer: string | null = null;
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -1318,38 +1327,101 @@ export class AppState {
       } catch {
         // ignore URL/probe errors
       }
-      if (initialToken !== this.connectToken) return;
+      if (initialToken !== this.connectToken || autoAbort.signal.aborted) return;
     }
 
-    const explicitOrProxy = queryServer ?? (await TabletApi.savedAddress()) ?? silProxyHost;
-    if (initialToken !== this.connectToken) return;
-    if (explicitOrProxy) {
-      const pending = this.connect(explicitOrProxy);
-      const attemptToken = this.connectToken;
-      await pending;
-      if (attemptToken !== this.connectToken || this.online) return;
-      await this.disconnect(true);
+    if (silProxyHost) {
+      await this.connect(silProxyHost);
+      return;
     }
+    if (queryServer) {
+      const info = await probeIdentify(queryServer, probeFetch, 3000, autoAbort.signal);
+      if (initialToken !== this.connectToken || autoAbort.signal.aborted) return;
+      if (info) {
+        await this.connect(queryServer, info.hostId);
+        return;
+      }
+    }
+
+    const [savedAddress, savedHostId] = await Promise.all([
+      TabletApi.savedAddress(),
+      TabletApi.savedHostId(),
+    ]);
+    if (initialToken !== this.connectToken || autoAbort.signal.aborted) return;
+
     const scanToken = this.connectToken;
-    this.discoveryStatus = 'searching';
+    let winner: { address: string; hostId?: string | null } | null = null;
+    let discoverDone = false;
+
+    this.discoveryStatus = savedAddress ? 'probingSaved' : 'searching';
     this.notify();
-    let address: string | null = null;
-    try { address = await discover(() => scanToken !== this.connectToken); } catch { /* QR fallback */ }
+
+    const probeSavedPromise = (async () => {
+      if (!savedAddress) return;
+      const info = await probeIdentify(savedAddress, probeFetch, 3000, autoAbort.signal);
+      if (scanToken !== this.connectToken || autoAbort.signal.aborted || winner) return;
+      const hostMatches = !savedHostId || info?.hostId === savedHostId;
+      if (info && hostMatches) {
+        winner = { address: savedAddress, hostId: info.hostId };
+        autoAbort.abort();
+        return;
+      }
+      // 旧地址超时、不可达或 hostId 不匹配：标记旧地址过期，保留 hostId 以便发现时优先认出同一台电脑。
+      await TabletApi.clearAddress();
+      if (scanToken === this.connectToken && !winner && !discoverDone && this.discoveryStatus === 'probingSaved') {
+        this.discoveryStatus = 'searching';
+        this.notify();
+      }
+    })();
+
+    const discoverPromise = (async () => {
+      let address: string | null = null;
+      try {
+        address = await discover(
+          () => scanToken !== this.connectToken || autoAbort.signal.aborted || winner !== null,
+          undefined,
+          undefined,
+          undefined,
+          savedHostId,
+        );
+      } catch { /* QR fallback */ }
+      discoverDone = true;
+      if (address && scanToken === this.connectToken && !autoAbort.signal.aborted && !winner) {
+        winner = { address };
+        autoAbort.abort();
+      }
+    })();
+
+    // 并行等待：任一方先命中即立刻 abort 另一方并进入连接；只有双方都结束且无命中才报 notFound。
+    await Promise.race([
+      Promise.all([probeSavedPromise, discoverPromise]),
+      new Promise<void>(resolve => {
+        const check = () => {
+          if (winner || autoAbort.signal.aborted) resolve();
+        };
+        autoAbort.signal.addEventListener('abort', check, { once: true });
+      }),
+    ]);
+
+    if (this.activeAutoConnectAbort === autoAbort) {
+      this.activeAutoConnectAbort = null;
+    }
     if (scanToken !== this.connectToken) return;
-    if (address) {
-      const pending = this.connect(address);
-      const attemptToken = this.connectToken;
-      await pending;
-      if (attemptToken !== this.connectToken || this.online) return;
-      await this.disconnect(true);
+    const picked = winner as { address: string; hostId?: string | null } | null;
+    if (picked) {
+      await this.connect(picked.address, picked.hostId);
+      return;
     }
     this.discoveryStatus = 'notFound';
     this.notify();
   }
 
-  async connect(address: string): Promise<void> {
+  async connect(address: string, knownHostId?: string | null): Promise<void> {
     const trimmed = AppState.normalizeAddress(address);
     if (!trimmed) return;
+    this.activeAutoConnectAbort?.abort();
+    this.activeAutoConnectAbort = null;
+    this.pendingHostId = knownHostId ?? null;
     const token = ++this.connectToken;
     this.discoveryStatus = 'idle';
     this._readerAuthorizationPending = false;
@@ -1436,6 +1508,9 @@ export class AppState {
   }
 
   async disconnect(preserveAddress = false): Promise<void> {
+    this.activeAutoConnectAbort?.abort();
+    this.activeAutoConnectAbort = null;
+    this.pendingHostId = null;
     this.liveEvents?.close();
     this.liveEvents = null;
     this.sseConnected = false;
@@ -1481,6 +1556,8 @@ export class AppState {
   }
 
   dispose(): void {
+    this.activeAutoConnectAbort?.abort();
+    this.activeAutoConnectAbort = null;
     this.liveEvents?.close();
     this.liveEvents = null;
     this.sseConnected = false;
@@ -1738,6 +1815,17 @@ export class AppState {
         this._connectionHealth = 'online';
         if (recoveredFromOffline) {
           void TabletApi.saveAddress(this.serverAddress);
+          if (this.pendingHostId) {
+            void TabletApi.saveHostId(this.pendingHostId);
+          } else {
+            void api.json<{ hostId?: unknown }>('/tablet/identify', { timeoutMs: 2000 })
+              .then((res) => {
+                if (res.status === 'ok' && typeof res.data?.hostId === 'string' && res.data.hostId.trim()) {
+                  void TabletApi.saveHostId(res.data.hostId.trim());
+                }
+              })
+              .catch(() => {});
+          }
         }
       }
       if (this.stage === 'inGame') {

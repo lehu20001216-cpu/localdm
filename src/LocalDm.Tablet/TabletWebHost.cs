@@ -38,7 +38,8 @@ public static partial class TabletWebHost
         ITabletWhisper? whisper = null,
         ITabletAudioLibrary? audioLibrary = null,
         TabletRecordingCache? recordingCache = null,
-        ITabletVoteStore? voteStore = null)
+        ITabletVoteStore? voteStore = null,
+        string? hostId = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -187,11 +188,16 @@ public static partial class TabletWebHost
             }
             await next(context);
         });
+        var resolvedHostId = string.IsNullOrWhiteSpace(hostId)
+            ? TabletHostIdentity.LoadOrCreate(string.IsNullOrEmpty(grantStorePath) ? null : Path.GetDirectoryName(grantStorePath))
+            : hostId.Trim();
         // Public discovery marker only; it does not authenticate the computer identity.
+        // hostId is a non-secret random identifier used only to distinguish host computers.
         app.MapGet("/tablet/identify", () => Results.Json(new
         {
             app = "localdm",
-            version = typeof(TabletWebHost).Assembly.GetName().Version?.ToString() ?? "unknown"
+            version = typeof(TabletWebHost).Assembly.GetName().Version?.ToString() ?? "unknown",
+            hostId = resolvedHostId,
         }));
 
         // 零锁、零磁盘 I/O 的控制面健康探针：供平板 Failure Detector 在波动时秒级核验主机存活。

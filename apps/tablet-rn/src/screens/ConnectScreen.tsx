@@ -29,6 +29,7 @@ import { SegmentedControl } from '../components/SegmentedControl';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { AppState } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
+import { decodeRoomCode, localIp } from '../data/discovery';
 import { useAppReducedMotion } from '../theme/motion';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
@@ -102,6 +103,9 @@ export function ConnectScreen({
     (permission != null && !permission.granted && !permission.canAskAgain);
 
   const [mode, setMode] = useState<ConnectMode>(() => (cameraDenied ? 'nocam' : isWeb ? 'manual' : 'scan'));
+  const [inputKind, setInputKind] = useState<'roomCode' | 'ip'>('roomCode');
+  const [roomCode, setRoomCode] = useState('');
+  const [roomCodeError, setRoomCodeError] = useState<string | null>(null);
   const [qrLocked, setQrLocked] = useState<boolean>(false);
   const [okAddress, setOkAddress] = useState<string | null>(null);
   const [segs, setSegs] = useState<string[]>(['', '', '', '', '']);
@@ -121,6 +125,7 @@ export function ConnectScreen({
   }, [app.showDemoMode, cameraDenied, forceCameraUnavailable, isWeb, mode, permission, requestPermission]);
 
   const inputRefs = useRef<Array<React.ComponentRef<typeof TextInput> | null>>([null, null, null, null, null]);
+  const roomCodeInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const titleTapCountRef = useRef<{ count: number; ts: number }>({ count: 0, ts: 0 });
 
   const showCamera =
@@ -130,8 +135,8 @@ export function ConnectScreen({
     permission?.granted === true;
 
   const allFilled = useMemo(
-    () => segs.every((s) => s.trim().length > 0),
-    [segs],
+    () => (inputKind === 'roomCode' ? roomCode.trim().length === 4 : segs.every((s) => s.trim().length > 0)),
+    [inputKind, roomCode, segs],
   );
 
   // 取景框动效全部照设计稿搬（`#t1s1 .vf` 那一组规则）：
@@ -202,14 +207,21 @@ export function ConnectScreen({
       setMode(nextMode);
       setQrLocked(false);
       setOkAddress(null);
+      setRoomCodeError(null);
       if (nextMode === 'manual') {
         setSegs(['', '', '', '', '']);
+        setRoomCode('');
         setFocusedIdx(null);
       } else if (nextMode === 'nocam') {
-        const targetIdx = segs.findIndex((s) => !s.trim());
-        const focusTarget = targetIdx >= 0 ? targetIdx : 0;
-        setFocusedIdx(focusTarget);
-        setTimeout(() => (inputRefs.current[focusTarget] as { focus?: () => void } | null)?.focus?.(), 40);
+        if (inputKind === 'roomCode') {
+          setFocusedIdx(0);
+          setTimeout(() => (roomCodeInputRef.current as { focus?: () => void } | null)?.focus?.(), 40);
+        } else {
+          const targetIdx = segs.findIndex((s) => !s.trim());
+          const focusTarget = targetIdx >= 0 ? targetIdx : 0;
+          setFocusedIdx(focusTarget);
+          setTimeout(() => (inputRefs.current[focusTarget] as { focus?: () => void } | null)?.focus?.(), 40);
+        }
       } else {
         setFocusedIdx(null);
       }
@@ -217,7 +229,7 @@ export function ConnectScreen({
         void requestPermission();
       }
     },
-    [forceCameraUnavailable, isWeb, permission, requestPermission, segs],
+    [forceCameraUnavailable, inputKind, isWeb, permission, requestPermission, segs],
   );
 
   const handleSegmentChange = (idx: number, raw: string) => {
@@ -248,19 +260,36 @@ export function ConnectScreen({
 
   const handleManualConnect = async () => {
     if (busy) return;
+    const isSearching = app.discoveryStatus === 'searching' || app.discoveryStatus === 'probingSaved';
     if (!allFilled) {
-      if (!app.showDemoMode && app.discoveryStatus !== 'searching') {
+      if (!app.showDemoMode && !isSearching) {
         playSfx('tap');
         void app.autoConnect();
       }
       return;
     }
-    const composed = `${segs[0]}.${segs[1]}.${segs[2]}.${segs[3]}:${segs[4]}`;
-    const normalized = AppState.normalizeAddress(composed);
-    if (!normalized) return;
+
+    let normalized: string | null = null;
+    let hostOnly = '';
+    if (inputKind === 'roomCode') {
+      setRoomCodeError(null);
+      let ip = '';
+      try { ip = await localIp(); } catch { ip = ''; }
+      const decoded = decodeRoomCode(roomCode, ip);
+      if (!decoded) {
+        setRoomCodeError('房间码无效或未连上 Wi-Fi，请改用 IP 地址');
+        return;
+      }
+      normalized = decoded;
+      hostOnly = decoded.split(':')[0] || decoded;
+    } else {
+      const composed = `${segs[0]}.${segs[1]}.${segs[2]}.${segs[3]}:${segs[4]}`;
+      normalized = AppState.normalizeAddress(composed);
+      if (!normalized) return;
+      hostOnly = `${segs[0]}.${segs[1]}.${segs[2]}.${segs[3]}`;
+    }
 
     playSfx('done');
-    const hostOnly = `${segs[0]}.${segs[1]}.${segs[2]}.${segs[3]}`;
     setOkAddress(hostOnly);
     setFocusedIdx(null);
     if (app.showDemoMode) return;
@@ -304,7 +333,7 @@ export function ConnectScreen({
       };
 
   const rawPanelTop = isPortrait
-    ? Math.max(vfTop + vfSize + 24, Math.round(stageOffY + 654))
+    ? Math.max(vfTop + vfSize + 40, Math.round(stageOffY + 654))
     : Math.max(topPad + 56, Math.round(stageOffY + 256));
   const panelHeightEst = isPortrait ? 270 : 210;
   const panelTop =
@@ -344,12 +373,14 @@ export function ConnectScreen({
 
   const cornerBorderColor = palette.brass;
   const okText = okAddress ? `已连上 ${okAddress}` : '已连上 192.168.1.20';
-  const isDiscovering = app.discoveryStatus === 'searching';
-  const discoveryFeedback = isDiscovering
-    ? '正在同一局域网查找主持电脑…'
-    : app.discoveryStatus === 'notFound'
-      ? '未找到主持电脑。请确认双方在同一 Wi-Fi，或扫码或输入地址。'
-      : '';
+  const isDiscovering = app.discoveryStatus === 'searching' || app.discoveryStatus === 'probingSaved';
+  const discoveryFeedback = app.discoveryStatus === 'probingSaved'
+    ? '正在找上次连过的电脑'
+    : app.discoveryStatus === 'searching'
+      ? '正在局域网里找主持电脑'
+      : app.discoveryStatus === 'notFound'
+        ? '没找到，扫电脑上的二维码或输入房间码'
+        : '';
 
   return (
     <View style={styles.root}>
@@ -496,7 +527,28 @@ export function ConnectScreen({
         ) : null}
       </GlassSurface>
 
-      {/* 右 / 下：分段 IP + 端口输入面板 */}
+      {/* 扫码区下方单行状态 */}
+      {discoveryFeedback ? (
+        <Text
+          testID="connect-discovery-feedback"
+          accessibilityRole="status"
+          numberOfLines={1}
+          style={[
+            styles.vfStatus,
+            {
+              left: vfStyle.left,
+              top: vfTop + vfSize + 10,
+              width: vfSize,
+              color: palette.ink2,
+              fontFamily: FONT.sans,
+            },
+          ]}
+        >
+          {discoveryFeedback}
+        </Text>
+      ) : null}
+
+      {/* 右 / 下：房间码或分段 IP + 端口输入面板 */}
       <Animated.View testID="connect-panel" style={[styles.cpanel, panelStyle, cpanelLiftStyle]}>
         <Pressable
           accessibilityLabel="连上主持电脑"
@@ -540,6 +592,47 @@ export function ConnectScreen({
             isPortrait ? styles.ipwrapPortrait : styles.ipwrapLandscape,
           ]}
         >
+          {inputKind === 'roomCode' ? (
+            <View style={styles.roomCodeRow}>
+              <TextInput
+                ref={roomCodeInputRef}
+                testID="connect-room-code-input"
+                value={roomCode}
+                onChangeText={(txt) => {
+                  setRoomCodeError(null);
+                  setRoomCode(txt.replace(/\D/g, '').slice(0, 4));
+                }}
+                onFocus={() => setFocusedIdx(0)}
+                onBlur={() => setFocusedIdx(null)}
+                placeholder="0000"
+                placeholderTextColor={
+                  palette.isDark ? designAlpha(COLORS.night.ink, 0.34) : designAlpha(APP_COLORS.tint362024, 0.34)
+                }
+                keyboardType="number-pad"
+                maxLength={4}
+                accessibilityLabel="4 位房间码"
+                style={[
+                  styles.roomCodeInput,
+                  {
+                    color: palette.ink,
+                    fontFamily: FONT.serif,
+                    borderColor: focusedIdx === 0 ? palette.brass : designAlpha(palette.ink, 0.12),
+                    backgroundColor: focusedIdx === 0
+                      ? designAlpha(palette.brass, 0.08)
+                      : designAlpha(palette.ink, 0.06),
+                  },
+                  focusedIdx === 0 && isWeb
+                    ? ({
+                        outlineStyle: 'none',
+                        boxShadow: `0 0 0 3px ${designAlpha(palette.brass, 0.22)}`,
+                      } as unknown as Record<string, unknown>)
+                    : isWeb
+                      ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>)
+                      : {},
+                ]}
+              />
+            </View>
+          ) : (
           <View style={styles.iprow}>
             {segs.map((val, idx) => {
               const isPort = idx === 4;
@@ -595,13 +688,14 @@ export function ConnectScreen({
               );
             })}
           </View>
+          )}
 
           <Pressable
             testID="connect-submit-btn"
             accessibilityRole="button"
             accessibilityLabel={allFilled ? '连接主持电脑' : '自动发现并连接主持电脑'}
-            accessibilityState={{ disabled: busy || isDiscovering }}
-            disabled={busy || isDiscovering}
+            accessibilityState={{ disabled: busy || (!allFilled && isDiscovering) }}
+            disabled={busy || (!allFilled && isDiscovering)}
             hitSlop={{ top: 3, bottom: 3, left: 4, right: 4 }}
             onPress={() => void handleManualConnect()}
             style={({ pressed }) => [
@@ -628,19 +722,36 @@ export function ConnectScreen({
                 },
               ]}
             >
-              {isDiscovering ? '搜索中…' : '连接'}
+              {!allFilled && isDiscovering ? '搜索中…' : '连接'}
             </Text>
           </Pressable>
-          {discoveryFeedback ? (
+        </GlassSurface>
+
+        <View style={[styles.modeSwitchRow, isPortrait ? styles.modeSwitchRowPortrait : null]}>
+          <Pressable
+            testID="connect-toggle-ip-mode"
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => {
+              setRoomCodeError(null);
+              setFocusedIdx(null);
+              setInputKind((cur) => (cur === 'roomCode' ? 'ip' : 'roomCode'));
+            }}
+          >
+            <Text style={[styles.modeSwitchText, { color: palette.ink3, fontFamily: FONT.sans }]}>
+              {inputKind === 'roomCode' ? '改用 IP 地址' : '改用房间码'}
+            </Text>
+          </Pressable>
+          {roomCodeError ? (
             <Text
-              testID="connect-discovery-feedback"
-              accessibilityRole="status"
-              style={[styles.discoveryFeedback, { color: palette.ink2, fontFamily: FONT.sans, textAlign: isPortrait ? 'center' : 'left' }]}
+              testID="connect-room-code-error"
+              accessibilityRole="alert"
+              style={[styles.roomCodeError, { color: palette.brass, fontFamily: FONT.sans }]}
             >
-              {discoveryFeedback}
+              {roomCodeError}
             </Text>
           ) : null}
-        </GlassSurface>
+        </View>
 
         <MotionView
           pointerEvents={okAddress ? 'auto' : 'none'}
@@ -835,10 +946,45 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  discoveryFeedback: {
-    marginTop: 10,
+  vfStatus: {
+    position: 'absolute',
+    textAlign: 'center',
     fontSize: 13,
     lineHeight: 20,
+    zIndex: 6,
+  },
+  roomCodeRow: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roomCodeInput: {
+    width: 148,
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    textAlign: 'center',
+    fontSize: 22,
+    fontWeight: '600',
+    letterSpacing: 6,
+    paddingHorizontal: 10,
+  },
+  modeSwitchRow: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  modeSwitchRowPortrait: {
+    justifyContent: 'center',
+  },
+  modeSwitchText: {
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  roomCodeError: {
+    fontSize: 12,
+    lineHeight: 18,
   },
   okPillWrap: {
     marginTop: 20,

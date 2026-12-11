@@ -153,6 +153,7 @@ function newRandomHex(length: number): string {
 let memoryDevice: string | null = null;
 let memorySecret: string | null = null;
 let memoryAddress: string | null = null;
+let memoryHostId: string | null = null;
 let lastRecordingSequence = 0;
 let recordingSequenceQueue: Promise<void> = Promise.resolve();
 
@@ -277,6 +278,21 @@ export class TabletApi implements TabletSubmissionClient {
     await removeSecurePref('address');
   }
 
+  static async savedHostId(): Promise<string | null> {
+    const saved = await getSecurePref('host_id');
+    return saved ?? memoryHostId;
+  }
+
+  static async saveHostId(hostId: string): Promise<void> {
+    memoryHostId = hostId;
+    await setSecurePref('host_id', hostId);
+  }
+
+  static async clearHostId(): Promise<void> {
+    memoryHostId = null;
+    await removeSecurePref('host_id');
+  }
+
   private static webDevProxyOrigin: string | null = null;
 
   static enableWebDevProxyOrigin(origin: string): void {
@@ -298,6 +314,7 @@ export class TabletApi implements TabletSubmissionClient {
     memoryDevice = null;
     memorySecret = null;
     memoryAddress = null;
+    memoryHostId = null;
     TabletApi.webDevProxyOrigin = null;
   }
 
