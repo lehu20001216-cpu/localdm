@@ -12,6 +12,9 @@ import {
 import { cardImageSource, pageImageSource } from '../src/data/pageImages';
 import { NodeFsReaderCacheStorage, nodeSha256Hex } from './helpers/nodeStorage';
 
+// These tests exercise persisted bytes and reconnect, not native image prefetch.
+jest.mock('expo-image', () => ({ Image: {} }));
+
 function res(body: unknown, status = 200, contentType = 'application/json', contentLength?: number): HttpResponseLike {
   if (body instanceof Uint8Array) {
     const len = contentLength ?? body.byteLength;

@@ -57,6 +57,8 @@ export class ReaderNotes {
   highlightedBlockId: string | null = null;
   activeNoteEntryId: string | null = null;
   flashRimTick = 0;
+  clearRevision = 0;
+  lastClearedPage: number | null = null;
   notebookVisible = false;
 
   subscribe(listener: () => void): () => void {
@@ -415,6 +417,8 @@ export class ReaderNotes {
   clearPageStrokes(page: number): void {
     this.byPage.delete(page);
     this.redoByPage.delete(page);
+    this.clearRevision += 1;
+    this.lastClearedPage = page;
     this.notify();
     this.savePage(page);
   }

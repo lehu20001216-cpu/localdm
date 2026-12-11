@@ -93,7 +93,7 @@ public sealed class CompositeModelGateway : IMagpieGateway, IDisposable
         async Task<CliCapabilityReport> Probe(ModelProvider provider, NativeCliGatewayBase gateway)
         {
             if (!entries.Any(e => e.Provider == provider && e.Availability != ModelAvailability.Unavailable))
-                return new(null, false, [], false);
+                return new(null, null, null, false);
             return await gateway.DiscoverCapabilitiesAsync(cancellationToken);
         }
         var claude = Probe(ModelProvider.ClaudeNative, _claude);

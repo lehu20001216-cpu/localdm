@@ -58,6 +58,24 @@ public sealed class ScriptImportServiceTests : IDisposable
     }
 
     [Fact]
+    public void Scan_disambiguates_identically_named_subfolders_using_their_parent_paths()
+    {
+        var story = Path.Combine(_root, "同名目录合成剧本");
+        WritePage(story, "组织者手册/张三/01.jpg");
+        WritePage(story, "角色本/张三/01.jpg");
+        WritePage(story, "线索卡牌/张三/01.jpg");
+
+        var scan = NewService(new FakeExtractor()).Scan(story);
+
+        Assert.Equal(3, scan.Groups.Count);
+        Assert.Equal(ScriptGroupKind.Organizer, scan.Groups.Single(group => group.RelativePath.StartsWith("组织者手册/", StringComparison.Ordinal)).Kind);
+        Assert.Equal(ScriptGroupKind.Role, scan.Groups.Single(group => group.RelativePath.StartsWith("角色本/", StringComparison.Ordinal)).Kind);
+        Assert.Equal(ScriptGroupKind.Material, scan.Groups.Single(group => group.RelativePath.StartsWith("线索卡牌/", StringComparison.Ordinal)).Kind);
+        Assert.NotEqual(scan.Groups[0].Name, scan.Groups[1].Name);
+        Assert.DoesNotContain(ScriptScanResult.OrganizerGroupMissing, scan.Issues);
+    }
+
+    [Fact]
     public async Task Tool_errors_and_blank_files_are_reported_separately()
     {
         var story = NewStory(rolePages: 2, materialPages: 1);

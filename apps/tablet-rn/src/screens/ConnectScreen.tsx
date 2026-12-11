@@ -3,6 +3,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -95,6 +96,7 @@ export function ConnectScreen({
   const stageOffY = insets.top + Math.max(0, (safeH - baseH) / 2);
 
   const [permission, requestPermission] = useCameraPermissions();
+  const initialScanPermissionRequested = useRef(false);
   const cameraDenied =
     forceCameraUnavailable ||
     (permission != null && !permission.granted && !permission.canAskAgain);
@@ -106,6 +108,17 @@ export function ConnectScreen({
   const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
   const [poppedIdx, setPoppedIdx] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (cameraDenied) {
+      setMode('nocam');
+      return;
+    }
+    if (isWeb || forceCameraUnavailable || app.showDemoMode || mode !== 'scan' || !permission || permission.granted ||
+      !permission.canAskAgain || initialScanPermissionRequested.current) return;
+    initialScanPermissionRequested.current = true;
+    void requestPermission();
+  }, [app.showDemoMode, cameraDenied, forceCameraUnavailable, isWeb, mode, permission, requestPermission]);
 
   const inputRefs = useRef<Array<React.ComponentRef<typeof TextInput> | null>>([null, null, null, null, null]);
   const titleTapCountRef = useRef<{ count: number; ts: number }>({ count: 0, ts: 0 });
@@ -331,6 +344,12 @@ export function ConnectScreen({
 
   const cornerBorderColor = palette.brass;
   const okText = okAddress ? `已连上 ${okAddress}` : '已连上 192.168.1.20';
+  const isDiscovering = app.discoveryStatus === 'searching';
+  const discoveryFeedback = isDiscovering
+    ? '正在同一局域网查找主持电脑…'
+    : app.discoveryStatus === 'notFound'
+      ? '未找到主持电脑。请确认双方在同一 Wi-Fi，或扫码或输入地址。'
+      : '';
 
   return (
     <View style={styles.root}>
@@ -468,6 +487,11 @@ export function ConnectScreen({
             <Text style={[styles.nocamText, { color: palette.ink2, fontFamily: FONT.sans }]}>
               相机不可用
             </Text>
+            {!forceCameraUnavailable && permission && !permission.granted && !permission.canAskAgain ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="打开相机设置" hitSlop={12} onPress={() => void Linking.openSettings()}>
+                <Text style={[styles.nocamText, { color: palette.brass, fontFamily: FONT.sans }]}>打开系统设置</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
       </GlassSurface>
@@ -575,7 +599,8 @@ export function ConnectScreen({
             testID="connect-submit-btn"
             accessibilityRole="button"
             accessibilityLabel={allFilled ? '连接主持电脑' : '自动发现并连接主持电脑'}
-            accessibilityState={{ disabled: busy }}
+            accessibilityState={{ disabled: busy || isDiscovering }}
+            disabled={busy || isDiscovering}
             hitSlop={{ top: 3, bottom: 3, left: 4, right: 4 }}
             onPress={() => void handleManualConnect()}
             style={({ pressed }) => [
@@ -602,9 +627,18 @@ export function ConnectScreen({
                 },
               ]}
             >
-              连接
+              {isDiscovering ? '搜索中…' : '连接'}
             </Text>
           </Pressable>
+          {discoveryFeedback ? (
+            <Text
+              testID="connect-discovery-feedback"
+              accessibilityRole="status"
+              style={[styles.discoveryFeedback, { color: palette.ink2, fontFamily: FONT.sans, textAlign: isPortrait ? 'center' : 'left' }]}
+            >
+              {discoveryFeedback}
+            </Text>
+          ) : null}
         </GlassSurface>
 
         <MotionView
@@ -799,6 +833,11 @@ const styles = StyleSheet.create({
   connBtnText: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  discoveryFeedback: {
+    marginTop: 10,
+    fontSize: 13,
+    lineHeight: 20,
   },
   okPillWrap: {
     marginTop: 20,

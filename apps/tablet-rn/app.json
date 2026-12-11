@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "本局主持 · 平板端",
+    "name": "绘合 Paletale",
     "slug": "localdm-tablet",
     "scheme": "localdm",
     "version": "1.0.0",
@@ -12,6 +12,8 @@
       "resizeMode": "contain"
     },
     "ios": {
+      "icon": "../tablet/design/logo.png",
+      "buildNumber": "2",
       "supportsTablet": true,
       "requireFullScreen": true,
       "bundleIdentifier": "com.localdm.tablet",

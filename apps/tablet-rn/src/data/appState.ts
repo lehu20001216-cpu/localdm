@@ -597,8 +597,6 @@ export class AppState {
   pendingToast: string | null = null;
   claiming = false;
   showDemoMode = false;
-  parityOfflineStrip = false;
-  parityPageCleared = false;
 
   // UI 抽屉开关状态
   readingSheetOpen = false;

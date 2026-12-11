@@ -69,8 +69,8 @@ public sealed class DashScopeCosyVoiceTests
         Assert.Equal("sk-test", transport.ApiKey);
         Assert.Equal(3, transport.Sent.Count);
         Assert.Equal("run-task", JsonField(transport.Sent[0], "header", "action"));
-        Assert.Equal("cosyvoice-v3-flash", JsonField(transport.Sent[0], "payload", "model"));
-        Assert.Equal("longanyang", JsonField(transport.Sent[0], "payload", "parameters", "voice"));
+        Assert.Equal("cosyvoice-v3.5-plus", JsonField(transport.Sent[0], "payload", "model"));
+        Assert.Equal(DashScopeCosyVoiceOptions.DefaultVoice, JsonField(transport.Sent[0], "payload", "parameters", "voice"));
         Assert.Equal("pcm", JsonField(transport.Sent[0], "payload", "parameters", "format"));
         Assert.Equal("22050", JsonField(transport.Sent[0], "payload", "parameters", "sample_rate"));
         Assert.Equal("continue-task", JsonField(transport.Sent[1], "header", "action"));
@@ -89,7 +89,7 @@ public sealed class DashScopeCosyVoiceTests
     public async Task Instruction_from_bracket_hint_becomes_official_template_on_v3_instruct_voice()
     {
         var transport = Transport(Started(), Audio(1), Finished());
-        using var synth = new DashScopeCosyVoiceSynthesizer("sk-test", Options(), () => transport);
+        using var synth = new DashScopeCosyVoiceSynthesizer("sk-test", Options("cosyvoice-v3-flash", "longanyang"), () => transport);
 
         var script = TtsSpokenText.Split("（恐惧）你终于来了。");
         await synth.SynthesizeAsync(
@@ -330,9 +330,9 @@ public sealed class DashScopeCosyVoiceTests
             });
 
         tts.ConfigureCloudVoice(Options(), "sk-test", () => new FailingTransport());
-        Assert.Contains(tts.GetChineseVoices(), v => v.Name == DashScopeVoiceCatalog.ForVoice("longanyang"));
+        Assert.Contains(tts.GetChineseVoices(), v => v.Name == DashScopeVoiceCatalog.ForVoice(DashScopeCosyVoiceOptions.DefaultVoice));
 
-        await using var stream = tts.BeginStream(DashScopeVoiceCatalog.ForVoice("longanyang"));
+        await using var stream = tts.BeginStream(DashScopeVoiceCatalog.ForVoice(DashScopeCosyVoiceOptions.DefaultVoice));
         await stream.EnqueueSentenceAsync("（低沉）测试一句。", ct);
         await stream.CompleteAsync(ct);
 

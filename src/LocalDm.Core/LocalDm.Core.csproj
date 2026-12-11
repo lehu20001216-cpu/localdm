@@ -5,4 +5,8 @@
     <RootNamespace>LocalDm.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="NSec.Cryptography" />
+  </ItemGroup>
+
 </Project>

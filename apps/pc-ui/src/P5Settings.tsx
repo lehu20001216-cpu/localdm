@@ -522,24 +522,26 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
   function runDiagnostics() {
     if (checking) return
     const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const checkMineruExecutable = () => {
+      const currentSetup = latestInputRef.current.setup
+      const available = currentSetup.mineruAvailable ?? !!currentSetup.mineruExecutable
+      const source = currentSetup.mineruExecutable ? '自定义路径' : '默认路径'
+      return available
+        ? { ok: true, detail: `MinerU ${source}可用；导入仍检查版本、专用目录和遥测` }
+        : { ok: false, detail: currentSetup.mineruExecutable ? '指定路径下未找到 MinerU' : '默认位置未找到 MinerU；可指定文档工具路径' }
+    }
     const rows = [
       {
         name: 'OCR 文字识别',
         description: '扫描件与图片剧本提取',
         runCheck: async () => true,
-        evaluate: () => {
-          const currentSetup = latestInputRef.current.setup
-          return { ok: !!currentSetup.ocrPythonPath, detail: currentSetup.ocrPythonPath ? '解释器路径已配置' : '未指定 OCR 解释器' }
-        },
+        evaluate: checkMineruExecutable,
       },
       {
         name: 'PDF 解析',
         description: '页码拆分与版面读取',
         runCheck: async () => true,
-        evaluate: () => {
-          const currentSetup = latestInputRef.current.setup
-          return { ok: !!currentSetup.mineruExecutable, detail: currentSetup.mineruExecutable ? '文档工具路径已配置' : '未指定文档工具' }
-        },
+        evaluate: checkMineruExecutable,
       },
       {
         name: '语音合成',
@@ -808,6 +810,12 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
                     <button type="button" data-testid="diagnostics-clear-mineru" disabled={setup.busy} onClick={() => void run({ command: 'settings.clear-mineru', payload: {} })}>清除文档工具</button>
                   )}
                   <button type="button" disabled={!setup.canExportLogs || setup.busy} onClick={() => void run({ command: 'settings.export-logs', payload: {} })}>导出日志</button>
+                  <span role="status" data-testid="update-check-status">{setup.updateStatus ?? '尚未检查'}</span>
+                  {setup.updateCheckBusy ? (
+                    <button type="button" onClick={() => void run({ command: 'settings.cancel-update-check', payload: {} })}>取消检查</button>
+                  ) : (
+                    <button type="button" disabled={setup.busy} onClick={() => void run({ command: 'settings.check-updates', payload: {} })}>检查更新</button>
+                  )}
                 </div>
               </section>
             </>

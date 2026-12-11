@@ -683,6 +683,48 @@ public sealed class PhaseFlowTests
         Assert.Contains(PublicAction.ReleaseMaterials, searchPhase.AllowedActions);
         Assert.Empty(searchPhase.MaterialIds);
     }
+
+    [Fact]
+    public void RealScriptPackageBuilder_blocks_start_when_search_has_no_materials()
+    {
+        var pages = new[]
+        {
+            new RealScriptPackageBuilder.ExtractedPage
+            {
+                Group = "组织", PageNumber = 1, PageLabel = "1", Text = "开场信", FileId = "f0", SpanId = "sp0",
+            },
+            new RealScriptPackageBuilder.ExtractedPage
+            {
+                Group = "海", GroupKind = RealScriptPackageBuilder.ExtractedGroupKind.Role,
+                PageNumber = 1, PageLabel = "1", Text = "角色本", FileId = "f1", SpanId = "sp1",
+            },
+        };
+        var sources = pages.Select(p => new SourceFile
+        {
+            FileId = p.FileId,
+            PrivatePath = p.FileId,
+            ContentHash = new string('a', 64),
+            PageCount = 1,
+            Origin = SourceOrder.ManifestOrder,
+            ToolIdentity = "test",
+            ParseState = FileParseState.Complete,
+        }).ToArray();
+        var declaredFlow = TestScriptFlow.SingleRoundWithVote();
+        var flow = declaredFlow with
+        {
+            Steps = declaredFlow.Steps
+                .Select(step => step.Kind == ScriptStepKind.Search
+                    ? step with { MaterialIds = [], RequiresAllMaterials = false }
+                    : step)
+                .ToArray(),
+        };
+
+        var result = RealScriptPackageBuilder.Build("测试剧本", 5, pages, sources, flow: Reviewed(flow, sources));
+
+        Assert.False(result.Readiness.CanStart);
+        Assert.Contains("SEARCH_WITHOUT_MATERIALS:search", result.Readiness.IssueCategories);
+        Assert.Equal(PackageValidationState.NeedsReview, result.Package.Validation);
+    }
     private static ScriptFlow Reviewed(ScriptFlow flow, IReadOnlyList<SourceFile> sources)
     {
         var layer = flow.Layering!;

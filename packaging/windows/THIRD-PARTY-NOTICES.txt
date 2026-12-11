@@ -69,10 +69,10 @@ Microsoft Corporation, MIT License, https://github.com/microsoft/onnxruntime).
 Qwen3-ASR speech recognition model (qwen3-asr-0.6b-int8, sherpa-onnx format)
 Qwen3-ASR by the Qwen team, Alibaba Cloud.
 
-Licensed under the Apache License, Version 2.0 (stated in decision record
-docs/decisions/0006-in-app-dictation-local-asr.md; the model folder itself
-carries no license file). The model files are not part of the installer: on first use the app
-copies them from a local OpenLess installation into its own data folder.
+Licensed under the Apache License, Version 2.0 (QwenLM/Qwen3-ASR; see
+https://github.com/QwenLM/Qwen3-ASR). The model folder itself carries no license file.
+The model files are not part of the installer. LocalDm reuses a complete model in its own
+data folder and reports that folder when the model is missing.
 The full license text is at https://www.apache.org/licenses/LICENSE-2.0
 
 ----------------------------------------------------------------------

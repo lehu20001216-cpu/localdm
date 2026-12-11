@@ -1,0 +1,48 @@
+{
+  "sampledAt": "2026-12-10T17:42:13.0325702+02:00",
+  "target": "production React Host in PcWebViewWindow",
+  "viewport": [
+    834,
+    557
+  ],
+  "devicePixelRatio": 1.2000000476837158,
+  "commandPath": "React replay button -\u003E WebMessageReceived -\u003E PcShellCommandRouter host.replay-script -\u003E HostViewModel -\u003E injected silent TTS",
+  "syntheticSubtitle": "\u5408\u6210\u53F0\u8BCD\uFF1A\u8BF7\u68C0\u67E5\u8FD9\u53E5\u5B57\u5E55\u4E0E\u9759\u97F3\u6717\u8BFB\u72B6\u6001\u3002",
+  "ttsSpeakCount": 2,
+  "idle": {
+    "durationMs": 5001,
+    "frameGapMs": {
+      "max": 5.700000000000728,
+      "p50": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "p99": 5.700000000000728
+    },
+    "frames": 900,
+    "longTaskMs": 0,
+    "longTasks": 0,
+    "states": [
+      "idle"
+    ],
+    "subtitles": []
+  },
+  "speech": {
+    "durationMs": 8130.300000000745,
+    "frameGapMs": {
+      "max": 7.200000000000728,
+      "p50": 5.599999999998545,
+      "p95": 5.600000000002183,
+      "p99": 5.700000000000728
+    },
+    "frames": 1463,
+    "longTaskMs": 0,
+    "longTasks": 0,
+    "states": [
+      "idle",
+      "\u4E3B\u6301\u4EBA\u6B63\u5728\u6717\u8BFB"
+    ],
+    "subtitles": [
+      "\u5408\u6210\u53F0\u8BCD\uFF1A\u8BF7\u68C0\u67E5\u8FD9\u53E5\u5B57\u5E55\u4E0E\u9759\u97F3\u6717\u8BFB\u72B6\u6001\u3002"
+    ]
+  },
+  "longTaskObserverSupported": true
+}

@@ -842,8 +842,7 @@ export function applyParitySceneQuery(
       app.rolePageCount = 15;
       app.openedPages = 15;
       app.page = 2;
-      app.online = settled;
-      app.parityOfflineStrip = true;
+      app.online = false;
 
       driver.trigger = (action: string) => {
         if (action === 'reconnect') {
@@ -882,7 +881,6 @@ export function applyParitySceneQuery(
       app.readerNotes.penColorKey = settled ? 'brass' : 'ink';
       app.readerNotes.penWidthRatio = settled ? 0.68 : 0.45;
       app.readerNotes.setPageStrokes(2, []);
-      app.parityPageCleared = settled;
 
 
       const s1Pts = [

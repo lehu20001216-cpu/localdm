@@ -3,7 +3,7 @@ export const emptyCommands=[
   'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.request-hint','host.opening','host.toggle-bgm','host.toggle-bgm-play','host.replay-script','host.skip-script','host.compact',
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.release','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
-  'settings.check-voices','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
+  'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open','tablet.floor-next',
   'voice.toggle','voice.cancel','voice.stop-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
 ] as const
@@ -38,9 +38,9 @@ export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio}
 export type PcBgmTrack={id:string;title:string;phaseTitle:string}
 export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
-export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]}
+export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]|null}
 export type PcVoice={id:string;label:string}
-export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null}
+export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;updateStatus?:string;updateCheckBusy?:boolean}
 type PcChoice={value:string;label:string}
 type PcCheckedRow={label:string;checked:boolean}
 type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]}
@@ -79,11 +79,17 @@ const message:Validator=v=>strictObject(messageFields,{audio:nullable(messageAud
 const hostFields={isBusy:bool,isGenerating:bool,isSpeaking:bool,canSend:bool,dictationAvailable:bool,isListening:bool,dictationHint:str,inputText:str,status:str,contextUsage:str,pendingCorrection:nullable(str),messages:array(message),actions:array(action)}
 
 const modelFields={id:str,provider:str,label:str,availability:str}
-const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supportedReasoningEfforts:array(x=>x==='low'||x==='medium'||x==='high'||x==='xhigh')})(v)
+const model:Validator=v=>object(modelFields)(v)||object({...modelFields,supportedReasoningEfforts:x=>x===null||array(y=>y==='low'||y==='medium'||y==='high'||y==='xhigh')(x)})(v)
 const setupFields:Record<string,Validator>={modelId:str,voiceId:str,autoRead:bool,lightTheme:bool,zoom:num,contextTokens:int,busy:bool,discovering:bool,status:str,models:array(model),voices:array(object({id:str,label:str}))}
 const setupExtendedFields:Record<string,Validator>={...setupFields,chatWidth:x=>x==='Standard'||x==='Wide'||x==='Full',mineruExecutable:str,ocrPythonPath:str,hostPrompt:str,flowPrompt:str,canExportLogs:bool}
 const setupDictationFields:Record<string,Validator>={...setupExtendedFields,dictationAvailable:bool,dictationMode:x=>x==='Vad'||x==='PushToTalk',dictationVadSilenceMs:x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=300&&x<=3000,dictationDevice:str,microphones:array(str),micTesting:bool,micLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100}
-const setup:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str)})(v)
+const setupLegacy:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),updateStatus:str,updateCheckBusy:bool})(v)
+const setup:Validator=v=>{
+  if(!isRecord(v))return false
+  if(!Object.hasOwn(v,'mineruAvailable'))return setupLegacy(v)
+  const {mineruAvailable,...legacy}=v
+  return bool(mineruAvailable)&&setupLegacy(legacy)
+}
 const wizardFields={step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,actions:array(action)}
 const choice=object({value:str,label:str}),checked=object({label:str,checked:bool})
 const card=object({name:str,requiresGrant:bool,flipped:bool,roles:array(str),sheets:array(object({name:str,rows:int,columns:int,mirrored:bool,hasFace:bool,cells:array(object({label:str,present:bool,recipient:str}))}))})
@@ -97,6 +103,7 @@ function strictObject(required:Record<string,Validator>,optional:Record<string,V
   return Object.keys(r).every(k=>Object.hasOwn(required,k)||(Object.hasOwn(optional,k)&&optional[k](r[k])))
   }
 }
+function isRecord(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
 const host:Validator=strictObject(hostFields,{
   dictationPartial:str,
   dictationLevel:x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1,

@@ -1,4 +1,6 @@
 import * as Haptics from 'expo-haptics';
+import { IOSOutputFormat, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
+import { File } from 'expo-file-system';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -11,6 +13,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -32,11 +35,12 @@ import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { renderMarkdownBold } from '../components/markdownText';
 import { useAndroidBack } from '../components/androidSystemUi';
-import { useKeyboardInset } from '../components/useKeyboardInset';
-import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
+import { defaultAppleSpeechController } from '../data/appleSpeechStrategy';
+import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
 import type { ClueCard, PrivateMessage } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
+import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
 import { useTheme } from '../theme/ThemeContext';
 import { alpha, dur } from '../theme/design';
 import { MOTION } from '../theme/tokens';
@@ -51,6 +55,22 @@ const EMPTY_WHISPER_DRAFT: WhisperDraftState = {
   text: '',
   attachedCardId: null,
   attachedCardIds: [],
+};
+
+const WHISPER_PCM_PRESET = {
+  ...RecordingPresets.HIGH_QUALITY,
+  extension: Platform.OS === 'ios' ? '.wav' : RecordingPresets.HIGH_QUALITY.extension,
+  sampleRate: 16000,
+  numberOfChannels: 1,
+  ios: {
+    ...RecordingPresets.HIGH_QUALITY.ios,
+    outputFormat: IOSOutputFormat.LINEARPCM,
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    linearPCMBitDepth: 16,
+    linearPCMIsBigEndian: false,
+    linearPCMIsFloat: false,
+  },
 };
 
 function normalizeWhisperCardIds(draft: WhisperDraftState): string[] {
@@ -87,6 +107,23 @@ export function WhisperScreen({
   const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
   const isNearBottomRef = useRef(true);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
+  const [composerHeight, setComposerHeight] = useState(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (event) => setKeyboardHeight(event.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const composerBottom = keyboardHeight > 0
+    ? Math.max(insets.bottom, keyboardHeight)
+    : Math.max(104, insets.bottom + 104);
+  const reportComposerLayout = useCallback((event: LayoutChangeEvent) => {
+    setComposerHeight((height) => height === event.nativeEvent.layout.height ? height : event.nativeEvent.layout.height);
+  }, []);
+  const listBottomObstruction = composerHeight + composerBottom;
 
   const availableCards = useMemo(
     () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
@@ -165,6 +202,7 @@ export function WhisperScreen({
         messages={app.whisperMessages}
         horizontalPad={horizontalPad}
         whisperPortrait={whisperPortrait}
+        bottomObstruction={listBottomObstruction}
         scrollRef={scrollRef}
         onScroll={handleScroll}
         onOpenCards={setViewerState}
@@ -175,6 +213,8 @@ export function WhisperScreen({
         app={app}
         availableCards={availableCards}
         privacyInset={privacyInset}
+        bottomInset={composerBottom}
+        onLayout={reportComposerLayout}
         sharedDraftState={sharedDraftState}
         onSharedDraftStateChange={onSharedDraftStateChange}
         initialDraftState={initialDraftState}
@@ -205,6 +245,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   messages,
   horizontalPad,
   whisperPortrait,
+  bottomObstruction,
   scrollRef,
   onScroll,
   onOpenCards,
@@ -212,6 +253,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   messages: readonly PrivateMessage[];
   horizontalPad: number;
   whisperPortrait: boolean;
+  bottomObstruction: number;
   scrollRef: React.MutableRefObject<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>;
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onOpenCards: (album: ChatClueAlbum) => void;
@@ -223,11 +265,12 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
       styles.whisperContent,
       {
         paddingHorizontal: horizontalPad,
+        paddingBottom: bottomObstruction + 24,
         gap: whisperPortrait ? 14 : 12,
         justifyContent: (hasMessages ? 'flex-end' : 'center') as 'flex-end' | 'center',
       },
     ],
-    [hasMessages, horizontalPad, whisperPortrait],
+    [bottomObstruction, hasMessages, horizontalPad, whisperPortrait],
   );
 
   const renderItem = useCallback(
@@ -295,6 +338,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
   app,
   availableCards,
   privacyInset,
+  bottomInset,
+  onLayout,
   sharedDraftState,
   onSharedDraftStateChange,
   initialDraftState,
@@ -305,6 +350,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
   app: ReturnType<typeof useAppState>;
   availableCards: readonly ClueCard[];
   privacyInset: number;
+  bottomInset: number;
+  onLayout: (event: LayoutChangeEvent) => void;
   sharedDraftState?: WhisperDraftState;
   onSharedDraftStateChange?: React.Dispatch<React.SetStateAction<WhisperDraftState>>;
   initialDraftState?: WhisperDraftState;
@@ -333,31 +380,40 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [onDraftPersist, onSharedDraftStateChange],
   );
 
-  const keyboardInset = useKeyboardInset();
-  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-
-  const inputLiftStyle = useAnimatedStyle(() => ({
-    // 设计稿 .cmp-row{bottom:104px}（t6.html:171）；Android 键盘弹起时让位。
-    bottom: Math.max(104, talkInputBottom(androidKeyboardVisible, keyboardInset.value)),
-  }));
+  const inputLiftStyle = useAnimatedStyle(() => ({ bottom: bottomInset }));
 
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerDraftIds, setPickerDraftIds] = useState<string[]>([]);
+  const [voiceMode, setVoiceMode] = useState<'idle' | 'preparing' | 'recording' | 'transcribing'>('idle');
   const mountedRef = useRef(true);
+  const voiceModeRef = useRef(voiceMode);
+  voiceModeRef.current = voiceMode;
+  const recordingIdentityRef = useRef<ReturnType<typeof captureTaskIdentity>>(null);
+  const expoRecorder = useAudioRecorder(WHISPER_PCM_PRESET);
+  const androidRecorder = useAndroidPcmRecorder();
+  const recorder = androidRecorder ?? expoRecorder;
+  const recorderRef = useRef(recorder);
+  recorderRef.current = recorder;
+  const voiceLimitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const updateVoiceMode = (next: typeof voiceMode) => {
+    voiceModeRef.current = next;
+    if (mountedRef.current) setVoiceMode(next);
+  };
 
   useEffect(() => () => {
     mountedRef.current = false;
+    if (voiceLimitTimerRef.current) clearTimeout(voiceLimitTimerRef.current);
+    const active = recorderRef.current;
+    if (voiceModeRef.current === 'recording' || voiceModeRef.current === 'preparing') {
+      void active.stop().then(() => {
+        if (active.uri) {
+          try { new File(active.uri).delete(); } catch { /* 临时录音只在当前页使用。 */ }
+        }
+      }).catch(() => {}).finally(() => { void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {}); });
+    }
   }, []);
 
   const prevIdentityRef = useRef(`${app.sessionId}|${app.generation}|${app.myRoleId}`);
@@ -374,6 +430,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
   }, [app.sessionId, app.generation, app.myRoleId, initialDraftState, isDraftControlled, setDraftState]);
 
   const draft = draftState.text;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const attachedCardIds = useMemo(() => normalizeWhisperCardIds(draftState), [draftState]);
   const canAttachCard = Boolean(app.myRoleId) && availableCards.length > 0;
   const selectedCards = useMemo(() => {
@@ -394,6 +452,146 @@ const WhisperComposer = React.memo(function WhisperComposer({
     },
     [setDraftState],
   );
+
+  const handleStartVoice = async () => {
+    if (Platform.OS === 'web') {
+      setError('浏览器暂不支持私聊录音，请直接输入文字');
+      return;
+    }
+    if (voiceModeRef.current !== 'idle') return;
+    const identity = captureTaskIdentity(app);
+    if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
+      setError('连上主持电脑并认领角色后可使用私聊语音输入');
+      return;
+    }
+    recordingIdentityRef.current = identity;
+    const isCurrent = () => mountedRef.current && recordingIdentityRef.current === identity && isTaskIdentityCurrent(app, identity);
+    updateVoiceMode('preparing');
+    setError(null);
+    try {
+      const { granted } = await requestRecordingPermissionsAsync();
+      if (!granted || !isCurrent()) {
+        if (!granted && isCurrent()) setError('请允许使用麦克风');
+        recordingIdentityRef.current = null;
+        updateVoiceMode('idle');
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      if (!isCurrent()) {
+        recordingIdentityRef.current = null;
+        updateVoiceMode('idle');
+        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
+        return;
+      }
+      if (Platform.OS === 'android' && !androidRecorder) throw new Error('安卓 PCM 录音模块不可用');
+      await recorder.prepareToRecordAsync();
+      if (!isCurrent()) {
+        await recorder.stop();
+        if (recorder.uri) new File(recorder.uri).delete();
+        recordingIdentityRef.current = null;
+        updateVoiceMode('idle');
+        return;
+      }
+      recorder.record();
+      updateVoiceMode('recording');
+      voiceLimitTimerRef.current = setTimeout(() => { void handleStopVoice(); }, 60_000);
+    } catch (error) {
+      if (isCurrent()) setError(`录音失败：${String(error)}`);
+      recordingIdentityRef.current = null;
+      updateVoiceMode('idle');
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
+    }
+  };
+
+  const handleStopVoice = async () => {
+    if (voiceModeRef.current !== 'recording') return;
+    if (voiceLimitTimerRef.current) clearTimeout(voiceLimitTimerRef.current);
+    voiceLimitTimerRef.current = null;
+    const identity = recordingIdentityRef.current;
+    if (!identity) return;
+    const isCurrent = () => mountedRef.current && recordingIdentityRef.current === identity && isTaskIdentityCurrent(app, identity);
+    updateVoiceMode('transcribing');
+    try {
+      await recorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false });
+      const uri = recorder.uri;
+      if (!uri) throw new Error('未录到声音，请重新录音');
+      const file = new File(uri);
+      try {
+        const wav = await file.bytes();
+        if (!isCurrent()) return;
+        const isWav = wav.length > 44 && String.fromCharCode(...wav.subarray(0, 4)) === 'RIFF' &&
+          String.fromCharCode(...wav.subarray(8, 12)) === 'WAVE';
+        if (Platform.OS === 'ios' && !isWav) throw new Error('没有收到有效的 WAV 录音，请重新录音');
+        let transcriptionError: string | null = null;
+        const result = await defaultAppleSpeechController.transcribeWithFallback({
+          fileUri: uri,
+          wavBytes: wav,
+          isCurrent,
+          fallbackToServer: async () => {
+            const response = await identity.api.transcribeWhisperAudio(wav, isWav ? 'audio/wav' : undefined);
+            if (!isCurrent()) return null;
+            if (response.status !== 200) {
+              transcriptionError = response.status === 429 ? '语音识别队列繁忙，请稍后重新录音' :
+                response.status === 408 ? '语音识别等待超时，请重试' :
+                  response.status === 503 ? '电脑语音模型未就绪，请检查主持端语音设置' :
+                    response.status === 403 ? '请先认领角色，再使用私聊语音' : `识别失败（${response.status}），请重试`;
+              return null;
+            }
+            const payload: unknown = JSON.parse(await response.text());
+            const text = typeof payload === 'object' && payload !== null && 'text' in payload && typeof payload.text === 'string'
+              ? payload.text.trim() : '';
+            return text ? { text, serverRecordingSaved: false } : null;
+          },
+        });
+        if (!isCurrent()) return;
+        if (!result) {
+          setError(transcriptionError ?? '未识别到有效语音，请重试');
+          return;
+        }
+        const before = draftRef.current;
+        const separator = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(result.text) ? ' ' : '';
+        const after = (before + separator + result.text).slice(0, 300);
+        if (after === before) {
+          setError(before.length >= 300 ? '输入框已满，先编辑或发送当前内容' : '未识别到有效语音');
+          return;
+        }
+        draftRef.current = after;
+        setDraftState((previous) => ({ ...previous, text: after }));
+      } finally {
+        try { file.delete(); } catch { /* 临时录音只在当前页使用。 */ }
+      }
+    } catch (error) {
+      if (isCurrent()) setError(`语音识别失败：${String(error)}`);
+    } finally {
+      recordingIdentityRef.current = null;
+      updateVoiceMode('idle');
+    }
+  };
+
+  const handleCancelVoice = async () => {
+    if (voiceModeRef.current !== 'recording' && voiceModeRef.current !== 'preparing') return;
+    if (voiceLimitTimerRef.current) clearTimeout(voiceLimitTimerRef.current);
+    voiceLimitTimerRef.current = null;
+    recordingIdentityRef.current = null;
+    updateVoiceMode('idle');
+    try {
+      await recorder.stop();
+      if (recorder.uri) new File(recorder.uri).delete();
+    } catch { /* 取消录音时尽力清理临时文件。 */ }
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (Platform.OS === 'ios' && isNativeAppleSpeechAvailable()) void defaultAppleSpeechController.warmUp();
+  }, []);
+
+  useEffect(() => {
+    const identity = recordingIdentityRef.current;
+    if (identity && voiceModeRef.current !== 'transcribing' && !isTaskIdentityCurrent(app, identity)) {
+      void handleCancelVoice();
+    }
+  }, [app, app.api, app.generation, app.myRoleId, app.sessionId, app.taskIdentityEpoch]);
 
   const updateAttachedCardIds = useCallback(
     (cardIds: string[]) => {
@@ -461,10 +659,10 @@ const WhisperComposer = React.memo(function WhisperComposer({
     }
   };
 
-  const canSend = app.online && !sending && draft.trim().length > 0;
+  const canSend = app.online && !sending && voiceMode === 'idle' && draft.trim().length > 0;
 
   return (
-    <Animated.View style={[styles.inputWrap, inputLiftStyle, { left: privacyInset, right: privacyInset }]}>
+    <Animated.View onLayout={onLayout} style={[styles.inputWrap, inputLiftStyle, { left: privacyInset, right: privacyInset }]}>
       {!app.online ? (
         <Text accessibilityRole="status" style={[styles.offlineHint, { color: palette.ink2 }]}>
           当前离线，草稿已保留，联网后请手动发送
@@ -518,13 +716,29 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 onInspectCard={onInspectCard}
               />
             ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={voiceMode === 'recording' ? '完成私聊语音并转写' : '开始私聊语音输入'}
+              accessibilityState={{ selected: voiceMode === 'recording' }}
+              disabled={sending || voiceMode === 'transcribing' || voiceMode === 'preparing'}
+              hitSlop={6}
+              onPress={() => void (voiceMode === 'recording' ? handleStopVoice() : handleStartVoice())}
+              style={[styles.voiceButton, { backgroundColor: voiceMode === 'recording' ? palette.brass : alpha(palette.ink, 0.1) }]}
+            >
+              <AppIcon name={voiceMode === 'recording' ? 'stop' : 'mic'} size={16} color={voiceMode === 'recording' ? palette.on : palette.ink2} />
+            </Pressable>
+            {voiceMode === 'recording' ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="取消私聊录音" hitSlop={8} onPress={() => void handleCancelVoice()}>
+                <Text style={{ color: palette.ink2 }}>取消</Text>
+              </Pressable>
+            ) : null}
             <TextInput
               value={draft}
               onChangeText={(text) => {
                 updateDraft(text);
                 if (error) setError(null);
               }}
-              editable={!sending}
+              editable={!sending && voiceMode === 'idle'}
               maxLength={300}
               placeholder={
                 sending
@@ -675,7 +889,6 @@ const styles = StyleSheet.create({
   },
   whisperScroll: {
     flex: 1,
-    marginBottom: 160,
   },
   whisperContent: {
     flexGrow: 1,
@@ -782,6 +995,14 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  voiceButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,

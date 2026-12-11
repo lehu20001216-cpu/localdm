@@ -11,7 +11,7 @@
  *   - 长度：`12px`→12、`-16px`→-16；`50%` 保留字符串；`var(--h,16px)` 取逗号后的兜底值。
  *   - 数值：`.9`→0.9、`1`→1。
  *   - transform：函数序列按原顺序转 RN 数组；translate(a,b) 拆成 translateX/translateY；
- *     rotate/skew 带角度的按 RN 写法转（rotate 可用数字、skew 必须带 deg 字符串）；`none`→[]。
+ *     rotate/skew 保留角度单位，Reanimated 原生端要求字符串；`none`→[]。
  *   - 独立的 `translate: 0 -9px` 转成 transform 里的 translateX/translateY（追加在原 transform 之后）。
  *   - 设计 token 颜色（`var(--brass)`、`color-mix(... N%, transparent)`）不进关键帧对象，
  *     而是单独记成 `tokenColors`（token + alpha），由运行时按当前主题换成具体颜色。
@@ -140,12 +140,12 @@ export function convertLength(raw) {
   return { value: numeric };
 }
 
-/** `rotate(360deg)` 这类角度参数 → RN 的写法（rotate 用数字，skew 用带 deg 字符串）。 */
+/** Reanimated 的原生旋转与倾斜都要求带单位的角度字符串。 */
 function convertAngle(raw) {
   const text = String(raw).trim();
-  const numeric = Number.parseFloat(text);
-  if (Number.isNaN(numeric)) return { unsupported: text };
-  return { value: numeric };
+  if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad)$/.test(text)) return { value: text };
+  if (text === '0') return { value: '0deg' };
+  return { unsupported: text };
 }
 
 /** CSS transform 字符串 → RN transform 数组（顺序保持）。 */
@@ -176,14 +176,10 @@ export function convertTransform(raw) {
       } else {
         out.push({ [fn]: values[0] });
       }
-    } else if (fn === 'rotate') {
+    } else if (fn === 'rotate' || fn === 'skewX' || fn === 'skewY') {
       const v = convertAngle(args[0] ?? '0');
       if ('unsupported' in v) return { unsupported: `${fn} ${v.unsupported}` };
-      out.push({ rotate: v.value });
-    } else if (fn === 'skewX' || fn === 'skewY') {
-      const v = convertAngle(args[0] ?? '0');
-      if ('unsupported' in v) return { unsupported: `${fn} ${v.unsupported}` };
-      out.push({ [fn]: `${v.value}deg` });
+      out.push({ [fn]: v.value });
     } else {
       return { unsupported: `transform 函数 ${fn}` };
     }
@@ -748,7 +744,8 @@ function selftest() {
   const scaleAxis = convertTransform('scaleX(0)');
   assert(JSON.stringify(scaleAxis.value) === JSON.stringify([{ scaleX: 0 }]), 'scaleX');
   const rot = convertTransform('rotate(360deg)');
-  assert(JSON.stringify(rot.value) === JSON.stringify([{ rotate: 360 }]), 'rotate → 数字');
+  assert(JSON.stringify(rot.value) === JSON.stringify([{ rotate: '360deg' }]), 'rotate 保留 deg 字符串');
+  assert(convertTransform('rotate(.5rad)').value[0].rotate === '.5rad', 'rotate 保留 rad 字符串');
   const skew = convertTransform('translateX(-120%) skewX(-18deg)');
   assert(
     JSON.stringify(skew.value) ===

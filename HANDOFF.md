@@ -1,4 +1,10 @@
-# HANDOFF · 2026-12-03 · PC 与平板审查修复，待提交和真机联调
+# LocalDm 工作交接
+
+## 2026-12-10 历史审计状态
+
+- 本次集成包含 PC 主持台 v5 提交 `5d38eeef` 与审计分支 `t3/localdm-audit-remediation @ 9428e4a3`。安装产物和现场验收按实际运行版本记录。
+- 逐项判定见[首批审计记录](docs/evidence/historical-audit-remediation-20261210.md)和[证据不足项复核](docs/evidence/historical-audit-evidence-gaps-20261210.md)。
+- iPad 新包和真机验收暂停。Windows 现场安装版、六人整局、真实麦克风和模型能力回包缺证据。平板原生 TLS、正式签名及更新上线、旧 WPF 迁移仍有后续工作。
 
 ## 2026-12-03 审查修复
 

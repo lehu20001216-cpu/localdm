@@ -86,6 +86,22 @@ describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
     expect(notes.strokesFor(1)[0]!.points[0]!.x).toBe(0.9);
   });
 
+  test('清空笔迹发布带页码的真实擦除事件', async () => {
+    const notes = new ReaderNotes();
+    await notes.bind('session-one', 'role-a');
+    notes.setPageStrokes(2, [{ tool: 'pen', color: '#000', width: 0.01, points: [{ x: 0.2, y: 0.3 }] }]);
+    const revisions: number[] = [];
+    const unsubscribe = notes.subscribe(() => revisions.push(notes.clearRevision));
+
+    notes.clearPageStrokes(2);
+
+    expect(notes.strokesFor(2)).toHaveLength(0);
+    expect(notes.clearRevision).toBe(1);
+    expect(notes.lastClearedPage).toBe(2);
+    expect(revisions).toEqual([1]);
+    unsubscribe();
+  });
+
   test('LiveEvents 断开后携带 Last-Event-ID 重连', async () => {
     let connected = 0;
     let disconnected = 0;

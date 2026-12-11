@@ -248,11 +248,11 @@ function modelMenuHint(label: string, provider: string) {
 }
 
 const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
-  default: '默认',
-  low: '快速',
-  medium: '均衡',
-  high: '深度',
-  xhigh: '极深'
+  default: 'Default',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra High'
 }
 
 function isEventAuthor(author: string) {
@@ -290,6 +290,7 @@ type HostModelPickerProps = {
   modelLabel: string
   selectedEffort: 'default' | 'low' | 'medium' | 'high' | 'xhigh'
   effortLabel: string
+  effortStatus: string
   effortIndex: number
   supported: readonly string[]
   menuOpen: boolean
@@ -2938,6 +2939,7 @@ const HostComposerDock = memo(function HostComposerDock({
   canReplayScript,
   scriptedPerformanceActive,
   contextUsage,
+  compactAction,
   prepared,
   model,
   effort,
@@ -2970,6 +2972,7 @@ const HostComposerDock = memo(function HostComposerDock({
   canReplayScript: boolean | undefined
   scriptedPerformanceActive: boolean | undefined
   contextUsage: string
+  compactAction: PcAction | undefined
   prepared: boolean
   model: string
   effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh'
@@ -3210,6 +3213,7 @@ const HostComposerDock = memo(function HostComposerDock({
   const contextPercent = contextUsage.match(/(\d{1,3})\s*%/)?.[1]
   const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
   const contextNeedsAttention = (contextPercentValue ?? 0) >= 80
+  const contextAlertLevel = (contextPercentValue ?? 0) >= 90 ? 'critical' : contextNeedsAttention ? 'warning' : 'normal'
 
   if (!hasBaseTrigger && draft.trim().length === 0 && !moreOpen && !floatPills) return null
 
@@ -3218,6 +3222,7 @@ const HostComposerDock = memo(function HostComposerDock({
     modelLabel,
     selectedEffort,
     effortLabel,
+    effortStatus,
     effortIndex,
     supported,
     menuOpen: modelMenuOpen,
@@ -3397,7 +3402,7 @@ const HostComposerDock = memo(function HostComposerDock({
           )}
           {contextUsage && (
             <div className="m-grp">
-              <div className="ctx-row">
+              <div className={`ctx-row is-${contextAlertLevel}`}>
                 <div className="ctx-top">
                   <span>上下文用量</span>
                   {contextPercentValue !== null && <b>{contextPercentValue}%</b>}
@@ -3408,6 +3413,27 @@ const HostComposerDock = memo(function HostComposerDock({
                     <i style={{ width: `${contextPercentValue}%` }} />
                   </div>
                 ) : <span className="p3-context-raw">{contextUsage}</span>}
+                {contextAlertLevel !== 'normal' && (
+                  <p className="ctx-warning" role="status" aria-live="polite">
+                    {contextAlertLevel === 'critical' ? '上下文即将用尽，请立即整理。' : '接近上下文上限，建议整理。'}
+                  </p>
+                )}
+                {compactAction && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="m-item press ctx-compact"
+                    disabled={!compactAction.enabled}
+                    aria-disabled={!compactAction.enabled ? 'true' : undefined}
+                    tabIndex={moreOpen ? 0 : -1}
+                    onClick={() => {
+                      setMoreOpen(false)
+                      if (isEmptyCommand(compactAction.command)) void run({ command: compactAction.command, payload: {} })
+                    }}
+                  >
+                    <span className="lbl">{compactAction.label || '整理上下文'}</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -3483,7 +3509,7 @@ const HostComposerDock = memo(function HostComposerDock({
                   <div className="think-wrap">
                     <div className="mdl-sec">
                       <span>思考档位</span>
-                      <b className="p3-effort-value">{selectedEffort === 'xhigh' ? '极限' : effortLabels[selectedEffort]}</b>
+                      <b className="p3-effort-value">{effortLabel}</b>
                     </div>
                     <div className="think-track">
                       <div className="think-rail">
@@ -3525,10 +3551,11 @@ const HostComposerDock = memo(function HostComposerDock({
                           tabIndex={modelMenuOpen ? 0 : -1}
                           onClick={() => onSelectEffort(value)}
                         >
-                          {value === 'xhigh' ? '极限' : effortLabels[value]}
+                          {effortLabels[value]}
                         </button>
                       ))}
                     </div>
+                    {effortStatus && <small className="p3-effort-status" role="status">{effortStatus}</small>}
                   </div>
                 </div>
               </div>
@@ -3562,12 +3589,12 @@ const HostComposerDock = memo(function HostComposerDock({
                 </svg>
                 {contextNeedsAttention && <i aria-hidden="true" />}
               </button>
-              {isGenerating ? (
+              {(isGenerating || (isBusy && !isSpeaking)) ? (
                 <button type="button" className="cmp-primary ic stop press" aria-label="停止" title="停止生成"
                   onClick={() => void run({ command: 'host.stop', payload: {} })}>
                   <Square size={10} fill="currentColor" aria-hidden="true" />
                 </button>
-              ) : isSpeaking ? (
+              ) : isSpeaking && !canSendHost ? (
                 <button type="button" className="cmp-primary ic stop press" aria-label="停止朗读" title="停止朗读"
                   onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
                   <Square size={10} fill="currentColor" aria-hidden="true" />
@@ -3579,6 +3606,12 @@ const HostComposerDock = memo(function HostComposerDock({
                     <b aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: 'currentColor', display: 'block' }} />
                   </button>
                 </Hint>
+              )}
+              {isSpeaking && !isGenerating && canSendHost && (
+                <button type="button" className="cmp-ic ic stop press" aria-label="停止朗读" title="停止朗读"
+                  onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
+                  <Square size={13} fill="currentColor" aria-hidden="true" />
+                </button>
               )}
             </div>
             <div className="cmp-dict-acts">
@@ -3911,11 +3944,12 @@ function ProductionHost({
   const quickHostActions = useMemo(
     () => host.actions.filter(
       a => a.command !== 'host.request-hint' && !a.command.includes('correction')
-        && !['host.toggle-bgm', 'host.toggle-bgm-play', 'host.select-bgm', 'host.set-bgm-volume', 'host.replay-script', 'host.skip-script'].includes(a.command)
+        && !['host.toggle-bgm', 'host.toggle-bgm-play', 'host.select-bgm', 'host.set-bgm-volume', 'host.replay-script', 'host.skip-script', 'host.compact'].includes(a.command)
         && isEmptyCommand(a.command)
     ),
     [host.actions],
   )
+  const compactAction = host.actions.find(a => a.command === 'host.compact')
   const openingAction = host.actions.find(a => a.command === 'host.opening')
 
   function submitVoteSummary() {
@@ -4359,6 +4393,7 @@ function ProductionHost({
                 canReplayScript={host.canReplayScript}
                 scriptedPerformanceActive={host.scriptedPerformanceActive}
                 contextUsage={host.contextUsage}
+                compactAction={compactAction}
                 prepared={prepared}
                 model={model}
                 effort={effort}
@@ -4980,6 +5015,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     }
   }, [modelMenuOpen])
   const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high' | 'xhigh'>('default')
+  const [effortManuallySelected, setEffortManuallySelected] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(isUiSoundEnabled)
   const [narrationSize, setNarrationSize] = useNarrationSize()
   const narrowDrawer = useMediaQuery('(max-width: 1100px)')
@@ -5015,6 +5051,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   useEffect(() => {
     setModelOverride('')
+    setEffort('default')
+    setEffortManuallySelected(false)
   }, [state?.setup.modelId])
 
   useEffect(() => {
@@ -5294,11 +5332,23 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const candidates = state.setup.models.filter(m => m.availability !== 'Unavailable')
   const model = modelOverride || state.setup.modelId
   const currentModelObj = candidates.find(m => m.id === model)
-  const supported = currentModelObj?.supportedReasoningEfforts ?? []
-  const selectedEffort = effort === 'default' || supported.includes(effort) ? effort : 'default'
+  const supported = currentModelObj?.supportedReasoningEfforts
+  const selectedEffort = effortManuallySelected
+    ? effort === 'default' || supported?.includes(effort) ? effort : 'default'
+    : supported?.includes('medium') ? 'medium' : 'default'
+  const effortStatus = !currentModelObj
+    ? '选择已检测模型后再调整。'
+    : supported == null
+      ? '档位能力未知；本次使用宿主默认值。'
+      : supported.length === 0
+        ? '此模型没有可确认的可调档位；本次使用宿主默认值。'
+        : ''
+  const chooseEffort = (value: typeof effort) => {
+    setEffort(value)
+    setEffortManuallySelected(true)
+  }
   const modelLabel = currentModelObj ? cleanModelLabel(currentModelObj.label) : (model && model !== 'none' ? model : '未选模型')
   const effortIndex = ['default', 'low', 'medium', 'high', 'xhigh'].indexOf(selectedEffort)
-  const effortLabel = selectedEffort === 'xhigh' ? '极限' : effortLabels[selectedEffort]
   const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
   const startAction = state.session.actions.find(a => a.command === 'session.start')
   const pairReady = !!startAction?.enabled
@@ -5555,14 +5605,15 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                 model,
                 modelLabel,
                 selectedEffort,
-                effortLabel,
+                effortLabel: effortLabels[selectedEffort],
+                effortStatus,
                 effortIndex,
-                supported,
+                supported: supported ?? [],
                 menuOpen: modelMenuOpen,
                 setMenuOpen: setModelMenuOpen,
                 menuRef: modelMenuRef,
                 onSelectModel: setModelOverride,
-                onSelectEffort: setEffort,
+                onSelectEffort: chooseEffort,
               }}
               spaceHeldRef={spaceHeldRef}
               pendingStopRef={pendingStopRef}

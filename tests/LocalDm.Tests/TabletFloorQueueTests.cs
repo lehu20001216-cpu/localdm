@@ -101,6 +101,46 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
+    public async Task Whisper_audio_transcription_does_not_end_the_public_recording_or_store_a_public_clip()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "tablet-whisper-audio-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var speech = new RecordingSpeech();
+        await using var app = TabletWebHost.Create(
+            new FakeTabletContent(), new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root, speech,
+            transcribe: _ => "私聊语音草稿");
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        client.DefaultRequestHeaders.Add("X-LocalDm-Device", "whisper-audio-device-123456");
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+
+        var floor = app.Services.GetRequiredService<TabletFloorQueue>();
+        var generation = app.Services.GetRequiredService<TabletSpikeState>().ContentGeneration;
+        using (var started = await client.PostAsJsonAsync(
+            "/tablet/say/started",
+            new { sessionId = "", generation, roleId = "r1" },
+            ct))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        }
+        Assert.True(floor.IsTabletRecording(generation));
+
+        using var wav = BuildWav(16000, 1, [1000, -1000]);
+        using var privateAudio = new ByteArrayContent(wav.ToArray());
+        privateAudio.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+        privateAudio.Headers.Add("x-localdm-whisper-transcription", "1");
+        using var recognized = await client.PostAsync("/tablet/say/audio", privateAudio, ct);
+
+        Assert.Equal(HttpStatusCode.OK, recognized.StatusCode);
+        Assert.Contains("私聊语音草稿", await recognized.Content.ReadAsStringAsync(ct));
+        Assert.True(floor.IsTabletRecording(generation));
+        Assert.Equal(0, app.Services.GetRequiredService<TabletRecordingCache>().Count);
+        Assert.Null(speech.Text);
+        await app.StopAsync(ct);
+    }
+
+    [Fact]
     public async Task Late_old_recording_start_and_end_do_not_clear_new_recording()
     {
         var ct = TestContext.Current.CancellationToken;

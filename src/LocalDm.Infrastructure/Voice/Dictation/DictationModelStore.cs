@@ -35,13 +35,11 @@ public sealed class DictationModelStore
         Destination = Path.Combine(dataRoot, "models", ModelName);
         VadModelPath = Path.Combine(dataRoot, "models", VadModelFileName);
         _vadDownloader = vadDownloader;
-        _sourceDirectory = sourceDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "OpenLess",
-            "models",
-            "sherpa-onnx",
-            ModelName);
+        _sourceDirectory = sourceDirectory ?? DefaultModelSourceDirectory(AppContext.BaseDirectory);
     }
+
+    public static string DefaultModelSourceDirectory(string appBaseDirectory) =>
+        Path.Combine(appBaseDirectory, "models", ModelName);
 
     public bool IsVadReady =>
         File.Exists(VadModelPath) && new FileInfo(VadModelPath).Length > 0;
@@ -185,21 +183,21 @@ public sealed class DictationModelStore
 
         if (!Directory.Exists(_sourceDirectory))
         {
-            return $"没有找到语音模型。请先安装 OpenLess（它自带识别模型），或把模型文件放到：{Destination}";
+            return $"没有找到 LocalDm 本机语音模型。请将 Qwen3 ASR 0.6B Int8 模型放到：{Destination}";
         }
 
         foreach (var file in RequiredFiles)
         {
             if (!File.Exists(Path.Combine(_sourceDirectory, file)))
             {
-                return $"没有找到语音模型。请先安装 OpenLess（它自带识别模型），或把模型文件放到：{Destination}";
+                return $"没有找到 LocalDm 本机语音模型。请将 Qwen3 ASR 0.6B Int8 模型放到：{Destination}";
             }
         }
 
         var sourceTokenizerDir = Path.Combine(_sourceDirectory, "tokenizer");
         if (!Directory.Exists(sourceTokenizerDir) || !Directory.EnumerateFileSystemEntries(sourceTokenizerDir).Any())
         {
-            return $"没有找到语音模型。请先安装 OpenLess（它自带识别模型），或把模型文件放到：{Destination}";
+            return $"没有找到 LocalDm 本机语音模型。请将 Qwen3 ASR 0.6B Int8 模型放到：{Destination}";
         }
 
         var partDir = Destination + ".part";

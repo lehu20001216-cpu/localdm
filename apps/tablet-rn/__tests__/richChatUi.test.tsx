@@ -1,5 +1,6 @@
 import React, { act } from 'react';
 import { ChatMessageBlocks } from '../src/components/ChatMessageBlocks';
+import { AudioProgressPill } from '../src/components/AudioProgressPill';
 import { FullscreenCardViewer } from '../src/components/FullscreenCardViewer';
 import { TalkScreen } from '../src/screens/TalkScreen';
 import { WhisperScreen } from '../src/screens/WhisperScreen';
@@ -1090,5 +1091,12 @@ describe('Rich Chat UI 组件与页面', () => {
     const input = container.querySelector<HTMLInputElement>('input');
     expect(input?.placeholder).toBe('当前离线，草稿已保留，联网后请手动发送');
     expect(container.querySelector('[data-icon="stop"]')).toBeNull();
+  }));
+
+  test('测试音源仍展示由元数据提供的标题', withDom(async (container, root) => {
+    await act(async () => {
+      root.render(<AudioProgressPill title="阶段语音标题" source="parity://sample" durationSeconds={13} accessibilityLabel="阶段语音" />);
+    });
+    expect(container.textContent).toContain('阶段语音标题');
   }));
 });

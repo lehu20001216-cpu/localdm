@@ -25,6 +25,52 @@ public sealed class ImportWizardTests
     private const string ExtractionMarker = "识别得到的正文标记";
 
     [Fact]
+    public async Task Synthetic_import_logs_a_failed_page_then_successful_retry_without_source_text_or_paths()
+    {
+        await WpfRunner.RunAsync(async () =>
+        {
+            using var root = new TempRoot();
+            var previousLogFolder = LocalDm.Core.Diagnostics.RunLog.Folder;
+            var logFolder = Path.Combine(root.Path, "logs");
+            LocalDm.Core.Diagnostics.RunLog.Folder = logFolder;
+            try
+            {
+                var dataRoot = Path.Combine(root.Path, "data");
+                var packagesDir = Path.Combine(dataRoot, "packages");
+                Directory.CreateDirectory(packagesDir);
+                var extractor = new FailOnceExtractor();
+                var wizard = new ImportWizardViewModel(
+                    dataRoot,
+                    packagesDir,
+                    () => new ScriptImportService(new ScriptImportOptions { DataRoot = dataRoot, Extractor = extractor }),
+                    new FlowDrafter(new FakeGateway()),
+                    () => "ui-test-model");
+                wizard.SetFolder(NewStory(root.Path));
+                await wizard.ScanAsync();
+
+                await wizard.ExtractAndDraftAsync();
+                Assert.True(wizard.IsFlowStep, wizard.Status);
+                await wizard.ExtractAndDraftAsync();
+                Assert.True(wizard.IsFlowStep, wizard.Status);
+
+                var log = File.ReadAllText(Directory.GetFiles(logFolder, "run-*.log").Single());
+                Assert.Contains("识别完成：3 页有字，1 个文件出错，0 个文件没字；分组 3；失败页 ", log, StringComparison.Ordinal);
+                Assert.Matches(@"失败页 G\d+:P1；空白页 无", log);
+                Assert.Contains("识别完成：4 页有字，0 个文件出错，0 个文件没字；分组 3；失败页 无；空白页 无", log, StringComparison.Ordinal);
+                Assert.DoesNotContain(ExtractionMarker, log, StringComparison.Ordinal);
+                Assert.DoesNotContain(root.Path, log, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("组织-1", log, StringComparison.Ordinal);
+                Assert.DoesNotContain("张三", log, StringComparison.Ordinal);
+                Assert.DoesNotContain("书房", log, StringComparison.Ordinal);
+            }
+            finally
+            {
+                LocalDm.Core.Diagnostics.RunLog.Folder = previousLogFolder;
+            }
+        });
+    }
+
+    [Fact]
     public void Editing_flow_row_preserves_scripted_speech_and_its_audio_cues()
     {
         var source = new ScriptFlowStep
@@ -768,6 +814,10 @@ public sealed class ImportWizardTests
                 foreach (var row in wizard.FlowSteps)
                 {
                     row.Hint = "按流程做下一步。";
+                    foreach (var choice in row.MaterialChoices)
+                    {
+                        choice.IsChecked = row.Kind == ScriptStepKind.Search;
+                    }
                 }
 
                 await wizard.BuildAsync();
@@ -1342,6 +1392,21 @@ public sealed class ImportWizardTests
                 [],
                 ErrorCode: null,
                 PublicReason: null));
+        }
+    }
+
+    private sealed class FailOnceExtractor : IPageExtractor
+    {
+        private int _failed;
+
+        public Task<ToolIdentity> GetIdentityAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new ToolIdentity { Tool = "fake-mineru", Version = "1.0", AppOwnedHome = "fake-home" });
+
+        public Task<ImportFileResult> ExtractAsync(string fileId, string absolutePath, DataConsent consent, CancellationToken cancellationToken)
+        {
+            if (fileId == "组织-1" && Interlocked.Exchange(ref _failed, 1) == 0)
+                return Task.FromResult(ImportFileResult.Failed(fileId, "SYNTHETIC_RETRY", "合成识别失败，可重试。"));
+            return new FakeExtractor().ExtractAsync(fileId, absolutePath, consent, cancellationToken);
         }
     }
 

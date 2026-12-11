@@ -1,17 +1,19 @@
 # LocalDm Windows / Android 自动更新设计（RFC）
 
-状态：设计方案；**更新功能尚未实施**。本轮实现模型自动发现与原生 CLI 修正，Windows / Android 更新仅交付架构和验证契约。
+状态：设计方案；已实现不激活的离线清单验签、版本门槛、下载哈希校验与取消恢复核心。Windows / Android 应用入口仍未注册。
 
 ## 1. 范围和现状
 
 | 平台 | 当前发布路径 | 本 RFC 的目标 | 本轮实施范围 |
 | --- | --- | --- | --- |
-| Windows 安装版 | .NET 10 / WPF；`packaging/windows/Publish.ps1` + Inno Setup 6，`LocalDm.iss` 的 AppId 固定，`AppVersion=0.1.0` | 检查、下载、退出后安装、可恢复 | 仅设计 |
-| Windows portable | `LocalDm-win-x64.zip` | 独立替换路径，不误运行安装器 | 仅设计 |
-| Android | Flutter；`applicationId=fi.localdm.localdm_tablet`，`versionCode` 来自 pubspec | 下载 APK、校验、PackageInstaller 系统确认安装 | 仅设计 |
+| Windows 安装版 | .NET 10 / WPF；`packaging/windows/Publish.ps1` + Inno Setup 6，`LocalDm.iss` 的 AppId 固定，`AppVersion=0.1.0` | 检查、下载、退出后安装、可恢复 | 离线验签/版本/下载核心；安装入口未注册 |
+| Windows portable | `LocalDm-win-x64.zip` | 独立替换路径，不误运行安装器 | 离线验签/版本/下载核心；替换入口未注册 |
+| Android | Flutter；`applicationId=fi.localdm.localdm_tablet`，`versionCode` 来自 pubspec | 下载 APK、校验、PackageInstaller 系统确认安装 | 离线验签/版本/下载核心；Android 入口未注册 |
 | iOS / IPA | GitHub Actions 生成未签名 IPA，现有侧载方式 | **不实施**更新机制 | 原样保留 |
 
 当前 Android `release` 仍使用 debug signingConfig；**在建立正式、稳定的签名密钥及安全保管机制前禁止向用户分发自动更新 APK**。
+
+离线核心位于 `src/LocalDm.Core/Updates/UpdateManifestSecurity.cs`，使用经过版本锁定的 NSec.Cryptography 26.4.0 验证 Ed25519。它不包含公钥、私钥、分发地址，也没有被应用启动或安装流程调用。清单 canonical payload 固定为 `localdm-update-manifest-v1` 和字段顺序，签名不包含自身。
 
 ## 2. 版本服务与信任边界
 

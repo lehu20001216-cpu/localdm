@@ -251,7 +251,11 @@ private final class GalleryZoomPageController: UIViewController, UIScrollViewDel
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
 
   @objc private func handleSingleTap() {
-    if scrollView.zoomScale <= 1.02 { onDismiss() }
+    if scrollView.zoomScale > 1.02 {
+      scrollView.setZoomScale(1.0, animated: true)
+    } else {
+      onDismiss()
+    }
   }
 
   @objc private func handleDoubleTap(_ g: UITapGestureRecognizer) {

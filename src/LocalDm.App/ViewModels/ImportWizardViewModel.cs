@@ -759,6 +759,22 @@ public sealed class ImportWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(CanBuild));
     }
 
+    private void LogExtractionSummary(ScriptExtraction extraction)
+    {
+        var groupCount = Groups.Count(group => group.Kind != ScriptGroupKind.Ignore);
+        static string FormatLocations(IReadOnlyList<ImportIssueLocation> locations) => locations.Count == 0
+            ? "无"
+            : string.Join(", ", locations.OrderBy(item => item.GroupSequence).ThenBy(item => item.FirstPageSequence)
+                .Select(item => item.FirstPageSequence == item.LastPageSequence
+                    ? $"G{item.GroupSequence}:P{item.FirstPageSequence}"
+                    : $"G{item.GroupSequence}:P{item.FirstPageSequence}-P{item.LastPageSequence}"));
+
+        LocalDm.Core.Diagnostics.RunLog.Write(
+            "Import",
+            $"识别完成：{extraction.Pages.Count} 页有字，{extraction.FailedPages.Count} 个文件出错，{extraction.BlankFiles.Count} 个文件没字；"
+            + $"分组 {groupCount}；失败页 {FormatLocations(extraction.FailedLocations)}；空白页 {FormatLocations(extraction.BlankLocations)}");
+    }
+
     public RelayCommand NextCommand { get; }
 
     public RelayCommand BackCommand { get; }
@@ -947,9 +963,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             }
 
             SetExtraction(extraction);
-            LocalDm.Core.Diagnostics.RunLog.Write(
-                "Import",
-                $"识别完成：{extraction.Pages.Count} 页有字，{extraction.FailedPages.Count} 个文件出错，{extraction.BlankFiles.Count} 个文件没字");
+            LogExtractionSummary(extraction);
             var nonRoleGroups = Groups
                 .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
                 .Select(row => row.Name)
@@ -1880,9 +1894,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             }
 
             SetExtraction(extraction);
-            LocalDm.Core.Diagnostics.RunLog.Write(
-                "Import",
-                $"识别完成：{extraction.Pages.Count} 页有字，{extraction.FailedPages.Count} 个文件出错，{extraction.BlankFiles.Count} 个文件没字");
+            LogExtractionSummary(extraction);
             var nonRoleGroups = Groups
                 .Where(row => row.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
                 .Select(row => row.Name)

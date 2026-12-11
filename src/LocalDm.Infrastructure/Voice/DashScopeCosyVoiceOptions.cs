@@ -15,7 +15,7 @@ public sealed record DashScopeCosyVoiceOptions
     /// <summary>v3 支持系统预置真人音色，开箱即用。</summary>
     public const string DefaultModel = "cosyvoice-v3-flash";
 
-    public const string DefaultVoice = "longanyang";
+    public const string DefaultVoice = "cosyvoice-v3.5-plus-realdm2-8cf5e5fbe538450a9992486e4b5bea69";
 
     /// <summary>下游混音只接受 22050：这是本软件流式 PCM 通道的统一采样率。</summary>
     public const int SampleRate = 22050;

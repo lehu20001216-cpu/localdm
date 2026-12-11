@@ -537,7 +537,7 @@ public sealed class SetupViewModel : ObservableObject
         OcrPythonPath = _settings.OcrPythonPath ?? string.Empty;
         RefreshVoices();
 
-        // 空设置表示跟随默认音色（优先 Edge）；RefreshVoices 选出的本地兜底只是当前可用项，
+        // 空设置跟随产品默认音色；RefreshVoices 选出的可用项只是界面回退，
         // 不能当成主持人明确选择并写回设置。
         if (string.IsNullOrWhiteSpace(_settings.VoiceId))
         {
@@ -618,7 +618,7 @@ public sealed class SetupViewModel : ObservableObject
             !string.IsNullOrWhiteSpace(e.ModelId) &&
             !entries.Any(x => x.ModelId == e.ModelId && x.Provider == e.Provider)))
             entries.Add(cached with { Availability = ModelAvailability.Cached,
-                DisplayName = cached.ModelId + "（上次发现，未验证）", DiscoveryMethod = "缓存", SupportedReasoningEfforts = [] });
+                DisplayName = cached.ModelId + "（上次发现，未验证）", DiscoveryMethod = "缓存" });
 
         var selectedId = ModelId;
         var selectedProvider = _modelProvider;
@@ -665,7 +665,8 @@ public sealed class SetupViewModel : ObservableObject
 
         if (AvailableVoices.Count > 0 && !AvailableVoices.Any(v => v.Name == VoiceId))
         {
-            VoiceId = AvailableVoices[0].Name;
+            var preferred = DashScopeVoiceCatalog.ForVoice(DashScopeCosyVoiceOptions.DefaultVoice);
+            VoiceId = AvailableVoices.FirstOrDefault(v => v.Name == preferred)?.Name ?? AvailableVoices[0].Name;
         }
 
         Status = AvailableVoices.Count == 0

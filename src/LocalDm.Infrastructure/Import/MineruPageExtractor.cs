@@ -20,10 +20,18 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
 
     public MineruPageExtractor(string? executable, string appOwnedHome, string? ocrPythonPath)
     {
-        _runner = new MineruRunner(executable ?? DefaultMineruExecutable(), appOwnedHome);
+        _runner = new MineruRunner(ResolveMineruExecutable(executable), appOwnedHome);
         var fallback = new RapidOcrFallback(ResolveOcrPython(ocrPythonPath), RapidOcrFallback.DefaultScriptPath());
         _pipeline = new ImportPipeline(_runner, new MineruPrivacyPreflight(appOwnedHome), fallback);
     }
+
+    public static string ResolveMineruExecutable(string? configured, string? userProfile = null) =>
+        !string.IsNullOrWhiteSpace(configured)
+            ? configured.Trim()
+            : Path.Combine(userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "mineru.exe");
+
+    public static bool IsMineruExecutableAvailable(string? configured, string? userProfile = null) =>
+        File.Exists(ResolveMineruExecutable(configured, userProfile));
 
     public async Task<ToolIdentity> GetIdentityAsync(CancellationToken cancellationToken) =>
         _identity ??= await _runner.GetIdentityAsync(cancellationToken);
@@ -47,10 +55,6 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
     }
 
     public void Dispose() => _runner.Dispose();
-
-    /// <summary>MinerU 的默认位置；与命令行原来的默认值一致。</summary>
-    private static string DefaultMineruExecutable() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "mineru.exe");
 
     /// <summary>
     /// 备用 OCR 的解释器：设置里的路径 → <c>LOCALDM_OCR_PYTHON</c> → <c>python</c>。

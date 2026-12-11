@@ -59,6 +59,9 @@ public sealed partial class ScriptImportService
         var sources = new List<SourceFile>();
         var failed = new List<string>();
         var blank = new List<string>();
+        var failedLocations = new List<ImportIssueLocation>();
+        var blankLocations = new List<ImportIssueLocation>();
+        var nextPageByGroup = new int[usable.Length];
         var stopwatch = Stopwatch.StartNew();
         var completed = 0;
 
@@ -68,6 +71,11 @@ public sealed partial class ScriptImportService
 
             var label = System.IO.Path.GetFileNameWithoutExtension(job.Path);
             var fileId = $"{job.Group.Name}-{label}";
+            var groupSequence = Array.FindIndex(usable, group => ReferenceEquals(group, job.Group));
+            var firstPageSequence = nextPageByGroup[groupSequence] + 1;
+            var lastPageSequence = firstPageSequence + job.PageCount - 1;
+            nextPageByGroup[groupSequence] = lastPageSequence;
+            var location = new ImportIssueLocation(groupSequence + 1, firstPageSequence, lastPageSequence);
 
             var extracted = await ExtractOneAsync(fileId, job.Path, job.Kind, job.PageCount, identity, consent, cancellationToken);
             if (extracted.Blocked is { } blocked)
@@ -81,10 +89,12 @@ public sealed partial class ScriptImportService
             if (extracted.Source is null || extracted.ToolFailed)
             {
                 failed.Add(fileId);
+                failedLocations.Add(location);
             }
             else if (extracted.Spans.Count == 0)
             {
                 blank.Add(fileId); // 工具正常跑完但没有字：多半是插图或空白页
+                blankLocations.Add(location);
             }
             else
             {
@@ -102,7 +112,15 @@ public sealed partial class ScriptImportService
             });
         }
 
-        return new ScriptExtraction { Pages = pages, Sources = sources, FailedPages = failed, BlankFiles = blank };
+        return new ScriptExtraction
+        {
+            Pages = pages,
+            Sources = sources,
+            FailedPages = failed,
+            BlankFiles = blank,
+            FailedLocations = failedLocations,
+            BlankLocations = blankLocations,
+        };
     }
 
     /// <summary>

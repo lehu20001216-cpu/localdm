@@ -8,6 +8,9 @@
 #ifndef OutputDir
   #define OutputDir "..\..\artifacts"
 #endif
+#ifndef SignedUninstallerDir
+  #define SignedUninstallerDir OutputDir + "\signed-uninstaller"
+#endif
 
 [Setup]
 AppId={{6B1B7B2E-8E4F-4A43-9E9C-2A1E7E1B7C11}}
@@ -27,6 +30,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 UninstallDisplayIcon={app}\LocalDm.exe
+SignTool=LocalDmSign
+SignedUninstaller=yes
+SignedUninstallerDir={#SignedUninstallerDir}
 SetupIconFile=..\..\src\LocalDm.App\Assets\app.ico
 ; 安装目录只放程序，不放用户数据
 UsePreviousAppDir=yes
