@@ -264,7 +264,7 @@ public sealed class HostConsoleFiveFixesTests : IDisposable
 
         using var fixture = await CreateFixtureAsync(package);
         var host = fixture.Host;
-        host.ReleaseNarrationDebounceDelay = TimeSpan.FromMilliseconds(80);
+        host.ReleaseNarrationDebounceDelay = TimeSpan.FromMilliseconds(1000);
 
         await host.Session.ExecuteAsync(GameCommandType.Start);
         await WaitUntilAsync(() => !host.IsBusy);

@@ -181,9 +181,9 @@ public static class PlaytestProbe
         string[] playerModels = !string.IsNullOrWhiteSpace(playerModelsRaw)
             ? playerModelsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             : playerModel is not null ? [playerModel] : [];
-        if (playerModels.Length == 0 || playerModels.Any(id => !ModelCatalog.TryResolveSelection(id, null, out _)))
+        if (playerModels.Length == 0 || playerModels.Any(id => !id.StartsWith(PiPrefix, StringComparison.Ordinal) && !ModelCatalog.TryResolveSelection(id, null, out _)))
         {
-            Console.Error.WriteLine("请明确指定有效的 Claude CLI 或 Codex CLI 玩家模型 ID。");
+            Console.Error.WriteLine("请明确指定有效的 Claude CLI、Codex CLI 或 pi/<提供方>/<模型> 玩家模型 ID。");
             return 2;
         }
         var playerGateway = CompositeModelGateway.CreateDefault();
@@ -655,11 +655,63 @@ public static class PlaytestProbe
         return sb.ToString();
     }
 
+    private const string PiPrefix = "pi/";
+
+    /// <summary>用 pi 当玩家：关掉全部工具、技能和上下文文件，玩家只看得到提示词里的内容，翻不到手册。</summary>
+    private static async Task<(string Reply, bool Ok)> InvokePiPlayerAsync(string prompt, string piModel)
+    {
+        var launcher = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".pi", "agent", "bin", "pi-launcher.js");
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var startInfo = new ProcessStartInfo("node")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = utf8,
+            StandardOutputEncoding = utf8,
+            WorkingDirectory = Path.GetTempPath(),
+        };
+        foreach (var arg in (string[])[launcher, "-p", "--no-session", "-nt", "-ne", "-ns", "-np", "-nc", "--no-mcp", "--thinking", "low", "--model", piModel])
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        using var process = Process.Start(startInfo)!;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+        try
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderr = process.StandardError.ReadToEndAsync(cts.Token);
+            await process.StandardInput.WriteAsync(prompt);
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(cts.Token);
+            var reply = (await stdout).Trim();
+            await stderr;
+            if (process.ExitCode == 0 && reply.Length > 0) return (reply, true);
+            Console.Error.WriteLine($"pi 玩家请求失败：退出码 {process.ExitCode}，回复 {reply.Length} 字。");
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException)
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            Console.Error.WriteLine($"pi 玩家请求失败：{error.GetType().Name}。");
+        }
+
+        return (string.Empty, false);
+    }
+
     private static async Task<(string Reply, bool Ok)> InvokePlayerAsync(
         string prompt,
         string model,
         IMagpieGateway playerGateway)
     {
+        if (model.StartsWith(PiPrefix, StringComparison.Ordinal))
+        {
+            return await InvokePiPlayerAsync(prompt, model[PiPrefix.Length..]);
+        }
+
         if (!ModelCatalog.TryResolveSelection(model, null, out var provider))
         {
             Console.Error.WriteLine("玩家模型未选择有效的 Claude CLI 或 Codex CLI 通道。");

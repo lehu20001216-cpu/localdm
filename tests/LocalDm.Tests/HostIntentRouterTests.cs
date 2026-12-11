@@ -81,6 +81,8 @@ public sealed class HostIntentRouterTests
     [InlineData("我们卡住了给个提示吧")]
     [InlineData("给个凶器的提示")]
     [InlineData("关于凶器给点提示")]
+    [InlineData("提示一下出事的时刻")]
+    [InlineData("能不能提示一下凶器吧")]
     public void Explicit_hint_requests_route_to_hint_request(string text)
     {
         var intent = _router.Route(text);
@@ -98,6 +100,7 @@ public sealed class HostIntentRouterTests
     [InlineData("上一条提示没听清")]
     [InlineData("为什么不给提示")]
     [InlineData("你给的提示太难了")]
+    [InlineData("提示一下大家该投票了")]
     [InlineData("他刚才给了提示")]
     public void Non_requests_or_negations_do_not_route_to_hint_request(string text)
     {

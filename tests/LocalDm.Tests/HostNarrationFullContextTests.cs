@@ -99,13 +99,13 @@ public sealed class HostNarrationFullContextTests
         var system = HostNarration.BuildSystemPrompt(SyntheticPackage.Create());
 
         Assert.Contains("先回答玩家问的那件事，问什么答什么", system, StringComparison.Ordinal);
-        Assert.Contains("调查发生在桌上，软件不记录大家查过哪里", system, StringComparison.Ordinal);
-        Assert.Contains("不确认、不否认，也不要指向任何能帮助判断的线索、数字或矛盾之处", system, StringComparison.Ordinal);
+        Assert.Contains("桌上的实体卡、行动点花在哪里，软件不记录", system, StringComparison.Ordinal);
+        Assert.Contains("不确认、不否认，请他们说说依据，自己拿公开线索核对", system, StringComparison.Ordinal);
         Assert.Contains("对话和备忘里没有的事，直接说不记得，不要编造玩家说过的话", system, StringComparison.Ordinal);
 
         // 2026-10-20 人工验收第二轮加的约束。
         Assert.Contains("只答眼前这一步，并且只讲这一步用得上的规则", system, StringComparison.Ordinal);
-        Assert.Contains("不要点出资料、卡面或卡背之间的任何矛盾、巧合或数量关系", system, StringComparison.Ordinal);
+        Assert.Contains("不主动点出资料、卡面或卡背之间的矛盾、巧合或数量关系", system, StringComparison.Ordinal);
         Assert.Contains("不管聊了多久，都不要在对话里说出任何卡面上的物件、文字或细节", system, StringComparison.Ordinal);
 
         // 2026-10-25 真人整局：保密规则把手册里的分段引导也挡掉了，材料疑问也一律婉拒。
@@ -114,6 +114,11 @@ public sealed class HostNarrationFullContextTests
         Assert.Contains("不要把任何人角色本或私有卡里的内容说给全桌听", system, StringComparison.Ordinal);
         Assert.Contains("请操作者去平板的线索列表或实体卡盒里核对", system, StringComparison.Ordinal);
         Assert.Contains("提醒还有哪些地方没查、当前环节该讨论什么问题", system, StringComparison.Ordinal);
+        Assert.Contains("不能只用反问代替回答", system, StringComparison.Ordinal);
+        Assert.Contains("最后的结论留给玩家自己说", system, StringComparison.Ordinal);
+
+        // 2026-12-11 用户反馈：求助只换来反问。求助时要指路，但一次一步、结论留给玩家。
+        Assert.Contains("一次只指一步", system, StringComparison.Ordinal);
 
         // 2026-11-29 用户定：分段引导优先于保密限制；手册真相平板全开，追问真相就指向手册。
         Assert.Contains("这条例外优先于本条下面的所有限制", system, StringComparison.Ordinal);
