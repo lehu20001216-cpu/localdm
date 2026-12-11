@@ -21,7 +21,8 @@ public sealed record PcPackageKey(string PackageId, string PackageVersion, strin
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
 public sealed record PcConfirmIntroInput(PcPackageKey Package, string Kind, string RoleId, string Text, bool ClearImage);
 public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens,
-    string? ChatWidth = null, string? DictationMode = null, int? DictationVadSilenceMs = null, string? DictationDevice = null);
+    string? ChatWidth = null, string? DictationMode = null, int? DictationVadSilenceMs = null, string? DictationDevice = null,
+    bool? Motion = null);
 public sealed record PcTabletEdit(string Operation, int Row, int Column, bool Desired);
 public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
@@ -317,7 +318,7 @@ public sealed class PcIpcGuard
                     command = PcCommand.SettingsSave;
                     if (!HasRequiredAndOptionalKeys(payload,
                             ["modelId", "voiceId", "autoRead", "lightTheme", "zoom", "contextTokens"],
-                            ["chatWidth", "dictationMode", "dictationVadSilenceMs", "dictationDevice"]) ||
+                            ["chatWidth", "dictationMode", "dictationVadSilenceMs", "dictationDevice", "motion"]) ||
                         !ReadModel(payload.GetProperty("modelId"), out modelId) ||
                         !ReadText(payload.GetProperty("voiceId"), 256, out var voice) ||
                         !ReadBool(payload.GetProperty("autoRead"), out var autoRead) ||
@@ -340,8 +341,14 @@ public sealed class PcIpcGuard
                     string? dictationDevice = null;
                     if (payload.TryGetProperty("dictationDevice", out var deviceProp) &&
                         !ReadText(deviceProp, 256, out dictationDevice)) return false;
+                    bool? motion = null;
+                    if (payload.TryGetProperty("motion", out var motionProp))
+                    {
+                        if (!ReadBool(motionProp, out var motionValue)) return false;
+                        motion = motionValue;
+                    }
                     settings = new(modelId, voice, autoRead, lightTheme, settingZoom, tokens, width,
-                        dictationMode, dictationVadSilenceMs, dictationDevice);
+                        dictationMode, dictationVadSilenceMs, dictationDevice, motion);
                     break;
                 case "settings.theme":
                     command = PcCommand.SettingsTheme;

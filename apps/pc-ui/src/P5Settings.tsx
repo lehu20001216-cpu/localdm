@@ -231,10 +231,10 @@ function P5Segmented<T extends string>({ label, value, options, onChange, testId
   )
 }
 
-function P5Row({ label, description, children, className = '', ctrlClassName = '', labelId, testId }: { label: string; description: string; children: ReactNode; className?: string; ctrlClassName?: string; labelId?: string; testId?: string }) {
+function P5Row({ label, description, children, className = '', ctrlClassName = '', labelId, testId }: { label: string; description?: string; children: ReactNode; className?: string; ctrlClassName?: string; labelId?: string; testId?: string }) {
   return (
     <div className={'p5-row row ' + className}>
-      <div className="p5-lbl lbl"><strong id={labelId} data-testid={testId}>{label}</strong><span>{description}</span></div>
+      <div className="p5-lbl lbl"><strong id={labelId} data-testid={testId}>{label}</strong>{description ? <span>{description}</span> : null}</div>
       <div className={'p5-ctrls ctrls' + (ctrlClassName ? ` ${ctrlClassName}` : '')}>{children}</div>
     </div>
   )
@@ -248,6 +248,7 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
   const setup = state.setup
   const autoReadLabelId = useId()
   const uiSoundLabelId = useId()
+  const motionLabelId = useId()
   const [localSoundEnabled, setLocalSoundEnabled] = useState(isUiSoundEnabled)
   const resolvedSoundEnabled = soundEnabled ?? localSoundEnabled
   const handleToggleUiSound = () => {
@@ -726,6 +727,9 @@ export function P5Settings({ state, run, value, activeLightTheme, activeMic, mic
               </P5Row>
               <P5Row label="界面缩放" description="调整桌面端整体界面比例" className="p5-zoom-row">
                 <P5Segmented label="界面缩放" value={activeZoom} options={[...zoomOptions]} testIds={{ '0.8': 'appearance-zoom-80', '1': 'appearance-zoom-100', '1.25': 'appearance-zoom-125', '1.5': 'appearance-zoom-150' }} onChange={changeZoom} />
+              </P5Row>
+              <P5Row label="动效" labelId={motionLabelId} className="p5-motion-row">
+                <button id="actual-motion" data-slot="switch" type="button" className={'p5-sw sw' + ((value.motion ?? true) ? ' on' : '')} role="switch" aria-labelledby={motionLabelId} aria-checked={value.motion ?? true} onClick={() => commitImmediate('motion', !(value.motion ?? true))}><i /></button>
               </P5Row>
             </section>
           )}

@@ -32,6 +32,8 @@ public sealed class PcWebViewWindow : Window
     private bool _closed;
     private bool _navigationStarted;
     private bool _documentLoaded;
+    private bool _motion = true;
+    private bool _coreReady;
     private PcShellCommandRouter? _router;
     private PcSnapshotCoalescer? _coalescer;
     private readonly DispatcherTimer _updates = new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -226,6 +228,34 @@ public sealed class PcWebViewWindow : Window
 
     public void ToggleMaximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     public void ApplyZoom(double zoom) => Browser.ZoomFactor = double.IsFinite(zoom) ? Math.Clamp(zoom, 0.8, 2.0) : 1.0;
+
+    /// <summary>
+    /// 通过 DevTools 协议覆写 prefers-reduced-motion，让界面动效由软件设置自己决定，不受系统动画开关影响。
+    /// </summary>
+    public void ApplyMotion(bool motion)
+    {
+        _motion = motion;
+        if (_coreReady && !_closed && Browser.CoreWebView2 is { } core)
+        {
+            _ = ApplyEmulatedMotionAsync(core, motion);
+        }
+    }
+
+    private static async Task ApplyEmulatedMotionAsync(CoreWebView2 core, bool motion)
+    {
+        try
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                features = new[] { new { name = "prefers-reduced-motion", value = motion ? "no-preference" : "reduce" } }
+            });
+            await core.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia", payload);
+        }
+        catch (Exception)
+        {
+            // 窗口关闭或内核正在释放时忽略。
+        }
+    }
 
     public void AttachShell(ShellViewModel shell, Action<double>? persistZoom = null)
     {
@@ -511,6 +541,8 @@ public sealed class PcWebViewWindow : Window
                 { ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。")); }
             };
             core.ProcessFailed += (_, _) => { _documentLoaded = false; _updates.Stop(); ShowFailure(); _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。")); };
+            _coreReady = true;
+            await ApplyEmulatedMotionAsync(core, _motion);
             core.Navigate(ActiveDocumentUri);
         }
         catch

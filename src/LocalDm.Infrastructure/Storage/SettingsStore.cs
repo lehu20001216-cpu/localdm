@@ -146,6 +146,7 @@ public sealed class SettingsStore
             UiScale = dto.UiScale ?? ToolSettings.DefaultUiScale,
             ChatWidthMode = dto.ChatWidthMode ?? ChatWidthMode.Standard,
             LightTheme = dto.LightTheme ?? false,
+            Motion = dto.Motion ?? true,
             DictationMode = dto.DictationMode ?? DictationMode.Vad,
             DictationVadSilenceMs = dto.DictationVadSilenceMs ?? ToolSettings.DefaultDictationVadSilenceMs,
             DictationDeviceName = dto.DictationDeviceName,
@@ -221,6 +222,7 @@ public sealed class SettingsStore
         UiScale = settings.UiScale,
         ChatWidthMode = settings.ChatWidthMode,
         LightTheme = settings.LightTheme,
+        Motion = settings.Motion,
         DictationMode = settings.DictationMode,
         DictationVadSilenceMs = settings.DictationVadSilenceMs,
         DictationDeviceName = settings.DictationDeviceName,
@@ -337,6 +339,9 @@ public sealed class SettingsStore
 
         /// <summary>可空：旧设置文件没有这一项时按深色处理。</summary>
         public bool? LightTheme { get; set; }
+
+        /// <summary>可空：旧设置文件没有这一项时默认开启动效。</summary>
+        public bool? Motion { get; set; }
 
         /// <summary>可空：旧设置文件没有这一项时默认 VAD 自动分段。</summary>
         public DictationMode? DictationMode { get; set; }

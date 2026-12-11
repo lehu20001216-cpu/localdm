@@ -8,7 +8,7 @@ export const emptyCommands=[
   'voice.toggle','voice.cancel','voice.stop-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
 ] as const
 export type EmptyCommand=typeof emptyCommands[number]
-export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;lightTheme:boolean;zoom:number;contextTokens:number;chatWidth?:'Standard'|'Wide'|'Full';dictationMode?:'Vad'|'PushToTalk';dictationVadSilenceMs?:number;dictationDevice?:string}
+export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;lightTheme:boolean;zoom:number;contextTokens:number;chatWidth?:'Standard'|'Wide'|'Full';dictationMode?:'Vad'|'PushToTalk';dictationVadSilenceMs?:number;dictationDevice?:string;motion?:boolean}
 export type PcWizardEdit={operation:'title'|'players'|'group-kind'|'flow-title'|'flow-kind'|'flow-hint'|'flow-conditions'|'flow-material'|'flow-delete'|'flow-move'|'layer'|'draft-page'|'blank-confirm'|'card-grant'|'card-flip'|'card-rows'|'card-columns'|'card-mirror'|'card-present'|'card-recipient';row:number;column:number;cell:number;value:string}
 export type PcActionRequest=
   |{command:EmptyCommand;payload:Record<string,never>}
@@ -86,8 +86,14 @@ const setupDictationFields:Record<string,Validator>={...setupExtendedFields,dict
 const setupLegacy:Validator=v=>object(setupFields)(v)||object({...setupFields,lastSelectedPackageId:nullable(str)})(v)||object(setupExtendedFields)(v)||object({...setupExtendedFields,lastSelectedPackageId:nullable(str)})(v)||strictObject(setupDictationFields,{lastSelectedPackageId:nullable(str),cloudVoiceNote:nullable(str),updateStatus:str,updateCheckBusy:bool})(v)
 const setup:Validator=v=>{
   if(!isRecord(v))return false
-  if(!Object.hasOwn(v,'mineruAvailable'))return setupLegacy(v)
-  const {mineruAvailable,...legacy}=v
+  let rest=v
+  if(Object.hasOwn(rest,'motion')){
+    const {motion,...withoutMotion}=rest
+    if(!bool(motion))return false
+    rest=withoutMotion
+  }
+  if(!Object.hasOwn(rest,'mineruAvailable'))return setupLegacy(rest)
+  const {mineruAvailable,...legacy}=rest
   return bool(mineruAvailable)&&setupLegacy(legacy)
 }
 const wizardFields={step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,actions:array(action)}

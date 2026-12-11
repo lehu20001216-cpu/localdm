@@ -213,3 +213,98 @@ export function splitVerticalTitleTokens(title: string): Array<{ text: string; a
   }
   return parts.length ? parts : [{ text: title, atomic: false }]
 }
+
+export type ShelfMode = 'cover' | 'spine'
+
+export type ShelfLayoutInsets = Readonly<{
+  topInset?: number
+  bottomInset?: number
+}>
+
+export type ShelfLayout = Readonly<{
+  mode: ShelfMode
+  rows: number
+  vis: number
+  per: number
+  PLANK: number
+  viewH: number
+  pitch: number
+  h: number
+  cw: number
+  sw: number
+  gap: number
+  left: number
+}>
+
+/**
+ * 书架纯布局计算：
+ * 1–3 层全露封面里取书最大的；封面宽小于 140 才改露书脊，每层一本朝外；再多就加层。
+ * 顶底保留真实布局的可用高度（默认与设计稿 76 / 118+46 一致）。
+ */
+export function computeShelfLayout(
+  width: number,
+  height: number,
+  count: number,
+  insets?: ShelfLayoutInsets
+): ShelfLayout {
+  const W = Math.max(1, width)
+  const H = Math.max(1, height)
+  const n = Math.max(1, count)
+  const topInset = insets?.topInset ?? 76
+  const bottomInset = insets?.bottomInset ?? (118 + 46)
+  const PLANK = 20
+  const PAD = Math.max(40, W * 0.05)
+  const room = Math.max(120, W - PAD * 2)
+  const viewH = Math.max(270, H - topInset - bottomInset)
+  const bookH = (k: number) => Math.min(520, (viewH / k - PLANK - 34) / 1.1)
+
+  let best = { rows: 1, per: n, cw: 0 }
+  for (const rows of [1, 2, 3]) {
+    const per = Math.ceil(n / rows)
+    const cw = Math.min(bookH(rows) * 0.71, room / (per + (per - 1) * 0.17))
+    if (cw > best.cw) best = { rows, per, cw }
+  }
+
+  if (best.cw >= 140) {
+    const { rows, per, cw } = best
+    const gap = cw * 0.17
+    return {
+      mode: 'cover',
+      rows,
+      vis: rows,
+      per,
+      PLANK,
+      viewH,
+      pitch: viewH / rows,
+      h: cw / 0.71,
+      cw,
+      sw: Math.max(22, cw * 0.14),
+      gap,
+      left: (W - (cw * per + gap * (per - 1))) / 2
+    }
+  }
+
+  const vis = [3, 2, 1].find(k => bookH(k) >= 200) || 1
+  const h = bookH(vis)
+  const cw = h * 0.71
+  const gap = 8
+  const thin = Math.max(46, Math.min(66, h * 0.2))
+  const cap = Math.max(1, Math.floor((room - cw - 16) / (thin + gap)) + 1)
+  const rows = Math.max(vis, Math.ceil(n / cap))
+  const per = Math.ceil(n / rows)
+  const sw = Math.max(thin, Math.min(66, (room - cw - 16) / Math.max(1, per - 1) - gap))
+  return {
+    mode: 'spine',
+    rows,
+    vis,
+    per,
+    PLANK,
+    viewH,
+    pitch: viewH / vis,
+    h,
+    cw,
+    sw,
+    gap,
+    left: (W - (cw + 16 + (per - 1) * (sw + gap))) / 2
+  }
+}

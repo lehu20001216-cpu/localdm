@@ -11,7 +11,7 @@
  */
 
 /* ---------- P1: PC 剧本库 ---------- */
-.p1-stage.is-empty .spot,.p1-stage:not(.is-empty) .spot{position: absolute;
+.p1-stage.is-empty .spot{position: absolute;
   left: var(--sx, 50%);
   top: -80px;
   width: 540px;
@@ -21,7 +21,7 @@
   transition: left .7s cubic-bezier(.3, 1.1, .4, 1), opacity .6s;
   pointer-events: none;
   mix-blend-mode: screen;}
-html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-stage:not(.is-empty) .spot{mix-blend-mode: multiply;
+html[data-theme="light"] .p1-stage.is-empty .spot{mix-blend-mode: multiply;
   background: radial-gradient(50% 60% at 50% 54%, rgba(255, 236, 200, .92), transparent 70%);}
 /* ----- p1s1: 空剧本库 ----- */
 .p1-stage.is-empty .shelf{position: absolute;
@@ -154,62 +154,7 @@ html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-s
   transition: opacity .5s;}
 .p1-stage.is-empty.importing .empty-title{opacity: .55;}
 .p1-stage.is-empty .import-btn.pressing{transform: scale(.93);}
-/* ----- p1s2..p1s5 shared left shelf + right 640px glass drawer ----- */
-.p1-stage:not(.is-empty) .shelf,.p1-stage:not(.is-empty) .shelf{position: absolute;
-  left: 20px;
-  width: 454px;
-  top: 196px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  perspective: 1000px;}
-.p1-stage:not(.is-empty) .books{display: flex;
-  gap: 18px;
-  align-items: flex-end;
-  height: 224px;
-  transform-style: preserve-3d;}
-.p1-stage:not(.is-empty) .book{position: relative;
-  width: 132px;
-  height: 186px;
-  border-radius: 3px 8px 8px 3px;
-  background: linear-gradient(150deg, var(--c1), var(--c2));
-  box-shadow: 0 20px 26px -16px rgba(0, 0, 0, .78), inset 9px 0 0 rgba(0, 0, 0, .28), inset 10px 0 0 rgba(255, 255, 255, .08);
-  transform: translateY(0) rotateY(-4deg);
-  transform-origin: 50% 100%;
-  transition: transform .6s cubic-bezier(.25, 1.35, .4, 1), opacity .5s, filter .5s, box-shadow .6s;}
-.p1-stage:not(.is-empty) .book:not(.sel){opacity: .42;
-  filter: saturate(.5) brightness(.8);}
-.p1-stage:not(.is-empty) .book.sel{transform: translateY(-20px) rotateY(0) scale(1.06);
-  box-shadow: 0 38px 42px -20px rgba(0, 0, 0, .88), 0 0 0 1px color-mix(in srgb, var(--brass) 72%, transparent), inset 9px 0 0 rgba(0, 0, 0, .28);}
-.p1-stage:not(.is-empty) .book.sel::after{content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .16) 46%, transparent 58%);}
-.p1-stage:not(.is-empty) .bt{position: absolute;
-  right: 14px;
-  top: 16px;
-  writing-mode: vertical-rl;
-  font-family: "ZCOOL XiaoWei", "Noto Serif SC", serif;
-  font-size: var(--fs-20);
-  letter-spacing: .16em;
-  color: #F6EBDD;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, .4);}
-.p1-stage:not(.is-empty) .bn{position: absolute;
-  left: 20px;
-  bottom: 12px;
-  font-size: 11px;
-  color: rgba(246, 235, 221, .72);
-  letter-spacing: .1em;}
-.p1-stage:not(.is-empty) .plank{width: 454px;
-  height: 14px;
-  margin-top: -2px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, var(--plank1), var(--plank2));
-  box-shadow: 0 16px 34px -8px rgba(0, 0, 0, .7);}
-.p1-stage:not(.is-empty) .refl{width: 454px;
-  height: 44px;
-  background: linear-gradient(180deg, rgba(0, 0, 0, .24), transparent);}
+/* ----- p1s2..p1s5 right 640px glass drawer (shelf layout moved to styles/shelf.css) ----- */
 /* Right glass drawer */
 .p1-stage:not(.is-empty) .drawer,.p1-stage:not(.is-empty) .drawer{position: absolute;
   right: 18px;
@@ -740,33 +685,13 @@ html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-s
 .p1-stage .p1-shelf-acts,
 .p1-stage .lightbox { pointer-events: auto; }
 
-/* 窄窗（<1134px = 书架 474 + 侧板 640 + 间距）时侧板贴住书架右侧，不重叠也不裁掉内容。 */
+/* 窄窗（<1134px = 书架 + 侧板 640 + 间距）时侧板自适应宽度，不重叠也不裁掉内容。 */
 @media (max-width: 1133px) {
   .p1-stage .drawer { left: 488px; right: 12px; width: auto; }
 }
 @media (max-width: 780px) {
-  .p1-stage .shelf { display: none; }
   .p1-stage .drawer { left: 12px; }
-  .p1-stage .spot { display: none; }
 }
-
-/* 书架的「看原件 / 开局」：设计稿点书即开侧板，app 保留一颗显式入口。 */
-.p1-shelf-acts {
-  position: absolute;
-  left: 20px;
-  width: 454px;
-  top: 498px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-.p1-stage.open .p1-shelf-acts { opacity: 0; pointer-events: none; }
-.p1-shelf-acts .ghost,
-.p1-shelf-acts .cta { height: 34px; padding: 0 16px; font-size: 13px; }
-
-/* 书封：设计稿用 --c1/--c2 两色渐变；app 复用同一套书脊色变量。 */
-.p1-stage .book { border: 0; padding: 0; text-align: left; }
 
 /* 侧板右上角的两个小动作（查看原件源页 / 收起），沿用设计稿 .ghost 尺寸。 */
 .p1-stage .dhead .p1-source-entry,
@@ -814,11 +739,7 @@ html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-s
 .p1-stage .lightbox { position: fixed; inset: 0; }
 .p1-stage .loupe { position: absolute; }
 
-/* 真实书封（app 数据里有 coverUrl / accentColor 时用它，没有就回到设计稿的两色渐变）。 */
-.p1-stage .book[data-cover="image"] { background-image: var(--book-cover-image), linear-gradient(150deg, var(--c1), var(--c2)); background-size: cover; background-position: center; }
-.p1-stage .book[data-cover="accent"] { background-image: linear-gradient(150deg, var(--book-accent), var(--c2)); }
-
-/* P1-6 / P1-7：关闭态抽屉阻断指针、长标题截断不压按钮、抽屉内容区可滚不裁切、窄屏开抽屉隐去书架 */
+/* P1-6 / P1-7：关闭态抽屉阻断指针、长标题截断不压按钮、抽屉内容区可滚不裁切 */
 .p1-stage:not(.is-empty) .drawer { pointer-events: none; }
 .p1-stage:not(.is-empty).open .drawer { pointer-events: auto; }
 .p1-stage .dhead .title-box { overflow: hidden; }
@@ -831,7 +752,3 @@ html[data-theme="light"] .p1-stage.is-empty .spot,html[data-theme="light"] .p1-s
 .p1-stage .edbox .p1-edbox-input { overflow-y: auto; }
 .p1-stage .edtxt { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
 .p1-stage .p1-intro-error { margin: 8px 0 0; font-size: var(--fs-12); }
-.p1-stage:not(.is-empty) .book { overflow: hidden; }
-@media (max-width: 780px) {
-  .dg.p1-stage.open:not(.is-empty) .shelf { display: none; }
-}

@@ -92,10 +92,10 @@
 #p5s2 .vwave.go{width:54px;opacity:1}
 #p5s2 .vwave i{width:3px;height:4px;border-radius:2px;background:var(--brass);animation:p5bar .75s ease-in-out infinite}
 @keyframes p5bar{0%,100%{height:4px}50%{height:var(--h,16px)}}
-#p5s2 .sw{width:46px;height:26px;border-radius:999px;background:color-mix(in srgb,var(--ink) 16%,transparent);padding:3px;display:flex;align-items:center;transition:background .3s}
-#p5s2 .sw i{width:20px;height:20px;border-radius:50%;background:var(--ink2);transition:transform .36s cubic-bezier(.3,1.5,.45,1),background .3s}
-#p5s2 .sw.on{background:var(--brass)}
-#p5s2 .sw.on i{transform:translateX(20px);background:var(--on-brass)}
+#p5s2 .sw,#p5s3 .sw{width:46px;height:26px;border-radius:999px;background:color-mix(in srgb,var(--ink) 16%,transparent);padding:3px;display:flex;align-items:center;transition:background .3s}
+#p5s2 .sw i,#p5s3 .sw i{width:20px;height:20px;border-radius:50%;background:var(--ink2);transition:transform .36s cubic-bezier(.3,1.5,.45,1),background .3s}
+#p5s2 .sw.on,#p5s3 .sw.on{background:var(--brass)}
+#p5s2 .sw.on i,#p5s3 .sw.on i{transform:translateX(20px);background:var(--on-brass)}
 #p5s2 .sldr{display:flex;align-items:center;gap:14px}
 #p5s2 .track{position:relative;width:190px;height:26px;display:flex;align-items:center}
 #p5s2 .track .railx{width:100%;height:4px;border-radius:2px;background:color-mix(in srgb,var(--ink) 14%,transparent);position:relative}

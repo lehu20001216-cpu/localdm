@@ -65,7 +65,8 @@ public partial class App : Application
                     path => PcAudioResource.Read(shell, path));
                 candidate.AttachShell(shell, zoom => composition.Settings.Save(composition.Settings.Load() with { UiScale = zoom }));
                 candidate.ApplyZoom(settings.UiScale);
-                composition.ApplyUiSettings = saved => { candidate.ApplyZoom(saved.UiScale); UiWidth.ApplyChatWidth(shell, saved.ChatWidthMode); };
+                candidate.ApplyMotion(settings.Motion);
+                composition.ApplyUiSettings = saved => { candidate.ApplyZoom(saved.UiScale); candidate.ApplyMotion(saved.Motion); UiWidth.ApplyChatWidth(shell, saved.ChatWidthMode); };
                 pc = candidate;
                 window = candidate;
             }

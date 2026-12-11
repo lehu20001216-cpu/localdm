@@ -149,24 +149,26 @@ test('连续点击不同剧本时其余书位置不变，5 本与 10 本统一�
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(10))
 
-  const books = page.locator('.p1-stage .books > .book')
+  const books = page.locator('.p1-stage .row > .book')
   await expect(books).toHaveCount(10)
+  // 首次布局有过渡，等书停稳再量
+  await books.evaluateAll(els => Promise.all(els.flatMap(e => e.getAnimations().map(x => x.finished.catch(() => null)))))
 
   const orderBefore = await books.evaluateAll(els => els.map(e => e.getAttribute('data-package-id')))
   const boxesBefore = await books.evaluateAll(els => els.map(e => {
-    const item = e as HTMLElement
-    return { x: item.offsetLeft, y: item.offsetTop }
+    const r = e.getBoundingClientRect()
+    return { x: Math.round(r.left), y: Math.round(r.top) }
   }))
 
-  await page.getByRole('button', { name: /测试剧本 05/ }).click()
-  await expect(page.getByTestId('shelf-detail')).toContainText('测试剧本 05')
-  await page.getByRole('button', { name: /测试剧本 08/ }).click()
-  await expect(page.getByTestId('shelf-detail')).toContainText('测试剧本 08')
+  await page.getByRole('option', { name: /测试剧本 05/ }).click()
+  await expect(page.getByTestId('shelf-scene-details')).toContainText('测试剧本 05')
+  await page.getByRole('option', { name: /测试剧本 08/ }).click()
+  await expect(page.getByTestId('shelf-scene-details')).toContainText('测试剧本 08')
 
   const orderAfter = await books.evaluateAll(els => els.map(e => e.getAttribute('data-package-id')))
   const boxesAfter = await books.evaluateAll(els => els.map(e => {
-    const item = e as HTMLElement
-    return { x: item.offsetLeft, y: item.offsetTop }
+    const r = e.getBoundingClientRect()
+    return { x: Math.round(r.left), y: Math.round(r.top) }
   }))
 
   expect(orderAfter).toEqual(orderBefore)
@@ -186,39 +188,39 @@ test('网格方向键上下左右移动焦点、roving tabindex 与持久化选�
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(12))
 
-  const books = page.locator('.p1-stage .books > .book')
+  const books = page.locator('.p1-stage .row > .book')
   await expect(books).toHaveCount(12)
 
   // 计算第 1 行有多少列
   const firstRowCount = await books.evaluateAll(els => {
-    const firstTop = (els[0] as HTMLElement).offsetTop
-    return els.filter(e => Math.abs((e as HTMLElement).offsetTop - firstTop) < 8).length
+    const firstTop = els[0].getBoundingClientRect().top
+    return els.filter(e => Math.abs(e.getBoundingClientRect().top - firstTop) < 8).length
   })
   expect(firstRowCount).toBeGreaterThan(1)
 
-  const firstBook = page.getByRole('button', { name: /测试剧本 01/ })
+  const firstBook = page.getByRole('option', { name: /测试剧本 01/ })
   await firstBook.focus()
   await expect(firstBook).toBeFocused()
 
   await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('button', { name: /测试剧本 02/ })).toBeFocused()
+  await expect(page.getByRole('option', { name: /测试剧本 02/ })).toBeFocused()
 
   await page.keyboard.press('ArrowDown')
   const downTargetNum = String(2 + firstRowCount).padStart(2, '0')
-  const downTarget = page.getByRole('button', { name: new RegExp(`测试剧本 ${downTargetNum}`) })
+  const downTarget = page.getByRole('option', { name: new RegExp(`测试剧本 ${downTargetNum}`) })
   await expect(downTarget).toBeFocused()
 
   await page.keyboard.press('ArrowLeft')
   const leftTargetNum = String(1 + firstRowCount).padStart(2, '0')
-  await expect(page.getByRole('button', { name: new RegExp(`测试剧本 ${leftTargetNum}`) })).toBeFocused()
+  await expect(page.getByRole('option', { name: new RegExp(`测试剧本 ${leftTargetNum}`) })).toBeFocused()
 
   await page.keyboard.press('ArrowUp')
   await expect(firstBook).toBeFocused()
 
   // 选第 5 本并验证 roving tabindex：按 Tab 依次到「看原件」和「开局」按钮
-  const fifthBook = page.getByRole('button', { name: /测试剧本 05/ })
+  const fifthBook = page.getByRole('option', { name: /测试剧本 05/ })
   await fifthBook.click()
-  await expect(page.getByTestId('shelf-detail')).toContainText('测试剧本 05')
+  await expect(page.getByTestId('shelf-scene-details')).toContainText('测试剧本 05')
   await fifthBook.focus()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: '看原件' })).toBeFocused()
@@ -227,7 +229,7 @@ test('网格方向键上下左右移动焦点、roving tabindex 与持久化选�
 
   // 重载页面验证选中记住，不跳回第一本
   await page.reload()
-  await expect(page.getByTestId('shelf-detail')).toContainText('测试剧本 05')
+  await expect(page.getByTestId('shelf-scene-details')).toContainText('测试剧本 05')
 })
 
 test('超过一屏时按最近玩过稳定排序，且 320px 最小宽度无横向溢出', async ({ page }) => {
@@ -238,7 +240,7 @@ test('超过一屏时按最近玩过稳定排序，且 320px 最小宽度无横�
   await page.setViewportSize({ width: 1200, height: 760 })
   await bootShelfMock(page, rows)
 
-  const books = page.locator('.p1-stage .books > .book')
+  const books = page.locator('.p1-stage .row > .book')
   await expect(books).toHaveCount(20)
   await expect.poll(async () => books.first().getAttribute('data-package-id')).toBe('test-18')
   const secondId = await books.nth(1).getAttribute('data-package-id')
@@ -250,19 +252,19 @@ test('超过一屏时按最近玩过稳定排序，且 320px 最小宽度无横�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('prefers-reduced-motion 时禁用 3D 转动并保留金色高亮描边', async ({ page }) => {
+test('prefers-reduced-motion 时去掉过渡过程但保留抬起与金色高亮描边', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootShelfMock(page, makeTestScripts(4))
   await page.locator('[data-testid^="shelf-book-"]').first().click()
 
-  const selectedBook = page.locator('.p1-stage .book.sel')
-  await expect(selectedBook).toBeVisible()
-  const styles = await selectedBook.evaluate(el => {
+  const selectedVol = page.locator('.p1-stage .book.sel .vol')
+  await expect(selectedVol).toBeVisible()
+  const styles = await selectedVol.evaluate(el => {
     const s = getComputedStyle(el)
     return { transform: s.transform, transitionDuration: s.transitionDuration }
   })
-  expect(styles.transform).toBe('none')
+  expect(styles.transform).not.toBe('none')
   expect(styles.transitionDuration).toBe('0s')
 })
 
@@ -315,7 +317,7 @@ test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题
 
   await page.setViewportSize({ width: 1280, height: 860 })
   await bootShelfMock(page, rows)
-  await expect(page.locator('.p1-stage .books > .book')).toHaveCount(rows.length)
+  await expect(page.locator('.p1-stage .row > .book')).toHaveCount(rows.length)
 
   // 确认 4 种兜底色调都已渲染（四档端色全部来自 parity/spec/sA.json 的生成变量）
   const tones = await page.locator('.p1-stage .book[data-book-tone]').evaluateAll(els =>
@@ -354,7 +356,7 @@ test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题
     })
     return ratios.length ? Number(Math.min(...ratios).toFixed(2)) : 0
   }
-  const expectedColor = (role: string) => role === 'title' ? DESIGN_INK.join(',') : role === 'meta' ? '246,235,221,0.7' : null
+  const expectedColor = (role: string) => role === 'title' ? DESIGN_INK.join(',') : role === 'meta' ? '246,235,221,0.8' : null
   for (const theme of ['dark', 'light'] as const) {
     if (theme === 'light') {
       await page.getByRole('button', { name: '切换主题' }).click()
@@ -366,27 +368,30 @@ test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题
     const targets = await page.evaluate(() => {
       const books = Array.from(document.querySelectorAll('.p1-stage .book'))
       return books.map((book, idx) => {
-        const bookRect = book.getBoundingClientRect()
+        const coverEl = book.querySelector('.cover') ?? book
+        const bookRect = coverEl.getBoundingClientRect()
         const items: Array<{ role: string; color: string; rect: { left: number; top: number; width: number; height: number } }> = []
-        for (const [sel, role] of [['.bt', 'title'], ['.bn', 'meta']] as const) {
+        for (const [sel, role] of [['.cover .t', 'title'], ['.cover .n', 'meta']] as const) {
           const el = book.querySelector(sel)
           if (!el) continue
           const r = el.getBoundingClientRect()
+          if (r.width === 0 || r.height === 0) continue
           items.push({
             role,
             color: getComputedStyle(el).color,
             rect: { left: r.left, top: r.top, width: r.width, height: r.height }
           })
         }
-        const bookStyle = getComputedStyle(book)
+        const coverStyle = getComputedStyle(coverEl)
+        const volEl = book.querySelector('.vol') ?? book
+        const volStyle = getComputedStyle(volEl)
         return {
           pkg: book.closest('[data-package-id]')?.getAttribute('data-package-id') ?? String(idx),
           mode: book.getAttribute('data-cover'),
           tone: book.getAttribute('data-book-tone'),
-          bgImage: bookStyle.backgroundImage,
-          // 设计稿把未选中的书压到 50% 不透明度（.books.picked .book:not(.sel)），
-          // 这种书上的像素对比度不适用，只用设计稿颜色断言。
-          opaque: bookStyle.opacity === '1' && (bookStyle.filter === 'none' || bookStyle.filter === ''),
+          bgImage: coverStyle.backgroundImage,
+          // 设计稿把未选中的书压暗，只对未压暗的书做像素对比度断言。
+          opaque: volStyle.opacity === '1' && (volStyle.filter === 'none' || volStyle.filter === ''),
           book: { left: bookRect.left, top: bookRect.top, width: bookRect.width, height: bookRect.height },
           items
         }
@@ -394,7 +399,7 @@ test('深色与浅色主题下四种设计稿色调及 accent/cover 卡面标题
     })
 
     // 暂时隐藏文字本身前景色以读取浏览器真实栅格化出的底层背景像素
-    await page.addStyleTag({ content: '.p1-stage .book .bt, .p1-stage .book .bn { color: transparent !important; }' })
+    await page.addStyleTag({ content: '.p1-stage .book .t, .p1-stage .book .n { color: transparent !important; }' })
     const pngBuffer = await page.screenshot({ animations: 'disabled' })
     await page.evaluate(() => {
       const tags = document.querySelectorAll('style')

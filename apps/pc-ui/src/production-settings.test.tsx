@@ -429,6 +429,15 @@ describe('生产设置页即时生效与二维码展示', () => {
       payload: expect.objectContaining({ zoom: 1.25 }),
     })
 
+    const motionSwitch = screen.getByRole('switch', { name: '动效' })
+    expect(motionSwitch.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(motionSwitch)
+    expect(motionSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(sent).toContainEqual({
+      command: 'settings.save',
+      payload: expect.objectContaining({ motion: false }),
+    })
+
     window.removeEventListener('localdm:narration-size', onNarrationSize)
   })
 

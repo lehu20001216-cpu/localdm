@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ProductionShell, bookToneIndex } from './ProductionShell'
 import { WebView2Adapter } from './webview2-adapter'
-import { getVerticalTitleDensity, resolveShelfGridMove, sortShelfRows, splitVerticalTitleTokens } from './shelf-layout'
+import { resolveShelfGridMove, sortShelfRows } from './shelf-layout'
 import type { PcConfirmIntroInput, PcEnvelope, PcLibraryIntroReview, PcLibraryRow, PcTransport } from './webview2-adapter'
 import type { PcShellSnapshot } from './pc-shell-contract'
 import productionShellSource from './ProductionShell.tsx?raw'
@@ -142,7 +142,7 @@ describe('PC 端剧本库 3D 书架', () => {
     const { sent } = mountShell(rows)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(4))
 
-    const unfinishedBook = screen.getByRole('button', { name: /测试剧本 03/ })
+    const unfinishedBook = screen.getByRole('option', { name: /测试剧本 03/ })
     expect(unfinishedBook.getAttribute('aria-label')).toContain('准备未完成')
     expect(screen.queryByText('准备未完成')).toBeNull()
 
@@ -168,24 +168,25 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(screen.queryByText(/点击下方「看原件」/)).toBeNull()
 
     // 连续点击第 4 本、第 2 本、第 6 本
-    fireEvent.click(screen.getByRole('button', { name: /测试剧本 04/ }))
+    fireEvent.click(screen.getByRole('option', { name: /测试剧本 04/ }))
     expect(getShelfBooks().map(el => el.getAttribute('data-package-id'))).toEqual(titlesBefore)
     await waitFor(() => expect(screen.getByTestId('shelf-detail').textContent).toContain('测试剧本 04'))
 
-    fireEvent.click(screen.getByRole('button', { name: /测试剧本 02/ }))
+    fireEvent.click(screen.getByRole('option', { name: /测试剧本 02/ }))
     expect(getShelfBooks().map(el => el.getAttribute('data-package-id'))).toEqual(titlesBefore)
     await waitFor(() => expect(screen.getByTestId('shelf-detail').textContent).toContain('测试剧本 02'))
 
-    fireEvent.click(screen.getByRole('button', { name: /测试剧本 06/ }))
+    fireEvent.click(screen.getByRole('option', { name: /测试剧本 06/ }))
     expect(getShelfBooks().map(el => el.getAttribute('data-package-id'))).toEqual(titlesBefore)
     await waitFor(() => expect(screen.getByTestId('shelf-detail').textContent).toContain('测试剧本 06'))
   })
 
-  it('5 本和 10 本使用书架网格布局，不存在横向走马灯', async () => {
+  it('5 本和 10 本使用新书架分层布局，不存在横向走马灯', async () => {
     const r5 = mountShell(makeRows(5))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(5))
-    const shelf5 = screen.getByRole('region', { name: '剧本架' })
+    const shelf5 = screen.getByTestId('shelf')
     expect(shelf5.className).toBe('shelf')
+    expect(screen.getByRole('listbox', { name: '剧本架' })).toBeInTheDocument()
     expect(document.querySelector('.is-scroll')).toBeNull()
     r5.view.unmount()
 
@@ -193,12 +194,12 @@ describe('PC 端剧本库 3D 书架', () => {
     window.sessionStorage.setItem('paletale-pc-library-count', '10')
     mountShell(makeRows(10))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(10))
-    const shelf10 = screen.getByRole('region', { name: '剧本架' })
-    expect(shelf10.className).toBe('shelf')
+    const shelf10 = screen.getByTestId('shelf')
+    expect(shelf10.className).toContain('shelf')
     expect(document.querySelector('.is-scroll')).toBeNull()
   })
 
-  it('5 本剧本与长混排书名在抽屉关闭时进入居中完整书架，打开详情后切回双栏，且混排书名不从连字符劈裂', async () => {
+  it('5 本剧本与长混排书名在抽屉关闭与打开详情间切换正常，且长书名自动缩字号', async () => {
     const rows = makeRows(5, index => ({
       title: index === 2 ? 'K16-血色唐人街' : index === 4 ? 'K16-血色唐人街外传终章' : `测试剧本 ${index + 1}`,
       canStart: true,
@@ -207,78 +208,55 @@ describe('PC 端剧本库 3D 书架', () => {
     await waitFor(() => expect(getShelfBooks()).toHaveLength(5))
 
     const stage = screen.getByTestId('production-library')
-    expect(stage).toHaveClass('has-filled-shelf', 'many')
     expect(stage).not.toHaveClass('open')
 
     const shelfActs = document.querySelector('.p1-shelf-acts')
-    expect(shelfActs).toHaveClass('detail', 'glass', 'show')
+    expect(shelfActs).not.toBeNull()
     expect(screen.getByTestId('shelf-scene-details').getAttribute('aria-hidden')).not.toBe('true')
 
-    const mixedBookTitle = screen.getByRole('button', { name: /K16-血色唐人街，/ }).querySelector('.bt')!
-    expect(mixedBookTitle).toHaveAttribute('data-title-density', 'compact')
-    expect(mixedBookTitle.querySelector('.bt-token')?.textContent).toBe('K16-')
-
-    const longBookTitle = screen.getByRole('button', { name: /K16-血色唐人街外传终章/ }).querySelector('.bt')!
-    expect(longBookTitle).toHaveAttribute('data-title-density', 'tight')
-
-    expect(getVerticalTitleDensity('示例剧目一')).toBe('normal')
-    expect(getVerticalTitleDensity('K16-血色唐人街')).toBe('compact')
-    expect(splitVerticalTitleTokens('K16-血色唐人街')).toEqual([
-      { text: 'K16-', atomic: true },
-      { text: '血色唐人街', atomic: false },
-    ])
+    const mixedBook = screen.getByRole('option', { name: /K16-血色唐人街，/ })
+    const longBook = screen.getByRole('option', { name: /K16-血色唐人街外传终章/ })
+    expect(parseFloat(longBook.style.getPropertyValue('--fs-shelf-cover'))).toBeLessThan(
+      parseFloat(mixedBook.style.getPropertyValue('--fs-shelf-cover'))
+    )
 
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     await waitFor(() => expect(stage).toHaveClass('open'))
-    expect(stage).not.toHaveClass('has-filled-shelf')
 
     fireEvent.click(screen.getByRole('button', { name: '收起详情' }))
-    await waitFor(() => expect(stage).toHaveClass('has-filled-shelf'))
-    expect(stage).not.toHaveClass('open')
+    await waitFor(() => expect(stage).not.toHaveClass('open'))
   })
 
   it('整个书架只占 1 个 Tab 焦点（roving tabindex）且方向键上下左右移动焦点', async () => {
-    const rows = makeRows(6)
+    const rows = makeRows(8)
     mountShell(rows)
-    await waitFor(() => expect(getShelfBooks()).toHaveLength(6))
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(8))
 
-    const books = getShelfBooks()
-    // 模拟 3 列 × 2 行的网格几何尺寸
-    books.forEach((book, idx) => {
-      const col = idx % 3
-      const row = Math.floor(idx / 3)
-      vi.spyOn(book, 'getBoundingClientRect').mockReturnValue({
-        left: col * 160,
-        top: row * 220,
-        right: col * 160 + 140,
-        bottom: row * 220 + 190,
-        width: 140,
-        height: 190,
-        x: col * 160,
-        y: row * 220,
-        toJSON: () => ({})
-      })
-    })
+    const bookOptions = rows.map(r => screen.getByRole('option', { name: new RegExp(r.title) }))
+    expect(bookOptions.filter(b => b.getAttribute('tabindex') === '0')).toHaveLength(1)
+    expect(bookOptions[0].getAttribute('tabindex')).toBe('0')
 
-    const bookButtons = rows.map(r => screen.getByRole('button', { name: new RegExp(r.title) }))
-    expect(bookButtons.filter(b => b.getAttribute('tabindex') === '0')).toHaveLength(1)
-    expect(bookButtons[0].getAttribute('tabindex')).toBe('0')
+    bookOptions[0].focus()
+    fireEvent.keyDown(bookOptions[0], { key: 'ArrowRight' })
+    expect(bookOptions[1].getAttribute('aria-selected')).toBe('true')
+    expect(bookOptions[1].getAttribute('tabindex')).toBe('0')
+    expect(bookOptions[0].getAttribute('tabindex')).toBe('-1')
 
-    bookButtons[0].focus()
-    fireEvent.keyDown(bookButtons[0], { key: 'ArrowRight' })
-    expect(bookButtons[1].getAttribute('aria-pressed')).toBe('true')
-    expect(bookButtons[1].getAttribute('tabindex')).toBe('0')
-    expect(bookButtons[0].getAttribute('tabindex')).toBe('-1')
+    fireEvent.keyDown(bookOptions[1], { key: 'ArrowDown' })
+    expect(bookOptions[5].getAttribute('aria-selected')).toBe('true')
+    expect(bookOptions[5].getAttribute('tabindex')).toBe('0')
 
-    fireEvent.keyDown(bookButtons[1], { key: 'ArrowDown' })
-    expect(bookButtons[4].getAttribute('aria-pressed')).toBe('true')
-    expect(bookButtons[4].getAttribute('tabindex')).toBe('0')
+    fireEvent.keyDown(bookOptions[5], { key: 'ArrowLeft' })
+    expect(bookOptions[4].getAttribute('aria-selected')).toBe('true')
 
-    fireEvent.keyDown(bookButtons[4], { key: 'ArrowLeft' })
-    expect(bookButtons[3].getAttribute('aria-pressed')).toBe('true')
+    fireEvent.keyDown(bookOptions[4], { key: 'ArrowUp' })
+    expect(bookOptions[0].getAttribute('aria-selected')).toBe('true')
 
-    fireEvent.keyDown(bookButtons[3], { key: 'ArrowUp' })
-    expect(bookButtons[0].getAttribute('aria-pressed')).toBe('true')
+    fireEvent.keyDown(bookOptions[0], { key: 'End' })
+    expect(bookOptions[7].getAttribute('aria-selected')).toBe('true')
+
+    fireEvent.keyDown(bookOptions[7], { key: 'Home' })
+    expect(bookOptions[0].getAttribute('aria-selected')).toBe('true')
   })
 
   it('网格移动纯函数支持任意列数上下左右与起止导航', () => {
@@ -302,7 +280,7 @@ describe('PC 端剧本库 3D 书架', () => {
     const first = mountShell(initialRows)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(4))
 
-    fireEvent.click(screen.getByRole('button', { name: /测试剧本 04/ }))
+    fireEvent.click(screen.getByRole('option', { name: /测试剧本 04/ }))
     await waitFor(() => expect(screen.getByTestId('shelf-detail').textContent).toContain('测试剧本 04'))
     first.view.unmount()
 
@@ -366,16 +344,16 @@ describe('PC 端剧本库 3D 书架', () => {
     mountShell(customRows)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(3))
 
-    const bookTone = screen.getByRole('button', { name: /测试剧本 01/ })
+    const bookTone = screen.getByRole('option', { name: /测试剧本 01/ })
     expect(bookTone.getAttribute('data-cover')).toBe('tone')
     expect(bookTone.getAttribute('data-book-tone')).toBe(String(bookToneIndex(0)))
 
-    const bookAccent = screen.getByRole('button', { name: /测试剧本 02/ })
+    const bookAccent = screen.getByRole('option', { name: /测试剧本 02/ })
     expect(bookAccent.getAttribute('data-cover')).toBe('accent')
     expect(bookAccent.getAttribute('data-book-tone')).toBeNull()
     expect(bookAccent.style.getPropertyValue('--book-accent')).toBe('#8E2B33')
 
-    const bookCover = screen.getByRole('button', { name: /测试剧本 03/ })
+    const bookCover = screen.getByRole('option', { name: /测试剧本 03/ })
     expect(bookCover.getAttribute('data-cover')).toBe('image')
     expect(bookCover.getAttribute('data-book-tone')).toBeNull()
     expect(bookCover.style.getPropertyValue('--book-cover-image')).toContain('data:image/svg+xml')
@@ -520,13 +498,13 @@ describe('PC 端剧本库 3D 书架', () => {
     fireEvent.change(within(roleCard).getByTestId('preview-intro-text-role'), { target: { value: '未保存角色草稿' } })
 
     // 切换到乙书
-    fireEvent.click(screen.getByRole('button', { name: /测试剧本 02/ }))
+    fireEvent.click(screen.getByRole('option', { name: /测试剧本 02/ }))
     const book2Synopsis = await screen.findByTestId('preview-intro-synopsis')
     await waitFor(() => expect(within(book2Synopsis).getByTestId('preview-intro-text-synopsis')).toHaveTextContent('乙书原始简介'))
     expect(within(book2Synopsis).queryByRole('textbox')).toBeNull()
 
     // 切回甲书并进入陈管家，确认没有串入林医生的草稿
-    fireEvent.click(screen.getByRole('button', { name: /测试剧本 01/ }))
+    fireEvent.click(screen.getByRole('option', { name: /测试剧本 01/ }))
     fireEvent.click(screen.getByRole('tab', { name: '角色' }))
     fireEvent.click(await screen.findByRole('button', { name: /陈管家/ }))
     expect(within(await screen.findByTestId('preview-intro-role')).getByTestId('preview-intro-text-role')).toHaveTextContent('甲书陈管家简介')

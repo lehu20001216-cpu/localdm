@@ -66,6 +66,9 @@ public sealed record ToolSettings
     /// <summary>界面用浅色配色（白天、亮房间）。默认深色；改了重启后生效。</summary>
     public bool LightTheme { get; init; }
 
+    /// <summary>是否启用界面动效。默认开启，由软件自己控制，不随系统动画开关变化。</summary>
+    public bool Motion { get; init; } = true;
+
     /// <summary>语音听写方式：默认 VAD 自动分段免按住，可退回按住/手动模式。</summary>
     public DictationMode DictationMode { get; init; } = DictationMode.Vad;
 

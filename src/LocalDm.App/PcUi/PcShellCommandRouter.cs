@@ -68,7 +68,7 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     bool DictationAvailable = false, string DictationMode = "Vad", int DictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs,
     string DictationDevice = SetupViewModel.DefaultMicrophoneOption, IReadOnlyList<string>? Microphones = null,
     bool MicTesting = false, double MicLevel = 0, string? LastSelectedPackageId = null, string? CloudVoiceNote = null,
-    string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false, bool MineruAvailable = false);
+    string UpdateStatus = "尚未检查", bool UpdateCheckBusy = false, bool MineruAvailable = false, bool Motion = true);
 public sealed record PcChoice(string Value, string Label);
 public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
@@ -238,7 +238,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.SelectedMicrophone, setup.AvailableMicrophones.ToArray(),
                 setup.IsTestingMic, setup.MicTestLevel, setup.LastSelectedPackageId, setup.CloudVoiceNote,
                 _updateStatus, _updateCheckBusy,
-                MineruPageExtractor.IsMineruExecutableAvailable(setup.MineruExecutable)),
+                MineruPageExtractor.IsMineruExecutableAvailable(setup.MineruExecutable), setup.Motion),
             wizardState,
             tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
                 tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
@@ -621,6 +621,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             vadMs is < ToolSettings.MinDictationVadSilenceMs or > ToolSettings.MaxDictationVadSilenceMs) return false;
         setup.ModelId = input.ModelId; setup.VoiceId = input.VoiceId; setup.AutoRead = input.AutoRead;
         setup.LightTheme = input.LightTheme; setup.UiScale = input.Zoom; setup.ContextWindowTokens = input.ContextTokens;
+        if (input.Motion is { } motion) setup.Motion = motion;
         if (input.ChatWidth is { } width && Enum.TryParse<ChatWidthMode>(width, out var mode) && Enum.IsDefined(mode)) setup.ChatWidthMode = mode;
         if (parsedDictationMode is { } resolvedDictationMode) setup.DictationMode = resolvedDictationMode;
         if (input.DictationVadSilenceMs is { } validVadMs) setup.DictationVadSilenceMs = validVadMs;

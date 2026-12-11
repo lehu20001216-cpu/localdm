@@ -4514,6 +4514,7 @@ export function ProductionSettings({
     dictationMode: s.dictationMode ?? 'Vad',
     dictationVadSilenceMs: s.dictationVadSilenceMs ?? 700,
     dictationDevice: s.dictationDevice ?? '系统默认',
+    motion: s.motion ?? true,
   }))
   const prevSetupRef = useRef(s)
   const latestRef = useRef(value)
@@ -4541,6 +4542,8 @@ export function ProductionSettings({
       if (curVad !== (prev.dictationVadSilenceMs ?? 700)) { next.dictationVadSilenceMs = curVad; changed = true }
       const curDev = s.dictationDevice ?? '系统默认'
       if (curDev !== (prev.dictationDevice ?? '系统默认')) { next.dictationDevice = curDev; changed = true }
+      const curMotion = s.motion ?? true
+      if (curMotion !== (prev.motion ?? true)) { next.motion = curMotion; changed = true }
       if (changed) latestRef.current = next
       return changed ? next : old
     })
@@ -5320,6 +5323,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       payload: {
         modelId: s.modelId, voiceId: s.voiceId, autoRead: s.autoRead, lightTheme: next,
         zoom: s.zoom, contextTokens: s.contextTokens, chatWidth: s.chatWidth ?? 'Standard',
+        motion: s.motion ?? true,
         ...(s.dictationMode ? { dictationMode: s.dictationMode } : {}),
         ...(s.dictationVadSilenceMs !== undefined ? { dictationVadSilenceMs: s.dictationVadSilenceMs } : {}),
         ...(s.dictationDevice?.trim() ? { dictationDevice: s.dictationDevice } : {}),
@@ -5375,7 +5379,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         data-testid="production-app"
         ref={shellRef}
         data-theme={effectiveLight ? 'light' : 'dark'}
-        data-motion={appReducedMotion ? 'off' : 'on'}
+        data-motion={(state.setup.motion === false || appReducedMotion) ? 'off' : 'on'}
         onPointerDown={handleAppPointerDown}
         data-keyboard-open={keyboardOpen ? 'true' : undefined}
       >

@@ -20,13 +20,13 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MutableRefObje
 import { FileText } from 'lucide-react'
 import { playUiSound } from './ui-sound'
 import {
+  computeShelfLayout,
   getVerticalTitleDensity,
   libraryRowKey,
   pickPersistedSelection,
   readLocalLastPlayed,
   readPersistedSelection,
   recordLocalLastPlayed,
-  resolveShelfGridMove,
   sortShelfRows,
   splitVerticalTitleTokens,
   writePersistedSelection
@@ -36,7 +36,7 @@ import type { WebView2Adapter } from './webview2-adapter'
 import type { PcActionRequest } from './pc-shell-contract'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 import './styles/ported/library.css'
-import './styles/ported/sA.css'
+import './styles/shelf.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
 type PreviewTab = 'ov' | 'roles' | 'flow'
@@ -49,7 +49,11 @@ const bookToneVars = [
   ['var(--book-tone-1-hi)', 'var(--book-tone-1-lo)'],
   ['var(--book-tone-2-hi)', 'var(--book-tone-2-lo)'],
   ['var(--book-tone-3-hi)', 'var(--book-tone-3-lo)'],
+  ['var(--book-tone-4-hi)', 'var(--book-tone-4-lo)'],
+  ['var(--book-tone-5-hi)', 'var(--book-tone-5-lo)'],
 ] as const
+
+const spineHeightRatios = [0, 0.05, 0.02, 0.07, 0.03] as const
 
 const cnDigits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 
@@ -80,18 +84,25 @@ export function ProductionLibrary({
   const [rows, setRows] = useState<readonly PcLibraryRow[]>([])
   const [selected, setSelected] = useState<PcLibraryRow | null>(null)
   const [detailRow, setDetailRow] = useState<PcLibraryRow | null>(null)
-  const [shelfPicked, setShelfPicked] = useState(() => Boolean(lastSelectedPackageId || readPersistedSelection()))
   const [enteredBooks, setEnteredBooks] = useState(0)
-  // 设计稿 L8118–L8131 `pick()`：换书时先把简介文字淡出上移（`.txt.swap`），220ms 后换内容再淡入。
+  // 换书时先把底部信息文字淡出下移（`.txt.swap`），170ms 后换内容再淡入。
   const [shelfTextSwap, setShelfTextSwap] = useState(false)
   const shelfSwapTimer = useRef<number | null>(null)
+  const [shelfSize, setShelfSize] = useState<{ width: number; height: number }>({ width: 1200, height: 560 })
+  const [shelfBottomPx, setShelfBottomPx] = useState(136)
+  const [hotIndex, setHotIndex] = useState(-1)
+  const [scrollRow, setScrollRow] = useState(0)
+  const hotTimerRef = useRef<number | null>(null)
+  const wheelAtRef = useRef(0)
+  const faceRef = useRef<Record<number, number>>({})
+  const barRef = useRef<HTMLDivElement | null>(null)
   const [arrivalKey, setArrivalKey] = useState('')
   const [arrivalFill, setArrivalFill] = useState(0)
   const [arrivalProgress, setArrivalProgress] = useState(0)
   const [arrivalComplete, setArrivalComplete] = useState(false)
   const [arrivalSettled, setArrivalSettled] = useState(false)
   const [arrivalSpotlightReady, setArrivalSpotlightReady] = useState(false)
-  const [spotlightX, setSpotlightX] = useState<number | null>(null)
+  const [arrivalSpotlightX, setArrivalSpotlightX] = useState<number | null>(null)
   const [spotReady, setSpotReady] = useState(false)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
   const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
@@ -221,44 +232,105 @@ export function ProductionLibrary({
     () => sortShelfRows(rows, rows.length > 4, localLastPlayed),
     [rows, localLastPlayed]
   )
-  const hasFilledShelf = !arrivalKey && !drawerOpen && displayedRows.length > 0
-  const hasShelfSelection = hasFilledShelf && (shelfPicked || displayedRows.length !== 4) && Boolean(selected)
-  const visualSelectedKey = hasFilledShelf && !shelfPicked && displayedRows.length === 4 ? '' : selectedKey
+  const empty = displayedRows.length === 0 || (Boolean(arrivalKey) && !arrivalSettled)
+  const shelfLayout = useMemo(
+    () => computeShelfLayout(shelfSize.width, shelfSize.height, Math.max(1, displayedRows.length), { topInset: 0, bottomInset: 0 }),
+    [shelfSize.width, shelfSize.height, displayedRows.length]
+  )
+  const maxScroll = Math.max(0, shelfLayout.rows - shelfLayout.vis)
+  const clampedScroll = Math.max(0, Math.min(maxScroll, scrollRow))
+  const selIndex = useMemo(() => {
+    if (!selectedKey || displayedRows.length === 0) return 0
+    const idx = displayedRows.findIndex(r => libraryRowKey(r.key) === selectedKey)
+    return idx >= 0 ? idx : 0
+  }, [displayedRows, selectedKey])
+  const focusIndex = hotIndex >= 0 && hotIndex < displayedRows.length ? hotIndex : selIndex
 
-  // 设计稿 #sA L8132：四本书从 150ms 起每 110ms 依次加 .in 淡入
+  // 测量书架容器与底栏真实尺寸；右侧详情抽屉开关时同步重排
+  useLayoutEffect(() => {
+    if (empty) return
+    const measure = () => {
+      const shelfEl = shelfRef.current
+      if (shelfEl) {
+        const rect = shelfEl.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) {
+          setShelfSize(prev => (Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
+            ? prev
+            : { width: rect.width, height: rect.height }))
+        }
+      }
+      const barEl = barRef.current
+      if (barEl && barEl.offsetHeight > 0) {
+        const nextBottom = barEl.offsetHeight + 48
+        setShelfBottomPx(prev => (Math.abs(prev - nextBottom) < 1 ? prev : nextBottom))
+      }
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    if (shelfRef.current) observer.observe(shelfRef.current)
+    if (barRef.current) observer.observe(barRef.current)
+    return () => observer.disconnect()
+  }, [empty, drawerOpen])
+
+  // 非空书架入场：逐本去掉 .out（关闭动效时立刻就位）
   const filledShelfCount = displayedRows.length
   useEffect(() => {
-    if (!hasFilledShelf) { setEnteredBooks(0); return }
-    const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || reducedMotion()
-    if (reduced) { setEnteredBooks(filledShelfCount); return }
+    if (empty || filledShelfCount === 0) { setEnteredBooks(0); return }
+    if (reducedMotion()) { setEnteredBooks(filledShelfCount); return }
     setEnteredBooks(0)
+    const stepDelay = Math.min(45, 500 / filledShelfCount)
     const timers = Array.from({ length: filledShelfCount }, (_, index) =>
-      window.setTimeout(() => setEnteredBooks(c => Math.max(c, index + 1)), 150 + index * 110)
+      window.setTimeout(() => setEnteredBooks(c => Math.max(c, index + 1)), 60 + index * stepDelay)
     )
     return () => { timers.forEach(window.clearTimeout) }
-  }, [hasFilledShelf, filledShelfCount])
+  }, [empty, filledShelfCount])
 
-  // 聚光灯跟着选中的书走（设计稿 .spot 的 --sx 与 left transition）
+  // 空库/落架聚光灯定位
   useLayoutEffect(() => {
+    if (!empty) return
     const stage = stageRef.current
     const arrivingSlot = arrivalKey && !arrivalSettled ? shelfRef.current?.querySelector<HTMLElement>('.slot') : null
-    const book = visualSelectedKey ? bookRefs.current[visualSelectedKey] : null
-    const target = arrivingSlot ?? book
-    if (!stage || !target) {
-      if (hasFilledShelf && !shelfPicked && !spotReady) {
-        requestAnimationFrame(() => setSpotReady(true))
-      }
+    if (!stage || !arrivingSlot) return
+    const stageRect = stage.getBoundingClientRect()
+    const targetRect = arrivingSlot.getBoundingClientRect()
+    setArrivalSpotlightX(targetRect.left + targetRect.width / 2 - stageRect.left)
+    if (!spotReady && !arrivalKey) requestAnimationFrame(() => setSpotReady(true))
+    if (arrivalKey && !arrivalSettled) setArrivalSpotlightReady(true)
+  }, [empty, arrivalKey, arrivalSettled, spotReady])
+
+  // 滚轮逐层翻页（触控板惯性防连翻）
+  useEffect(() => {
+    const shelfEl = shelfRef.current
+    if (empty || !shelfEl) return
+    const onWheel = (event: WheelEvent) => {
+      if (maxScroll <= 0) return
+      event.preventDefault()
+      if (Math.abs(event.deltaY) < 8 || event.timeStamp - wheelAtRef.current < 420) return
+      wheelAtRef.current = event.timeStamp
+      setHotIndex(-1)
+      setScrollRow(prev => Math.max(0, Math.min(maxScroll, prev + Math.sign(event.deltaY))))
+    }
+    shelfEl.addEventListener('wheel', onWheel, { passive: false })
+    return () => shelfEl.removeEventListener('wheel', onWheel)
+  }, [empty, maxScroll])
+
+  const setHot = useCallback((index: number) => {
+    if (hotTimerRef.current !== null) {
+      window.clearTimeout(hotTimerRef.current)
+      hotTimerRef.current = null
+    }
+    if (index === hotIndex) return
+    const delay = index < 0 ? 90 : shelfLayout.mode === 'spine' && hotIndex < 0 ? 60 : 0
+    if (delay === 0) {
+      setHotIndex(index)
       return
     }
-    const stageRect = stage.getBoundingClientRect()
-    const targetRect = target.getBoundingClientRect()
-    const nextX = targetRect.left + targetRect.width / 2 - stageRect.left
-    setSpotlightX(nextX)
-    if (!spotReady && !arrivalKey) {
-      requestAnimationFrame(() => setSpotReady(true))
-    }
-    if (arrivalKey && !arrivalSettled) setArrivalSpotlightReady(true)
-  }, [visualSelectedKey, displayedRows.length, drawerOpen, view, arrivalKey, arrivalSettled, spotReady, hasFilledShelf, shelfPicked])
+    hotTimerRef.current = window.setTimeout(() => {
+      hotTimerRef.current = null
+      setHotIndex(index)
+    }, delay)
+  }, [hotIndex, shelfLayout.mode])
 
   // 分段控件的金色滑块
   useLayoutEffect(() => {
@@ -317,14 +389,24 @@ export function ProductionLibrary({
   }, [view, preview?.phases.length])
 
   // ---- 动作 ----
-  const selectBook = useCallback((row: PcLibraryRow) => {
+  const selectBook = useCallback((row: PcLibraryRow, indexHint?: number) => {
     setError('')
     roleAnimRef.current?.cancel()
     roleAnimRef.current = null
     pendingRoleFocusRef.current = null
     shouldFocusRoleDetailRef.current = false
     setSelected({ ...row })
-    setShelfPicked(true)
+    const idx = indexHint ?? displayedRows.findIndex(r => libraryRowKey(r.key) === libraryRowKey(row.key))
+    if (idx >= 0) {
+      const r = Math.floor(idx / shelfLayout.per)
+      faceRef.current[r] = idx
+      setScrollRow(prev => {
+        const clamped = Math.max(0, Math.min(maxScroll, prev))
+        if (r < clamped) return r
+        if (r >= clamped + shelfLayout.vis) return Math.min(maxScroll, r - shelfLayout.vis + 1)
+        return clamped
+      })
+    }
     const reduced = reducedMotion()
     const commit = () => {
       setDetailRow({ ...row })
@@ -334,16 +416,17 @@ export function ProductionLibrary({
     else {
       setShelfTextSwap(true)
       if (shelfSwapTimer.current !== null) window.clearTimeout(shelfSwapTimer.current)
-      shelfSwapTimer.current = window.setTimeout(commit, 220)
+      shelfSwapTimer.current = window.setTimeout(commit, 170)
     }
     setView('ov')
     setRoleId(null)
     writePersistedSelection(row)
     void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
-  }, [adapter])
+  }, [adapter, displayedRows, shelfLayout.per, shelfLayout.vis, maxScroll])
 
   useEffect(() => () => {
     if (shelfSwapTimer.current !== null) window.clearTimeout(shelfSwapTimer.current)
+    if (hotTimerRef.current !== null) window.clearTimeout(hotTimerRef.current)
     roleAnimRef.current?.cancel()
   }, [])
 
@@ -543,42 +626,64 @@ export function ProductionLibrary({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [drawerOpen, view, roleId, closeRole, closeDrawer])
 
-  function handleBookKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-    const rects = displayedRows.map(row => {
-      const rect = bookRefs.current[libraryRowKey(row.key)]!.getBoundingClientRect()
-      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
-    })
-    const nextIndex = resolveShelfGridMove(rects, index, event.key)
-    if (nextIndex === index) return
+  function handleBookKeyDown(event: ReactKeyboardEvent<HTMLDivElement | HTMLButtonElement>, index: number) {
+    const target = {
+      ArrowRight: index + 1,
+      ArrowLeft: index - 1,
+      ArrowDown: index + shelfLayout.per,
+      ArrowUp: index - shelfLayout.per,
+      Home: 0,
+      End: displayedRows.length - 1
+    }[event.key]
+    if (target === undefined || target < 0 || target >= displayedRows.length) return
     event.preventDefault()
-    const next = displayedRows[nextIndex]
+    setHotIndex(-1)
+    const next = displayedRows[target]
     if (next) {
-      selectBook(next)
+      selectBook(next, target)
       const key = libraryRowKey(next.key)
-      requestAnimationFrame(() => bookRefs.current[key]?.focus())
+      requestAnimationFrame(() => bookRefs.current[key]?.focus({ preventScroll: true }))
     }
   }
 
   // 空库、以及「新书正在落架」这一小段时间，走的都是设计稿 p1s1 的四道书架槽位：
-  // 书影灌满、进度线推到位之后再交给真正的书架（设计稿只演示了落架那一刻）。
-  const empty = displayedRows.length === 0 || (Boolean(arrivalKey) && !arrivalSettled)
+  // 书影灌满、进度线推到位之后再交给真正的书架。
   const arrivingRow = arrivalKey ? rows.find(item => libraryRowKey(item.key) === arrivalKey) ?? selected : selected
-  const stageClass = 'dg p1-stage' + (empty ? ' is-empty' : '') + (arrivalKey && !arrivalSettled ? ' importing' : '') + (displayedRows.length > 4 ? ' many' : '') + (drawerOpen && !empty ? ' open' : '') + (hasFilledShelf ? ' has-filled-shelf' : '')
+  const stageClass = 'dg p1-stage' + (empty ? ' is-empty' : '') + (arrivalKey && !arrivalSettled ? ' importing' : '') + (drawerOpen && !empty ? ' open' : '')
   const drawerSubtitle = drawerOpen && view === 'source'
     ? '原件源页 · 按分类浏览'
     : [preview ? `${preview.playerCount} 人` : null, preview?.phases.length ? `${preview.phases.length} 环` : null, selected?.canStart ? '可以开局' : '准备未完成', '本机剧本库'].filter(Boolean).join(' · ')
+
+  // 每层记住朝外的那本（书脊模式）并计算聚光灯位置
+  if (!empty && displayedRows.length > 0) {
+    faceRef.current[Math.floor(selIndex / shelfLayout.per)] = selIndex
+    faceRef.current[Math.floor(focusIndex / shelfLayout.per)] = focusIndex
+  }
+  const focusRow = Math.floor(focusIndex / shelfLayout.per)
+  const focusCol = focusIndex - focusRow * shelfLayout.per
+  const focusOpen = faceRef.current[focusRow] ?? focusRow * shelfLayout.per
+  const focusW = shelfLayout.mode === 'cover' ? shelfLayout.cw : (focusIndex === focusOpen ? shelfLayout.cw + 16 : shelfLayout.sw)
+  const focusX = shelfLayout.mode === 'cover'
+    ? shelfLayout.left + focusCol * (shelfLayout.cw + shelfLayout.gap)
+    : shelfLayout.left + focusCol * (shelfLayout.sw + shelfLayout.gap) + (focusIndex > focusOpen ? shelfLayout.cw + 16 - shelfLayout.sw : 0)
+  const spotStyle: CSSProperties | undefined = empty
+    ? (arrivalSpotlightX !== null && arrivalSpotlightReady ? { '--sx': `${arrivalSpotlightX}px`, ...(spotReady || arrivalKey ? {} : { transition: 'none' }) } as CSSProperties : undefined)
+    : {
+        '--sx': `${focusX + focusW / 2}px`,
+        '--sy': `${(focusRow - clampedScroll + 0.5) * shelfLayout.pitch + 12}px`
+      } as CSSProperties
 
   return (
     <div
       ref={stageRef}
       className={stageClass}
+      style={{ '--view-h': `${shelfLayout.viewH}px`, '--shelf-bottom': `${shelfBottomPx}px` } as CSSProperties}
       data-testid="production-library"
     >
       <h1 className="sr-only">剧本库</h1>
       <div className="bgx" aria-hidden="true" />
       {error && <p role="alert" className="error-text p1-error">{error}</p>}
-      <div className="spot" aria-hidden="true" style={spotlightX !== null && (arrivalSpotlightReady || !empty) ? { '--sx': `${spotlightX}px`, ...(spotReady || arrivalKey ? {} : { transition: 'none' }) } as CSSProperties : undefined} />
+      <div className="spot" aria-hidden="true" style={spotStyle} />
 
       {empty ? (
         <>
@@ -633,66 +738,171 @@ export function ProductionLibrary({
           </div>
         </>
       ) : (
-        <div className="shelf-wrap">
-          <div ref={shelfRef} className="shelf" role="region" aria-label="剧本架" data-testid="shelf">
-            <div className={'books' + (hasShelfSelection ? ' picked' : '')}>
+        <>
+          <div
+            ref={shelfRef}
+            className={'shelf' + (maxScroll > 0 ? ' paged' : '')}
+            data-testid="shelf"
+          >
+            <div
+              className={'row picked' + (shelfLayout.mode === 'cover' ? ' faces' : '')}
+              role="listbox"
+              aria-label="剧本架"
+              style={{ '--scroll': `${-clampedScroll * shelfLayout.pitch}px` } as CSSProperties}
+            >
+              {Array.from({ length: shelfLayout.rows }, (_, rowIdx) => (
+                <div
+                  key={`plank-${rowIdx}`}
+                  className="plank"
+                  aria-hidden="true"
+                  style={{ top: `${(rowIdx + 1) * shelfLayout.pitch - shelfLayout.PLANK}px` }}
+                />
+              ))}
               {displayedRows.map((row, index) => {
                 const key = libraryRowKey(row.key)
-                const isSelected = key === visualSelectedKey
+                const isSelected = index === selIndex
+                const isHot = index === hotIndex
+                const r = Math.floor(index / shelfLayout.per)
+                const c = index - r * shelfLayout.per
+                const open = faceRef.current[r] ?? r * shelfLayout.per
+                const isOpen = index === open
+                let x: number
+                let w: number
+                let h = shelfLayout.h
+                let turn: number
+                let hinge: number
+                let lift = 0
+                let grow = 1
+                let nudge = 0
+
+                if (shelfLayout.mode === 'cover') {
+                  x = shelfLayout.left + c * (shelfLayout.cw + shelfLayout.gap)
+                  w = shelfLayout.cw
+                  hinge = 0
+                  turn = isHot || isSelected ? 90 : 83
+                  lift = isHot ? Math.min(24, shelfLayout.h * 0.07) : isSelected ? Math.min(14, shelfLayout.h * 0.04) : 0
+                  grow = isHot ? 1.1 : isSelected ? 1.04 : 1
+                  if (hotIndex >= 0 && !isHot && Math.floor(hotIndex / shelfLayout.per) === r) {
+                    nudge = Math.sign(index - hotIndex) * shelfLayout.cw * 0.07 / Math.abs(index - hotIndex)
+                  }
+                } else {
+                  h = shelfLayout.h * (1 - spineHeightRatios[index % spineHeightRatios.length])
+                  w = isOpen ? shelfLayout.cw + 16 : shelfLayout.sw
+                  hinge = isOpen ? 8 : shelfLayout.sw
+                  turn = isOpen ? 90 : 0
+                  x = shelfLayout.left + c * (shelfLayout.sw + shelfLayout.gap) + (index > open ? shelfLayout.cw + 16 - shelfLayout.sw : 0)
+                  if (isHot) {
+                    lift = Math.min(20, shelfLayout.h * 0.06)
+                    grow = 1.06
+                  } else if (isSelected && isOpen) {
+                    lift = Math.min(12, shelfLayout.h * 0.04)
+                    grow = 1.02
+                  }
+                }
+
+                const titleLen = Math.max(1, [...row.title].reduce((acc, ch) => acc + (ch.charCodeAt(0) < 128 ? 0.6 : 1), 0))
                 const cover = row.coverUrl ? 'image' : row.accentColor ? 'accent' : 'tone'
                 const toneIndex = index % bookToneVars.length
                 const coverVars = row.coverUrl
                   ? { '--book-cover-image': `url("${row.coverUrl.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}")` }
                   : row.accentColor ? { '--book-accent': row.accentColor } : {}
+
+                const bookStyle: CSSProperties = {
+                  '--c1': bookToneVars[toneIndex][0],
+                  '--c2': bookToneVars[toneIndex][1],
+                  '--x': `${x}px`,
+                  '--y': `${(r + 1) * shelfLayout.pitch - shelfLayout.PLANK - h}px`,
+                  '--w': `${w}px`,
+                  '--h': `${h}px`,
+                  '--cw': `${shelfLayout.cw * (h / shelfLayout.h)}px`,
+                  '--sw': `${shelfLayout.sw}px`,
+                  '--hinge': `${hinge}px`,
+                  '--cr': `${90 - turn}deg`,
+                  '--sr': `${-turn}deg`,
+                  '--lift': `${lift}px`,
+                  '--grow': grow,
+                  '--nudge': `${nudge}px`,
+                  '--fs-shelf-cover': `${Math.min(shelfLayout.cw * 0.155, shelfLayout.h * 0.72 / (titleLen * 1.2))}px`,
+                  '--fs-shelf-spine': `${Math.min(shelfLayout.sw * 0.42, Math.max(12, h - 100) / (titleLen * 1.18))}px`,
+                  zIndex: isHot ? 3 : isSelected ? 2 : 1,
+                  ...coverVars
+                } as unknown as CSSProperties
+
                 return (
                   <button
                     key={key}
                     ref={element => { bookRefs.current[key] = element }}
                     type="button"
-                    className={'book press' + (isSelected ? ' sel' : '') + (!hasFilledShelf || index < enteredBooks ? ' in' : '')}
+                    role="option"
+                    aria-selected={isSelected}
+                    className={'book' + (isHot ? ' hot' : '') + (isSelected ? ' sel' : '') + (index < enteredBooks ? '' : ' out')}
                     data-testid={`shelf-book-${index + 1}`}
                     data-package-id={row.key.packageId}
                     data-cover={cover}
                     data-book-tone={cover === 'tone' ? toneIndex : undefined}
-                    aria-pressed={isSelected}
                     aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
-                    tabIndex={isSelected || (!visualSelectedKey && index === 0) ? 0 : -1}
-                    style={hasFilledShelf && cover === 'tone' ? undefined : { '--c1': bookToneVars[toneIndex][0], '--c2': bookToneVars[toneIndex][1], ...coverVars } as unknown as CSSProperties}
-                    onClick={() => selectBook(row)}
-                    onDoubleClick={event => { selectBook(row); openDrawer(event.currentTarget) }}
+                    tabIndex={isSelected ? 0 : -1}
+                    style={bookStyle}
+                    onPointerEnter={event => {
+                      if (event.pointerType !== 'touch') setHot(index)
+                    }}
+                    onPointerLeave={() => setHot(-1)}
+                    onClick={() => selectBook(row, index)}
+                    onDoubleClick={event => { selectBook(row, index); openDrawer(event.currentTarget) }}
                     onKeyDown={event => handleBookKeyDown(event, index)}
                   >
-                    <span className="bt" data-title-density={getVerticalTitleDensity(row.title)}>
-                      {splitVerticalTitleTokens(row.title).map((part, idx) =>
-                        part.atomic ? <span key={idx} className="bt-token">{part.text}</span> : part.text
-                      )}
+                    <span className="vol">
+                      <span className="spine">
+                        <span className="t">{row.title}</span>
+                        <span className="n">{cnNumber(row.playerCount)}</span>
+                        {!row.canStart && <i className="wip" />}
+                      </span>
+                      <span className="cover">
+                        <span className="t">{row.title}</span>
+                        <span className="n">{`${cnNumber(row.playerCount)}人`}</span>
+                        {!row.canStart && <i className="wip" />}
+                      </span>
                     </span>
-                    <span className="bn">{`${cnNumber(row.playerCount)}人`}</span>
                   </button>
                 )
               })}
             </div>
-            <div className="plank" aria-hidden="true" />
-            <div className="refl" aria-hidden="true" />
           </div>
-          <div className={'p1-shelf-acts' + (hasFilledShelf ? ' detail glass' : '') + (hasShelfSelection ? ' show' : '')}>
-            {(hasShelfSelection || hasFilledShelf) && (detailRow ?? selected ?? displayedRows[0]) && (() => {
+          {maxScroll > 0 && (
+            <div className="dots" aria-label="书架层数">
+              {Array.from({ length: maxScroll + 1 }, (_, i) => (
+                <button
+                  key={`dot-${i}`}
+                  type="button"
+                  aria-label={`第 ${i + 1} 层`}
+                  aria-current={i === clampedScroll ? 'true' : undefined}
+                  onClick={() => { setHotIndex(-1); setScrollRow(i) }}
+                />
+              ))}
+            </div>
+          )}
+          <div ref={barRef} className="p1-shelf-acts">
+            {(detailRow ?? selected ?? displayedRows[0]) && (() => {
               const shown = (detailRow ?? selected ?? displayedRows[0])!
               const shownKey = libraryRowKey(shown.key)
               const shownPreview = shownKey ? previewCache[shownKey] ?? null : null
+              const metaParts = [
+                `${shown.playerCount} 人`,
+                shownPreview?.phases.length ? `${shownPreview.phases.length} 环` : null,
+                shown.canStart ? null : '准备未完成'
+              ].filter(Boolean)
               return (
-                <div className={'txt' + (shelfTextSwap ? ' swap' : '')} data-testid="shelf-scene-details" aria-hidden={hasFilledShelf && !hasShelfSelection}>
-                  <h3 className="dt disp">{shown.title}</h3>
-                  <p className="dm">{[`${shown.playerCount} 人`, shownPreview?.phases.length ? `${shownPreview.phases.length} 环` : null].filter(Boolean).join(' · ')}</p>
+                <div className={'txt' + (shelfTextSwap ? ' swap' : '')} data-testid="shelf-scene-details">
+                  <h3>{shown.title}</h3>
+                  <p>{metaParts.join(' · ')}</p>
                 </div>
               )
             })()}
-            <button ref={shelfSourceBtnRef} type="button" className="ghost press" data-testid="shelf-detail-source" tabIndex={hasFilledShelf && !hasShelfSelection ? -1 : undefined} onClick={event => openDrawer(event.currentTarget)}>看原件</button>
+            <button ref={shelfSourceBtnRef} type="button" className="ghost press" data-testid="shelf-detail-source" onClick={event => openDrawer(event.currentTarget)}>看原件</button>
             <button
               type="button"
               className={'cta press' + ((detailRow ?? selected)?.canStart === false ? ' off' : '')}
               data-testid="shelf-detail-cta"
-              tabIndex={hasFilledShelf && !hasShelfSelection ? -1 : undefined}
               onClick={() => {
                 if (!selected) return
                 if (!selected.canStart) { void run({ command: 'wizard.open', payload: {} }); return }
@@ -703,7 +913,7 @@ export function ProductionLibrary({
               {(detailRow ?? selected)?.canStart ? '开局' : '继续准备'}
             </button>
           </div>
-        </div>
+        </>
       )}
 
       {!empty && selected && (

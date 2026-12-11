@@ -562,10 +562,9 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
 
     const stage = page.locator('.p1-stage')
     await expect(stage).toBeVisible()
-    await expect(stage).toHaveClass(/has-filled-shelf/)
     await expect(stage).not.toHaveClass(/open/)
     await expect(page.locator('[data-testid^="shelf-book-"]')).toHaveCount(5)
-    await expect(stage.getByRole('button', { name: /K16-血色唐人街/ })).toBeVisible()
+    await expect(stage.getByRole('option', { name: /K16-血色唐人街/ })).toBeVisible()
 
     // 抽屉关闭时书架居中
     const shelfBefore = await page.evaluate(() => {
@@ -580,7 +579,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     expect(shelfBefore.centerOffset).toBeLessThan(24)
 
     // 选中 K16-血色唐人街，点击「看原件」滑出右侧详情抽屉
-    await stage.getByRole('button', { name: /K16-血色唐人街/ }).click()
+    await stage.getByRole('option', { name: /K16-血色唐人街/ }).click()
     await expect(page.getByTestId('shelf-scene-details')).toContainText('K16-血色唐人街')
 
     await page.getByTestId('shelf-detail-source').click()
@@ -626,7 +625,6 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     // 点击「收起」恢复居中书架
     await page.getByRole('button', { name: '收起详情' }).click()
     await expect(stage).not.toHaveClass(/open/)
-    await expect(stage).toHaveClass(/has-filled-shelf/)
     await expect(drawer).toHaveAttribute('aria-hidden', 'true')
 
     const shelfAfter = await page.evaluate(() => {

@@ -43,6 +43,7 @@ public sealed class SetupViewModel : ObservableObject
     private double _uiScale = ToolSettings.DefaultUiScale;
     private ChatWidthMode _chatWidthMode = ChatWidthMode.Standard;
     private bool _lightTheme;
+    private bool _motion = true;
     private DictationMode _dictationMode = DictationMode.Vad;
     private int _dictationVadSilenceMs = ToolSettings.DefaultDictationVadSilenceMs;
     private string _selectedMicrophone = DefaultMicrophoneOption;
@@ -369,6 +370,13 @@ public sealed class SetupViewModel : ObservableObject
         }
     }
 
+    /// <summary>是否启用界面动效，默认开启。</summary>
+    public bool Motion
+    {
+        get => _motion;
+        set => SetProperty(ref _motion, value);
+    }
+
     /// <summary>
     /// 回复生成后是否自动朗读。关闭后只显示文字，仍可在每条回复旁单独重播。
     /// </summary>
@@ -532,6 +540,7 @@ public sealed class SetupViewModel : ObservableObject
             _lightTheme = _settings.LightTheme;
             OnPropertyChanged(nameof(LightTheme));
         }
+        Motion = _settings.Motion;
         _loadedVoiceId = VoiceId;
         MineruExecutable = _settings.MineruExecutable ?? string.Empty;
         OcrPythonPath = _settings.OcrPythonPath ?? string.Empty;
@@ -833,6 +842,7 @@ public sealed class SetupViewModel : ObservableObject
                 UiScale = UiScale,
                 ChatWidthMode = ChatWidthMode,
                 LightTheme = LightTheme,
+                Motion = Motion,
                 DictationMode = DictationMode,
                 DictationVadSilenceMs = DictationVadSilenceMs,
                 DictationDeviceName = SelectedMicrophone == DefaultMicrophoneOption ? null : SelectedMicrophone,

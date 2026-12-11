@@ -159,6 +159,19 @@ public sealed class SettingsStoreTests : IDisposable
             Assert.Throws<DomainRuleException>(() => badSilence.Validate()).Code);
     }
 
+    [Fact]
+    public async Task Motion_defaults_to_true_and_roundtrips()
+    {
+        var store = NewStore();
+        Assert.True(ToolSettings.Default.Motion);
+        var initial = await store.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.True(initial.Motion);
+
+        await store.SaveAsync(initial with { Motion = false }, TestContext.Current.CancellationToken);
+        var loaded = await store.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.False(loaded.Motion);
+    }
+
     private SettingsStore NewStore() =>
         new(Path.Combine(_root, "settings.json"), Path.Combine(_root, "secrets"));
 }
