@@ -317,7 +317,8 @@ public sealed record ScriptFlowStep
 /// 一个阶段内的暗表节点（卡点）：主持人拿着它判断「玩家走到哪一步了」。
 ///
 /// 三级提示由轻到重，任何一档都可以不写：没写的那一档就跳过，不编内容。
-/// 节点本身与提示都是主持人专用内容，绝不进入公共投影、平板接口或 TTS。
+/// 节点编号、Goal 与三档提示都是主持人专用内容，绝不进入公共投影、平板接口、PC 状态或日志；
+/// 只有 <see cref="TopicLabel"/> 是不剧透的公开议题名，可供玩家选择提示方向。
 /// </summary>
 public sealed record PhaseCheckpoint(
     string CheckpointId,
@@ -325,7 +326,8 @@ public sealed record PhaseCheckpoint(
     string? LightHint = null,
     string? MediumHint = null,
     string? HeavyHint = null,
-    bool RequiredToAdvance = false)
+    bool RequiredToAdvance = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TopicLabel = null)
 {
     /// <summary>这一档有没有写提示：空或空白都算没写。</summary>
     public bool HasHint(int level) => level switch

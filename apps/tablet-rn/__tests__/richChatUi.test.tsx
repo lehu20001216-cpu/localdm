@@ -66,6 +66,9 @@ jest.mock('expo-haptics', () => ({
 jest.mock('expo-linear-gradient', () => ({
   LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
+jest.mock('../src/components/GlassModal', () => ({
+  GlassModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
+}));
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): any => ({
     onUpdate: () => chain(),

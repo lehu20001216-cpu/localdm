@@ -18,6 +18,9 @@ public sealed record PhaseSubmissionProgress(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PhaseSubmissionPasscode>? Passcodes { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseSubmissionTextAnswer>? TextAnswers { get; init; }
+
     public static PhaseSubmissionProgress FromRecords(
         PhaseSubmissionPrompt prompt,
         IReadOnlyList<SecretSubmissionRecord> records,
@@ -53,6 +56,14 @@ public sealed record PhaseSubmissionProgress(
                     .OrderBy(result => result.RoleIndex)
                     .Select(result => new PhaseSubmissionPasscode(result.RoleIndex, result.Code)).ToArray(),
             },
+            PhaseSubmissionKind.SecretText => progress with
+            {
+                TextAnswers = submissions
+                    .Select(record => (RoleIndex: IndexOfRole(roles, record.RoleId), Answer: string.Concat(record.Values)))
+                    .Where(result => result.RoleIndex >= 0)
+                    .OrderBy(result => result.RoleIndex)
+                    .Select(result => new PhaseSubmissionTextAnswer(result.RoleIndex, result.Answer)).ToArray(),
+            },
             _ => progress,
         };
     }
@@ -70,3 +81,5 @@ public sealed record PhaseSubmissionProgress(
 public sealed record PhaseSubmissionChoiceResult(string Label, int Count);
 
 public sealed record PhaseSubmissionPasscode(int RoleIndex, string Code);
+
+public sealed record PhaseSubmissionTextAnswer(int RoleIndex, string Answer);

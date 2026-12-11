@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -49,6 +50,8 @@ function cubicBezierY(t: number, p1x: number, p1y: number, p2x: number, p2y: num
 export interface OverlaySecretPanelProps {
   primary: TabletSubmissionItem;
   secondary: TabletSubmissionItem | null;
+  extraShortItems?: TabletSubmissionItem[];
+  extraDrafts?: Record<string, string>;
   selected: string[];
   draftVal: string;
   maskedCount: number;
@@ -59,6 +62,7 @@ export interface OverlaySecretPanelProps {
   onPickOption: (opt: string) => void;
   onChangeCode: (txt: string) => void;
   onChangeShort: (txt: string) => void;
+  onChangeExtraShort?: (submissionId: string, txt: string) => void;
   onSubmit: () => void;
 }
 
@@ -66,6 +70,8 @@ export interface OverlaySecretPanelProps {
 export function OverlaySecretPanel({
   primary,
   secondary,
+  extraShortItems,
+  extraDrafts,
   selected,
   draftVal,
   maskedCount,
@@ -76,6 +82,7 @@ export function OverlaySecretPanel({
   onPickOption,
   onChangeCode,
   onChangeShort,
+  onChangeExtraShort,
   onSubmit,
 }: OverlaySecretPanelProps) {
   const palette = useTheme();
@@ -101,9 +108,11 @@ export function OverlaySecretPanel({
   };
   const [contentH, setContentH] = useState(410); // 设计稿 sM 面板初始高度（measure 只做微调）
 
+  const hasExtraShorts = Boolean(extraShortItems && extraShortItems.length > 0);
   const panelStyle = {
-    top: sent ? (isShortAnswer ? 310 : 300) : (isShortAnswer ? 174 : 132),
+    top: sent ? (isShortAnswer ? 310 : 300) : (hasExtraShorts ? 96 : isShortAnswer ? 174 : 132),
     height: sent ? 88 : contentH,
+    maxHeight: sent ? undefined : ('84%' as const),
   };
   const panelMotion = designTransition(['top', 'height'], {
     duration: [dur(motion.panelTop), dur(motion.panelSnap)],
@@ -154,7 +163,8 @@ export function OverlaySecretPanel({
 
   const hasChoice = !isChoice || selected.length > 0;
   const codeDone = !showPasscode || draftVal.length >= 4;
-  const shortDone = !isShortAnswer || draftVal.trim().length > 0;
+  const extraShortDone = (extraShortItems ?? []).every((item) => (extraDrafts?.[item.submissionId] ?? '').trim().length > 0);
+  const shortDone = !isShortAnswer || (draftVal.trim().length > 0 && extraShortDone);
   const ready = !sent && !sending && online && hasChoice && codeDone && shortDone;
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
@@ -351,6 +361,51 @@ export function OverlaySecretPanel({
                 </View>
               </MotionView>
             )}
+
+            {isShortAnswer && extraShortItems && extraShortItems.length > 0 ? (
+              <ScrollView style={styles.ovExtraScroll} keyboardShouldPersistTaps="handled">
+                {extraShortItems.map((item) => {
+                  const val = extraDrafts?.[item.submissionId] ?? '';
+                  return (
+                    <View key={item.submissionId} style={styles.ovExtraItem}>
+                      <Text style={[styles.ovQuestion, { color: palette.ink, fontFamily: FONT.sans }]}>
+                        {item.title}
+                      </Text>
+                      <View
+                        testID={`secret-short-box-${item.submissionId}`}
+                        style={[
+                          styles.ovShortBox,
+                          {
+                            backgroundColor: palette.inkFaint,
+                            borderColor: val.length > 0 ? `${palette.brass}A6` : restBorder,
+                          },
+                        ]}
+                      >
+                        <TextInput
+                          multiline
+                          value={val}
+                          onChangeText={(txt) => onChangeExtraShort?.(item.submissionId, txt)}
+                          maxLength={60}
+                          placeholder="写下你的回答…"
+                          placeholderTextColor={palette.ink3}
+                          style={[
+                            styles.ovShortInput,
+                            { color: palette.ink, fontFamily: FONT.serif },
+                            Platform?.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as Record<string, unknown>) : null,
+                          ]}
+                          accessibilityLabel={item.title}
+                        />
+                        <View style={styles.ovShortCountRow}>
+                          <Text style={[styles.ovShortRingTextInline, { color: palette.ink3 }, FONT.tabularNums]}>
+                            {val.length}/60
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
 
             {error ? (
               <Text
@@ -675,6 +730,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  ovExtraScroll: {
+    maxHeight: 300,
+  },
+  ovExtraItem: {
+    gap: 8,
+    marginTop: 10,
   },
   ovShortRingTextInline: {
     fontSize: 12,

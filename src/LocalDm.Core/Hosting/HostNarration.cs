@@ -22,14 +22,8 @@ public enum HostNarrationIntent
     /// <summary>提示领取线索 / 材料编号。</summary>
     ReleaseMaterials = 2,
 
-    /// <summary>主持纸笔投票并说明由主持人汇总。</summary>
-    CallVote = 3,
-
     /// <summary>公开真相。</summary>
     RevealTruth = 4,
-
-    /// <summary>进入复盘。</summary>
-    EnterReview = 5,
 
     /// <summary>暂停保存。</summary>
     PauseSession = 6,
@@ -78,9 +72,7 @@ public static class HostNarration
         HostNarrationIntent.OpenSession => "开始本局开场，欢迎玩家并自然带入故事。",
         HostNarrationIntent.AnnouncePhase => $"介绍「{phaseTitle}」环节，并根据剧本说明现在如何进行。",
         HostNarrationIntent.ReleaseMaterials => "告诉大家现在可以翻开哪些卡，卡面内容由玩家自己读。",
-        HostNarrationIntent.CallVote => "组织当前环节的投票，并说明如何提交汇总。",
         HostNarrationIntent.RevealTruth => "当前已进入揭秘环节，结合剧本向玩家揭示真相并讲清故事经过。",
-        HostNarrationIntent.EnterReview => "带领玩家复盘这一局，可以联系线索、人物和选择讨论。",
         HostNarrationIntent.PauseSession => "自然说明本局已暂停保存，玩家之后可以继续。",
         _ => "结合当前环节自然主持。",
     };

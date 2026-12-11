@@ -152,6 +152,7 @@ public sealed class SettingsStore
             DictationDeviceName = dto.DictationDeviceName,
             LastSelectedPackageId = dto.LastSelectedPackageId,
             HostAutonomyMode = dto.HostAutonomyMode ?? LocalDm.Core.Game.HostAutonomyMode.Assisted,
+            ProactiveSpeechEnabled = dto.ProactiveSpeechEnabled ?? false,
         };
     }
 
@@ -228,6 +229,7 @@ public sealed class SettingsStore
         DictationDeviceName = settings.DictationDeviceName,
         LastSelectedPackageId = settings.LastSelectedPackageId,
         HostAutonomyMode = settings.HostAutonomyMode,
+        ProactiveSpeechEnabled = settings.ProactiveSpeechEnabled,
     };
 
     private static string Serialize(ToolSettings settings)
@@ -357,6 +359,9 @@ public sealed class SettingsStore
 
         /// <summary>可空：旧设置文件没有这一项时按 Assisted 处理。</summary>
         public LocalDm.Core.Game.HostAutonomyMode? HostAutonomyMode { get; set; }
+
+        /// <summary>可空：旧设置文件没有这一项时默认关闭。</summary>
+        public bool? ProactiveSpeechEnabled { get; set; }
     }
 }
 

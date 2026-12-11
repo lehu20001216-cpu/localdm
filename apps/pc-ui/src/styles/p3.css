@@ -1785,28 +1785,34 @@
   flex: 1;
   text-align: left;
 }
-.m-item .sw {
+.m-item .sw,
+.p3-narration-size-row .sw {
   flex: none;
   width: 32px;
   height: 18px;
+  border: 0;
   border-radius: 999px;
   padding: 2px;
   background: color-mix(in srgb, var(--ink) 16%, transparent);
   transition: background var(--dur-300);
   display: flex;
   align-items: center;
+  cursor: pointer;
 }
-.m-item .sw i {
+.m-item .sw i,
+.p3-narration-size-row .sw i {
   width: 14px;
   height: 14px;
   border-radius: 50%;
   background: var(--ink);
   transition: transform var(--dur-380) var(--ease-0d3-1d4-0d45-1), background var(--dur-300);
 }
-.m-item .sw.on {
+.m-item .sw.on,
+.p3-narration-size-row .sw.on {
   background: var(--brass);
 }
-.m-item .sw.on i {
+.m-item .sw.on i,
+.p3-narration-size-row .sw.on i {
   transform: translateX(14px);
   background: var(--on-brass);
 }
@@ -1899,9 +1905,10 @@
   align-items: center;
   gap: 4px;
 }
+.p3-size-label, .p3-size-pill { white-space: nowrap; flex: none; }
 .p3-size-pill {
   height: 24px;
-  padding: 0 8px;
+  padding: 0 5px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   background: transparent;
@@ -2118,6 +2125,8 @@
   .think-knob,
   .m-item .sw,
   .m-item .sw i,
+  .p3-narration-size-row .sw,
+  .p3-narration-size-row .sw i,
   .p3-directory-tip {
     transition: none !important;
   }
@@ -2125,3 +2134,12 @@
     transform: translateX(130%);
   }
 }
+
+/* 题目可能很长：标题换行，圆点和揭晓按钮不许被挤出卡片；文字答案多时在卡片内滚动。 */
+.dg.has-private-progress .pr-name { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.dg.has-private-progress .pr-hd .dots { flex: none; }
+.dg.has-private-progress .priv-row.open .pr-body:has(.fy-text-answers) { max-height: 320px; overflow-y: auto; }
+.dg-host.has-private-progress .ctrl.fy-drawer { overflow-y: auto; overscroll-behavior: contain; }
+.dg-host.has-private-progress .ctrl.fy-drawer > * { flex-shrink: 0; }
+.fy-text-answers { display: grid; gap: 8px; }
+.fy-text-answers p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

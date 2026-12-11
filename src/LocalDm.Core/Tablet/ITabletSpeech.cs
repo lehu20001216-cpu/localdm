@@ -90,6 +90,9 @@ public interface ITabletSpeech
         SubmitAsync(roleName, text, attachedCards, isCurrent);
 
     /// <summary>向主持人要一条当前环节的渐进提示（与发言同一串行权威边界）。</summary>
+    Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent, string? topicLabel) =>
+        RequestHintAsync(roleName, isCurrent);
+
     Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent) =>
         Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.NoSession));
 

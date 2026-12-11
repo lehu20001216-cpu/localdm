@@ -223,12 +223,18 @@ export function SecretSubmissionCard({
 
   if (!hasVisibleItems || !snapshot) return null;
 
-  // 设计稿 sM 把「选去向 + 4 位暗号」收进同一张浮层：选择项为主导，文字/暗号项为副。
+  // 设计稿 sM 把「选去向 + 4 位暗号」收进同一张浮层：选择项为主导，文字/暗号项为副；多道简答时依次展示。
   const choiceItem = snapshot.items.find((item) => item.kind === 'SecretChoice') ?? null;
-  const textItem = snapshot.items.find((item) => item.kind !== 'SecretChoice') ?? null;
+  const textItems = snapshot.items.filter((item) => item.kind !== 'SecretChoice');
+  const textItem = textItems[0] ?? null;
   const primary = choiceItem ?? textItem;
   if (!primary) return null;
   const secondary = choiceItem ? textItem : null;
+  const extraShortItems = !choiceItem ? textItems.slice(1).filter((item) => item.kind === 'SecretText') : [];
+  const extraDrafts: Record<string, string> = {};
+  for (const item of extraShortItems) {
+    extraDrafts[item.submissionId] = drafts[item.submissionId] ?? (item.mySubmission?.values[0] ?? '');
+  }
   const selected = choiceItem
     ? (selections[choiceItem.submissionId] ?? choiceItem.mySubmission?.values ?? [])
     : [];
@@ -247,8 +253,12 @@ export function SecretSubmissionCard({
       const ok = await submit(choiceItem, [...selected]);
       if (!ok) return;
     }
-    if (textItem && draftVal.trim().length > 0) {
-      await submit(textItem, [draftVal]);
+    for (const item of textItems) {
+      const val = drafts[item.submissionId] ?? (item.mySubmission?.values[0] ?? '');
+      if (val.trim().length > 0) {
+        const ok = await submit(item, [val]);
+        if (!ok) return;
+      }
     }
   };
 
@@ -256,6 +266,8 @@ export function SecretSubmissionCard({
     <OverlaySecretPanel
       primary={primary}
       secondary={secondary}
+      extraShortItems={extraShortItems}
+      extraDrafts={extraDrafts}
       selected={selected}
       draftVal={draftVal}
       maskedCount={maskedLen[textItem?.submissionId ?? primary.submissionId] ?? (sent ? 4 : 0)}
@@ -270,6 +282,10 @@ export function SecretSubmissionCard({
       onChangeShort={(txt) => {
         setSubmitError(null);
         setDrafts((p) => ({ ...p, [textItem?.submissionId ?? primary.submissionId]: txt.slice(0, 60) }));
+      }}
+      onChangeExtraShort={(submissionId, txt) => {
+        setSubmitError(null);
+        setDrafts((p) => ({ ...p, [submissionId]: txt.slice(0, 60) }));
       }}
       onSubmit={() => void submitAll()}
     />

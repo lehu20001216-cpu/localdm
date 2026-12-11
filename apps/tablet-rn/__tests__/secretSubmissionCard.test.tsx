@@ -9,6 +9,7 @@ jest.mock('react-native', () => {
     Platform: { OS: 'web', select: (v: Record<string, unknown>) => v.web ?? v.ios ?? v.default },
     StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
     View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    ScrollView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
     Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('span', { 'data-testid': testID }, children),
     Pressable: ({
@@ -381,6 +382,119 @@ test('UI-02：非 200/409 或网络异常不播完成音效并展示可重试错
     expect(document.querySelector('[data-testid="secret-submit-error"]')).toBeNull();
   } finally {
     sfxSpy.mockRestore();
+    await act(async () => root.unmount());
+    for (const [index, name] of ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].entries()) {
+      const descriptor = previousGlobals[index];
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
+test('同一环节有 3 道 SecretText 时全部展示且均可填写并提交', async () => {
+  const shortItems: TabletSubmissionItem[] = [
+    {
+      submissionId: 'q1',
+      title: '第一题：凶手是谁',
+      kind: 'SecretText',
+      options: [],
+      allowMultiple: false,
+      submittedCount: 0,
+      requiredCount: 4,
+      allCollected: false,
+      revealed: false,
+      mySubmission: null,
+    },
+    {
+      submissionId: 'q2',
+      title: '第二题：作案手法',
+      kind: 'SecretText',
+      options: [],
+      allowMultiple: false,
+      submittedCount: 0,
+      requiredCount: 4,
+      allCollected: false,
+      revealed: false,
+      mySubmission: null,
+    },
+    {
+      submissionId: 'q3',
+      title: '第三题：关键证据',
+      kind: 'SecretText',
+      options: [],
+      allowMultiple: false,
+      submittedCount: 0,
+      requiredCount: 4,
+      allCollected: false,
+      revealed: false,
+      mySubmission: null,
+    },
+  ];
+  let current: TabletSubmissionsSnapshot = {
+    ...before,
+    items: shortItems,
+  };
+  const submitSubmission = jest.fn(async (submissionId: string, _context: unknown, values: readonly string[]) => {
+    current = {
+      ...current,
+      items: current.items.map((item) =>
+        item.submissionId === submissionId
+          ? { ...item, mySubmission: { values: [...values], submittedAt }, submittedCount: 1 }
+          : item),
+    };
+    return { status: 200, body: { ok: true, code: 'SUBMITTED', message: '已提交', item: null } };
+  });
+  const api: TabletSubmissionClient = {
+    readSubmissions: jest.fn(async () => ({ status: 200, body: current })),
+    submitSubmission,
+  };
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const previousGlobals = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].map((name) =>
+    Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom.window });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const container = document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <SecretSubmissionCard
+          api={api}
+          online
+          sessionId="session-1"
+          generation={4}
+          phaseId="phase-discuss"
+          revision={7}
+          roleId="role-a"
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const input1 = document.querySelector<HTMLInputElement>('input[aria-label="秘密回答"]')!;
+    const input2 = document.querySelector<HTMLInputElement>('input[aria-label="第二题：作案手法"]')!;
+    const input3 = document.querySelector<HTMLInputElement>('input[aria-label="第三题：关键证据"]')!;
+    expect(input1).not.toBeNull();
+    expect(input2).not.toBeNull();
+    expect(input3).not.toBeNull();
+
+    await act(async () => {
+      typeInto(input1, '答案一');
+      typeInto(input2, '答案二');
+      typeInto(input3, '答案三');
+    });
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="secret-submit-btn"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(submitSubmission).toHaveBeenCalledTimes(3);
+    expect(submitSubmission).toHaveBeenNthCalledWith(1, 'q1', expect.any(Object), ['答案一']);
+    expect(submitSubmission).toHaveBeenNthCalledWith(2, 'q2', expect.any(Object), ['答案二']);
+    expect(submitSubmission).toHaveBeenNthCalledWith(3, 'q3', expect.any(Object), ['答案三']);
+  } finally {
     await act(async () => root.unmount());
     for (const [index, name] of ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].entries()) {
       const descriptor = previousGlobals[index];

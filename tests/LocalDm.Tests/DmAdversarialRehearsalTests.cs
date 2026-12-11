@@ -62,7 +62,7 @@ public sealed class DmAdversarialRehearsalTests : IDisposable
     }
 
     [Fact]
-    public async Task Four_hint_requests_only_offer_the_next_tier_of_the_first_required_node()
+    public async Task Hint_requests_walk_the_required_node_then_move_to_the_next_node()
     {
         using var sandbox = await StartAsync();
         var host = sandbox.Host;
@@ -81,8 +81,9 @@ public sealed class DmAdversarialRehearsalTests : IDisposable
             await WaitForHostAsync(host);
             if (level == 4)
             {
-                Assert.Null(selection);
-                Assert.Equal(before, sandbox.Gateway.Requests.Count);
+                var following = phase.Checkpoints.Single(node => node.CheckpointId == "act1-second"); // 下一个必过节点，没有轻档
+                Assert.Equal((following.CheckpointId, 2, following.MediumHint), (selection!.CheckpointId, selection.HintLevel, selection.Hint));
+                Assert.Equal(before + 1, sandbox.Gateway.Requests.Count);
                 continue;
             }
 

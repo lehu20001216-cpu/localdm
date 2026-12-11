@@ -102,6 +102,31 @@ describe('生产主持台常驻输入框', () => {
     expect(sent).toContainEqual({ command: 'host.request-hint', payload: {} })
   })
 
+  it('议题少于 2 个时直接发送，2 个以上先弹选择层并在点选后带 topic 发送', () => {
+    const oneTopic = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: true },
+    ])
+    oneTopic.host.hintTopics = ['动机']
+    const first = renderHost(oneTopic)
+    fireEvent.click(openComposerMenu().getByRole('menuitem', { name: '要一条提示' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(first.sent).toContainEqual({ command: 'host.request-hint', payload: {} })
+
+    document.body.innerHTML = ''
+    const twoTopics = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: true },
+    ])
+    twoTopics.host.hintTopics = ['动机', '凶器']
+    const second = renderHost(twoTopics)
+    fireEvent.click(openComposerMenu().getByRole('menuitem', { name: '要一条提示' }))
+    expect(second.sent).toEqual([])
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('哪一项卡住了？')
+    fireEvent.click(within(dialog).getByRole('button', { name: '凶器' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(second.sent).toContainEqual({ command: 'host.request-hint', payload: { topic: '凶器' } })
+  })
+
   it('忙碌时「要一条提示」呈禁用状态且不触发发送', () => {
     const { sent } = renderHost(createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: false },
@@ -292,5 +317,81 @@ describe('生产主持台常驻输入框', () => {
     })
     expect(sent).toContainEqual({ command: 'session.revert', payload: {} })
     vi.useRealTimers()
+  })
+
+  it('推理进度菜单项按节点有无显隐，点行发 host.set-checkpoint，无节点时自动关弹窗', () => {
+    const emptySnapshot = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: true },
+    ])
+    emptySnapshot.host.checkpointItems = []
+    renderHost(emptySnapshot)
+    expect(openComposerMenu().queryByRole('menuitem', { name: '推理进度' })).toBeNull()
+
+    cleanup()
+    const withCheckpoints = createHostSnapshot([
+      { command: 'host.request-hint', label: '要一条提示', enabled: true },
+    ])
+    withCheckpoints.host.checkpointItems = [
+      { index: 0, label: '作案动机', solved: false },
+      { index: 1, label: '第 2 项', solved: true },
+    ]
+    const sent: PcActionRequest[] = []
+    let current = withCheckpoints
+    const listeners = new Set<() => void>()
+    const adapter = {
+      getShellState: () => current,
+      subscribeShell: (listener: () => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      readShellState: async () => current,
+      dispose: () => {},
+      command: vi.fn(async (req: PcActionRequest) => {
+        sent.push(req)
+        return { accepted: true, command: req.command }
+      }),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    const menu = openComposerMenu()
+    const items = menu.getAllByRole('menuitem')
+    expect(items[0]).toHaveTextContent('要一条提示')
+    expect(items[1]).toHaveTextContent('推理进度')
+
+    fireEvent.click(items[1])
+    const dialog = screen.getByRole('dialog', { name: '推理进度' })
+    expect(within(dialog).getByText('作案动机')).not.toHaveClass('is-solved')
+    expect(within(dialog).getByText('第 2 项')).toHaveClass('is-solved')
+
+    // 点整行触发切换，不关弹窗
+    fireEvent.click(within(dialog).getByText('作案动机'))
+    expect(sent).toContainEqual({
+      command: 'host.set-checkpoint',
+      payload: { index: 0, topic: '作案动机', solved: true },
+    })
+    expect(screen.getByRole('dialog', { name: '推理进度' })).toBeInTheDocument()
+
+    // 换环节后没有节点了自动关弹窗
+    act(() => {
+      current = {
+        ...withCheckpoints,
+        host: { ...withCheckpoints.host, checkpointItems: [] },
+      }
+      listeners.forEach(l => l())
+    })
+    expect(screen.queryByRole('dialog', { name: '推理进度' })).toBeNull()
+  })
+
+  it('AI 主动说话开关在字幕字号上方，点击发 host.set-proactive 且不关菜单', () => {
+    const snapshot = createHostSnapshot([])
+    snapshot.host.proactiveSpeechEnabled = false
+    const { sent } = renderHost(snapshot)
+    const menu = openComposerMenu()
+    const sw = menu.getByRole('switch', { name: 'AI 主动说话' })
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+
+    fireEvent.click(sw)
+    expect(sent).toContainEqual({ command: 'host.set-proactive', payload: { enabled: true } })
+    expect(screen.getByTestId('more-menu')).toHaveClass('open')
   })
 })

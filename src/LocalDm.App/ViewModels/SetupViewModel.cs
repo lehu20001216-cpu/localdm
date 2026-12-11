@@ -823,6 +823,7 @@ public sealed class SetupViewModel : ObservableObject
             // 主持台也能改音色。只有「用户确实在设置页动过音色」时才用这里的值；
             // 否则沿用磁盘上的当前值 —— 否则设置页会拿启动时的旧值把主持台的选择悄悄退回去。
             var voiceId = ResolveVoiceId();
+            var persisted = _settingsStore.Load();
 
             _settings = new ToolSettings
             {
@@ -846,7 +847,10 @@ public sealed class SetupViewModel : ObservableObject
                 DictationMode = DictationMode,
                 DictationVadSilenceMs = DictationVadSilenceMs,
                 DictationDeviceName = SelectedMicrophone == DefaultMicrophoneOption ? null : SelectedMicrophone,
-                LastSelectedPackageId = _lastSelectedPackageId ?? _settingsStore.Load().LastSelectedPackageId,
+                LastSelectedPackageId = _lastSelectedPackageId ?? persisted.LastSelectedPackageId,
+                // 这两项在主持台改，设置页只负责原样带回。
+                HostAutonomyMode = persisted.HostAutonomyMode,
+                ProactiveSpeechEnabled = persisted.ProactiveSpeechEnabled,
             };
             _settings.Validate();
             await _settingsStore.SaveAsync(_settings, CancellationToken.None);

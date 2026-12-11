@@ -60,4 +60,5 @@ public sealed record TabletUiProjection
     public IReadOnlyList<string> BackfillableMaterialIds { get; init; } = [];
     public HostAutonomyMode HostAutonomyMode { get; init; } = HostAutonomyMode.Assisted;
     public CuePlaybackCursor? CuePlaybackCursor { get; init; }
+    public IReadOnlyList<string> HintTopics { get; init; } = [];
 }

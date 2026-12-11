@@ -1,6 +1,7 @@
 using System.Windows.Threading;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Game;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.App;
@@ -49,7 +50,20 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
                 return null;
             }
 
-            var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking);
+            IReadOnlyDictionary<string, CheckpointProgress>? progressMap = null;
+            var phase = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, current.CurrentPhaseId, StringComparison.Ordinal));
+            if (phase?.Checkpoints is { Count: > 0 } && _feed is CurrentSessionPublicFeedSource pub && pub.Store is { } store)
+            {
+                var rows = await store.ReadCheckpointProgressAsync(current.SessionId, cancellationToken);
+                if (rows.Count > 0)
+                {
+                    progressMap = rows
+                        .Where(r => string.Equals(r.PhaseId, phase.PhaseId, StringComparison.Ordinal))
+                        .ToDictionary(r => r.CheckpointId, StringComparer.Ordinal);
+                }
+            }
+
+            var result = TabletUiProjector.Project(package, current, snapshot, hostBusy, hostSpeaking, progressMap);
             return result with
             {
                 HostActions = Host?.ReadTabletHostActionsSnapshot(),

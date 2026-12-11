@@ -18,11 +18,12 @@ public sealed record CheckpointHintSelection(
 /// 暗表的三级渐进提示选择器。
 ///
 /// 选择规则是确定性的，不看措辞、不看模型：
-/// 1. 先挑本环节里「必过（<see cref="PhaseCheckpoint.RequiredToAdvance"/>）且没解决」的第一个节点；
-///    没有这样的节点，就按声明顺序挑第一个没解决的节点。
-/// 2. 按这个节点已经给到第几档（<see cref="CheckpointProgress.HintLevelGiven"/>）往后推一档：
+/// 1. 未指定议题时，按「必过（<see cref="PhaseCheckpoint.RequiredToAdvance"/>）优先，再按声明顺序」
+///    跳过已解决或已没有下一档可给的节点，找到第一个还能给下一档的节点；全部给完才返回 null。
+/// 2. 指定议题时，只从 <see cref="PhaseCheckpoint.TopicLabel"/> 匹配的节点里挑下一档；
+///    该议题已给完或不存在时直接返回 null，不改给别的节点。
+/// 3. 按节点已经给到第几档（<see cref="CheckpointProgress.HintLevelGiven"/>）往后推一档：
 ///    0→轻、1→中、2→重。这一档没写就继续往后找第一个写了的档位，不编内容。
-/// 3. 已经给到重档、或这个节点根本没有可用提示时返回 null —— 不重复，也不硬凑。
 ///
 /// 玩家自己撞到（<see cref="CheckpointStatus.Solved"/>）的节点不再给提示。
 /// </summary>
@@ -31,7 +32,8 @@ public static class PhaseHintSelector
     /// <summary>本环节下一档该给的提示；没有可给的返回 null。</summary>
     public static CheckpointHintSelection? SelectNextHint(
         ScriptPhase phase,
-        IReadOnlyDictionary<string, CheckpointProgress>? progress)
+        IReadOnlyDictionary<string, CheckpointProgress>? progress,
+        string? topicLabel = null)
     {
         ArgumentNullException.ThrowIfNull(phase);
         if (phase.Checkpoints is not { Count: > 0 })
@@ -39,17 +41,113 @@ public static class PhaseHintSelector
             return null;
         }
 
-        var target = phase.Checkpoints
-                .FirstOrDefault(checkpoint => checkpoint.RequiredToAdvance && !IsSolved(phase, checkpoint, progress))
-            ?? phase.Checkpoints
-                .FirstOrDefault(checkpoint => !IsSolved(phase, checkpoint, progress));
+        if (topicLabel is not null)
+        {
+            var requestedTopic = topicLabel.Trim();
+            if (requestedTopic.Length == 0)
+            {
+                return null;
+            }
 
-        if (target is null || string.IsNullOrWhiteSpace(target.CheckpointId))
+            var matching = phase.Checkpoints
+                .Where(cp => !string.IsNullOrWhiteSpace(cp.TopicLabel)
+                    && string.Equals(cp.TopicLabel.Trim(), requestedTopic, StringComparison.Ordinal))
+                .ToArray();
+
+            return SelectFromCandidates(phase, matching, progress);
+        }
+
+        return SelectFromCandidates(phase, phase.Checkpoints, progress);
+    }
+
+    /// <summary>当前环节可选的公开议题列表：未 Solved、还有下一档可给、TopicLabel 非空，按声明顺序去重。</summary>
+    public static IReadOnlyList<string> AvailableHintTopics(
+        ScriptPhase phase,
+        IReadOnlyDictionary<string, CheckpointProgress>? progress)
+    {
+        ArgumentNullException.ThrowIfNull(phase);
+        if (phase.Checkpoints is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        var topics = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var checkpoint in phase.Checkpoints)
+        {
+            if (string.IsNullOrWhiteSpace(checkpoint.TopicLabel))
+            {
+                continue;
+            }
+
+            if (SelectNextHintForCheckpoint(phase, checkpoint, progress) is null)
+            {
+                continue;
+            }
+
+            var label = checkpoint.TopicLabel.Trim();
+            if (seen.Add(label))
+            {
+                topics.Add(label);
+            }
+        }
+
+        return topics;
+    }
+
+    private static CheckpointHintSelection? SelectFromCandidates(
+        ScriptPhase phase,
+        IReadOnlyList<PhaseCheckpoint> candidates,
+        IReadOnlyDictionary<string, CheckpointProgress>? progress)
+    {
+        if (candidates.Count == 0)
         {
             return null;
         }
 
-        var given = FindProgress(phase, target.CheckpointId, progress)?.HintLevelGiven ?? 0;
+        foreach (var checkpoint in candidates)
+        {
+            if (!checkpoint.RequiredToAdvance)
+            {
+                continue;
+            }
+
+            var selection = SelectNextHintForCheckpoint(phase, checkpoint, progress);
+            if (selection is not null)
+            {
+                return selection;
+            }
+        }
+
+        foreach (var checkpoint in candidates)
+        {
+            if (checkpoint.RequiredToAdvance)
+            {
+                continue;
+            }
+
+            var selection = SelectNextHintForCheckpoint(phase, checkpoint, progress);
+            if (selection is not null)
+            {
+                return selection;
+            }
+        }
+
+        return null;
+    }
+
+    private static CheckpointHintSelection? SelectNextHintForCheckpoint(
+        ScriptPhase phase,
+        PhaseCheckpoint checkpoint,
+        IReadOnlyDictionary<string, CheckpointProgress>? progress)
+    {
+        if (string.IsNullOrWhiteSpace(checkpoint.CheckpointId) || IsSolved(phase, checkpoint, progress))
+        {
+            return null;
+        }
+
+        var existing = FindProgress(phase, checkpoint.CheckpointId, progress);
+        var given = existing?.HintLevelGiven ?? 0;
         // 已经给到重档就不再重复给：玩家没往前走，重复同一句话只会消耗提示。
         // 脏数据（负值、越界）一律当「一档都没给」，从头开始。
         if (given >= 3)
@@ -58,14 +156,13 @@ public static class PhaseHintSelector
         }
 
         var nextLevel = given <= 0 ? 1 : given + 1;
-
         for (var level = nextLevel; level <= 3; level++)
         {
-            var hint = HintAt(target, level);
+            var hint = HintAt(checkpoint, level);
             if (!string.IsNullOrWhiteSpace(hint))
             {
-                var status = FindProgress(phase, target.CheckpointId, progress)?.Status ?? CheckpointStatus.Untouched;
-                return new CheckpointHintSelection(phase.PhaseId, target.CheckpointId, level, hint, status);
+                var status = existing?.Status ?? CheckpointStatus.Untouched;
+                return new CheckpointHintSelection(phase.PhaseId, checkpoint.CheckpointId, level, hint, status);
             }
         }
 

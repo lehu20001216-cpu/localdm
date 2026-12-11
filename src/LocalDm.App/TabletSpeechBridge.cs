@@ -60,13 +60,16 @@ public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher
         }).Task;
     }
 
-    public Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent)
+    public Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent) =>
+        RequestHintAsync(roleName, isCurrent, topicLabel: null);
+
+    public Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent, string? topicLabel)
     {
         return dispatcher.InvokeAsync(() =>
         {
             if (!isCurrent(host.Session.Session?.SessionId))
                 return TabletSpeechAck.Rejected(TabletSpeechOutcome.StaleSession);
-            return host.SubmitTabletHint(roleName);
+            return host.SubmitTabletHint(roleName, topicLabel);
         }).Task;
     }
 

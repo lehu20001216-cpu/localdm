@@ -187,6 +187,7 @@ export interface HintRequestPayload {
   sessionId?: string;
   generation?: number;
   roleId?: string;
+  topic?: string;
 }
 
 export interface WhisperRequestPayload {

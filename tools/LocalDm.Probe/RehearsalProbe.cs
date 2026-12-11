@@ -192,9 +192,8 @@ public static class RehearsalProbe
                 progress[node.CheckpointId] = new(phase.PhaseId, node.CheckpointId, CheckpointStatus.Untouched, given, DateTimeOffset.UnixEpoch);
             }
 
-            report.CheckHint(PhaseHintSelector.SelectNextHint(phase, progress) is null);
-            // 未解决的节点耗尽后应停在本节点；模拟解决后再验证下一个节点。
-            progress[node.CheckpointId] = new(phase.PhaseId, node.CheckpointId, CheckpointStatus.Solved, given, DateTimeOffset.UnixEpoch);
+            // 节点未解但提示已给完：不许再选它，应轮到后面的节点。
+            report.CheckHint(PhaseHintSelector.SelectNextHint(phase, progress)?.CheckpointId != node.CheckpointId);
         }
 
         report.CheckHint(PhaseHintSelector.SelectNextHint(phase, progress) is null);

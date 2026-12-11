@@ -79,4 +79,7 @@
       </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LocalDm.Tests" />
+  </ItemGroup>
 </Project>

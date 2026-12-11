@@ -34,6 +34,7 @@ public sealed record PcHostMessage(string Id, string Author, string Text, string
     PcMessageAudio? Audio = null);
 public sealed record PcDictationClip(string Id, string Url, double DurationSeconds);
 public sealed record PcBgmTrack(string Id, string Title, string PhaseTitle);
+public sealed record PcCheckpointItem(int Index, string Label, bool Solved);
 public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking, bool CanSend, bool DictationAvailable,
     bool IsListening, string DictationHint, string InputText, string Status, string ContextUsage,
     string? PendingCorrection, IReadOnlyList<PcHostMessage> Messages,
@@ -50,7 +51,10 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     [property: JsonIgnore] bool CanPauseScript = false,
     string? CurrentBgmId = null, bool BgmPaused = false, int BgmVolume = 100,
     IReadOnlyList<PcBgmTrack>? BgmTracks = null,
-    string? SpeakingMessageId = null);
+    string? SpeakingMessageId = null,
+    IReadOnlyList<string>? HintTopics = null,
+    IReadOnlyList<PcCheckpointItem>? CheckpointItems = null,
+    bool ProactiveSpeechEnabled = false);
 public sealed record PcHostFlowState(
     IReadOnlyList<string> BackfillableMaterialIds,
     bool CheckpointGateBlocked,
@@ -135,6 +139,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         Add(flow, session.IsRestartConfirming, session.CanRestart, "session.confirm-restart", "确认重新开始");
         Add(flow, session.IsRestartConfirming, true, "session.cancel-restart", "取消重新开始");
         Add(flow, host.HasUndispatchedPrivateAudio, host.HasUndispatchedPrivateAudio, "session.dispatch-private-audio", "发本幕专属音频");
+        Add(flow, host.HasPhaseAudioCue, host.HasPhaseAudioCue, "host.toggle-phase-audio",
+            host.IsPhaseAudioPlaying ? "停止本幕音频" : "播放本幕音频");
         List<PcAction> hostActions = [];
         Add(hostActions, host.ShowOpeningSpeech, host.OpeningSpeechCommand.CanExecute(null), "host.opening", "请主持人开场");
         Add(hostActions, host.CurrentBgmName is not null, host.CanToggleBgmMute,
@@ -226,7 +232,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.IsBgmPaused,
                 host.BgmVolume,
                 host.BgmTracks.Select(t => new PcBgmTrack(t.Id, t.Title, t.PhaseTitle)).ToArray(),
-                host.SpeakingMessageId),
+                host.SpeakingMessageId,
+                host.HintTopics,
+                host.CheckpointItems.Select(c => new PcCheckpointItem(c.Index, c.Label, c.Solved)).ToArray(),
+                host.ProactiveSpeechEnabled),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -305,10 +314,13 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostStop => Run(host.StopCommand, host.IsBusy),
             PcCommand.HostAskStatus => Run(host.AskStatusCommand, host.ShowSuggestions),
             PcCommand.HostAskRules => Run(host.AskRulesCommand, host.ShowSuggestions),
-            PcCommand.HostRequestHint => Run(host.RequestHintCommand, host.CanRequestHint),
+            PcCommand.HostRequestHint => RequestHint(request.Text),
+            PcCommand.HostSetCheckpoint => SetCheckpoint(request.CheckpointUpdate),
+            PcCommand.HostSetProactive => SetProactive(request.ProactiveEnabled),
             PcCommand.HostOpening => Run(host.OpeningSpeechCommand, host.ShowOpeningSpeech),
             PcCommand.HostToggleBgm => host.ToggleBgmMute(),
             PcCommand.HostToggleBgmPlay => host.ToggleBgmPlayPause(),
+            PcCommand.HostTogglePhaseAudio => host.TogglePhaseAudio(),
             PcCommand.HostSelectBgm => host.SelectBgmTrack(request.Text),
             PcCommand.HostSetBgmVolume => request.BgmVolume is { } vol && host.SetBgmVolume(vol),
             PcCommand.HostReplayScript => Run(host.ReplayPhaseScriptCommand, host.CanReplayPhaseScript),
@@ -380,6 +392,18 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             _ => false
         };
         return accepted ? new PcCommandReceipt(true, request.Command.ToString()) : null;
+    }
+
+    private bool RequestHint(string? topic)
+    {
+        var host = shell.Host;
+        if (!host.CanRequestHint || !host.RequestHintCommand.CanExecute(null))
+        {
+            return false;
+        }
+
+        _ = host.RequestProgressiveHintAsync(topic);
+        return true;
     }
 
     private static bool Run(RelayCommand command, bool allowed = true)
@@ -498,6 +522,28 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             .ToArray();
         if (valid.Length == 0) return false;
         _ = ObserveSessionTaskAsync(session.BackfillMaterialsAsync(valid), "补发材料未完成，请重试。");
+        return true;
+    }
+
+    private bool SetCheckpoint(PcSetCheckpointInput? input)
+    {
+        if (input is null || !shell.Host.CanSetCheckpoint(input.Index, input.Topic))
+        {
+            return false;
+        }
+
+        _ = shell.Host.SetCheckpointSolvedAsync(input.Index, input.Topic, input.Solved);
+        return true;
+    }
+
+    private bool SetProactive(bool? enabled)
+    {
+        if (enabled is null)
+        {
+            return false;
+        }
+
+        shell.Host.ProactiveSpeechEnabled = enabled.Value;
         return true;
     }
 

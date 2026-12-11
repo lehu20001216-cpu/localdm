@@ -75,7 +75,18 @@
       "kind": "Talk",
       "sourceRef": "组织手册 第 4 页：自由讨论",
       "hint": "交流第一轮的发现。",
-      "conditions": ["玩家自由讨论"]
+      "conditions": ["玩家自由讨论"],
+      "checkpoints": [
+        {
+          "checkpointId": "cp-talk-one-motive",
+          "topicLabel": "作案动机",
+          "goal": "确认嫌疑人与死者之间的冲突原因",
+          "lightHint": "可以重新梳理几个人物与死者的过往交集。",
+          "mediumHint": "重点看看财务往来记录里的时间顺序。",
+          "heavyHint": "三年前的资金缺口就是两人反目的直接导火索。",
+          "requiredToAdvance": false
+        }
+      ]
     },
     {
       "stepId": "search-two",

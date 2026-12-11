@@ -66,4 +66,44 @@ public sealed class HostIntentRouterTests
         Assert.Equal(HostIntentKind.Compact, intent.Kind);
         Assert.Null(intent.ProposedAction);
     }
+
+    [Theory]
+    [InlineData("给个提示")]
+    [InlineData("给点提示吧")]
+    [InlineData("要提示")]
+    [InlineData("来一条提示")]
+    [InlineData("能不能给个提示")]
+    [InlineData("我们卡住了，给个提示吧")]
+    [InlineData("给我们一点关于凶器的提示")]
+    [InlineData("要一条提示！")]
+    [InlineData("再给一条提示")]
+    [InlineData("能不能再给我们一点提示")]
+    [InlineData("我们卡住了给个提示吧")]
+    [InlineData("给个凶器的提示")]
+    [InlineData("关于凶器给点提示")]
+    public void Explicit_hint_requests_route_to_hint_request(string text)
+    {
+        var intent = _router.Route(text);
+
+        Assert.Equal(HostIntentKind.HintRequest, intent.Kind);
+        Assert.Null(intent.ProposedAction);
+    }
+
+    [Theory]
+    [InlineData("提示卡在哪")]
+    [InlineData("刚才的提示是什么意思")]
+    [InlineData("先别给提示")]
+    [InlineData("不要提示")]
+    [InlineData("不用给提示了")]
+    [InlineData("上一条提示没听清")]
+    [InlineData("为什么不给提示")]
+    [InlineData("你给的提示太难了")]
+    [InlineData("他刚才给了提示")]
+    public void Non_requests_or_negations_do_not_route_to_hint_request(string text)
+    {
+        var intent = _router.Route(text);
+
+        Assert.Equal(HostIntentKind.PublicQuestion, intent.Kind);
+        Assert.Null(intent.ProposedAction);
+    }
 }

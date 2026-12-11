@@ -12,7 +12,8 @@ public static class TabletUiProjector
         Session session,
         PublicFeedSnapshot feed,
         bool hostBusy,
-        bool hostSpeaking)
+        bool hostSpeaking,
+        IReadOnlyDictionary<string, CheckpointProgress>? checkpointProgress = null)
     {
         if (!string.Equals(feed.SessionId, session.SessionId, StringComparison.Ordinal))
         {
@@ -205,6 +206,9 @@ public static class TabletUiProjector
             HostBusy = hostBusy,
             HostSpeaking = hostSpeaking,
             BackfillableMaterialIds = p.BackfillableMaterialIds,
+            HintTopics = phase.Checkpoints is { Count: > 0 }
+                ? Hosting.PhaseHintSelector.AvailableHintTopics(phase, checkpointProgress)
+                : [],
         };
     }
 }

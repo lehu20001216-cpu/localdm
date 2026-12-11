@@ -8,7 +8,7 @@ namespace LocalDm.App.PcUi;
 public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
-    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostOpening, HostToggleBgm, HostToggleBgmPlay, HostSelectBgm, HostSetBgmVolume, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
+    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostSetCheckpoint, HostSetProactive, HostOpening, HostToggleBgm, HostToggleBgmPlay, HostTogglePhaseAudio, HostSelectBgm, HostSetBgmVolume, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
     SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionBackfillMaterials, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, SessionSendPrivateClue, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsCheckUpdates, SettingsCancelUpdateCheck, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
@@ -24,12 +24,13 @@ public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRe
     string? ChatWidth = null, string? DictationMode = null, int? DictationVadSilenceMs = null, string? DictationDevice = null,
     bool? Motion = null);
 public sealed record PcTabletEdit(string Operation, int Row, int Column, bool Desired);
+public sealed record PcSetCheckpointInput(int Index, string Topic, bool Solved);
 public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
     PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
     string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false,
-    string? RoleId = null, string? CardId = null, int? BgmVolume = null);
+    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -41,10 +42,11 @@ public sealed class PcIpcGuard
         ["state.get"] = PcCommand.StateGet,
         ["nav.library"] = PcCommand.NavLibrary, ["nav.host"] = PcCommand.NavHost, ["nav.settings"] = PcCommand.NavSettings,
         ["host.stop"] = PcCommand.HostStop, ["host.ask-status"] = PcCommand.HostAskStatus,
-        ["host.ask-rules"] = PcCommand.HostAskRules, ["host.request-hint"] = PcCommand.HostRequestHint,
+        ["host.ask-rules"] = PcCommand.HostAskRules,
         ["host.opening"] = PcCommand.HostOpening,
         ["host.toggle-bgm"] = PcCommand.HostToggleBgm,
         ["host.toggle-bgm-play"] = PcCommand.HostToggleBgmPlay,
+        ["host.toggle-phase-audio"] = PcCommand.HostTogglePhaseAudio,
         ["host.replay-script"] = PcCommand.HostReplayScript,
         ["host.skip-script"] = PcCommand.HostSkipScript,
         ["host.resume-script"] = PcCommand.HostResumeScript,
@@ -163,6 +165,8 @@ public sealed class PcIpcGuard
             string? targetRoleId = null;
             string? targetCardId = null;
             int? bgmVolume = null;
+            PcSetCheckpointInput? checkpointUpdate = null;
+            bool? proactiveEnabled = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -215,6 +219,23 @@ public sealed class PcIpcGuard
                         !ReadText(payload.GetProperty("effort"), 8, out effort) ||
                         effort is not ("default" or "low" or "medium" or "high" or "xhigh")) return false;
                     break;
+                case "host.request-hint":
+                    command = PcCommand.HostRequestHint;
+                    if (!HasRequiredAndOptionalKeys(payload, [], ["topic"])) return false;
+                    if (payload.TryGetProperty("topic", out var topicProp)
+                        && !ReadText(topicProp, 60, out text)) return false;
+                    break;
+                case "host.set-checkpoint":
+                    command = PcCommand.HostSetCheckpoint;
+                    if (!ExactKeys(payload, "index", "topic", "solved")
+                        || payload.GetProperty("index").ValueKind != JsonValueKind.Number
+                        || !payload.GetProperty("index").TryGetInt32(out var cpIndex)
+                        || cpIndex < 0
+                        || !ReadText(payload.GetProperty("topic"), 256, out var cpTopic)
+                        || !ReadBool(payload.GetProperty("solved"), out var cpSolved))
+                        return false;
+                    checkpointUpdate = new PcSetCheckpointInput(cpIndex, cpTopic, cpSolved);
+                    break;
                 case "host.replay":
                 case "session.vote":
                     command = root.GetProperty("command").GetString() == "host.replay" ? PcCommand.HostReplay : PcCommand.SessionVote;
@@ -247,6 +268,12 @@ public sealed class PcIpcGuard
                     if (!ExactKeys(payload, "mode")
                         || !ReadText(payload.GetProperty("mode"), 32, out text)
                         || text is not ("Manual" or "Assisted" or "AutoPilot")) return false;
+                    break;
+                case "host.set-proactive":
+                    command = PcCommand.HostSetProactive;
+                    if (!ExactKeys(payload, "enabled") || !ReadBool(payload.GetProperty("enabled"), out var enabledValue))
+                        return false;
+                    proactiveEnabled = enabledValue;
                     break;
                 case "host.select-bgm":
                     command = PcCommand.HostSelectBgm;
@@ -368,7 +395,7 @@ public sealed class PcIpcGuard
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
                 tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate,
-                targetRoleId, targetCardId, bgmVolume);
+                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled);
             error = "";
             return true;
         }

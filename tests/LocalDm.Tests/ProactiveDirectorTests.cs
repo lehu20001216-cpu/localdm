@@ -331,7 +331,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         var gateway = new BlockingProactiveGateway();
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         var dictation = microphone ? new TestDictation() : null;
         using var host = new HostViewModel(
             new HostDirector(gateway, new SilentTts()),
@@ -396,7 +396,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         var gateway = new BlockingProactiveGateway();
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(cancellationToken);
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         using var host = new HostViewModel(
             new HostDirector(gateway, new SilentTts()),
             () => settings,
@@ -460,7 +460,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         var gateway = new ProactiveReplyGateway();
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(cancellationToken);
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         var tts = new CountingProactiveTts();
         using var host = new HostViewModel(
             new HostDirector(gateway, tts),
@@ -533,7 +533,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         var gateway = new BlockingProactiveGateway();
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(cancellationToken);
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         var floor = new TabletFloorQueue();
         var role = new TabletRole("r1", "甲");
         floor.Change(1, "raise", role);
@@ -584,7 +584,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         var gateway = new BlockingProactiveGateway();
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(cancellationToken);
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         using var host = new HostViewModel(
             new HostDirector(gateway, new SilentTts()),
             () => settings,
@@ -655,7 +655,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         Directory.CreateDirectory(_root);
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         using var host = new HostViewModel(
             new HostDirector(new ProactiveReplyGateway(), new SilentTts()),
             () => settings,
@@ -695,7 +695,7 @@ public sealed class ProactiveDirectorTests : IDisposable
         var gateway = new NoPromptGateway();
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = false, ProactiveSpeechEnabled = true };
         using var host = new HostViewModel(
             new HostDirector(gateway, new SilentTts()),
             () => settings,

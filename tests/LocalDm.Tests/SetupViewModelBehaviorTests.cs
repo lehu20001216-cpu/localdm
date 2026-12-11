@@ -25,6 +25,23 @@ public sealed class SetupViewModelBehaviorTests
     }
 
     [Fact]
+    public async Task Saving_settings_keeps_switches_changed_on_the_host_page()
+    {
+        using var root = new TempRoot();
+        var store = NewStore(root.Path);
+        var gateway = new StubGateway();
+        var tts = new SilentTts();
+        var setup = new SetupViewModel(store, gateway, tts, new HostDirector(gateway, tts));
+        await setup.LoadAsync(CancellationToken.None);
+
+        store.Save(store.Load() with { ProactiveSpeechEnabled = true, HostAutonomyMode = LocalDm.Core.Game.HostAutonomyMode.Manual });
+        await SaveAsync(setup);
+
+        Assert.True(store.Load().ProactiveSpeechEnabled);
+        Assert.Equal(LocalDm.Core.Game.HostAutonomyMode.Manual, store.Load().HostAutonomyMode);
+    }
+
+    [Fact]
     public async Task Setup_defaults_to_edge_and_only_persists_an_explicit_local_voice_choice()
     {
         using var root = new TempRoot();

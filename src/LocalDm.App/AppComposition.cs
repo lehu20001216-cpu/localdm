@@ -159,6 +159,18 @@ public sealed class AppComposition : IDisposable
                 {
                     LocalDm.Core.Diagnostics.RunLog.Write("Settings", "保存自主模式失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.Message)));
                 }
+            },
+            proactiveSpeechEnabled =>
+            {
+                try
+                {
+                    var current = Settings.Load();
+                    Settings.Save(current with { ProactiveSpeechEnabled = proactiveSpeechEnabled });
+                }
+                catch (Exception ex)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Settings", "保存主动说话开关失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.Message)));
+                }
             });
         var library = new LibraryViewModel(Path.Combine(_context.DataRoot, "packages"));
         _host = host;
@@ -203,7 +215,8 @@ public sealed class AppComposition : IDisposable
                 or nameof(HostViewModel.HasPendingCorrection)
                 or nameof(HostViewModel.PendingCorrectionId)
                 or nameof(HostViewModel.HostAutonomyMode)
-                or nameof(HostViewModel.CuePlaybackCursor))
+                or nameof(HostViewModel.CuePlaybackCursor)
+                or nameof(HostViewModel.HintTopics))
             {
                 tablet.NotifyTabletEvent("state");
             }
@@ -282,6 +295,7 @@ public sealed class AppComposition : IDisposable
 
             host.RefreshVoices();
             host.ApplySettingsVoice(saved.VoiceId);
+            host.ApplySettingsProactiveSpeechEnabled(saved.ProactiveSpeechEnabled);
             _dictation?.Configure(ToDictationOptions(saved));
             ApplyUiSettings?.Invoke(saved);
         };

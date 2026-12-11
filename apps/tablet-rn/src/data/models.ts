@@ -350,6 +350,7 @@ export interface TableUi {
   voteProgress: VoteProgress | null;
   reviewUnlocked: boolean;
   reviewPageCount: number;
+  hintTopics?: string[];
   hostActions?: { opening: boolean; askStatus: boolean; askRules: boolean; replay: boolean; confirmCorrection: boolean; dismissCorrection: boolean; correctionId: string | null; correctionText: string | null } | null;
 }
 
@@ -614,6 +615,7 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
     hostActions: j.hostActions && typeof j.hostActions === 'object' ? j.hostActions as TableUi['hostActions'] : null,
     reviewUnlocked: j.reviewUnlocked === true,
     reviewPageCount: typeof j.reviewPageCount === 'number' ? Math.trunc(j.reviewPageCount) : 0,
+    hintTopics: parseStringArray(j.hintTopics) ?? [],
   };
 }
 

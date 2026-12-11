@@ -1,12 +1,13 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode } from 'react'
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb,
+  ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb, ListChecks,
   Mic, Monitor, Network, Pause, Play, RotateCcw, SlidersHorizontal, Square, Volume2, VolumeX, Wifi, X
 } from 'lucide-react'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 import { Button, Choice, Hint, HoldButton, Status } from './components/ui'
 import { AudioProgressPill } from './AudioProgressPill'
+import { Checkbox } from './components/primitives/checkbox'
 import { Input } from './components/primitives/input'
 import { Textarea } from './components/primitives/textarea'
 import { ScrollArea } from './components/primitives/scroll-area'
@@ -21,7 +22,7 @@ import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
-import type { PcAction, PcActionRequest, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
+import type { PcAction, PcActionRequest, PcCheckpointItem, PcShellSnapshot, PcSettingsInput, PcWizardEdit } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
 
@@ -150,6 +151,7 @@ function hasStageControlContent(state: PcShellSnapshot): boolean {
     a.command === 'session.complete' ||
     a.command === 'session.vote' ||
     a.command === 'session.dispatch-private-audio' ||
+    a.command === 'host.toggle-phase-audio' ||
     a.command === 'session.restart'
   )
   return (
@@ -1362,10 +1364,20 @@ function SubmissionProgressSection({
               {item.passcodes && item.passcodes.length > 0 && (
                 <PrivateSubmissionCodes codes={item.passcodes} reducedMotion={reducedMotion} />
               )}
+              {item.textAnswers && item.textAnswers.length > 0 && (
+                <div className="fy-text-answers" data-testid="submission-text-answers">
+                  {item.textAnswers.map(answer => (
+                    <div key={answer.roleIndex}>
+                      <span className="who-s">{financialSeatNumber(`${toCnNum(answer.roleIndex + 1)}号位`)}</span>
+                      <p>{answer.answer}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
               {item.revealed && item.unlockMaterialIds.length > 0 && (
                 <p className="fy-submission-materials">达成后可发：{item.unlockMaterialIds.join('、')}</p>
               )}
-              {item.revealed && item.choiceResults?.length === 0 && item.passcodes?.length === 0 && (
+              {item.revealed && item.choiceResults?.length === 0 && item.passcodes?.length === 0 && !item.textAnswers?.length && (
                 <p className="fy-submission-result" role="status">内容已揭晓</p>
               )}
               {item.allCollected && !item.revealed && item.unlockMaterialIds.length > 0 && (
@@ -1887,7 +1899,7 @@ function BgmChannelStrip({
 }
 
 const StageControlBody = memo(function StageControlBody({
-  state, run, bgmRun, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction,
+  state, run, bgmRun, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction, phaseAudioAction,
   joinedRoles, totalSeats, unjoinedCount, autoDeliveredMaterial, deliveryFlash, deliveryPulse, reducedMotion, onVoteSubmit, onOpenQr, onReopenVoteBoard
 }: {
   state: PcShellSnapshot
@@ -1900,6 +1912,7 @@ const StageControlBody = memo(function StageControlBody({
   completeAction?: PcAction
   voteAction?: PcAction
   privateAudioAction?: PcAction
+  phaseAudioAction?: PcAction
   joinedRoles: readonly string[]
   totalSeats: number
   unjoinedCount: number
@@ -1932,6 +1945,7 @@ const StageControlBody = memo(function StageControlBody({
     || Boolean(releaseAction)
     || Boolean(revealAction)
     || Boolean(completeAction)
+    || Boolean(phaseAudioAction)
     || Boolean(voteAction)
     || Boolean(onReopenVoteBoard)
   const bgmMeta = host.bgmMuted ? '已静音' : host.bgmPaused ? '已暂停' : '播放中'
@@ -1940,6 +1954,7 @@ const StageControlBody = memo(function StageControlBody({
     && !releaseAction
     && !revealAction
     && !completeAction
+    && !phaseAudioAction
     && !voteAction
     && !onReopenVoteBoard
   const materialsMeta = session.pendingMaterials.length > 0
@@ -2044,6 +2059,7 @@ const StageControlBody = memo(function StageControlBody({
           )}
           {revealAction && <ActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
           {completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
+          {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
           {voteAction && (
             <div className="fy-vote-submit-row" style={{ display: 'flex', gap: 8 }}>
               <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
@@ -2096,7 +2112,7 @@ const StageControlBody = memo(function StageControlBody({
 })
 
 const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
-  state, run, bgmRun, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction,
+  state, run, bgmRun, vote, setVote, releaseAction, revealAction, completeAction, voteAction, privateAudioAction, phaseAudioAction,
   reducedMotion, onVoteSubmit, onClose, voteControlPanel, onReopenVoteBoard
 }: {
   state: PcShellSnapshot
@@ -2109,6 +2125,7 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
   completeAction?: PcAction
   voteAction?: PcAction
   privateAudioAction?: PcAction
+  phaseAudioAction?: PcAction
   reducedMotion: boolean
   onVoteSubmit: () => void
   onClose: () => void
@@ -2171,6 +2188,7 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
           )}
           {revealAction && <ActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
           {completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
+          {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
           {voteAction && (
             <div className="fy-vote-submit-row" style={{ display: 'flex', gap: 8 }}>
               <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
@@ -2948,6 +2966,9 @@ const HostComposerDock = memo(function HostComposerDock({
   spaceHeldRef,
   pendingStopRef,
   hintAction,
+  hintTopics,
+  checkpointItems,
+  proactiveSpeechEnabled,
   replayableMessageId,
   quickHostActions,
   restartAction,
@@ -2981,6 +3002,9 @@ const HostComposerDock = memo(function HostComposerDock({
   spaceHeldRef: MutableRefObject<boolean>
   pendingStopRef: MutableRefObject<boolean>
   hintAction: PcAction | undefined
+  hintTopics: readonly string[]
+  checkpointItems: readonly PcCheckpointItem[]
+  proactiveSpeechEnabled: boolean
   replayableMessageId: string | undefined
   quickHostActions: readonly PcAction[]
   restartAction: PcAction | undefined
@@ -2993,6 +3017,9 @@ const HostComposerDock = memo(function HostComposerDock({
   const [draft, setDraft] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [hintTopicsOpen, setHintTopicsOpen] = useState(false)
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false)
+  const proactiveLabelId = useId()
   const [dictationUsed, setDictationUsed] = useState('')
   const [polishedText, setPolishedText] = useState('')
   const [dictTokens, setDictTokens] = useState<string[]>([])
@@ -3013,6 +3040,12 @@ const HostComposerDock = memo(function HostComposerDock({
   const runRef = useRef(run)
   runRef.current = run
 
+  useEffect(() => {
+    if (hintTopicsOpen && hintTopics.length < 2) setHintTopicsOpen(false)
+  }, [hintTopicsOpen, hintTopics.length])
+  useEffect(() => {
+    if (checkpointsOpen && checkpointItems.length === 0) setCheckpointsOpen(false)
+  }, [checkpointsOpen, checkpointItems.length])
   useEffect(() => {
     if (!moreOpen) return
     const onPointerDown = (e: globalThis.PointerEvent) => {
@@ -3264,6 +3297,56 @@ const HostComposerDock = memo(function HostComposerDock({
           )}
         </div>
       )}
+      {hintTopicsOpen && hintTopics.length >= 2 && (
+        <Dialog open onOpenChange={open => { if (!open) setHintTopicsOpen(false) }}>
+          <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
+            <DialogTitle>哪一项卡住了？</DialogTitle>
+            <div className="fy-hint-topic-list" role="list">
+              {hintTopics.map(topic => (
+                <button
+                  key={topic}
+                  type="button"
+                  className="fy-hint-topic-item"
+                  onClick={() => {
+                    setHintTopicsOpen(false)
+                    void run({ command: 'host.request-hint', payload: { topic } })
+                  }}
+                >
+                  {topic}
+                </button>
+              ))}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+      {checkpointsOpen && checkpointItems.length > 0 && (
+        <Dialog open onOpenChange={open => { if (!open) setCheckpointsOpen(false) }}>
+          <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
+            <DialogTitle>推理进度</DialogTitle>
+            <div className="fy-hint-topic-list" role="list">
+              {checkpointItems.map(item => (
+                <label
+                  key={item.index}
+                  className="fy-hint-topic-item fy-checkpoint-item"
+                >
+                  <span className={item.solved ? 'fy-checkpoint-label is-solved' : 'fy-checkpoint-label'}>
+                    {item.label}
+                  </span>
+                  <Checkbox
+                    checked={item.solved}
+                    onCheckedChange={checked => {
+                      void run({
+                        command: 'host.set-checkpoint',
+                        payload: { index: item.index, topic: item.label, solved: checked === true },
+                      })
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       {dictationClip && (
         <AudioProgressPill
           testId="dictation-clip"
@@ -3286,11 +3369,29 @@ const HostComposerDock = memo(function HostComposerDock({
               tabIndex={moreOpen ? 0 : -1}
               onClick={() => {
                 setMoreOpen(false)
-                void run({ command: 'host.request-hint', payload: {} })
+                if (hintTopics.length >= 2) {
+                  setHintTopicsOpen(true)
+                } else {
+                  void run({ command: 'host.request-hint', payload: {} })
+                }
               }}
             >
               <Lightbulb size={15} /><span className="lbl" data-testid="more-menu-item-1">{hintAction?.label || '要一条提示'}</span>
             </button>
+            {checkpointItems.length > 0 && (
+              <button
+                type="button"
+                role="menuitem"
+                className="m-item press"
+                tabIndex={moreOpen ? 0 : -1}
+                onClick={() => {
+                  setMoreOpen(false)
+                  setCheckpointsOpen(true)
+                }}
+              >
+                <ListChecks size={15} /><span className="lbl">推理进度</span>
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -3307,6 +3408,20 @@ const HostComposerDock = memo(function HostComposerDock({
             </button>
           </div>
           <div className="m-grp">
+            <div className="p3-narration-size-row">
+              <span className="p3-size-label" id={proactiveLabelId}>AI 主动说话</span>
+              <button
+                type="button"
+                role="switch"
+                aria-labelledby={proactiveLabelId}
+                aria-checked={proactiveSpeechEnabled}
+                className={'p5-sw sw' + (proactiveSpeechEnabled ? ' on' : '')}
+                tabIndex={moreOpen ? 0 : -1}
+                onClick={() => void run({ command: 'host.set-proactive', payload: { enabled: !proactiveSpeechEnabled } })}
+              >
+                <i />
+              </button>
+            </div>
             <div className="p3-narration-size-row" role="group" aria-label="字幕字号">
               <span className="p3-size-label">字幕字号</span>
               <div className="p3-size-pills">
@@ -3937,6 +4052,7 @@ function ProductionHost({
   const confirmRestart = session.actions.find(a => a.command === 'session.confirm-restart')
   const cancelRestart = session.actions.find(a => a.command === 'session.cancel-restart')
   const privateAudioAction = session.actions.find(a => a.command === 'session.dispatch-private-audio')
+  const phaseAudioAction = session.actions.find(a => a.command === 'host.toggle-phase-audio')
 
   const confirmCorrection = host.actions.find(a => a.command === 'host.confirm-correction')
   const dismissCorrection = host.actions.find(a => a.command === 'host.dismiss-correction')
@@ -4096,6 +4212,7 @@ function ProductionHost({
       releaseAction={releaseAction}
       revealAction={revealAction}
       privateAudioAction={privateAudioAction}
+      phaseAudioAction={phaseAudioAction}
       completeAction={revealMode ? undefined : completeAction}
       voteAction={voteAction}
       joinedRoles={joinedRoles}
@@ -4402,6 +4519,9 @@ function ProductionHost({
                 spaceHeldRef={spaceHeldRef}
                 pendingStopRef={pendingStopRef}
                 hintAction={hintAction}
+                hintTopics={host.hintTopics ?? []}
+                checkpointItems={host.checkpointItems ?? []}
+                proactiveSpeechEnabled={host.proactiveSpeechEnabled ?? false}
                 replayableMessageId={replayableMessage?.id}
                 quickHostActions={quickHostActions}
                 restartAction={restartAction}
@@ -4460,6 +4580,7 @@ function ProductionHost({
               completeAction={revealMode ? undefined : completeAction}
               voteAction={voteAction}
               privateAudioAction={privateAudioAction}
+              phaseAudioAction={phaseAudioAction}
               reducedMotion={reducedMotion}
               onVoteSubmit={submitVoteSummary}
               onClose={handleCloseDrawer}

@@ -50,6 +50,11 @@ public static class FlowSpoilerCheck
                 CheckOne(index, $"条件 {condition + 1}", step.Conditions[condition], truthPageTexts, hits);
             }
 
+            foreach (var checkpoint in step.Checkpoints ?? [])
+            {
+                CheckOne(index, $"暗表议题 ({checkpoint.CheckpointId})", checkpoint.TopicLabel, truthPageTexts, hits);
+            }
+
             foreach (var storylet in step.Storylets ?? [])
             {
                 CheckOne(index, $"Storylet 标题 ({storylet.StoryletId})", storylet.Title, truthPageTexts, hits);

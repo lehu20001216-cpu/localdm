@@ -49,6 +49,7 @@ import {
 } from '../components/ClueAttachmentControl';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
+import { GlassModal } from '../components/GlassModal';
 import { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { renderMarkdownBold } from '../components/markdownText';
 import { SegmentedControl } from '../components/SegmentedControl';
@@ -585,6 +586,7 @@ const TalkComposer = React.memo(function TalkComposer({
   const draft = draftState.text;
   const [sending, setSending] = useState(false);
   const [requestingHint, setRequestingHint] = useState(false);
+  const [hintTopicsOpen, setHintTopicsOpen] = useState(false);
   const attachedCardIds = useMemo(() => {
     if (draftState.attachedCardIds && draftState.attachedCardIds.length > 0) {
       return draftState.attachedCardIds.slice(0, MAX_ATTACHED_CARDS);
@@ -762,11 +764,18 @@ const TalkComposer = React.memo(function TalkComposer({
     }
   };
 
-  const handleRequestHint = async () => {
+  const hintTopics = app.ui?.hintTopics ?? [];
+  useEffect(() => {
+    if (hintTopicsOpen && hintTopics.length < 2) {
+      setHintTopicsOpen(false);
+    }
+  }, [hintTopicsOpen, hintTopics.length]);
+
+  const handleRequestHint = async (topic?: string) => {
     if (hintDisabled) return;
     const identity = captureTaskIdentity(app);
     setRequestingHint(true);
-    const res = await app.requestHint();
+    const res = await app.requestHint(topic);
     setRequestingHint(false);
     if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
     if (res.ok && Platform.OS !== 'web') {
@@ -1196,7 +1205,11 @@ const TalkComposer = React.memo(function TalkComposer({
                   disabled={hintDisabled}
                   onPress={() => {
                     setMoreMenuOpen(false);
-                    void handleRequestHint();
+                    if (hintTopics.length >= 2) {
+                      setHintTopicsOpen(true);
+                    } else {
+                      void handleRequestHint();
+                    }
                   }}
                   style={[
                     styles.moreMenuItem,
@@ -1409,6 +1422,40 @@ const TalkComposer = React.memo(function TalkComposer({
         </View>
       </Animated.View>
       <ClueFlyGhostsOverlay ghosts={flyGhosts} />
+      <GlassModal
+        visible={hintTopicsOpen && hintTopics.length >= 2}
+        onClose={() => setHintTopicsOpen(false)}
+        variant="dialog"
+        dialogMaxWidth={420}
+      >
+        <View style={styles.hintTopicDialog}>
+          <Text accessibilityRole="header" style={[styles.hintTopicTitle, { color: palette.ink, fontFamily: FONT.sans }]}>
+            哪一项卡住了？
+          </Text>
+          <ScrollView style={styles.hintTopicList}>
+            {hintTopics.map((topic, index) => (
+              <Pressable
+                key={topic}
+                accessibilityRole="button"
+                accessibilityLabel={topic}
+                onPress={() => {
+                  setHintTopicsOpen(false);
+                  void handleRequestHint(topic);
+                }}
+                style={({ pressed }) => [
+                  styles.hintTopicRow,
+                  index > 0 && { borderTopWidth: 1, borderTopColor: palette.line },
+                  pressed && { backgroundColor: withAlpha(palette.ink, 0.08) },
+                ]}
+              >
+                <Text style={[styles.hintTopicText, { color: palette.ink, fontFamily: FONT.sans }]}>
+                  {topic}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      </GlassModal>
     </>
   );
 });
@@ -2211,5 +2258,26 @@ const styles = StyleSheet.create({
   hintBtnText: {
     fontSize: 13,
     fontWeight: '500',
+  },
+  hintTopicDialog: {
+    padding: 20,
+  },
+  hintTopicTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 16,
+  },
+  hintTopicList: {
+    maxHeight: 320,
+  },
+  hintTopicRow: {
+    minHeight: 52,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    justifyContent: 'center',
+  },
+  hintTopicText: {
+    fontSize: 15,
+    lineHeight: 22,
   },
 });

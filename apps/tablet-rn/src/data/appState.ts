@@ -6,6 +6,7 @@ import {
   describeLinkFailure,
   type FetchLike,
   type LinkFailure,
+  type HintRequestPayload,
   type SayRequestPayload,
   TabletApi,
   TabletApiError,
@@ -270,6 +271,12 @@ function tableUiEquals(a: TableUi, b: TableUi): boolean {
     ) {
       return false;
     }
+  }
+  const hta = a.hintTopics ?? [];
+  const htb = b.hintTopics ?? [];
+  if (hta.length !== htb.length) return false;
+  for (let i = 0; i < hta.length; i++) {
+    if (hta[i] !== htb[i]) return false;
   }
   return true;
 }
@@ -2188,7 +2195,7 @@ export class AppState {
     }
   }
 
-  async requestHint(): Promise<{ ok: boolean; message: string }> {
+  async requestHint(topic?: string): Promise<{ ok: boolean; message: string }> {
     if (!this.myRoleId) {
       return { ok: false, message: '请先认领角色' };
     }
@@ -2204,11 +2211,13 @@ export class AppState {
       return { ok: false, message: '连上主持电脑并认领角色后可要提示' };
     }
     try {
-      const response = await api.requestHint({
+      const payload: HintRequestPayload = {
         sessionId: identity.sessionId,
         generation: identity.generation,
         roleId: identity.roleId,
-      });
+      };
+      if (topic) payload.topic = topic;
+      const response = await api.requestHint(payload);
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       if (!isTaskIdentityCurrent(this, identity)) {
         return { ok: false, message: '对局或角色已变化，请重新同步后再试' };

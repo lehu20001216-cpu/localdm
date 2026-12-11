@@ -73,13 +73,26 @@ public static partial class TabletWebHost
                     liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
                 : state.CaptureCurrentTaskIdentity(key);
             HintRequest? request = null;
+            var hasBody = context.Request.ContentLength is > 0;
             try
             {
                 request = await context.Request.ReadFromJsonAsync<HintRequest>(UiJson, context.RequestAborted);
             }
+            catch (System.Text.Json.JsonException) when (hasBody)
+            {
+                return Results.BadRequest(new { ok = false, code = "INVALID_TOPIC", message = "提示请求格式无效。" });
+            }
             catch
             {
-                // body 缺失或不是 JSON → 当作 null
+                // body 缺失或为空 → 当作 null
+            }
+
+            if (request?.Topic is { } rawTopic &&
+                (string.IsNullOrWhiteSpace(rawTopic)
+                 || rawTopic.Length > 60
+                 || rawTopic.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))))
+            {
+                return Results.BadRequest(new { ok = false, code = "INVALID_TOPIC", message = "提示议题格式无效。" });
             }
 
             if (key is not null && request is not null &&
@@ -89,7 +102,7 @@ public static partial class TabletWebHost
                 return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局或角色已变化，请重新同步后再试。" }, statusCode: 409);
             }
 
-            var result = await service.RequestHintAsync(key, identity);
+            var result = await service.RequestHintAsync(key, identity, request?.Topic);
             if (result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed)
             {
                 events.PublishEvent("state");
@@ -505,6 +518,6 @@ public static partial class TabletWebHost
             $"{roleName} 的原声");
     }
 
-    private sealed record HintRequest(string? SessionId, int? Generation, string? RoleId);    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null, long? RecordingSeq = null);
+    private sealed record HintRequest(string? SessionId, int? Generation, string? RoleId, string? Topic = null);    private sealed record SpeechStartedRequest(string? SessionId, int? Generation, string? RoleId, string? RecordingId = null, long? RecordingSeq = null);
     private sealed record RecordingEndedRequest(string? RecordingId, long? RecordingSeq = null);
 }

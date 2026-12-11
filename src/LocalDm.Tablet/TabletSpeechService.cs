@@ -201,7 +201,8 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     /// </summary>
     public async Task<TabletSayResult> RequestHintAsync(
         string? sessionKey,
-        TabletTaskIdentity? capturedIdentity = null)
+        TabletTaskIdentity? capturedIdentity = null,
+        string? topicLabel = null)
     {
         if (string.IsNullOrEmpty(sessionKey))
         {
@@ -257,7 +258,7 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
                 liveSessionId,
                 requireLiveSession: source is IAuthoritativeSessionSource);
 
-            ack = await speech.RequestHintAsync(role.DisplayName, IsCurrentSession);
+            ack = await speech.RequestHintAsync(role.DisplayName, IsCurrentSession, topicLabel);
         }
         catch
         {

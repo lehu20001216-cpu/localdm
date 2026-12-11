@@ -42,12 +42,23 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly ITtsService? _tts;
     private readonly IShowControlBus? _showControlBus;
     private readonly IShowControlCuePlayer? _showControlCuePlayer;
+    private CancellationTokenSource? _phaseAudioCts;
+    private bool _isPhaseAudioPlaying;
+    private string? _phaseAudioSessionId;
+    private string? _phaseAudioPhaseId;
+    private int _phaseAudioCueIndex;
+    private CancellationTokenSource? _releaseNarrationCts;
+    internal TimeSpan ReleaseNarrationDebounceDelay { get; set; } = TimeSpan.FromSeconds(3);
     private readonly IBackgroundMusicControl? _backgroundMusicControl;
     private readonly PhaseBgmController? _phaseBgmController;
     private readonly ScriptedCueRunner _scriptedCueRunner = new();
     private readonly Dictionary<int, ChatMessage> _scriptedStepMessages = new();
     private readonly IDisposable? _showControlSubscription;
     private readonly SemaphoreSlim _conversationSaveGate = new(1, 1);
+    private IReadOnlyList<string> _hintTopics = [];
+    private IReadOnlyList<HostCheckpointItem> _checkpointItems = [];
+    private string? _pendingHintTopicSessionId;
+    private string? _pendingHintTopicPhaseId;
     private readonly ProactiveDirector? _proactiveDirector;
     private readonly ProactiveOptions? _proactiveOptions;
     private readonly ThoughtReservoir _thoughtReservoir = new();
@@ -79,8 +90,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// </summary>
     private readonly Func<string, string?>? _onVoiceChanged;
     private readonly Action<HostAutonomyMode>? _onAutonomyModeChanged;
+    private readonly Action<bool>? _onProactiveSpeechEnabledChanged;
     private HostAutonomyMode _hostAutonomyMode = HostAutonomyMode.Assisted;
     private int _hostAutonomyModeInt = (int)HostAutonomyMode.Assisted;
+    private bool _proactiveSpeechEnabled;
     private volatile CuePlaybackCursor? _cueCursorSnapshot;
     private readonly IDictationService? _dictation;
     private bool _dictationBusy;
@@ -160,7 +173,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         IDictationService? dictation = null,
         IShowControlBus? showControlBus = null,
         ProactiveOptions? proactiveOptions = null,
-        Action<HostAutonomyMode>? onAutonomyModeChanged = null)
+        Action<HostAutonomyMode>? onAutonomyModeChanged = null,
+        Action<bool>? onProactiveSpeechEnabledChanged = null)
     {
         _director = director;
         _settingsProvider = settingsProvider;
@@ -174,9 +188,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _phaseBgmController = showControlBus is null ? null : new PhaseBgmController(showControlBus);
         _onVoiceChanged = onVoiceChanged;
         _onAutonomyModeChanged = onAutonomyModeChanged;
-        var initialAutonomy = settingsProvider()?.HostAutonomyMode ?? HostAutonomyMode.Assisted;
+        _onProactiveSpeechEnabledChanged = onProactiveSpeechEnabledChanged;
+        var initialSettings = settingsProvider();
+        var initialAutonomy = initialSettings?.HostAutonomyMode ?? HostAutonomyMode.Assisted;
         _hostAutonomyMode = initialAutonomy;
         Volatile.Write(ref _hostAutonomyModeInt, (int)initialAutonomy);
+        _proactiveSpeechEnabled = initialSettings?.ProactiveSpeechEnabled ?? false;
         _cueCursorSnapshot = _scriptedCueRunner.Cursor;
         _dictation = dictation;
         if (showControlBus is not null && tts is IShowControlCueConsumer cueConsumer)
@@ -237,6 +254,18 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             // 阶段事件先落进对话：即使随后模型失败，玩家也看得见流程确实走了一步。
             AppendEvent(_session.Status);
+
+            if (type == GameCommandType.ReleaseMaterials)
+            {
+                ScheduleReleaseMaterialsNarration();
+                return;
+            }
+
+            if (type is GameCommandType.Start or GameCommandType.Advance or GameCommandType.RevertPhase
+                or GameCommandType.Pause or GameCommandType.Reveal or GameCommandType.Complete)
+            {
+                CancelPendingReleaseNarration();
+            }
 
             // 播报期间也占住忙碌闸：否则主持人可以在上一段还没念完时再点一次提交，
             // 于是模型请求与播音各跑一路，状态与日志互相覆盖。
@@ -701,6 +730,158 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _session.SessionStateText == nameof(SessionState.Playing)
         && _session.Projection?.CurrentPhase.CanOpenSession == true;
 
+    public bool HasPhaseAudioCue => GetCurrentPublicSpoilerCues().Length > 0;
+
+    public bool IsPhaseAudioPlaying => _isPhaseAudioPlaying;
+
+    public bool TogglePhaseAudio()
+    {
+        if (_isPhaseAudioPlaying)
+        {
+            StopPhaseAudio();
+            Status = "已停止本幕音频。";
+            return true;
+        }
+
+        var cues = GetCurrentPublicSpoilerCues();
+        if (cues.Length == 0)
+        {
+            return false;
+        }
+
+        var session = _session.Session;
+        SyncPhaseAudioScope(session?.SessionId, session?.CurrentPhaseId, session?.State);
+        var index = _phaseAudioCueIndex % cues.Length;
+        var cue = cues[index];
+        _phaseAudioCueIndex = (index + 1) % cues.Length;
+        return StartPhaseAudioPlayback(cue);
+    }
+
+    private PhaseAudioCue[] GetCurrentPublicSpoilerCues()
+    {
+        var session = _session.Session;
+        if (session is null || session.State is not (SessionState.Playing or SessionState.Paused or SessionState.Revealed or SessionState.Completed))
+        {
+            return [];
+        }
+
+        var currentPhase = _session.Package?.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
+        return currentPhase?.AudioCues?
+            .Where(cue => cue.IsSpoilerCue && !cue.IsPrivateCue && !string.IsNullOrWhiteSpace(cue.RelativePath))
+            .ToArray() ?? [];
+    }
+
+    private bool StartPhaseAudioPlayback(PhaseAudioCue cue)
+    {
+        if (_showControlCuePlayer is null)
+        {
+            Status = "当前音频通道未就绪，未能播放本幕音频。";
+            return false;
+        }
+
+        StopReadingOnly();
+        StopPhaseAudio();
+
+        var cts = new CancellationTokenSource();
+        _phaseAudioCts = cts;
+        _isPhaseAudioPlaying = true;
+        OnPropertyChanged(nameof(IsPhaseAudioPlaying));
+        Status = "正在播放本幕音频。";
+        _ = RunPhaseAudioPlaybackAsync(cue, cts);
+        return true;
+    }
+
+    private async Task RunPhaseAudioPlaybackAsync(PhaseAudioCue cue, CancellationTokenSource cts)
+    {
+        try
+        {
+            await _showControlCuePlayer!.PlayCueAsync(cue, cts.Token).ConfigureAwait(false);
+            DispatchToUi(() => CleanupPhaseAudioCts(cts));
+        }
+        catch (OperationCanceledException)
+        {
+            DispatchToUi(() => CleanupPhaseAudioCts(cts));
+        }
+        catch (DomainRuleException)
+        {
+            DispatchToUi(() =>
+            {
+                if (ReferenceEquals(_phaseAudioCts, cts))
+                {
+                    CleanupPhaseAudioCts(cts);
+                    Status = "本幕音频没有找到。";
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("ShowControl", $"本幕音频播放异常：{ex.GetType().Name}");
+            DispatchToUi(() =>
+            {
+                if (ReferenceEquals(_phaseAudioCts, cts))
+                {
+                    CleanupPhaseAudioCts(cts);
+                    Status = "本幕音频没有找到。";
+                }
+            });
+        }
+    }
+
+    private void StopPhaseAudio()
+    {
+        var cts = _phaseAudioCts;
+        _phaseAudioCts = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            cts.Dispose();
+        }
+
+        if (_isPhaseAudioPlaying)
+        {
+            _isPhaseAudioPlaying = false;
+            OnPropertyChanged(nameof(IsPhaseAudioPlaying));
+        }
+    }
+
+    private void CleanupPhaseAudioCts(CancellationTokenSource cts)
+    {
+        if (!ReferenceEquals(_phaseAudioCts, cts))
+        {
+            return;
+        }
+
+        _phaseAudioCts = null;
+        cts.Dispose();
+        if (_isPhaseAudioPlaying)
+        {
+            _isPhaseAudioPlaying = false;
+            OnPropertyChanged(nameof(IsPhaseAudioPlaying));
+        }
+    }
+
+    private void SyncPhaseAudioScope(string? sessionId, string? phaseId, SessionState? state)
+    {
+        if (state is null or SessionState.Prepared
+            || !string.Equals(_phaseAudioSessionId, sessionId, StringComparison.Ordinal)
+            || !string.Equals(_phaseAudioPhaseId, phaseId, StringComparison.Ordinal))
+        {
+            StopPhaseAudio();
+            _phaseAudioCueIndex = 0;
+            _phaseAudioSessionId = sessionId;
+            _phaseAudioPhaseId = phaseId;
+        }
+
+        OnPropertyChanged(nameof(HasPhaseAudioCue));
+    }
+
     public sealed record BgmTrackOption(string Id, string Title, string PhaseTitle, PhaseAudioCue Cue);
 
     public string? CurrentBgmId => _currentBgmId;
@@ -816,6 +997,35 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool ProactiveSpeechEnabled
+    {
+        get => _proactiveSpeechEnabled;
+        set => SetProactiveSpeechEnabled(value, persist: true);
+    }
+
+    public void ApplySettingsProactiveSpeechEnabled(bool enabled) =>
+        SetProactiveSpeechEnabled(enabled, persist: false);
+
+    private void SetProactiveSpeechEnabled(bool enabled, bool persist)
+    {
+        if (_proactiveSpeechEnabled == enabled)
+        {
+            return;
+        }
+
+        _proactiveSpeechEnabled = enabled;
+        if (!enabled)
+        {
+            CancelProactiveAndYield(clearPrioritySpeaker: false);
+        }
+
+        OnPropertyChanged(nameof(ProactiveSpeechEnabled));
+        if (persist)
+        {
+            _onProactiveSpeechEnabledChanged?.Invoke(enabled);
+        }
+    }
+
     public bool ToggleBgmMute()
     {
         if (!CanToggleBgmMute || _backgroundMusicControl is null)
@@ -906,6 +1116,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public bool CanRequestHint =>
         _session.Projection is not null
         && _session.SessionStateText != nameof(SessionState.Prepared);
+
+    /// <summary>当前环节可选的公开提示议题名（不包含节点编号、Goal 或提示原文）。</summary>
+    public IReadOnlyList<string> HintTopics => _hintTopics;
+
+    /// <summary>当前环节的推理进度条目（不包含节点编号、Goal 或提示原文）。</summary>
+    public IReadOnlyList<HostCheckpointItem> CheckpointItems => _checkpointItems;
 
     private bool _showPublicHandbook;
 
@@ -1605,6 +1821,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         CancelProactiveAndYield();
         _proactiveDirector?.Reset();
+        StopPhaseAudio();
+        _phaseAudioCueIndex = 0;
+        CancelPendingReleaseNarration();
 
         if (IsBusy)
         {
@@ -1619,6 +1838,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private void ResetPublicHistory()
     {
+        ClearPendingHintTopic();
+        UpdateHintTopics(CurrentPhase(), null);
         _oldestPublicMessageSequence = null;
         HasEarlierMessages = false;
         IsLoadingEarlierMessages = false;
@@ -1766,7 +1987,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         InputText = string.Empty;
         DiscardDictationClip();
-        await AskCoreAsync(text);
+        await SubmitPublicTextAsync(text, text);
     }
 
     /// <summary>Explicit selection for one desktop request; never changes saved defaults.
@@ -1802,7 +2023,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
         DiscardDictationClip();
-        await AskCoreAsync(text, settings, effort);
+        await SubmitPublicTextAsync(text, text, settings, effort);
     }
 
     public async Task RevealSecretSubmissionAsync(string submissionId)
@@ -2034,11 +2255,16 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return new TabletSpeechAck(TabletSpeechOutcome.Proposed, Task.CompletedTask);
         }
 
-        return new TabletSpeechAck(TabletSpeechOutcome.Accepted, AskCoreAsync(signed, attachedCards: verifiedCards));
+        return new TabletSpeechAck(
+            TabletSpeechOutcome.Accepted,
+            SubmitPublicTextAsync(trimmed, signed, attachedCards: verifiedCards, audio: audio));
     }
 
     /// <summary>平板玩家请求一条渐进提示：同步接单并占住忙碌闸，不等整轮生成结束。</summary>
-    public TabletSpeechAck SubmitTabletHint(string roleName)
+    public TabletSpeechAck SubmitTabletHint(string roleName) => SubmitTabletHint(roleName, topicLabel: null);
+
+    /// <summary>平板玩家按可选议题名请求一条渐进提示：同步接单并占住忙碌闸，不等整轮生成结束。</summary>
+    public TabletSpeechAck SubmitTabletHint(string roleName, string? topicLabel)
     {
         CancelProactiveAndYield();
 
@@ -2058,22 +2284,137 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return TabletSpeechAck.Rejected(TabletSpeechOutcome.NoModel);
         }
 
-        return new TabletSpeechAck(TabletSpeechOutcome.Accepted, RequestProgressiveHintAsync());
+        return new TabletSpeechAck(TabletSpeechOutcome.Accepted, RequestProgressiveHintAsync(topicLabel));
     }
 
     /// <summary>
     /// 显式「要一条提示」：从当前阶段暗表按必过优先、轻→中→重逐档选 1 条提示；
     /// 没有可用提示时给出中性回复「当前环节暂时没有更多提示」；命中并成功生成后持久化该节点 HintLevelGiven。
     /// </summary>
-    public async Task RequestProgressiveHintAsync()
-    {
-        CancelProactiveAndYield();
+    public Task RequestProgressiveHintAsync() => RequestProgressiveHintAsync(topicLabel: null);
 
-        if (IsBusy)
+    /// <summary>显式「要一条提示」（可选指定议题名）。</summary>
+    public Task RequestProgressiveHintAsync(string? topicLabel)
+    {
+        ClearPendingHintTopic();
+        return RequestProgressiveHintCoreAsync(
+            topicLabel,
+            playerMemoryText: null,
+            selectedSettings: null,
+            reasoningEffort: null,
+            alreadyAppendedPlayer: false,
+            preloadedProgress: null);
+    }
+
+    private async Task SubmitPublicTextAsync(
+        string rawText,
+        string displayText,
+        ToolSettings? selectedSettings = null,
+        string? reasoningEffort = null,
+        IReadOnlyList<ClueCardRef>? attachedCards = null,
+        PlayerAudioClip? audio = null)
+    {
+        var package = _session.Package;
+        var session = _session.Session;
+        var currentPhase = package is not null && session is not null
+            ? package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId)
+            : null;
+        var hasCheckpoints = currentPhase?.Checkpoints is { Count: > 0 };
+        var hasAttachedCards = attachedCards is { Count: > 0 };
+
+        var isAwaitingTopic = session is not null
+            && string.Equals(_pendingHintTopicSessionId, session.SessionId, StringComparison.Ordinal)
+            && string.Equals(_pendingHintTopicPhaseId, session.CurrentPhaseId, StringComparison.Ordinal);
+        ClearPendingHintTopic();
+
+        var isHintRequest = _router.Route(rawText).Kind == HostIntentKind.HintRequest;
+        var settings = selectedSettings ?? _settingsProvider();
+        if ((!isHintRequest && !isAwaitingTopic)
+            || !hasCheckpoints || hasAttachedCards
+            || package is null || session is null || currentPhase is null
+            || string.IsNullOrWhiteSpace(settings.ModelId))
         {
-            Status = "上一段播报还没结束，暂时不能要提示。";
-            AppendLocalHint("上一段播报还没结束，这一轮要提示跳过了；文字与进度都已保留。");
+            await AskCoreAsync(displayText, selectedSettings, reasoningEffort, attachedCards);
             return;
+        }
+
+        if (_session.SessionStateText == nameof(SessionState.Prepared))
+        {
+            AppendPlayer(displayText, BuildPlayerMessageBlocks(displayText, attachedCards, audio));
+            _proactiveDirector?.RecordHumanTurn(DateTimeOffset.UtcNow);
+            AppendLocalHint("请先开始这一局，再要提示。");
+            return;
+        }
+
+        // 读进度要等存储：先占住忙碌闸，别让另一台平板在这期间挤进来。
+        var token = ++_generation;
+        IsGenerating = true;
+        _session.SetNarrationBusy(true);
+        IReadOnlyDictionary<string, CheckpointProgress>? progressMap;
+        try
+        {
+            progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, currentPhase.PhaseId, CancellationToken.None);
+        }
+        finally
+        {
+            if (token == _generation)
+            {
+                IsGenerating = false;
+                _session.SetNarrationBusy(false);
+            }
+        }
+
+        if (token != _generation)
+        {
+            return;
+        }
+
+        var topics = PhaseHintSelector.AvailableHintTopics(currentPhase, progressMap);
+        UpdateHintTopics(currentPhase, progressMap);
+        var matchedTopic = MatchLongestTopic(rawText, topics);
+        if (!isHintRequest && matchedTopic is null)
+        {
+            await AskCoreAsync(displayText, selectedSettings, reasoningEffort, attachedCards);
+            return;
+        }
+
+        AppendPlayer(displayText, BuildPlayerMessageBlocks(displayText, attachedCards, audio));
+        _proactiveDirector?.RecordHumanTurn(DateTimeOffset.UtcNow);
+        if (matchedTopic is null && topics.Count >= 2)
+        {
+            _pendingHintTopicSessionId = session.SessionId;
+            _pendingHintTopicPhaseId = currentPhase.PhaseId;
+            AppendHost($"想要哪一项的提示？{string.Join("、", topics)}", fromModel: false);
+            return;
+        }
+
+        await RequestProgressiveHintCoreAsync(
+            matchedTopic,
+            displayText,
+            selectedSettings,
+            reasoningEffort,
+            alreadyAppendedPlayer: true,
+            preloadedProgress: progressMap);
+    }
+
+    private async Task RequestProgressiveHintCoreAsync(
+        string? topicLabel,
+        string? playerMemoryText,
+        ToolSettings? selectedSettings,
+        string? reasoningEffort,
+        bool alreadyAppendedPlayer,
+        IReadOnlyDictionary<string, CheckpointProgress>? preloadedProgress)
+    {
+        if (!alreadyAppendedPlayer)
+        {
+            CancelProactiveAndYield();
+
+            if (IsBusy)
+            {
+                Status = "上一段播报还没结束，暂时不能要提示。";
+                AppendLocalHint("上一段播报还没结束，这一轮要提示跳过了；文字与进度都已保留。");
+                return;
+            }
         }
 
         var package = _session.Package;
@@ -2085,7 +2426,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (_session.SessionStateText == nameof(SessionState.Prepared))
+        if (!alreadyAppendedPlayer && _session.SessionStateText == nameof(SessionState.Prepared))
         {
             AppendLocalHint("请先开始这一局，再要提示。");
             return;
@@ -2105,14 +2446,16 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var enteredTurn = false;
         try
         {
-            var progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, currentPhase.PhaseId, CancellationToken.None);
+            var progressMap = preloadedProgress
+                ?? await ReadCheckpointProgressMapAsync(session.SessionId, currentPhase.PhaseId, CancellationToken.None);
             var secretSubmissions = await ReadSubmissionRecordsAsync(session);
             if (token != _generation)
             {
                 return;
             }
 
-            var selection = PhaseHintSelector.SelectNextHint(currentPhase, progressMap);
+            UpdateHintTopics(currentPhase, progressMap);
+            var selection = PhaseHintSelector.SelectNextHint(currentPhase, progressMap, topicLabel);
             if (selection is null)
             {
                 Status = "当前环节暂时没有更多提示";
@@ -2120,7 +2463,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var settings = _settingsProvider();
+            var settings = selectedSettings ?? _settingsProvider();
             if (string.IsNullOrWhiteSpace(settings.ModelId))
             {
                 AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
@@ -2157,9 +2500,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 messages,
                 "正在请本机模型组织提示…",
                 AskPipeline,
-                $"【要一条提示】环节「{currentPhase.Title}」",
+                playerMemoryText ?? $"【要一条提示】环节「{currentPhase.Title}」",
                 token,
                 settings,
+                reasoningEffort,
                 onReplyPersisted: () => PersistCheckpointHintLevelAsync(session.SessionId, selection));
         }
         finally
@@ -2170,6 +2514,86 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 _session.SetNarrationBusy(false);
             }
         }
+    }
+
+    private static string? MatchLongestTopic(string text, IReadOnlyList<string> topics)
+    {
+        if (string.IsNullOrWhiteSpace(text) || topics.Count == 0)
+        {
+            return null;
+        }
+
+        string? best = null;
+        foreach (var topic in topics)
+        {
+            if (text.Contains(topic, StringComparison.Ordinal)
+                && (best is null || topic.Length > best.Length))
+            {
+                best = topic;
+            }
+        }
+
+        return best;
+    }
+
+    private void ClearPendingHintTopic()
+    {
+        _pendingHintTopicSessionId = null;
+        _pendingHintTopicPhaseId = null;
+    }
+
+    private void UpdateHintTopics(ScriptPhase? phase, IReadOnlyDictionary<string, CheckpointProgress>? progress)
+    {
+        var next = phase is null ? [] : PhaseHintSelector.AvailableHintTopics(phase, progress);
+        if (!_hintTopics.SequenceEqual(next, StringComparer.Ordinal))
+        {
+            _hintTopics = next;
+            OnPropertyChanged(nameof(HintTopics));
+        }
+
+        IReadOnlyList<HostCheckpointItem> nextItems = phase?.Checkpoints is { Count: > 0 } checkpoints
+            ? checkpoints
+                .Select((cp, index) =>
+                {
+                    var label = string.IsNullOrWhiteSpace(cp.TopicLabel)
+                        ? $"第 {index + 1} 项"
+                        : cp.TopicLabel.Trim();
+                    var solved = progress is not null
+                        && progress.TryGetValue(cp.CheckpointId, out var row)
+                        && row.Status == CheckpointStatus.Solved;
+                    return new HostCheckpointItem(index, label, solved);
+                })
+                .ToArray()
+            : [];
+        if (!_checkpointItems.SequenceEqual(nextItems))
+        {
+            _checkpointItems = nextItems;
+            OnPropertyChanged(nameof(CheckpointItems));
+        }
+    }
+
+    private async Task RefreshHintTopicsAsync()
+    {
+        var package = _session.Package;
+        var session = _session.Session;
+        var phase = package is not null && session is not null
+            ? package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId)
+            : null;
+        if (session is null || phase is null)
+        {
+            DispatchToUi(() => UpdateHintTopics(null, null));
+            return;
+        }
+
+        var progressMap = await ReadCheckpointProgressMapAsync(session.SessionId, phase.PhaseId, CancellationToken.None);
+        DispatchToUi(() =>
+        {
+            if (_session.Session?.SessionId == session.SessionId
+                && _session.Session?.CurrentPhaseId == phase.PhaseId)
+            {
+                UpdateHintTopics(phase, progressMap);
+            }
+        });
     }
 
     /// <summary>读取指定角色自己的私聊历史，不接触公屏消息与备忘。</summary>
@@ -3029,7 +3453,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var package = _session.Package;
         var session = _session.Session;
         if (proactiveDirector is null || package is null || session is null
-            || (HostAutonomyMode == HostAutonomyMode.Manual && prioritySpeaker is null)
+            || (!ProactiveSpeechEnabled && prioritySpeaker is null)
             || IsTabletRecording || _session.Busy || IsBusy || IsListening || _dictationBusy || HasPendingCorrection
             || !proactiveDirector.CanForecast(DateTimeOffset.UtcNow, urgent))
         {
@@ -3373,6 +3797,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         NotifyCueCursorChanged(skipped);
         _generation++;
         CancelScriptedSequence();
+        StopPhaseAudio();
+        CancelPendingReleaseNarration();
         _director.Stop();
         CurrentSpeechSentence = null;
         _speakingMessage?.SetSpeech(ChatSpeechState.Stopped, "已跳过本幕直读");
@@ -3811,10 +4237,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// </summary>
     private async Task NarrateAfterCommandAsync(GameCommandType type)
     {
-        // 揭秘和复盘读的是权威真相原文，不允许模型重写、摘要或补充。
-        if (type is GameCommandType.Reveal or GameCommandType.Complete)
+        // 揭秘读的是权威真相原文，不允许模型重写、摘要或补充。
+        if (type == GameCommandType.Reveal)
         {
             await SpeakTruthBlocksAsync();
+            return;
+        }
+
+        if (type is GameCommandType.Complete or GameCommandType.SubmitVoteSummary or GameCommandType.ReleaseMaterials)
+        {
             return;
         }
 
@@ -3824,17 +4255,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (type == GameCommandType.SubmitVoteSummary && _session.LastVoteWasCorrection) { return; }
-
         var intent = type switch
         {
             GameCommandType.Start => HostNarrationIntent.AnnouncePhase,
             GameCommandType.Advance => HostNarrationIntent.AnnouncePhase,
             GameCommandType.RevertPhase => HostNarrationIntent.AnnouncePhase,
-            GameCommandType.ReleaseMaterials => HostNarrationIntent.ReleaseMaterials,
-            GameCommandType.SubmitVoteSummary => HostNarrationIntent.CallVote,
-            GameCommandType.Reveal => HostNarrationIntent.RevealTruth,
-            GameCommandType.Complete => HostNarrationIntent.EnterReview,
             GameCommandType.Pause => HostNarrationIntent.PauseSession,
             GameCommandType.Resume => HostNarrationIntent.AnnouncePhase,
             _ => HostNarrationIntent.AnnouncePhase,
@@ -3848,6 +4273,114 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         {
             // 播报失败不改变已提交的进度
             Status = "播报未完成：" + ex.PublicReason;
+        }
+    }
+
+    private void ScheduleReleaseMaterialsNarration()
+    {
+        CancelPendingReleaseNarration();
+
+        var session = _session.Session;
+        if (session is null || session.State != SessionState.Playing)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _releaseNarrationCts = cts;
+        var sessionId = session.SessionId;
+        var phaseId = session.CurrentPhaseId;
+        _ = RunDelayedReleaseNarrationAsync(cts, sessionId, phaseId);
+    }
+
+    private async Task RunDelayedReleaseNarrationAsync(
+        CancellationTokenSource cts,
+        string? sessionId,
+        string? phaseId)
+    {
+        try
+        {
+            await Task.Delay(ReleaseNarrationDebounceDelay, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        DispatchToUi(() => _ = ExecuteDelayedReleaseNarrationAsync(cts, sessionId, phaseId));
+    }
+
+    private async Task ExecuteDelayedReleaseNarrationAsync(
+        CancellationTokenSource cts,
+        string? sessionId,
+        string? phaseId)
+    {
+        if (!ReferenceEquals(_releaseNarrationCts, cts) || cts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _releaseNarrationCts = null;
+        cts.Dispose();
+
+        var session = _session.Session;
+        if (session is null
+            || session.State != SessionState.Playing
+            || !string.Equals(session.SessionId, sessionId, StringComparison.Ordinal)
+            || !string.Equals(session.CurrentPhaseId, phaseId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (IsBusy || IsGenerating || IsSpeaking || (_tts?.IsSpeaking ?? false) || IsScriptedPerformanceActive)
+        {
+            return;
+        }
+
+        var settings = _settingsProvider();
+        if (string.IsNullOrWhiteSpace(settings.ModelId))
+        {
+            return;
+        }
+
+        _session.SetNarrationBusy(true);
+        try
+        {
+            await NarrateIntentAsync(HostNarrationIntent.ReleaseMaterials);
+        }
+        catch (DomainRuleException ex)
+        {
+            Status = "播报未完成：" + ex.PublicReason;
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Host", "播报异常：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex)));
+            Status = "播报未完成，文字已保留。";
+        }
+        finally
+        {
+            if (!IsBusy)
+            {
+                _session.SetNarrationBusy(false);
+            }
+        }
+    }
+
+    private void CancelPendingReleaseNarration()
+    {
+        var cts = _releaseNarrationCts;
+        _releaseNarrationCts = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            cts.Dispose();
         }
     }
 
@@ -4649,6 +5182,12 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (_showControlCuePlayer is not null)
+        {
+            StartPhaseAudioPlayback(cue);
+            return;
+        }
+
         if (_showControlBus is null)
         {
             Status = $"当前音频通道未就绪，未能播放「{cueId}」。";
@@ -5231,6 +5770,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             AskStatusCommand.RaiseCanExecuteChanged();
             AskRulesCommand.RaiseCanExecuteChanged();
             RequestHintCommand.RaiseCanExecuteChanged();
+            if (!string.Equals(_pendingHintTopicSessionId, _session.Session?.SessionId, StringComparison.Ordinal)
+                || !string.Equals(_pendingHintTopicPhaseId, _session.Session?.CurrentPhaseId, StringComparison.Ordinal))
+            {
+                ClearPendingHintTopic();
+            }
+            SyncPhaseAudioScope(_session.Session?.SessionId, _session.Session?.CurrentPhaseId, _session.Session?.State);
+            if (_session.Session?.State != SessionState.Playing)
+            {
+                CancelPendingReleaseNarration();
+            }
+            _ = RefreshHintTopicsAsync();
             CompactCommand.RaiseCanExecuteChanged();
             OnPropertyChanged(nameof(CanCompact));
             SyncIdleActivity();
@@ -5540,6 +6090,16 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                         now),
                     CancellationToken.None);
             }
+
+            var refreshed = await ReadCheckpointProgressMapAsync(session.SessionId, phaseId, CancellationToken.None);
+            DispatchToUi(() =>
+            {
+                if (_session.Session?.SessionId == session.SessionId
+                    && _session.Session?.CurrentPhaseId == phaseId)
+                {
+                    UpdateHintTopics(phase, refreshed);
+                }
+            });
         }
         catch (Exception ex)
         {
@@ -5573,12 +6133,105 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     Math.Min(3, nextLevel),
                     DateTimeOffset.UtcNow),
                 CancellationToken.None);
+
+            var refreshed = await ReadCheckpointProgressMapAsync(sessionId, selection.PhaseId, CancellationToken.None);
+            DispatchToUi(() =>
+            {
+                var current = _session.Package?.Phases.FirstOrDefault(p => p.PhaseId == selection.PhaseId);
+                if (_session.Session?.SessionId == sessionId
+                    && _session.Session?.CurrentPhaseId == selection.PhaseId)
+                {
+                    UpdateHintTopics(current, refreshed);
+                }
+            });
         }
         catch (Exception ex)
         {
             LocalDm.Core.Diagnostics.RunLog.Write(
                 "Host",
                 "提示档位持久化失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+        }
+    }
+
+    public bool CanSetCheckpoint(int index, string topic)
+    {
+        if (_store is null || index < 0 || string.IsNullOrWhiteSpace(topic))
+        {
+            return false;
+        }
+
+        var session = _session.Session;
+        var package = _session.Package;
+        if (session is null
+            || package is null
+            || session.State is not (SessionState.Playing or SessionState.Paused or SessionState.Revealed))
+        {
+            return false;
+        }
+
+        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId);
+        if (phase?.Checkpoints is not { Count: > 0 } checkpoints || index >= checkpoints.Count)
+        {
+            return false;
+        }
+
+        var checkpoint = checkpoints[index];
+        var label = string.IsNullOrWhiteSpace(checkpoint.TopicLabel)
+            ? $"第 {index + 1} 项"
+            : checkpoint.TopicLabel.Trim();
+        return string.Equals(label, topic, StringComparison.Ordinal);
+    }
+
+    public async Task SetCheckpointSolvedAsync(int index, string topic, bool solved)
+    {
+        if (!CanSetCheckpoint(index, topic) || _store is null)
+        {
+            return;
+        }
+
+        var session = _session.Session;
+        var package = _session.Package;
+        var phase = session is not null && package is not null
+            ? package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId)
+            : null;
+        if (session is null || phase?.Checkpoints is not { Count: > 0 } checkpoints || index >= checkpoints.Count)
+        {
+            return;
+        }
+
+        var checkpoint = checkpoints[index];
+        try
+        {
+            var existingMap = await ReadCheckpointProgressMapAsync(session.SessionId, phase.PhaseId, CancellationToken.None);
+            var hintLevel = existingMap is not null && existingMap.TryGetValue(checkpoint.CheckpointId, out var existing)
+                ? existing.HintLevelGiven
+                : 0;
+            await _store.UpsertCheckpointProgressAsync(
+                session.SessionId,
+                new CheckpointProgress(
+                    phase.PhaseId,
+                    checkpoint.CheckpointId,
+                    solved ? CheckpointStatus.Solved : CheckpointStatus.Untouched,
+                    hintLevel,
+                    DateTimeOffset.UtcNow),
+                CancellationToken.None);
+
+            var refreshed = await ReadCheckpointProgressMapAsync(session.SessionId, phase.PhaseId, CancellationToken.None);
+            DispatchToUi(() =>
+            {
+                if (_session.Session?.SessionId == session.SessionId
+                    && _session.Session?.CurrentPhaseId == phase.PhaseId)
+                {
+                    UpdateHintTopics(phase, refreshed);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write(
+                "Host",
+                "手动更新暗表进度失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+            DispatchToUi(() => Status = "进度没有保存成功。");
         }
     }
 
@@ -5589,6 +6242,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     {
         _generation++;
         CancelScriptedSequence();
+        StopPhaseAudio();
+        CancelPendingReleaseNarration();
         _director.Stop();
         _session.PropertyChanged -= OnSessionPropertyChanged;
         if (_store is ISecretSubmissionStore submissionStore)
@@ -5647,4 +6302,6 @@ public sealed record PublicHandbookSection(string Title, string Text);
 public sealed record PrivateClueReceipt(string RoleId, string CardId, string Label, string PhaseId);
 
 public sealed record PrivateClueOption(string CardId, string Label, string GroupName, string? RecipientRoleId);
+
+public sealed record HostCheckpointItem(int Index, string Label, bool Solved);
 

@@ -63,6 +63,39 @@ public sealed class PhaseSubmissionProgressTests
         Assert.Equal("查走廊", counts[1].GetProperty("label").GetString());
     }
 
+    [Fact]
+    public void Secret_text_answers_are_hidden_until_revealed_and_ordered_by_role_after_reveal()
+    {
+        var prompt = new PhaseSubmissionPrompt
+        {
+            SubmissionId = "secret-text",
+            Title = "你的怀疑",
+            Kind = PhaseSubmissionKind.SecretText,
+            RequiredCount = 2,
+        };
+        var records = new[]
+        {
+            Record("secret-text", "r2", "二号位的答案", revealed: false),
+            Record("secret-text", "r1", "一号位的答案", revealed: false),
+        };
+        var roles = new[] { Role("r1"), Role("r2") };
+
+        var hidden = Progress(prompt, records, roles);
+        var hiddenJson = Serialize(hidden);
+        Assert.DoesNotContain("textAnswers", hiddenJson);
+        Assert.DoesNotContain("一号位的答案", hiddenJson);
+        Assert.DoesNotContain("二号位的答案", hiddenJson);
+
+        var revealed = Progress(prompt, records.Select(record => record with { Revealed = true }).ToArray(), roles);
+        var doc = JsonDocument.Parse(Serialize(revealed));
+        var answers = doc.RootElement.GetProperty("textAnswers");
+        Assert.Equal(2, answers.GetArrayLength());
+        Assert.Equal(0, answers[0].GetProperty("roleIndex").GetInt32());
+        Assert.Equal("一号位的答案", answers[0].GetProperty("answer").GetString());
+        Assert.Equal(1, answers[1].GetProperty("roleIndex").GetInt32());
+        Assert.Equal("二号位的答案", answers[1].GetProperty("answer").GetString());
+    }
+
     private static PhaseSubmissionProgress Progress(
         PhaseSubmissionPrompt prompt,
         IReadOnlyList<SecretSubmissionRecord> records,
