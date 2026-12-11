@@ -1818,10 +1818,10 @@ export class AppState {
           if (this.pendingHostId) {
             void TabletApi.saveHostId(this.pendingHostId);
           } else {
-            void api.json<{ hostId?: unknown }>('/tablet/identify', { timeoutMs: 2000 })
+            void api.json<{ hostId?: unknown }>('/tablet/identify')
               .then((res) => {
-                if (res.status === 'ok' && typeof res.data?.hostId === 'string' && res.data.hostId.trim()) {
-                  void TabletApi.saveHostId(res.data.hostId.trim());
+                if (typeof res?.hostId === 'string' && res.hostId.trim()) {
+                  void TabletApi.saveHostId(res.hostId.trim());
                 }
               })
               .catch(() => {});
