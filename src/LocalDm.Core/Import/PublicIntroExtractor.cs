@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text;
 using System.Text.Json;
 using LocalDm.Core.Domain;
@@ -47,7 +48,7 @@ public sealed record PublicIntroExtractResult
 }
 
 /// <summary>
-/// 从组织者手册公开部分、宣传/人物页与角色本第 1 页中抽取剧本「公开简介」和每个角色的「公开人物介绍」，
+/// 从组织者手册公开部分、宣传/人物页与角色本第 1 页（及少字封面末页）中抽取剧本「公开简介」和每个角色的「公开人物介绍」，
 /// 每条结果绑定原件文件与页码出处，默认处于待确认状态，严禁带出凶手、秘密或真相。
 /// </summary>
 public sealed class PublicIntroExtractor
@@ -60,7 +61,7 @@ public sealed class PublicIntroExtractor
     public const string Prompt =
         """
         你在为一个线下剧本杀软件抽取「选角前可给所有玩家看的公开资料」。
-        输入包含剧本名、玩家人数、角色列表，以及编号为 [P1]、[P2]... 的原件页面文字（仅来自组织者手册、宣传页与各角色本第 1 页）。
+        输入包含剧本名、玩家人数、角色列表，以及编号为 [P1]、[P2]... 的原件页面文字（仅来自组织者手册、宣传页与各角色本第 1 页或少字末页封面）。
 
         必须严格遵守以下规则：
         1. 绝对防剧透：严禁在任何输出里带出凶手身份、真凶、幕后黑手、作案手法、犯罪经过、角色秘密、隐藏任务、真实动机、关键线索内容或结局真相。看到真相或剧透段落时必须忽略。
@@ -68,7 +69,7 @@ public sealed class PublicIntroExtractor
         3. 「公开剧本简介」(synopsis)：用 2 到 4 句介绍故事背景、时代/地点与选角前的公开引子，供所有玩家开局前阅读。
         4. 「公开人物介绍」(roles)：必须覆盖输入里给出的**每一个** roleId（字段值与原文一字不差，一个都不能少）。每个角色写 1 到 3 句选角前可公开的身份、职业、表层性格或公开印象；如果手册没有单列该角色，从对应角色本第 1 页的公开信息提炼；即使字数很少也要给出无剧透的一句话公开说明。
         5. 强制出处 (sourceIds)：每条简介和每个角色介绍都必须填写 sourceIds（填入真实支撑该内容的 [P数字] 中的整数编号数组，至少 1 个，不可引用未提供的编号）。
-        6. 可选立绘/人物页 (portraitSourceId)：如果某页是该角色的人物卡、海报或包含人物形象/介绍的角色本第 1 页，填入对应的整数编号；没有或不确定就填 null。
+        6. 可选立绘/人物页 (portraitSourceId)：如果某页是该角色的人物卡、海报或文字很少的角色本封面页（第 1 页或末页），填入对应的整数编号；没有或不确定就填 null。
         7. 只输出 JSON，不要任何代码块以外的解释文字，严格使用以下字段名：
         {
           "synopsis": {
@@ -231,7 +232,7 @@ public sealed class PublicIntroExtractor
             PublicSourceRef? portrait = null;
             if (roleDto.PortraitSourceId is int pid && pageByRef.TryGetValue(pid, out var portraitPage))
             {
-                // 只允许绑定该角色自己的角色本第 1 页或公共宣传/人物卡页，不得绑定别的角色本。
+                // 只允许绑定该角色自己的少字候选页（角色本第 1 页或末页封面）或公共宣传/人物卡页，不得绑定别的角色本。
                 if (portraitPage.CanBePortrait && (portraitPage.RoleId is null || string.Equals(portraitPage.RoleId, roleId, StringComparison.Ordinal)))
                 {
                     portrait = ToSourceRef(portraitPage);
@@ -389,10 +390,17 @@ public sealed class PublicIntroExtractor
 }
 
 /// <summary>
-/// 从已冻结或刚建好的剧本包中筛选可用于公开简介抽取的页面（绝不送入真相页、角色本第 2 页及以后或普通线索卡）。
+/// 从已冻结或刚建好的剧本包中筛选可用于公开简介抽取的页面（绝不送入真相页、角色本中间页或普通线索卡；
+/// 角色本仅取第 1 页与带图的少字末页封面）。
 /// </summary>
 public static class PublicIntroSourceSelector
 {
+    /// <summary>角色本第 1 页可作立绘的最大字数，超过视为正文页；人物卡式首页常带几十字简介。</summary>
+    public const int MaxFirstPagePortraitText = 100;
+
+    /// <summary>末页可能是剧透，只收带图且几乎没字的封面（通常只有角色名和出品方）。</summary>
+    public const int MaxBackCoverText = 20;
+
     private static readonly string[] PromoMaterialKeywords =
         ["海报", "宣传", "人物卡", "角色卡", "人物介绍", "角色介绍", "简介", "介绍", "封面"];
 
@@ -447,7 +455,7 @@ public static class PublicIntroSourceSelector
 
         void AddPage(string fileId, int pageNumber, string groupLabel, string? roleId, bool canBePortrait, IEnumerable<SourceSpan> pageSpans)
         {
-            var text = string.Join("\n", pageSpans.Select(s => s.OriginalText).Where(t => !string.IsNullOrWhiteSpace(t)));
+            var text = JoinPageText(pageSpans);
             if (string.IsNullOrWhiteSpace(text))
             {
                 return;
@@ -493,7 +501,7 @@ public static class PublicIntroSourceSelector
             AddPage(grp.Key.FileId, grp.Key.PageNumber, "宣传或人物资料", roleId: null, canBePortrait: true, grp);
         }
 
-        // 3. 每个角色本只取第 1 页（按来源第 1 个 (FileId, PageNumber) 定位，绝不取第 2 页及以后）
+        // 3. 每个角色本取第 1 页（可作介绍出处；仅当文字很少时可作立绘）与最后一页（仅带图且几乎没字的封面才送入，防止末页剧透）
         foreach (var role in package.Roles)
         {
             var roleSpans = role.SourceSpanIds
@@ -508,7 +516,19 @@ public static class PublicIntroSourceSelector
 
             var firstKey = (roleSpans[0].FileId, roleSpans[0].PageNumber);
             var firstPageSpans = roleSpans.Where(s => (s.FileId, s.PageNumber) == firstKey).ToArray();
-            AddPage(firstKey.FileId, firstKey.PageNumber, $"角色本第1页（{role.RoleId}）", role.RoleId, canBePortrait: true, firstPageSpans);
+            AddPage(firstKey.FileId, firstKey.PageNumber, $"角色本第1页（{role.RoleId}）", role.RoleId,
+                canBePortrait: CountPageText(JoinPageText(firstPageSpans)) <= MaxFirstPagePortraitText, firstPageSpans);
+
+            var lastKey = (roleSpans[^1].FileId, roleSpans[^1].PageNumber);
+            if (lastKey != firstKey)
+            {
+                var lastPageSpans = roleSpans.Where(s => (s.FileId, s.PageNumber) == lastKey).ToArray();
+                var lastText = JoinPageText(lastPageSpans);
+                if (lastText.Contains("![", StringComparison.Ordinal) && CountPageText(lastText) <= MaxBackCoverText)
+                {
+                    AddPage(lastKey.FileId, lastKey.PageNumber, $"角色本末页封面（{role.RoleId}）", role.RoleId, canBePortrait: true, lastPageSpans);
+                }
+            }
         }
 
         var truthTexts = package.Segments
@@ -545,4 +565,11 @@ public static class PublicIntroSourceSelector
 
         return false;
     }
+
+    private static string JoinPageText(IEnumerable<SourceSpan> pageSpans) =>
+        string.Join("\n", pageSpans.Select(s => s.OriginalText).Where(t => !string.IsNullOrWhiteSpace(t)));
+
+    // 识别结果用 ![..](..) 标出图片块，标记本身不是页面上的字。
+    private static int CountPageText(string text) =>
+        Regex.Replace(text, @"!\[[^\]]*\]\([^)]*\)", "").Count(ch => !char.IsWhiteSpace(ch));
 }

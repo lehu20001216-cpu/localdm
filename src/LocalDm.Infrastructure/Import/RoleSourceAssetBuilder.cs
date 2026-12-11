@@ -333,14 +333,27 @@ public static class RoleSourceAssetBuilder
         return bytes;
     }
 
+    public static (uint Width, uint Height) ComputePdfRenderDimensions(double pageWidthPt, double pageHeightPt)
+    {
+        var safeW = Math.Max(1.0, pageWidthPt);
+        var safeH = Math.Max(1.0, pageHeightPt);
+        var longEdgePt = Math.Max(safeW, safeH);
+        // 至少按 2x 渲染；若页面点尺寸较小（如 A5/小开本），提升倍率使长边对齐 TabletImageDefaults.MaxLongEdge(2048px)，上限 4x 防异常放大。
+        var scale = Math.Clamp(TabletImageDefaults.MaxLongEdge / longEdgePt, 2.0, 4.0);
+        return (
+            (uint)Math.Max(1, Math.Ceiling(safeW * scale)),
+            (uint)Math.Max(1, Math.Ceiling(safeH * scale)));
+    }
+
     private static async Task<byte[]> RenderPdfPageAsync(PdfDocument document, int pageIndex)
     {
         using var page = document.GetPage((uint)pageIndex);
+        var (destW, destH) = ComputePdfRenderDimensions(page.Size.Width, page.Size.Height);
         using var rendered = new InMemoryRandomAccessStream();
         await page.RenderToStreamAsync(rendered, new PdfPageRenderOptions
         {
-            DestinationWidth = (uint)Math.Max(1, Math.Ceiling(page.Size.Width * 2)),
-            DestinationHeight = (uint)Math.Max(1, Math.Ceiling(page.Size.Height * 2)),
+            DestinationWidth = destW,
+            DestinationHeight = destH,
             BackgroundColor = Color.FromArgb(255, 255, 255, 255),
         });
 

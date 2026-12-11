@@ -314,6 +314,30 @@ public sealed class TabletImageScalingTests : IDisposable
         }
     }
 
+    [Fact]
+    public void ComputePdfRenderDimensions_ScalesSmallPagesToTabletLongEdgeAndClampsMaxScale()
+    {
+        // A5 / 小开本 PDF（400x560 pt）：旧 2x 仅 800x1120，现按 TabletImageDefaults.MaxLongEdge(2048) 放大到长边 >= 2048px
+        var (smallW, smallH) = RoleSourceAssetBuilder.ComputePdfRenderDimensions(400, 560);
+        Assert.Equal(2048u, smallH);
+        Assert.True(smallW >= 1463u);
+
+        // 标准 A4 PDF（595x842 pt）：长边 >= 2048px
+        var (a4W, a4H) = RoleSourceAssetBuilder.ComputePdfRenderDimensions(595, 842);
+        Assert.Equal(2048u, a4H);
+        Assert.True(a4W >= 1447u);
+
+        // 极小页面（100x200 pt）：倍率上限 4.0x
+        var (tinyW, tinyH) = RoleSourceAssetBuilder.ComputePdfRenderDimensions(100, 200);
+        Assert.Equal(400u, tinyW);
+        Assert.Equal(800u, tinyH);
+
+        // 超大页面（1200x1600 pt）：保持至少 2x
+        var (largeW, largeH) = RoleSourceAssetBuilder.ComputePdfRenderDimensions(1200, 1600);
+        Assert.Equal(2400u, largeW);
+        Assert.Equal(3200u, largeH);
+    }
+
     private static byte[] EncodePng(int width, int height, Color color)
     {
         var bmp = CreateSolidBitmap(width, height, color);

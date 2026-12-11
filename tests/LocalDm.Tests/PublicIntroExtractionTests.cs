@@ -296,6 +296,185 @@ public sealed class PublicIntroExtractionTests : IDisposable
         Assert.Equal("已确认简介", p3.ConfirmIntro!.Text);
     }
 
+    [Fact]
+    public async Task SourceSelector_FirstPageDense_LastPageSparse_SelectsLastPageAsPortrait()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(Path.Combine(_root, "packages"));
+        Directory.CreateDirectory(Path.Combine(_root, "assets"));
+        var srcDir = Path.Combine(_root, "sources");
+        Directory.CreateDirectory(srcDir);
+
+        var png = TinyPngBytes();
+        var pngHash = Sha256Hex(png);
+        var orgPath = Path.Combine(srcDir, "org.png");
+        var roleP1Path = Path.Combine(srcDir, "chenshuo-1.png");
+        var roleP18Path = Path.Combine(srcDir, "chenshuo-18.png");
+        File.WriteAllBytes(orgPath, png);
+        File.WriteAllBytes(roleP1Path, png);
+        File.WriteAllBytes(roleP18Path, png);
+
+        var denseFirstText = string.Concat(Enumerable.Repeat("那是十年前的秋天，陈烁第一次踏进老宅的大门，院子里的梧桐树叶铺满青石板，父亲在书房里低声交代着家族旧事，屋檐下的风铃响了一整夜。", 3));
+        // 与真实识别结果同形：图片标记 + 出品方小字
+        var sparseLastText = "![Image block](doc:d000000/tier:flash/page:18/block:1) 合成桌游俱乐部荣誉出品";
+
+        var pkg = new ScriptPackage
+        {
+            SchemaVersion = 1,
+            PackageId = "pkg-dense-first",
+            Version = "1",
+            Title = "年轮合成测试",
+            PlayerCount = 1,
+            ManifestHash = Sha256Text("m"),
+            ContentHash = Sha256Text("c"),
+            SourceFiles =
+            [
+                new SourceFile { FileId = "org-1", PrivatePath = orgPath, ContentHash = pngHash, PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "synth 1", ParseState = FileParseState.Complete },
+                new SourceFile { FileId = "role-chen-1", PrivatePath = roleP1Path, ContentHash = pngHash, PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "synth 1", ParseState = FileParseState.Complete },
+                new SourceFile { FileId = "role-chen-18", PrivatePath = roleP18Path, ContentHash = pngHash, PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "synth 1", ParseState = FileParseState.Complete },
+            ],
+            Spans =
+            [
+                new SourceSpan { SpanId = "sp-org", FileId = "org-1", PageNumber = 1, BlockNumber = 0, ToolLocator = "doc:org/page:1", TextHash = Sha256Text("org"), OriginalText = "合成公开背景说明。" },
+                new SourceSpan { SpanId = "sp-c1", FileId = "role-chen-1", PageNumber = 1, BlockNumber = 0, ToolLocator = "doc:c1/page:1", TextHash = Sha256Text(denseFirstText), OriginalText = denseFirstText },
+                new SourceSpan { SpanId = "sp-c18", FileId = "role-chen-18", PageNumber = 1, BlockNumber = 0, ToolLocator = "doc:c18/page:1", TextHash = Sha256Text(sparseLastText), OriginalText = sparseLastText },
+            ],
+            Segments =
+            [
+                new CanonicalSegment { SegmentId = "seg-org", OriginalText = "合成公开背景说明。", SourceSpanIds = ["sp-org"], Visibility = SegmentVisibility.Public },
+                new CanonicalSegment { SegmentId = "seg-c1", OriginalText = denseFirstText, SourceSpanIds = ["sp-c1"], Visibility = SegmentVisibility.Private },
+                new CanonicalSegment { SegmentId = "seg-c18", OriginalText = sparseLastText, SourceSpanIds = ["sp-c18"], Visibility = SegmentVisibility.Private },
+            ],
+            Roles =
+            [
+                new RoleIndex { RoleId = "陈烁", PrivateMaterialRef = "r-chen", SourceSpanIds = ["sp-c1", "sp-c18"] },
+            ],
+            Phases =
+            [
+                new ScriptPhase { PhaseId = "p1", Title = "开场", PublicSegmentIds = [], AllowedActions = [PublicAction.Start], Conditions = [], MaterialIds = [], IsVotePhase = false, IsRevealPhase = false, SourceSpanIds = [] },
+            ],
+            Materials = [],
+            Truth = new TruthSection { RevealedSegmentIds = [], PrivateText = "", IsConfirmedByHuman = false },
+            Validation = PackageValidationState.Ready,
+            Tablet = TabletManifest.Empty,
+        };
+
+        var input = PublicIntroSourceSelector.BuildInput(pkg);
+        var firstPage = Assert.Single(input.Pages, p => p.FileId == "role-chen-1");
+        var lastPage = Assert.Single(input.Pages, p => p.FileId == "role-chen-18");
+        Assert.False(firstPage.CanBePortrait);
+        Assert.True(lastPage.CanBePortrait);
+
+        var gateway = new ScriptedGateway($$"""
+            {
+              "synopsis": { "text": "合成公开简介。", "sourceIds": [1] },
+              "roles": [
+                { "roleId": "陈烁", "description": "从老宅归来的青年。", "sourceIds": [{{firstPage.RefId}}], "portraitSourceId": {{lastPage.RefId}} }
+              ]
+            }
+            """);
+
+        var extract = await new PublicIntroExtractor(gateway).ExtractAsync(input, "codex/gpt-6.2-sol", ct);
+        Assert.True(extract.Succeeded);
+        var roleIntro = extract.Roles["陈烁"];
+        Assert.Equal("role-chen-1", Assert.Single(roleIntro.Sources).FileId);
+        Assert.Equal("role-chen-18", roleIntro.PortraitSource?.FileId);
+
+        var pkgPath = Path.Combine(_root, "packages", "pkg-dense-first-1.json");
+        var assetsDir = Path.Combine(_root, "assets");
+        var updated = PublicIntroService.ApplyExtraction(pkg, extract, pkgPath, assetsDir);
+        Assert.NotNull(updated.Tablet?.PublicRoleIntroductions?["陈烁"].ImageAssetId);
+    }
+
+    [Theory]
+    [InlineData("这是一段很长的角色本最后一页正文内容，用来模拟可能包含剧透的结局或秘密而不是封面。")]
+    [InlineData("![Image block](doc:d0/page:9/block:1) 甲：东西藏好了吗？乙：藏好了，今晚十点老地方见，别迟到。")]
+    [InlineData("无图短句：合成秘密")]
+    public async Task SourceSelector_DenseFirstAndUnsafeLast_ProducesNoPortrait(string denseText2)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(Path.Combine(_root, "packages"));
+        Directory.CreateDirectory(Path.Combine(_root, "assets"));
+        var srcDir = Path.Combine(_root, "sources");
+        Directory.CreateDirectory(srcDir);
+
+        var png = TinyPngBytes();
+        var pngHash = Sha256Hex(png);
+        var orgPath = Path.Combine(srcDir, "org.png");
+        var roleP1Path = Path.Combine(srcDir, "dense-1.png");
+        var roleP2Path = Path.Combine(srcDir, "dense-2.png");
+        File.WriteAllBytes(orgPath, png);
+        File.WriteAllBytes(roleP1Path, png);
+        File.WriteAllBytes(roleP2Path, png);
+
+        var denseText1 = string.Concat(Enumerable.Repeat("这是一段超过四十个非空白字符的角色本第一页正文内容，用来模拟人物传记开篇而不是封面立绘页面。", 3));
+
+        var pkg = new ScriptPackage
+        {
+            SchemaVersion = 1,
+            PackageId = "pkg-both-dense",
+            Version = "1",
+            Title = "双密文测试",
+            PlayerCount = 1,
+            ManifestHash = Sha256Text("m"),
+            ContentHash = Sha256Text("c"),
+            SourceFiles =
+            [
+                new SourceFile { FileId = "org-1", PrivatePath = orgPath, ContentHash = pngHash, PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "synth 1", ParseState = FileParseState.Complete },
+                new SourceFile { FileId = "role-d-1", PrivatePath = roleP1Path, ContentHash = pngHash, PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "synth 1", ParseState = FileParseState.Complete },
+                new SourceFile { FileId = "role-d-2", PrivatePath = roleP2Path, ContentHash = pngHash, PageCount = 1, Origin = SourceOrder.ManifestOrder, ToolIdentity = "synth 1", ParseState = FileParseState.Complete },
+            ],
+            Spans =
+            [
+                new SourceSpan { SpanId = "sp-org", FileId = "org-1", PageNumber = 1, BlockNumber = 0, ToolLocator = "doc:org/page:1", TextHash = Sha256Text("org"), OriginalText = "合成公开背景说明。" },
+                new SourceSpan { SpanId = "sp-d1", FileId = "role-d-1", PageNumber = 1, BlockNumber = 0, ToolLocator = "doc:d1/page:1", TextHash = Sha256Text(denseText1), OriginalText = denseText1 },
+                new SourceSpan { SpanId = "sp-d2", FileId = "role-d-2", PageNumber = 1, BlockNumber = 0, ToolLocator = "doc:d2/page:1", TextHash = Sha256Text(denseText2), OriginalText = denseText2 },
+            ],
+            Segments =
+            [
+                new CanonicalSegment { SegmentId = "seg-org", OriginalText = "合成公开背景说明。", SourceSpanIds = ["sp-org"], Visibility = SegmentVisibility.Public },
+                new CanonicalSegment { SegmentId = "seg-d1", OriginalText = denseText1, SourceSpanIds = ["sp-d1"], Visibility = SegmentVisibility.Private },
+                new CanonicalSegment { SegmentId = "seg-d2", OriginalText = denseText2, SourceSpanIds = ["sp-d2"], Visibility = SegmentVisibility.Private },
+            ],
+            Roles =
+            [
+                new RoleIndex { RoleId = "林默", PrivateMaterialRef = "r-lin", SourceSpanIds = ["sp-d1", "sp-d2"] },
+            ],
+            Phases =
+            [
+                new ScriptPhase { PhaseId = "p1", Title = "开场", PublicSegmentIds = [], AllowedActions = [PublicAction.Start], Conditions = [], MaterialIds = [], IsVotePhase = false, IsRevealPhase = false, SourceSpanIds = [] },
+            ],
+            Materials = [],
+            Truth = new TruthSection { RevealedSegmentIds = [], PrivateText = "", IsConfirmedByHuman = false },
+            Validation = PackageValidationState.Ready,
+            Tablet = TabletManifest.Empty,
+        };
+
+        var input = PublicIntroSourceSelector.BuildInput(pkg);
+        var firstPage = Assert.Single(input.Pages, p => p.FileId == "role-d-1");
+        Assert.False(firstPage.CanBePortrait);
+        Assert.DoesNotContain(input.Pages, p => p.FileId == "role-d-2");
+
+        // 即使模型误将文字多的首页作为 portraitSourceId 返回，也应被过滤为无立绘
+        var gateway = new ScriptedGateway($$"""
+            {
+              "synopsis": { "text": "合成公开简介。", "sourceIds": [1] },
+              "roles": [
+                { "roleId": "林默", "description": "沉默寡言的调查员。", "sourceIds": [{{firstPage.RefId}}], "portraitSourceId": {{firstPage.RefId}} }
+              ]
+            }
+            """);
+
+        var extract = await new PublicIntroExtractor(gateway).ExtractAsync(input, "codex/gpt-6.2-sol", ct);
+        Assert.True(extract.Succeeded);
+        Assert.Null(extract.Roles["林默"].PortraitSource);
+
+        var pkgPath = Path.Combine(_root, "packages", "pkg-both-dense-1.json");
+        var assetsDir = Path.Combine(_root, "assets");
+        var updated = PublicIntroService.ApplyExtraction(pkg, extract, pkgPath, assetsDir);
+        Assert.Null(updated.Tablet?.PublicRoleIntroductions?["林默"].ImageAssetId);
+    }
+
     private sealed class ScriptedGateway(string reply) : IMagpieGateway
     {
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
