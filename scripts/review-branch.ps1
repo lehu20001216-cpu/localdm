@@ -1,4 +1,4 @@
-# 审查别人交回的分支：拉取 → 独立 worktree → 同步测试数据 → 全量检查（必然重新编译）→ 可疑测试连跑 → 删 worktree。
+# 审查别人交回的分支：拉取 → 独立 worktree → 按分支差异检查（-Full 才全量）→ 可疑测试连跑 → 删 worktree。
 # 用法：pwsh -File scripts/review-branch.ps1 -Ref <分支或提交> [-Flaky <测试类名>] [-Times 3] [-Keep]
 #   -Flaky 例：ReleaseSmokeTests（在 LocalDm.UiTests 里连跑 -Times 次，判断是不是间歇性卡死/失败）
 #   -Keep  保留 worktree 方便继续排查；不加则结束后删除
@@ -8,6 +8,7 @@ param(
     [string]$Flaky,
     [int]$Times = 3,
     [switch]$Keep,
+    [switch]$Full,
     [string]$Since
 )
 
@@ -27,17 +28,21 @@ try {
 
     Push-Location $worktree
     try {
-        pwsh -NoProfile -File scripts/sync-local-fixtures.ps1
-        dotnet restore LocalDm.slnx -v q  # check.ps1 用 --no-restore，新 worktree 得先还原
+        $base = if ($Since) { $Since } else { git merge-base origin/main HEAD }
+        if ($base -eq (git rev-parse HEAD) -and !$Since) { $base = 'HEAD^' }
+        if ($Full -or $Flaky -or (git diff --name-only $base HEAD -- src tests tools/LocalDm.Probe)) {
+            pwsh -NoProfile -File scripts/sync-local-fixtures.ps1
+            if ($LASTEXITCODE -ne 0) { throw '同步测试数据失败' }
+        }
         # 用主仓库当前的 check.ps1，不用分支自带的：分支拉得早就会缺后来加的检查（11-29 两条分支漏查 RN）
         Copy-Item (Join-Path $repoRoot 'scripts/check.ps1') scripts/check.ps1 -Force
         Write-Host "==> 检查脚本来自主仓库 $(git -C $repoRoot rev-parse --short HEAD)"
-        # 新 worktree 没有旧编译产物，check.ps1 会完整编译，不会拿上一个提交的程序来测。
-        if ($Since) { pwsh -NoProfile -File scripts/check.ps1 -Since $Since }
-        else { pwsh -NoProfile -File scripts/check.ps1 -ForceCheck }
+        if ($Full) { pwsh -NoProfile -File scripts/check.ps1 -Full }
+        else { pwsh -NoProfile -File scripts/check.ps1 -Since $base }
         $checkExit = $LASTEXITCODE
 
-        if ($Flaky) {
+        if ($Flaky -and $checkExit -eq 0) {
+            if (!$Full) { dotnet build tests/LocalDm.UiTests -v q; if ($LASTEXITCODE) { throw "UI 测试构建失败" } }
             for ($i = 1; $i -le $Times; $i++) {
                 $start = Get-Date
                 dotnet test tests/LocalDm.UiTests --no-build --filter "FullyQualifiedName~$Flaky" -v q | Out-Null
@@ -53,7 +58,7 @@ try {
         git worktree prune
         Write-Host "==> 已删除 worktree"
     }
-    Write-Host "==> $(if ($Since) { "定向检查（自 $Since）" } else { '全量检查' })退出码：$checkExit"
+    Write-Host "==> $(if ($Full) { "全量检查" } else { "定向检查" })退出码：$checkExit"
     exit $checkExit
 }
 finally { Pop-Location }

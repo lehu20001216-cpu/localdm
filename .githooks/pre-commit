@@ -1,2 +1,2 @@
 #!/bin/sh
-pwsh -NoProfile -ExecutionPolicy Bypass -File "scripts/check.ps1" -StagedOnly
+pwsh -NoProfile -ExecutionPolicy Bypass -File "scripts/check.ps1" -StagedOnly -Quick

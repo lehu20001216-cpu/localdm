@@ -1,4 +1,4 @@
-name: 全量检查
+name: 按改动检查
 
 on:
   push:
@@ -17,8 +17,50 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.diff.outputs.base }}
+      dotnet: ${{ steps.diff.outputs.dotnet }}
+      pc: ${{ steps.diff.outputs.pc }}
+      rn: ${{ steps.diff.outputs.rn }}
+      flutter: ${{ steps.diff.outputs.flutter }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -eu
+          # 手动运行和没有可靠基线的首次推送保留全部任务。
+          if [[ -z "$BASE" ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            printf '%s=true\n' dotnet pc rn flutter >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -c core.quotepath=false diff --name-only --no-renames "$BASE" HEAD > "$RUNNER_TEMP/changed"
+          changed() { grep -Eq "$1" "$RUNNER_TEMP/changed"; }
+          if changed '^\.github/workflows/full-check\.yml$'; then
+            printf '%s=true\n' dotnet pc rn flutter >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          if changed '^scripts/check\.ps1$'; then pwsh -NoProfile -File scripts/check.ps1 -Since "$BASE" -Plan; fi
+          if changed '^(src/|tests/|tools/LocalDm.Probe/|fixtures/|LocalDm.slnx|Directory\.|global.json|packaging/windows/)'; then echo 'dotnet=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^(apps/pc-ui/|design/tokens/|scripts/(check-app-source.mjs|parity-flags-allow.json))'; then echo 'pc=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^apps/tablet-rn/'; then echo 'rn=true' >> "$GITHUB_OUTPUT"; fi
+          if changed '^apps/tablet/'; then echo 'flutter=true' >> "$GITHUB_OUTPUT"; fi
+
   dotnet:
+    needs: scope
+    if: needs.scope.outputs.dotnet == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -38,19 +80,21 @@ jobs:
           npm ci
           npm run build
       - name: 构建解决方案
-        run: dotnet build LocalDm.slnx
+        run: dotnet build LocalDm.slnx -p:SkipPcUiBuild=true
       - name: 核心测试
         timeout-minutes: 15
         # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）
         run: >-
-          dotnet test tests/LocalDm.Tests
+          dotnet test tests/LocalDm.Tests --no-build
           --filter-not-method "LocalDm.Tests.TtsServiceTests.Enumerates_installed_chinese_voices_on_this_machine"
           --filter-not-method "LocalDm.Tests.ImportCoverageTests.Public_readiness_view_hides_secret_phrases_from_expected_file"
       - name: 桌面 UI 测试
         timeout-minutes: 15
-        run: dotnet test tests/LocalDm.UiTests
+        run: dotnet test tests/LocalDm.UiTests --no-build
 
   pc-ui:
+    needs: scope
+    if: needs.scope.outputs.pc == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -59,6 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
@@ -67,13 +112,23 @@ jobs:
         working-directory: .
         run: node scripts/check-app-source.mjs
       - run: npm ci
-      - run: npm run typecheck
+      - if: needs.scope.outputs.base == ''
+        run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      - if: needs.scope.outputs.base == ''
+        run: npm test
+      - if: needs.scope.outputs.base != ''
+        shell: pwsh
+        working-directory: .
+        env:
+          BASE: ${{ needs.scope.outputs.base }}
+        run: ./scripts/check.ps1 -Since $env:BASE -Frontend pc-ui
       - run: npx playwright install chromium
       - run: npm run test:widescreen
 
   tablet-rn:
+    needs: scope
+    if: needs.scope.outputs.rn == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -82,15 +137,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npx jest --ci
+      - if: needs.scope.outputs.pc != 'true'
+        run: node ../../scripts/check-app-source.mjs
+      - if: needs.scope.outputs.base == ''
+        run: npx tsc --noEmit
+      - if: needs.scope.outputs.base == ''
+        run: npx jest --ci
+      - if: needs.scope.outputs.base != ''
+        shell: pwsh
+        working-directory: .
+        env:
+          BASE: ${{ needs.scope.outputs.base }}
+        run: ./scripts/check.ps1 -Since $env:BASE -Frontend tablet-rn
 
   flutter:
+    needs: scope
+    if: needs.scope.outputs.flutter == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

@@ -14,7 +14,9 @@ public sealed class ModernFullGateTests
         Assert.Contains("dotnet test", source0, StringComparison.Ordinal);
         Assert.Contains("flutter", source0, StringComparison.Ordinal);
         var source4 = ModernSource.Read(".chatgpt-review.json");
-        Assert.Contains("flutter build web", source4, StringComparison.Ordinal);
-        Assert.Contains("LocalDm.UiTests", source4, StringComparison.Ordinal);
+        Assert.Contains("flutter build web", source0, StringComparison.Ordinal);
+        Assert.Contains("LocalDm.UiTests", source0, StringComparison.Ordinal);
+        Assert.Contains("scripts/check.ps1", source4, StringComparison.Ordinal);
+        Assert.Contains("-Branch", source4, StringComparison.Ordinal);
     }
 }

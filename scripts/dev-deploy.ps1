@@ -16,8 +16,10 @@ param(
     [string]$BackupDir = (Join-Path $env:LOCALAPPDATA 'Programs\LocalDm.dev-backup'),
     [string]$Configuration = 'Release',
     [switch]$BuildWeb,
-    [switch]$SkipChecks,
-    [switch]$SkipWalk,  # 只改了后端、来不及走查时用
+    [switch]$CheckPcUi,
+    [switch]$RequireWalk,
+    [switch]$SkipChecks,  # 兼容旧调用，默认仅构建
+    [switch]$SkipWalk,  # 兼容旧调用，默认不要求走查记录
     [switch]$StopRunning,
     [switch]$Rollback,
     [switch]$Launch
@@ -26,6 +28,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = $RepoRoot
 $publishDir = Join-Path $repoRoot 'artifacts\publish\win-x64'
+
+# 显式选择的检查在停止应用前完成，回滚不依赖走查记录。
+if (($CheckPcUi -and $SkipChecks) -or ($RequireWalk -and $SkipWalk)) { throw '检查选项互相冲突' }
+if ($RequireWalk -and !$Rollback) {
+    & node (Join-Path $repoRoot 'scripts\story-walk.mjs') --check
+    if ($LASTEXITCODE -ne 0) { throw '找不到当前界面的走查通过记录。' }
+}
 
 # 进程检查：同步或回滚前确保没有占用安装目录文件的进程
 $running = @(Get-Process -Name 'LocalDm', 'LocalDm.Tablet' -ErrorAction SilentlyContinue)
@@ -58,11 +67,6 @@ if ($Rollback) {
     exit 0
 }
 
-if (-not $SkipWalk) {
-    & node (Join-Path $repoRoot 'scripts\story-walk.mjs') --check
-    if ($LASTEXITCODE -ne 0) { throw '界面没有用真实剧本走查过，先跑走查，或加 -SkipWalk。' }
-}
-
 $sw = [Diagnostics.Stopwatch]::StartNew()
 
 # 预检：提醒当前尚未合入 HEAD 的本地分支（排除审查资料分支 materials/*），避免漏合后误发旧版
@@ -92,7 +96,7 @@ try {
             & npm ci --no-audit --no-fund | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'PC 前端锁定依赖安装失败。' }
         }
-        if ($SkipChecks) {
+        if (!$CheckPcUi) {
             & npm run build | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'PC 前端构建失败。' }
         } else {

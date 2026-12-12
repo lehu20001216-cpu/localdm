@@ -28,8 +28,8 @@ $signToolPath = [string]$signToolPath
 $signingThumbprint = $env:LOCALDM_SIGNING_CERT_THUMBPRINT.Replace(' ', '').ToUpperInvariant()
 $timestampUrl = $env:LOCALDM_TIMESTAMP_URL.Trim()
 
-# 提交前只跑相关测试，全套放在出包前跑：没过就不出包。
-pwsh -NoProfile -File (Join-Path $repo 'scripts\check.ps1') -ForceCheck:$ForceCheck
+# 正式出包显式要求全量检查，局部检查的结果不能替代。
+pwsh -NoProfile -File (Join-Path $repo 'scripts\check.ps1') -Full -ForceCheck:$ForceCheck
 if ($LASTEXITCODE -ne 0) { throw "全套检查没过（scripts/check.ps1），不出包。" }
 
 # -r win-x64 会往 packages.lock.json 加一个 target 弄脏主树，发布后还原。

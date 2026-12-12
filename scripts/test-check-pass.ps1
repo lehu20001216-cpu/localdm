@@ -12,25 +12,25 @@ try {
     git add -f probe/dist/probe.txt scripts/check.ps1
     $commit = git commit-tree (git write-tree) -p HEAD -m 'check-pass 自检'
     git reset --soft $commit
-    $passFile = Join-Path (git rev-parse --path-format=absolute --git-common-dir) "check-pass/$(git rev-parse 'HEAD^{tree}')"
+    $passFile = Join-Path (git rev-parse --path-format=absolute --git-common-dir) "check-pass/full-$(git rev-parse 'HEAD^{tree}')"
     $check = Join-Path $tmp 'scripts/check.ps1'
     $failures = @()
 
     # 1. 有同一树哈希的记号：直接沿用，退出 0
     New-Item -ItemType Directory -Force (Split-Path $passFile) | Out-Null
     '自检伪造' | Set-Content $passFile
-    $out = pwsh -NoProfile -File $check 2>&1 | Out-String
+    $out = pwsh -NoProfile -File $check -Full 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or $out -notmatch '沿用全套检查通过记录') { $failures += "有记号时没有沿用：$out" }
 
     # 2. 改一个字节不提交：不得沿用，必须真跑（这里会被门禁拒掉）
     'y' | Set-Content 'probe/dist/probe.txt'
-    $out = pwsh -NoProfile -File $check 2>&1 | Out-String
+    $out = pwsh -NoProfile -File $check -Full 2>&1 | Out-String
     if ($LASTEXITCODE -eq 0 -or $out -match '沿用全套检查通过记录') { $failures += '有未提交改动时仍沿用了记号' }
     git checkout -- probe/dist/probe.txt
 
     # 3. 没有记号且检查失败：不得留下记号
     Remove-Item $passFile
-    pwsh -NoProfile -File $check *> $null
+    pwsh -NoProfile -File $check -Full *> $null
     if ($LASTEXITCODE -eq 0) { $failures += '门禁本应拒绝 dist 产物，却通过了' }
     if (Test-Path $passFile) { $failures += '检查失败后留下了记号' }
 

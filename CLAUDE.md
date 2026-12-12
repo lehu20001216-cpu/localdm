@@ -1,23 +1,35 @@
 # LocalDm
 .NET 10 + WPF + React/RN monorepo.
-- Build: `dotnet build LocalDm.slnx`
-- Test: `dotnet test tests/LocalDm.Tests`
-- Full check: `pwsh -File scripts/check.ps1`
-- PC hot-deploy: `pwsh -File scripts/dev-deploy.ps1 -SkipChecks -StopRunning -Launch`
-- UI acceptance on a real story (full game, screenshots, overlap + gesture checks): `node scripts/story-walk.mjs --story 年轮`; look at the screenshots, not only the report
+## 验证原则（适用于主代理和子代理）
+
+按变更风险选择能回答当前问题的最小验证。以下是可选范围，无须逐级执行。
+
+- 文档、注释、简单文案只看 diff。尺寸、颜色等样式调整按需查看受影响页面。
+- 局部功能、动画、交互只验证改动行为，优先指定用例或文件。手感与视觉效果需要实际观察，单测通过不能代替真机体验。
+- 权限、投票、存档、状态机、跨端协议要覆盖关键分支、失败路径及受影响调用方。静态分析可能漏掉动态加载、原生模块和跨端依赖，按实际风险补专项验证。
+- 全量仅用于正式发布、架构或基础依赖大改、有明确跨模块回归风险或用户明确要求。实本走查、全页面截图、视觉回归按需单独安排，日常修改和交接不默认执行。
+- 共享已验证的代码范围、命令、结果和局限。输入与环境未变时复用结果，主代理审查证据即可。证据足够就停止，扩大验证前说明具体风险。新增永久检查前评估耗时和重复覆盖。
+
+## 常用入口
+
+- 只预览范围用 `pwsh -File scripts/check.ps1 -Plan`。去掉 `-Plan` 会验证当前工作区相对 HEAD 的改动，含已有的其他任务。小改动优先直接指定测试文件。
+- `-StagedOnly` 只按暂存路径选取，`-Since <提交>` 检查到 HEAD 的差异，`-Branch` 按与 main 的共同基线选择。测试读取磁盘文件，部分暂存时要核对范围。
+- 正式全量用 `pwsh -File scripts/check.ps1 -Full`。仅复用相同干净树的全量记录，`-ForceCheck` 可强制重跑。
+- 开发部署用 `pwsh -File scripts/dev-deploy.ps1 -StopRunning -Launch`。默认只做必要构建，`-CheckPcUi` 另跑 PC 前端检查，`-RequireWalk` 只核对已有实本走查记录。
+- 完整构建用 `dotnet build LocalDm.slnx`。
 - Current state: `HANDOFF.md`
 - UI/UX review & mockup-adaptation standards: `CODING_STANDARDS.md`
 
 ## Rules and what enforces them
 | Rule | Enforced by |
 |---|---|
-| UI text has no ✓ → ← › | `scripts/check-app-source.mjs` (check.ps1 + CI) |
+| UI text has no ✓ → ← › | `scripts/check-app-source.mjs` (full check + CI) |
 | No parity-only appearance switches in app code | same script; fixture entries in `scripts/parity-flags-allow.json` |
 | Repo files are LF (tests and shebang scripts parse `\n`) | `.gitattributes` `* text=auto eol=lf`; same script checks `#!` files |
 | Design numbers come from generated spec, not hand-copied | `apps/pc-ui/src/design-literal-guard.test.ts` |
 | Widescreen layout, dark scrollbars, reduced-motion overlays & real-data invariants | `apps/pc-ui/src/widescreen-layout-guard.test.ts` + `npm --prefix apps/pc-ui run test:widescreen` (global overrides in `apps/pc-ui/src/styles/global-widescreen.css`) |
 | Dependency change ships its lock file | `scripts/check.ps1` staged check |
 | Fresh worktree builds .NET | `scripts/check.ps1` restores unrestored projects |
-| Nothing is committed unchecked | `.githooks/pre-commit` |
-| UI is walked on a real story before it ships | `scripts/dev-deploy.ps1` refuses without a passing `story-walk` of the same UI code |
-| Parity scenes never regress | `docs/ui-redesign/parity/tools/r7/regress-guard.mjs` (local, run per handoff) |
+| Fast commit checks | `.githooks/pre-commit` checks staged whitespace and dependency lock files only. Enable with `git config core.hooksPath .githooks`. |
+| Formal Windows release | `packaging/windows/Publish.ps1` requires `scripts/check.ps1 -Full` |
+| Optional UI evidence | `scripts/story-walk.mjs` and `docs/ui-redesign/parity/tools/r7/regress-guard.mjs` when needed |

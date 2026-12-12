@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// app 源码与仓库文件的机械规则（提交前 check.ps1 与 CI 都跑）。每条规则报错时写明该怎么改。
+// app 源码与仓库文件的机械规则（全量检查与 CI 执行）。每条规则报错时写明该怎么改。
 //   node scripts/check-app-source.mjs [--root <repo>] [--update-parity]
 // 1. 界面不用 ✓ → ← ›：状态和流向用圆点、底色、细线表达（注释不计）。
 // 2. parity 字样只准减不准增：比对专用的外观开关不准进 app；夹具入口登记在 parity-flags-allow.json，
