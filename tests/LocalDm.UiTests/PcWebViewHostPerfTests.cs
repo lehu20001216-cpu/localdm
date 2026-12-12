@@ -16,14 +16,22 @@ namespace LocalDm.UiTests;
 public sealed class PcWebViewHostPerfTests
 {
     [Fact]
-    public Task P1_10_RealBusyHostRejectsSecondIpcSendWithoutPersistingIt() => WpfRunner.RunAsync(async () =>
+    public Task P1_10_RealBusyHostRejectsSecondIpcSendWithoutPersistingIt() => CheckFollowupAsync(false);
+
+    [Fact]
+    public Task Completed_text_accepts_one_followup_while_audio_is_still_playing() => CheckFollowupAsync(true);
+
+    [Fact]
+    public Task Desktop_send_command_also_interrupts_completed_narration() => CheckFollowupAsync(true, legacy: true);
+
+    private static Task CheckFollowupAsync(bool interrupt, bool legacy = false) => WpfRunner.RunAsync(async () =>
     {
         using var root = new TempRoot();
         using var context = await SessionContext.OpenAsync(root.Path, CancellationToken.None);
         await context.Settings.SaveAsync(ToolSettings.Default with
         {
             ModelId = "claude/sonnet-5.5",
-            AutoRead = false,
+            AutoRead = interrupt,
         }, CancellationToken.None);
 
         var gateway = new GatedGateway();
@@ -39,7 +47,18 @@ public sealed class PcWebViewHostPerfTests
         await host.LoadDemoAsync();
         await host.Session.ExecuteAsync(GameCommandType.Start, null, null);
         await WaitUntilAsync(() => !host.IsBusy, TimeSpan.FromSeconds(10));
-        gateway.BlockNext = true;
+        gateway.BlockNext = !interrupt;
+        tts.HoldPlayback = interrupt;
+        var preview = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var published = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        host.PublicStreamUpdated += (_, update) =>
+        {
+            if (!update.Done) preview.TrySetResult(update.MessageId);
+        };
+        host.PublicMessageCommitted += (_, message) =>
+        {
+            published.Enqueue(message.MessageId);
+        };
         Assert.NotNull(host.Session.Session);
         Assert.Equal("claude/sonnet-5.5", setup.ModelId);
         Assert.True(host.CanSendWithModel);
@@ -75,6 +94,42 @@ public sealed class PcWebViewHostPerfTests
                 window.__p110FirstSend=button&&!button.disabled?'clicked':'send-disabled';if(button&&!button.disabled)button.click();});return 'queued';})()
                 """);
             Assert.Contains("queued", sent, StringComparison.Ordinal);
+            if (interrupt)
+            {
+                await tts.Held.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                await WaitUntilAsync(() => host.IsSpeaking && host.CanSendWithModel, TimeSpan.FromSeconds(5));
+                // The tablet must receive the final message with the same ID before TTS finishes.
+                var id = await preview.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await WaitUntilAsync(() => published.Contains(id), TimeSpan.FromSeconds(5));
+                gateway.BlockNext = true;
+                if (legacy)
+                {
+                    host.InputText = "朗读中追问";
+                    Assert.True(host.SendCommand.CanExecute(null));
+                    host.SendCommand.Execute(null);
+                }
+                else
+                {
+                    await WaitForSelectorAsync(browser, "button[aria-label='发送']", TimeSpan.FromSeconds(5));
+                    await browser.ExecuteScriptAsync("""
+                        (()=>{const input=document.querySelector('textarea[aria-label="主持输入"]');
+                        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'朗读中追问');
+                        input.dispatchEvent(new Event('input',{bubbles:true}));})()
+                        """);
+                    await WaitForSelectorAsync(browser, "button[aria-label='发送']:enabled", TimeSpan.FromSeconds(5));
+                    await browser.ExecuteScriptAsync("""document.querySelector('button[aria-label="发送"]').click()""");
+                }
+                await gateway.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.True(tts.Stopped);
+                tts.Release.TrySetResult();
+                await tts.Drained.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.True(host.IsGenerating);
+                var rows = await ((IPublicMessageFeed)context.Store).ReadPublicMessagesAsync(
+                    host.Session.Session!.SessionId, 0, 100, CancellationToken.None);
+                Assert.Single(rows, m => m.Text == "朗读中追问");
+                Assert.Single(rows, m => m.MessageId == id && m.Text == "合成主持回复。");
+                return;
+            }
             await gateway.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await WaitUntilAsync(() => host.IsBusy, TimeSpan.FromSeconds(5));
 
@@ -115,6 +170,7 @@ public sealed class PcWebViewHostPerfTests
         }
         finally
         {
+            tts.Release.TrySetResult();
             gateway.Gate.TrySetResult();
             pc.Close();
             host.Dispose();
@@ -330,6 +386,11 @@ public sealed class PcWebViewHostPerfTests
 
     private sealed class TimedSilentTts(TimeSpan duration) : ITtsService
     {
+        public bool HoldPlayback { get; set; }
+        public bool Stopped { get; private set; }
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Drained { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _speakCount;
         public int SpeakCount => Volatile.Read(ref _speakCount);
         public bool IsSpeaking { get; private set; }
@@ -342,14 +403,23 @@ public sealed class PcWebViewHostPerfTests
             Interlocked.Increment(ref _speakCount);
             IsSpeaking = true;
             if (SpeakCount == 2) ReplayStarted.TrySetResult();
-            try { await Task.Delay(duration, cancellationToken); }
+            try
+            {
+                if (HoldPlayback)
+                {
+                    Held.TrySetResult();
+                    await Release.Task; // Simulate the old audio callback arriving after the next send.
+                    Drained.TrySetResult();
+                }
+                else await Task.Delay(duration, cancellationToken);
+            }
             catch (OperationCanceledException) { throw; }
             finally { IsSpeaking = false; }
             FirstCompleted.TrySetResult();
         }
 
         public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => SpeakAsync(item, voiceId, cancellationToken);
-        public void Stop() { }
+        public void Stop() { if (HoldPlayback && IsSpeaking) Stopped = true; }
     }
 
     private sealed class GatedGateway : IMagpieGateway

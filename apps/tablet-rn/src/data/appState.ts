@@ -345,6 +345,7 @@ function mergePublicMessages(
       changed = true;
       bySequence.set(message.sequence, message);
     } else if (
+      prev.messageId !== message.messageId ||
       prev.text !== message.text ||
       prev.author !== message.author ||
       prev.kind !== message.kind ||
@@ -396,6 +397,7 @@ export class AppState {
   book: RoleBook = emptyRoleBook();
   ui: TableUi = waitingTableUi();
   messages: PublicMessage[] = [];
+  streamingPublicMessage: { messageId: string; text: string } | null = null;
   whisperMessages: PrivateMessage[] = [];
   floorQueue: Role[] = [];
   readonly readerNotes = new ReaderNotes();
@@ -1059,6 +1061,27 @@ export class AppState {
     }
   }
 
+  // 一次 SSE 重连可能重放旧帧。只保留少量已结束的预览 ID，正式消息仍以序号合并。
+  private readonly retiredStreams = new Set<string>();
+
+  private retireStream(id: string): boolean {
+    this.retiredStreams.add(id);
+    if (this.retiredStreams.size > 256) this.retiredStreams.delete(this.retiredStreams.values().next().value!);
+    if (this.streamingPublicMessage?.messageId !== id) return false;
+    this.streamingPublicMessage = null;
+    return true;
+  }
+
+  private settlePublicReplies(messages: readonly PublicMessage[]): boolean {
+    let cleared = false;
+    for (const message of messages) {
+      if (message.kind === 'HostReply' && message.messageId) {
+        cleared = this.retireStream(message.messageId) || cleared;
+      }
+    }
+    return cleared;
+  }
+
   private onLiveEvent = (event?: LiveEventPayload): void => {
     if (event?.data) {
       try {
@@ -1118,8 +1141,32 @@ export class AppState {
             }
           }
 
+          const isPublicStreamPayload =
+            !isWhisperPayload &&
+            this.stage === 'inGame' &&
+            (eventType === 'public_stream' || payloadType === 'public_stream');
+
+          if (isPublicStreamPayload) {
+            const id = decoded.messageId;
+            if (typeof id === 'string' && id.length > 0) {
+              if (decoded.done === true) {
+                dirty = this.retireStream(id);
+              } else if (typeof decoded.text === 'string' && decoded.text.trim() &&
+                !this.retiredStreams.has(id) && !this.messages.some(m => m.messageId === id)) {
+                const current = this.streamingPublicMessage;
+                if (current && current.messageId !== id) this.retireStream(current.messageId);
+                if (current?.messageId !== id || current.text !== decoded.text) {
+                  this.streamingPublicMessage = { messageId: id, text: decoded.text };
+                  dirty = true;
+                }
+              }
+              handledInline = true;
+            }
+          }
+
           const hasPublicShape =
             !isWhisperPayload &&
+            !isPublicStreamPayload &&
             this.stage === 'inGame' &&
             (eventType === 'message' ||
               eventType === 'public' ||
@@ -1155,6 +1202,7 @@ export class AppState {
               if (this.nextSequence > 0 && firstSeq > this.nextSequence + 1) {
                 needsFallbackPoll = true;
               }
+              if (this.settlePublicReplies(incomingPublic)) dirty = true;
               const { merged, addedCount, changed } = mergePublicMessages(this.messages, incomingPublic);
               if (changed) {
                 this.messages = merged;
@@ -1457,6 +1505,8 @@ export class AppState {
     this.bookReloadPending = false;
     this.ui = waitingTableUi();
     this.messages = [];
+    this.streamingPublicMessage = null;
+    this.retiredStreams.clear();
     this.whisperMessages = [];
     this.resetCardViews();
     this.nextSequence = 0;
@@ -1719,6 +1769,8 @@ export class AppState {
         this.resetReaderAuthorization(true);
         this.confirmedReaderCatalog = catJson;
         this.messages = [];
+        this.streamingPublicMessage = null;
+        this.retiredStreams.clear();
         this.whisperMessages = [];
         this.ui = waitingTableUi();
         this.floorQueue = [];
@@ -1909,6 +1961,8 @@ export class AppState {
         this.resetCardViews();
         this._sessionId = null;
         this.messages = [];
+        this.streamingPublicMessage = null;
+        this.retiredStreams.clear();
         this.whisperMessages = [];
         this.unreadTalk = 0;
         this.unreadWhisper = 0;
@@ -1931,6 +1985,8 @@ export class AppState {
     }
     if (resetMessages) {
       this.messages = [];
+      this.streamingPublicMessage = null;
+      this.retiredStreams.clear();
       this.whisperMessages = [];
       this.unreadTalk = 0;
       this.unreadWhisper = 0;
@@ -1944,6 +2000,8 @@ export class AppState {
     // 丢弃整轮，不采用任何一个不一致的响应。下次正常轮询重新请求目录、角色本及全部消息。
     this.api?.clearEtags();
     this.messages = [];
+    this.streamingPublicMessage = null;
+    this.retiredStreams.clear();
     this.whisperMessages = [];
     this.nextSequence = 0;
     this.unreadTalk = 0;
@@ -1991,8 +2049,9 @@ export class AppState {
         const freshRaw = Array.isArray(pub.messages) ? pub.messages : [];
         const fresh = freshRaw.map((m) => parsePublicMessage(m as Record<string, unknown>));
         if (fresh.length > 0) {
+          const clearedPreview = this.settlePublicReplies(fresh);
           const { merged, addedCount, changed: msgChanged } = mergePublicMessages(this.messages, fresh);
-          if (msgChanged) {
+          if (msgChanged || clearedPreview) {
             this.messages = merged;
             if (this.section !== 'talk' && addedCount > 0) {
               this.unreadTalk += addedCount;
@@ -2646,6 +2705,8 @@ export class AppState {
     this.cardViewerOpen = false;
     this.bookReloadPending = false;
     this.messages = [];
+    this.streamingPublicMessage = null;
+    this.retiredStreams.clear();
     this.whisperMessages = [];
     this.resetCardViews();
     this.nextSequence = 0;

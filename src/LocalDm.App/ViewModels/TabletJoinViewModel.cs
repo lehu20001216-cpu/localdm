@@ -454,6 +454,19 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>PC 端流式出字期间按节流向所有 SSE 平板同步当前草稿文本。</summary>
+    public void NotifyPublicStream(string sessionId, string messageId, string text, bool done = false)
+    {
+        if (_server is not { } server) return;
+        try
+        {
+            server.Services.GetRequiredService<TabletEventStream>().PublishPublicStream(sessionId, messageId, text, done);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
     /// <summary>开局/发牌/补发后后台静默预热对应线索卡的平板缩图（不阻塞主流程）。</summary>
     public void PrewarmMaterials(IReadOnlyList<string>? materialIds = null, bool includeAllAvailableWhenEmpty = false)
     {

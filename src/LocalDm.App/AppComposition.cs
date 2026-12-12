@@ -208,6 +208,7 @@ public sealed class AppComposition : IDisposable
             }
         };
         host.PublicMessageCommitted += (_, message) => tablet.NotifyPublicMessage(message);
+        host.PublicStreamUpdated += (_, update) => tablet.NotifyPublicStream(update.SessionId, update.MessageId, update.Text, update.Done);
         host.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(HostViewModel.IsBusy)

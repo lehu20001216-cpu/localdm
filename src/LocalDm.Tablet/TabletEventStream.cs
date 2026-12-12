@@ -87,6 +87,24 @@ public sealed class TabletEventStream(
         Publish("public_message", data);
     }
 
+    public void PublishPublicStream(string sessionId, string messageId, string text, bool done = false, int? generation = null)
+    {
+        if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(messageId))
+        {
+            return;
+        }
+        var data = JsonSerializer.Serialize(new
+        {
+            type = "public_stream",
+            sessionId,
+            generation = generation ?? state.ContentGeneration,
+            messageId,
+            text,
+            done,
+        }, ChatMessageBlockJson.Options);
+        Publish("public_stream", data);
+    }
+
     public void PublishWhisper(string deviceKey, TabletTaskIdentity identity, PrivateMessage message)
     {
         var data = JsonSerializer.Serialize(new
@@ -212,7 +230,10 @@ public sealed class TabletEventStream(
         }
         using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _shutdownCts.Token);
         var streamToken = streamCts.Token;
-        await context.Response.StartAsync(streamToken);
+        // RN aborts a pending connection after 6s. Flush an SSE comment immediately,
+        // even at an idle table where the first heartbeat is 15s away.
+        await context.Response.WriteAsync(": connected\n\n", streamToken);
+        await context.Response.Body.FlushAsync(streamToken);
         Task? heartbeat = null;
         CancellationTokenSource? heartbeatCts = null;
         var cancelledTask = Task.Delay(Timeout.Infinite, streamToken);

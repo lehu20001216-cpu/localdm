@@ -156,7 +156,8 @@ public sealed class HostDirector
         Action<string>? onAccumulatedText,
         CancellationToken cancellationToken = default,
         string? modelProvider = null, string? reasoningEffort = null,
-        Action<SentencePlaybackProgress>? onSentencePlaybackStarted = null)
+        Action<SentencePlaybackProgress>? onSentencePlaybackStarted = null,
+        Func<string, Task>? onTextCompleted = null)
     {
         var timing = new TurnTimingRecorder();
         var status = "error";
@@ -246,6 +247,13 @@ public sealed class HostDirector
             }
 
             var trailingSentences = splitter.FlushSentences();
+            // Commit the completed reply before waiting for playback. A follow-up may
+            // interrupt audio, but must not cancel or duplicate the completed text.
+            if (onTextCompleted is not null)
+            {
+                await onTextCompleted(text);
+                linked.Token.ThrowIfCancellationRequested();
+            }
             if (ttsStream is null)
             {
                 TrySetStateIfLive(context.RequestId, SpeechState.Idle);

@@ -186,7 +186,7 @@ export function TalkScreen({
     if (isNearBottomRef.current) {
       scrollRef.current?.scrollToEnd({ animated: true });
     }
-  }, [app.messages.length]);
+  }, [app.messages.length, app.streamingPublicMessage?.text]);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
@@ -280,6 +280,7 @@ export function TalkScreen({
       <View style={[styles.mainWrap, hasPrivateSubmissions ? backDimStyle : null]}>
         <TalkMessageList
           messages={app.messages}
+          streamingMessage={app.streamingPublicMessage}
           latestFlowSequence={latestFlowSequence}
           isPortrait={isPortrait}
           reducedMotion={reducedMotion}
@@ -422,6 +423,7 @@ export function TalkScreen({
 
 const TalkMessageList = React.memo(function TalkMessageList({
   messages,
+  streamingMessage,
   latestFlowSequence,
   isPortrait,
   reducedMotion,
@@ -432,6 +434,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
   onOpenCards,
 }: {
   messages: readonly PublicMessage[];
+  streamingMessage: { messageId: string; text: string } | null;
   latestFlowSequence: number | null;
   isPortrait: boolean;
   reducedMotion: boolean;
@@ -475,6 +478,26 @@ const TalkMessageList = React.memo(function TalkMessageList({
   const hasFlatList =
     typeof FlatList === 'function' || (typeof FlatList === 'object' && FlatList !== null);
 
+  const streamingRow = useMemo(
+    () =>
+      streamingMessage ? (
+        <MessageRow
+          message={{
+            sequence: 0,
+            author: 'Host',
+            kind: 'HostReply',
+            text: streamingMessage.text,
+            createdAt: new Date(0),
+          }}
+          isLatestFlow={false}
+          isPortrait={isPortrait}
+          reducedMotion={reducedMotion}
+          onOpenCards={onOpenCards}
+        />
+      ) : null,
+    [isPortrait, onOpenCards, reducedMotion, streamingMessage],
+  );
+
   if (hasFlatList) {
     return (
       <FlatList
@@ -493,6 +516,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={<View style={{ flex: 1 }} />}
+        ListFooterComponent={streamingRow ?? undefined}
       />
     );
   }
@@ -518,6 +542,7 @@ const TalkMessageList = React.memo(function TalkMessageList({
           onOpenCards={onOpenCards}
         />
       ))}
+      {streamingRow}
     </ScrollView>
   );
 });

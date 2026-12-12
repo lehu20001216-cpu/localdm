@@ -300,7 +300,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         };
 
         // Stop clears IsBusy before a gateway that ignores cancellation returns; generation checks protect the newer turn.
-        SendCommand = new RelayCommand(SendAsync, () => !IsBusy, allowReentry: true);
+        SendCommand = new RelayCommand(SendAsync, () => !IsBusy || CanInterruptNarration, allowReentry: true);
         StopCommand = new RelayCommand(StopAsync, () => IsBusy, allowReentry: true);
         OpeningSpeechCommand = new RelayCommand(
             OpeningSpeechAsync,
@@ -1735,9 +1735,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             await _conversationSaveGate.WaitAsync();
             try
             {
-                _conversationSessionId = null; // 同一个存档 id：不清掉的话屏幕上还留着上一局的对话
-                _conversation = new DmConversation();
                 await store.DeleteSessionAsync(SessionIds.For(package), CancellationToken.None);
+                _conversationSessionId = null; // 删除成功后再清空：同本新局会复用存档 id。
+                _conversation = new DmConversation();
                 StopCountdown();
             }
             finally
@@ -1962,9 +1962,25 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     // ===== 一次提问：玩家说 → 主持回 =====
 
+    private void InterruptNarrationForFollowup()
+    {
+        if (CanInterruptNarration)
+        {
+            _generation++;
+            _director.Stop();
+            _speakingMessage?.SetSpeech(ChatSpeechState.Stopped, "已停止朗读");
+            SetSpeakingMessage(null);
+            IsSpeaking = false;
+            CurrentSpeechSentence = null;
+            SpeechState = SpeechState.Cancelled;
+            _session.SetNarrationBusy(false);
+            Activity.Reset("就绪", PhaseDetail());
+        }
+    }
+
     public async Task SendAsync()
     {
-        if (IsBusy)
+        if (IsBusy && !CanInterruptNarration)
         {
             return;
         }
@@ -1976,6 +1992,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         CancelProactiveAndYield();
+        InterruptNarrationForFollowup();
 
         // 整句输入「压缩上下文」等同点那个按钮：这句话不进对话记忆，也不发给模型。
         if (_router.Route(text).Kind == HostIntentKind.Compact)
@@ -1997,23 +2014,11 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         if (string.IsNullOrWhiteSpace(text)) return;
         CancelProactiveAndYield();
         if (IsGenerating || IsListening || _dictationBusy || _session.Session is null) return;
-        if (CanInterruptNarration)
-        {
-            _generation++;
-            _tts?.Stop();
-            IsSpeaking = false;
-            CurrentSpeechSentence = null;
-            SpeechState = SpeechState.Cancelled;
-            _session.SetNarrationBusy(false);
-            Activity.Reset("就绪", PhaseDetail());
-        }
-        else if (IsBusy)
-        {
-            return;
-        }
+        if (IsBusy && !CanInterruptNarration) return;
         if (!ModelCatalog.TryResolveSelection(modelId, null, out var provider))
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "所选模型无效。");
         ModelCatalog.ValidateReasoningEffort(modelId, effort);
+        InterruptNarrationForFollowup();
         var settings = _settingsProvider() with { ModelId = ModelCatalog.Canonicalize(modelId), ModelProvider = provider.ToString() };
         text = text.Trim();
         InputText = string.Empty;
@@ -4784,6 +4789,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         Activity.Begin(ActivityKind.Thinking, thinkingTitle, pipeline, PhaseDetail());
         _session.SetNarrationBusy(true);
         ChatMessage? streamingMessage = null;
+        long lastStreamPushTick = 0;
         var uiDispatcher = System.Windows.Application.Current?.Dispatcher;
         try
         {
@@ -4823,10 +4829,18 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                             IsSpeaking = true;
                             SpeechState = SpeechState.Speaking;
                         }
+                        lastStreamPushTick = Environment.TickCount64;
+                        EmitPublicStream(streamingMessage.Id, preview, done: false);
                     }
                     else
                     {
                         streamingMessage.UpdateStreamingText(preview);
+                        var nowTick = Environment.TickCount64;
+                        if (nowTick - lastStreamPushTick >= 120)
+                        {
+                            lastStreamPushTick = nowTick;
+                            EmitPublicStream(streamingMessage.Id, preview, done: false);
+                        }
                     }
                 }
 
@@ -4854,6 +4868,142 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     }
                 });
             }
+            ChatMessage? committed = null;
+            async Task CommitReplyAsync(string fullText)
+            {
+                if (token != _generation) return;
+                var extraction = HostReplyProtocol.Extract(fullText);
+                if (extraction.ProgressUpdates.Count > 0
+                    && _session.Package is { } activePackage
+                    && _session.Session is { } activeSession)
+                {
+                    await PersistCheckpointProgressUpdatesAsync(activePackage, activeSession, extraction.ProgressUpdates);
+                    if (token != _generation)
+                    {
+                        return;
+                    }
+                }
+
+                var shown = StreamingSentenceSplitter.StripControlTags(extraction.Text);
+                var proposal = extraction.Proposal;
+                var hadProposalLine = extraction.HadProposalLine;
+                if (string.IsNullOrWhiteSpace(shown) && proposal is null && extraction.Blocks.Count == 0 && extraction.HadProtocolLine)
+                {
+                    OfferProposal(null, hadProposalLine);
+                    if (streamingMessage is not null)
+                    {
+                        EmitPublicStream(streamingMessage.Id, string.Empty, done: true);
+                        Messages.Remove(streamingMessage);
+                    }
+                    return;
+                }
+
+                var reply = string.IsNullOrWhiteSpace(shown)
+                    ? (proposal is not null ? "好的，请在电脑上确认。" : "请查看以下线索。")
+                    : shown;
+                var tabletContent = EffectiveTabletContent(_session.Package);
+                var proposalAccepted = false;
+                if (proposal is { Kind: HostProposalKind.SendPrivateCue or HostProposalKind.SendPrivateClue }
+                    && _session.Package is { } propPackage
+                    && _session.Session is { } propSession)
+                {
+                    var decision = PrivateDispatchGuard.Evaluate(
+                        propPackage,
+                        propSession,
+                        HostAutonomyMode,
+                        proposal,
+                        whisperRoleId: null,
+                        tabletContent?.Cards,
+                        tabletContent is null ? null : tabletContent.GetCardRecipientRoleId,
+                        HasCardGrant);
+                    if (decision.Allowed)
+                    {
+                        if (proposal.Kind == HostProposalKind.SendPrivateCue && proposal.CueId is { } autoCueId)
+                        {
+                            _ = SendPrivateAudioCueSafeAsync(autoCueId);
+                        }
+                        else if (proposal.Kind == HostProposalKind.SendPrivateClue
+                            && proposal.CardId is { } autoCardId
+                            && proposal.RoleId is { } autoRoleId)
+                        {
+                            _ = SendPrivateClueSafeAsync(autoRoleId, autoCardId);
+                        }
+
+                        OfferProposal(null, hadProposalLine);
+                    }
+                    else
+                    {
+                        OfferProposal(null, hadProposalLine);
+                    }
+                }
+                else
+                {
+                    proposalAccepted = OfferProposal(proposal, hadProposalLine);
+                }
+
+                var rawRichBlocks = new List<ChatMessageBlock>(extraction.Blocks);
+                if (proposal is not null && proposalAccepted)
+                {
+                    rawRichBlocks.Add(HostReplyProtocol.ToActionCardBlock(proposal));
+                }
+
+                var blocks = tabletContent is null
+                    ? null
+                    : ChatBlockSanitizer.BuildMessageBlocks(
+                        reply,
+                        rawRichBlocks,
+                        new ChatBlockSanitizationContext
+                        {
+                            Content = tabletContent,
+                            Package = _session.Package,
+                            Session = _session.Session,
+                            IsPrivate = false,
+                            HasCardGrant = HasCardGrant,
+                        });
+
+                ChatMessage message;
+                if (streamingMessage is not null)
+                {
+                    streamingMessage.UpdateStreamingText(reply);
+                    streamingMessage.Blocks = blocks;
+                    streamingMessage.ReplayCommand = new RelayCommand(
+                        () => ReplayMessageAsync(streamingMessage),
+                        () => !IsBusy && streamingMessage.CanReplay,
+                        allowReentry: true);
+                    RefreshTabletHostActionsSnapshot();
+                    PublishPublicMessage(streamingMessage);
+                    MessageAppended?.Invoke(this, streamingMessage);
+                    message = streamingMessage;
+                }
+                else
+                {
+                    message = AppendHost(reply, blocks: blocks);
+                }
+
+                committed = message;
+                _conversation.AppendUser(memoryUserText);
+                _conversation.AppendAssistant(reply, _director.LastUsage);
+                RefreshContextUsage();
+                await SaveConversationAsync(token);
+
+                if (token != _generation)
+                {
+                    return;
+                }
+
+                if (onReplyPersisted is not null)
+                {
+                    await onReplyPersisted();
+                    if (token != _generation)
+                    {
+                        return;
+                    }
+                }
+
+                // 只有完整回合已经保存，才可打断剩余播音。
+                if (IsSpeaking) IsGenerating = false;
+            }
+
             var streamResult = await _director.StreamGenerateAndSpeakAsync(
                 settings.ModelId!,
                 messages,
@@ -4861,13 +5011,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 voiceId,
                 OnAccumulated,
                 CancellationToken.None, modelProvider: settings.ModelProvider, reasoningEffort: reasoningEffort,
-                onSentencePlaybackStarted: OnSentencePlaybackStarted);
+                onSentencePlaybackStarted: OnSentencePlaybackStarted,
+                onTextCompleted: CommitReplyAsync);
 
             // 已经被停止：晚到的回复不上屏，也不朗读，移除未提交的流式气泡。
             if (token != _generation || streamResult.Late)
             {
-                if (streamingMessage is not null)
+                if (committed is null && streamingMessage is not null)
                 {
+                    EmitPublicStream(streamingMessage.Id, string.Empty, done: true);
                     Messages.Remove(streamingMessage);
                 }
                 return;
@@ -4875,8 +5027,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             if (streamResult.FullText is null)
             {
-                if (streamingMessage is not null)
+                if (committed is null && streamingMessage is not null)
                 {
+                    EmitPublicStream(streamingMessage.Id, string.Empty, done: true);
                     Messages.Remove(streamingMessage);
                 }
                 var reason = streamResult.PublicReason;
@@ -4887,136 +5040,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var extraction = HostReplyProtocol.Extract(streamResult.FullText);
-            if (extraction.ProgressUpdates.Count > 0
-                && _session.Package is { } activePackage
-                && _session.Session is { } activeSession)
-            {
-                await PersistCheckpointProgressUpdatesAsync(activePackage, activeSession, extraction.ProgressUpdates);
-                if (token != _generation)
-                {
-                    return;
-                }
-            }
-
-            var shown = StreamingSentenceSplitter.StripControlTags(extraction.Text);
-            var proposal = extraction.Proposal;
-            var hadProposalLine = extraction.HadProposalLine;
-            if (string.IsNullOrWhiteSpace(shown) && proposal is null && extraction.Blocks.Count == 0 && extraction.HadProtocolLine)
-            {
-                OfferProposal(null, hadProposalLine);
-                if (streamingMessage is not null)
-                {
-                    Messages.Remove(streamingMessage);
-                }
-                return;
-            }
-
-            var reply = string.IsNullOrWhiteSpace(shown)
-                ? (proposal is not null ? "好的，请在电脑上确认。" : "请查看以下线索。")
-                : shown;
-            var tabletContent = EffectiveTabletContent(_session.Package);
-            var proposalAccepted = false;
-            if (proposal is { Kind: HostProposalKind.SendPrivateCue or HostProposalKind.SendPrivateClue }
-                && _session.Package is { } propPackage
-                && _session.Session is { } propSession)
-            {
-                var decision = PrivateDispatchGuard.Evaluate(
-                    propPackage,
-                    propSession,
-                    HostAutonomyMode,
-                    proposal,
-                    whisperRoleId: null,
-                    tabletContent?.Cards,
-                    tabletContent is null ? null : tabletContent.GetCardRecipientRoleId,
-                    HasCardGrant);
-                if (decision.Allowed)
-                {
-                    if (proposal.Kind == HostProposalKind.SendPrivateCue && proposal.CueId is { } autoCueId)
-                    {
-                        _ = SendPrivateAudioCueSafeAsync(autoCueId);
-                    }
-                    else if (proposal.Kind == HostProposalKind.SendPrivateClue
-                        && proposal.CardId is { } autoCardId
-                        && proposal.RoleId is { } autoRoleId)
-                    {
-                        _ = SendPrivateClueSafeAsync(autoRoleId, autoCardId);
-                    }
-
-                    OfferProposal(null, hadProposalLine);
-                }
-                else
-                {
-                    OfferProposal(null, hadProposalLine);
-                }
-            }
-            else
-            {
-                proposalAccepted = OfferProposal(proposal, hadProposalLine);
-            }
-
-            var rawRichBlocks = new List<ChatMessageBlock>(extraction.Blocks);
-            if (proposal is not null && proposalAccepted)
-            {
-                rawRichBlocks.Add(HostReplyProtocol.ToActionCardBlock(proposal));
-            }
-
-            var blocks = tabletContent is null
-                ? null
-                : ChatBlockSanitizer.BuildMessageBlocks(
-                    reply,
-                    rawRichBlocks,
-                    new ChatBlockSanitizationContext
-                    {
-                        Content = tabletContent,
-                        Package = _session.Package,
-                        Session = _session.Session,
-                        IsPrivate = false,
-                        HasCardGrant = HasCardGrant,
-                    });
-
-            ChatMessage message;
-            if (streamingMessage is not null)
-            {
-                streamingMessage.UpdateStreamingText(reply);
-                streamingMessage.Blocks = blocks;
-                streamingMessage.ReplayCommand = new RelayCommand(
-                    () => ReplayMessageAsync(streamingMessage),
-                    () => !IsBusy && streamingMessage.CanReplay,
-                    allowReentry: true);
-                RefreshTabletHostActionsSnapshot();
-                PublishPublicMessage(streamingMessage);
-                MessageAppended?.Invoke(this, streamingMessage);
-                message = streamingMessage;
-            }
-            else
-            {
-                message = AppendHost(reply, blocks: blocks);
-            }
-
-            // 请求成功了才写进本局记忆：失败或被停止时这句话不进记忆，玩家可以重发。
-            _conversation.AppendUser(memoryUserText);
-            _conversation.AppendAssistant(reply, _director.LastUsage);
-            RefreshContextUsage();
-            await SaveConversationAsync(token);
-
-            if (token != _generation)
-            {
-                return;
-            }
-
-            if (onReplyPersisted is not null)
-            {
-                await onReplyPersisted();
-                if (token != _generation)
-                {
-                    return;
-                }
-            }
-
+            if (committed is null) return;
             if (!settings.AutoRead)
             {
-                message.SetSpeech(ChatSpeechState.Ready, "自动朗读已关闭，可点重播。");
+                committed.SetSpeech(ChatSpeechState.Ready, "自动朗读已关闭，可点重播。");
                 SpeechState = SpeechState.Idle;
                 Activity.Complete("文字已生成");
                 return;
@@ -5025,13 +5052,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             IsGenerating = false;
             if (streamResult.Spoken)
             {
-                message.SetSpeech(ChatSpeechState.Spoken, "已朗读");
+                committed.SetSpeech(ChatSpeechState.Spoken, "已朗读");
                 SpeechState = SpeechState.Idle;
                 Activity.Complete("已朗读");
             }
             else
             {
-                message.SetSpeech(ChatSpeechState.Failed, streamResult.SpeechFailureReason ?? "朗读失败，文字已保留。");
+                committed.SetSpeech(ChatSpeechState.Failed, streamResult.SpeechFailureReason ?? "朗读失败，文字已保留。");
                 SpeechState = SpeechState.Error;
                 Activity.Fail("朗读没有完成", streamResult.SpeechFailureReason ?? "文字已保留，可稍后重播。");
             }
@@ -5700,6 +5727,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     /// <summary>一条公开消息真的落盘之后触发：网页据此通知平板刷新。</summary>
     public event EventHandler<PublicMessage>? PublicMessageCommitted;
+
+    /// <summary>主持回复流式出字期间触发：平板据此实时同步预览文字。</summary>
+    public event EventHandler<PublicStreamUpdate>? PublicStreamUpdated;
+
+    public sealed record PublicStreamUpdate(string SessionId, string MessageId, string Text, bool Done);
+
+    private void EmitPublicStream(string messageId, string text, bool done)
+    {
+        var sessionId = _conversationSessionId;
+        if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(messageId))
+        {
+            return;
+        }
+        PublicStreamUpdated?.Invoke(this, new PublicStreamUpdate(sessionId, messageId, text, done));
+    }
 
     private void OnPublicFeedFailed(object? sender, string reason)
     {

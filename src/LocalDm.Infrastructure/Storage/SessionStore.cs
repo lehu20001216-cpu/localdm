@@ -562,7 +562,13 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             await using var connection = await OpenAsync(cancellationToken);
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var table in new[] { "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "checkpoint_progress", "public_messages", "private_messages", "dm_conversations", "events", "operation_receipts", "epistemic_ledger", "sessions" })
+            // 逐票记录也引用 sessions；同本重开会复用 session_id，必须在同一事务先清掉旧票。
+            foreach (var table in new[]
+            {
+                "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "tablet_vote_ballots",
+                "checkpoint_progress", "public_messages", "private_messages", "dm_conversations",
+                "events", "operation_receipts", "epistemic_ledger", "sessions",
+            })
             {
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;

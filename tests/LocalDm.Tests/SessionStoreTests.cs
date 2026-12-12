@@ -179,6 +179,28 @@ public sealed class SessionStoreTests : IDisposable
         Assert.Equal(new long[] { 10, 11 }, incremental.Select(m => m.Sequence));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    public async Task Restart_removes_only_the_current_sessions_tablet_ballots(int count)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = NewStore();
+        await store.InitializeAsync(ct);
+        foreach (var id in new[] { "s1", "s2" })
+        {
+            await store.SaveSessionAsync(NewSession(id), ct);
+            for (var i = 0; i < count; i++)
+                await store.RecordTabletVoteBallotAsync(new TabletVoteBallot(
+                    id, "round", "vote", $"voter-{i}", "target", $"op-{i}"), ct);
+        }
+
+        await store.DeleteSessionAsync("s1", ct);
+        await store.SaveSessionAsync(NewSession("s1"), ct);
+        Assert.Empty(await store.ReadTabletVoteBallotsAsync("s1", "round", ct));
+        Assert.Equal(count, (await store.ReadTabletVoteBallotsAsync("s2", "round", ct)).Count);
+    }
+
     [Fact]
     public async Task Deleting_a_session_removes_its_progress_and_conversation_but_not_other_sessions()
     {

@@ -153,6 +153,7 @@ export type ChatMessageBlock =
   | AudioClipChatBlock;
 
 export interface PublicMessage {
+  messageId?: string;
   sequence: number;
   author: string; // 'Host' | 'Player' | 'System'
   kind: string; // 'HostReply' | 'PlayerSpeech' | 'FlowEvent'
@@ -530,6 +531,7 @@ export function parsePublicMessage(j: Record<string, unknown>): PublicMessage {
       : undefined;
   return {
     sequence: typeof j.sequence === 'number' ? Math.trunc(j.sequence) : 0,
+    ...(typeof j.messageId === 'string' ? { messageId: j.messageId } : {}),
     author: String(j.author ?? 'System'),
     kind: String(j.kind ?? 'FlowEvent'),
     text: String(j.text ?? ''),

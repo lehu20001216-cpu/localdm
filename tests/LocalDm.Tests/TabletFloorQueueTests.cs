@@ -212,6 +212,34 @@ public sealed class TabletFloorQueueTests
     }
 
     [Fact]
+    public async Task Idle_stream_flushes_a_comment_before_the_tablet_connect_timeout()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("tablet-idle-");
+        try
+        {
+            await using var app = TabletWebHost.Create(new FakeTabletContent(), new EmptyPublicFeedSource(),
+                ["--urls", TabletTestEndpoint.ListenUrl], root.FullName);
+            var port = await TabletTestEndpoint.StartAsync(app, ct);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            client.DefaultRequestHeaders.Add("X-LocalDm-Device", "idle-stream-device-123456789");
+            var role = app.Services.GetRequiredService<TabletSpikeState>().Roles[0];
+            (await client.PostAsync($"/tablet/claim?roleId={Uri.EscapeDataString(role.RoleId)}", null, ct))
+                .EnsureSuccessStatusCode();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            using var response = await client.GetAsync("/tablet/events", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+            Assert.Equal(": connected", await reader.ReadLineAsync(timeout.Token));
+            Assert.Equal("", await reader.ReadLineAsync(timeout.Token));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Floor_endpoint_requires_admin_for_skip_and_stream_replays_changes()
     {
         var ct = TestContext.Current.CancellationToken;

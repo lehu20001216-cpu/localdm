@@ -132,13 +132,14 @@ public interface ITtsStreamSession : IAsyncDisposable
 
 internal sealed class FallbackTtsStreamSession(ITtsService tts, string? voiceId) : ITtsStreamSession
 {
-    private readonly List<string> _pending = [];
+    private readonly CancellationTokenSource _abort = new();
+    private Task _playback = Task.CompletedTask;
     private int _seq;
 
     public Task EnqueueSentenceAsync(string rawText, CancellationToken cancellationToken) =>
         EnqueueSentenceAsync(rawText, voiceId, cancellationToken);
 
-    public async Task EnqueueSentenceAsync(
+    public Task EnqueueSentenceAsync(
         string rawText,
         string? sentenceVoiceId,
         CancellationToken cancellationToken,
@@ -146,10 +147,9 @@ internal sealed class FallbackTtsStreamSession(ITtsService tts, string? voiceId)
     {
         if (string.IsNullOrWhiteSpace(rawText))
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        _pending.Add(rawText);
         var seq = Interlocked.Increment(ref _seq);
         var item = new SpeechItem
         {
@@ -158,13 +158,34 @@ internal sealed class FallbackTtsStreamSession(ITtsService tts, string? voiceId)
             GenerationId = $"gen-{seq}",
             SafeText = rawText,
         };
-        onPlaybackStarted?.Invoke();
-        await tts.SpeakAsync(item, sentenceVoiceId ?? voiceId, cancellationToken);
+        // Match the native stream contract: enqueue in order, drain only at CompleteAsync.
+        _playback = PlayAfterAsync(_playback);
+        return Task.CompletedTask;
+
+        async Task PlayAfterAsync(Task previous)
+        {
+            await previous;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _abort.Token);
+            linked.Token.ThrowIfCancellationRequested();
+            onPlaybackStarted?.Invoke();
+            await tts.SpeakAsync(item, sentenceVoiceId ?? voiceId, linked.Token);
+        }
     }
 
-    public Task CompleteAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task CompleteAsync(CancellationToken cancellationToken) => _playback;
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public async ValueTask DisposeAsync()
+    {
+        // A failed model stream can exit before CompleteAsync. Do not speak queued sentences afterwards.
+        try
+        {
+            if (!_playback.IsCompleted) _abort.Cancel();
+            await _playback;
+        }
+        catch (OperationCanceledException) { }
+        catch (DomainRuleException) { } // CompleteAsync reports playback errors to the director.
+        finally { _abort.Dispose(); }
+    }
 }
 
 /// <summary>

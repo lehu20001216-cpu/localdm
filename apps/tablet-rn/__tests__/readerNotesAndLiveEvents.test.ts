@@ -158,4 +158,83 @@ describe('ReaderNotes 笔记隔离与 LiveEvents 事件流', () => {
     expect(events).toBeGreaterThanOrEqual(2);
     expect(seenLastId).toBe('42');
   });
+
+  test('late completion, persisted reply and replay of A leave preview B intact', () => {
+    const { AppState } = require('../src/data/appState') as typeof import('../src/data/appState');
+    const app = new AppState();
+    app.stage = 'inGame';
+    const emit = (type: string, data: object) =>
+      app['onLiveEvent']({ type, data: JSON.stringify({ type, ...data }) });
+    emit('public_stream', { messageId: 'A', text: 'first' });
+    emit('public_stream', { messageId: 'B', text: 'second' });
+    emit('public_stream', { messageId: 'A', done: true });
+    expect(app.streamingPublicMessage?.messageId).toBe('B');
+    emit('public_message', { message: { sequence: 1, messageId: 'A', kind: 'HostReply', text: 'first' } });
+    expect(app.streamingPublicMessage?.messageId).toBe('B');
+    emit('public_stream', { messageId: 'A', text: 'old' });
+    expect(app.streamingPublicMessage?.messageId).toBe('B');
+    emit('public_stream', { messageId: 'B', done: true });
+    emit('public_stream', { messageId: 'B', text: 'replay' });
+    expect(app.streamingPublicMessage).toBeNull();
+  });
+
+  test('AppState handles public_stream updates and clears on done or public_message', () => {
+    const { AppState } = require('../src/data/appState') as typeof import('../src/data/appState');
+    const app = new AppState();
+    app.stage = 'inGame';
+    const onLiveEvent = (app as unknown as { onLiveEvent: (e?: { type: string; data: string }) => void }).onLiveEvent;
+
+    onLiveEvent({
+      type: 'public_stream',
+      data: JSON.stringify({
+        type: 'public_stream',
+        messageId: 'm-1',
+        text: '主持人正在说前半句',
+        done: false,
+      }),
+    });
+    expect(app.streamingPublicMessage).toEqual({
+      messageId: 'm-1',
+      text: '主持人正在说前半句',
+    });
+
+    onLiveEvent({
+      type: 'public_stream',
+      data: JSON.stringify({
+        type: 'public_stream',
+        messageId: 'm-1',
+        text: '',
+        done: true,
+      }),
+    });
+    expect(app.streamingPublicMessage).toBeNull();
+
+    onLiveEvent({
+      type: 'public_stream',
+      data: JSON.stringify({
+        type: 'public_stream',
+        messageId: 'm-2',
+        text: '流式草稿',
+        done: false,
+      }),
+    });
+    expect(app.streamingPublicMessage?.text).toBe('流式草稿');
+
+    onLiveEvent({
+      type: 'public_message',
+      data: JSON.stringify({
+        type: 'public_message',
+        message: {
+          sequence: 10,
+          messageId: 'm-2',
+          author: 'Host',
+          kind: 'HostReply',
+          text: '最终落盘内容',
+          createdAt: '2026-12-11T20:00:00.000Z',
+        },
+      }),
+    });
+    expect(app.streamingPublicMessage).toBeNull();
+    expect(app.messages.some((m) => m.sequence === 10 && m.text === '最终落盘内容')).toBe(true);
+  });
 });
