@@ -33,6 +33,8 @@ import { RoleSheet } from '../components/RoleSheet';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { SideDrawer, toggleDrawerTab, setDrawerTab } from '../components/SideDrawer';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { readerDrawerWidth } from '../utils/readerLayout';
+import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardThumbImageSource, pageImageSource } from '../data/pageImages';
@@ -326,10 +328,9 @@ export function Shell() {
     drawerOpenSV.value = drawerOpen ? 1 : 0;
   }, [drawerOpen, drawerOpenSV]);
 
-  const shellStageScale = Math.min(winW / 1180, winH / 820);
   const drawerShiftTarget =
     drawerOpen && winW >= 960
-      ? -Math.round((app.scratchPanelOpen ? 260 : 215) * shellStageScale)
+      ? -Math.round(readerDrawerWidth(winW, app.scratchPanelFraction, app.scratchPanelOpen ? 'draft' : 'note') / 2)
       : 0;
   const drawerShiftX = useSharedValue(drawerShiftTarget);
   useEffect(() => {
@@ -836,13 +837,15 @@ export function Shell() {
               active={app.readerJumpOpen}
               onPress={() => app.setReaderJumpOpen(!app.readerJumpOpen)}
             />
-            <ToolButton
+            {Platform.OS !== 'ios' || isNativePencilKitAvailable() ? <ToolButton
               icon="pen"
               label="手写批注"
               testID="tool-pen-btn"
-              active={app.readerPenOpen}
-              onPress={() => app.setReaderPenOpen(!app.readerPenOpen)}
-            />
+              active={Platform.OS === 'ios' ? app.pencilToolPickerVisible : app.readerPenOpen}
+              onPress={() => Platform.OS === 'ios'
+                ? app.setPencilToolPickerVisible(!app.pencilToolPickerVisible)
+                : app.setReaderPenOpen(!app.readerPenOpen)}
+            /> : null}
           </>
         ) : !drawerOpen && activeSection === 'book' ? (
           <>

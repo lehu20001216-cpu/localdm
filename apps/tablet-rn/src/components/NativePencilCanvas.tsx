@@ -1,16 +1,18 @@
 import { requireNativeViewManager } from 'expo-modules-core';
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { ExpoImageSource } from '../data/fakeAssets';
 import { computeContainedPageRect, DEFAULT_PAGE_ASPECT } from '../data/inkGeometry';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import type { DraftPaperStyle, NightMode } from '../data/models';
-import type { InkStroke } from '../data/readerNotes';
+import type { InkStroke, ReaderNotes } from '../data/readerNotes';
 import { useTheme } from '../theme/ThemeContext';
 import { NightFilterImage } from './NightFilterImage';
 import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
+
+const noSubscription = () => () => {};
 
 let NativePencilView: React.ComponentType<Record<string, unknown>> | null = null;
 if (Platform.OS === 'ios' && isNativePencilKitAvailable()) {
@@ -46,6 +48,8 @@ export interface NativePencilCanvasProps {
   placeholderSource?: ExpoImageSource | null;
   fallbackStrokes?: readonly InkStroke[];
   fallbackDraftStroke?: InkStroke | null;
+  inkNotes?: ReaderNotes;
+  inkPage?: number;
   onReady?: () => void;
   onZoomChanged?: (zoomed: boolean) => void;
   onTap?: () => void;
@@ -85,6 +89,8 @@ export function NativePencilCanvas({
   placeholderSource,
   fallbackStrokes = [],
   fallbackDraftStroke = null,
+  inkNotes,
+  inkPage,
   onReady,
   onZoomChanged,
   onTap,
@@ -93,6 +99,10 @@ export function NativePencilCanvas({
   onDismissDragUpdate,
   onDismissDragEnd,
 }: NativePencilCanvasProps) {
+  const draft = useSyncExternalStore(
+    NativePencilView ? noSubscription : inkNotes?.subscribeDraft ?? noSubscription,
+    () => inkNotes && inkPage !== undefined ? inkNotes.draftFor(inkPage) : fallbackDraftStroke,
+  );
   const palette = useTheme();
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
@@ -154,7 +164,7 @@ export function NativePencilCanvas({
   }
 
   // Fallback：Expo Go / Web / Android
-  const strokes = fallbackDraftStroke ? [...fallbackStrokes, fallbackDraftStroke] : fallbackStrokes;
+  const strokes = draft ? [...fallbackStrokes, draft] : fallbackStrokes;
   const eraseCut = Math.min(100, Math.round(eraseProgress * 116));
   const eraseMaskStyle =
     Platform.OS === 'web' && eraseProgress > 0

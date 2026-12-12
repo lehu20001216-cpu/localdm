@@ -96,7 +96,7 @@ function rubber(dx: number, canPrev: boolean, canNext: boolean) {
 
 const THUMB_W = 76;
 const THUMB_H = 52;
-const WALL_SPRING = { damping: 20, stiffness: 180, mass: 1 };
+const WALL_SPRING = { damping: 27, stiffness: 340, mass: 0.85 };
 let cachedCardLayout: 'grid' | 'wall' | null = null;
 
 function measureRect(node: ViewRef | null | undefined): Promise<Rect | null> {
@@ -177,6 +177,8 @@ export function CardsScreen() {
     }));
   }, [allOrdered]);
 
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  useAndroidBack(60, groupsOpen, () => { setGroupsOpen(false); return true; });
   const [activeGroup, setActiveGroup] = useState<string>('ALL');
   const visibleCards = useMemo(() => {
     const base =
@@ -285,11 +287,11 @@ export function CardsScreen() {
       if (value !== previous) runOnJS(setRenderCenter)(value);
     },
   );
-  const baseCardH = isPortrait ? 386 : 330;
-  const cardH = stageSize.h > 0 ? Math.min(baseCardH, Math.max(220, stageSize.h - 68)) : baseCardH;
-  const maxStripW = Math.max(240, window.width - sidePad * 2);
+  const baseCardH = isPortrait ? 500 : 442;
+  const cardH = stageSize.h > 0 ? Math.min(baseCardH, Math.max(140, stageSize.h - 64)) : baseCardH;
+  const maxStripW = Math.min(620, Math.max(240, window.width - sidePad * 2));
   const sideScale = isPortrait ? WALL_SIDE_SCALE_PORTRAIT : WALL_SIDE_SCALE;
-  const cardGap = WALL_CARD_GAP;
+  const cardGap = WALL_CARD_GAP + 16;
   const wallLayout = useMemo(
     () => computeWallLayout(visibleCards, cardH, stageSize.w, sideScale, cardGap),
     [visibleCards, cardH, stageSize.w, sideScale, cardGap],
@@ -461,13 +463,13 @@ export function CardsScreen() {
   const wallWidths = wallLayout.w;
   const startPos = useSharedValue(0);
   const swipeWall = Gesture.Pan()
-    .activeOffsetX([-16, 16])
+    .activeOffsetX([-7, 7])
     .failOffsetY([-24, 24])
-    .onBegin(() => {
+    .onStart(() => {
       startPos.value = position.value;
     })
     .onFinalize((_e, success) => {
-      if (!success) position.value = withSpring(Math.round(startPos.value), WALL_SPRING);
+      if (!success) position.value = withSpring(Math.max(0, Math.min(lastIdx, Math.round(position.value))), WALL_SPRING);
     })
     .onUpdate((e) => {
       const from = Math.max(0, Math.min(lastIdx, Math.round(startPos.value)));
@@ -484,9 +486,8 @@ export function CardsScreen() {
       const wf = wallWidths[from] ?? 400;
       const wt = wallWidths[nextIdx] ?? wf;
       const step = Math.max(120, wf / 2 + cardGap + (sideScale * wt) / 2);
-      const moved = startPos.value - e.translationX / step - from;
-      const dir = e.velocityX < -500 ? 1 : e.velocityX > 500 ? -1 : moved > 0.3 ? 1 : moved < -0.3 ? -1 : 0;
-      const target = Math.max(0, Math.min(lastIdx, from + dir));
+      const projected = position.value - Math.max(-0.65, Math.min(0.65, e.velocityX * 0.16 / step));
+      const target = Math.max(0, Math.min(lastIdx, Math.round(projected)));
       runOnJS(commitIndex)(target);
       position.value = withSpring(target, WALL_SPRING);
     });
@@ -626,17 +627,32 @@ export function CardsScreen() {
         ]}
         pointerEvents={searchOpen ? 'none' : 'auto'}
       >
-        <FilterBar
-          activeGroup={activeGroup}
-          availableTotal={availableTotal}
-          groups={groups}
-          reducedMotion={reducedMotion}
-          onSelect={(groupName, firstCardId) => {
-            playSfx('tap');
-            setActiveGroup(groupName);
-            if (firstCardId) setSelectedId(firstCardId);
-          }}
-        />
+        <GlassSurface borderRadius={22} style={styles.filtersGlass}>
+          <Pressable
+            testID="cards-filter-ALL"
+            accessibilityRole="button"
+            accessibilityLabel={`全部 ${availableTotal} 张`}
+            accessibilityState={{ selected: activeGroup === 'ALL' }}
+            onPress={() => setActiveGroup('ALL')}
+            style={[styles.filterBtn, activeGroup === 'ALL' && { backgroundColor: palette.inkFaint }]}
+          >
+            <Text style={{ color: palette.ink }}>全部</Text>
+            <RollingCount count={availableTotal} active={activeGroup === 'ALL'} reducedMotion={reducedMotion} />
+          </Pressable>
+          <Pressable
+            testID="cards-groups"
+            accessibilityRole="button"
+            accessibilityLabel="选择线索分类"
+            accessibilityState={{ expanded: groupsOpen }}
+            onPress={() => setGroupsOpen(true)}
+            style={[styles.filterBtn, { flexShrink: 1 }, activeGroup !== 'ALL' && { backgroundColor: palette.inkFaint }]}
+          >
+            <Text numberOfLines={1} style={{ color: palette.ink, flexShrink: 1 }}>
+              {activeGroup === 'ALL' ? '按分类查看' : activeGroup}
+            </Text>
+            <Text style={{ color: palette.ink2 }}>⌄</Text>
+          </Pressable>
+        </GlassSurface>
       </View>
 
       {searchOpen ? (
@@ -746,11 +762,11 @@ export function CardsScreen() {
         style={[
           styles.stage,
           {
-            marginTop: isPortrait ? 276 : grid && (searchOpen || selectedId === null) ? 186 : grid ? 182 : 186,
+            marginTop: isPortrait ? 276 : grid && (searchOpen || selectedId === null) ? 186 : grid ? 182 : 164,
             marginBottom: grid && visibleCards.length > 0
               ? 0
               : isPortrait
-                ? 196
+                ? 204
                 : grid && (searchOpen || selectedId === null)
                   ? 146
                   : 190,
@@ -845,7 +861,7 @@ export function CardsScreen() {
           <GestureDetector gesture={swipeWall}>
             <Animated.View style={StyleSheet.absoluteFill}>
               {visibleCards.map((card, idx) => {
-                if (Math.abs(idx - renderCenter) > 4 && Math.abs(idx - selectedIndex) > 4) return null;
+                if (Math.abs(idx - renderCenter) > 2 && Math.abs(idx - selectedIndex) > 2) return null;
                 const viewState = app.cardView(card.cardId);
                 const isCenter = idx === selectedIndex;
                 return (
@@ -1024,6 +1040,42 @@ export function CardsScreen() {
           getRect={getCellRect}
           onClosed={() => setFocus(null)}
         />
+      ) : null}
+
+      {groupsOpen ? (
+        <View style={[StyleSheet.absoluteFill, { zIndex: 30 }]}>
+          <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="关闭分类" onPress={() => setGroupsOpen(false)} />
+          <GlassSurface borderRadius={18} overrideGlassStyle="solid" style={[styles.groupMenu, {
+            left: sidePad, top: isPortrait ? 222 : 158, maxHeight: Math.max(130, window.height - (isPortrait ? 340 : 270)),
+          }]}>
+            <ScrollView>
+              {groups.map(group => {
+                const available = group.list.filter(card => card.isAvailable);
+                const selected = activeGroup === group.name;
+                return (
+                  <Pressable
+                    key={group.name}
+                    testID={`cards-filter-${group.name}`}
+                    disabled={group.paused}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${group.name} ${available.length} 张`}
+                    accessibilityState={{ selected, disabled: group.paused }}
+                    onPress={() => {
+                      setGroupsOpen(false);
+                      setActiveGroup(group.name);
+                      if (available[0]) setSelectedId(available[0].cardId);
+                      playSfx('tap');
+                    }}
+                    style={[styles.groupOption, selected && { backgroundColor: palette.inkFaint }]}
+                  >
+                    <Text style={{ flex: 1, color: group.paused ? palette.ink3 : palette.ink }}>{group.name}</Text>
+                    <Text style={{ color: palette.ink2 }}>{group.paused ? '暂停' : available.length}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </GlassSurface>
+        </View>
       ) : null}
 
       <CardsArrivalToast message={toast} top={topPad} reducedMotion={reducedMotion} />
@@ -1330,7 +1382,7 @@ function WallCard({
     const d = Math.abs(idx - position.value);
     const tx = computeWallCardX(position.value, idx, w, P, sideScale, cardGap);
     return {
-      opacity: interpolate(d, [0, 1], [1, deckArrival ? 0.8 : 0.82], Extrapolation.CLAMP),
+      opacity: interpolate(d, [0, 1, 1.65], [1, deckArrival ? 0.65 : 0.52, 0], Extrapolation.CLAMP),
       transform: [
         { translateX: tx },
         {
@@ -1354,7 +1406,7 @@ function WallCard({
         styles.tileOuter,
         {
           left: (stage.w - width) / 2,
-          top: (cardH - height) / 2,
+          top: (stage.h - 64 - height) / 2,
           width,
           height,
           borderRadius: wallRadius,
@@ -1797,163 +1849,6 @@ export function RollingCount({
   );
 }
 
-function FilterBar({
-  activeGroup,
-  availableTotal,
-  groups,
-  reducedMotion,
-  onSelect,
-}: {
-  activeGroup: string;
-  availableTotal: number;
-  groups: { name: string; list: ClueCard[]; paused: boolean }[];
-  reducedMotion: boolean;
-  onSelect: (groupName: string, firstCardId?: string) => void;
-}) {
-  const palette = useTheme();
-  const [layouts, setLayouts] = useState<Record<string, { x: number; w: number }>>({});
-  const [scrollX, setScrollX] = useState(0);
-  const [containerW, setContainerW] = useState(0);
-  const [contentW, setContentW] = useState(0);
-  const indX = useSharedValue(0);
-  const indW = useSharedValue(0);
-  const initializedRef = useRef(false);
-  const showRightFade = contentW > containerW + 2 && scrollX < contentW - containerW - 4;
-
-  const cur = layouts[activeGroup];
-  useEffect(() => {
-    if (!cur) return;
-    if (!initializedRef.current || reducedMotion) {
-      initializedRef.current = true;
-      indX.value = cur.x;
-      indW.value = cur.w;
-      return;
-    }
-    indX.value = withTiming(cur.x, timing('common.tab450'));
-    indW.value = withTiming(cur.w, timing('common.tab450'));
-  }, [cur?.x, cur?.w, indW, indX, reducedMotion]);
-
-  const indStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: indX.value }],
-    width: indW.value,
-  }));
-
-  const onChipLayout = (key: string) => (e: { nativeEvent: { layout: { x: number; width: number } } }) => {
-    const { x, width } = e.nativeEvent.layout;
-    setLayouts((prev) => {
-      const old = prev[key];
-      if (old && old.x === x && old.w === width) return prev;
-      return { ...prev, [key]: { x, w: width } };
-    });
-  };
-
-  return (
-    <View style={styles.groupBarWrap}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        scrollEventThrottle={16}
-        onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}
-        onContentSizeChange={(w) => setContentW(w)}
-        onScroll={(e) => setScrollX(e.nativeEvent.contentOffset.x)}
-        style={styles.groupScroll}
-        contentContainerStyle={styles.groupWrapScroll}
-      >
-      <GlassSurface borderRadius={999} style={styles.filtersGlass}>
-        <View style={styles.filtersRow}>
-          {cur ? (
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.filterInd,
-                {
-                  backgroundColor: designAlpha(palette.ink, 0.12),
-                },
-                indStyle,
-              ]}
-            />
-          ) : null}
-
-          <Pressable
-            testID="cards-filter-ALL"
-            accessibilityRole="button"
-            accessibilityLabel={`全部 ${availableTotal} 张`}
-            accessibilityState={{ selected: activeGroup === 'ALL' }}
-            hitSlop={{ top: 7, bottom: 7 }}
-            onLayout={onChipLayout('ALL')}
-            onPress={() => onSelect('ALL')}
-            style={styles.filterBtn}
-          >
-            <Text
-              style={[
-                styles.filterLabel,
-                {
-                  color: activeGroup === 'ALL' ? palette.ink : palette.ink2,
-                  fontFamily: FONT.sans,
-                },
-              ]}
-            >
-              全部
-            </Text>
-            <RollingCount count={availableTotal} active={activeGroup === 'ALL'} reducedMotion={reducedMotion} />
-          </Pressable>
-
-          {groups.map((g, idx) => {
-            if (g.paused) {
-              return (
-                <Text
-                  key={g.name}
-                  style={[styles.pausedLabel, { color: palette.ink3, fontFamily: FONT.sans }]}
-                >
-                  ‖ {g.name}
-                </Text>
-              );
-            }
-            const on = activeGroup === g.name;
-            const avail = g.list.filter((c) => c.isAvailable);
-            return (
-              <Pressable
-                key={g.name}
-                testID={`cards-filter-${g.name}`}
-                accessibilityRole="button"
-                accessibilityLabel={`${g.name} ${avail.length} 张`}
-                accessibilityState={{ selected: on }}
-                hitSlop={{ top: 7, bottom: 7 }}
-                onLayout={onChipLayout(g.name)}
-                onPress={() => onSelect(g.name, avail[0]?.cardId)}
-                style={styles.filterBtn}
-              >
-                <Text
-                  style={[
-                    styles.filterLabel,
-                    {
-                      color: on ? palette.ink : palette.ink2,
-                      fontFamily: FONT.sans,
-                    },
-                  ]}
-                >
-                  {g.name}
-                </Text>
-                <RollingCount count={avail.length} active={on} reducedMotion={reducedMotion} />
-              </Pressable>
-            );
-          })}
-        </View>
-      </GlassSurface>
-      </ScrollView>
-      {showRightFade ? (
-        <LinearGradient
-          pointerEvents="none"
-          colors={[designAlpha(palette.bg, 0), palette.bg]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={styles.groupRightFade}
-        />
-      ) : null}
-    </View>
-  );
-}
-
 function StripWaveSweep({ active, triggerKey, reducedMotion }: { active: boolean; triggerKey: string; reducedMotion: boolean }) {
   const palette = useTheme();
   const rule = designRuleFor('b1tab_wave');
@@ -2018,7 +1913,10 @@ function StripThumb({
   const thumbRadius = clueCardBorderRadius(thumbW);
   const frontSrc = resolveImageSource(cardImageSource(app, card.cardId, 'front'));
   const effectiveShowBack = showBack && card.hasBack;
-  const visible = !card.hasBack || isCardFaceVisible(card, showBack);
+  const visible = isCardFaceVisible(card, showBack);
+  const thumbSource = effectiveShowBack
+    ? resolveImageSource(cardImageSource(app, card.cardId, 'back')) ?? frontSrc
+    : frontSrc;
 
   return (
     <MotionView style={[styles.thumbWrap, { opacity: cur || isFresh ? 1 : 0.55 }, landMotion]}>
@@ -2035,54 +1933,22 @@ function StripThumb({
             borderRadius: thumbRadius,
             borderColor: Platform.OS !== 'web' && cur ? palette.brass : 'transparent',
             borderWidth: Platform.OS !== 'web' && cur ? 2 : 0,
-            // 设计稿 `#sG .th{background:var(--paper)}`、`.th.back` 用暗色渐变：
-            // 背面缩略图不用实色垫底，改为渐变 + inset 1px ink 18% 细框（见下方 .th.back 分支）。
-            backgroundColor: effectiveShowBack ? 'transparent' : palette.paper,
+            backgroundColor: palette.paper,
           },
           Platform.OS === 'web' && cur
             ? ({ boxShadow: `0 0 0 2px ${palette.brass}` } as unknown as Record<string, unknown>)
             : null,
         ]}
       >
-        {effectiveShowBack ? (
-          <LinearGradient
-            colors={[APP_COLORS.tint3A1A22, APP_COLORS.tint1A0A0E]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[
-              StyleSheet.absoluteFill,
-              Platform.OS === 'web'
-                ? ({ boxShadow: `inset 0 0 0 1px ${designAlpha(COLORS.night.ink, 0.18)}` } as unknown as Record<string, unknown>)
-                : { borderWidth: 1, borderColor: designAlpha(COLORS.night.ink, 0.18), borderRadius: thumbRadius },
-            ]}
-          />
-        ) : !visible ? (
-          frontSrc && !app.showDemoMode ? (
-            <SingleSideCardCover card={card} mini />
-          ) : null
-        ) : frontSrc && !effectiveShowBack && !app.showDemoMode ? (
+        {visible && thumbSource && !app.showDemoMode ? (
           <NightFilterImage
-            source={frontSrc}
+            source={thumbSource}
             nightMode={app.night}
             contentFit="cover"
             style={StyleSheet.absoluteFill}
           />
-        ) : effectiveShowBack ? (
-          <LinearGradient
-            colors={[APP_COLORS.tint3A1A22, APP_COLORS.tint1A0A0E]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                borderWidth: 1,
-                borderColor: designAlpha(COLORS.night.ink, 0.18),
-                borderRadius: thumbRadius,
-              },
-            ]}
-          />
         ) : (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: palette.paper }]} />
+          <SingleSideCardCover card={card} mini />
         )}
       </Pressable>
       {isFresh ? (
@@ -2193,45 +2059,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 8,
   },
-  groupBarWrap: {
-    position: 'relative',
-    width: '100%',
-    flexShrink: 1,
-    overflow: 'hidden',
-    borderRadius: 999,
-  },
-  groupScroll: {
-    flexGrow: 0,
-  },
-  groupRightFade: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: 32,
-    borderTopRightRadius: 999,
-    borderBottomRightRadius: 999,
-  },
-  groupWrapScroll: {
-    alignItems: 'center',
-  },
   filtersGlass: {
-    height: 42,
-    paddingHorizontal: 4,
-    justifyContent: 'center',
-  },
-  filtersRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
-    position: 'relative',
-  },
-  filterInd: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    height: 34,
-    borderRadius: 999,
+    maxWidth: '100%',
+    padding: 4,
   },
   filterBtn: {
     height: 34,
@@ -2242,16 +2074,22 @@ const styles = StyleSheet.create({
     gap: 6,
     zIndex: 1,
   },
-  filterLabel: {
-    fontSize: 14,
-  },
   filterCount: {
     fontSize: 12,
   },
-  pausedLabel: {
-    fontSize: 13,
-    opacity: 0.7,
-    paddingHorizontal: 12,
+  groupMenu: {
+    position: 'absolute',
+    maxWidth: '90%',
+    width: 380,
+    padding: 8,
+  },
+  groupOption: {
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
   },
   searchExpandedWrap: {
     position: 'absolute',

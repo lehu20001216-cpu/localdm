@@ -171,6 +171,10 @@ export function isCardFaceVisible(card: { hasBack?: boolean }, showBack: boolean
   return card.hasBack === true || showBack;
 }
 
+// A host can replace an approved portrait without changing the session ID.
+// Keep the URL stable across renders, but revalidate on each app launch.
+const portraitRevision = Date.now().toString(36);
+
 /** 选角公开人物图片统一入口。 */
 export function roleIntroImageSource(
   app: ImageLookupState,
@@ -188,7 +192,7 @@ export function roleIntroImageSource(
   if (!app.online) {
     return { kind: 'unavailable' };
   }
-  const resolved = client.imageSource(appendQuery(publicImageUrl, 'v', app.networkImageVersion));
+  const resolved = client.imageSource(appendQuery(publicImageUrl, 'v', `${app.networkImageVersion}|${portraitRevision}`));
   if (!resolved?.uri) {
     return { kind: 'unavailable' };
   }

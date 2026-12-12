@@ -313,7 +313,7 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
     }
   });
 
-  it('t1s4 大厅卡片把 opacity/transform transition props 交给 Reanimated CSS 组件', async () => {
+  it('t1s4 大厅封面由手势驱动，不再叠加延迟的 CSS 位移', async () => {
     mockLobbyApp = {
       api: {}, serverAddress: 'pc:5188', online: true, isAdmin: false,
       catalog: { devices: [] }, adminActionContext: () => ({}), adminAction: jest.fn(),
@@ -328,10 +328,8 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
     try {
       await act(async () => root.render(<LobbyScreen />));
       const cover = lastFor('lobby-cover-0');
-      expect(cover.style.transitionProperty).toEqual(['opacity', 'transform']);
-      expect(cover.style.transitionDuration).toEqual([550, 680]);
-      expect(easingText(styleArray(cover, 'transitionTimingFunction')[0])).toBe('ease');
-      expect(easingText(styleArray(cover, 'transitionTimingFunction')[1])).toBe('cubic-bezier(0.2,0.8,0.2,1)');
+      expect(cover.style.transitionProperty).toBeUndefined();
+      expect(cover.style.transitionDuration).toBeUndefined();
     } finally {
       await act(async () => root.unmount());
       mockLobbyApp = undefined;

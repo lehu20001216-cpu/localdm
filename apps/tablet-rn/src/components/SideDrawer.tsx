@@ -11,6 +11,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { useAppState } from '../data/AppStateContext';
+import { readerDrawerWidth } from '../utils/readerLayout';
 import { setDrawerTab, shouldDismissDrawerSwipe, toggleDrawerTab, type DrawerTab } from '../data/drawerTab';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, MOTION } from '../theme/tokens';
@@ -61,19 +62,9 @@ export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
 
   const [draggedWidthPx, setDraggedWidthPx] = useState<number | null>(null);
 
-  const defaultTabW = tab === 'note' ? 416 : 390;
-  const fractionModified = Math.abs(app.scratchPanelFraction - 1 / 3) > 0.004;
-  const resolvedWidthPx = Math.max(
-    minAllowedW,
-    Math.min(
-      maxAllowedW,
-      draggedWidthPx !== null
-        ? draggedWidthPx
-        : fractionModified
-          ? Math.round(winW * app.scratchPanelFraction)
-          : defaultTabW,
-    ),
-  );
+  const resolvedWidthPx = draggedWidthPx === null
+    ? readerDrawerWidth(winW, app.scratchPanelFraction, tab)
+    : Math.max(minAllowedW, Math.min(maxAllowedW, draggedWidthPx));
 
   const widthSV = useSharedValue(resolvedWidthPx);
   const startW = useSharedValue(resolvedWidthPx);

@@ -22,6 +22,25 @@ jest.mock('../src/theme/cssMotion', () => {
   };
 });
 
+const mockPan: Record<string, (e: { translationX: number; velocityX: number }) => void> = {};
+jest.mock('react-native-gesture-handler', () => ({
+  GestureDetector: ({ children }: { children: React.ReactNode }) => children,
+  Gesture: { Pan: () => {
+    const chain: Record<string, unknown> = {};
+    for (const key of ['enabled', 'activeOffsetX', 'failOffsetY', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+      chain[key] = (fn: typeof mockPan[string]) => { mockPan[key] = fn; return chain; };
+    }
+    return chain;
+  } },
+}));
+jest.mock('react-native-reanimated', () => ({
+  __esModule: true, default: { View: require('react-native').View },
+  useSharedValue: (value: number) => require('react').useRef({ value }).current,
+  useAnimatedStyle: (fn: () => unknown) => fn(),
+  withSpring: (n: number) => n,
+  runOnJS: (fn: unknown) => fn,
+}));
+
 jest.mock('react-native', () => {
   const React = require('react');
   return {
@@ -45,7 +64,6 @@ jest.mock('react-native', () => {
       disabled?: boolean;
       accessibilityLabel?: string;
     }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel }, children),
-    PanResponder: { create: () => ({ panHandlers: {} }) },
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
   };
 });
@@ -126,6 +144,7 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
         synopsis: '合成公开简介',
         roles: [{ name: '角色甲', description: '简介', imageUrl: null }],
       },
+      { id: 'p2', title: '第二本', playerCount: 4, synopsis: '第二段简介', roles: [] },
     ]),
   };
 
@@ -138,6 +157,14 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
 
     expect(container.textContent).toContain('合成剧本');
     expect(container.textContent).toContain('合成公开简介');
+
+    await act(async () => {
+      const flick = { translationX: -48, velocityX: -850 };
+      mockPan.onStart!(flick);
+      mockPan.onUpdate!(flick);
+      mockPan.onEnd!(flick);
+    });
+    expect(container.textContent).toContain('第二段简介');
 
     const buttonsBeforePopover = Array.from(
       container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,

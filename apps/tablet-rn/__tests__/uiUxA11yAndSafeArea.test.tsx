@@ -59,7 +59,7 @@ jest.mock('react-native-svg', () => {
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): Record<string, unknown> => {
     const obj: Record<string, unknown> = {};
-    for (const k of ['activeOffsetX', 'failOffsetY', 'maxPointers', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+    for (const k of ['enabled', 'activeOffsetX', 'failOffsetY', 'maxPointers', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
       obj[k] = () => obj;
     }
     return obj;
@@ -548,6 +548,13 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
       expect(btn!.getAttribute('role')).toBe('button');
       expect(btn!.getAttribute('aria-label')).toBeTruthy();
     }
+    expect(container.querySelector('[data-testid="cards-filter-书房"]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="cards-groups"]')!.click());
+    const option = container.querySelector<HTMLButtonElement>('[data-testid="cards-filter-书房"]')!;
+    expect(option.textContent).toContain('书房');
+    await act(async () => option.click());
+    expect(container.querySelector('[data-testid="cards-groups"]')?.textContent).toContain('书房');
+    expect(container.querySelector('[data-testid="cards-filter-书房"]')).toBeNull();
     const searchSlop = Number(container.querySelector('[data-testid="cards-search-btn"]')?.getAttribute('data-hitslop'));
     expect(34 + searchSlop * 2).toBeGreaterThanOrEqual(44);
   }));

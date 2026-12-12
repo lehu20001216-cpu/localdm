@@ -342,7 +342,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     mockHasNativeImageViewer = false;
   });
 
-  test('角色本单页 -> 全屏放大：不调用 LocalDmImageViewer，具备笔/笔记/草稿入口且笔迹同步', withDom(async (container, root, DomMouseEvent) => {
+  test('角色本单页 -> 全屏放大：不调用 LocalDmImageViewer，可直接落笔并打开笔记和草稿且笔迹同步', withDom(async (container, root, DomMouseEvent) => {
     mockHasNativeImageViewer = true;
     mockApp = createReaderApp({ page: 2, openedPages: 3 });
 
@@ -372,7 +372,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     const fsOverlay = container.querySelector('[data-testid="fullscreen-reader-overlay"]');
     expect(fsOverlay).not.toBeNull();
     expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain('第 2 / 3 页');
-    expect(container.querySelector('[data-testid="fs-pen-btn"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="fs-pen-btn"]')).toBeNull();
     expect(container.querySelector('[data-testid="fs-note-btn"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="fs-draft-btn"]')).not.toBeNull();
 
@@ -397,10 +397,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     });
     expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain('第 3 / 3 页');
 
-    // 在全屏打开画笔工具并在纸面落笔，退出后单页模式保留该笔迹
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="fs-pen-btn"]')!.click();
-    });
+    // 在全屏直接落笔，退出后单页模式保留该笔迹
     const inkPad = container.querySelector<HTMLElement>('[data-testid="fs-fallback-ink-pad"]')!;
     expect(inkPad).not.toBeNull();
     const inkHandler = mockGestureByTestId.get('fs-fallback-ink-pad');
@@ -433,7 +430,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     expect(mockApp.readerNotes.strokesFor(3).length).toBe(1);
 
     // 验证全屏无障碍语义（已移除 fs-close-btn，保留无障碍关闭）
-    for (const id of ['fs-pen-btn', 'fs-undo-btn', 'fs-redo-btn', 'fs-note-btn', 'fs-draft-btn']) {
+    for (const id of ['fs-undo-btn', 'fs-redo-btn', 'fs-note-btn', 'fs-draft-btn']) {
       const btn = container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
       expect(btn.getAttribute('role')).toBe('button');
       expect(btn.getAttribute('aria-label')).toBeTruthy();
@@ -446,14 +443,14 @@ describe('角色本全模式手写批注与笔记联动', () => {
     expect(mockApp.readerNotes.strokesFor(3).length).toBeGreaterThan(0);
   }));
 
-  test('书本双页模式具备画笔/笔记/草稿入口，支持左右页落笔与打开抽屉不退书本', withDom(async (container, root, DomMouseEvent) => {
+  test('书本双页模式可直接落笔并打开笔记和草稿，支持左右页落笔与打开抽屉不退书本', withDom(async (container, root, DomMouseEvent) => {
     mockApp = createReaderApp({ page: 2, openedPages: 4, bookViewOpen: true });
 
     await act(async () => {
       root.render(React.createElement(ReaderScreen, { mode: 'role' }));
     });
 
-    expect(container.querySelector('[data-testid="book-pen-btn"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="book-pen-btn"]')).toBeNull();
     expect(container.querySelector('[data-testid="book-note-btn"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="book-draft-btn"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="book-exit-btn"]')).not.toBeNull();
@@ -471,10 +468,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     expect(mockApp.scratchPanelOpen).toBe(true);
     expect(container.querySelector('[data-testid="book-exit-btn"]')).not.toBeNull();
 
-    // 开启画笔后，左右已拆封页（第 2 页、第 3 页）各自挂载手绘捕获层并精准写入对应页
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="book-pen-btn"]')!.click();
-    });
+    // 不点工具，左右已拆封页（第 2 页、第 3 页）各自挂载手绘捕获层并精准写入对应页
     await act(async () => {
       root.render(React.createElement(ReaderScreen, { mode: 'role' }));
     });
@@ -503,7 +497,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     expect(mockApp.readerNotes.strokesFor(3).length).toBe(1);
   }));
 
-  test('非角色本（手册）打开全屏仍保留原有 LocalDmImageViewer.openGallery 路径', withDom(async (container, root) => {
+  test('iPad 手册全屏直接落笔，不污染同页角色本', withDom(async (container, root) => {
     mockHasNativeImageViewer = true;
     mockApp = createReaderApp({ handbookPage: 1, handbookPageCount: 4 });
 
@@ -516,6 +510,14 @@ describe('角色本全模式手写批注与笔记联动', () => {
       manualPage1.click();
     });
 
-    expect(mockOpenGallery).toHaveBeenCalledTimes(1);
+    expect(mockOpenGallery).not.toHaveBeenCalled();
+    const ink = mockGestureByTestId.get('fs-fallback-ink-pad');
+    await act(async () => {
+      ink.onStart({ x: 120, y: 180 });
+      ink.onUpdate({ x: 140, y: 200 });
+      ink.onFinalize();
+    });
+    expect(mockApp.readerNotes.strokesFor(-1)).toHaveLength(1);
+    expect(mockApp.readerNotes.strokesFor(1)).toHaveLength(0);
   }));
 });

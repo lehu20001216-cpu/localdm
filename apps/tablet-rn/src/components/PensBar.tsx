@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
@@ -314,7 +314,6 @@ export function FallbackInkPad({
   onPencilTouch?: () => void;
 }) {
   const app = useAppState();
-  const [, setLocalInkTick] = useState(0);
   const notesObj = app.readerNotes;
   const w = Math.max(1, width);
   const h = Math.max(1, height);
@@ -337,7 +336,6 @@ export function FallbackInkPad({
         } else {
           notesObj?.beginStroke?.(pageNum, x, y, w, h);
         }
-        setLocalInkTick((v) => v + 1);
       }}
       onStrokeMove={(x, y) => {
         if (notesObj?.tool === 'eraser') {
@@ -348,11 +346,9 @@ export function FallbackInkPad({
         } else {
           notesObj?.extendStroke?.(x, y, w, h);
         }
-        setLocalInkTick((v) => v + 1);
       }}
       onStrokeEnd={() => {
         notesObj?.endStroke?.();
-        setLocalInkTick((v) => v + 1);
       }}
     />
   );

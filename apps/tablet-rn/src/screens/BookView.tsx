@@ -35,7 +35,7 @@ import {
 } from '../data/bookLayout';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import { resolveImageSource } from '../data/fakeAssets';
-import { pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
+import { roleIntroImageSource, pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, type Palette } from '../theme/tokens';
 import { AppState } from '../data/appState';
@@ -143,6 +143,9 @@ export function BookPageFace({
   const cnumColor = mixHex(palette.paperInk, palette.paper, 0.52);
   const paperTone = app.paperTone ?? 'orig';
   const resolvedNight = paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : app.night;
+  const coverRole = sealed && pageNum === 1 ? app.catalog?.roles?.find(r => r.roleId === app.myRoleId) : undefined;
+  const cover = coverRole?.publicImageUrl
+    ? resolveImageSource(roleIntroImageSource(app, coverRole.roleId, coverRole.publicImageUrl)) : null;
   const pageUrl = pageNum !== null && !sealed ? pageImageUri(app, pageKind, pageNum) : null;
   const spineStyle = useAnimatedStyle(() => ({
     opacity: spineProgress
@@ -161,7 +164,7 @@ export function BookPageFace({
         ]}
       >
         {pageNum !== null && src ? (
-          isRole && !sealed ? (
+          sealed ? null : isRole ? (
             <NativePencilCanvas
               sessionKey={app.pencilSessionKey ?? 'default'}
               roleId={app.pencilRoleKey ?? 'default'}
@@ -178,7 +181,8 @@ export function BookPageFace({
               contentFit="cover"
               placeholderSource={src}
               fallbackStrokes={app.readerNotes?.strokesFor?.(pageNum) ?? []}
-              fallbackDraftStroke={app.readerNotes?.draftFor?.(pageNum) ?? null}
+              inkNotes={app.readerNotes}
+              inkPage={pageNum}
               onTap={onPagePress}
               onPencilTouch={() => {
                 onStrokeActivity?.(pageNum);
@@ -191,7 +195,6 @@ export function BookPageFace({
               nightMode={app.night}
               paperTone={paperTone}
               contentFit="cover"
-              blurRadius={sealed ? (Platform.OS === 'ios' ? 12 : 7) : 0}
               style={StyleSheet.absoluteFill}
             />
           )
@@ -228,7 +231,7 @@ export function BookPageFace({
               StyleSheet.absoluteFill,
               styles.sealedScrim,
               {
-                backgroundColor: `${palette.deep}8F`,
+                backgroundColor: palette.deep,
               },
               Platform.OS === 'web'
                 ? ({
@@ -238,19 +241,21 @@ export function BookPageFace({
                 : {},
             ]}
           >
+            {cover ? <NightFilterImage source={cover} nightMode="off" contentFit="contain" style={StyleSheet.absoluteFill} /> : null}
             <Text
               style={[
                 styles.sealedBigNum,
                 {
                   fontFamily: FONT.serif,
                   fontSize: Math.max(40, Math.round(68 * scale)),
-                  color: `${palette.ink}73`,
+                  color: palette.ink,
                 },
                 FONT.tabularNums,
               ]}
             >
-              {pageNum}
+              {cover ? '' : pageNum}
             </Text>
+            {pageNum === opened + 1 ? <Text style={{ color: palette.ink, backgroundColor: palette.deep, padding: 8, borderRadius: 12 }}>长按拆封</Text> : null}
           </View>
         ) : null}
 
@@ -272,8 +277,9 @@ export function BookPageFace({
                 },
               ]}
             >
-              {pageNum}
+              {cover ? '' : pageNum}
             </Text>
+            {pageNum === opened + 1 ? <Text style={{ color: palette.ink, backgroundColor: palette.deep, padding: 8, borderRadius: 12 }}>长按拆封</Text> : null}
           </View>
         ) : null}
       </View>
@@ -647,9 +653,9 @@ export function BookView({
   const [eraseProgress, setEraseProgress] = useState(0);
   const [clearedTick, setClearedTick] = useState<Record<number, number>>({});
   const nativePencilAvailable = isNativePencilKitAvailable();
-  const penBarOpen = Boolean(app.readerPenOpen);
+  const penBarOpen = nativePencilAvailable ? app.pencilToolPickerVisible : Boolean(app.readerPenOpen);
   const activeTool = app.readerNotes?.tool ?? 'off';
-  const penDrawingActive = isRole && penBarOpen && activeTool !== 'off';
+  const penDrawingActive = Platform.OS !== 'ios' && isRole && penBarOpen && activeTool !== 'off';
   const penDrawingSV = useSharedValue(penDrawingActive ? 1 : 0);
   useEffect(() => {
     penDrawingSV.value = penDrawingActive ? 1 : 0;
@@ -682,7 +688,7 @@ export function BookView({
         leafDeg.value = 0;
         leafDeg.value = withTiming(
           -180,
-          APP_MOTION.bookSettle,
+          APP_MOTION.drawerSettle,
           (done) => {
             if (done) runOnJS(setFlip)(null);
           },
@@ -698,7 +704,7 @@ export function BookView({
         leafDeg.value = -180;
         leafDeg.value = withTiming(
           0,
-          APP_MOTION.bookSettle,
+          APP_MOTION.drawerSettle,
           (done) => {
             if (done) runOnJS(setFlip)(null);
           },
@@ -797,12 +803,12 @@ export function BookView({
 
   const swipe = attachStylusGuard(
     Gesture.Pan()
-      .activeOffsetX([-24, 24])
+      .activeOffsetX([-7, 7])
       .failOffsetY([-18, 18])
       .onUpdate((e) => {
         'worklet';
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
-        bookDragX.value = Math.max(-120, Math.min(120, e.translationX * 0.42));
+        bookDragX.value = Math.max(-120, Math.min(120, e.translationX * 0.85));
       })
       .onEnd((e) => {
         'worklet';
@@ -978,7 +984,9 @@ export function BookView({
 
   const handlePencilActivate = (touchedPage: number) => {
     setActiveInkPage(touchedPage);
-    if (isRole && !penBarOpen) {
+    if (nativePencilAvailable) {
+      app.setPencilToolPickerVisible?.(true);
+    } else if (isRole && Platform.OS !== 'ios' && !penBarOpen) {
       app.setReaderPenOpen?.(true);
     }
   };
@@ -1020,6 +1028,7 @@ export function BookView({
           <Pressable
             testID="book-page-left"
             disabled={displayLeft === null}
+            delayLongPress={250}
             onLongPress={() => {
               if (displayLeft !== null) handleUnsealPage(displayLeft);
             }}
@@ -1066,6 +1075,7 @@ export function BookView({
           <Pressable
             testID="book-page-right"
             disabled={displayRight === null}
+            delayLongPress={250}
             onLongPress={() => {
               if (displayRight !== null) handleUnsealPage(displayRight);
             }}
@@ -1174,7 +1184,7 @@ export function BookView({
       <View style={[styles.topRightBar, { top: closeTop }]}>
         {isRole ? (
           <>
-            <Pressable
+            {Platform.OS !== 'ios' || nativePencilAvailable ? <Pressable
               testID="book-pen-btn"
               accessibilityRole="button"
               accessibilityLabel={penBarOpen ? '收起手写笔工具' : '打开手写笔工具'}
@@ -1183,7 +1193,7 @@ export function BookView({
               onPress={() => {
                 playSfx('tap');
                 const next = !penBarOpen;
-                app.setReaderPenOpen?.(next);
+                if (!nativePencilAvailable) app.setReaderPenOpen?.(next);
                 if (nativePencilAvailable) {
                   app.setPencilToolPickerVisible?.(next);
                 } else if (next && (app.readerNotes?.tool ?? 'off') === 'off') {
@@ -1201,7 +1211,7 @@ export function BookView({
               >
                 <AppIcon name="pen" size={16} color={penBarOpen ? palette.brass : palette.ink2} />
               </GlassSurface>
-            </Pressable>
+            </Pressable> : null}
             {onZoomPage ? (
               <Pressable
                 testID="book-zoom-btn"
@@ -1278,7 +1288,7 @@ export function BookView({
       </View>
 
       {/* 书本模式手写辅助栏（原生端提供撤销/重做/长按清空；非原生端提供完整 PensBar） */}
-      {isRole && penBarOpen ? (
+      {isRole && penBarOpen && Platform.OS !== 'ios' ? (
         nativePencilAvailable ? (
           <View style={[styles.bookNativeBarWrap, { top: closeTop, left: 36 }]}>
             <GlassSurface borderRadius={20} style={styles.bookNativeBarGlass}>

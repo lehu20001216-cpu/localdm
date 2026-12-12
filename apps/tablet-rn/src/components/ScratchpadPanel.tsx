@@ -312,9 +312,6 @@ export function ScratchpadPanel({ drawerWidthPx }: { drawerWidthPx?: number } = 
           <Text style={[styles.footText, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
             第 {app.scratchpadPage} 张 · {styleLabel}
           </Text>
-          <Text style={[styles.footText, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
-            {resolvedW} px
-          </Text>
         </View>
       </View>
 

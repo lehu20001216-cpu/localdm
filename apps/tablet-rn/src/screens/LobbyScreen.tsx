@@ -1,7 +1,8 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import * as RN from 'react-native';
 import {
-  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,6 +27,23 @@ import { DESIGN_TRANSITION_EXTRA } from '../theme/designEasing';
 import { designTransition } from '../theme/designAnimation';
 
 const Platform = (RN as { Platform?: { OS?: string } }).Platform;
+
+const coverSpring = { damping: 27, stiffness: 340, mass: 0.85 };
+
+function SlidingCover({ index, position, children }: {
+  index: number; position: SharedValue<number>; children: React.ReactNode;
+}) {
+  const motion = useAnimatedStyle(() => {
+    const delta = index - position.value;
+    const distance = Math.abs(delta);
+    return {
+      opacity: Math.max(0, 1 - distance * 0.45),
+      zIndex: 4 - Math.round(distance),
+      transform: [{ translateX: delta * 326 }, { scale: Math.max(0.6, 1 - distance * 0.18) }],
+    };
+  });
+  return <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, motion]}>{children}</Animated.View>;
+}
 
 const CN_ORD = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'] as const;
 const DEFAULT_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -190,24 +208,35 @@ export function LobbyScreen() {
     setHoldProg(0);
   };
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_evt, gs) => Math.abs(gs.dx) > 22 && Math.abs(gs.dy) < 32,
-        onPanResponderRelease: (_evt, gs) => {
-          const total = packagesRef.current.length;
-          if (total <= 1) return;
-          if (gs.dx < -40) {
-            playSfx('tap');
-            setActiveIndex((prev) => Math.min(total - 1, prev + 1));
-          } else if (gs.dx > 40) {
-            playSfx('tap');
-            setActiveIndex((prev) => Math.max(0, prev - 1));
-          }
-        },
-      }),
-    [],
-  );
+  const position = useSharedValue(safeIdx);
+  const start = useSharedValue(safeIdx);
+  const last = packages.length - 1;
+  useEffect(() => {
+    position.value = reducedMotion || Math.abs(position.value - safeIdx) > 2
+      ? safeIdx : withSpring(safeIdx, coverSpring);
+  }, [safeIdx, position, reducedMotion]);
+  const settleCover = (index: number) => {
+    if (index !== safeIdx) playSfx('tap');
+    setActiveIndex(Math.max(0, Math.min(packagesRef.current.length - 1, index)));
+  };
+  const swipe = Gesture.Pan()
+    .enabled(last > 0 && openingPhase === 'idle' && !busy)
+    .activeOffsetX([-7, 7])
+    .failOffsetY([-22, 22])
+    .onStart(() => { start.value = position.value; })
+    .onUpdate((e) => {
+      const raw = start.value - e.translationX / 326;
+      position.value = raw < 0 ? raw * 0.18 : raw > last ? last + (raw - last) * 0.18 : raw;
+    })
+    .onEnd((e) => {
+      const projected = position.value - Math.max(-0.65, Math.min(0.65, e.velocityX / 1550));
+      const target = Math.max(0, Math.min(last, Math.round(projected)));
+      position.value = reducedMotion ? target : withSpring(target, coverSpring);
+      runOnJS(settleCover)(target);
+    })
+    .onFinalize((_, ok) => {
+      if (!ok) position.value = withSpring(safeIdx, coverSpring);
+    });
 
   const hostShort = app.serverAddress
     ? app.serverAddress.replace(/:\d+$/, '')
@@ -404,10 +433,11 @@ export function LobbyScreen() {
           </Pressable>
         </View>
       ) : activePkg ? (
-        <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers}>
+        <View style={StyleSheet.absoluteFill}>
           {openingPhase !== 'waiting' ? (
             <>
               {/* 左侧抽象渐变轮播封面区 */}
+              <GestureDetector gesture={swipe}>
               <View
                 style={[
                   styles.carouselBox,
@@ -426,20 +456,16 @@ export function LobbyScreen() {
               >
                 {packages.map((pkg, i) => {
                   const pos = i - safeIdx;
-                  const abs = Math.abs(pos);
+
                   const [c1, c2] = COVER_GRADIENTS[i % COVER_GRADIENTS.length]!;
                   const isActive = pos === 0;
-                  const coverMotion = designTransition(['opacity', 'transform'], {
-                    ...DESIGN_TRANSITION_EXTRA.t1s4Cover,
-                    reducedMotion,
-                  });
                   const coverTitleMotion = designTransition(['transform'], {
                     ...DESIGN_TRANSITION_EXTRA.t1s4CoverTitle,
                     reducedMotion,
                   });
                   return (
+                    <SlidingCover key={pkg.id} index={i} position={position}>
                     <MotionPressable
-                      key={pkg.id}
                       testID={`lobby-cover-${i}`}
                       accessibilityRole="button"
                       accessibilityLabel={`${pkg.title}，${pkg.playerCount || pkg.roles?.length || 6} 人`}
@@ -455,13 +481,6 @@ export function LobbyScreen() {
                           top: isPortrait ? 16 : 40,
                           height: isPortrait ? 430 : 468,
                           backgroundColor: c2,
-                          opacity: Math.max(0, 1 - abs * 0.45),
-                          zIndex: 3 - Math.round(abs),
-                          transform: [
-                            { translateX: pos * 326 },
-                            { scale: Math.max(0.6, 1 - abs * 0.18) },
-                          ],
-                          ...coverMotion,
                           borderColor: isActive
                             ? palette.isDark
                               ? designAlpha(COLORS.night.brass, 0.45)
@@ -503,9 +522,11 @@ export function LobbyScreen() {
                         {pkg.playerCount || pkg.roles?.length || 6} 人
                       </Text>
                     </MotionPressable>
+                    </SlidingCover>
                   );
                 })}
               </View>
+              </GestureDetector>
 
               {/* 轮播圆点指示 */}
               <View

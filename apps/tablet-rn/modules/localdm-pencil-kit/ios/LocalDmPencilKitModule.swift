@@ -480,17 +480,6 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
     view.attachToolPicker(toolPicker, visible: showPicker)
   }
 
-  /// 多画布（如双页摊开）落笔无缝接管焦点：仅在用户未主动收起工具栏时保持或开启工具栏，避免无故弹窗闪烁。
-  func focusOnStroke(_ view: LocalDmPencilKitCanvasView) {
-    guard view.isInteractive else { return }
-    let shouldShow = !userDismissedToolPicker
-    if focusedView !== view || (shouldShow && !toolPickerVisible) {
-      focusedView = view
-      if shouldShow { toolPickerVisible = true }
-      view.attachToolPicker(toolPicker, visible: toolPickerVisible)
-    }
-  }
-
   func setToolPickerVisible(_ visible: Bool) {
     userDismissedToolPicker = !visible
     toolPickerVisible = visible
@@ -1231,10 +1220,14 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     applyCanonicalDrawing(initial, clearUndo: true)
   }
 
+  func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+    guard !isLoadingDrawing, isInteractive else { return }
+    PencilCanvasManager.shared.focus(self, showPicker: true)
+    onPencilTouch([:])
+  }
+
   func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
     guard !isLoadingDrawing, isInteractive else { return }
-    onPencilTouch([:])
-    PencilCanvasManager.shared.focusOnStroke(self)
     updateCachedCanonicalAndBroadcast()
     scheduleSave()
   }

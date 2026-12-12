@@ -45,6 +45,14 @@ export class ReaderNotes {
   private pendingWrites: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
+  // During a stroke only the active canvas needs new points. A completed
+  // stroke still notifies the normal store for undo, persistence and previews.
+  private readonly inkListeners = new Set<() => void>();
+  readonly subscribeDraft = (listener: () => void) => {
+    this.inkListeners.add(listener);
+    return () => { this.inkListeners.delete(listener); };
+  };
+
   private draft: InkStroke | null = null;
   private draftPage: number | null = null;
   private readonly scratchStrokes = new Map<number, InkStroke[]>();
@@ -78,6 +86,7 @@ export class ReaderNotes {
     this.disposed = true;
     this.epoch++;
     this.listeners.clear();
+    this.inkListeners.clear();
   }
 
   get entries(): readonly NotebookEntry[] {
@@ -170,7 +179,7 @@ export class ReaderNotes {
     for (const key of keys) {
       if (!key.startsWith(inkPrefix)) continue;
       const pageNum = Number.parseInt(key.slice(inkPrefix.length), 10);
-      if (!Number.isFinite(pageNum) || pageNum < 1) continue;
+      if (!Number.isSafeInteger(pageNum) || pageNum === 0) continue;
       const raw = await getPref(key);
       if (epoch !== this.epoch) return;
       if (!raw) continue;
@@ -376,7 +385,7 @@ export class ReaderNotes {
       ...this.draft,
       points: [...this.draft.points, pt],
     };
-    this.notify();
+    for (const listener of this.inkListeners) listener();
   }
 
   endStroke(): void {

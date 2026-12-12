@@ -868,7 +868,7 @@ function RoleSeatCard({
             <Image
               source={imgSrc}
               contentFit="cover"
-              allowDownscaling={false}
+              allowDownscaling
               transition={0}
               cachePolicy="memory-disk"
               recyclingKey={`role-card-${role.roleId}`}

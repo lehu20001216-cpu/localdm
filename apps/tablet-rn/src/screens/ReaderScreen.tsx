@@ -31,6 +31,7 @@ import { GlassModal } from '../components/GlassModal';
 import { HoldButton } from '../components/HoldButton';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { GlassSurface } from '../components/GlassSurface';
+import { readerDrawerWidth, readerInkPage } from '../utils/readerLayout';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { FallbackInkPad, PensBar } from '../components/PensBar';
@@ -38,7 +39,7 @@ import { StylusInkOverlay } from '../components/StylusInkOverlay';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { toggleDrawerTab } from '../data/drawerTab';
 import { DEFAULT_PAGE_ASPECT, computeContainedPageRect, screenPointToNormalizedPagePoint } from '../data/inkGeometry';
-import { pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
+import { roleIntroImageSource, pageImageSource, pageImageUri, prefetchAdjacentPages } from '../data/pageImages';
 import { KINDS, shakeAt, type UnsealKind } from '../components/unseal/kinds';
 import { preloadUnsealSfx, playOpenSfx } from '../components/unseal/sfx';
 import { NumeralFill } from '../components/unseal/NumeralFill';
@@ -524,14 +525,13 @@ export function ReaderScreen({
     opacity: penBarShown ? 1 : 0,
   }));
 
-  // 舞台尺寸与右侧抽屉平移动效（横屏保真全尺寸左移 -260 / -215；竖屏抽屉覆盖在页面上方，不压缩页面宽度）
   const drawerOpen = app.scratchPanelOpen || Boolean(app.readerNotes?.notebookVisible);
   const drawerTab: 'note' | 'draft' = app.scratchPanelOpen ? 'draft' : 'note';
   const drawerDesktopMode = drawerOpen && winW >= 960;
   const effectiveW = winW;
   const stageScale = Math.min(effectiveW / 1180, winH / 820);
   const drawerShiftTarget = drawerDesktopMode
-    ? Math.round((drawerTab === 'draft' ? -260 : -215) * stageScale)
+    ? -Math.round(readerDrawerWidth(winW, app.scratchPanelFraction, drawerTab) / 2)
     : 0;
   const drawerShiftX = useSharedValue(drawerShiftTarget);
   useEffect(() => {
@@ -560,7 +560,7 @@ export function ReaderScreen({
         : !isRole
           ? isPortrait
             ? Math.round(800 * manualScale)
-            : Math.round(588 * manualScale)
+            : Math.max(220, Math.min(Math.round(600 * manualScale), winH - 246))
           : isPortraitRoleFull
             ? winH - Math.round(238 * portraitScale)
             : Math.min(560, Math.max(380, winH - 260));
@@ -574,7 +574,7 @@ export function ReaderScreen({
         : !isRole
           ? isPortrait
             ? Math.round(560 * manualScale)
-            : Math.round(400 * manualScale)
+            : Math.round(centerH * (400 / 588))
           : isPortraitRoleFull
             ? effectiveW - Math.round(88 * portraitScale)
             : Math.round(centerH * (400 / 560));
@@ -592,7 +592,7 @@ export function ReaderScreen({
         : !isRole && isPortrait
           ? 0.542
           : !isRole
-            ? 0.778
+            ? 0.68
             : isPortraitRoleFull
               ? 1
               : 0.78;
@@ -694,7 +694,7 @@ export function ReaderScreen({
 
   // 松手后：翻页成功则 drag 与各页 tx 同曲线归零（相加连续），否则弹回
   const finishSwipe = (delta: number) => {
-    if (handleStep(delta)) drag.value = withTiming(0, timing('common.settle480'));
+    if (handleStep(delta)) drag.value = withTiming(0, timing('common.settle200'));
     else drag.value = withSpring(0, MOTION.springConfig);
   };
 
@@ -708,10 +708,10 @@ export function ReaderScreen({
 
   const canNext = canGoTo(currentPage + 1);
   const canPrev = canGoTo(currentPage - 1);
-  const swipeThreshold = sideOffset * 0.35;
+  const swipeThreshold = Math.min(85, sideOffset * 0.22);
   const swipeGesture = attachStylusGuard(
     Gesture.Pan()
-      .activeOffsetX([-24, 24])
+      .activeOffsetX([-7, 7])
       .failOffsetY([-20, 20])
       .onUpdate((e) => {
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
@@ -729,6 +729,9 @@ export function ReaderScreen({
         } else {
           drag.value = withSpring(0, MOTION.springConfig);
         }
+      })
+      .onFinalize((_, ok) => {
+        if (!ok) drag.value = withSpring(0, MOTION.springConfig);
       }),
   );
 
@@ -744,7 +747,7 @@ export function ReaderScreen({
     const maxReadable = isRole ? openedPages : pageCount;
 
     // 角色本全部走升级版全屏批注器（不走纯看图的 LocalDmImageViewer），保证 1.0x-4.0x 缩放+手写+笔记/草稿三端互通
-    if (isRole) {
+    if (isRole || Platform.OS === 'ios') {
       if (!isCurrent()) return;
       if (typeof PencilKitBridge?.preloadDrawings === 'function') {
         const drawingKeys = [-2, -1, 0, 1, 2]
@@ -835,7 +838,7 @@ export function ReaderScreen({
       : !isRole
         ? isPortrait
           ? Math.round(72 * manualScale)
-          : Math.round(36 * manualScale)
+          : 58
         : isPortraitRoleFull
           ? Math.round(34 * portraitScale)
           : (penBarOpen || drawerOpen || isModalBackdrop || (isRole && pageCount === 15 && !jumpOpen && !app.roleSheetOpen))
@@ -914,7 +917,7 @@ export function ReaderScreen({
 
       {/* 桌面摊开书本层（exit 态保持挂载以便跟手捏出不断触；抽屉打开时让出右侧空间） */}
       {bookView || liveMorphMode === 'exit' || bookTransition === 'exit' ? (() => {
-        const effectiveBookW = drawerDesktopMode ? Math.max(580, winW - 440) : effectiveW;
+        const effectiveBookW = drawerDesktopMode ? Math.max(320, winW + drawerShiftTarget * 2) : effectiveW;
         return (
           <View
             style={[
@@ -973,9 +976,8 @@ export function ReaderScreen({
                     ? Math.round(-620 * stageScale)
                     : Math.round(620 * stageScale)
               : delta * sideOffset;
-            const baseOpacity = drawerOpen && app.showDemoMode && delta > 0
-              ? 0
-              : penBarOpen
+            if (drawerOpen && !isCenter) return null;
+            const baseOpacity = penBarOpen
               ? 0.55
               : isPortraitRoleFull
                 ? 0
@@ -1072,7 +1074,8 @@ export function ReaderScreen({
                   }
                 }}
                 onPencilTouch={() => {
-                  if (isRole) setPenBarOpen(true);
+                  if (isNativePencilKitAvailable()) app.setPencilToolPickerVisible(true);
+                  else if (isRole && Platform.OS !== 'ios') setPenBarOpen(true);
                 }}
               />
             );
@@ -1218,7 +1221,7 @@ export function ReaderScreen({
           <Animated.View
             style={[
               styles.tbarWrap,
-              { bottom: isPortrait ? Math.round(130 * manualScale) : Math.round(98 * manualScale), width: tbarWidth },
+              { bottom: isPortrait ? Math.round(130 * manualScale) : 92, width: tbarWidth },
               drawerStageShiftStyle,
             ]}
           >
@@ -1303,7 +1306,7 @@ export function ReaderScreen({
       ) : null}
 
       {/* 左侧笔工具条 + 下方按住消融清空条（t4s1；角色本模式可用） */}
-      {isRole ? (
+      {isRole && Platform.OS !== 'ios' ? (
         <Animated.View
           style={[
             styles.pensWrap,
@@ -1363,6 +1366,7 @@ export function ReaderScreen({
       {/* 右下笔工具唤出小按钮（非全屏、非设置/跳页/t3/t4 顶部工具条时显示） */}
       {isRole &&
       !app.showDemoMode &&
+      (Platform.OS !== 'ios' || isNativePencilKitAvailable()) &&
       !hideChrome &&
       !penBarOpen &&
       !jumpOpen &&
@@ -1374,7 +1378,8 @@ export function ReaderScreen({
           hitSlop={6}
           onPress={() => {
             if (isNativePencilKitAvailable()) {
-              app.setPencilToolPickerVisible(true);
+              app.setPencilToolPickerVisible(!app.pencilToolPickerVisible);
+              return;
             }
             app.setReaderPenOpen?.(true);
             setPenBarOpen(true);
@@ -1718,15 +1723,7 @@ function TrioPageSlot({
   const expandSc = useSharedValue(1);
 
   useEffect(() => {
-    // 设计稿 t3x.html：手动拖刻度为快跟手，横滑切页 720ms 弧线，程序化翻页 800ms
-    tx.value = withTiming(
-      translateX,
-      fastMove
-        ? timing('common.fadeFast')
-        : isManual
-          ? timing('common.soft540')
-          : timing('sK.slotShift'),
-    );
+    tx.value = fastMove ? translateX : withTiming(translateX, timing('common.settle200'));
   }, [translateX, tx, isManual, fastMove]);
 
   useEffect(() => {
@@ -1785,6 +1782,10 @@ function TrioPageSlot({
     };
   });
 
+  const coverRole = sealed && pageNum === 1 ? app.catalog?.roles?.find(r => r.roleId === app.myRoleId) : undefined;
+  const cover = coverRole?.publicImageUrl
+    ? resolveImageSource(roleIntroImageSource(app, coverRole.roleId, coverRole.publicImageUrl)) : null;
+  const inkPage = readerInkPage(isManual ? isTruthPage ? 'truth' : 'handbook' : 'role', pageNum);
   const sideDir = translateX < 0 ? 'left' : translateX > 0 ? 'right' : 'center';
 
   // 封面：画布接手前可见；蓄力越满抖得越厉害
@@ -1798,7 +1799,7 @@ function TrioPageSlot({
     kindRef.current = 'meteor';
     kindIdx.value = KINDS.indexOf(kindRef.current);
     playSfx('down');
-    const holdTotal = dur('sK.holdUnseal');
+    const holdTotal = dur('sK.holdUnseal') / 2;
     const remaining = Math.max(0, holdTotal * (1 - holdProgress.value));
     holdProgress.value = withTiming(1, {
       duration: remaining,
@@ -1968,8 +1969,9 @@ function TrioPageSlot({
               interactive
               contentFit="cover"
               placeholderSource={source}
-              fallbackStrokes={app.readerNotes?.strokesFor?.(pageNum) ?? []}
-              fallbackDraftStroke={app.readerNotes?.draftFor?.(pageNum) ?? null}
+              fallbackStrokes={app.readerNotes?.strokesFor?.(inkPage) ?? []}
+              inkNotes={app.readerNotes}
+              inkPage={inkPage}
               onTap={onPress}
               onPencilTouch={onPencilTouch}
             />
@@ -1988,10 +1990,11 @@ function TrioPageSlot({
               interactive={false}
               contentFit="cover"
               placeholderSource={source}
-              fallbackStrokes={app.readerNotes?.strokesFor?.(pageNum) ?? []}
-              fallbackDraftStroke={app.readerNotes?.draftFor?.(pageNum) ?? null}
+              fallbackStrokes={app.readerNotes?.strokesFor?.(inkPage) ?? []}
+              inkNotes={app.readerNotes}
+              inkPage={inkPage}
             />
-          ) : (
+          ) : sealed ? null : (
             <NightFilterImage
               source={source}
               nightMode={nightMode}
@@ -2000,9 +2003,9 @@ function TrioPageSlot({
               style={StyleSheet.absoluteFill}
             />
           )}
-          {isCenter && !isManual && !offlineMissing && !sealed && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
+          {isCenter && (!isManual || Platform.OS === 'ios') && !offlineMissing && !sealed && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
             <FallbackInkPad
-              pageNum={pageNum}
+              pageNum={inkPage}
               width={width}
               height={height}
               onPencilTouch={onPencilTouch}
@@ -2064,7 +2067,7 @@ function TrioPageSlot({
               pointerEvents={sealed ? 'auto' : 'none'}
               style={[StyleSheet.absoluteFill, styles.sealedWrap, { backgroundColor: palette.deep }, sealedCoverStyle]}
             >
-              <NumeralFill page={pageNum} width={width} height={height} source={source} progress={holdProgress} reveal={reveal} canOpen={isNextToOpen} />
+              <NumeralFill page={pageNum} width={width} height={height} source={cover} progress={holdProgress} reveal={reveal} canOpen={isNextToOpen} />
             </Animated.View>
           ) : (sealed || revealing) ? (
             <WebFrostedSeal
@@ -2217,7 +2220,6 @@ function FullscreenReaderOverlay({
   const [fsPenOpen, setFsPenOpen] = useState(() => Boolean(app.readerPenOpen));
   const [eraseProgress, setEraseProgress] = useState(0);
   const [clearedTick, setClearedTick] = useState(0);
-  const [, setFallbackInkTick] = useState(0);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const stageContainerRef = useRef<any>(null);
   const transformRef = useRef({ scale: 1, tx: 0, ty: 0 });
@@ -2230,8 +2232,11 @@ function FullscreenReaderOverlay({
 
   const drawerOpen = Boolean(app.scratchPanelOpen || app.readerNotes?.notebookVisible);
   const drawerShiftDesktop = drawerOpen && winW >= 960;
-  const fsAvailW = drawerShiftDesktop ? Math.max(420, winW - 440) : winW;
-  const useNativeRoleCanvas = isRole && nativeAvailable;
+  const drawerWidth = readerDrawerWidth(winW, app.scratchPanelFraction, app.scratchPanelOpen ? 'draft' : 'note');
+  const fsAvailW = drawerShiftDesktop ? Math.max(320, winW - drawerWidth) : winW;
+  const supportsInk = isRole || Platform.OS === 'ios';
+  const useNativeRoleCanvas = supportsInk && nativeAvailable;
+  const inkPage = readerInkPage(pageKind, page);
   const stageW = useNativeRoleCanvas ? fsAvailW : Math.round(fsAvailW * 0.92);
   const stageH = useNativeRoleCanvas ? winH : Math.round(winH * 0.88);
 
@@ -2239,7 +2244,7 @@ function FullscreenReaderOverlay({
   const paperTone = app.paperTone ?? 'orig';
   const resolvedNight = paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : app.night;
   const activeTool = app.readerNotes?.tool ?? 'off';
-  const penActive = isRole && !nativeAvailable && fsPenOpen && activeTool !== 'off';
+  const penActive = Platform.OS !== 'ios' && isRole && !nativeAvailable && fsPenOpen && activeTool !== 'off';
 
   const pageDrag = useSharedValue(0);
   const dismissY = useSharedValue(0);
@@ -2355,8 +2360,11 @@ function FullscreenReaderOverlay({
       }),
   );
 
+  // Resolve the easing on JS before the gesture worklet runs on the UI thread.
+  const exitPageTiming = timing('common.fadeFast');
+  const enterPageTiming = timing('common.settle200');
   const fallbackPanBase = Gesture.Pan()
-    .activeOffsetX([-16, 16])
+    .activeOffsetX([-7, 7])
     .failOffsetY([-16, 16]);
   const pan = attachStylusGuard(
     (penActive && typeof (fallbackPanBase as { minPointers?: (n: number) => typeof fallbackPanBase }).minPointers === 'function'
@@ -2389,11 +2397,11 @@ function FullscreenReaderOverlay({
           const dir = e.translationX < -60 || e.velocityX < -500 ? 1 : e.translationX > 60 || e.velocityX > 500 ? -1 : 0;
           const next = page + dir;
           if (dir !== 0 && next >= 1 && next <= maxPage) {
-            pageDrag.value = withTiming(-dir * fsAvailW, timing('common.fadeFast'), (finished) => {
+            pageDrag.value = withTiming(-dir * fsAvailW, exitPageTiming, (finished) => {
               if (!finished) return;
               runOnJS(stepPage)(dir);
               pageDrag.value = dir * fsAvailW;
-              pageDrag.value = withTiming(0, timing('common.stackOut'));
+              pageDrag.value = withTiming(0, enterPageTiming);
             });
           } else {
             pageDrag.value = withSpring(0, MOTION.springConfig);
@@ -2406,7 +2414,7 @@ function FullscreenReaderOverlay({
   // 原生 iPad 全屏模式下，1.0x 时用外层 Pan 左右切页（放大后锁定，交给原生 UIScrollView 漫游）
   const nativePageSwipe = attachStylusGuard(
     Gesture.Pan()
-      .activeOffsetX([-28, 28])
+      .activeOffsetX([-7, 7])
       .failOffsetY([-24, 24])
       .onUpdate((e) => {
         'worklet';
@@ -2420,11 +2428,11 @@ function FullscreenReaderOverlay({
         const dir = e.translationX < -64 || e.velocityX < -520 ? 1 : e.translationX > 64 || e.velocityX > 520 ? -1 : 0;
         const next = page + dir;
         if (dir !== 0 && next >= 1 && next <= maxPage) {
-          pageDrag.value = withTiming(-dir * fsAvailW, timing('common.fadeFast'), (finished) => {
+          pageDrag.value = withTiming(-dir * fsAvailW, exitPageTiming, (finished) => {
             if (!finished) return;
             runOnJS(stepPage)(dir);
             pageDrag.value = dir * fsAvailW;
-            pageDrag.value = withTiming(0, timing('common.stackOut'));
+            pageDrag.value = withTiming(0, enterPageTiming);
           });
         } else {
           pageDrag.value = withSpring(0, MOTION.springConfig);
@@ -2479,7 +2487,7 @@ function FullscreenReaderOverlay({
         e.x <= pageHitRight &&
         e.y >= pageHitTop &&
         e.y <= pageHitBottom;
-      if (inPage && isRole) {
+      if (inPage && supportsInk) {
         runOnJS(toggleControls)();
       } else {
         runOnJS(onClose)();
@@ -2511,8 +2519,7 @@ function FullscreenReaderOverlay({
   const fullUri = fullDesc.kind === 'uri' ? (fullDesc.uri ?? null) : null;
   const stdUri = stdDesc.kind === 'uri' ? (stdDesc.uri ?? null) : null;
 
-  const strokes = app.readerNotes?.strokesFor?.(page) ?? [];
-  const draftStroke = app.readerNotes?.draftFor?.(page) ?? null;
+  const strokes = app.readerNotes?.strokesFor?.(inkPage) ?? [];
   const pageIsCleared = clearedTick > 0 && strokes.length === 0 && eraseProgress === 0;
   const topBarTop = Math.max(insets.top + 12, 20);
   const flashRimMotion = useMemo(
@@ -2540,31 +2547,29 @@ function FullscreenReaderOverlay({
     if ((app.readerNotes?.tool ?? 'off') === 'off') {
       app.readerNotes?.selectTool?.('pen');
     }
-    if (!fsPenOpen) setFsPenOpen(true);
+    if (Platform.OS !== 'ios' && !fsPenOpen) setFsPenOpen(true);
     const norm = mapPointToNorm(x, y);
     setClearedTick(0);
     if (app.readerNotes?.tool === 'eraser') {
-      app.readerNotes.eraseNear?.(page, norm);
+      app.readerNotes.eraseNear?.(inkPage, norm);
     } else {
-      app.readerNotes?.beginStroke?.(page, norm.x, norm.y, 1, 1);
+      app.readerNotes?.beginStroke?.(inkPage, norm.x, norm.y, 1, 1);
     }
-    setFallbackInkTick((v) => v + 1);
   };
 
   const handleFallbackInkMove = (x: number, y: number) => {
     const norm = mapPointToNorm(x, y);
     if (app.readerNotes?.tool === 'eraser') {
-      app.readerNotes.eraseNear?.(page, norm);
+      app.readerNotes.eraseNear?.(inkPage, norm);
     } else {
       app.readerNotes?.extendStroke?.(norm.x, norm.y, 1, 1);
     }
-    setFallbackInkTick((v) => v + 1);
   };
 
   const handleClearFullscreenPage = () => {
     setEraseProgress(0);
     setClearedTick((v) => v + 1);
-    app.readerNotes?.clearPageStrokes?.(page);
+    app.readerNotes?.clearPageStrokes?.(inkPage);
     void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, pageKey);
   };
 
@@ -2620,7 +2625,7 @@ function FullscreenReaderOverlay({
                 onZoomChanged={(z) => setIsZoomed(z)}
                 onTap={toggleControls}
                 onPencilTouch={() => {
-                  if (!fsPenOpen) setFsPenOpen(true);
+                  app.setPencilToolPickerVisible(true);
                 }}
                 onDismissDragUpdate={(dy) => {
                   dismissY.value = Math.max(0, dismissY.value + dy);
@@ -2689,7 +2694,7 @@ function FullscreenReaderOverlay({
           <GestureDetector gesture={composed}>
             <View style={styles.fsGestureRoot}>
               <Animated.View style={[styles.fsStage, { width: stageW, height: stageH }, imgAnim]}>
-              {isRole ? (
+              {supportsInk ? (
                 <NativePencilCanvas
                   sessionKey={app.pencilSessionKey}
                   roleId={app.pencilRoleKey}
@@ -2710,7 +2715,8 @@ function FullscreenReaderOverlay({
                   containerHeight={stageH}
                   placeholderSource={fullSrc ?? stdSrc}
                   fallbackStrokes={strokes}
-                  fallbackDraftStroke={draftStroke}
+                  inkNotes={app.readerNotes}
+                  inkPage={inkPage}
                 />
               ) : (
                 <NightFilterImage
@@ -2747,7 +2753,7 @@ function FullscreenReaderOverlay({
         )}
 
         {/* 非原生全屏手绘捕获层（置于 fsStageContainer 之上，原生端仅认笔，Web 端可用鼠标） */}
-        {isRole && !useNativeRoleCanvas && ((Platform.OS !== 'web' && !nativeAvailable) || (Platform.OS === 'web' && penActive)) ? (
+        {supportsInk && !useNativeRoleCanvas && ((Platform.OS !== 'web' && !nativeAvailable) || (Platform.OS === 'web' && penActive)) ? (
           <StylusInkOverlay
             testID="fs-fallback-ink-pad"
             allowWebMouse={penActive}
@@ -2755,13 +2761,12 @@ function FullscreenReaderOverlay({
             onStrokeMove={handleFallbackInkMove}
             onStrokeEnd={() => {
               app.readerNotes?.endStroke?.();
-              setFallbackInkTick((v) => v + 1);
             }}
           />
         ) : null}
 
         {/* 非原生全屏左侧笔工具条 */}
-        {isRole && !nativeAvailable && fsPenOpen ? (
+        {isRole && Platform.OS !== 'ios' && !nativeAvailable && fsPenOpen ? (
           <View style={[styles.fsPensWrap, { top: topBarTop + 58, left: 20 }]}>
             <PensBar
               pageNum={page}
@@ -2774,14 +2779,14 @@ function FullscreenReaderOverlay({
       </View>
 
       {/* 顶部悬浮极简液态玻璃工具栏 */}
-      {controlsVisible || !isRole || fsPenOpen ? (
+      {controlsVisible || !supportsInk || fsPenOpen ? (
         <View
           style={[
             styles.fsTopBar,
             {
               top: topBarTop,
               left: 20,
-              right: drawerShiftDesktop ? 444 : 20,
+              right: drawerShiftDesktop ? drawerWidth + 12 : 20,
             },
           ]}
           pointerEvents="box-none"
@@ -2813,9 +2818,9 @@ function FullscreenReaderOverlay({
           </View>
 
           <View style={styles.fsTopRight}>
-            {isRole ? (
+            {supportsInk ? (
               <>
-                <Pressable
+                {Platform.OS !== 'ios' || nativeAvailable ? <Pressable
                   testID="fs-pen-btn"
                   accessibilityRole="button"
                   accessibilityLabel={
@@ -2858,7 +2863,7 @@ function FullscreenReaderOverlay({
                       color={(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen) ? palette.brass : palette.ink}
                     />
                   </GlassSurface>
-                </Pressable>
+                </Pressable> : null}
                 <Pressable
                   testID="fs-undo-btn"
                   accessibilityRole="button"
@@ -2866,7 +2871,7 @@ function FullscreenReaderOverlay({
                   hitSlop={6}
                   onPress={() => {
                     playSfx('tap');
-                    app.readerNotes?.undoStroke?.(page);
+                    app.readerNotes?.undoStroke?.(inkPage);
                     void PencilKitBridge.undo(pageKey);
                   }}
                 >
@@ -2881,7 +2886,7 @@ function FullscreenReaderOverlay({
                   hitSlop={6}
                   onPress={() => {
                     playSfx('tap');
-                    app.readerNotes?.redoStroke?.(page);
+                    app.readerNotes?.redoStroke?.(inkPage);
                     void PencilKitBridge.redo(pageKey);
                   }}
                 >
@@ -2905,6 +2910,7 @@ function FullscreenReaderOverlay({
                   style={{ paddingLeft: 12, paddingRight: 12 }}
                   textStyle={{ fontSize: 12 }}
                 />
+                {isRole ? <>
                 <Pressable
                   testID="fs-note-btn"
                   accessibilityRole="button"
@@ -2949,6 +2955,7 @@ function FullscreenReaderOverlay({
                     <AppIcon name="draft" size={16} color={app.scratchPanelOpen ? palette.brass : palette.ink} />
                   </GlassSurface>
                 </Pressable>
+                </> : null}
               </>
             ) : null}
           </View>
