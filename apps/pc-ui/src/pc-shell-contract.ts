@@ -38,7 +38,7 @@ export type PcSubmissionProgress={submissionId:string;title:string;submittedCoun
 export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
-export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio}
+export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean}
 export type PcBgmTrack={id:string;title:string;phaseTitle:string}
 export type PcCheckpointItem={index:number;label:string;solved:boolean}
 export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
@@ -79,7 +79,7 @@ const privateClueReceipt=object({roleId:str,cardId:str,label:str,phaseId:str})
 const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress),roleIds:array(str),privateClueCards:array(privateClueOption),privateClueReceipts:array(privateClueReceipt),phaseElapsedSeconds:int})
 const messageAudio=object({kind:x=>x==='recording'||x==='replay',label:str,url:str,durationSeconds:num})
 const messageFields={id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool}
-const message:Validator=v=>strictObject(messageFields,{audio:nullable(messageAudio)})(v)
+const message:Validator=v=>strictObject(messageFields,{audio:nullable(messageAudio),isError:bool})(v)
 const hostFields={isBusy:bool,isGenerating:bool,isSpeaking:bool,canSend:bool,dictationAvailable:bool,isListening:bool,dictationHint:str,inputText:str,status:str,contextUsage:str,pendingCorrection:nullable(str),messages:array(message),actions:array(action)}
 
 const modelFields={id:str,provider:str,label:str,availability:str}

@@ -209,20 +209,20 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(within(bgmStrip).queryByRole('combobox')).toBeNull()
 
     fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
-    const pop = within(bgmStrip).getByTestId('bgm-popover')
+    const pop = screen.getByTestId('bgm-popover')
     expect(pop).toBeVisible()
 
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(within(bgmStrip).queryByTestId('bgm-popover')).toBeNull()
+    expect(screen.queryByTestId('bgm-popover')).toBeNull()
 
     fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
-    expect(within(bgmStrip).getByTestId('bgm-popover')).toBeVisible()
+    expect(screen.getByTestId('bgm-popover')).toBeVisible()
     fireEvent.pointerDown(document.body)
-    expect(within(bgmStrip).queryByTestId('bgm-popover')).toBeNull()
+    expect(screen.queryByTestId('bgm-popover')).toBeNull()
 
     fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
-    fireEvent.click(within(within(bgmStrip).getByTestId('bgm-popover')).getByRole('option', { name: /Spring Thaw/ }))
+    fireEvent.click(within(screen.getByTestId('bgm-popover')).getByRole('option', { name: /Spring Thaw/ }))
     expect(sent).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-2' } })
-    expect(within(bgmStrip).queryByTestId('bgm-popover')).toBeNull()
+    expect(screen.queryByTestId('bgm-popover')).toBeNull()
   })
 })

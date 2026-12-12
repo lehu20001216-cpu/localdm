@@ -559,9 +559,19 @@ export function LobbyScreen() {
                 <Text style={[styles.infoTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
                   {activePkg.title}
                 </Text>
-                <Text style={[styles.infoMeta, { color: palette.brass, fontFamily: FONT.sans }]}>
-                  {activePkg.playerCount || activePkg.roles?.length || 6} 人 · 约 {activePkg.durationMinutes ?? 240} 分钟
-                </Text>
+                {(() => {
+                  const count = activePkg.playerCount || activePkg.roles?.length || 0;
+                  const parts: string[] = [];
+                  if (count > 0) parts.push(`${count} 人`);
+                  if (activePkg.durationMinutes != null && activePkg.durationMinutes > 0) {
+                    parts.push(`约 ${activePkg.durationMinutes} 分钟`);
+                  }
+                  return parts.length > 0 ? (
+                    <Text style={[styles.infoMeta, { color: palette.brass, fontFamily: FONT.sans }]}>
+                      {parts.join(' · ')}
+                    </Text>
+                  ) : null;
+                })()}
                 <Text
                   style={[styles.infoDesc, { color: palette.ink2, fontFamily: FONT.sans }]}
                   numberOfLines={3}

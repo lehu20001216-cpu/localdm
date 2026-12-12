@@ -3,6 +3,7 @@ import React from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { ExpoImageSource } from '../data/fakeAssets';
 import type { NightMode } from '../data/models';
+import { useTheme } from '../theme/ThemeContext';
 import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
@@ -16,6 +17,8 @@ export function NightFilterImage({
   paperTone = 'orig',
   contentFit = 'contain',
   blurRadius = 0,
+  transition: _transition = 0,
+  cachePolicy: _cachePolicy = 'memory-disk',
   recyclingKey,
   style,
 }: {
@@ -24,6 +27,8 @@ export function NightFilterImage({
   paperTone?: 'orig' | 'eye' | 'dark';
   contentFit?: ImageContentFit;
   blurRadius?: number;
+  transition?: 0;
+  cachePolicy?: 'memory-disk';
   recyclingKey?: string;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -35,8 +40,10 @@ export function NightFilterImage({
       ? source.uri
       : undefined);
 
+  const palette = useTheme();
+  const baseNight: NightMode = palette.isDark ? nightMode : 'off';
   const effNight: NightMode =
-    paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : nightMode;
+    paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : baseNight;
 
   const isSvgPlaceholder =
     typeof source === 'object' &&

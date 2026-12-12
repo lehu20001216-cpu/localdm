@@ -322,15 +322,17 @@ export function DownloadScreen() {
               {isComplete ? '断网也能看角色本、手册、真相和线索' : '存好后断网也能翻看全部材料'}
             </Text>
 
-            <View style={styles.pctRow}>
-              <Text style={[styles.pctBig, { color: palette.ink, fontFamily: FONT.serif }, FONT.tabularNums]}>
-                {displayPct}
-                <Text style={[styles.pctUnit, { color: palette.ink2 }]}>%</Text>
-              </Text>
-              <Text style={[styles.mbText, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
-                {`${formatMb(downloadedBytes).replace(' MB', '')} / ${formatMb(totalBytes)}`}
-              </Text>
-            </View>
+            {totalBytes > 0 ? (
+              <View style={styles.pctRow}>
+                <Text style={[styles.pctBig, { color: palette.ink, fontFamily: FONT.serif }, FONT.tabularNums]}>
+                  {displayPct}
+                  <Text style={[styles.pctUnit, { color: palette.ink2 }]}>%</Text>
+                </Text>
+                <Text style={[styles.mbText, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
+                  {`${formatMb(downloadedBytes).replace(' MB', '')} / ${formatMb(totalBytes)}`}
+                </Text>
+              </View>
+            ) : null}
 
             <View style={styles.catsGrid}>
               {catList.map((c) => {

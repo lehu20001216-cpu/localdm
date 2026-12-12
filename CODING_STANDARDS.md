@@ -16,3 +16,8 @@ Read during code review. Mechanical checks live in Vitest/ESLint/`scripts/check-
 - Keep interactive touch targets at least `44pt` (iOS) / `48dp` (Android), expanding smaller visual controls with `hitSlop` rather than altering visual parity geometry.
 - Apply safe-area insets on every full-screen route and keyboard inset handling on every text-entry screen.
 - Give interactive `Pressable` controls explicit `accessibilityRole`, Chinese `accessibilityLabel`, and `accessibilityState` where stateful.
+
+## 4. Regression & Honesty
+- Account for every gesture, button and menu entry a diff removes: name where the user now finds it, or restore it.
+- Show a value only when the data carries it; an unknown duration, player count or status is left out, never defaulted.
+- Any floating panel that holds text sits on an opaque or fully blurred ground, so nothing behind it reads through.

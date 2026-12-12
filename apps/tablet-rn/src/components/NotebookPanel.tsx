@@ -147,7 +147,7 @@ export function NotebookPanel() {
         </View>
 
         <ScrollView
-          style={styles.scroll}
+          style={[styles.scroll, Platform.OS === 'web' ? ({ touchAction: 'pan-y' } as never) : null]}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
         >

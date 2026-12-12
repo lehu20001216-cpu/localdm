@@ -139,6 +139,7 @@ export function DevicesPopover({
             styles.card,
             isInGame ? { gap: 0, paddingTop: 20, paddingHorizontal: 20, paddingBottom: 18 } : { padding: 18 },
             {
+              backgroundColor: designAlpha(palette.panel, 0.94),
               borderColor: lineBorder,
             },
           ]}
@@ -439,7 +440,7 @@ export function DevicesPopover({
 
 const styles = StyleSheet.create({
   backdropWrap: {
-    zIndex: 45,
+    zIndex: 85,
   },
   anchorWrap: {
     position: 'absolute',

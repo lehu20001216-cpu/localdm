@@ -12,6 +12,51 @@ function res(body: unknown, status = 200): HttpResponseLike {
 }
 
 describe('认领角色与长按逐页拆封', () => {
+  test('认领瞬间作废的那轮轮询不能让平板以后一直停在选角', async () => {
+    const state = new AppState();
+    const claimed = { value: false };
+    let releasePublic!: () => void;
+    const publicGate = new Promise<void>((r) => { releasePublic = r; });
+    const catalog = () => ({
+      storyState: 'Ready', storyTitle: '年轮', sessionId: 's1', generation: 1,
+      roles: [{ roleId: 'r1', displayName: '甲' }], cards: [],
+      claimedRoles: claimed.value ? ['r1'] : [], mine: claimed.value ? 'r1' : '',
+    });
+    const table = { sessionId: 's1', generation: 1, contentGeneration: 1, messages: [] };
+    const api = new TabletApi('http://pc/', 'device', async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path === '/tablet/catalog') {
+        const tag = `"${claimed.value}"`;
+        const sent = (init?.headers as Record<string, string> | undefined)?.['If-None-Match'];
+        const r = res(sent === tag ? '' : catalog(), sent === tag ? 304 : 200);
+        return { ...r, headers: { get: (n: string) => (n.toLowerCase() === 'etag' ? tag : 'application/json') } };
+      }
+      if (path === '/tablet/claim') { claimed.value = true; return res({ claimed: true }); }
+      if (path === '/tablet/role/book') return res(claimed.value ? { roleId: 'r1', sourcePageCount: 3, openedPages: 0 } : {});
+      if (path === '/tablet/public') { await publicGate; return res(table); }
+      if (path === '/tablet/ui' || path === '/tablet/floor') return res(table);
+      return res({}, 404);
+    });
+    state.api = api;
+    state.catalog = { ...state.catalog, storyTitle: '年轮' };
+    state.stage = 'pickRole';
+    const poll = () => (state as unknown as { poll: () => Promise<void> }).poll();
+    await poll();
+    expect(state.stage).toBe('pickRole');
+
+    const claiming = state.claim('r1');
+    claimed.value = true;
+    const stale = poll();
+    await claiming;
+    releasePublic();
+    await stale;
+    await poll();
+    await poll();
+    expect(state.stage).toBe('inGame');
+    expect(state.myRoleId).toBe('r1');
+    state.dispose();
+  });
+
   test('F-009：成功响应丢失后使用 409 权威进度恢复并继续顺序拆封', async () => {
     const state = new AppState();
     let serverOpened = 0;

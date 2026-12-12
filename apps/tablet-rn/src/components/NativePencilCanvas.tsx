@@ -215,9 +215,11 @@ export function NativePencilCanvas({
           >
             {strokes.map((s, idx) => {
               if (!s.points || s.points.length === 0) return null;
-              const d = s.points
-                .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt.x * 400).toFixed(1)} ${(pt.y * 560).toFixed(1)}`)
-                .join(' ');
+              const d = s.points.length === 1
+                ? `M ${(s.points[0]!.x * 400).toFixed(1)} ${(s.points[0]!.y * 560).toFixed(1)} L ${(s.points[0]!.x * 400 + 0.1).toFixed(1)} ${(s.points[0]!.y * 560).toFixed(1)}`
+                : s.points
+                    .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt.x * 400).toFixed(1)} ${(pt.y * 560).toFixed(1)}`)
+                    .join(' ');
               return (
                 <Path
                   key={idx}

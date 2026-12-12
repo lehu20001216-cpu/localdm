@@ -23,8 +23,12 @@ jest.mock('react-native-gesture-handler', () => {
     onUpdate: () => chain(),
     onEnd: () => chain(),
     onStart: () => chain(),
+    onFinalize: () => chain(),
+    onTouchesDown: () => chain(),
+    enabled: () => chain(),
     maxDuration: () => chain(),
     maxDistance: () => chain(),
+    minDistance: () => chain(),
     minDuration: () => chain(),
   });
   return {

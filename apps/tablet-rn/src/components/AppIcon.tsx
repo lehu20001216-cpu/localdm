@@ -44,7 +44,8 @@ export type IconName =
   | 'plus'
   | 'search'
   | 'grid'
-  | 'carousel';
+  | 'carousel'
+  | 'more';
 
 const SF_SYMBOLS: Partial<Record<IconName, string>> = {
   book: 'book.closed',
@@ -74,6 +75,7 @@ const SF_SYMBOLS: Partial<Record<IconName, string>> = {
   search: 'magnifyingglass',
   grid: 'square.grid.2x2',
   carousel: 'rectangle.split.3x1',
+  more: 'ellipsis',
 };
 
 // SF Symbol -> Android SVG 图标；与 iOS 表共用唯一的语义键，避免图标遗漏。
@@ -105,6 +107,7 @@ export const ANDROID_SF_SYMBOLS: Readonly<Record<string, IconName>> = {
   'magnifyingglass': 'search',
   'square.grid.2x2': 'grid',
   'rectangle.split.3x1': 'carousel',
+  'ellipsis': 'more',
 };
 
 let SymbolViewComp: React.ComponentType<{
@@ -339,10 +342,24 @@ function renderSvgIcon(name: IconName, size: number, color: string, strokeWidth 
         </>
       );
       break;
+    case 'more':
+      inner = (
+        <>
+          <Circle cx={5} cy={12} r={1.6} fill={color} />
+          <Circle cx={12} cy={12} r={1.6} fill={color} />
+          <Circle cx={19} cy={12} r={1.6} fill={color} />
+        </>
+      );
+      break;
   }
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      style={Platform.OS === 'web' ? { position: 'relative' } : undefined}
+    >
       {inner}
     </Svg>
   );

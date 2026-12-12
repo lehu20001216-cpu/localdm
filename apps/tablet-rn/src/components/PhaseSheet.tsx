@@ -216,7 +216,7 @@ export function PhaseSheet({
   const [dangerExpanded, setDangerExpanded] = useState(false);
 
   const vote = ui.voteProgress;
-  const tab = selectedTab && (selectedTab !== 'control' || app.isAdmin)
+  const tab = selectedTab && (selectedTab !== 'control' || app.isAdmin) && (selectedTab !== 'vote' || Boolean(vote))
     ? selectedTab
     : app.isAdmin
       ? 'control'
@@ -226,7 +226,7 @@ export function PhaseSheet({
   const tabs: { key: PhaseTab; label: string }[] = [
     ...(app.isAdmin ? [{ key: 'control' as const, label: '控场' }] : []),
     { key: 'roadmap', label: '全剧路线图' },
-    { key: 'vote', label: '匿名投票' },
+    ...(vote ? [{ key: 'vote' as const, label: '匿名投票' }] : []),
   ];
   const groups = getPhaseGroups(ui.phases);
   const railGroups = groups.length || ui.phaseCount <= 0
@@ -382,11 +382,14 @@ export function PhaseSheet({
 
   const adminSections: { id: 'primary' | 'aux' | 'danger'; title: string | null; collapsible?: boolean; warn?: boolean; items: AdminActionItem[] }[] = app.isAdmin
     ? [{ id: 'primary', title: null, items: [
-        buildFlowItem('Advance', '进入下一环', {
-          primary: true,
-          detail: '同步全桌',
-          confirmDesc: '进入下一环节后，所有平板会同时切换过去。',
-        }),
+        // 真相公开后没有「进入下一环」，主位换成「进入复盘」，不让人去折叠的高危区里找。
+        findCtl('Complete')?.visible
+          ? buildFlowItem('Complete', '进入复盘', { primary: true, detail: '按住进入', confirmDesc: '确认结束推进并进入复盘？' })
+          : buildFlowItem('Advance', '进入下一环', {
+              primary: true,
+              detail: '同步全桌',
+              confirmDesc: '进入下一环节后，所有平板会同时切换过去。',
+            }),
         ...(findCtl('Start')?.visible ? [buildFlowItem('Start', '开始这一局', {
           primary: true,
           confirmDesc: '确认所有玩家已准备好，开始这一局。',
@@ -447,10 +450,10 @@ export function PhaseSheet({
               detail: '按住公开',
               confirmDesc: '确认公开全部真相？全桌将立即看到结局与复盘页。',
             }),
-            buildFlowItem('Complete', '结束推进 · 复盘', {
+            ...(findCtl('Complete')?.visible ? [] : [buildFlowItem('Complete', '结束推进 · 复盘', {
               detail: '按住结束',
               confirmDesc: '确认结束推进并进入复盘？',
-            }),
+            })]),
             {
               key: 'end',
               label: '结束本局，回到大厅',
@@ -671,7 +674,6 @@ export function PhaseSheet({
         // 设计稿 `#t7s2 .sheet{top:96px;bottom:24px;width:700px}`：控场面板是定高，
         // 多出来的条目在列表里滚动，不把面板抽高。
         sheetHeight={pinnedSheetHeight}
-        transparentDim
         blurDim={false}
         hideHandle={isCompactSingleGroup}
         sheetRoundAll={isCompactSingleGroup}
@@ -690,12 +692,9 @@ export function PhaseSheet({
             {ui.phaseIndex}/{ui.phaseCount} · {progress}%
           </Text>
         </View>
-        {!isCompactSingleGroup ? (
+        {!isCompactSingleGroup && ui.releasedMaterialCount > 0 ? (
           <Text style={[styles.lead, { color: palette.ink3 }]}>
-            {currentGroup && groups.length > 1 ? `${currentGroup.label} · ` : ''}
-            第 {ui.phaseIndex} / {ui.phaseCount} 环 · 已发材料 {ui.releasedMaterialCount} 份
-            {ui.pendingMaterialCount > 0 ? ` · 待发 ${ui.pendingMaterialCount} 份` : ''}
-            {app.isAdmin ? ' · 你是管理员' : ''}
+            已发材料 {ui.releasedMaterialCount} 份
           </Text>
         ) : null}
 
@@ -839,7 +838,7 @@ export function PhaseSheet({
                 item.warn ||
                 item.key === 'RevertPhase' ||
                 item.key === 'Reveal' ||
-                item.key === 'Complete';
+                (item.key === 'Complete' && !item.primary);
               const color = isWarn ? palette.warn : palette.ink;
               const isHoldRow = item.key === 'RevertPhase' || item.key === 'Complete';
               const holdingThis = holdKey === item.key;
@@ -1696,14 +1695,15 @@ const styles = StyleSheet.create({
   },
   rail: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 12,
     marginTop: 16,
+    marginBottom: 12,
   },
   railLabel: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
-    gap: 3,
+    gap: 6,
     marginBottom: 5,
   },
   railTitle: {

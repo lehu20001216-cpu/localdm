@@ -64,6 +64,7 @@ import { defaultAppleSpeechController } from '../data/appleSpeechStrategy';
 import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
 import { finishVoiceInputTask } from '../data/voiceInputTask';
 import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
+import { mergeReleaseEvents } from '../utils/mergeReleaseEvents';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION } from '../theme/tokens';
@@ -243,6 +244,9 @@ export function TalkScreen({
   const hasUnhandledActionCard = hasActionCard && (app.api == null || hasPendingCorrection);
   const hasProposalHint =
     Boolean(app.ui.hint) &&
+    // 真相公开后已没有「推进」，下一步在环节面板的「进入复盘」。
+    !(app.ui.controls ?? []).some((c) => c.kind === 'Complete' && c.visible) &&
+    !(app.ui.phaseCount > 0 && app.ui.phaseIndex >= app.ui.phaseCount) &&
     !localProposalDismissed &&
     !hasPendingCorrection &&
     !hasUnhandledActionCard;
@@ -260,17 +264,18 @@ export function TalkScreen({
       : { opacity: 0.42 }
     : null;
 
+  const shownMessages = useMemo(() => mergeReleaseEvents(app.messages), [app.messages]);
   const latestFlowSequence = useMemo(() => {
     let count = 0;
     let lastSeq: number | null = null;
-    for (const m of app.messages) {
+    for (const m of shownMessages) {
       if (m.kind === 'FlowEvent') {
         count += 1;
         lastSeq = m.sequence;
       }
     }
     return count > 1 ? lastSeq : null;
-  }, [app.messages]);
+  }, [shownMessages]);
 
   const scrollMarginBottom = activeProposal || app.isAdmin || isPortrait ? 256 : 184;
 
@@ -279,7 +284,7 @@ export function TalkScreen({
       {/* 消息流（居中宽度）；私密提交浮层出现时整层虚化（设计稿 .back） */}
       <View style={[styles.mainWrap, hasPrivateSubmissions ? backDimStyle : null]}>
         <TalkMessageList
-          messages={app.messages}
+          messages={shownMessages}
           latestFlowSequence={latestFlowSequence}
           isPortrait={isPortrait}
           reducedMotion={reducedMotion}
@@ -1132,7 +1137,15 @@ const TalkComposer = React.memo(function TalkComposer({
 
   return (
     <>
-      <Animated.View style={[styles.inputWrap, inputLiftStyle, { paddingHorizontal: horizontalPad }]}>
+      <Animated.View style={[styles.inputWrap, inputLiftStyle, { paddingHorizontal: horizontalPad, zIndex: moreMenuOpen ? 40 : 20 }]}>
+        {moreMenuOpen ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="关闭更多操作"
+            onPress={() => setMoreMenuOpen(false)}
+            style={styles.moreMenuBackdrop}
+          />
+        ) : null}
         {canAttachCard ? (
           <View style={[styles.pickerOverlayAnchor, { left: horizontalPad, right: horizontalPad }]}>
             <ClueAttachmentTray
@@ -1310,36 +1323,31 @@ const TalkComposer = React.memo(function TalkComposer({
                 </Pressable>
               ) : null}
 
-              {app.hostSpeaking && app.immersive ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="停止播报"
-                  hitSlop={4}
-                  onPress={() => app.stopSpeaking()}
-                  style={[styles.cmpIconBtn, { backgroundColor: palette.high }]}
-                >
-                  <AppIcon name="stop" size={16} color={palette.ink} />
-                </Pressable>
-              ) : draft.trim().length > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="发送"
-                  accessibilityState={{ disabled: !app.online || locked || voiceActive || voiceBusy }}
-                  hitSlop={4}
-                  testID="talk-send-btn"
-                  disabled={!app.online || locked || voiceActive || voiceBusy}
-                  onPress={() => void handleSend()}
-                  style={[
-                    styles.cmpIconBtn,
-                    {
-                      backgroundColor: palette.brass,
-                      opacity: !app.online || locked ? 0.55 : 1,
-                    },
-                  ]}
-                >
-                  <AppIcon name="send" size={16} strokeWidth={1.7} color={palette.on} />
-                </Pressable>
-              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="更多操作"
+                accessibilityState={{ expanded: moreMenuOpen }}
+                hitSlop={4}
+                testID="talk-more-btn"
+                onPress={() => {
+                  playSfx('tap');
+                  setMoreMenuOpen((prev) => !prev);
+                }}
+                style={[
+                  styles.cmpIconBtn,
+                  {
+                    backgroundColor: moreMenuOpen
+                      ? withAlpha(palette.brass, 0.16)
+                      : withAlpha(palette.ink, 0.08),
+                  },
+                ]}
+              >
+                <AppIcon
+                  name="more"
+                  size={18}
+                  color={moreMenuOpen ? palette.brass : palette.ink2}
+                />
+              </Pressable>
 
               {tapMode && voiceActive ? (
                 <Text style={{ color: palette.warn, fontSize: 14, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
@@ -1379,32 +1387,36 @@ const TalkComposer = React.memo(function TalkComposer({
                 )}
               </Pressable>
 
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="更多操作"
-                accessibilityState={{ expanded: moreMenuOpen }}
-                hitSlop={4}
-                testID="talk-more-btn"
-                onPress={() => {
-                  playSfx('tap');
-                  setMoreMenuOpen((prev) => !prev);
-                }}
-                style={[
-                  styles.cmpIconBtn,
-                  {
-                    backgroundColor: moreMenuOpen
-                      ? withAlpha(palette.brass, 0.16)
-                      : withAlpha(palette.ink, 0.08),
-                  },
-                ]}
-              >
-                <View
+              {app.hostSpeaking && app.immersive ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="停止播报"
+                  hitSlop={4}
+                  onPress={() => app.stopSpeaking()}
+                  style={[styles.cmpIconBtn, { backgroundColor: palette.high }]}
+                >
+                  <AppIcon name="stop" size={16} color={palette.ink} />
+                </Pressable>
+              ) : draft.trim().length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="发送"
+                  accessibilityState={{ disabled: !app.online || locked || voiceActive || voiceBusy }}
+                  hitSlop={4}
+                  testID="talk-send-btn"
+                  disabled={!app.online || locked || voiceActive || voiceBusy}
+                  onPress={() => void handleSend()}
                   style={[
-                    styles.sendDot,
-                    { backgroundColor: moreMenuOpen ? palette.brass : palette.ink3 },
+                    styles.cmpIconBtn,
+                    {
+                      backgroundColor: palette.brass,
+                      opacity: !app.online || locked ? 0.55 : 1,
+                    },
                   ]}
-                />
-              </Pressable>
+                >
+                  <AppIcon name="send" size={16} strokeWidth={1.7} color={palette.on} />
+                </Pressable>
+              ) : null}
             </View>
             {voiceBusy ? (
               <View style={styles.sweepClip} pointerEvents="none">
@@ -1958,6 +1970,7 @@ const styles = StyleSheet.create({
     height: 1,
   },
   flowLabel: {
+    textAlign: 'center',
     fontSize: 12,
     lineHeight: 19.2,
     letterSpacing: 3.6,
@@ -2144,6 +2157,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    zIndex: 24,
   },
   fieldGlass: {
     flex: 1,
@@ -2161,10 +2175,18 @@ const styles = StyleSheet.create({
     paddingLeft: 22,
     paddingRight: 8,
   },
+  moreMenuBackdrop: {
+    position: 'absolute',
+    top: -2000,
+    bottom: -300,
+    left: -2000,
+    right: -2000,
+    zIndex: 20,
+  },
   moreMenuAnchor: {
     position: 'absolute',
     bottom: 66,
-    zIndex: 25,
+    zIndex: 30,
   },
   moreMenuGlass: {
     padding: 12,

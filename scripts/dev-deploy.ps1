@@ -17,6 +17,7 @@ param(
     [string]$Configuration = 'Release',
     [switch]$BuildWeb,
     [switch]$SkipChecks,
+    [switch]$SkipWalk,  # 只改了后端、来不及走查时用
     [switch]$StopRunning,
     [switch]$Rollback,
     [switch]$Launch
@@ -55,6 +56,11 @@ if ($Rollback) {
         Start-Process (Join-Path $InstallDir 'LocalDm.exe')
     }
     exit 0
+}
+
+if (-not $SkipWalk) {
+    & node (Join-Path $repoRoot 'scripts\story-walk.mjs') --check
+    if ($LASTEXITCODE -ne 0) { throw '界面没有用真实剧本走查过，先跑走查，或加 -SkipWalk。' }
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()

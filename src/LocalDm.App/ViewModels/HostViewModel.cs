@@ -252,6 +252,17 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         // 状态已由程序裁决，这里只是「把刚发生的事说出来」。
         _session.Committed += async (_, type) =>
         {
+            if (type == GameCommandType.Start)
+            {
+                for (var i = Messages.Count - 1; i >= 0; i--)
+                {
+                    if (!Messages[i].IsModelReply && Messages[i].Text.Contains("全员就位后，点「开始这一局」", StringComparison.Ordinal))
+                    {
+                        Messages.RemoveAt(i);
+                    }
+                }
+            }
+
             // 阶段事件先落进对话：即使随后模型失败，玩家也看得见流程确实走了一步。
             AppendEvent(_session.Status);
 
@@ -1587,8 +1598,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 package,
                 session,
                 package.Title,
-                $"已装载「{package.Title}」：{package.PlayerCount} 人、{package.Spans.Count} 页来源。",
-                $"已装载「{package.Title}」。全员就位后，点左侧「开始这一局」。",
+                string.Empty,
+                $"已装载「{package.Title}」。全员就位后，点「开始这一局」。",
                 suppressFallbackHostNotice: savedPublic.Any(m => m.Kind == PublicMessageKind.HostReply));
 
             _oldestPublicMessageSequence = savedPublic.Count > 0 ? savedPublic[0].Sequence : null;
@@ -1919,7 +1930,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 session,
                 "演示剧本",
                 "演示剧本已装载。这是合成数据，用来熟悉操作。",
-                "演示剧本已就绪。全员就位后，点左侧「开始这一局」。");
+                "演示剧本已就绪。全员就位后，点「开始这一局」。");
 
             await LoadConversationAsync(session.SessionId);
         }
@@ -4882,7 +4893,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 var reason = streamResult.PublicReason;
                 LocalDm.Core.Diagnostics.RunLog.Write("Host", "模型没有给出可用内容：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(reason ?? "（没有原因）"));
                 SpeechState = SpeechState.Error;
-                AppendHost(reason ?? "模型这次没有给出可用内容，请检查本机模型服务。", fromModel: false);
+                AppendHostError(reason ?? "模型这次没有给出可用内容，请检查本机模型服务。");
                 Activity.Fail("模型没有给出可用内容", reason ?? "请检查本机模型服务。");
                 return;
             }
@@ -5043,7 +5054,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            AppendHost(ex.PublicReason, fromModel: false);
+            AppendHostError(ex.PublicReason);
             Activity.Fail("这一步没有完成", ex.PublicReason);
         }
         finally
@@ -5533,6 +5544,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// </summary>
     private void AppendLocalHint(string text) =>
         AddMessage(new ChatMessage(ChatAuthor.Event, text) { IsLocalOnly = true });
+
+    /// <summary>模型报错：平板玩家也要看到。上次模型答话之后的同一句报错，电脑上只留最新一条。</summary>
+    private void AppendHostError(string text)
+    {
+        for (var i = Messages.Count - 1; i >= 0 && !Messages[i].IsModelReply; i--)
+        {
+            if (Messages[i].IsError && string.Equals(Messages[i].Text, text, StringComparison.Ordinal))
+            {
+                Messages.RemoveAt(i);
+                break;
+            }
+        }
+
+        AddMessage(new ChatMessage(ChatAuthor.Event, text) { IsError = true });
+    }
 
     private void AddMessage(ChatMessage message)
     {

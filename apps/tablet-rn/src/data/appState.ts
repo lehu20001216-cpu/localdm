@@ -1580,6 +1580,7 @@ export class AppState {
     this.clearRetryTimer();
     this.pollingForToken = token;
     const identity = captureTaskIdentity(this)!;
+    let catalogApplied = false;
     try {
       const catRes = await api.jsonConditional<Record<string, unknown>>('/tablet/catalog');
       if (!isTaskIdentityCurrent(this, identity)) return;
@@ -1691,6 +1692,7 @@ export class AppState {
         : null;
 
       let dirty = false;
+      catalogApplied = true;
       if (catChanged) {
         this.catalog = incoming;
         this.confirmedReaderCatalog = catJson;
@@ -1764,6 +1766,8 @@ export class AppState {
         previousTitle !== this.catalog.storyTitle ||
         genChanged ||
         this.bookReloadPending ||
+        // 主机记得这台平板已有角色，就进场，不留在选角页。
+        (this.stage === 'pickRole' && Boolean(this.catalog.mine) && !this.claiming) ||
         this.readerSnapshotRestored ||
         (!sameLiveGame && wasOffline && this.confirmedReaderBook !== null)
       ) {
@@ -1870,6 +1874,8 @@ export class AppState {
       if (this.pollingForToken === token) {
         this.pollingForToken = null;
       }
+      // 这一轮作废但 ETag 已经前进：不清掉的话主机以后只回 304，本地会一直拿认领前的旧目录当最新。
+      if (!catalogApplied && api === this.api) api.clearEtags();
       if (this.liveRefreshPending && token === this.connectToken) {
         this.liveRefreshPending = false;
         void this.poll();

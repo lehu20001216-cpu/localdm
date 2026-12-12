@@ -197,12 +197,13 @@ export function BookPageFace({
           )
         ) : null}
 
-        {isRole && !sealed && pageNum !== null && interactive && penDrawing && (Platform.OS === 'web' || !isNativePencilKitAvailable()) ? (
+        {isRole && !sealed && pageNum !== null && interactive && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
           <FallbackInkPad
             pageNum={pageNum}
             width={pageWidth}
             height={pageHeight}
             onStrokeActivity={onStrokeActivity}
+            onPencilTouch={onPencilTouch}
           />
         ) : null}
 

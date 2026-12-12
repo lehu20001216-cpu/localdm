@@ -212,8 +212,10 @@ export function RolePickScreen() {
   };
 
   const isReleasedState = Boolean(app.releasedSeatNotice);
-  const cardWidth = isPortrait ? 212 : isReleasedState ? 152 : 156;
-  const cardHeight = isPortrait ? 240 : isReleasedState ? 226 : 232;
+  // 五六个人排三行时缩一点，最后一行才不会被认领条切掉。
+  const portraitCardW = roles.length > 4 ? 166 : 196;
+  const cardWidth = isPortrait ? portraitCardW : isReleasedState ? 152 : 156;
+  const cardHeight = isPortrait ? Math.round(portraitCardW * (232 / 156)) : isReleasedState ? 226 : 232;
   const wallGap = isPortrait ? 20 : isReleasedState ? 20 : 22;
   const cardRowTop = isPortrait ? 192 : isReleasedState ? 226 : 220;
 
@@ -277,7 +279,7 @@ export function RolePickScreen() {
         showsHorizontalScrollIndicator={false}
         showsVerticalScrollIndicator={false}
         style={[
-          isPortrait ? { marginTop: cardRowTop, marginBottom: 150 } : styles.landScroll,
+          isPortrait ? { marginTop: cardRowTop - 32, marginBottom: 150 } : styles.landScroll,
           isWon ? ({ overflow: 'visible' } as never) : null,
           Platform.OS === 'web' && introOpen
             ? ({ filter: 'blur(6px)', opacity: 0.45 } as unknown as Record<string, unknown>)
@@ -285,7 +287,7 @@ export function RolePickScreen() {
         ]}
         contentContainerStyle={
           isPortrait
-            ? [styles.portraitGrid, { rowGap: 20, columnGap: 32, width: 2 * 212 + 32 }]
+            ? [styles.portraitGrid, { rowGap: 20, columnGap: 32, paddingTop: 32, paddingHorizontal: 20, width: 2 * cardWidth + 32 + 40 }]
             : [
                 styles.landRow,
                 {
@@ -490,7 +492,11 @@ export function RolePickScreen() {
               drawerAnimStyle,
             ]}
           >
-            <GlassSurface borderRadius={28} style={styles.introDrawerCard}>
+            <GlassSurface
+              borderRadius={28}
+              tintColor={palette.panel}
+              style={[styles.introDrawerCard, { backgroundColor: palette.panel }]}
+            >
               <Pressable
                 testID="role-intro-close"
                 accessibilityLabel="关闭"
@@ -517,33 +523,55 @@ export function RolePickScreen() {
               </Pressable>
 
               <View style={styles.introDrawerHeader}>
-                <LinearGradient
-                  colors={[designAlpha(palette.brass, 0.16), palette.deep]}
-                  start={{ x: 0.1, y: 0 }}
-                  end={{ x: 0.9, y: 1 }}
-                  style={[
-                    styles.introEmblem,
-                    {
-                      borderColor: designAlpha(palette.brass, 0.34),
-                    },
-                  ]}
-                >
+                {introImageSource && !introImageFailed ? (
                   <View
-                    pointerEvents="none"
                     style={[
-                      styles.emblemHalo,
+                      styles.introEmblem,
                       {
-                        backgroundColor: designAlpha(palette.brass, 0.26),
+                        borderColor: designAlpha(palette.brass, 0.34),
+                        backgroundColor: palette.deep,
                       },
                     ]}
-                  />
-                  <Text style={[styles.introEmblemBig, { color: palette.brass, fontFamily: FONT.serif }]}>
-                    {ORDINALS[selectedIndex] ?? `${selectedIndex + 1}`}
-                  </Text>
-                  <Text style={[styles.introEmblemSmall, { color: palette.ink3, fontFamily: FONT.sans }]}>
-                    {selectedRole.displayName}
-                  </Text>
-                </LinearGradient>
+                  >
+                    <Image
+                      source={introImageSource}
+                      contentFit="cover"
+                      transition={0}
+                      cachePolicy="memory-disk"
+                      recyclingKey={`role-intro-${selectedRole.roleId}`}
+                      style={[StyleSheet.absoluteFill, { top: '-3%', bottom: '-3%', left: '-3%', right: '-3%' }]}
+                      onError={() => setIntroImageFailed(true)}
+                    />
+                  </View>
+                ) : (
+                  <LinearGradient
+                    colors={[designAlpha(palette.brass, 0.16), palette.deep]}
+                    start={{ x: 0.1, y: 0 }}
+                    end={{ x: 0.9, y: 1 }}
+                    style={[
+                      styles.introEmblem,
+                      {
+                        borderColor: designAlpha(palette.brass, 0.34),
+                      },
+                    ]}
+                  >
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.emblemHalo,
+                        {
+                          backgroundColor: designAlpha(palette.brass, 0.26),
+                        },
+                      ]}
+                    />
+                    <Text style={[styles.introEmblemBig, { color: palette.brass, fontFamily: FONT.serif }]}>
+                      {ORDINALS[selectedIndex] ?? `${selectedIndex + 1}`}
+                    </Text>
+                    <Text style={[styles.introEmblemSmall, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                      {selectedRole.displayName}
+                    </Text>
+                  </LinearGradient>
+                )}
 
                 <View style={styles.introInfo}>
                   <Text style={[styles.introTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
@@ -551,17 +579,6 @@ export function RolePickScreen() {
                   </Text>
                   <View style={[styles.introRule, { backgroundColor: palette.brass }]} />
                   <ScrollView style={{ maxHeight: 196 }}>
-                    {introImageSource && !introImageFailed ? (
-                      <Image
-                        source={introImageSource}
-                        contentFit="contain"
-                        transition={0}
-                        cachePolicy="memory-disk"
-                        recyclingKey={`role-intro-${selectedRole.roleId}`}
-                        style={{ width: '100%', height: 140, borderRadius: 12, marginBottom: 10 }}
-                        onError={() => setIntroImageFailed(true)}
-                      />
-                    ) : null}
                     <Text style={[styles.introBio, { color: palette.ink2, fontFamily: FONT.serif }]}>
                       {selectedRole.publicDescription ?? '角色档案尚未公开。'}
                     </Text>
@@ -665,11 +682,16 @@ function RoleSeatCard({
   const gradColors = (flatRow ? RELEASE_SEAT_PALETTES : POSTER_PALETTES)[index % POSTER_PALETTES.length]!;
   const ordinal = ORDINALS[index] ?? String(index + 1);
   const [failedPortraitUrl, setFailedPortraitUrl] = useState<string | null>(null);
+  const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
   const imageUrl = role.publicImageUrl ?? null;
   const imgSrc =
     imageUrl && failedPortraitUrl !== imageUrl
       ? resolveImageSource(roleIntroImageSource(app, role.roleId, imageUrl))
       : null;
+  const effectiveCardHeight =
+    isPortrait && imgSrc && imageAspectRatio
+      ? Math.round(cardWidth / imageAspectRatio)
+      : cardHeight;
 
   const selScale = useSharedValue(selected ? 1.08 : flatRow ? 1 : 0.94);
   const selY = useSharedValue(selected ? -18 : 0);
@@ -717,11 +739,16 @@ function RoleSeatCard({
     }
   }, [isWinner, lit, litProg, reducedMotion]);
 
+  const winScale = isPortrait ? 1.48 : 1.55;
+  const layoutW = Math.round(cardWidth * winScale);
+  const layoutH = Math.round(effectiveCardHeight * winScale);
+
   const outerAnimStyle = useAnimatedStyle(() => {
+    const baseScale = selScale.value / winScale;
     if (isWinner) {
       const tx = dx * winProg.value;
       const ty = selY.value * (1 - winProg.value) + dy * winProg.value;
-      const sc = selScale.value * (1 - winProg.value) + (isPortrait ? 1.48 : 1.55) * winProg.value;
+      const sc = baseScale * (1 - winProg.value) + winProg.value;
       return {
         opacity: 1,
         zIndex: 6,
@@ -731,7 +758,7 @@ function RoleSeatCard({
     return {
       opacity: cardOpacity.value,
       zIndex: selected ? 2 : 1,
-      transform: [{ translateY: selY.value }, { scale: selScale.value }],
+      transform: [{ translateY: selY.value }, { scale: baseScale }],
     };
   });
 
@@ -777,11 +804,13 @@ function RoleSeatCard({
               boxShadow: `0 28px 46px -20px ${designAlpha(APP_COLORS.black, 0.85)}, 0 0 0 1.5px ${designAlpha(palette.brass, 0.65)}`,
             }
           : {
-              boxShadow: `0 24px 40px -22px ${designAlpha(APP_COLORS.black, 0.85)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.12)}`,
+              boxShadow: isPortrait
+                ? `0 24px 40px -22px ${designAlpha(APP_COLORS.black, 0.85)}`
+                : `0 24px 40px -22px ${designAlpha(APP_COLORS.black, 0.85)}, inset 0 1px 0 ${designAlpha(APP_COLORS.white, 0.12)}`,
             }
       : {
-          borderWidth: selected ? 2 : freeHighlight ? 1.5 : 1,
-          borderColor: selected || freeHighlight ? palette.brass : designAlpha(APP_COLORS.white, 0.12),
+          borderWidth: selected ? 2 : freeHighlight ? 1.5 : isPortrait ? 0 : 1,
+          borderColor: selected || freeHighlight ? palette.brass : isPortrait ? 'transparent' : designAlpha(APP_COLORS.white, 0.12),
           shadowColor: selected || freeHighlight ? palette.brass : APP_COLORS.black,
           shadowOpacity: selected ? 0.55 : freeHighlight ? 0.35 : 0.45,
           shadowRadius: selected ? 22 : 16,
@@ -809,10 +838,17 @@ function RoleSeatCard({
       disabled={taken || won}
       onLayout={handleLayout}
       accessibilityLabel={role.displayName}
+      style={{ width: cardWidth, height: effectiveCardHeight }}
     >
       <Animated.View
         style={[
-          { width: cardWidth, height: cardHeight, position: 'relative' },
+          {
+            position: 'absolute',
+            left: (cardWidth - layoutW) / 2,
+            top: (effectiveCardHeight - layoutH) / 2,
+            width: layoutW,
+            height: layoutH,
+          },
           outerAnimStyle,
         ]}
       >
@@ -820,6 +856,7 @@ function RoleSeatCard({
         <Animated.View
           style={[
             styles.face,
+            { borderRadius: Math.round(18 * winScale) },
             frontShadow,
             {
               filter: won === false && !selected && !flatRow && !isPortrait ? 'brightness(0.75) saturate(0.8)' : undefined,
@@ -831,10 +868,20 @@ function RoleSeatCard({
             <Image
               source={imgSrc}
               contentFit="cover"
+              allowDownscaling={false}
               transition={0}
               cachePolicy="memory-disk"
               recyclingKey={`role-card-${role.roleId}`}
-              style={StyleSheet.absoluteFill}
+              // 扫描件边上有一圈白纸，往外放 3% 裁掉。
+              style={[StyleSheet.absoluteFill, { top: '-3%', bottom: '-3%', left: '-3%', right: '-3%' }]}
+              onLoad={(e) => {
+                const w = e?.source?.width;
+                const h = e?.source?.height;
+                if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+                  const ratio = Math.max(0.45, Math.min(1.8, w / h));
+                  setImageAspectRatio(ratio);
+                }
+              }}
               onError={() => imageUrl && setFailedPortraitUrl(imageUrl)}
             />
           ) : (
@@ -862,53 +909,88 @@ function RoleSeatCard({
                   styles.mono,
                   {
                     fontFamily: FONT.serif,
-                    fontSize: isPortrait ? 94 : 92,
-                    top: isPortrait ? 38 : 34,
+                    fontSize: Math.round((isPortrait ? 94 : 92) * winScale),
+                    lineHeight: Math.round(100 * winScale),
+                    top: Math.round((isPortrait ? 38 : 34) * winScale),
                   },
                 ]}
               >
                 {ordinal}
               </Text>
             ) : null}
-            <Text style={[styles.nm, { fontFamily: FONT.sans, bottom: isPortrait ? 20 : 18 }]}>
+            <Text
+              style={[
+                styles.nm,
+                {
+                  fontFamily: FONT.sans,
+                  fontSize: Math.round(15 * winScale),
+                  letterSpacing: 1.2 * winScale,
+                  left: Math.round(10 * winScale),
+                  right: Math.round(10 * winScale),
+                  bottom: Math.round((isPortrait ? 20 : 18) * winScale),
+                },
+              ]}
+            >
               {role.displayName}
             </Text>
           </View>
 
           {taken ? (
-            <View style={styles.lockOverlay}>
+            <View style={[styles.lockOverlay, { gap: Math.round(6 * winScale) }]}>
               {Platform.OS === 'ios' ? (
                 <BlurView intensity={16} tint="dark" style={StyleSheet.absoluteFill} />
               ) : null}
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+              <Svg width={Math.round(18 * winScale)} height={Math.round(18 * winScale)} viewBox="0 0 24 24" fill="none">
                 <Rect x={5} y={11} width={14} height={9} rx={2.5} stroke={APP_COLORS.white} strokeWidth={1.6} />
                 <Path d="M8 11V8a4 4 0 0 1 8 0v3" stroke={APP_COLORS.white} strokeWidth={1.6} strokeLinecap="round" />
               </Svg>
-              <Text style={[styles.lockOwner, { fontFamily: FONT.sans }]}>{claimedBy}</Text>
+              <Text
+                style={[
+                  styles.lockOwner,
+                  {
+                    fontFamily: FONT.sans,
+                    fontSize: Math.round(12 * winScale),
+                    letterSpacing: 1.2 * winScale,
+                  },
+                ]}
+              >
+                {claimedBy}
+              </Text>
             </View>
           ) : null}
         </Animated.View>
 
         {/* 卡牌背面（翻转后从下往上点亮大号细体序数） */}
-        <Animated.View style={[styles.face, backShadow, backFaceStyle]}>
+        <Animated.View style={[styles.face, { borderRadius: Math.round(18 * winScale) }, backShadow, backFaceStyle]}>
           <LinearGradient
             colors={[palette.panel, palette.deep]}
             start={{ x: 0.41, y: 0 }}
             end={{ x: 0.59, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
-          <View style={styles.backInner}>
-            <Text style={[styles.backKicker, { color: palette.ink3, fontFamily: FONT.sans }]}>
+          <View style={[styles.backInner, { gap: Math.round(4 * winScale) }]}>
+            <Text
+              style={[
+                styles.backKicker,
+                {
+                  color: palette.ink3,
+                  fontFamily: FONT.sans,
+                  fontSize: Math.round(9 * winScale),
+                  letterSpacing: 4.5 * winScale,
+                },
+              ]}
+            >
               今晚你是
             </Text>
-            <View style={styles.mono2Wrap}>
+            <View style={[styles.mono2Wrap, { height: Math.round(92 * winScale) }]}>
               {/* 暗底序数 */}
               <Text
                 style={[
                   styles.mono2,
                   {
                     fontFamily: FONT.serif,
-                    fontSize: isPortrait ? 84 : 80,
+                    fontSize: Math.round((isPortrait ? 84 : 80) * winScale),
+                    lineHeight: Math.round(92 * winScale),
                     color: palette.isDark ? designAlpha(COLORS.night.ink, 0.16) : designAlpha(COLORS.night.text, 0.16),
                   },
                 ]}
@@ -923,7 +1005,8 @@ function RoleSeatCard({
                     styles.mono2BottomAnchored,
                     {
                       fontFamily: FONT.serif,
-                      fontSize: isPortrait ? 84 : 80,
+                      fontSize: Math.round((isPortrait ? 84 : 80) * winScale),
+                      lineHeight: Math.round(92 * winScale),
                       color: palette.brass,
                     },
                   ]}
@@ -932,7 +1015,17 @@ function RoleSeatCard({
                 </Text>
               </Animated.View>
             </View>
-            <Text style={[styles.nm2, { color: palette.ink2, fontFamily: FONT.sans }]}>
+            <Text
+              style={[
+                styles.nm2,
+                {
+                  color: palette.ink2,
+                  fontFamily: FONT.sans,
+                  fontSize: Math.round(11 * winScale),
+                  letterSpacing: 2.2 * winScale,
+                },
+              ]}
+            >
               {role.displayName}
             </Text>
           </View>

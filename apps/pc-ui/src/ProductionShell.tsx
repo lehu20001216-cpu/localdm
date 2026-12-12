@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb, ListChecks,
@@ -255,6 +256,18 @@ const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', stri
   medium: 'Medium',
   high: 'High',
   xhigh: 'Extra High'
+}
+
+/** 一环连发几份材料时，连续的「已发放：」合成一行。 */
+function mergeReleaseEvents<T extends { author: string; text: string }>(messages: T[]): T[] {
+  const out: T[] = []
+  for (const m of messages) {
+    const prev = out[out.length - 1]
+    if (prev && isEventAuthor(m.author) && isEventAuthor(prev.author) && m.text.startsWith('已发放：') && prev.text.startsWith('已发放：')) {
+      out[out.length - 1] = { ...prev, text: `${prev.text}、${m.text.slice(4)}` }
+    } else out.push(m)
+  }
+  return out
 }
 
 function isEventAuthor(author: string) {
@@ -688,12 +701,16 @@ function CompactFloorQueue({ items, run }: { items: string[]; run: Run }) {
   )
 }
 
+function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
+  return (tablet?.roles ?? []).some(role => (role.cards?.length ?? 0) > 0)
+}
+
 function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot; run: Run; compact?: boolean }) {
   const t = state.tablet
   const devices = t?.devices ?? []
   const roles = t?.roles ?? []
   const adminCount = t?.adminCount ?? 0
-  if (!t?.running || devices.length === 0) return null
+  if (!t?.running || devices.length === 0 || !hasExclusiveCardsToGrant(t)) return null
   const edit = (operation: 'grant' | 'clear-admins', row: number, column = 0, desired = true) =>
     void run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
   return (
@@ -706,11 +723,17 @@ function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot;
           <div key={device.id} className={'auth-row' + (granted ? ' on' : '')}>
             <span className="auth-nm">
               {compact ? (
-                <>{device.label}{device.admin && <span className="adm"><i aria-hidden="true" />管理员</span>}</>
+                <>
+                  <span className="auth-device">{device.label}</span>
+                  {device.admin && <span className="adm"><i aria-hidden="true" />管理员</span>}
+                </>
               ) : (
                 <>
                   <b data-testid={`auth-row-${index + 1}`}>{device.label}</b>
-                  <small>{device.roleName || '还没选角色'}{device.admin && <span className="adm"><i aria-hidden="true" />管理员</span>}</small>
+                  <small>
+                    <span className="auth-role">{device.roleName || '还没选角色'}</span>
+                    {device.admin && <span className="adm"><i aria-hidden="true" />管理员</span>}
+                  </small>
                 </>
               )}
             </span>
@@ -1645,7 +1668,7 @@ function PrivateClueSection({
           >
             {cards.map(card => (
               <option key={card.cardId} value={card.cardId}>
-                {card.label}（{card.groupName}）{card.recipientRoleId ? ` · 专属:${card.recipientRoleId}` : ''}
+                {card.label.includes(card.groupName) ? card.label : `${card.label}（${card.groupName}）`}{card.recipientRoleId ? ` · 专属:${card.recipientRoleId}` : ''}
               </option>
             ))}
           </select>
@@ -1736,6 +1759,7 @@ function BgmChannelStrip({
   const [popStyle, setPopStyle] = useState<CSSProperties | undefined>(undefined)
   const rootRef = useRef<HTMLDivElement>(null)
   const listBtnRef = useRef<HTMLButtonElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     setVolumeDraft(serverVolume)
@@ -1759,7 +1783,8 @@ function BgmChannelStrip({
   useEffect(() => {
     if (!popOpen) return
     const onPointerDown = (e: globalThis.PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (rootRef.current && !rootRef.current.contains(target) && !popRef.current?.contains(target)) {
         setPopOpen(false)
       }
     }
@@ -1878,8 +1903,9 @@ function BgmChannelStrip({
         <span className="bgm-vol-num" data-testid="bgm-volume-value">{effectiveVol}%</span>
       </div>
 
-      {popOpen && tracks.length > 0 && (
-        <div className="bgm-popover glass" style={popStyle} role="listbox" aria-label="本剧曲库" data-testid="bgm-popover">
+      {/* 右侧面板内部滚动会裁掉向左弹出的曲库，所以挂到 body。 */}
+      {popOpen && tracks.length > 0 && createPortal(
+        <div ref={popRef} className="bgm-popover glass" style={popStyle} role="listbox" aria-label="本剧曲库" data-testid="bgm-popover">
           <div className="pop-hd">
             <span>本剧曲库</span>
             <span>{tracks.length} 首</span>
@@ -1905,7 +1931,8 @@ function BgmChannelStrip({
               )
             })}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )
@@ -2027,7 +2054,7 @@ const StageControlBody = memo(function StageControlBody({
           ) : (
             <p className="muted">{tablet.summary || (tablet.running ? '等待玩家平板接入' : '连接服务未开启')}</p>
           )}
-          {tablet.running && ((tablet.devices?.length ?? 0) > 0 || (tablet.adminCount ?? 0) > 0) && (
+          {tablet.running && hasExclusiveCardsToGrant(tablet) && ((tablet.devices?.length ?? 0) > 0 || (tablet.adminCount ?? 0) > 0) && (
             <div className="fy-inspector-sub">
               <h5><span>专属卡授权</span><span>{(tablet.devices ?? []).filter(device => device.online).length} 台在线</span></h5>
               <TabletGrants state={state} run={run} />
@@ -2049,6 +2076,7 @@ const StageControlBody = memo(function StageControlBody({
           meta={materialsMeta}
           defaultOpen={!materialsAllDone}
         >
+          {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
           {session.pendingMaterials.map((m, i) => (
             <div key={`p-${i}`} className={'fy-clue' + (m === autoDeliveredMaterial ? ' is-delivered' + (deliveryFlash ? ' is-flash' : '') : ' go')}>
               <span>{m}</span>
@@ -2072,7 +2100,6 @@ const StageControlBody = memo(function StageControlBody({
           )}
           {revealAction && <ActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
           {completeAction && <ActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
-          {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
           {voteAction && (
             <div className="fy-vote-submit-row" style={{ display: 'flex', gap: 8 }}>
               <Input aria-label="投票汇总" placeholder="记录投票结果" value={vote} onChange={e => setVote(e.target.value)} />
@@ -2179,7 +2206,7 @@ const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
             <PrivateAudioSection privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run} />
           )}
           <PrivateClueSection session={session} run={run} />
-          {tablet?.running && (tablet.devices?.length ?? 0) > 0 && (
+          {tablet?.running && hasExclusiveCardsToGrant(tablet) && (tablet.devices?.length ?? 0) > 0 && (
             <div>
               <h5><span>专属卡授权</span></h5>
               <TabletGrants state={state} run={run} compact />
@@ -2722,7 +2749,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
   const [echoShown, setEchoShown] = useState(false)
 
   const visibleMessages = useMemo(
-    () => messages.filter(m => !isPersistedRecoveryEvent(m.author, m.text)),
+    () => mergeReleaseEvents(messages.filter(m => !isPersistedRecoveryEvent(m.author, m.text))),
     [messages],
   )
 
@@ -2869,7 +2896,12 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
             </p>
           )}
 
-          {visibleMessages.map(m => {
+          {visibleMessages.map((m, idx) => {
+            if (m.isError) {
+              const next = visibleMessages[idx + 1]
+              if (next?.isError && next.text === m.text) return null
+              return <div key={m.id} className="chapter-sep fy-transcript-sep is-error" data-testid="transcript-error">{m.text}</div>
+            }
             if (isEventAuthor(m.author)) {
               return <div key={m.id} className="chapter-sep fy-transcript-sep">{m.text}</div>
             }
@@ -4299,10 +4331,10 @@ function ProductionHost({
                       </div>
                       <span className="p3-ready-meta" data-testid="prep-meta">{totalSeats || '—'} 人 · {session.phases.length} 环</span>
                     </div>
-                    {prepared && (Boolean(session.status) || session.conditions.length > 0) && (
+                    {prepared && ((Boolean(session.status) && !session.status.startsWith('已装载')) || session.conditions.length > 0) && (
                       <div className="p3-ready-status">
-                        {session.status && <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status}</Status>}
-                        {session.conditions.map((condition, index) => <span key={index}>{session.status ? ` · ${condition}` : condition}</span>)}
+                        {session.status && !session.status.startsWith('已装载') && <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status}</Status>}
+                        {session.conditions.map((condition, index) => <span key={index}>{session.status && !session.status.startsWith('已装载') ? ` · ${condition}` : condition}</span>)}
                       </div>
                     )}
                     <div className="p3-table-wrap">
