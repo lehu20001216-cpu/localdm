@@ -10,6 +10,14 @@
 - 全量仅用于正式发布、架构或基础依赖大改、有明确跨模块回归风险或用户明确要求。实本走查、全页面截图、视觉回归按需单独安排，日常修改和交接不默认执行。
 - 共享已验证的代码范围、命令、结果和局限。输入与环境未变时复用结果，主代理审查证据即可。证据足够就停止，扩大验证前说明具体风险。新增永久检查前评估耗时和重复覆盖。
 
+## 用户定的规矩
+
+- 提交前先汇报改了什么，等用户批准再 `git commit`。
+- 改界面不用先出对比图或等批准，直接改完再给用户看。已有手势和按钮不能丢。
+- 组织者手册、真相、全部线索卡对所有平板随时开放，不加门槛；角色本仍长按逐页翻开。
+- 可以读 `stories/` 里的全部原件来核对，但汇报、提交和日志里不写剧情。
+- 所有给用户看的文字都用中文，包括进度说明。
+
 ## 常用入口
 
 - 只预览范围用 `pwsh -File scripts/check.ps1 -Plan`。去掉 `-Plan` 会验证当前工作区相对 HEAD 的改动，含已有的其他任务。小改动优先直接指定测试文件。
@@ -30,6 +38,6 @@
 | Widescreen layout, dark scrollbars, reduced-motion overlays & real-data invariants | `apps/pc-ui/src/widescreen-layout-guard.test.ts` + `npm --prefix apps/pc-ui run test:widescreen` (global overrides in `apps/pc-ui/src/styles/global-widescreen.css`) |
 | Dependency change ships its lock file | `scripts/check.ps1` staged check |
 | Fresh worktree builds .NET | `scripts/check.ps1` restores unrestored projects |
-| Fast commit checks | `.githooks/pre-commit` checks staged whitespace and dependency lock files only. Enable with `git config core.hooksPath .githooks`. |
+| Fast commit checks | `.githooks/pre-commit` checks staged whitespace and dependency lock files only. All worktrees share the main checkout's copy: `git config core.hooksPath D:/2/dev/dm/.githooks`. |
 | Formal Windows release | `packaging/windows/Publish.ps1` requires `scripts/check.ps1 -Full` |
 | Optional UI evidence | `scripts/story-walk.mjs` and `docs/ui-redesign/parity/tools/r7/regress-guard.mjs` when needed |

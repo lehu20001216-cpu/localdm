@@ -96,13 +96,13 @@ try {
             & npm ci --no-audit --no-fund | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'PC 前端锁定依赖安装失败。' }
         }
-        if (!$CheckPcUi) {
-            & npm run build | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw 'PC 前端构建失败。' }
-        } else {
-            & npm run check | Out-Host
+        if ($CheckPcUi) {
+            # 部署不是正式发布，只测当前改动影响到的部分。
+            & pwsh -NoProfile -File (Join-Path $repoRoot 'scripts/check.ps1') -Frontend pc-ui | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'PC 前端检查失败。' }
         }
+        & npm run build | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'PC 前端构建失败。' }
         if (-not (Test-Path 'dist/index.html' -PathType Leaf)) { throw 'PC 前端构建产物缺失。' }
     }
     finally { Pop-Location }

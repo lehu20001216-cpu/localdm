@@ -1,5 +1,7 @@
 # 绘合 Paletale PC UI 原型
 
+日常只跑相关测试：`npm test -- src/<文件>.test.tsx`。下文的 `npm run check` 是整套检查，只在正式发布时跑。
+
 **审批阶段：仅浏览器原型。没有连接 .NET、CLI、平板服务、真实文件或存档。**
 
 ## 本机启动（PowerShell）

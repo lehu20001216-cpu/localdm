@@ -1,2 +1,6 @@
 #!/bin/sh
-pwsh -NoProfile -ExecutionPolicy Bypass -File "scripts/check.ps1" -StagedOnly -Quick
+# 所有工作树共用主检出的这份钩子（core.hooksPath 是绝对路径）。旧分支的 check.ps1 没有 -Quick，会跑整套测试，只查空白。
+if grep -q 'switch\]\$Quick' scripts/check.ps1 2>/dev/null; then
+  exec pwsh -NoProfile -ExecutionPolicy Bypass -File "scripts/check.ps1" -StagedOnly -Quick
+fi
+exec git diff --cached --check

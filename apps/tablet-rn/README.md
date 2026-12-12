@@ -29,11 +29,12 @@ npx expo start --tunnel
 
 ## 本地验证命令
 
+日常只跑与改动相关的测试，整套只在正式发布时由 `scripts/check.ps1 -Full` 跑。
+
 ```powershell
 cd apps\tablet-rn
 npx tsc --noEmit
-npx jest --no-cache
-npx expo export --platform ios
+npx jest --runTestsByPath __tests__/<相关测试>
 ```
 
 ## iPad 正式包验收

@@ -28,7 +28,7 @@ try {
 
     Push-Location $worktree
     try {
-        $base = if ($Since) { $Since } else { git merge-base origin/main HEAD }
+        $base = if ($Since) { $Since } else { git merge-base HEAD main origin/main }
         if ($base -eq (git rev-parse HEAD) -and !$Since) { $base = 'HEAD^' }
         if ($Full -or $Flaky -or (git diff --name-only $base HEAD -- src tests tools/LocalDm.Probe)) {
             pwsh -NoProfile -File scripts/sync-local-fixtures.ps1

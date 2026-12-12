@@ -4,16 +4,16 @@
     [switch]$Full,
     [switch]$Plan,
     [switch]$Branch,
-    [ValidateSet('pc-ui', 'tablet-rn')][string]$Frontend,
+    [ValidateSet('pc-ui', 'tablet-rn', 'dotnet')][string]$Frontend,
     [switch]$ForceCheck,
     [string]$Since  # 复审：只按 <Since>..HEAD 改到的文件定向检查，规则同提交前检查
 )
 if ($Branch) {
     if ($Since) { throw '请选择 -Branch 或 -Since' }
-    $base = git rev-parse --verify -q origin/main 2>$null
-    if (!$base) { $base = git rev-parse --verify -q main 2>$null }
-    if (!$base) { throw '缺少 main 基线，请用 -Since 指定基线' }
-    $Since = git merge-base HEAD $base
+    # 本地 main 常领先 origin/main 几十个提交，只认 origin 会把早已合入的改动全算进来。两个都给，取最近的共同祖先。
+    $bases = @('main', 'origin/main' | Where-Object { git rev-parse --verify -q $_ 2>$null })
+    if (!$bases.Count) { throw '缺少 main 基线，请用 -Since 指定基线' }
+    $Since = git merge-base HEAD @bases
     if ($LASTEXITCODE -ne 0) { throw '找不到分支共同基线' }
     if ($Since -eq (git rev-parse HEAD)) { $Since = 'HEAD^' }
 }
@@ -127,7 +127,8 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         if ($Frontend) {
             $staged = @($staged | Where-Object {
-                $_.StartsWith("apps/$Frontend/") -or ($Frontend -eq 'pc-ui' -and $_.StartsWith('design/tokens/'))
+                if ($Frontend -eq 'dotnet') { $_ -notmatch '^(apps|design)/' }
+                else { $_.StartsWith("apps/$Frontend/") -or ($Frontend -eq 'pc-ui' -and $_.StartsWith('design/tokens/')) }
             })
         }
         $pkgChanges = @($staged | Where-Object { $_ -match '^apps/([^/]+)/package\.json$' })
@@ -173,6 +174,7 @@ try {
             $tests = @($existing -match '\.(test|spec)\.[jt]sx?$')
             $sources = @($existing -notmatch '\.(test|spec)\.[jt]sx?$')
             $missing = @()
+            $typeOnly = $false
             if ($sources.Count) {
                 # 间接依赖会把一个小工具的改动扩散到整套界面。优先选直接导入它的测试。
                 $testRoot = if ($root -eq 'apps/pc-ui') { "$root/src" } else { "$root/__tests__" }
@@ -181,7 +183,11 @@ try {
                     $name = [regex]::Escape([IO.Path]::GetFileNameWithoutExtension($source))
                     $pattern = '(?:\bfrom\s*|\b(?:require|import)\s*\(?\s*)[''"](?:[^''"]*/)?' + $name + '(?:\.[jt]sx?)?[''"]'
                     $hits = @($files | Where-Object {
-                        $_.Name -match "^$name\.test\." -or (Select-String -LiteralPath $_.FullName -Pattern $pattern -Quiet)
+                        # 只 import type 的测试运行时碰不到这个文件，改由类型检查覆盖。
+                        $lines = @(Select-String -LiteralPath $_.FullName -Pattern $pattern)
+                        $runtime = @($lines | Where-Object { $_.Line -notmatch '^\s*import\s+type\b' })
+                        if ($runtime.Count -lt $lines.Count) { $typeOnly = $true }
+                        $_.Name -match "^$name\.test\." -or $runtime.Count -gt 0
                     })
                     if (!$hits.Count) { $missing += $source }
                     $tests += @($hits | ForEach-Object { [IO.Path]::GetRelativePath((Resolve-Path $root).Path, $_.FullName).Replace('\','/') })
@@ -190,7 +196,7 @@ try {
             [pscustomobject]@{
                 Tests = @($tests | Sort-Object -Unique)
                 Unmatched = $missing
-                Typecheck = ($missing.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|.*\.d\.ts)$'))
+                Typecheck = ($typeOnly -or $missing.Count -gt 0 -or $existing.Count -ne $code.Count -or [bool]($paths -match '^(package(-lock)?\.json|tsconfig.*\.json|.*\.d\.ts)$'))
             }
         }
         $rn = Get-FrontendScope 'apps/tablet-rn'
@@ -209,7 +215,7 @@ try {
         function Get-RelatedTests([string[]]$sourceFiles, [string[]]$testFiles, [string]$testDir) {
             $types = foreach ($file in $sourceFiles) {
                 if ($file -match '\.cs$' -and (Test-Path $file)) {
-                    [regex]::Matches((Get-Content $file -Raw), '\b(?:class|record|struct|interface|enum)\s+(\w+)') | ForEach-Object { $_.Groups[1].Value }
+                    [regex]::Matches((Get-Content $file -Raw), '\b(?:class|record(?:\s+(?:class|struct))?|struct|interface|enum)\s+([A-Z]\w*)') | ForEach-Object { $_.Groups[1].Value }
                 }
                 else {
                     [System.IO.Path]::GetFileNameWithoutExtension($file)
@@ -218,9 +224,10 @@ try {
             $names = @($testFiles | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) })
             $types = @($types | Where-Object { $_ } | Select-Object -Unique)
             if ($types.Count -gt 0) {
-                $pattern = '\b(' + (($types | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\b'
+                # 类型名 App 不能匹配命名空间 LocalDm.App，也不能匹配 apps 路径里的小写 app。
+                $pattern = '(?<!\bLocalDm\.)\b(' + (($types | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\b'
                 $names += Get-ChildItem $testDir -Recurse -Filter *.cs |
-                    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and (Select-String -Path $_.FullName -Pattern $pattern -Quiet) } |
+                    Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and (Select-String -Path $_.FullName -Pattern $pattern -CaseSensitive -Quiet) } |
                     ForEach-Object { $_.BaseName }
             }
             return @($names | Select-Object -Unique)
@@ -392,6 +399,8 @@ try {
             if ($unitFilter) {
                 $unitSummary = if ($unitNames.Count -gt 5) { "共 $($unitNames.Count) 个测试类: $(($unitNames | Select-Object -First 5) -join ', ')..." } else { $unitFilter }
                 Write-Host "[dotnet] 定向单测 LocalDm.Tests ($unitSummary)"
+                # 云端缺中文系统音色和不入库的合成真值文件，这两条只在本机跑（用户 11-29 授权）。
+                if ($env:GITHUB_ACTIONS) { $unitFilter = "($unitFilter)&FullyQualifiedName!~Enumerates_installed_chinese_voices_on_this_machine&FullyQualifiedName!~Public_readiness_view_hides_secret_phrases_from_expected_file" }
                 Invoke-TimedTest 'LocalDm.Tests' 10 @('test', 'tests/LocalDm.Tests', '--no-build', '--filter', $unitFilter, '-v', 'q')
             }
             else {
