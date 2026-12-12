@@ -1,172 +1,127 @@
 import * as Haptics from 'expo-haptics';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { AppIcon } from './AppIcon';
-import { GlassModal } from './GlassModal';
-import { useAppState } from '../data/AppStateContext';
-import type { AdminActionContext, PackageSummary, UiControl } from '../data/models';
-import { useTheme } from '../theme/ThemeContext';
-import { FONT, SHAPE } from '../theme/tokens';
-import { getPhaseGroups, getPhaseProgress } from '../utils/phaseGroups';
-import { playSfx } from '../utils/sfx';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  interpolate,
-  interpolateColor,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { timing } from '../theme/designEasing';
-import { designAnimation } from '../theme/designAnimation';
-import { MotionView } from '../theme/cssMotion';
-import { designGlowFromRule } from '../theme/designEquivalents';
-import { DesignGlowLayer } from './DesignOverlayLayers';
-import { useAppReducedMotion } from '../theme/motion';
-import { COLORS, alpha as designAlpha, dur } from '../theme/design';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { useAppState } from '../data/AppStateContext';
+import type { AdminActionContext, PackageSummary, PhaseItem, UiControl } from '../data/models';
 import { APP_COLORS } from '../theme/appColors';
+import { alpha as designAlpha, dur } from '../theme/design';
+import { designGlowFromRule } from '../theme/designEquivalents';
+import { timing } from '../theme/designEasing';
+import { useAppReducedMotion } from '../theme/motion';
+import { useTheme } from '../theme/ThemeContext';
+import { FONT, MOTION, SHAPE } from '../theme/tokens';
+import { playSfx } from '../utils/sfx';
+import { useAndroidBack } from './androidSystemUi';
+import { DesignGlowLayer } from './DesignOverlayLayers';
+import { GlassModal } from './GlassModal';
 
-type PhaseTab = 'control' | 'roadmap' | 'vote';
-type T7ConfirmKind = 'next' | 'truth' | 'pause';
+type SheetView = 'main' | 'more' | 'vote';
 
-/**
- * t7s5 裁决：三种二次确认在舞台右上同屏，不放进控场面板。
- * 外观与位置取自 spec `t7s5.json` 的 `div.modeseg.glass`：高 38、padding 3、半径 999、
- * 三个按钮 80/80/91 宽，黄铜指示片 left 3 / 83 / 163；动效是 `common.modeShift`（滑动）
- * 与 `common.colorShift`（文字颜色）。
- */
-const T7_MODE_SEG: { kind: T7ConfirmKind; key: 'Advance' | 'Reveal' | 'PauseResume'; label: string; width: number }[] = [
-  { kind: 'next', key: 'Advance', label: '推进环节', width: 80 },
-  { kind: 'truth', key: 'Reveal', label: '公开真相', width: 80 },
-  { kind: 'pause', key: 'PauseResume', label: '暂停 / 继续', width: 91 },
-];
-const T7_MODE_LEFTS = [3, 83, 163];
-
-/** 分段器文字：颜色随指示片位置过渡（spec 的 button color 250ms）。 */
-function ModeSegLabel({
-  progress,
-  index,
-  onColor,
-  offColor,
-  children,
-}: {
-  progress: { value: number };
-  index: number;
-  onColor: string;
-  offColor: string;
-  children: React.ReactNode;
-}) {
-  const style = useAnimatedStyle(() => ({
-    color: interpolateColor(
-      progress.value,
-      [index - 0.5, index, index + 0.5],
-      [offColor, onColor, offColor],
-    ),
-  }));
-  return <Animated.Text style={[styles.t7ModeLabel, style]}>{children}</Animated.Text>;
-}
-
+const HOLD_ACTION_MS = 800;
+const HOLD_VOTE_CAST_MS = dur('t7s1.holdCast');
+const HOLD_DECAY_MS = Math.max(1, dur('common.holdDecay'));
+const FADE_FAST_TIMING = timing('common.fadeFast');
+const PAN_SPRING_CONFIG = MOTION.springConfig;
+const PANEL_WIDTH = 420;
+const PANEL_EDGE = 20;
+const PANEL_RADIUS = 30;
+const SWIPE_DISMISS_X = 84;
+const SWIPE_DISMISS_VX = 500;
 const ROLE_NUMS = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'];
 
-function controlIcon(kind: string): 'next' | 'cards' | 'back' | 'reveal' | 'stop' | 'pause' | 'all' | 'swap' | 'restart' {
-  switch (kind) {
-    case 'Advance':
-    case 'Start':
-      return 'next';
-    case 'ReleaseMaterials':
-      return 'cards';
-    case 'RevertPhase':
-      return 'back';
-    case 'Reveal':
-      return 'reveal';
-    case 'Complete':
-    case 'end':
-      return 'stop';
-    case 'PauseResume':
-      return 'pause';
-    case 'swap':
-      return 'swap';
-    case 'restart':
-      return 'restart';
-    default:
-      return 'all';
+type HoldFrameHandle =
+  | { kind: 'raf'; id: number }
+  | { kind: 'timeout'; id: ReturnType<typeof setTimeout> };
+
+function scheduleHoldFrame(cb: () => void): HoldFrameHandle {
+  if (typeof requestAnimationFrame === 'function') {
+    return { kind: 'raf', id: requestAnimationFrame(() => cb()) };
+  }
+  return { kind: 'timeout', id: setTimeout(cb, 16) };
+}
+
+function cancelHoldFrame(handle: HoldFrameHandle | null): void {
+  if (!handle) return;
+  if (handle.kind === 'raf') {
+    if (typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(handle.id);
+    }
+  } else {
+    clearTimeout(handle.id);
   }
 }
 
-function RoadmapRing({
-  progress,
-  brass,
-  track,
-  panelBg,
-}: {
-  progress: number;
-  brass: string;
-  track: string;
-  panelBg: string;
-}) {
-  const pct = Math.max(0, Math.min(100, Math.round(progress)));
-  const deg = Math.round((pct / 100) * 360);
-  if (Platform?.OS === 'web') {
-    return (
-      <View
-        style={[
-          styles.tlRingBox,
-          ({
-            backgroundImage: `conic-gradient(${brass} 0deg ${deg}deg, ${track} ${deg}deg 360deg)`,
-          } as unknown as Record<string, unknown>),
-        ]}
-      >
-        <View style={[styles.tlRingHole, { backgroundColor: panelBg }]}>
-          <Text style={[styles.tlRingText, { color: brass }]}>{pct}%</Text>
-        </View>
-      </View>
-    );
-  }
-  const rightDeg = Math.min(180, deg);
-  const leftDeg = Math.max(0, deg - 180);
-  return (
-    <View style={[styles.tlRingBox, { backgroundColor: 'transparent', borderWidth: 2.5, borderColor: track }]}>
-      <View style={[styles.tlHalfClip, { right: 0 }]}>
-        <View
-          style={[
-            styles.tlHalfCircle,
-            {
-              left: -24,
-              borderColor: brass,
-              transform: [{ rotate: `${-135 + rightDeg}deg` }],
-            },
-          ]}
-        />
-      </View>
-      {leftDeg > 0 ? (
-        <View style={[styles.tlHalfClip, { left: 0 }]}>
-          <View
-            style={[
-              styles.tlHalfCircle,
-              {
-                left: 0,
-                borderColor: brass,
-                transform: [{ rotate: `${45 + leftDeg}deg` }],
-              },
-            ]}
-          />
-        </View>
-      ) : null}
-      <Text style={[styles.tlRingText, { color: brass }]}>{pct}%</Text>
-    </View>
-  );
-}
-
-interface AdminActionItem {
-  key: string;
-  label: string;
-  primary?: boolean;
-  warn?: boolean;
-  detail?: string;
-  enabled: boolean;
+interface ConfirmItem {
+  key: 'swap' | 'restart' | 'end';
   confirmTitle: string;
   confirmDesc: string;
   confirmActionText: string;
+  warn: boolean;
   onConfirm: () => Promise<{ ok: boolean; message: string }>;
+}
+
+interface PrimaryButtonSpec {
+  key: string;
+  label: string;
+  mode: 'hold' | 'tap' | 'disabled';
+  tone: 'brass' | 'warn' | 'off';
+  disabled: boolean;
+  lightLineOnHold: boolean;
+  onExecute: () => Promise<{ ok: boolean; message: string }>;
+  closeOnSuccess?: boolean;
+}
+
+function ToolIcon({
+  kind,
+  color,
+}: {
+  kind: 'pause' | 'replay' | 'dev' | 'more';
+  color: string;
+}) {
+  const strokeProps = {
+    stroke: color,
+    strokeWidth: 1.6,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    fill: 'none' as const,
+  };
+  return (
+    <Svg width={22} height={22} viewBox="0 0 24 24">
+      {kind === 'pause' ? (
+        <Path d="M9 6v12M15 6v12" {...strokeProps} />
+      ) : kind === 'replay' ? (
+        <Path d="M5 12a7 7 0 1 0 2.4-5.3M5 4.5V8h3.5" {...strokeProps} />
+      ) : kind === 'dev' ? (
+        <>
+          <Rect x={5} y={3.5} width={14} height={17} rx={2.5} {...strokeProps} />
+          <Path d="M10.5 17.5h3" {...strokeProps} />
+        </>
+      ) : (
+        <>
+          <Circle cx={6} cy={12} r={1.3} fill={color} />
+          <Circle cx={12} cy={12} r={1.3} fill={color} />
+          <Circle cx={18} cy={12} r={1.3} fill={color} />
+        </>
+      )}
+    </Svg>
+  );
 }
 
 export function PhaseSheet({
@@ -182,1457 +137,1801 @@ export function PhaseSheet({
 }) {
   const app = useAppState();
   const palette = useTheme();
-  const { height } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const prefersReducedMotion = useAppReducedMotion();
   const ui = app.ui;
 
-  const [selectedTab, setSelectedTab] = useState<PhaseTab | null>(null);
-  const scrollView = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const scrollOffsets = useRef<Partial<Record<PhaseTab, number>>>({});
-  const roadmapItemOffsets = useRef<Record<number, number>>({});
-  const roadmapItemHeights = useRef<Record<number, number>>({});
-  const roadmapViewHeight = useRef(0);
+  const [view, setView] = useState<SheetView>('main');
   const [selectedVote, setSelectedVote] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [pendingConfirm, setPendingConfirm] = useState<AdminActionItem | null>(null);
+  const [feedbackIsError, setFeedbackIsError] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<ConfirmItem | null>(null);
   const [packages, setPackages] = useState<PackageSummary[] | null>(null);
   const [packageContext, setPackageContext] = useState<AdminActionContext | null>(null);
-  const adminContext = app.adminActionContext();
 
   const [holdKey, setHoldKey] = useState<string | null>(null);
   const [holdProg, setHoldProg] = useState(0);
-  const holdRaf = useRef<number | null>(null);
-  const [dealProg, setDealProg] = useState<number | null>(null);
-  const [dealtDone, setDealtDone] = useState(false);
-  const dealRaf = useRef<number | null>(null);
-  const [inlineLitKey, setInlineLitKey] = useState<string | null>(null);
-  const [t7Mode, setT7Mode] = useState<T7ConfirmKind | null>(null);
-  const [t7Target, setT7Target] = useState<AdminActionItem | null>(null);
-  const [t7NextDone, setT7NextDone] = useState(false);
-  const [t7TruthDone, setT7TruthDone] = useState(false);
-  const [t7Paused, setT7Paused] = useState(false);
-  const [t7Error, setT7Error] = useState<string | null>(null);
-  const [auxExpanded, setAuxExpanded] = useState(false);
-  const [dangerExpanded, setDangerExpanded] = useState(false);
+  const holdFrameRef = useRef<HoldFrameHandle | null>(null);
+  const holdModeRef = useRef<'idle' | 'hold' | 'decay'>('idle');
+  const holdProgRef = useRef(0);
+  const activeHoldKeyRef = useRef<string | null>(null);
+  const activeHoldSignatureRef = useRef<string | null>(null);
+  const holdTokenRef = useRef(0);
+  const holdCallbackRef = useRef<(() => void) | null>(null);
+  const isHoldValidRef = useRef<() => boolean>(() => false);
 
-  const vote = ui.voteProgress;
-  const tab = selectedTab && (selectedTab !== 'control' || app.isAdmin) && (selectedTab !== 'vote' || Boolean(vote))
-    ? selectedTab
-    : app.isAdmin
-      ? 'control'
-      : vote
-        ? 'vote'
-        : 'roadmap';
-  const tabs: { key: PhaseTab; label: string }[] = [
-    ...(app.isAdmin ? [{ key: 'control' as const, label: '控场' }] : []),
-    { key: 'roadmap', label: '全剧路线图' },
-    ...(vote ? [{ key: 'vote' as const, label: '匿名投票' }] : []),
-  ];
-  const groups = getPhaseGroups(ui.phases);
-  const railGroups = groups.length || ui.phaseCount <= 0
-    ? groups
-    : [{ label: '全剧', start: 0, end: ui.phaseCount }];
-  const phasePosition = ui.phases.findIndex((phase) => phase.status === 'Current');
-  const currentPhaseIndex = phasePosition === -1 ? ui.phaseIndex - 1 : phasePosition;
-  const currentGroup = groups.find(({ start, end }) => currentPhaseIndex >= start && currentPhaseIndex < end);
-  const nextPhase = currentPhaseIndex >= 0 ? ui.phases[currentPhaseIndex + 1] : undefined;
-  const progress = Math.round(100 * getPhaseProgress(ui.phaseIndex, ui.phaseCount));
+  const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
+  const actionSeqRef = useRef(0);
+  const openEpochRef = useRef(0);
+  const sessionScopeRef = useRef('');
+  const roundScopeRef = useRef('');
+  const isAdminRef = useRef(app.isAdmin);
+  isAdminRef.current = app.isAdmin;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const prefersReducedMotionRef = useRef(prefersReducedMotion);
+  prefersReducedMotionRef.current = prefersReducedMotion;
+
+  const routeScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const routeHeightRef = useRef(0);
+  const rowOffsetsRef = useRef<Record<number, number>>({});
+  const autoScrolledKeyRef = useRef<string | null>(null);
+
+  const slideX = useSharedValue(PANEL_WIDTH + PANEL_EDGE * 2);
+  const swipeX = useSharedValue(0);
+
   const isDark = palette.isDark !== false;
-  const lineCol = palette.line ?? designAlpha(COLORS.night.ink, 0.14);
-  const inkFaintCol = palette.inkFaint ?? (isDark ? designAlpha(APP_COLORS.white, 0.06) : designAlpha(APP_COLORS.tint1A1817, 0.06));
-  const panelCol = palette.panel ?? APP_COLORS.tint231015;
-  const currentTint = isDark ? designAlpha(APP_COLORS.tintDFC18A, 0.12) : designAlpha(APP_COLORS.tint8F2E37, 0.09);
-  const railColor = isDark ? designAlpha(APP_COLORS.white, 0.14) : designAlpha(APP_COLORS.tint1A1817, 0.15);
+  const hairCol = designAlpha(palette.ink, isDark ? 0.11 : 0.12);
+  const washCol = designAlpha(palette.ink, isDark ? 0.07 : 0.055);
+  const shadeCol = palette.shade ?? designAlpha(APP_COLORS.black, isDark ? 0.5 : 0.2);
+  const lineCol = palette.line ?? hairCol;
+  const holdFillCol = isDark ? designAlpha(APP_COLORS.white, 0.34) : designAlpha(APP_COLORS.black, 0.26);
+  const panelWidth = Math.min(PANEL_WIDTH, Math.max(280, winW - PANEL_EDGE * 2));
+  const roadmapPulse = designGlowFromRule('t7pulse', 0.24, { reducedMotion: prefersReducedMotion });
 
-  const clearHold = (animateBack = false) => {
-    if (holdRaf.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(holdRaf.current);
-      holdRaf.current = null;
-    }
-    if (!animateBack || holdProg <= 0.02 || typeof requestAnimationFrame === 'undefined') {
-      setHoldKey(null);
-      setHoldProg(0);
-      return;
-    }
-    const startVal = holdProg;
-    const t0 = Date.now();
-    const tickBack = () => {
-      const t = Math.min(1, (Date.now() - t0) / dur('common.holdDecay'));
-      const next = startVal * (1 - t);
-      setHoldProg(next);
-      if (t >= 1) {
-        holdRaf.current = null;
-        setHoldKey(null);
-        setHoldProg(0);
-        return;
-      }
-      holdRaf.current = requestAnimationFrame(tickBack);
-    };
-    holdRaf.current = requestAnimationFrame(tickBack);
-  };
+  const adminContext = app.adminActionContext();
+  const vote = ui.voteProgress;
+  const sessionScopeKey = `${ui.sessionId}::${ui.contentGeneration}`;
+  const roundScopeKey = `${ui.phaseId}::${ui.voteRoundId ?? ''}`;
+  sessionScopeRef.current = sessionScopeKey;
+  roundScopeRef.current = roundScopeKey;
 
-  const beginHold = (key: string, durationMs: number, onComplete: () => void) => {
-    if (holdRaf.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(holdRaf.current);
-    }
-    setHoldKey(key);
-    setHoldProg(0);
-    playSfx('down');
-    const t0 = Date.now();
-    const tick = () => {
-      const p = Math.min(1, (Date.now() - t0) / durationMs);
-      setHoldProg(p);
-      if (p >= 1) {
-        holdRaf.current = null;
-        setHoldKey(null);
-        setHoldProg(0);
-        playSfx('done');
-        onComplete();
-        return;
-      }
-      if (typeof requestAnimationFrame !== 'undefined') {
-        holdRaf.current = requestAnimationFrame(tick);
-      }
-    };
-    if (typeof requestAnimationFrame !== 'undefined') {
-      holdRaf.current = requestAnimationFrame(tick);
-    } else {
-      onComplete();
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      if (holdRaf.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-        cancelAnimationFrame(holdRaf.current);
-      }
-      if (dealRaf.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-        cancelAnimationFrame(dealRaf.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!visible) {
-      setSelectedTab(null);
-      setAuxExpanded(false);
-      setDangerExpanded(false);
-      setT7Error(null);
-    }
-  }, [visible]);
-
-  useEffect(() => {
-    if (!visible || tab !== 'roadmap' || railGroups.length > 1) return;
-    const delay = 260;
-    const timer = setTimeout(() => {
-      const y = roadmapItemOffsets.current[currentPhaseIndex];
-      // 设计稿驱动脚本：`target = cur.offsetTop - (view.clientHeight - cur.offsetHeight) / 2`
-      // （frags/t7.html L700 附近），即把当前环居中；原来写死 `y - 131` 会差十几像素。
-      const itemH = roadmapItemHeights.current[currentPhaseIndex] ?? 0;
-      const viewH = roadmapViewHeight.current || height;
-      if (typeof y === 'number' && y > 0) {
-        scrollView.current?.scrollTo({
-          y: Math.max(0, y - Math.max(0, (viewH - itemH) / 2)),
-          animated: true,
-        });
-      }
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [visible, tab, currentPhaseIndex, railGroups.length, height]);
-
-  useEffect(() => {
-    scrollOffsets.current = {};
-  }, [ui.sessionId, ui.contentGeneration]);
-
-  useEffect(() => {
-    setSelectedVote(null);
-  }, [ui.sessionId, ui.contentGeneration, ui.phaseId, ui.voteRoundId]);
+  const displayPhases: PhaseItem[] = ui.phases.length > 0
+    ? ui.phases
+    : [{ title: ui.phaseTitle || '等待开局', status: 'Current' }];
+  const foundCurrent = displayPhases.findIndex((p) => p.status === 'Current');
+  const currentPhaseIndex = foundCurrent >= 0
+    ? foundCurrent
+    : Math.max(0, Math.min(displayPhases.length - 1, ui.phaseIndex - 1));
+  const nextPhase = currentPhaseIndex >= 0 && currentPhaseIndex + 1 < displayPhases.length
+    ? displayPhases[currentPhaseIndex + 1]
+    : undefined;
+  const isLastPhase = ui.phases.length > 0 && currentPhaseIndex >= displayPhases.length - 1;
 
   const findCtl = (kind: string): UiControl | undefined =>
     ui.controls.find((c) => c.kind === kind);
 
-  const buildFlowItem = (
-    kind: string,
-    defaultLabel: string,
-    opts?: { primary?: boolean; detail?: string; confirmDesc?: string },
-  ): AdminActionItem => {
-    const ctl = findCtl(kind);
-    const label = kind === 'Advance' && nextPhase
-      ? `进入下一环 · ${nextPhase.title}`
-      : ctl?.label || defaultLabel;
-    const captured = {
-      sessionId: ui.sessionId,
-      contentGeneration: ui.contentGeneration,
-      phaseId: ui.phaseId,
-      expectedRevision: ui.revision,
+  const startCtl = findCtl('Start');
+  const advanceCtl = findCtl('Advance');
+  const releaseCtl = findCtl('ReleaseMaterials');
+  const submitVoteCtl = findCtl('SubmitVote');
+  const revealCtl = findCtl('Reveal');
+  const completeCtl = findCtl('Complete');
+  const pauseCtl = findCtl('PauseResume');
+  const revertCtl = findCtl('RevertPhase');
+
+  const isPaused = Boolean(pauseCtl?.visible && pauseCtl.label === '继续本局');
+  const hasPendingMaterials = app.isAdmin && ui.pendingMaterialCount > 0 && Boolean(releaseCtl?.visible);
+  const hasPendingCorrection = Boolean(
+    app.isAdmin &&
+      ui.hostActions &&
+      (ui.hostActions.confirmCorrection ||
+        ui.hostActions.dismissCorrection ||
+        (ui.hostActions.correctionId && ui.hostActions.correctionText)),
+  );
+
+  const capturedFlowContext = () => ({
+    sessionId: ui.sessionId,
+    contentGeneration: ui.contentGeneration,
+    phaseId: ui.phaseId,
+    expectedRevision: ui.revision,
+  });
+
+  const clearHold = useCallback(
+    (animateBack = false) => {
+      cancelHoldFrame(holdFrameRef.current);
+      holdFrameRef.current = null;
+      holdTokenRef.current += 1;
+      holdCallbackRef.current = null;
+      activeHoldKeyRef.current = null;
+      activeHoldSignatureRef.current = null;
+
+      const currentProg = holdProgRef.current;
+      if (prefersReducedMotionRef.current || !animateBack || currentProg <= 0.02) {
+        holdModeRef.current = 'idle';
+        holdProgRef.current = 0;
+        setHoldKey(null);
+        setHoldProg(0);
+        return;
+      }
+      const token = holdTokenRef.current;
+      holdModeRef.current = 'decay';
+      const startVal = currentProg;
+      const t0 = Date.now();
+      const tickBack = () => {
+        if (
+          !mountedRef.current ||
+          holdTokenRef.current !== token ||
+          holdModeRef.current !== 'decay'
+        ) {
+          return;
+        }
+        const t = Math.min(1, (Date.now() - t0) / HOLD_DECAY_MS);
+        const nextVal = startVal * (1 - t);
+        holdProgRef.current = nextVal;
+        setHoldProg(nextVal);
+        if (t >= 1) {
+          holdFrameRef.current = null;
+          holdModeRef.current = 'idle';
+          holdProgRef.current = 0;
+          setHoldKey(null);
+          setHoldProg(0);
+          return;
+        }
+        holdFrameRef.current = scheduleHoldFrame(tickBack);
+      };
+      holdFrameRef.current = scheduleHoldFrame(tickBack);
+    },
+    [],
+  );
+
+  const cancelHoldImmediate = useCallback(() => {
+    clearHold(false);
+  }, [clearHold]);
+
+  const beginHold = useCallback(
+    (key: string, signature: string, durationMs: number, onComplete: () => void) => {
+      if (activeHoldKeyRef.current !== null || submittingRef.current) return;
+      cancelHoldFrame(holdFrameRef.current);
+      holdFrameRef.current = null;
+      holdTokenRef.current += 1;
+      const token = holdTokenRef.current;
+
+      holdModeRef.current = 'hold';
+      activeHoldKeyRef.current = key;
+      activeHoldSignatureRef.current = signature;
+      holdCallbackRef.current = onComplete;
+      holdProgRef.current = 0;
+      setHoldKey(key);
+      setHoldProg(0);
+      playSfx('down');
+
+      const t0 = Date.now();
+      const safeDuration = Math.max(1, durationMs);
+      const tick = () => {
+        if (
+          !mountedRef.current ||
+          holdTokenRef.current !== token ||
+          holdModeRef.current !== 'hold' ||
+          activeHoldKeyRef.current !== key
+        ) {
+          return;
+        }
+        if (!isHoldValidRef.current()) {
+          clearHold(false);
+          return;
+        }
+        const p = Math.min(1, (Date.now() - t0) / safeDuration);
+        if (p >= 1) {
+          holdFrameRef.current = null;
+          holdModeRef.current = 'idle';
+          activeHoldKeyRef.current = null;
+          activeHoldSignatureRef.current = null;
+          const cb = holdCallbackRef.current;
+          holdCallbackRef.current = null;
+          holdProgRef.current = 0;
+          setHoldKey(null);
+          setHoldProg(0);
+          playSfx('done');
+          cb?.();
+          return;
+        }
+        holdProgRef.current = p;
+        setHoldProg(p);
+        holdFrameRef.current = scheduleHoldFrame(tick);
+      };
+      holdFrameRef.current = scheduleHoldFrame(tick);
+    },
+    [clearHold],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelHoldFrame(holdFrameRef.current);
+      holdFrameRef.current = null;
+      holdTokenRef.current += 1;
+      holdCallbackRef.current = null;
+      activeHoldKeyRef.current = null;
+      activeHoldSignatureRef.current = null;
+      submittingRef.current = false;
     };
-    return {
-      key: kind,
-      label,
-      primary: opts?.primary,
-      detail: opts?.detail,
-      enabled: ctl ? ctl.enabled : false,
-      confirmTitle: `${label}？`,
-      confirmDesc:
-        opts?.confirmDesc ?? `确认执行「${label}」？所有平板会同步更新当前状态。`,
-      confirmActionText: '确认',
-      onConfirm: () => app.executeFlow(kind, captured),
+  }, []);
+
+  useEffect(() => {
+    if (visible) {
+      swipeX.value = 0;
+      slideX.value = prefersReducedMotion ? 0 : withTiming(0, timing('common.sheetRise'));
+    } else {
+      slideX.value = prefersReducedMotion
+        ? PANEL_WIDTH + PANEL_EDGE * 2
+        : withTiming(PANEL_WIDTH + PANEL_EDGE * 2, timing('common.stackOut'));
+    }
+  }, [visible, prefersReducedMotion, slideX, swipeX]);
+
+  useEffect(() => {
+    openEpochRef.current += 1;
+    if (!visible) {
+      actionSeqRef.current += 1;
+      submittingRef.current = false;
+      setSubmitting(false);
+      setView('main');
+      setFeedback(null);
+      setFeedbackIsError(false);
+      setPendingConfirm(null);
+      setPackages(null);
+      setPackageContext(null);
+      clearHold(false);
+      rowOffsetsRef.current = {};
+      autoScrolledKeyRef.current = null;
+    }
+  }, [visible, clearHold]);
+
+  useEffect(() => {
+    actionSeqRef.current += 1;
+    submittingRef.current = false;
+    setSubmitting(false);
+    setSelectedVote(null);
+    setFeedback(null);
+    setFeedbackIsError(false);
+    setPendingConfirm(null);
+    setPackages(null);
+    setPackageContext(null);
+    setView('main');
+    clearHold(false);
+    rowOffsetsRef.current = {};
+    autoScrolledKeyRef.current = null;
+  }, [ui.sessionId, ui.contentGeneration, clearHold]);
+
+  useEffect(() => {
+    setSelectedVote(null);
+    clearHold(false);
+  }, [ui.phaseId, ui.voteRoundId, clearHold]);
+
+  useEffect(() => {
+    clearHold(false);
+  }, [view, clearHold]);
+
+  useEffect(() => {
+    if (!app.isAdmin) {
+      setPendingConfirm(null);
+      setPackages(null);
+      setPackageContext(null);
+      if (view === 'more') {
+        setView('main');
+      }
+      if (activeHoldKeyRef.current && activeHoldKeyRef.current !== 'vote-cast') {
+        clearHold(false);
+      }
+    }
+    if (!vote && view === 'vote') {
+      setView('main');
+    }
+  }, [app.isAdmin, vote, view, clearHold]);
+
+  useEffect(() => {
+    if (!visible || view !== 'main') {
+      autoScrolledKeyRef.current = null;
+    }
+  }, [visible, view]);
+
+  useEffect(() => {
+    rowOffsetsRef.current = {};
+    autoScrolledKeyRef.current = null;
+  }, [displayPhases.length]);
+
+  const scrollToCurrentPhase = useCallback(
+    (force = false) => {
+      if (!visible || view !== 'main') return;
+      const y = rowOffsetsRef.current[currentPhaseIndex];
+      if (typeof y !== 'number') return;
+      const viewH = routeHeightRef.current || Math.max(320, winH - 240);
+      const scrollKey = `${ui.sessionId}:${ui.contentGeneration}:${currentPhaseIndex}:${displayPhases.length}:${routeHeightRef.current > 0 ? 'measured' : 'fallback'}`;
+      if (!force && autoScrolledKeyRef.current === scrollKey) return;
+      autoScrolledKeyRef.current = scrollKey;
+      const targetY = Math.max(0, y - viewH * 0.3);
+      routeScrollRef.current?.scrollTo({
+        y: targetY,
+        animated: !prefersReducedMotion,
+      });
+    },
+    [visible, view, ui.sessionId, ui.contentGeneration, currentPhaseIndex, displayPhases.length, winH, prefersReducedMotion],
+  );
+
+  useEffect(() => {
+    if (!visible || view !== 'main') return;
+    const timer = setTimeout(() => {
+      scrollToCurrentPhase(false);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [visible, view, currentPhaseIndex, scrollToCurrentPhase]);
+
+  const handleRequestClose = useCallback(() => {
+    clearHold(false);
+    if (packages !== null) {
+      setPackages(null);
+      setPackageContext(null);
+      return;
+    }
+    if (pendingConfirm !== null) {
+      setPendingConfirm(null);
+      return;
+    }
+    onCloseRef.current();
+  }, [packages, pendingConfirm, clearHold]);
+
+  const handleBackdropPress = useCallback(() => {
+    if (activeHoldKeyRef.current !== null) return;
+    handleRequestClose();
+  }, [handleRequestClose]);
+
+  const triggerSwipeClose = useCallback(() => {
+    clearHold(false);
+    onCloseRef.current();
+  }, [clearHold]);
+
+  useAndroidBack(100, visible, () => {
+    handleRequestClose();
+    return true;
+  });
+
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handleRequestClose();
+      }
     };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [visible, handleRequestClose]);
+
+  const closePan = Gesture.Pan()
+    .maxPointers(1)
+    .activeOffsetX(18)
+    .failOffsetY([-14, 14])
+    .onStart(() => {
+      'worklet';
+      runOnJS(cancelHoldImmediate)();
+    })
+    .onUpdate((e) => {
+      'worklet';
+      swipeX.value = Math.max(0, e.translationX);
+    })
+    .onEnd((e) => {
+      'worklet';
+      if (e.translationX > SWIPE_DISMISS_X || e.velocityX > SWIPE_DISMISS_VX) {
+        if (prefersReducedMotion) {
+          swipeX.value = 0;
+          runOnJS(triggerSwipeClose)();
+        } else {
+          swipeX.value = withTiming(panelWidth + PANEL_EDGE * 2, FADE_FAST_TIMING, (finished) => {
+            if (finished) runOnJS(triggerSwipeClose)();
+          });
+        }
+      } else {
+        swipeX.value = prefersReducedMotion ? 0 : withSpring(0, PAN_SPRING_CONFIG);
+      }
+    })
+    .onFinalize((_e, success) => {
+      'worklet';
+      if (!success) {
+        swipeX.value = prefersReducedMotion ? 0 : withSpring(0, PAN_SPRING_CONFIG);
+      }
+    });
+
+  const panelAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: slideX.value + swipeX.value }],
+  }));
+
+  const runAsyncAction = async <T extends { ok: boolean; message: string }>(
+    action: () => Promise<T>,
+    opts?: {
+      closeOnSuccess?: boolean;
+      returnMainOnSuccess?: boolean;
+      requireAdmin?: boolean;
+      onSuccessData?: (res: T) => void;
+    },
+  ) => {
+    if (submittingRef.current) return;
+    const seq = ++actionSeqRef.current;
+    const openEpoch = openEpochRef.current;
+    const scope = sessionScopeRef.current;
+    const isStillCurrent = () =>
+      mountedRef.current &&
+      openEpochRef.current === openEpoch &&
+      sessionScopeRef.current === scope &&
+      actionSeqRef.current === seq &&
+      (!opts?.requireAdmin || isAdminRef.current);
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    setFeedback(null);
+    setFeedbackIsError(false);
+    try {
+      const res = await action();
+      if (!isStillCurrent()) return;
+      if (res.ok) {
+        if (res.message) {
+          setFeedbackIsError(false);
+          setFeedback(res.message);
+        }
+        opts?.onSuccessData?.(res);
+        if (opts?.closeOnSuccess) {
+          onCloseRef.current();
+        } else if (opts?.returnMainOnSuccess) {
+          setView('main');
+        }
+      } else {
+        setFeedbackIsError(true);
+        setFeedback(res.message || '操作失败，请重试');
+      }
+    } catch (err) {
+      if (!isStillCurrent()) return;
+      setFeedbackIsError(true);
+      setFeedback(err instanceof Error && err.message ? err.message : '操作失败，请重试');
+    } finally {
+      if (mountedRef.current && actionSeqRef.current === seq) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
+    }
   };
 
-  const adminSections: { id: 'primary' | 'aux' | 'danger'; title: string | null; collapsible?: boolean; warn?: boolean; items: AdminActionItem[] }[] = app.isAdmin
-    ? [{ id: 'primary', title: null, items: [
-        // 真相公开后没有「进入下一环」，主位换成「进入复盘」，不让人去折叠的高危区里找。
-        findCtl('Complete')?.visible
-          ? buildFlowItem('Complete', '进入复盘', { primary: true, detail: '按住进入', confirmDesc: '确认结束推进并进入复盘？' })
-          : buildFlowItem('Advance', '进入下一环', {
-              primary: true,
-              detail: '同步全桌',
-              confirmDesc: '进入下一环节后，所有平板会同时切换过去。',
-            }),
-        ...(findCtl('Start')?.visible ? [buildFlowItem('Start', '开始这一局', {
-          primary: true,
-          confirmDesc: '确认所有玩家已准备好，开始这一局。',
-        })] : []),
-        buildFlowItem('ReleaseMaterials', '发材料', {
-          primary: true,
-          detail: `${dealtDone ? 0 : ui.pendingMaterialCount} 份待发`,
-          confirmDesc: '将本环节待发材料与线索卡发放给全体平板。',
-        }),
-        buildFlowItem('PauseResume', '暂停 / 继续', {
-          detail: t7Paused ? '已暂停 · 继续' : '全桌暂停',
-          confirmDesc: '确认切换本局暂停/继续状态？',
-        }),
-        {
-          // 设计稿 t7s2 的第 7 行就是「管理员授权 · N 台设备」这一行（frags/t7.html L305–L309），
-          // 点开就是设备弹层 t7s3；逐台授权/撤销在那一层里做，面板不再按设备铺行。
-          key: 'Devices',
-          label: '管理员授权',
-          detail: `${(app.catalog.devices ?? []).filter((d) => d.online !== false).length} 台设备`,
-          enabled: app.isAdmin,
-          confirmTitle: '管理员授权',
-          confirmDesc: '在设备列表里授予或撤销控场权限。',
-          confirmActionText: '打开',
-          onConfirm: async () => ({ ok: true, message: '' }),
-        },
-      ] }, { id: 'aux', title: '主持快捷指令', collapsible: true, items:
-            ([
-              ['opening', '开场白'],
-              ['ask-status', '问进度'],
-              ['ask-rules', '问规则'],
-              ['replay', '重播上一句'],
-              ['confirm-correction', '确认 AI 纠错'],
-              ['dismiss-correction', '忽略 AI 纠错'],
-            ] as const).map(([action, label]): AdminActionItem => ({
-              key: action,
-              label,
-              enabled: app.api != null && app.online && ({
-                opening: ui.hostActions?.opening,
-                'ask-status': ui.hostActions?.askStatus,
-                'ask-rules': ui.hostActions?.askRules,
-                replay: ui.hostActions?.replay,
-                'confirm-correction': ui.hostActions?.confirmCorrection,
-                'dismiss-correction': ui.hostActions?.dismissCorrection,
-              }[action] === true),
-              confirmTitle: label + '？',
-              confirmDesc: action === 'confirm-correction' || action === 'dismiss-correction'
-                ? ui.hostActions?.correctionText ?? '当前没有待确认的提议。'
-                : '由电脑主持台执行此操作。',
-              confirmActionText: '确认',
-              onConfirm: () => app.adminAction(action, undefined, adminContext),
-            })),
-          }, { id: 'danger', title: '终局与高危操作', collapsible: true, warn: true, items: [
-            buildFlowItem('RevertPhase', '退回上一环节', {
-              detail: '按住退回',
-              confirmDesc: `确认退回到上一环节「${ui.previousPhaseTitle ?? '上一环'}」？`,
-            }),
-            buildFlowItem('Reveal', '公开真相', {
-              detail: '按住公开',
-              confirmDesc: '确认公开全部真相？全桌将立即看到结局与复盘页。',
-            }),
-            ...(findCtl('Complete')?.visible ? [] : [buildFlowItem('Complete', '结束推进 · 复盘', {
-              detail: '按住结束',
-              confirmDesc: '确认结束推进并进入复盘？',
-            })]),
-            {
-              key: 'end',
-              label: '结束本局，回到大厅',
-              warn: true,
-              enabled: app.api != null,
-              confirmTitle: '结束本局？',
-              confirmDesc: '本局归档后清除当前进度，所有平板返回大厅。管理员身份保留。',
-              confirmActionText: '结束本局',
-              onConfirm: () => app.adminAction('end', undefined, adminContext),
-            },
-            {
-              key: 'restart',
-              label: '重新开始',
-              warn: true,
-              enabled: app.api != null,
-              confirmTitle: '重新开始本局？',
-              confirmDesc: '操作后所有平板需要重新认领角色，管理员权限会保留在当前平板。',
-              confirmActionText: '重新开始',
-              onConfirm: () => app.adminAction('restart', undefined, adminContext),
-            },
-            {
-              key: 'swap',
-              label: '切换剧本',
-              warn: true,
-              enabled: app.api != null,
-              confirmTitle: '切换剧本？',
-              confirmDesc: '选择新剧本后将重开本局，所有平板需要重新认领角色。',
-              confirmActionText: '选择剧本',
-              onConfirm: async () => {
-                const list = await app.fetchPackages();
-                setPackageContext(adminContext);
-                setPackages(list);
-                return { ok: true, message: '' };
-              },
-            },
-          ] }]
-    : [];
+  const getPrimaryButtonSpec = (): PrimaryButtonSpec | null => {
+    if (!app.isAdmin) return null;
+    const ctx = capturedFlowContext();
+
+    if (isPaused) {
+      return {
+        key: 'PauseResume',
+        label: '继续本局',
+        mode: 'tap',
+        tone: pauseCtl?.enabled ? 'brass' : 'off',
+        disabled: !pauseCtl?.enabled || submitting,
+        lightLineOnHold: false,
+        onExecute: () => app.executeFlow('PauseResume', ctx),
+      };
+    }
+
+    if (startCtl?.visible) {
+      return {
+        key: 'Start',
+        label: '按住开始这一局',
+        mode: 'hold',
+        tone: startCtl.enabled ? 'brass' : 'off',
+        disabled: !startCtl.enabled || submitting,
+        lightLineOnHold: false,
+        onExecute: () => app.executeFlow('Start', ctx),
+      };
+    }
+
+    if (submitVoteCtl?.visible) {
+      if (vote && vote.submittedCount < vote.requiredCount) {
+        const remaining = Math.max(1, vote.requiredCount - vote.submittedCount);
+        return {
+          key: 'VoteWait',
+          label: `还差 ${remaining} 人投票`,
+          mode: 'disabled',
+          tone: 'off',
+          disabled: true,
+          lightLineOnHold: false,
+          onExecute: async () => ({ ok: false, message: '' }),
+        };
+      }
+      return {
+        key: 'VoteWait',
+        label: '等待计票汇总',
+        mode: 'disabled',
+        tone: 'off',
+        disabled: true,
+        lightLineOnHold: false,
+        onExecute: async () => ({ ok: false, message: '' }),
+      };
+    }
+
+    if (vote && vote.submittedCount < vote.requiredCount && !advanceCtl?.visible) {
+      const remaining = Math.max(1, vote.requiredCount - vote.submittedCount);
+      return {
+        key: 'VoteWait',
+        label: `还差 ${remaining} 人投票`,
+        mode: 'disabled',
+        tone: 'off',
+        disabled: true,
+        lightLineOnHold: false,
+        onExecute: async () => ({ ok: false, message: '' }),
+      };
+    }
+
+    if (advanceCtl?.visible) {
+      if (nextPhase) {
+        return {
+          key: 'Advance',
+          label: `按住进入${nextPhase.title}`,
+          mode: 'hold',
+          tone: advanceCtl.enabled ? 'brass' : 'off',
+          disabled: !advanceCtl.enabled || submitting,
+          lightLineOnHold: true,
+          onExecute: () => app.executeFlow('Advance', ctx),
+        };
+      }
+      return {
+        key: 'EndGame',
+        label: '按住结束本局',
+        mode: 'hold',
+        tone: 'off',
+        disabled: !advanceCtl.enabled || app.api == null || submitting,
+        lightLineOnHold: false,
+        onExecute: () => app.adminAction('end', undefined, adminContext),
+        closeOnSuccess: true,
+      };
+    }
+
+    if (revealCtl?.visible) {
+      return {
+        key: 'Reveal',
+        label: '按住公开真相',
+        mode: 'hold',
+        tone: revealCtl.enabled ? 'warn' : 'off',
+        disabled: !revealCtl.enabled || submitting,
+        lightLineOnHold: false,
+        onExecute: () => app.executeFlow('Reveal', ctx),
+      };
+    }
+
+    if (completeCtl?.visible) {
+      return {
+        key: 'Complete',
+        label: '按住进入复盘',
+        mode: 'hold',
+        tone: completeCtl.enabled ? 'brass' : 'off',
+        disabled: !completeCtl.enabled || submitting,
+        lightLineOnHold: !isLastPhase,
+        onExecute: () => app.executeFlow('Complete', ctx),
+      };
+    }
+
+    if (isLastPhase) {
+      return {
+        key: 'EndGame',
+        label: '按住结束本局',
+        mode: 'hold',
+        tone: 'off',
+        disabled: app.api == null || submitting,
+        lightLineOnHold: false,
+        onExecute: () => app.adminAction('end', undefined, adminContext),
+        closeOnSuccess: true,
+      };
+    }
+
+    return null;
+  };
+
+  const primarySpec = getPrimaryButtonSpec();
 
   const handleSubmitVote = async (overrideTarget?: string) => {
     const choice = overrideTarget ?? selectedVote;
-    if (!vote?.canVote || !choice || submitting || app.hasVotedThisPhase) return;
-    setSubmitting(true);
-    const res = await app.submitVote(choice);
-    setSubmitting(false);
-    if (res.ok && Platform.OS !== 'web') {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    }
-    setFeedback(res.message);
-    if (res.ok && overrideTarget === undefined) {
-      const idx = app.catalog.roles.findIndex((r) => r.roleId === choice || r.displayName === choice);
-      onVoteCastAnim?.(ROLE_NUMS[idx >= 0 ? idx : 1] ?? '贰');
-    }
-  };
+    if (!vote?.canVote || !choice || submittingRef.current || app.hasVotedThisPhase) return;
+    if (overrideTarget !== undefined && activeHoldKeyRef.current !== null) return;
 
-  const triggerInlineDeal = (item: AdminActionItem) => {
-    if (dealProg !== null || dealtDone || submitting) return;
-    const finishDeal = async () => {
-      setSubmitting(true);
-      const res = await item.onConfirm();
-      setSubmitting(false);
+    const seq = ++actionSeqRef.current;
+    const openEpoch = openEpochRef.current;
+    const scope = sessionScopeRef.current;
+    const roundScope = roundScopeRef.current;
+    const isStillCurrent = () =>
+      mountedRef.current &&
+      openEpochRef.current === openEpoch &&
+      sessionScopeRef.current === scope &&
+      roundScopeRef.current === roundScope &&
+      actionSeqRef.current === seq;
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    setFeedback(null);
+    setFeedbackIsError(false);
+    try {
+      const res = await app.submitVote(choice);
+      if (!isStillCurrent()) return;
+      if (res.ok && Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
       if (res.ok) {
-        setDealtDone(true);
-        playSfx('done');
-      } else if (res.message) {
-        setFeedback(res.message);
+        if (res.message) {
+          setFeedbackIsError(false);
+          setFeedback(res.message);
+        }
+        if (overrideTarget === undefined) {
+          const idx = app.catalog.roles.findIndex((r) => r.roleId === choice || r.displayName === choice);
+          onVoteCastAnim?.(ROLE_NUMS[idx >= 0 ? idx : 1] ?? '贰');
+        }
+      } else {
+        setFeedbackIsError(true);
+        setFeedback(res.message || '投票失败，请重试');
       }
-    };
-    setDealProg(0);
-    const t0 = Date.now();
-    const tick = () => {
-      const p = Math.min(1, (Date.now() - t0) / 950);
-      setDealProg(p);
-      if (p >= 1) {
-        dealRaf.current = null;
-        setDealProg(null);
-        void finishDeal();
-        return;
+    } catch (err) {
+      if (!isStillCurrent()) return;
+      setFeedbackIsError(true);
+      setFeedback(err instanceof Error && err.message ? err.message : '投票失败，请重试');
+    } finally {
+      if (mountedRef.current && actionSeqRef.current === seq) {
+        submittingRef.current = false;
+        setSubmitting(false);
       }
-      if (typeof requestAnimationFrame !== 'undefined') {
-        dealRaf.current = requestAnimationFrame(tick);
-      }
-    };
-    if (typeof requestAnimationFrame !== 'undefined') {
-      dealRaf.current = requestAnimationFrame(tick);
-    } else {
-      void finishDeal();
     }
   };
 
   const runConfirmedAdmin = async () => {
-    if (!pendingConfirm || submitting) return;
+    if (!pendingConfirm || submittingRef.current || activeHoldKeyRef.current !== null) return;
     const item = pendingConfirm;
     setPendingConfirm(null);
-    setSubmitting(true);
-    const res = await item.onConfirm();
-    setSubmitting(false);
-    if (res.message) setFeedback(res.message);
-    if (res.ok && item.key !== 'swap') {
-      onClose();
+    if (item.key === 'swap') {
+      const captured = adminContext;
+      await runAsyncAction(
+        async () => {
+          const list = await app.fetchPackages();
+          return { ok: true, message: '', list };
+        },
+        {
+          requireAdmin: true,
+          onSuccessData: (res) => {
+            setPackageContext(captured);
+            setPackages(res.list);
+          },
+        },
+      );
+      return;
     }
+    await runAsyncAction(item.onConfirm, {
+      closeOnSuccess: true,
+      requireAdmin: true,
+    });
   };
 
   const handleSelectPackage = async (pkg: PackageSummary) => {
+    if (submittingRef.current || activeHoldKeyRef.current !== null) return;
+    const ctx = packageContext;
     setPackages(null);
-    setSubmitting(true);
-    if (!packageContext) { setSubmitting(false); return; }
-    const res = await app.adminAction('open', pkg.id, packageContext);
-    setSubmitting(false);
-    if (res.message) setFeedback(res.message);
-    if (res.ok) onClose();
+    setPackageContext(null);
+    if (!ctx) return;
+    await runAsyncAction(() => app.adminAction('open', pkg.id, ctx), {
+      closeOnSuccess: true,
+      requireAdmin: true,
+    });
   };
 
-  const isCompactSingleGroup = railGroups.length <= 1;
-  const compactRoadmapGroup = isCompactSingleGroup ? groups[0] : undefined;
-  const isT7Confirm = t7Mode !== null;
-  // 设计稿用 top/bottom 夹出定高面板：`#t7s2 .sheet{top:96px;bottom:24px}`（frags/t7.html L69）、
-  // `#t7s4 .sheet{top:272px;bottom:28px}`。t7s1 不钉高，高度由内容自然得出（与母本一致）。
-  const pinnedSheetHeight =
-    isCompactSingleGroup && tab === 'control'
-      ? height - 96 - 24
-      : isCompactSingleGroup && tab === 'roadmap'
-        ? height - 272 - 28
-        : undefined;
+  const replayEnabled = app.api != null && app.online && ui.hostActions?.replay === true && !submitting;
+  const pauseBtnDisabled = !pauseCtl?.visible || !pauseCtl.enabled || submitting;
+  const revertHoldEnabled = Boolean(revertCtl?.visible && revertCtl.enabled) && !submitting;
+  const revealHoldEnabled = Boolean(revealCtl?.visible && revealCtl.enabled) && !submitting;
 
-  const prefersReducedMotion = useAppReducedMotion();
-  const roadmapPulse = designGlowFromRule('t7pulse', 0.24, { reducedMotion: prefersReducedMotion });
-
-  // t7s5：右上三态分段器（指示片位置/宽度与文字色调随激活项过渡）
-  const t7ModeIndex = t7Mode === 'truth' ? 1 : t7Mode === 'pause' ? 2 : 0;
-  const t7ModeProgress = useSharedValue(0);
-  useEffect(() => {
-    t7ModeProgress.value = withTiming(t7ModeIndex, timing('common.modeShift'));
-  }, [t7ModeIndex, t7ModeProgress]);
-  const t7ColorShift = useSharedValue(0);
-  useEffect(() => {
-    t7ColorShift.value = withTiming(t7ModeIndex, timing('common.colorShift'));
-  }, [t7ColorShift, t7ModeIndex]);
-  const t7ModePillStyle = useAnimatedStyle(() => ({
-    left: interpolate(t7ModeProgress.value, [0, 1, 2], T7_MODE_LEFTS),
-    width: interpolate(t7ModeProgress.value, [0, 1, 2], T7_MODE_SEG.map((seg) => seg.width)),
-  }));
-  // 设计稿 `#t7s5 .pane.on` 的入口动效就是 @keyframes `t7fade`
-  // （.32s cubic-bezier(.2,.8,.2,1)：translateY 6→0、scale .98→1、透明度 0→1）。
-  // 换页时重新取一次关键帧规则（css.keyframes 生成新名字）才会重播。
-  const t7PaneFade = useMemo(
-    () =>
-      isT7Confirm
-        ? designAnimation('t7fade', '#t7s5 .pane.on', { reducedMotion: prefersReducedMotion })
-        : null,
-    [t7Mode, isT7Confirm, prefersReducedMotion],
-  );
-  const t7PaneStyle = t7PaneFade;
-  const t7ModeItems = T7_MODE_SEG.map((seg) => ({
-    ...seg,
-    item:
-      adminSections
-        .flatMap((section) => section.items)
-        .find((entry) => entry.key === seg.key) ?? null,
-  }));
-  const openT7Mode = (item: AdminActionItem | null, kind: T7ConfirmKind) => {
-    if (!item || !item.enabled || submitting) return;
-    playSfx('tap');
-    setT7Target(item);
-    setT7NextDone(false);
-    setT7TruthDone(false);
-    setT7Error(null);
-    setT7Mode(kind);
+  const holdSignatureFor = (key: string): string => {
+    if (key === 'vote-cast') {
+      return `${sessionScopeKey}::${roundScopeKey}::${view}::${key}::${selectedVote ?? ''}`;
+    }
+    return `${sessionScopeKey}::${roundScopeKey}::${view}::${key}`;
   };
+
+  const checkHoldSignature = (key: string | null): string | null => {
+    if (!visible || !key) return null;
+    if (pendingConfirm !== null || packages !== null || submitting || submittingRef.current) return null;
+    if (key.startsWith('primary-')) {
+      if (view !== 'main' || !app.isAdmin || !primarySpec || primarySpec.mode !== 'hold' || primarySpec.disabled) {
+        return null;
+      }
+      if (key !== `primary-${primarySpec.key}`) return null;
+      return holdSignatureFor(key);
+    }
+    if (key === 'more-RevertPhase') {
+      if (view !== 'more' || !app.isAdmin || !revertHoldEnabled) return null;
+      return holdSignatureFor(key);
+    }
+    if (key === 'more-Reveal') {
+      if (view !== 'more' || !app.isAdmin || !revealHoldEnabled) return null;
+      return holdSignatureFor(key);
+    }
+    if (key === 'vote-cast') {
+      if (view !== 'vote' || !vote?.canVote || !selectedVote || app.hasVotedThisPhase || submitting) return null;
+      return holdSignatureFor(key);
+    }
+    return null;
+  };
+
+  const currentHoldTargetSignature = checkHoldSignature(holdKey);
+
+  const isCurrentHoldValid =
+    currentHoldTargetSignature !== null &&
+    activeHoldSignatureRef.current === currentHoldTargetSignature;
+
+  isHoldValidRef.current = () => {
+    const sig = checkHoldSignature(activeHoldKeyRef.current);
+    return sig !== null && activeHoldSignatureRef.current === sig;
+  };
+
+  if (holdModeRef.current === 'hold' && isCurrentHoldValid && holdKey) {
+    if (holdKey.startsWith('primary-') && primarySpec) {
+      holdCallbackRef.current = () => {
+        void runAsyncAction(primarySpec.onExecute, {
+          closeOnSuccess: primarySpec.closeOnSuccess,
+          requireAdmin: true,
+        });
+      };
+    } else if (holdKey === 'more-RevertPhase') {
+      const ctx = capturedFlowContext();
+      holdCallbackRef.current = () => {
+        void runAsyncAction(() => app.executeFlow('RevertPhase', ctx), {
+          returnMainOnSuccess: true,
+          requireAdmin: true,
+        });
+      };
+    } else if (holdKey === 'more-Reveal') {
+      const ctx = capturedFlowContext();
+      holdCallbackRef.current = () => {
+        void runAsyncAction(() => app.executeFlow('Reveal', ctx), {
+          returnMainOnSuccess: true,
+          requireAdmin: true,
+        });
+      };
+    } else if (holdKey === 'vote-cast') {
+      holdCallbackRef.current = () => {
+        void handleSubmitVote();
+      };
+    }
+  }
+
+  useEffect(() => {
+    if (holdModeRef.current === 'hold' && !isCurrentHoldValid) {
+      clearHold(false);
+    }
+  }, [isCurrentHoldValid, clearHold]);
+
+  if (!visible) return null;
+
+  const isActionBlocked = () => submittingRef.current || activeHoldKeyRef.current !== null;
+
+  const confirmEntries: Record<'swap' | 'restart' | 'end', ConfirmItem> = {
+    swap: {
+      key: 'swap',
+      confirmTitle: '切换剧本？',
+      confirmDesc: '选择新剧本后将重开本局，所有平板需要重新认领角色。',
+      confirmActionText: '选择剧本',
+      warn: false,
+      onConfirm: async () => ({ ok: true, message: '' }),
+    },
+    restart: {
+      key: 'restart',
+      confirmTitle: '重新开始本局？',
+      confirmDesc: '操作后所有平板需要重新认领角色，管理员权限会保留在当前平板。',
+      confirmActionText: '重新开始',
+      warn: true,
+      onConfirm: () => app.adminAction('restart', undefined, adminContext),
+    },
+    end: {
+      key: 'end',
+      confirmTitle: '结束本局？',
+      confirmDesc: '本局归档后清除当前进度，所有平板返回大厅。管理员身份保留。',
+      confirmActionText: '结束本局',
+      warn: true,
+      onConfirm: () => app.adminAction('end', undefined, adminContext),
+    },
+  };
+
+  const hostMoreCommands: {
+    action: 'opening' | 'ask-status' | 'ask-rules';
+    label: string;
+    enabled: boolean;
+  }[] = [
+    {
+      action: 'opening',
+      label: '念开场白',
+      enabled: app.api != null && app.online && ui.hostActions?.opening === true,
+    },
+    {
+      action: 'ask-status',
+      label: '问进度',
+      enabled: app.api != null && app.online && ui.hostActions?.askStatus === true,
+    },
+    {
+      action: 'ask-rules',
+      label: '问规则',
+      enabled: app.api != null && app.online && ui.hostActions?.askRules === true,
+    },
+  ];
+
+  const isPrimaryHolding = primarySpec !== null && holdKey === `primary-${primarySpec.key}`;
+  const lineHoldFraction = isPrimaryHolding && primarySpec?.lightLineOnHold ? holdProg : 0;
 
   return (
-    <>
-      {/* 设计稿 t7s5（三种二次确认）在舞台右上有分段器；t7s2 控场面板原稿没有它，
-          那三个动作在面板列表里各占一行（frags/t7.html L273–L309）。所以这里只随确认面板出现。 */}
-      {visible && app.isAdmin && isT7Confirm ? (
-        <View style={styles.t7ModeSegWrap} pointerEvents="box-none">
-          <View
-            testID="t7-mode-seg"
-            style={[
-              styles.t7ModeSeg,
-              { backgroundColor: palette.glassFillTop, borderColor: palette.glassBorder },
-            ]}
-          >
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.t7ModePill, { backgroundColor: palette.brass }, t7ModePillStyle]}
-            />
-            {t7ModeItems.map((seg, index) => (
-              <Pressable
-                key={seg.kind}
-                testID={`phase-ctrl-${seg.key}`}
-                accessibilityRole="button"
-                accessibilityLabel={seg.label}
-                accessibilityState={{ selected: t7ModeIndex === index, disabled: !seg.item?.enabled || submitting }}
-                hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
-                disabled={!seg.item?.enabled || submitting}
-                onPress={() => openT7Mode(seg.item, seg.kind)}
-                style={[styles.t7ModeBtn, { width: seg.width }]}
-              >
-                <ModeSegLabel
-                  progress={t7ColorShift}
-                  index={index}
-                  onColor={palette.on}
-                  offColor={palette.ink2}
-                >
-                  {seg.label}
-                </ModeSegLabel>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      ) : null}
-      <GlassModal
-        visible={visible}
-        onClose={onClose}
-        variant="sheet"
-        sheetMaxWidth={tab === 'control' ? 700 : 680}
-        sheetBottom={isCompactSingleGroup ? (tab === 'control' ? 24 : 28) : 48}
-        // 设计稿 `#t7s2 .sheet{top:96px;bottom:24px;width:700px}`：控场面板是定高，
-        // 多出来的条目在列表里滚动，不把面板抽高。
-        sheetHeight={pinnedSheetHeight}
-        blurDim={false}
-        hideHandle={isCompactSingleGroup}
-        sheetRoundAll={isCompactSingleGroup}
-        sheetStyle={
-          isT7Confirm
-            ? Platform?.OS === 'web'
-              ? ({ filter: 'blur(5px)', opacity: 0.315, pointerEvents: 'none' } as unknown as Record<string, unknown>)
-              : { opacity: 0.315 }
-            : null
-        }
-      >
-        <View style={pinnedSheetHeight ? styles.sheetFill : undefined}>
-        <View style={styles.heading}>
-          <Text style={[styles.title, { color: palette.ink }]}>{ui.phaseTitle}</Text>
-          <Text style={[styles.progressText, { color: palette.ink3 }]}>
-            {ui.phaseIndex}/{ui.phaseCount} · {progress}%
-          </Text>
-        </View>
-        {!isCompactSingleGroup && ui.releasedMaterialCount > 0 ? (
-          <Text style={[styles.lead, { color: palette.ink3 }]}>
-            已发材料 {ui.releasedMaterialCount} 份
-          </Text>
-        ) : null}
+    <View style={styles.overlay} pointerEvents="box-none">
+      <Pressable
+        testID="phase-sheet-backdrop"
+        accessibilityRole="button"
+        accessibilityLabel="关闭控场面板"
+        style={[styles.dim, { backgroundColor: shadeCol }]}
+        onPress={handleBackdropPress}
+      />
 
-        <View
-          accessibilityRole="progressbar"
-          accessibilityLabel="全剧进度"
-          accessibilityValue={{ min: 0, max: 100, now: progress }}
-          style={[styles.rail, isCompactSingleGroup ? { marginTop: 12, marginBottom: 16 } : null]}
-        >
-          {railGroups.map(({ label, start, end }) => {
-            const count = end - start;
-            const elapsed = Math.max(0, Math.min(count, currentPhaseIndex + 1 - start));
-            const active = currentPhaseIndex >= start && currentPhaseIndex < end;
-            return (
-              <View key={start} style={{ flex: Math.max(count, 3) }}>
-                {railGroups.length > 1 ? (
-                  <View style={styles.railLabel}>
-                    <Text
-                      style={[styles.railTitle, { color: active ? palette.ink : palette.ink3 }]}
-                      numberOfLines={1}
-                    >
-                      {label}
-                    </Text>
-                    <Text style={[styles.railCount, { color: active ? palette.brass : palette.ink3 }]}>
-                      {active ? `${elapsed}/${count}` : count}
-                    </Text>
-                  </View>
-                ) : null}
-                <View testID="phase-rail" style={[styles.railTrack, { backgroundColor: railColor }]}>
-                  <View
-                    style={[
-                      styles.railFill,
-                      { width: `${(elapsed / count) * 100}%`, backgroundColor: palette.brass },
-                    ]}
-                  />
-                </View>
-              </View>
-            );
-          })}
-        </View>
-
-        <View
-            accessibilityRole="tablist"
-            style={[
-              styles.tabsSeg,
-              {
-                backgroundColor: inkFaintCol,
-              },
-              // 设计稿 `#t7s2 .sheet`/`#t7s4 .sheet` 是 flex column，`.tseg` 作为子项被拉满整行（L69）；
-              // t7s1 的 sheet 不是 flex，`.tseg` 保持 inline 宽。
-              tab === 'vote' ? null : styles.tabsSegFull,
-            ]}
-          >
-            {tabs.map(({ key, label }) => {
-              const on = tab === key;
-              return (
-                <Pressable
-                  key={key}
-                  testID={`phase-tab-${key}`}
-                  accessibilityRole="tab"
-                  accessibilityLabel={label}
-                  accessibilityState={{ selected: on }}
-                  hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
-                  onPress={() => {
-                    playSfx('tap');
-                    setSelectedTab(key);
-                  }}
-                  style={[
-                    styles.tabPill,
-                    on
-                      ? {
-                          backgroundColor: panelCol,
-                          shadowColor: APP_COLORS.black,
-                          shadowOpacity: 0.25,
-                          shadowRadius: 6,
-                          shadowOffset: { width: 0, height: 2 },
-                        }
-                      : null,
-                  ]}
-                >
-                  <Text style={[styles.tabLabel, { color: on ? palette.ink : palette.ink2, fontWeight: on ? '600' : '400' }]}>
-                    {label}
-                  </Text>
-                  {key === 'vote' && vote?.canVote && !app.hasVotedThisPhase ? (
-                    <View style={[styles.dot, { backgroundColor: palette.brass }]} />
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </View>
-
-        {tab === 'roadmap' && compactRoadmapGroup ? (
-          // 设计稿里 `.tl-cap` 在 `.tl-view` 外面，列表滚动时它不动（frags/t7.html L387–L388）。
-          <Text style={[styles.tlCap, { color: palette.ink3 }]}>
-            {compactRoadmapGroup.label} · {compactRoadmapGroup.end - compactRoadmapGroup.start} 环
-          </Text>
-        ) : null}
-        <ScrollView
-          key={tab}
-          ref={scrollView}
-          showsVerticalScrollIndicator={false}
-          onLayout={(event) => {
-            roadmapViewHeight.current = event.nativeEvent.layout.height;
-          }}
+      <GestureDetector gesture={closePan}>
+        <Animated.View
+          testID="phase-sheet-panel"
+          accessibilityLabel="控场"
+          onAccessibilityEscape={handleRequestClose}
           style={[
+            styles.panel,
             {
-              maxHeight: Math.min(
-                tab === 'control' ? 420 : tab === 'roadmap' ? (isCompactSingleGroup ? 360 : 304) : 440,
-                height * 0.66,
-              ),
-              // 设计稿控场面板的 alist 就是 7×54 + 6×7 = 420（frags/t7.html L273–L310），
-              // 更多的分组（主持快捷指令 / 危险操作）在同一个列表里往下滚。
-              ...(tab === 'control' ? { height: 420 } : null),
-              // 设计稿 `#t7s4 .tl-view{flex:1}`：路线图列表占满面板剩下的一切高度。
-              ...(tab === 'roadmap' ? { flex: 1 } : null),
+              width: panelWidth,
+              backgroundColor: palette.panel,
+              borderColor: hairCol,
+              shadowColor: APP_COLORS.black,
+              ...(Platform.OS === 'web'
+                ? ({
+                    boxShadow: `0 0 0 1px ${hairCol}, 0 30px 70px -20px ${designAlpha(APP_COLORS.black, 0.55)}`,
+                  } as unknown as Record<string, unknown>)
+                : null),
             },
-            tab === 'roadmap' && isCompactSingleGroup && Platform?.OS === 'web'
-              ? ({
-                  WebkitMaskImage: `linear-gradient(180deg, transparent 0%, ${APP_COLORS.black} 7%, ${APP_COLORS.black} 91%, transparent 100%)`,
-                  maskImage: `linear-gradient(180deg, transparent 0%, ${APP_COLORS.black} 7%, ${APP_COLORS.black} 91%, transparent 100%)`,
-                } as unknown as Record<string, unknown>)
-              : null,
+            panelAnimStyle,
           ]}
-          scrollEventThrottle={16}
-          onScroll={(event) => {
-            scrollOffsets.current[tab] = event.nativeEvent.contentOffset.y;
-          }}
-          onContentSizeChange={() => {
-            const y = scrollOffsets.current[tab];
-            if (y && y > 0) scrollView.current?.scrollTo({ y, animated: false });
-          }}
         >
-          {ui.hint ? <Text style={[styles.hint, { color: palette.ink2 }]}>{ui.hint}</Text> : null}
-          {tab === 'control' && adminSections.map(({ id, title, collapsible, warn, items }, sIdx) => {
-            if (items.length === 0) return null;
-            const expanded = !collapsible || (id === 'aux' ? auxExpanded : dangerExpanded);
-            const heroItems = id === 'primary' ? items.filter((item) => item.primary) : [];
-            const listItems = id === 'primary' ? items.filter((item) => !item.primary) : items;
-            const renderControlCard = (item: AdminActionItem, compactHero = false) => {
-              const isWarn =
-                item.warn ||
-                item.key === 'RevertPhase' ||
-                item.key === 'Reveal' ||
-                (item.key === 'Complete' && !item.primary);
-              const color = isWarn ? palette.warn : palette.ink;
-              const isHoldRow = item.key === 'RevertPhase' || item.key === 'Complete';
-              const holdingThis = holdKey === item.key;
-              const isDealRow = item.key === 'ReleaseMaterials';
-              const isPauseRow = item.key === 'PauseResume';
-              const isNextRow = item.key === 'Advance';
-              const isLit = inlineLitKey === item.key || (isPauseRow && t7Paused);
-              const displayLabel = isPauseRow && t7Paused ? '继续本局' : item.label;
-              const displayDetail =
-                isPauseRow && t7Paused
-                  ? '点击继续'
-                  : isNextRow && inlineLitKey === 'Advance'
-                    ? '已切换'
-                    : holdKey === 'RevertPhase' && holdProg >= 0.99
-                      ? '已退回'
-                      : item.detail;
+          {view === 'main' ? (
+            <View style={styles.view}>
+              <ScrollView
+                ref={routeScrollRef}
+                testID="phase-route-scroll"
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.routeContent}
+                onLayout={(e) => {
+                  routeHeightRef.current = e.nativeEvent.layout.height;
+                  scrollToCurrentPhase(false);
+                }}
+                style={[
+                  styles.route,
+                  isPaused ? styles.routePaused : null,
+                  Platform.OS === 'web'
+                    ? ({
+                        WebkitMaskImage: `linear-gradient(transparent, ${APP_COLORS.black} 26px, ${APP_COLORS.black} calc(100% - 26px), transparent)`,
+                        maskImage: `linear-gradient(transparent, ${APP_COLORS.black} 26px, ${APP_COLORS.black} calc(100% - 26px), transparent)`,
+                      } as unknown as Record<string, unknown>)
+                    : null,
+                ]}
+              >
+                {displayPhases.map((phase, index) => {
+                  const isFirst = index === 0;
+                  const isLast = index === displayPhases.length - 1;
+                  const isCurrent = index === currentPhaseIndex;
+                  const isDone = index < currentPhaseIndex;
+                  const isNext = index === currentPhaseIndex + 1;
 
-              return (
-                <Pressable
-                  key={item.key}
-                  testID={`phase-ctrl-${item.key}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={displayDetail ? `${displayLabel}，${displayDetail}` : displayLabel}
-                  accessibilityState={{ disabled: !item.enabled || submitting, selected: isLit }}
-                  disabled={!item.enabled || submitting}
-                  onPress={() => {
-                    if (isHoldRow) return;
-                    if (item.key === 'Devices') {
-                      playSfx('tap');
-                      onOpenDevices?.();
-                      return;
-                    }
-                    if (isDealRow) {
-                      triggerInlineDeal(item);
-                      return;
-                    }
-                    if (isNextRow || item.key === 'Reveal' || isPauseRow) {
-                      playSfx('tap');
-                      setT7Target(item);
-                      setT7NextDone(false);
-                      setT7TruthDone(false);
-                      setT7Error(null);
-                      setT7Mode(
-                        isNextRow ? 'next' : item.key === 'Reveal' ? 'truth' : 'pause',
-                      );
-                      return;
-                    }
-                    if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setPendingConfirm(item);
-                  }}
-                  onPressIn={
-                    isHoldRow
-                      ? () =>
-                          beginHold(item.key, dur('t7s2.holdRevert'), () => {
-                            void (async () => {
-                              setSubmitting(true);
-                              const res = await item.onConfirm();
-                              setSubmitting(false);
-                              if (res.ok) {
-                                setInlineLitKey(item.key);
-                              } else if (res.message) {
-                                setFeedback(res.message);
-                              }
-                            })();
-                          })
-                      : undefined
-                  }
-                  onPressOut={isHoldRow ? () => clearHold(true) : undefined}
-                  style={[
-                    compactHero ? styles.actionHeroCard : styles.actionCard,
-                    {
-                      borderColor: isLit
-                        ? `${palette.brass}8C`
-                        : compactHero
-                          ? `${palette.brass}4D`
-                          : lineCol,
-                      backgroundColor: isLit
-                        ? `${palette.brass}1A`
-                        : compactHero
-                          ? `${palette.brass}12`
-                          : inkFaintCol,
-                      opacity: item.enabled && !submitting ? 1 : 0.42,
-                    },
-                  ]}
-                >
-                  {isHoldRow && holdingThis ? (
+                  const titleColor = isCurrent
+                    ? palette.ink
+                    : isNext
+                      ? palette.ink2
+                      : palette.ink3;
+
+                  return (
                     <View
-                      pointerEvents="none"
-                      style={[
-                        styles.inlineFillBg,
-                        {
-                          width: `${Math.round(holdProg * 100)}%`,
-                          backgroundColor: `${palette.warn}42`,
-                        },
-                      ]}
-                    />
-                  ) : null}
-                  <View style={[styles.actionIconBox, { backgroundColor: inkFaintCol }]}>
-                    <AppIcon name={controlIcon(item.key)} size={16} color={isWarn ? palette.warn : compactHero ? palette.brass : palette.ink2} />
-                  </View>
-                  <View style={compactHero ? styles.actionHeroTextWrap : styles.actionLabelWrap}>
-                    <Text style={[styles.actionLabel, { color, fontWeight: item.primary ? '500' : '400' }]} numberOfLines={1}>
-                      {displayLabel}
-                    </Text>
-                    {compactHero && displayDetail ? (
-                      <View style={styles.actionMetaRow}>
-                        {item.key === 'ReleaseMaterials' ? (
-                          <View
-                            style={[
-                              styles.dot,
-                              {
-                                backgroundColor:
-                                  dealtDone || ui.pendingMaterialCount === 0
-                                    ? palette.ink3
-                                    : palette.brass,
-                                opacity: dealtDone || ui.pendingMaterialCount === 0 ? 0.45 : 1,
-                              },
-                            ]}
-                          />
-                        ) : null}
-                        <Text
-                          style={[
-                            styles.actionDetail,
-                            { color: isWarn ? `${palette.warn}C8` : palette.ink3 },
-                          ]}
-                        >
-                          {displayDetail}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  {!compactHero && displayDetail ? (
-                    <View style={styles.actionMetaRow}>
-                      {item.key === 'ReleaseMaterials' ? (
+                      key={`${index}-${phase.title}`}
+                      testID={`phase-row-${index}`}
+                      onLayout={(e) => {
+                        rowOffsetsRef.current[index] = e.nativeEvent.layout.y;
+                        if (isCurrent) {
+                          scrollToCurrentPhase(false);
+                        }
+                      }}
+                      style={styles.row}
+                    >
+                      {/* 贯穿全剧的单条竖线：走过与按住推进时点亮 */}
+                      {isCurrent ? (
+                        <>
+                          {!isFirst ? (
+                            <View
+                              pointerEvents="none"
+                              style={[
+                                styles.lineSeg,
+                                { top: 0, height: 31, backgroundColor: palette.brass },
+                              ]}
+                            />
+                          ) : null}
+                          {!isLast ? (
+                            <View
+                              pointerEvents="none"
+                              style={[
+                                styles.lineSeg,
+                                { top: 31, bottom: 0, backgroundColor: hairCol, overflow: 'hidden' },
+                              ]}
+                            >
+                              {lineHoldFraction > 0 ? (
+                                <View
+                                  testID="phase-line-hold-fill"
+                                  style={{
+                                    width: '100%',
+                                    height: `${Math.round(lineHoldFraction * 100)}%`,
+                                    backgroundColor: palette.brass,
+                                  }}
+                                />
+                              ) : null}
+                            </View>
+                          ) : null}
+                        </>
+                      ) : !(isFirst && isLast) ? (
                         <View
+                          pointerEvents="none"
                           style={[
-                            styles.dot,
+                            styles.lineSeg,
+                            isFirst
+                              ? { top: 20, bottom: 0 }
+                              : isLast
+                                ? { top: 0, height: 20 }
+                                : { top: 0, bottom: 0 },
+                            { backgroundColor: isDone ? palette.brass : hairCol },
+                          ]}
+                        />
+                      ) : null}
+
+                      {/* 节点圆点 */}
+                      {isCurrent ? (
+                        <View pointerEvents="none" style={styles.nodeCurWrap}>
+                          {roadmapPulse ? (
+                            <DesignGlowLayer
+                              testID="phase-roadmap-pulse"
+                              animation={roadmapPulse}
+                              color={palette.brass}
+                              borderRadius={7}
+                              spread={6}
+                            />
+                          ) : (
+                            <View
+                              style={[
+                                styles.nodeCurHalo,
+                                { backgroundColor: designAlpha(palette.brass, 0.2) },
+                              ]}
+                            />
+                          )}
+                          <View style={[styles.nodeCur, { backgroundColor: palette.brass }]} />
+                        </View>
+                      ) : (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.nodeDot,
+                            isDone
+                              ? { backgroundColor: palette.brass }
+                              : {
+                                  backgroundColor: palette.panel,
+                                  borderWidth: 1.5,
+                                  borderColor: palette.ink3,
+                                },
+                          ]}
+                        />
+                      )}
+
+                      <Text
+                        style={[
+                          isCurrent ? styles.rowTitleCur : styles.rowTitle,
+                          { color: titleColor },
+                        ]}
+                      >
+                        {phase.title}
+                      </Text>
+
+                      {isCurrent ? (
+                        <View style={styles.moreCur}>
+                          {ui.hint ? (
+                            <Text style={[styles.say, { color: palette.ink2 }]}>{ui.hint}</Text>
+                          ) : null}
+
+                          {hasPendingMaterials ? (
+                            <Pressable
+                              testID="phase-mat-release"
+                              accessibilityRole="button"
+                              accessibilityLabel={`${ui.pendingMaterialCount} 份材料待发，点击发放`}
+                              accessibilityState={{ disabled: !releaseCtl?.enabled || submitting }}
+                              disabled={!releaseCtl?.enabled || submitting}
+                              onPress={() => {
+                                if (isActionBlocked()) return;
+                                playSfx('tap');
+                                void runAsyncAction(
+                                  () => app.executeFlow('ReleaseMaterials', capturedFlowContext()),
+                                  { requireAdmin: true },
+                                );
+                              }}
+                              style={[
+                                styles.matCard,
+                                {
+                                  backgroundColor: washCol,
+                                  opacity: releaseCtl?.enabled && !submitting ? 1 : 0.45,
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.matText, { color: palette.ink }]}>
+                                {ui.pendingMaterialCount} 份材料待发
+                              </Text>
+                              <Text style={[styles.matAction, { color: palette.brass }]}>发放</Text>
+                            </Pressable>
+                          ) : null}
+
+                          {vote ? (
+                            <Pressable
+                              testID="phase-vote-entry"
+                              accessibilityRole="button"
+                              accessibilityLabel={`已投 ${vote.submittedCount} / ${vote.requiredCount}，${app.hasVotedThisPhase ? '已投出' : vote.canVote ? '去投票' : '查看投票'}`}
+                              accessibilityState={{ disabled: !vote.canVote && !app.hasVotedThisPhase }}
+                              disabled={!vote.canVote && !app.hasVotedThisPhase}
+                              onPress={() => {
+                                if (isActionBlocked()) return;
+                                playSfx('tap');
+                                setFeedback(null);
+                                setFeedbackIsError(false);
+                                setView('vote');
+                              }}
+                              style={[
+                                styles.matCard,
+                                {
+                                  backgroundColor: washCol,
+                                  opacity: !vote.canVote && !app.hasVotedThisPhase ? 0.45 : 1,
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.matText, { color: palette.ink }]}>
+                                已投 {vote.submittedCount} / {vote.requiredCount}
+                              </Text>
+                              <Text style={[styles.matAction, { color: palette.brass }]}>
+                                {app.hasVotedThisPhase ? '已投出' : vote.canVote ? '去投票' : '投票中'}
+                              </Text>
+                            </Pressable>
+                          ) : null}
+
+                          {hasPendingCorrection ? (
+                            <View
+                              testID="phase-correction-card"
+                              style={[styles.correctionCard, { backgroundColor: washCol }]}
+                            >
+                              <Text style={[styles.correctionTitle, { color: palette.brass }]}>
+                                待确认 AI 纠错
+                              </Text>
+                              <Text style={[styles.correctionBody, { color: palette.ink2 }]}>
+                                {ui.hostActions?.correctionText ?? '主持人提议调整当前进度或状态。'}
+                              </Text>
+                              <View style={styles.correctionBtns}>
+                                <Pressable
+                                  testID="phase-ctrl-confirm-correction"
+                                  accessibilityRole="button"
+                                  accessibilityLabel="确认 AI 纠错"
+                                  accessibilityState={{
+                                    disabled: !ui.hostActions?.confirmCorrection || !app.online || submitting,
+                                  }}
+                                  disabled={!ui.hostActions?.confirmCorrection || !app.online || submitting}
+                                  onPress={() => {
+                                    if (isActionBlocked()) return;
+                                    playSfx('tap');
+                                    void runAsyncAction(
+                                      () => app.adminAction('confirm-correction', undefined, adminContext),
+                                      { requireAdmin: true },
+                                    );
+                                  }}
+                                  style={[
+                                    styles.correctionBtn,
+                                    {
+                                      backgroundColor: palette.brass,
+                                      opacity: ui.hostActions?.confirmCorrection && app.online && !submitting ? 1 : 0.45,
+                                    },
+                                  ]}
+                                >
+                                  <Text style={[styles.correctionBtnText, { color: palette.on }]}>确认</Text>
+                                </Pressable>
+                                <Pressable
+                                  testID="phase-ctrl-dismiss-correction"
+                                  accessibilityRole="button"
+                                  accessibilityLabel="忽略 AI 纠错"
+                                  accessibilityState={{
+                                    disabled: !ui.hostActions?.dismissCorrection || !app.online || submitting,
+                                  }}
+                                  disabled={!ui.hostActions?.dismissCorrection || !app.online || submitting}
+                                  onPress={() => {
+                                    if (isActionBlocked()) return;
+                                    playSfx('tap');
+                                    void runAsyncAction(
+                                      () => app.adminAction('dismiss-correction', undefined, adminContext),
+                                      { requireAdmin: true },
+                                    );
+                                  }}
+                                  style={[
+                                    styles.correctionBtn,
+                                    {
+                                      borderWidth: 1,
+                                      borderColor: hairCol,
+                                      opacity: ui.hostActions?.dismissCorrection && app.online && !submitting ? 1 : 0.45,
+                                    },
+                                  ]}
+                                >
+                                  <Text style={[styles.correctionBtnText, { color: palette.ink2 }]}>忽略</Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                          ) : null}
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </ScrollView>
+
+              {feedback ? (
+                <Text
+                  testID="phase-sheet-feedback"
+                  accessibilityRole="alert"
+                  style={[styles.feedback, { color: palette.warn }]}
+                >
+                  {feedback}
+                </Text>
+              ) : null}
+
+              {app.isAdmin ? (
+                <View style={styles.foot}>
+                  {primarySpec ? (
+                    <Pressable
+                      testID="phase-primary-btn"
+                      accessibilityRole="button"
+                      accessibilityLabel={primarySpec.label}
+                      accessibilityState={{ disabled: primarySpec.disabled }}
+                      disabled={primarySpec.disabled}
+                      onPress={
+                        primarySpec.mode === 'tap'
+                          ? () => {
+                              if (isActionBlocked()) return;
+                              playSfx('tap');
+                              void runAsyncAction(primarySpec.onExecute, {
+                                closeOnSuccess: primarySpec.closeOnSuccess,
+                                requireAdmin: true,
+                              });
+                            }
+                          : undefined
+                      }
+                      onPressIn={
+                        primarySpec.mode === 'hold'
+                          ? () => {
+                              const key = `primary-${primarySpec.key}`;
+                              beginHold(key, holdSignatureFor(key), HOLD_ACTION_MS, () => {
+                                void runAsyncAction(primarySpec.onExecute, {
+                                  closeOnSuccess: primarySpec.closeOnSuccess,
+                                  requireAdmin: true,
+                                });
+                              });
+                            }
+                          : undefined
+                      }
+                      onPressOut={
+                        primarySpec.mode === 'hold'
+                          ? () => {
+                              if (activeHoldKeyRef.current === `primary-${primarySpec.key}`) {
+                                clearHold(true);
+                              }
+                            }
+                          : undefined
+                      }
+                      style={[
+                        styles.goBtn,
+                        primarySpec.tone === 'warn'
+                          ? { backgroundColor: palette.warn }
+                          : primarySpec.tone === 'off'
+                            ? { backgroundColor: washCol }
+                            : { backgroundColor: palette.brass },
+                        primarySpec.disabled && primarySpec.tone !== 'off' ? { opacity: 0.48 } : null,
+                      ]}
+                    >
+                      {isPrimaryHolding && holdProg > 0 ? (
+                        <View
+                          testID="phase-primary-fill"
+                          pointerEvents="none"
+                          style={[
+                            styles.holdFill,
                             {
-                              backgroundColor:
-                                dealtDone || ui.pendingMaterialCount === 0
-                                  ? palette.ink3
-                                  : palette.brass,
-                              opacity: dealtDone || ui.pendingMaterialCount === 0 ? 0.45 : 1,
+                              width: `${Math.round(holdProg * 100)}%`,
+                              backgroundColor: holdFillCol,
                             },
                           ]}
                         />
                       ) : null}
                       <Text
                         style={[
-                          styles.actionDetail,
-                          { color: isWarn ? `${palette.warn}C8` : palette.ink3 },
+                          styles.goBtnText,
+                          primarySpec.tone === 'off'
+                            ? { color: palette.ink2, fontWeight: '500' }
+                            : { color: palette.on, fontWeight: '600' },
                         ]}
                       >
-                        {displayDetail}
+                        {primarySpec.label}
                       </Text>
-                    </View>
+                    </Pressable>
                   ) : null}
-                  {isDealRow && dealProg !== null ? (
+
+                  <View style={styles.tools}>
+                    <Pressable
+                      testID="phase-tool-pause"
+                      accessibilityRole="button"
+                      accessibilityLabel={isPaused ? '已暂停，点击继续' : '暂停本局'}
+                      accessibilityState={{ disabled: pauseBtnDisabled, selected: isPaused }}
+                      disabled={pauseBtnDisabled}
+                      onPress={() => {
+                        if (isActionBlocked()) return;
+                        playSfx('tap');
+                        void runAsyncAction(
+                          () => app.executeFlow('PauseResume', capturedFlowContext()),
+                          { requireAdmin: true },
+                        );
+                      }}
+                      style={[styles.toolBtn, pauseBtnDisabled ? { opacity: 0.42 } : null]}
+                    >
+                      <ToolIcon kind="pause" color={isPaused ? palette.brass : palette.ink2} />
+                      <Text style={[styles.toolLabel, { color: isPaused ? palette.brass : palette.ink2 }]}>
+                        {isPaused ? '已暂停' : '暂停'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      testID="phase-tool-replay"
+                      accessibilityRole="button"
+                      accessibilityLabel="重播"
+                      accessibilityState={{ disabled: !replayEnabled }}
+                      disabled={!replayEnabled}
+                      onPress={() => {
+                        if (isActionBlocked()) return;
+                        playSfx('tap');
+                        void runAsyncAction(
+                          () => app.adminAction('replay', undefined, adminContext),
+                          { requireAdmin: true },
+                        );
+                      }}
+                      style={[styles.toolBtn, !replayEnabled ? { opacity: 0.42 } : null]}
+                    >
+                      <ToolIcon kind="replay" color={palette.ink2} />
+                      <Text style={[styles.toolLabel, { color: palette.ink2 }]}>重播</Text>
+                    </Pressable>
+
+                    <Pressable
+                      testID="phase-tool-devices"
+                      accessibilityRole="button"
+                      accessibilityLabel="设备"
+                      onPress={() => {
+                        if (isActionBlocked()) return;
+                        playSfx('tap');
+                        onOpenDevices?.();
+                      }}
+                      style={styles.toolBtn}
+                    >
+                      <ToolIcon kind="dev" color={palette.ink2} />
+                      <Text style={[styles.toolLabel, { color: palette.ink2 }]}>设备</Text>
+                    </Pressable>
+
+                    <Pressable
+                      testID="phase-tool-more"
+                      accessibilityRole="button"
+                      accessibilityLabel="更多"
+                      onPress={() => {
+                        if (isActionBlocked()) return;
+                        playSfx('tap');
+                        setFeedback(null);
+                        setFeedbackIsError(false);
+                        setView('more');
+                      }}
+                      style={styles.toolBtn}
+                    >
+                      <ToolIcon kind="more" color={palette.ink2} />
+                      <Text style={[styles.toolLabel, { color: palette.ink2 }]}>更多</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          ) : view === 'more' ? (
+            <View testID="phase-more-view" style={styles.view}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.moreList}
+              >
+                {hostMoreCommands.map((cmd) => {
+                  const disabled = !cmd.enabled || submitting;
+                  return (
+                    <Pressable
+                      key={cmd.action}
+                      testID={`phase-more-${cmd.action}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={cmd.label}
+                      accessibilityState={{ disabled }}
+                      disabled={disabled}
+                      onPress={() => {
+                        if (isActionBlocked()) return;
+                        playSfx('tap');
+                        void runAsyncAction(
+                          () => app.adminAction(cmd.action, undefined, adminContext),
+                          { requireAdmin: true },
+                        );
+                      }}
+                      style={[styles.moreRow, disabled ? styles.moreRowDisabled : null]}
+                    >
+                      <Text style={[styles.moreRowText, { color: disabled ? palette.ink3 : palette.ink }]}>
+                        {cmd.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+
+                <View style={[styles.hr, { backgroundColor: hairCol }]} />
+
+                <Pressable
+                  testID="phase-more-RevertPhase"
+                  accessibilityRole="button"
+                  accessibilityLabel="按住退回上一环"
+                  accessibilityState={{ disabled: !revertHoldEnabled }}
+                  disabled={!revertHoldEnabled}
+                  onPressIn={() =>
+                    beginHold(
+                      'more-RevertPhase',
+                      holdSignatureFor('more-RevertPhase'),
+                      HOLD_ACTION_MS,
+                      () => {
+                        void runAsyncAction(
+                          () => app.executeFlow('RevertPhase', capturedFlowContext()),
+                          { returnMainOnSuccess: true, requireAdmin: true },
+                        );
+                      },
+                    )
+                  }
+                  onPressOut={() => {
+                    if (activeHoldKeyRef.current === 'more-RevertPhase') {
+                      clearHold(true);
+                    }
+                  }}
+                  style={[styles.moreRow, !revertHoldEnabled ? styles.moreRowDisabled : null]}
+                >
+                  {holdKey === 'more-RevertPhase' && holdProg > 0 ? (
                     <View
                       pointerEvents="none"
                       style={[
-                        styles.dealProgLine,
-                        { width: `${Math.round(dealProg * 100)}%`, backgroundColor: palette.brass },
+                        styles.moreHoldFill,
+                        {
+                          width: `${Math.round(holdProg * 100)}%`,
+                          backgroundColor: designAlpha(palette.warn, 0.26),
+                        },
                       ]}
                     />
                   ) : null}
+                  <Text
+                    style={[
+                      styles.moreRowText,
+                      { color: !revertHoldEnabled ? palette.ink3 : palette.ink },
+                    ]}
+                  >
+                    按住退回上一环
+                  </Text>
                 </Pressable>
-              );
-            };
-            return (
-              <View
-                key={id}
-                style={[
-                  styles.actionGroup,
-                  { paddingTop: sIdx === 0 ? 0 : 10 },
-                ]}
-              >
-                {title ? (
-                  collapsible ? (
-                    <Pressable
-                      testID={`phase-section-toggle-${id}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded }}
-                      onPress={() => {
-                        playSfx('tap');
-                        if (id === 'aux') setAuxExpanded((v) => !v);
-                        else setDangerExpanded((v) => !v);
-                      }}
-                      style={[
-                        styles.sectionToggleRow,
-                        {
-                          borderColor: warn ? `${palette.warn}38` : lineCol,
-                          backgroundColor: warn ? `${palette.warn}0D` : inkFaintCol,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.groupTitleInline, { color: warn ? palette.warn : palette.ink2 }]}>
-                        {title}
-                      </Text>
-                      <Text style={[styles.sectionToggleMeta, { color: palette.ink3 }]}>
-                        {items.length} 项 · {expanded ? '收起' : '展开'}
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <Text style={[styles.groupTitle, { color: palette.ink3 }]}>{title}</Text>
-                  )
-                ) : null}
-                {expanded ? (
-                  <View style={styles.actionCardsWrap}>
-                    {heroItems.length > 0 ? (
-                      <View style={styles.actionHeroGrid}>
-                        {heroItems.map((item) => renderControlCard(item, true))}
-                      </View>
-                    ) : null}
-                    {listItems.map((item) => renderControlCard(item, false))}
-                  </View>
-                ) : null}
-              </View>
-            );
-          })}
 
-          {tab === 'roadmap' && (groups.length ? groups.map(({ label, start, end }) => (
-            <View key={start} style={styles.roadmapGroup}>
-              {isCompactSingleGroup ? null : (
-                <Text style={[styles.tlCap, { color: palette.ink3 }]}>{label} · {end - start} 环</Text>
-              )}
-              <View style={styles.tlWrap}>
-                {isCompactSingleGroup ? (
-                  <View style={[styles.tlRail, { backgroundColor: railColor }]}>
+                <Pressable
+                  testID="phase-more-Reveal"
+                  accessibilityRole="button"
+                  accessibilityLabel="按住公开真相"
+                  accessibilityState={{ disabled: !revealHoldEnabled }}
+                  disabled={!revealHoldEnabled}
+                  onPressIn={() =>
+                    beginHold(
+                      'more-Reveal',
+                      holdSignatureFor('more-Reveal'),
+                      HOLD_ACTION_MS,
+                      () => {
+                        void runAsyncAction(
+                          () => app.executeFlow('Reveal', capturedFlowContext()),
+                          { returnMainOnSuccess: true, requireAdmin: true },
+                        );
+                      },
+                    )
+                  }
+                  onPressOut={() => {
+                    if (activeHoldKeyRef.current === 'more-Reveal') {
+                      clearHold(true);
+                    }
+                  }}
+                  style={[styles.moreRow, !revealHoldEnabled ? styles.moreRowDisabled : null]}
+                >
+                  {holdKey === 'more-Reveal' && holdProg > 0 ? (
                     <View
+                      pointerEvents="none"
                       style={[
-                        styles.tlRailFill,
+                        styles.moreHoldFill,
                         {
-                          height: `${Math.max(12, Math.min(100, Math.round(((currentPhaseIndex + 0.5) / Math.max(1, end - start)) * 100)))}%`,
-                          backgroundColor: palette.brass,
+                          width: `${Math.round(holdProg * 100)}%`,
+                          backgroundColor: designAlpha(palette.warn, 0.26),
                         },
                       ]}
                     />
-                  </View>
-                ) : null}
-                {ui.phases.slice(start, end).map((phase, index) => {
-                  const position = start + index;
-                  const current = position === currentPhaseIndex;
-                  const done = position < currentPhaseIndex;
-                  const rowColor = current ? palette.ink : done ? palette.ink2 : palette.ink3;
-                  return (
-                    <View
-                      key={position}
-                      onLayout={(e) => {
-                        roadmapItemOffsets.current[position] = e.nativeEvent.layout.y;
-                        roadmapItemHeights.current[position] = e.nativeEvent.layout.height;
-                      }}
-                      style={[
-                        styles.roadmapRow,
-                        current && styles.roadmapRowCur,
-                        current && {
-                          backgroundColor: currentTint,
-                          borderWidth: 1,
-                          borderColor: `${palette.brass}8C`,
-                        },
-                      ]}
-                    >
-                      <View style={styles.tlNodeCell}>
-                        {current ? (
-                          <DesignGlowLayer
-                            testID="phase-roadmap-pulse"
-                            animation={roadmapPulse}
-                            color={palette.brass}
-                            borderRadius={10}
-                            spread={9}
-                          />
-                        ) : null}
-                        <View
-                          style={[
-                            current ? styles.tlNodeCur : styles.tlNodeDot,
-                            done || current
-                              ? { backgroundColor: palette.brass, borderColor: palette.brass }
-                              : { backgroundColor: panelCol, borderColor: `${palette.ink3}73`, borderWidth: 2 },
-                            current && Platform?.OS === 'web'
-                              ? ({ boxShadow: `0 0 0 5px ${palette.brass}3D` } as unknown as Record<string, unknown>)
-                              : null,
-                          ]}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.tlTitleRow}>
-                          <Text style={[styles.roadmapNumber, { color: current ? palette.brass : palette.ink3 }]}>
-                            {String(position + 1).padStart(2, '0')}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.actionLabel,
-                              {
-                                color: rowColor,
-                                fontWeight: current ? '500' : '400',
-                                fontSize: current ? 17 : 15,
-                                // 设计稿 `.tl-row` 行高 24（15×1.6），当前环升到 17px → 27.2（frags/t7.html L128–L134）
-                                lineHeight: current ? 27.2 : 24,
-                              },
-                            ]}
-                          >
-                            {phase.title}
-                          </Text>
-                          {current && !isCompactSingleGroup ? (
-                            <Text style={[styles.actionDetail, { color: palette.brass }]}>当前</Text>
-                          ) : null}
-                        </View>
-                        {current && isCompactSingleGroup ? (
-                          <Text style={[styles.tlSubText, { color: palette.ink2 }]}>
-                            已发材料 {ui.releasedMaterialCount} 份 · 待发 {ui.pendingMaterialCount} 份
-                          </Text>
-                        ) : null}
-                      </View>
-                      {current && isCompactSingleGroup ? (
-                        <RoadmapRing
-                          progress={progress}
-                          brass={palette.brass}
-                          track={railColor}
-                          panelBg={panelCol}
-                        />
-                      ) : null}
-                    </View>
-                  );
-                })}
+                  ) : null}
+                  <Text
+                    style={[
+                      styles.moreRowText,
+                      { color: !revealHoldEnabled ? palette.ink3 : palette.ink },
+                    ]}
+                  >
+                    按住公开真相
+                  </Text>
+                </Pressable>
+
+                <View style={[styles.hr, { backgroundColor: hairCol }]} />
+
+                <Pressable
+                  testID="phase-more-swap"
+                  accessibilityRole="button"
+                  accessibilityLabel="切换剧本"
+                  accessibilityState={{ disabled: app.api == null || submitting }}
+                  disabled={app.api == null || submitting}
+                  onPress={() => {
+                    if (isActionBlocked()) return;
+                    playSfx('tap');
+                    setPendingConfirm(confirmEntries.swap);
+                  }}
+                  style={[styles.moreRow, app.api == null || submitting ? styles.moreRowDisabled : null]}
+                >
+                  <Text style={[styles.moreRowText, { color: app.api == null ? palette.ink3 : palette.ink }]}>
+                    切换剧本
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  testID="phase-more-restart"
+                  accessibilityRole="button"
+                  accessibilityLabel="重新开始"
+                  accessibilityState={{ disabled: app.api == null || submitting }}
+                  disabled={app.api == null || submitting}
+                  onPress={() => {
+                    if (isActionBlocked()) return;
+                    playSfx('tap');
+                    setPendingConfirm(confirmEntries.restart);
+                  }}
+                  style={[styles.moreRow, app.api == null || submitting ? styles.moreRowDisabled : null]}
+                >
+                  <Text style={[styles.moreRowText, { color: app.api == null ? palette.ink3 : palette.warn }]}>
+                    重新开始
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  testID="phase-more-end"
+                  accessibilityRole="button"
+                  accessibilityLabel="结束本局"
+                  accessibilityState={{ disabled: app.api == null || submitting }}
+                  disabled={app.api == null || submitting}
+                  onPress={() => {
+                    if (isActionBlocked()) return;
+                    playSfx('tap');
+                    setPendingConfirm(confirmEntries.end);
+                  }}
+                  style={[styles.moreRow, app.api == null || submitting ? styles.moreRowDisabled : null]}
+                >
+                  <Text style={[styles.moreRowText, { color: app.api == null ? palette.ink3 : palette.warn }]}>
+                    结束本局
+                  </Text>
+                </Pressable>
+              </ScrollView>
+
+              {feedback ? (
+                <Text
+                  testID="phase-sheet-feedback"
+                  accessibilityRole="alert"
+                  style={[styles.feedback, { color: palette.warn }]}
+                >
+                  {feedback}
+                </Text>
+              ) : null}
+
+              <View style={styles.foot}>
+                <Pressable
+                  testID="phase-more-back"
+                  accessibilityRole="button"
+                  accessibilityLabel="返回"
+                  onPress={() => {
+                    if (isActionBlocked()) return;
+                    playSfx('tap');
+                    setFeedback(null);
+                    setFeedbackIsError(false);
+                    setView('main');
+                  }}
+                  style={[styles.goBtn, { backgroundColor: washCol }]}
+                >
+                  <Text style={[styles.goBtnText, { color: palette.ink, fontWeight: '600' }]}>返回</Text>
+                </Pressable>
               </View>
             </View>
-          )) : (
-            <Text style={[styles.hint, { color: palette.ink2 }]}>暂无环节</Text>
-          ))}
-
-          {tab === 'vote' && (vote ? (
-            <View>
-              <View style={styles.vstatRow}>
-                <Text style={[styles.vstatLabel, { color: palette.ink3 }]}>选出你认为的关键嫌疑人</Text>
-                <Text testID="vote-stat-count" style={[styles.vstatVal, { color: palette.ink }]}>
-                  已投 {vote.submittedCount}/{vote.requiredCount}
-                </Text>
-              </View>
-              <View style={styles.candsList}>
-                {vote.canVote &&
-                  vote.roles
-                    .filter((r) => r !== '弃票')
-                    .map((roleLabel, idx) => {
-                      const selected = selectedVote === roleLabel;
-                      const matchedRoleIdx = app.catalog.roles.findIndex(
-                        (role) => role.roleId === roleLabel || role.displayName === roleLabel,
-                      );
-                      const matchedRole = matchedRoleIdx >= 0 ? app.catalog.roles[matchedRoleIdx] : undefined;
-                      const ord = ROLE_NUMS[matchedRoleIdx >= 0 ? matchedRoleIdx : idx] ?? String(idx + 1);
-                      const faded = app.hasVotedThisPhase && !selected;
-                      return (
+          ) : (
+            <View testID="phase-vote-view" style={styles.view}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.voteList}
+              >
+                <Text style={[styles.voteTitle, { color: palette.ink }]}>匿名投票</Text>
+                {vote ? (
+                  <View>
+                    <View style={styles.vstatRow}>
+                      <Text style={[styles.vstatLabel, { color: palette.ink3 }]}>
+                        选出你认为的关键嫌疑人
+                      </Text>
+                      <Text testID="vote-stat-count" style={[styles.vstatVal, { color: palette.ink }]}>
+                        已投 {vote.submittedCount}/{vote.requiredCount}
+                      </Text>
+                    </View>
+                    <View style={styles.candsList}>
+                      {(vote.canVote || app.hasVotedThisPhase) &&
+                        vote.roles
+                          .filter((r) => r !== '弃票')
+                          .map((roleLabel, idx) => {
+                            const selected = selectedVote === roleLabel;
+                            const matchedRoleIdx = app.catalog.roles.findIndex(
+                              (role) => role.roleId === roleLabel || role.displayName === roleLabel,
+                            );
+                            const matchedRole = matchedRoleIdx >= 0 ? app.catalog.roles[matchedRoleIdx] : undefined;
+                            const ord = ROLE_NUMS[matchedRoleIdx >= 0 ? matchedRoleIdx : idx] ?? String(idx + 1);
+                            const faded = app.hasVotedThisPhase && !selected;
+                            return (
+                              <Pressable
+                                key={roleLabel}
+                                testID={`vote-cand-${roleLabel}`}
+                                accessibilityRole="radio"
+                                accessibilityLabel={matchedRole?.displayName ?? roleLabel}
+                                accessibilityState={{ checked: selected, disabled: submitting || app.hasVotedThisPhase }}
+                                disabled={submitting || app.hasVotedThisPhase}
+                                onPress={() => {
+                                  if (isActionBlocked()) return;
+                                  if (Platform.OS !== 'web') void Haptics.selectionAsync();
+                                  playSfx('tap');
+                                  setSelectedVote(roleLabel);
+                                }}
+                                style={[
+                                  styles.candRow,
+                                  {
+                                    borderColor: selected ? designAlpha(palette.brass, 0.65) : hairCol,
+                                    backgroundColor: selected ? designAlpha(palette.brass, 0.12) : washCol,
+                                    opacity: faded ? 0.42 : 1,
+                                  },
+                                ]}
+                              >
+                                <View
+                                  style={[
+                                    styles.candAv,
+                                    { backgroundColor: selected ? palette.brass : washCol },
+                                  ]}
+                                >
+                                  <Text style={[styles.candAvText, { color: selected ? palette.on : palette.ink2 }]}>
+                                    {ord}
+                                  </Text>
+                                </View>
+                                <Text
+                                  style={[
+                                    styles.candLabel,
+                                    { color: selected ? palette.ink : palette.ink2, fontWeight: selected ? '500' : '400' },
+                                  ]}
+                                >
+                                  {matchedRole?.displayName ?? roleLabel}
+                                </Text>
+                                <View
+                                  style={[
+                                    styles.candRadio,
+                                    { borderColor: selected ? palette.brass : designAlpha(palette.ink3, 0.4) },
+                                  ]}
+                                >
+                                  {selected ? (
+                                    <View style={[styles.candRadioDot, { backgroundColor: palette.brass }]} />
+                                  ) : null}
+                                </View>
+                              </Pressable>
+                            );
+                          })}
+                    </View>
+                    {vote.canVote || app.hasVotedThisPhase ? (
+                      <View style={styles.vfoot}>
+                        {vote.roles.includes('弃票') ? (
+                          <Pressable
+                            testID="vote-abstain-btn"
+                            accessibilityRole="button"
+                            accessibilityLabel="弃票"
+                            accessibilityState={{ disabled: !vote.canVote || submitting || app.hasVotedThisPhase }}
+                            disabled={!vote.canVote || submitting || app.hasVotedThisPhase}
+                            onPress={() => {
+                              if (isActionBlocked()) return;
+                              playSfx('tap');
+                              void handleSubmitVote('弃票');
+                            }}
+                            style={[
+                              styles.abstainBtn,
+                              { borderColor: lineCol, opacity: app.hasVotedThisPhase ? 0.35 : 1 },
+                            ]}
+                          >
+                            <Text style={[styles.abstainText, { color: palette.ink2 }]}>弃票</Text>
+                          </Pressable>
+                        ) : null}
+                        <Text style={[styles.vtipText, { color: palette.ink3 }]}>
+                          {app.hasVotedThisPhase ? '匿名票已封存' : selectedVote ? '' : '选一位后按住投出'}
+                        </Text>
                         <Pressable
-                          key={roleLabel}
-                          testID={`vote-cand-${roleLabel}`}
-                          accessibilityRole="radio"
-                          accessibilityLabel={matchedRole?.displayName ?? roleLabel}
-                          accessibilityState={{ checked: selected, disabled: submitting || app.hasVotedThisPhase }}
-                          disabled={submitting || app.hasVotedThisPhase}
-                          onPress={() => {
-                            if (Platform.OS !== 'web') void Haptics.selectionAsync();
-                            playSfx('tap');
-                            setSelectedVote(roleLabel);
+                          testID="vote-cast-btn"
+                          accessibilityRole="button"
+                          accessibilityLabel={app.hasVotedThisPhase ? '已投出' : '按住投出'}
+                          accessibilityState={{ disabled: !vote.canVote || !selectedVote || submitting || app.hasVotedThisPhase }}
+                          disabled={!vote.canVote || !selectedVote || submitting || app.hasVotedThisPhase}
+                          onPressIn={() =>
+                            beginHold(
+                              'vote-cast',
+                              holdSignatureFor('vote-cast'),
+                              HOLD_VOTE_CAST_MS,
+                              () => {
+                                void handleSubmitVote();
+                              },
+                            )
+                          }
+                          onPressOut={() => {
+                            if (activeHoldKeyRef.current === 'vote-cast') {
+                              clearHold(true);
+                            }
                           }}
                           style={[
-                            styles.candRow,
+                            styles.castBtn,
                             {
-                              borderColor: selected ? designAlpha(palette.brass, 0.65) : designAlpha(palette.ink, 0.10),
-                              backgroundColor: selected ? designAlpha(palette.brass, 0.12) : designAlpha(palette.ink, 0.05),
-                              opacity: faded ? 0.42 : 1,
-                              ...(selected && Platform?.OS === 'web'
-                                ? ({ boxShadow: `inset 0 0 0 1px ${designAlpha(palette.brass, 0.45)}` } as unknown as Record<string, unknown>)
-                                : null),
+                              backgroundColor: app.hasVotedThisPhase
+                                ? designAlpha(palette.brass, 0.16)
+                                : palette.brass,
+                              borderWidth: app.hasVotedThisPhase ? 1 : 0,
+                              borderColor: designAlpha(palette.brass, 0.45),
+                              opacity:
+                                !selectedVote && !app.hasVotedThisPhase
+                                  ? 0.42
+                                  : !vote.canVote && !app.hasVotedThisPhase
+                                    ? 0.42
+                                    : 1,
                             },
                           ]}
                         >
                           <View
+                            pointerEvents="none"
                             style={[
-                              styles.candAv,
-                              { backgroundColor: selected ? palette.brass : inkFaintCol },
+                              styles.holdFill,
+                              {
+                                width: app.hasVotedThisPhase
+                                  ? '100%'
+                                  : holdKey === 'vote-cast'
+                                    ? `${Math.round(holdProg * 100)}%`
+                                    : '0%',
+                                backgroundColor: designAlpha(APP_COLORS.white, 0.32),
+                              },
                             ]}
-                          >
-                            <Text style={[styles.candAvText, { color: selected ? palette.on : palette.ink2 }]}>
-                              {ord}
-                            </Text>
-                          </View>
+                          />
                           <Text
                             style={[
-                              styles.actionLabel,
-                              { color: selected ? palette.ink : palette.ink2, fontWeight: selected ? '500' : '400' },
+                              styles.castBtnText,
+                              { color: app.hasVotedThisPhase ? palette.brass : palette.on },
                             ]}
                           >
-                            {matchedRole?.displayName ?? roleLabel}
+                            {app.hasVotedThisPhase ? '已投出' : '按住投出'}
                           </Text>
-                          <View
-                            style={[
-                              styles.candRadio,
-                              { borderColor: selected ? palette.brass : `${palette.ink3}66` },
-                            ]}
-                          >
-                            {selected ? <View style={[styles.candRadioDot, { backgroundColor: palette.brass }]} /> : null}
-                          </View>
                         </Pressable>
-                      );
-                    })}
-              </View>
-              {vote.canVote || app.hasVotedThisPhase ? (
-                <View style={styles.vfoot}>
-                  {vote.roles.includes('弃票') ? (
-                    <Pressable
-                      testID="vote-abstain-btn"
-                      accessibilityRole="button"
-                      accessibilityLabel="弃票"
-                      accessibilityState={{ disabled: !vote.canVote || submitting || app.hasVotedThisPhase }}
-                      disabled={!vote.canVote || submitting || app.hasVotedThisPhase}
-                      onPress={() => {
-                        playSfx('tap');
-                        void handleSubmitVote('弃票');
-                      }}
-                      style={[
-                        styles.abstainBtn,
-                        { borderColor: lineCol, opacity: app.hasVotedThisPhase ? 0.35 : 1 },
-                      ]}
-                    >
-                      <Text style={{ fontSize: 14, color: palette.ink2 }}>弃票</Text>
-                    </Pressable>
-                  ) : null}
-                  <Text style={[styles.vtipText, { color: palette.ink3 }]}>
-                    {app.hasVotedThisPhase ? '匿名票已封存' : selectedVote ? '' : '选一位后按住投出'}
-                  </Text>
-                  <Pressable
-                    testID="vote-cast-btn"
-                    accessibilityRole="button"
-                    accessibilityLabel={app.hasVotedThisPhase ? '已投出' : '按住投出'}
-                    accessibilityState={{ disabled: !vote.canVote || !selectedVote || submitting || app.hasVotedThisPhase }}
-                    disabled={!vote.canVote || !selectedVote || submitting || app.hasVotedThisPhase}
-                    onPress={undefined}
-                    onPressIn={() =>
-                      beginHold('vote-cast', dur('t7s1.holdCast'), () => {
-                        void handleSubmitVote();
-                      })
-                    }
-                    onPressOut={() => clearHold(true)}
-                    style={[
-                      styles.castBtn,
-                      {
-                        backgroundColor: app.hasVotedThisPhase
-                          ? designAlpha(palette.brass, 0.16)
-                          : palette.brass,
-                        borderWidth: app.hasVotedThisPhase && Platform?.OS !== 'web' ? 1 : 0,
-                        borderColor: designAlpha(palette.brass, 0.45),
-                        ...(app.hasVotedThisPhase && Platform?.OS === 'web'
-                          ? ({ boxShadow: `inset 0 0 0 1px ${designAlpha(palette.brass, 0.45)}` } as unknown as Record<string, unknown>)
-                          : null),
-                        opacity:
-                          !selectedVote && !app.hasVotedThisPhase
-                            ? 0
-                            : !vote.canVote && !app.hasVotedThisPhase
-                              ? 0.42
-                              : 1,
-                      },
-                    ]}
-                  >
-                    <View
-                      pointerEvents="none"
-                      style={[
-                        styles.inlineFillBg,
-                        {
-                          width: app.hasVotedThisPhase ? '100%' : `${Math.round(holdProg * 100)}%`,
-                          backgroundColor: designAlpha(APP_COLORS.white, 0.32),
-                        },
-                      ]}
-                    />
-                    <Text
-                      style={{
-                        fontSize: 15,
-                        fontWeight: '600',
-                        color: app.hasVotedThisPhase ? palette.brass : palette.on,
-                      }}
-                    >
-                      {app.hasVotedThisPhase ? '已投出' : '按住投出'}
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : null}
-            </View>
-          ) : (
-            <Text style={[styles.hint, { color: palette.ink2 }]}>当前环节未开启匿名投票。</Text>
-          ))}
-
-          {feedback ? (
-            <Text style={[styles.feedback, { color: palette.brass }]}>{feedback}</Text>
-          ) : null}
-        </ScrollView>
-        </View>
-      </GlassModal>
-
-      {/* 二次确认框（含 t7s5 三态分流） */}
-      <GlassModal
-        visible={pendingConfirm != null || isT7Confirm}
-        variant="dialog"
-        dialogMaxWidth={480}
-        blurDim={false}
-        dimBackground={palette.shade}
-        onClose={() => {
-          setPendingConfirm(null);
-          setT7Mode(null);
-          setT7Target(null);
-          setT7Error(null);
-        }}
-      >
-        {isT7Confirm ? (
-          <MotionView testID="t7-confirm-pane" style={t7PaneStyle}>{(() => {
-          const mode = t7Mode!;
-          if (mode === 'next') {
-            return (
-              <View>
-                <Text style={[styles.dlgKicker, { color: palette.brass }]}>推进环节</Text>
-                <Text style={[styles.dlgTitleSerif, { color: palette.ink }]}>进入下一环</Text>
-                <View style={styles.routeRow}>
-                  <View style={[styles.routeBox, { backgroundColor: inkFaintCol }]}>
-                    <Text style={{ fontSize: 15, color: palette.ink3 }}>{ui.phaseTitle}</Text>
-                  </View>
-                  <View style={[styles.routeLine, { backgroundColor: palette.brass }]} />
-                  <View style={[styles.routeBox, { backgroundColor: `${palette.brass}24`, borderWidth: 1, borderColor: `${palette.brass}8C` }]}>
-                    <Text style={{ fontSize: 15, color: palette.ink }}>{nextPhase?.title ?? '集中讨论'}</Text>
-                  </View>
-                </View>
-                <Text style={[styles.dlgHint, { color: palette.ink3 }]}>所有平板将同步切换</Text>
-                {t7Error ? (
-                  <Text testID="t7-confirm-error" accessibilityRole="alert" style={[styles.t7ErrorText, { color: palette.warn }]}>
-                    {t7Error}
-                  </Text>
-                ) : null}
-                <View style={styles.dlgBtns}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="取消推进"
-                    hitSlop={{ top: 2, bottom: 2 }}
-                    onPress={() => { setT7Mode(null); setT7Error(null); }}
-                    style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
-                  >
-                    <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
-                  </Pressable>
-                  <Pressable
-                    testID="t7-ok-next"
-                    accessibilityRole="button"
-                    accessibilityLabel={t7NextDone ? '已推进' : '确认推进'}
-                    hitSlop={{ top: 2, bottom: 2 }}
-                    disabled={t7NextDone || submitting}
-                    onPress={() => {
-                      if (!t7Target || t7NextDone || submitting) return;
-                      void (async () => {
-                        playSfx('tap');
-                        setSubmitting(true);
-                        setT7Error(null);
-                        const res = await t7Target.onConfirm();
-                        setSubmitting(false);
-                        if (res.ok) {
-                          playSfx('done');
-                          setT7NextDone(true);
-                          setInlineLitKey('Advance');
-                        } else {
-                          setT7Error(res.message || '推进失败，请重试');
-                        }
-                      })();
-                    }}
-                    style={[
-                      styles.dlgBtn,
-                      t7NextDone
-                        ? { backgroundColor: `${palette.brass}2E`, borderWidth: 1, borderColor: `${palette.brass}80` }
-                        : { backgroundColor: palette.brass, opacity: submitting ? 0.55 : 1 },
-                    ]}
-                  >
-                    <Text style={{ color: t7NextDone ? palette.brass : palette.on, fontSize: 15, fontWeight: '600' }}>
-                      {t7NextDone ? '已推进' : submitting ? '推进中…' : '确认推进'}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            );
-          }
-          if (mode === 'truth') {
-            return (
-              <View>
-                <Text style={[styles.dlgKicker, { color: palette.warn }]}>不可逆操作</Text>
-                <Text style={[styles.dlgTitleSerif, { color: palette.ink }]}>公开真相</Text>
-                <View style={[styles.wbox, { backgroundColor: `${palette.warn}1A`, borderColor: `${palette.warn}59` }]}>
-                  <Text style={{ color: palette.warn, fontSize: 15 }}>全桌会一起看到</Text>
-                </View>
-                {t7Error ? (
-                  <Text testID="t7-confirm-error" accessibilityRole="alert" style={[styles.t7ErrorText, { color: palette.warn }]}>
-                    {t7Error}
-                  </Text>
-                ) : null}
-                <View style={styles.dlgBtns}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="取消公开真相"
-                    hitSlop={{ top: 2, bottom: 2 }}
-                    onPress={() => { setT7Mode(null); setT7Error(null); }}
-                    style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
-                  >
-                    <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
-                  </Pressable>
-                  <Pressable
-                    testID="t7-ok-truth"
-                    accessibilityRole="button"
-                    accessibilityLabel={t7TruthDone ? '已公开' : '按住公开真相'}
-                    hitSlop={{ top: 2, bottom: 2 }}
-                    disabled={t7TruthDone || submitting}
-                    onPressIn={() => {
-                      if (!t7Target || t7TruthDone || submitting) return;
-                      beginHold('t7-truth', dur('t7s5.holdTruth'), () => {
-                        void (async () => {
-                          setSubmitting(true);
-                          setT7Error(null);
-                          const res = await t7Target.onConfirm();
-                          setSubmitting(false);
-                          if (res.ok) {
-                            setT7TruthDone(true);
-                          } else {
-                            setT7Error(res.message || '公开真相失败，请重试');
-                          }
-                        })();
-                      });
-                    }}
-                    onPressOut={() => clearHold(true)}
-                    style={[
-                      styles.dlgBtn,
-                      {
-                        overflow: 'hidden',
-                        backgroundColor: t7TruthDone ? palette.warn : `${palette.warn}38`,
-                        borderWidth: 1,
-                        borderColor: `${palette.warn}73`,
-                        opacity: submitting ? 0.55 : 1,
-                      },
-                    ]}
-                  >
-                    {holdKey === 't7-truth' ? (
-                      <View
-                        pointerEvents="none"
-                        style={[
-                          styles.inlineFillBg,
-                          { width: `${Math.round(holdProg * 100)}%`, backgroundColor: `${palette.warn}73` },
-                        ]}
-                      />
+                      </View>
                     ) : null}
-                    <Text style={{ color: t7TruthDone ? APP_COLORS.white : palette.warn, fontSize: 15, fontWeight: '600' }}>
-                      {t7TruthDone ? '已公开' : submitting ? '公开中…' : '按住公开'}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            );
-          }
-          return (
-            <View>
-              <Text style={[styles.dlgKicker, { color: palette.brass }]}>场控状态</Text>
-              <Text style={[styles.dlgTitleSerif, { color: palette.ink }]}>暂停与继续</Text>
-              <View style={[styles.pbadge, { backgroundColor: inkFaintCol }]}>
-                <AppIcon name="pause" size={16} color={palette.brass} />
-                <Text style={{ color: palette.ink2, fontSize: 15 }}>
-                  {t7Paused ? '已暂停 · 全桌不可操作' : '当前运行中'}
-                </Text>
-              </View>
-              {t7Error ? (
-                <Text testID="t7-confirm-error" accessibilityRole="alert" style={[styles.t7ErrorText, { color: palette.warn }]}>
-                  {t7Error}
-                </Text>
-              ) : null}
-              <View style={styles.dlgBtns}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="取消"
-                  hitSlop={{ top: 2, bottom: 2 }}
-                  onPress={() => { setT7Mode(null); setT7Error(null); }}
-                  style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
-                >
-                  <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
-                </Pressable>
-                <Pressable
-                  testID="t7-ok-pause"
-                  accessibilityRole="button"
-                  accessibilityLabel={t7Paused ? '继续本局' : '暂停本局'}
-                  hitSlop={{ top: 2, bottom: 2 }}
-                  disabled={submitting}
-                  onPress={() => {
-                    if (!t7Target || submitting) return;
-                    void (async () => {
-                      playSfx('tap');
-                      setSubmitting(true);
-                      setT7Error(null);
-                      const res = await t7Target.onConfirm();
-                      setSubmitting(false);
-                      if (res.ok) {
-                        setT7Paused((v) => !v);
-                      } else {
-                        setT7Error(res.message || '切换暂停状态失败，请重试');
-                      }
-                    })();
-                  }}
-                  style={[
-                    styles.dlgBtn,
-                    t7Paused
-                      ? { backgroundColor: `${palette.brass}2E`, borderWidth: 1, borderColor: `${palette.brass}80`, opacity: submitting ? 0.55 : 1 }
-                      : { backgroundColor: palette.brass, opacity: submitting ? 0.55 : 1 },
-                  ]}
-                >
-                  <Text style={{ color: t7Paused ? palette.brass : palette.on, fontSize: 15, fontWeight: '600' }}>
-                    {t7Paused ? '继续本局' : '暂停本局'}
+                  </View>
+                ) : (
+                  <Text style={[styles.say, { color: palette.ink2 }]}>当前环节未开启匿名投票。</Text>
+                )}
+                {feedback ? (
+                  <Text
+                    testID="phase-sheet-feedback"
+                    accessibilityRole="alert"
+                    style={[styles.feedback, { color: feedbackIsError ? palette.warn : palette.brass }]}
+                  >
+                    {feedback}
                   </Text>
+                ) : null}
+              </ScrollView>
+
+              <View style={styles.foot}>
+                <Pressable
+                  testID="phase-vote-back"
+                  accessibilityRole="button"
+                  accessibilityLabel="返回"
+                  onPress={() => {
+                    if (isActionBlocked()) return;
+                    playSfx('tap');
+                    setFeedback(null);
+                    setFeedbackIsError(false);
+                    setView('main');
+                  }}
+                  style={[styles.goBtn, { backgroundColor: washCol }]}
+                >
+                  <Text style={[styles.goBtnText, { color: palette.ink, fontWeight: '600' }]}>返回</Text>
                 </Pressable>
               </View>
             </View>
-          );
-          })()}</MotionView>
-        ) : (
-          <>
-            {pendingConfirm?.key === 'Advance' ? (
-              <>
-                <Text style={[styles.dlgKicker, { color: palette.brass }]}>推进环节</Text>
-                <Text style={[styles.dlgTitleSerif, { color: palette.ink }]}>{pendingConfirm.confirmTitle}</Text>
-                <View style={styles.routeRow}>
-                  <View style={[styles.routeBox, { backgroundColor: inkFaintCol }]}>
-                    <Text style={{ fontSize: 15, color: palette.ink3 }}>{ui.phaseTitle}</Text>
-                  </View>
-                  <View style={[styles.routeLine, { backgroundColor: palette.brass }]} />
-                  <View style={[styles.routeBox, { backgroundColor: `${palette.brass}24`, borderWidth: 1, borderColor: `${palette.brass}8C` }]}>
-                    <Text style={{ fontSize: 15, color: palette.ink }}>{nextPhase?.title ?? '下一环'}</Text>
-                  </View>
-                </View>
-                <Text style={[styles.dlgHint, { color: palette.ink3 }]}>{pendingConfirm.confirmDesc}</Text>
-              </>
-            ) : pendingConfirm?.warn || pendingConfirm?.key === 'Reveal' || pendingConfirm?.key === 'RevertPhase' ? (
-              <>
-                <Text style={[styles.dlgKicker, { color: palette.warn }]}>不可逆操作</Text>
-                <Text style={[styles.dlgTitleSerif, { color: palette.ink }]}>{pendingConfirm?.confirmTitle}</Text>
-                <View style={[styles.wbox, { backgroundColor: `${palette.warn}1A`, borderColor: `${palette.warn}59` }]}>
-                  <Text style={{ color: palette.warn, fontSize: 15 }}>{pendingConfirm?.confirmDesc}</Text>
-                </View>
-              </>
-            ) : (
-              <>
-                <Text style={[styles.dlgTitle, { color: palette.ink }]}>
-                  {pendingConfirm?.confirmTitle}
-                </Text>
-                <Text style={[styles.dlgBody, { color: palette.ink2 }]}>
-                  {pendingConfirm?.confirmDesc}
-                </Text>
-              </>
-            )}
-            <View style={styles.dlgBtns}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="取消"
-                hitSlop={{ top: 2, bottom: 2 }}
-                onPress={() => setPendingConfirm(null)}
-                style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
-              >
-                <Text style={{ color: palette.ink2, fontSize: 15 }}>取消</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={pendingConfirm?.confirmActionText ?? '确认'}
-                hitSlop={{ top: 2, bottom: 2 }}
-                onPress={() => void runConfirmedAdmin()}
-                style={[
-                  styles.dlgBtn,
-                  { backgroundColor: pendingConfirm?.warn ? palette.warn : palette.brass },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: pendingConfirm?.warn ? APP_COLORS.white : palette.on,
-                    fontSize: 15,
-                    fontWeight: '600',
-                  }}
-                >
-                  {pendingConfirm?.confirmActionText ?? '确认'}
-                </Text>
-              </Pressable>
-            </View>
-          </>
-        )}
+          )}
+        </Animated.View>
+      </GestureDetector>
+
+      {/* 切换剧本 / 重新开始 / 结束本局 二次确认 */}
+      <GlassModal
+        visible={pendingConfirm != null}
+        variant="dialog"
+        dialogMaxWidth={440}
+        blurDim={false}
+        dimBackground={shadeCol}
+        onClose={() => setPendingConfirm(null)}
+      >
+        <Text style={[styles.dlgTitle, { color: palette.ink }]}>
+          {pendingConfirm?.confirmTitle}
+        </Text>
+        <Text style={[styles.dlgBody, { color: palette.ink2 }]}>
+          {pendingConfirm?.confirmDesc}
+        </Text>
+        <View style={styles.dlgBtns}>
+          <Pressable
+            testID="phase-confirm-cancel"
+            accessibilityRole="button"
+            accessibilityLabel="取消"
+            hitSlop={{ top: 2, bottom: 2 }}
+            onPress={() => setPendingConfirm(null)}
+            style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1 }]}
+          >
+            <Text style={[styles.dlgBtnText, { color: palette.ink2 }]}>取消</Text>
+          </Pressable>
+          <Pressable
+            testID="phase-confirm-ok"
+            accessibilityRole="button"
+            accessibilityLabel={pendingConfirm?.confirmActionText ?? '确认'}
+            hitSlop={{ top: 2, bottom: 2 }}
+            onPress={() => void runConfirmedAdmin()}
+            style={[
+              styles.dlgBtn,
+              { backgroundColor: pendingConfirm?.warn ? palette.warn : palette.brass },
+            ]}
+          >
+            <Text
+              style={[
+                styles.dlgBtnText,
+                { color: pendingConfirm?.warn ? APP_COLORS.white : palette.on, fontWeight: '600' },
+              ]}
+            >
+              {pendingConfirm?.confirmActionText ?? '确认'}
+            </Text>
+          </Pressable>
+        </View>
       </GlassModal>
 
       {/* 切换剧本列表 */}
       <GlassModal
         visible={packages != null}
         variant="dialog"
-        onClose={() => setPackages(null)}
+        blurDim={false}
+        dimBackground={shadeCol}
+        onClose={() => {
+          setPackages(null);
+          setPackageContext(null);
+        }}
       >
         <Text style={[styles.dlgTitle, { color: palette.ink }]}>选择剧本</Text>
-        <ScrollView style={{ maxHeight: 260, marginBottom: 14 }}>
+        <ScrollView style={styles.pkgScroll}>
           {packages && packages.length > 0 ? (
             packages.map((p) => (
               <Pressable
@@ -1640,367 +1939,266 @@ export function PhaseSheet({
                 accessibilityRole="button"
                 accessibilityLabel={`选择剧本 ${p.title}，${p.playerCount} 人`}
                 onPress={() => void handleSelectPackage(p)}
-                style={[styles.pkgRow, { borderBottomColor: palette.line }]}
+                style={[styles.pkgRow, { borderBottomColor: lineCol }]}
               >
-                <Text style={{ color: palette.ink, fontSize: 15, fontWeight: '500' }}>
-                  {p.title}
-                </Text>
-                <Text style={{ color: palette.ink3, fontSize: 13 }}>{p.playerCount} 人</Text>
+                <Text style={[styles.pkgTitle, { color: palette.ink }]}>{p.title}</Text>
+                <Text style={[styles.pkgMeta, { color: palette.ink3 }]}>{p.playerCount} 人</Text>
               </Pressable>
             ))
           ) : (
-            <Text style={{ color: palette.ink3, textAlign: 'center', paddingVertical: 20 }}>
-              没有可开局的剧本
-            </Text>
+            <Text style={[styles.pkgEmpty, { color: palette.ink3 }]}>没有可开局的剧本</Text>
           )}
         </ScrollView>
         <Pressable
+          testID="phase-packages-close"
           accessibilityRole="button"
           accessibilityLabel="关闭剧本列表"
           hitSlop={{ top: 2, bottom: 2 }}
-          onPress={() => setPackages(null)}
-          style={[styles.dlgBtn, { borderColor: palette.line, borderWidth: 1, flex: 0 }]}
+          onPress={() => {
+            setPackages(null);
+            setPackageContext(null);
+          }}
+          style={[styles.dlgBtn, { borderColor: lineCol, borderWidth: 1, flex: 0 }]}
         >
-          <Text style={{ color: palette.ink2, fontSize: 15 }}>关闭</Text>
+          <Text style={[styles.dlgBtnText, { color: palette.ink2 }]}>关闭</Text>
         </Pressable>
       </GlassModal>
-    </>
+    </View>
   );
 }
 
+const ABS_FILL = {
+  position: 'absolute' as const,
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+};
+
 const styles = StyleSheet.create({
-  heading: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 12,
+  overlay: {
+    ...ABS_FILL,
+    zIndex: 80,
   },
-  title: {
-    flex: 1,
-    fontSize: 24,
-    // 设计稿 `#t7s1 .sh-top h3` 不写 line-height，接 stage 的 normal（实测 38.4 = 24×1.6）。
-    // 原先写死 32，使 ellipsis 表头矮 6.4，底部定位的 sheet 因此整体下移。
-    lineHeight: 38.4,
-    letterSpacing: 2.88,
-    fontWeight: '400',
-    fontFamily: Platform.select({ ios: 'Songti SC', android: 'serif', web: '"Songti SC", Georgia, serif' }),
+  dim: {
+    ...ABS_FILL,
   },
-  progressText: {
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
-  },
-  lead: {
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 4,
-  },
-  rail: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 16,
-    marginBottom: 12,
-  },
-  railLabel: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: 6,
-    marginBottom: 5,
-  },
-  railTitle: {
-    flexShrink: 1,
-    fontSize: 12,
-  },
-  railCount: {
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  railTrack: {
-    height: 2,
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  railFill: {
-    height: '100%',
-    borderRadius: 2,
-  },
-  tabsSeg: {
-    flexDirection: 'row',
-    alignSelf: 'flex-start',
-    padding: 3,
-    borderRadius: 999,
-    gap: 2,
-    marginBottom: 16,
-  },
-  tabsSegFull: {
-    alignSelf: 'stretch',
-  },
-  sheetFill: {
-    flex: 1,
-  },
-  tabPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    // 设计稿 `.tseg button`：padding 6/6 + 13px 文字行高 20.8 = 32.8（frags/t7.html L23）。
-    height: 32.8,
-    borderRadius: 999,
-  },
-  tabs: {
-    flexDirection: 'row',
-    gap: 16,
-    marginTop: 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  tab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-    gap: 5,
-    minHeight: 44,
-  },
-  tabLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  tabUnderline: {
+  panel: {
     position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 1.5,
-  },
-  hint: {
-    fontSize: 13,
-    lineHeight: 20,
-    paddingHorizontal: 4,
-    paddingVertical: 10,
-  },
-  actionGroup: {
-    paddingTop: 4,
-  },
-  actionCardsWrap: {
-    gap: 7,
-  },
-  actionHeroGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  actionHeroCard: {
-    position: 'relative',
-    flex: 1,
-    minWidth: 140,
-    minHeight: 62,
-    borderRadius: 14,
+    right: PANEL_EDGE,
+    top: PANEL_EDGE,
+    bottom: PANEL_EDGE,
+    borderRadius: PANEL_RADIUS,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
     overflow: 'hidden',
+    shadowOpacity: 0.55,
+    shadowRadius: 35,
+    shadowOffset: { width: 0, height: 15 },
+    elevation: 20,
   },
-  actionHeroTextWrap: {
+  view: {
     flex: 1,
-    minWidth: 0,
-    gap: 2,
+    minHeight: 0,
   },
-  actionLabelWrap: {
+  route: {
     flex: 1,
-    minWidth: 0,
+    minHeight: 0,
   },
-  sectionToggleRow: {
-    minHeight: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 7,
+  routePaused: {
+    opacity: 0.38,
   },
-  groupTitleInline: {
-    fontSize: 13,
-    fontWeight: '500',
+  routeContent: {
+    paddingTop: 30,
+    paddingHorizontal: 30,
+    paddingBottom: 22,
   },
-  sectionToggleMeta: {
-    fontSize: 12,
-  },
-  actionCard: {
+  row: {
     position: 'relative',
-    height: 54,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    overflow: 'hidden',
+    paddingLeft: 34,
   },
-  actionIconBox: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  inlineFillBg: {
+  lineSeg: {
     position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-  },
-  dealProgLine: {
-    position: 'absolute',
-    left: 0,
-    bottom: 0,
-    height: 2,
-  },
-  groupTitle: {
-    fontSize: 13,
-    paddingHorizontal: 4,
-    paddingTop: 12,
-    paddingBottom: 5,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minHeight: 44,
-    paddingHorizontal: 4,
-    paddingVertical: 8,
-  },
-  actionLabel: {
-    flex: 1,
-    fontSize: 15,
-  },
-  actionDetail: {
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  tlCap: {
-    // 设计稿 `.tl-cap`：12px 字号，行高 19.2（12×1.6），下边距 10。
-    lineHeight: 19.2,
-    fontSize: 12,
-    letterSpacing: 3,
-    marginBottom: 10,
-  },
-  tlWrap: {
-    position: 'relative',
-    paddingTop: 12,
-    paddingBottom: 30,
-    paddingHorizontal: 4,
-    gap: 14,
-  },
-  tlRail: {
-    position: 'absolute',
-    left: 24,
-    top: 26,
-    bottom: 44,
+    left: 6,
     width: 2,
-    overflow: 'hidden',
   },
-  tlRailFill: {
-    width: '100%',
+  nodeDot: {
+    position: 'absolute',
+    left: 3,
+    top: 16,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    zIndex: 1,
   },
-  tlNodeCell: {
-    width: 30,
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
+  nodeCurWrap: {
+    position: 'absolute',
+    left: 0,
+    top: 24,
+    width: 14,
+    height: 14,
+    zIndex: 1,
   },
-  tlNodeDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
-  tlNodeCur: {
+  nodeCur: {
     width: 14,
     height: 14,
     borderRadius: 7,
   },
-  tlTitleRow: {
+  nodeCurHalo: {
+    position: 'absolute',
+    top: -6,
+    left: -6,
+    right: -6,
+    bottom: -6,
+    borderRadius: 13,
+  },
+  rowTitle: {
+    fontSize: 16,
+    lineHeight: 40,
+  },
+  rowTitleCur: {
+    fontFamily: FONT.serif,
+    fontWeight: '600',
+    fontSize: 31,
+    lineHeight: 42,
+    paddingTop: 10,
+  },
+  moreCur: {
+    paddingTop: 0,
+  },
+  say: {
+    fontSize: 15,
+    lineHeight: 25.5,
+    paddingTop: 6,
+    paddingBottom: 18,
+    maxWidth: 300,
+  },
+  matCard: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 52,
+    marginBottom: 18,
+    paddingHorizontal: 18,
+    borderRadius: 15,
+  },
+  matText: {
+    fontSize: 16,
+  },
+  matAction: {
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  correctionCard: {
+    borderRadius: 15,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    marginBottom: 18,
     gap: 10,
   },
-  tlSubText: {
-    // 设计稿 `.tl-sub` 行高 20.8（13×1.6）
-    lineHeight: 20.8,
-    marginTop: 6,
+  correctionTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  correctionBody: {
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  correctionBtns: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  correctionBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  correctionBtnText: {
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  foot: {
+    paddingTop: 4,
+    paddingHorizontal: 22,
+    paddingBottom: 18,
+  },
+  goBtn: {
+    position: 'relative',
+    width: '100%',
+    minHeight: 64,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    paddingHorizontal: 16,
+  },
+  goBtnText: {
+    fontSize: 18,
+    textAlign: 'center',
+  },
+  holdFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+  },
+  tools: {
+    flexDirection: 'row',
+    marginTop: 12,
+  },
+  toolBtn: {
+    flex: 1,
+    minHeight: 62,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  toolLabel: {
     fontSize: 13,
   },
-  tlRingBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
+  moreList: {
+    paddingVertical: 26,
+    paddingHorizontal: 30,
+  },
+  moreRow: {
     position: 'relative',
-  },
-  tlRingHole: {
-    width: 43,
-    height: 43,
-    borderRadius: 21.5,
-    alignItems: 'center',
+    minHeight: 52,
+    paddingHorizontal: 12,
+    marginHorizontal: -12,
+    borderRadius: 12,
     justifyContent: 'center',
-  },
-  tlRingText: {
-    fontSize: 11,
-    fontVariant: ['tabular-nums'],
-  },
-  tlHalfClip: {
-    position: 'absolute',
-    top: -2.5,
-    bottom: -2.5,
-    width: 24,
     overflow: 'hidden',
   },
-  tlHalfCircle: {
+  moreRowDisabled: {
+    opacity: 0.55,
+  },
+  moreRowText: {
+    fontSize: 17,
+  },
+  moreHoldFill: {
     position: 'absolute',
-    top: 0,
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 2.5,
-    borderBottomColor: 'transparent',
-    borderLeftColor: 'transparent',
+    top: 4,
+    bottom: 4,
+    left: 0,
+    borderRadius: 12,
   },
-  roadmapGroup: {
-    gap: 2,
+  hr: {
+    height: 1,
+    marginVertical: 14,
   },
-  roadmapRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 16,
-    minHeight: 44,
-    paddingLeft: 6,
-    paddingRight: 14,
-    paddingVertical: 12,
-    borderRadius: 16,
+  voteList: {
+    paddingTop: 26,
+    paddingHorizontal: 26,
+    paddingBottom: 20,
   },
-  roadmapRowCur: {
-    paddingVertical: 16,
-    paddingRight: 18,
-    paddingLeft: 6,
-  },
-  roadmapNumber: {
-    minWidth: 22,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+  voteTitle: {
+    fontFamily: FONT.serif,
+    fontSize: 26,
+    fontWeight: '600',
+    lineHeight: 36,
+    marginBottom: 12,
   },
   vstatRow: {
     flexDirection: 'row',
@@ -2010,7 +2208,6 @@ const styles = StyleSheet.create({
   },
   vstatLabel: {
     fontSize: 13,
-    // 设计稿 `.vstat` 行高 20.8（13px × 1.6），原先 19 使 sheet 再矮 1.8。
     lineHeight: 20.8,
   },
   vstatVal: {
@@ -2041,10 +2238,13 @@ const styles = StyleSheet.create({
   },
   candAvText: {
     fontSize: 16,
-    // 设计稿 `.cand .av`（frags/t7.html L38）：`font:300 16px/1 "Noto Serif SC",serif`
     lineHeight: 16,
     fontWeight: '300',
     fontFamily: FONT.serif,
+  },
+  candLabel: {
+    flex: 1,
+    fontSize: 15,
   },
   candRadio: {
     width: 14,
@@ -2063,15 +2263,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    height: 46,
+    minHeight: 46,
   },
   abstainBtn: {
     height: 46,
-    paddingHorizontal: 22,
+    paddingHorizontal: 20,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  abstainText: {
+    fontSize: 14,
   },
   vtipText: {
     flex: 1,
@@ -2080,116 +2283,23 @@ const styles = StyleSheet.create({
   },
   castBtn: {
     height: 46,
-    paddingHorizontal: 28,
+    paddingHorizontal: 24,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
     position: 'relative',
   },
-  dlgKicker: {
-    fontSize: 11,
-    letterSpacing: 3.8,
-    marginBottom: 6,
-  },
-  dlgTitleSerif: {
-    fontSize: 24,
-    fontWeight: '400',
-    letterSpacing: 2.4,
-    marginBottom: 18,
-    fontFamily: Platform.select({ ios: 'Songti SC', android: 'serif', web: '"Songti SC", Georgia, serif' }),
-  },
-  routeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 14,
-  },
-  routeBox: {
-    flex: 1,
-    borderRadius: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-    alignItems: 'center',
-  },
-  routeLine: {
-    width: 36,
-    height: 1.5,
-  },
-  dlgHint: {
-    fontSize: 13,
-    textAlign: 'center',
-    marginBottom: 22,
-  },
-  wbox: {
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    marginBottom: 22,
-  },
-  pbadge: {
-    borderRadius: 16,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    marginBottom: 22,
-  },
-  t7ModeSegWrap: {
-    position: 'absolute',
-    top: 36,
-    right: 36,
-    zIndex: 60,
-  },
-  t7ModeSeg: {
-    height: 38,
-    borderRadius: 999,
-    borderWidth: 1,
-    padding: 3,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  t7ModePill: {
-    position: 'absolute',
-    top: 3,
-    height: 30,
-    borderRadius: 999,
-  },
-  t7ModeBtn: {
-    height: 32,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  t7ModeLabel: {
-    fontSize: 13,
-    fontWeight: '400',
-    lineHeight: 20.8,
-  },
-  voteRow: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 8,
-  },
-  submitBtn: {
-    minHeight: 44,
-    alignSelf: 'flex-end',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  castBtnText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
   feedback: {
     fontSize: 13,
-    marginTop: 12,
+    lineHeight: 19,
+    paddingHorizontal: 24,
+    paddingBottom: 8,
     textAlign: 'center',
-  },
-  t7ErrorText: {
-    fontSize: 13,
-    lineHeight: 18,
-    textAlign: 'center',
-    marginBottom: 14,
   },
   dlgTitle: {
     fontSize: 21,
@@ -2214,11 +2324,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  dlgBtnText: {
+    fontSize: 15,
+  },
+  pkgScroll: {
+    maxHeight: 260,
+    marginBottom: 14,
+  },
   pkgRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 14,
     borderBottomWidth: 1,
+  },
+  pkgTitle: {
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  pkgMeta: {
+    fontSize: 13,
+  },
+  pkgEmpty: {
+    textAlign: 'center',
+    paddingVertical: 20,
   },
 });
