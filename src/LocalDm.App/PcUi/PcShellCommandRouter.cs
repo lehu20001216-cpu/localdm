@@ -31,7 +31,7 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     long? PhaseElapsedSeconds = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
-    PcMessageAudio? Audio = null);
+    PcMessageAudio? Audio = null, bool IsError = false);
 public sealed record PcDictationClip(string Id, string Url, double DurationSeconds);
 public sealed record PcBgmTrack(string Id, string Title, string PhaseTitle);
 public sealed record PcCheckpointItem(int Index, string Label, bool Solved);
@@ -213,7 +213,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
                 host.Messages.Select(m => new PcHostMessage(m.Id, m.AuthorName, m.Text,
                     m.SpeechState.ToString(), m.SpeechNote, m.CanReplay && m.ReplayCommand?.CanExecute(null) == true,
-                    MessageAudio(m))).ToArray(),
+                    MessageAudio(m), m.IsError)).ToArray(),
                 hostActions, host.DictationPartial, host.DictationLevel, host.DictationProcessing, host.CountdownStatus,
                 host.CurrentSpeechSentenceIndex, host.CurrentSpeechSentenceText, host.CurrentSpeechSentenceStart,
                 host.CurrentBgmName, host.IsBgmMuted, host.IsScriptedPerformanceActive,

@@ -47,6 +47,18 @@ import { getPref, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
 import { safeWithDelay, safeWithSequence, useAppReducedMotion } from '../theme/motion';
 import { FONT, MOTION, SHAPE } from '../theme/tokens';
+import {
+  clueCardBorderRadius,
+  computeWallCardX,
+  computeWallLayout,
+  formatCardDisplayTitle,
+  layoutJustifiedGridRows,
+  WALL_CARD_GAP,
+  WALL_SIDE_SCALE,
+  WALL_SIDE_SCALE_PORTRAIT,
+  type JustifiedGridRow,
+  type WallLayoutResult,
+} from '../utils/cardsLayout';
 import { playSfx } from '../utils/sfx';
 import { COLORS, alpha as designAlpha, del } from '../theme/design';
 import { EASE, timing } from '../theme/designEasing';
@@ -82,30 +94,10 @@ function rubber(dx: number, canPrev: boolean, canNext: boolean) {
   return (dx > 0 && !canPrev) || (dx < 0 && !canNext) ? dx * 0.3 : dx;
 }
 
-// 设计稿侧卡：横屏 `#sG/#t5s4 .pg.side{transform:translateX(440px) scale(.78)}`，
-// 竖屏 `#t5s2 .pg.side{transform:translateX(510px) scale(.8)}`（L3631）。
-const SIDE_SCALE = 0.78;
-// 侧卡中心 = 主卡半宽 + CARD_GAP + 侧卡半宽；横屏 500 宽 → 250-5+195=440，竖屏 580 → 290-5+226=511≈510。
-const CARD_GAP = -5;
 const THUMB_W = 76;
 const THUMB_H = 52;
 const WALL_SPRING = { damping: 20, stiffness: 180, mass: 1 };
 let cachedCardLayout: 'grid' | 'wall' | null = null;
-
-/** 第 j 张卡中心相对舞台中心的 x：在「以 c 为中心」的静止布局之间随 p 线性插值 */
-function cardX(p: number, j: number, w: number[], P: number[], slot: number, sideScale: number, cardGap: number) {
-  'worklet';
-  const last = w.length - 1;
-  const dist = (c: number) => {
-    if (j === c) return 0;
-    if (j > c) return w[c]! / 2 + cardGap + (P[j]! - P[c + 1]!) + (sideScale * w[j]!) / 2;
-    return -(w[c]! / 2 + cardGap + (P[c]! - P[j + 1]!) + (sideScale * w[j]!) / 2);
-  };
-  const c0 = Math.min(last, Math.max(0, Math.floor(p)));
-  const c1 = Math.min(last, c0 + 1);
-  const t = p - c0;
-  return c1 === c0 ? dist(c0) - t * slot : dist(c0) * (1 - t) + dist(c1) * t;
-}
 
 function measureRect(node: ViewRef | null | undefined): Promise<Rect | null> {
   return new Promise((resolve) => {
@@ -135,15 +127,14 @@ export function CardsScreen() {
   const reducedMotion = useAppReducedMotion();
   const sidePad = isPortrait ? 36 : 40;
   const topPad = insets.top > 0 ? insets.top + 14 : isPortrait ? 36 : 42;
-  const landscape = window.width >= window.height;
-  const minColumns = 2;
-  const maxColumns = 6;
   const [grid, setGrid] = useState(() => (app.showDemoMode ? false : cachedCardLayout === 'grid'));
   const [cardLayoutReady, setCardLayoutReady] = useState(
     () => app.showDemoMode || cachedCardLayout !== null,
   );
-  const [density, setDensity] = useState<number | null>(null);
-  const columns = Math.max(minColumns, Math.min(maxColumns, density ?? (landscape ? 3 : 2)));
+  const [gridRowHeight, setGridRowHeight] = useState<number | null>(null);
+  const [gridHostW, setGridHostW] = useState(0);
+  const minRowHeight = 120;
+  const maxRowHeight = 340;
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const gridScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -203,6 +194,9 @@ export function CardsScreen() {
   }, [allOrdered, activeGroup, query]);
 
   const [selectedId, setSelectedId] = useState<string | null>(() => app.pendingFocusCardId);
+  const isSearchGrid = searchOpen || selectedId === null;
+  const defaultRowHeight = isPortrait ? 184 : isSearchGrid ? 226 : 204;
+  const targetRowHeight = Math.max(minRowHeight, Math.min(maxRowHeight, gridRowHeight ?? defaultRowHeight));
   const [viewerCard, setViewerCard] = useState<ClueCard | null>(null);
   const setCardViewerOpenRef = useRef(app.setCardViewerOpen);
   setCardViewerOpenRef.current = app.setCardViewerOpen;
@@ -281,7 +275,7 @@ export function CardsScreen() {
   const selectedCard = selectedIndex >= 0 ? visibleCards[selectedIndex]! : null;
   useEffect(() => {
     gridRowByCard.current.clear();
-  }, [activeGroup, columns, grid, query]);
+  }, [activeGroup, targetRowHeight, gridHostW, grid, query]);
 
   const position = useSharedValue(0);
   const [renderCenter, setRenderCenter] = useState(0);
@@ -291,24 +285,23 @@ export function CardsScreen() {
       if (value !== previous) runOnJS(setRenderCenter)(value);
     },
   );
-  const cardH = isPortrait ? 386 : 330;
-  const sideScale = isPortrait ? 0.8 : SIDE_SCALE;
-  const cardGap = isPortrait ? -12 : CARD_GAP;
-  const wallLayout = useMemo(() => {
-    const w = visibleCards.map((c) => {
-      const ratio = cardFrontAspectRatio(c) ?? 1.5;
-      return Math.abs(ratio - 1.5) < 0.08 ? (isPortrait ? 580 : 500) : cardH * ratio;
-    });
-    const P = [0];
-    for (const x of w) P.push(P[P.length - 1]! + sideScale * x + cardGap);
-    return { w, P, slot: cardH * 1.3 + cardGap, cardGap };
-  }, [visibleCards, cardH, sideScale, cardGap]);
+  const baseCardH = isPortrait ? 386 : 330;
+  const cardH = stageSize.h > 0 ? Math.min(baseCardH, Math.max(220, stageSize.h - 68)) : baseCardH;
+  const maxStripW = Math.max(240, window.width - sidePad * 2);
+  const sideScale = isPortrait ? WALL_SIDE_SCALE_PORTRAIT : WALL_SIDE_SCALE;
+  const cardGap = WALL_CARD_GAP;
+  const wallLayout = useMemo(
+    () => computeWallLayout(visibleCards, cardH, stageSize.w, sideScale, cardGap),
+    [visibleCards, cardH, stageSize.w, sideScale, cardGap],
+  );
   const thumbX = useMemo(() => {
     const xs: number[] = [];
-    let x = 0;
+    let x = 12;
     for (const c of visibleCards) {
+      const ratio = cardFrontAspectRatio(c) ?? 1.5;
+      const w = Math.abs(ratio - 1.5) < 0.08 ? THUMB_W : Math.round(THUMB_H * ratio);
       xs.push(x);
-      x += THUMB_H * (cardFrontAspectRatio(c) ?? 1.5) + 8;
+      x += w + 10;
     }
     return xs;
   }, [visibleCards]);
@@ -327,18 +320,18 @@ export function CardsScreen() {
   }, [selectedIndex, visibleCards, app, app.online, app.networkImageVersion]);
   useEffect(() => {
     const c = visibleCards[selectedIndex];
-    if (!c || grid) return;
-    const w = THUMB_H * (cardFrontAspectRatio(c) ?? 1.5);
+    if (!c || grid || stripW <= 0) return;
+    const ratio = cardFrontAspectRatio(c) ?? 1.5;
+    const w = Math.abs(ratio - 1.5) < 0.08 ? THUMB_W : Math.round(THUMB_H * ratio);
     stripRef.current?.scrollTo({ x: Math.max(0, thumbX[selectedIndex]! + w / 2 - stripW / 2), animated: true });
   }, [selectedIndex, grid, stripW, thumbX, visibleCards]);
 
-  const gridRows = useMemo(() => {
-    const rows: ClueCard[][] = [];
-    for (let i = 0; i < visibleCards.length; i += columns) {
-      rows.push(visibleCards.slice(i, i + columns));
-    }
-    return rows;
-  }, [visibleCards, columns]);
+  const gridGap = isPortrait ? 16 : isSearchGrid ? 22 : 20;
+  const gridInnerW = Math.max(0, (gridHostW > 0 ? gridHostW : Math.max(320, window.width - (sidePad - 16) * 2)) - 32);
+  const gridRows = useMemo(
+    () => layoutJustifiedGridRows(visibleCards, gridInnerW, targetRowHeight, gridGap),
+    [visibleCards, gridInnerW, targetRowHeight, gridGap],
+  );
 
   const scrollToGridOffset = (offset: number) => {
     gridScroll.current?.scrollTo({ y: offset, animated: false });
@@ -352,55 +345,50 @@ export function CardsScreen() {
   };
 
   const renderGridRow = (
-    rowCards: ClueCard[],
-    gridGap: number,
-    isSearchGrid: boolean,
-    desktopRowH: number | undefined,
+    row: JustifiedGridRow,
+    rowIndex: number,
+    isSearchGridLayout: boolean,
   ) => (
     <View
-      key={rowCards[0]?.cardId ?? 'row'}
+      key={row.items[0]?.card.cardId ?? `row-${rowIndex}`}
       style={[styles.gridRow, { gap: gridGap }]}
       onLayout={(event) => {
         const offset = event.nativeEvent.layout.y;
-        for (const item of rowCards) {
-          gridRowByCard.current.set(item.cardId, offset);
+        for (const item of row.items) {
+          gridRowByCard.current.set(item.card.cardId, offset);
         }
-        if (selectedCard && rowCards.some((item) => item.cardId === selectedCard.cardId)) {
+        if (selectedCard && row.items.some((item) => item.card.cardId === selectedCard.cardId)) {
           scrollToGridOffset(offset);
         }
       }}
     >
-      {rowCards.map((item) => {
-        const view = app.cardView(item.cardId);
-        const side = item.hasBack && view.showBack ? 'back' : 'front';
-        const src = resolveImageSource(cardThumbImageSource(app, item.cardId, side));
-        const isGridSel = selectedId !== null && !searchOpen && selectedCard?.cardId === item.cardId;
+      {row.items.map((item) => {
+        const card = item.card;
+        const view = app.cardView(card.cardId);
+        const side = card.hasBack && view.showBack ? 'back' : 'front';
+        const src = resolveImageSource(cardThumbImageSource(app, card.cardId, side));
+        const isGridSel = selectedId !== null && !searchOpen && selectedCard?.cardId === card.cardId;
         return (
           <GridCardCell
-            key={item.cardId}
-            card={item}
+            key={card.cardId}
+            card={card}
             side={side}
             src={src}
+            width={item.width}
+            height={item.height}
             isGridSel={isGridSel}
-            isFocused={focusedId === item.cardId}
+            isFocused={focusedId === card.cardId}
             seen={view.seen}
             nightMode={app.night}
             showDemoMode={app.showDemoMode}
-            isSearchGrid={isSearchGrid}
+            isSearchGrid={isSearchGridLayout}
             query={query}
-            columns={columns}
-            desktopRowH={desktopRowH}
             brassColor={palette.brass}
             onPressCard={handleGridCardPress}
             registerCellRef={registerGridCellRef}
           />
         );
       })}
-      {rowCards.length < columns
-        ? Array.from({ length: columns - rowCards.length }, (_, k) => (
-            <View key={`sp-${k}`} style={[styles.gridCard, { opacity: 0, maxWidth: `${100 / columns}%` }]} />
-          ))
-        : null}
     </View>
   );
 
@@ -444,9 +432,9 @@ export function CardsScreen() {
     setQuery('');
   };
   const changeDensity = (scale: number) => {
-    const steps = Math.round(Math.log(scale) / Math.log(1.34));
-    if (!steps) return;
-    setDensity(Math.max(minColumns, Math.min(maxColumns, columns - steps)));
+    if (!Number.isFinite(scale) || scale <= 0) return;
+    const nextHeight = Math.round(targetRowHeight * scale);
+    setGridRowHeight(Math.max(minRowHeight, Math.min(maxRowHeight, nextHeight)));
   };
   const gridPinch = Gesture.Pinch().onEnd((event) => {
     runOnJS(changeDensity)(event.scale);
@@ -470,7 +458,7 @@ export function CardsScreen() {
     setSelectedId(c.cardId);
   };
   const lastIdx = visibleCards.length - 1;
-  const slot = wallLayout.slot;
+  const wallWidths = wallLayout.w;
   const startPos = useSharedValue(0);
   const swipeWall = Gesture.Pan()
     .activeOffsetX([-16, 16])
@@ -482,12 +470,21 @@ export function CardsScreen() {
       if (!success) position.value = withSpring(Math.round(startPos.value), WALL_SPRING);
     })
     .onUpdate((e) => {
-      const raw = startPos.value - e.translationX / slot;
+      const from = Math.max(0, Math.min(lastIdx, Math.round(startPos.value)));
+      const nextIdx = e.translationX < 0 ? Math.min(lastIdx, from + 1) : Math.max(0, from - 1);
+      const wf = wallWidths[from] ?? 400;
+      const wt = wallWidths[nextIdx] ?? wf;
+      const step = Math.max(120, wf / 2 + cardGap + (sideScale * wt) / 2);
+      const raw = startPos.value - e.translationX / step;
       position.value = raw < 0 ? raw * 0.3 : raw > lastIdx ? lastIdx + (raw - lastIdx) * 0.3 : raw;
     })
     .onEnd((e) => {
-      const from = Math.round(startPos.value);
-      const moved = startPos.value - e.translationX / slot - from;
+      const from = Math.max(0, Math.min(lastIdx, Math.round(startPos.value)));
+      const nextIdx = e.translationX < 0 ? Math.min(lastIdx, from + 1) : Math.max(0, from - 1);
+      const wf = wallWidths[from] ?? 400;
+      const wt = wallWidths[nextIdx] ?? wf;
+      const step = Math.max(120, wf / 2 + cardGap + (sideScale * wt) / 2);
+      const moved = startPos.value - e.translationX / step - from;
       const dir = e.velocityX < -500 ? 1 : e.velocityX > 500 ? -1 : moved > 0.3 ? 1 : moved < -0.3 ? -1 : 0;
       const target = Math.max(0, Math.min(lastIdx, from + dir));
       runOnJS(commitIndex)(target);
@@ -495,10 +492,6 @@ export function CardsScreen() {
     });
 
   const handleOpenZoom = (card: ClueCard) => {
-    if (!card.hasBack && !app.cardView(card.cardId).showBack) {
-      handleFlip(card);
-      return;
-    }
     setViewerCard(card);
   };
 
@@ -626,7 +619,8 @@ export function CardsScreen() {
           styles.toolbar,
           {
             top: isPortrait ? 172 : 108,
-            paddingHorizontal: sidePad,
+            paddingLeft: sidePad,
+            paddingRight: isPortrait ? sidePad : sidePad + 98,
             opacity: searchOpen ? 0 : 1,
           },
         ]}
@@ -694,8 +688,14 @@ export function CardsScreen() {
         style={[
           styles.toolsWrap,
           {
-            top: searchOpen && isPortrait ? 172 : isPortrait ? 36 : 108,
-            right: sidePad,
+            top: searchOpen && isPortrait
+              ? 172
+              : isPortrait
+                ? insets.top > 0
+                  ? insets.top + 12
+                  : 30
+                : 108,
+            right: isPortrait && !searchOpen ? 80 : sidePad,
           },
         ]}
       >
@@ -747,24 +747,27 @@ export function CardsScreen() {
           styles.stage,
           {
             marginTop: isPortrait ? 276 : grid && (searchOpen || selectedId === null) ? 186 : grid ? 182 : 186,
-            marginBottom: isPortrait ? 196 : grid && (searchOpen || selectedId === null) ? 146 : 190,
+            marginBottom: grid && visibleCards.length > 0
+              ? 0
+              : isPortrait
+                ? 196
+                : grid && (searchOpen || selectedId === null)
+                  ? 146
+                  : 190,
           },
         ]}
         onLayout={(e) =>
           setStageSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
         }
       >
-        {!cardLayoutReady ? null : grid ? (() => {
-          const isSearchGrid = searchOpen || selectedId === null;
-          const gridGap = isPortrait ? 16 : isSearchGrid ? 22 : 20;
-          const desktopRowH = !isPortrait ? (isSearchGrid ? 226 : 204) : undefined;
-          return (
+        {!cardLayoutReady ? null : grid ? (
           <View
+            onLayout={(e) => setGridHostW(e.nativeEvent.layout.width)}
             style={[
               styles.gridHost,
               {
                 top: -8,
-                bottom: visibleCards.length === 0 ? 0 : -30,
+                bottom: 0,
                 left: sidePad - 16,
                 right: sidePad - 16,
                 borderColor: palette.line,
@@ -820,40 +823,27 @@ export function CardsScreen() {
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={[
                   styles.gridList,
-                  { gap: gridGap, padding: 0, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 40 },
+                  {
+                    gap: gridGap,
+                    padding: 0,
+                    paddingHorizontal: 16,
+                    paddingTop: 8,
+                    paddingBottom: Math.max(
+                      120,
+                      insets.bottom + (selectedId !== null && !searchOpen ? (isPortrait ? 196 : 176) : 110),
+                    ),
+                  },
                 ]}
                 onContentSizeChange={scrollSelectedRowIntoView}
               >
-                {gridRows.map((rowCards) => renderGridRow(rowCards, gridGap, isSearchGrid, desktopRowH))}
+                {gridRows.map((row, rowIndex) => renderGridRow(row, rowIndex, isSearchGrid))}
               </ScrollView>
             </GestureDetector>
             )}
           </View>
-          );
-        })() : stageSize.h > 0 ? (
+        ) : stageSize.h > 0 ? (
           <GestureDetector gesture={swipeWall}>
             <Animated.View style={StyleSheet.absoluteFill}>
-              {selectedIndex === 0 &&
-              visibleCards.length >= 3 ? (
-                <WallCard
-                  key={`wrap-left-${visibleCards[visibleCards.length - 1]!.cardId}`}
-                  card={visibleCards[visibleCards.length - 1]!}
-                  idx={-1}
-                  position={position}
-                  layout={wallLayout}
-                  cardH={cardH}
-                  stage={stageSize}
-                  isPortrait={isPortrait}
-                  sideScale={sideScale}
-                  seen
-                  showBack
-                  isFresh={false}
-                  deckArrival={arrivalDeck}
-                  isWing
-                  onSelect={() => {}}
-                  actions={null}
-                />
-              ) : null}
               {visibleCards.map((card, idx) => {
                 if (Math.abs(idx - renderCenter) > 4 && Math.abs(idx - selectedIndex) > 4) return null;
                 const viewState = app.cardView(card.cardId);
@@ -877,24 +867,37 @@ export function CardsScreen() {
                     onSelect={() => {
                       playSfx('tap');
                       if (Platform.OS !== 'web') void Haptics.selectionAsync();
-                      setSelectedId(card.cardId);
+                      if (isCenter) {
+                        handleOpenZoom(card);
+                      } else {
+                        setSelectedId(card.cardId);
+                      }
                     }}
                     actions={
                       isCenter ? (
                         <>
                           <Pressable
-                            testID="cards-zoom-btn"
+                            testID="cards-wall-seen-btn"
                             onPress={() => {
                               playSfx('tap');
-                              handleOpenZoom(card);
+                              void app.toggleCardSeen(card.cardId);
                             }}
                             accessibilityRole="button"
-                            accessibilityLabel="放大"
+                            accessibilityLabel={viewState.seen ? '取消已看过' : '标为已看过'}
+                            accessibilityState={{ selected: viewState.seen }}
                           >
-                            {/* 设计稿 `.acts span` 直接带 .glass 类：panel 74% + 墨 9% 描边，
-                                不是实色 tint2A1216 84% + line 描边（`all.src.html:53`）。 */}
-                            <GlassSurface borderRadius={22} style={styles.roundBtn}>
-                              <AppIcon name="zoom" size={18} color={palette.ink} />
+                            <GlassSurface borderRadius={22} style={styles.wallActionPillBtn}>
+                              <Text
+                                style={[
+                                  styles.barBtnText,
+                                  {
+                                    color: viewState.seen ? palette.brass : palette.ink,
+                                    fontFamily: FONT.sans,
+                                  },
+                                ]}
+                              >
+                                {viewState.seen ? '取消已看过' : '标为已看过'}
+                              </Text>
                             </GlassSurface>
                           </Pressable>
                           <Pressable
@@ -924,8 +927,8 @@ export function CardsScreen() {
       </View>
 
       {selectedCard && (!grid || (selectedId !== null && !searchOpen)) ? (
-        <View style={[styles.barWrap, { bottom: isPortrait ? 124 : grid ? 104 : 110 }]}>
-          <GlassSurface borderRadius={grid ? 999 : 22} style={grid ? styles.barGlass : styles.stripGlass}>
+        <View style={[styles.barWrap, { bottom: isPortrait ? 124 : grid ? 104 : 110, maxWidth: grid ? '92%' : maxStripW }]}>
+          <GlassSurface borderRadius={grid ? 999 : 22} style={grid ? styles.barGlass : [styles.stripGlass, { maxWidth: maxStripW }]}>
             {grid ? (
               <View style={styles.barRow}>
                 <Text style={[styles.barTitle, styles.barDesc, { color: palette.ink2, fontFamily: FONT.sans }]} numberOfLines={1}>
@@ -968,7 +971,7 @@ export function CardsScreen() {
                 </Pressable>
               </View>
             ) : (
-              <View style={styles.stripOuter}>
+              <View style={[styles.stripOuter, { maxWidth: maxStripW }]}>
                 <StripWaveSweep
                   active={newlyArrivedIds.size > 0}
                   triggerKey={[...newlyArrivedIds].join('|')}
@@ -979,6 +982,7 @@ export function CardsScreen() {
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   onLayout={(e) => setStripW(e.nativeEvent.layout.width)}
+                  style={{ maxWidth: maxStripW }}
                   contentContainerStyle={styles.strip}
                 >
                   {visibleCards.map((c, i) => {
@@ -1042,6 +1046,8 @@ const GridCardCell = React.memo(function GridCardCell({
   card,
   side,
   src,
+  width,
+  height,
   isGridSel,
   isFocused,
   seen,
@@ -1049,8 +1055,6 @@ const GridCardCell = React.memo(function GridCardCell({
   showDemoMode,
   isSearchGrid,
   query,
-  columns,
-  desktopRowH,
   brassColor,
   onPressCard,
   registerCellRef,
@@ -1058,6 +1062,8 @@ const GridCardCell = React.memo(function GridCardCell({
   card: ClueCard;
   side: 'front' | 'back';
   src: ReturnType<typeof resolveImageSource>;
+  width: number;
+  height: number;
   isGridSel: boolean;
   isFocused: boolean;
   seen: boolean;
@@ -1065,24 +1071,25 @@ const GridCardCell = React.memo(function GridCardCell({
   showDemoMode: boolean;
   isSearchGrid: boolean;
   query: string;
-  columns: number;
-  desktopRowH: number | undefined;
   brassColor: string;
   onPressCard: (card: ClueCard) => void;
   registerCellRef: (cardId: string, node: ViewRef | null) => void;
 }) {
   const showBack = side === 'back';
+  const cardRadius = clueCardBorderRadius(width);
   return (
     <Pressable
       ref={(node) => registerCellRef(card.cardId, node as ViewRef | null)}
+      accessibilityRole="button"
+      accessibilityLabel={formatCardDisplayTitle(card)}
       onPress={() => onPressCard(card)}
       style={[
         styles.gridCard,
-        desktopRowH ? { aspectRatio: undefined, height: desktopRowH } : null,
         {
-          maxWidth: `${100 / columns}%`,
-          opacity: isFocused ? 0 : 1,
-          borderRadius: 16,
+          width,
+          height,
+          opacity: isFocused ? 0 : seen ? 0.72 : 1,
+          borderRadius: cardRadius,
           borderWidth: Platform.OS !== 'web' && isGridSel ? 2 : 0,
           borderColor: Platform.OS !== 'web' && isGridSel ? brassColor : 'transparent',
           transform: isGridSel ? [{ translateY: -4 }] : undefined,
@@ -1100,29 +1107,19 @@ const GridCardCell = React.memo(function GridCardCell({
           : null,
       ]}
     >
-      <View style={[styles.gridCardClip, { borderRadius: 15 }]}>
+      <View style={[styles.gridCardClip, { borderRadius: Math.max(4, cardRadius - 1) }]}>
         {!isCardFaceVisible(card, showBack) ? (
           <SingleSideCardCover card={card} compact />
         ) : src && !showDemoMode ? (
-          <>
-            <Image
-              source={src}
-              contentFit="cover"
-              blurRadius={Platform.OS === 'web' ? 18 : 6}
-              transition={0}
-              cachePolicy="memory-disk"
-              recyclingKey={`grid-bg-${card.cardId}-${side}`}
-              style={StyleSheet.absoluteFill}
-            />
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: designAlpha(APP_COLORS.black, 0.45) }]} />
-            <NightFilterImage
-              source={src}
-              nightMode={nightMode}
-              contentFit="contain"
-              recyclingKey={`grid-fg-${card.cardId}-${side}`}
-              style={StyleSheet.absoluteFill}
-            />
-          </>
+          <NightFilterImage
+            source={src}
+            nightMode={nightMode}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            transition={0}
+            recyclingKey={`grid-fg-${card.cardId}-${side}`}
+            style={StyleSheet.absoluteFill}
+          />
         ) : (
           <AbstractClueFace
             card={card}
@@ -1272,7 +1269,7 @@ function WallCard({
   card: ClueCard;
   idx: number;
   position: SharedValue<number>;
-  layout: { w: number[]; P: number[]; slot: number; cardGap: number };
+  layout: WallLayoutResult;
   cardH: number;
   stage: { w: number; h: number };
   isPortrait: boolean;
@@ -1287,9 +1284,9 @@ function WallCard({
   actions: React.ReactNode;
 }) {
   const palette = useTheme();
-  const { w, P, slot, cardGap } = layout;
-  const width = idx < 0 ? w[w.length - 1]! : w[idx]!;
-  const leftWrapX = -(w[0]! / 2 + cardGap + (sideScale * width) / 2);
+  const { w, h, P, cardGap } = layout;
+  const width = w[idx]!;
+  const height = h[idx] ?? cardH;
   // 设计稿 `#t5s1 .th.new { animation: b1tab_land .9s cubic-bezier(.25,1.4,.4,1) both }`：
   //  0%{translateY(-300px) scale(2.4) opacity 0, filter:blur(10px)}
   //  60%{opacity 1, filter:blur(0)}  100%{transform:none; opacity 1}
@@ -1331,7 +1328,7 @@ function WallCard({
 
   const wrapStyle = useAnimatedStyle(() => {
     const d = Math.abs(idx - position.value);
-    const tx = idx < 0 ? leftWrapX - position.value * slot : cardX(position.value, idx, w, P, slot, sideScale, cardGap);
+    const tx = computeWallCardX(position.value, idx, w, P, sideScale, cardGap);
     return {
       opacity: interpolate(d, [0, 1], [1, deckArrival ? 0.8 : 0.82], Extrapolation.CLAMP),
       transform: [
@@ -1349,20 +1346,21 @@ function WallCard({
     opacity: interpolate(Math.abs(idx - position.value), [0, 0.5], [1, 0], Extrapolation.CLAMP),
   }));
 
+  const wallRadius = clueCardBorderRadius(width);
+
   return (
     <Animated.View
       style={[
         styles.tileOuter,
         {
           left: (stage.w - width) / 2,
-          top: 0,
+          top: (cardH - height) / 2,
           width,
-          height: cardH,
+          height,
+          borderRadius: wallRadius,
           shadowColor: isFresh ? palette.brass : APP_COLORS.black,
           shadowOpacity: isFresh ? 0.55 : 0.45,
-          // 设计稿 DOM 里 `.pg.main` 是最后一个兄弟（b1tab.html:150-152），中心卡压在两侧翼卡之上；
-          // 侧卡 translateX(±440) 会盖住中心卡外侧 5px，层级反了就在卡边露出暗色条。
-          zIndex: deckArrival ? (isWing ? 1 : 2) : undefined,
+          zIndex: isWing ? 1 : 10,
         },
         Platform.OS === 'web'
           ? ({
@@ -1383,12 +1381,12 @@ function WallCard({
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${card.displayName}${!seen || isFresh ? '，未读' : ''}${showBack ? '，背面' : ''}`}
+          accessibilityLabel={`${formatCardDisplayTitle(card)}${!seen || isFresh ? '，未读' : ''}${showBack ? '，背面' : ''}`}
           accessibilityState={{ selected: !isWing }}
           onPress={onSelect}
           style={StyleSheet.absoluteFill}
         >
-          <View style={styles.tileFrame}>
+          <View style={[styles.tileFrame, { borderRadius: wallRadius }]}>
             <FlipFace card={card} showBack={showBack} wireframeBack={isWing} artVariant={deckArrival ? 'arrival' : 'wall'} />
           </View>
           {!seen || isFresh ? <CornerNewDot arrival={deckArrival} /> : null}
@@ -1814,9 +1812,13 @@ function FilterBar({
 }) {
   const palette = useTheme();
   const [layouts, setLayouts] = useState<Record<string, { x: number; w: number }>>({});
+  const [scrollX, setScrollX] = useState(0);
+  const [containerW, setContainerW] = useState(0);
+  const [contentW, setContentW] = useState(0);
   const indX = useSharedValue(0);
   const indW = useSharedValue(0);
   const initializedRef = useRef(false);
+  const showRightFade = contentW > containerW + 2 && scrollX < contentW - containerW - 4;
 
   const cur = layouts[activeGroup];
   useEffect(() => {
@@ -1846,12 +1848,17 @@ function FilterBar({
   };
 
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={styles.groupScroll}
-      contentContainerStyle={styles.groupWrapScroll}
-    >
+    <View style={styles.groupBarWrap}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}
+        onContentSizeChange={(w) => setContentW(w)}
+        onScroll={(e) => setScrollX(e.nativeEvent.contentOffset.x)}
+        style={styles.groupScroll}
+        contentContainerStyle={styles.groupWrapScroll}
+      >
       <GlassSurface borderRadius={999} style={styles.filtersGlass}>
         <View style={styles.filtersRow}>
           {cur ? (
@@ -1933,7 +1940,17 @@ function FilterBar({
           })}
         </View>
       </GlassSurface>
-    </ScrollView>
+      </ScrollView>
+      {showRightFade ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={[designAlpha(palette.bg, 0), palette.bg]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={styles.groupRightFade}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -1998,6 +2015,7 @@ function StripThumb({
   const thumbW = Math.abs((cardFrontAspectRatio(card) ?? 1.5) - 1.5) < 0.08
     ? THUMB_W
     : Math.round(THUMB_H * (cardFrontAspectRatio(card) ?? 1.5));
+  const thumbRadius = clueCardBorderRadius(thumbW);
   const frontSrc = resolveImageSource(cardImageSource(app, card.cardId, 'front'));
   const effectiveShowBack = showBack && card.hasBack;
   const visible = !card.hasBack || isCardFaceVisible(card, showBack);
@@ -2007,13 +2025,14 @@ function StripThumb({
       <Pressable
         testID={`strip-thumb-${card.cardId}`}
         accessibilityRole="button"
-        accessibilityLabel={`${card.displayName}${isFresh ? '，新线索' : ''}`}
+        accessibilityLabel={`${formatCardDisplayTitle(card)}${isFresh ? '，新线索' : ''}`}
         accessibilityState={{ selected: cur }}
         onPress={onPress}
         style={[
           styles.thumb,
           {
             width: thumbW,
+            borderRadius: thumbRadius,
             borderColor: Platform.OS !== 'web' && cur ? palette.brass : 'transparent',
             borderWidth: Platform.OS !== 'web' && cur ? 2 : 0,
             // 设计稿 `#sG .th{background:var(--paper)}`、`.th.back` 用暗色渐变：
@@ -2034,7 +2053,7 @@ function StripThumb({
               StyleSheet.absoluteFill,
               Platform.OS === 'web'
                 ? ({ boxShadow: `inset 0 0 0 1px ${designAlpha(COLORS.night.ink, 0.18)}` } as unknown as Record<string, unknown>)
-                : { borderWidth: 1, borderColor: designAlpha(COLORS.night.ink, 0.18), borderRadius: 8 },
+                : { borderWidth: 1, borderColor: designAlpha(COLORS.night.ink, 0.18), borderRadius: thumbRadius },
             ]}
           />
         ) : !visible ? (
@@ -2058,7 +2077,7 @@ function StripThumb({
               {
                 borderWidth: 1,
                 borderColor: designAlpha(COLORS.night.ink, 0.18),
-                borderRadius: 8,
+                borderRadius: thumbRadius,
               },
             ]}
           />
@@ -2154,9 +2173,6 @@ const styles = StyleSheet.create({
   gridList: { gap: 10, padding: 14, paddingBottom: 40 },
   gridRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
   gridCard: {
-    flexBasis: 0,
-    flexGrow: 1,
-    aspectRatio: 1.5,
     borderRadius: 9,
     shadowColor: APP_COLORS.black,
     shadowOpacity: 0.3,
@@ -2177,8 +2193,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 8,
   },
+  groupBarWrap: {
+    position: 'relative',
+    width: '100%',
+    flexShrink: 1,
+    overflow: 'hidden',
+    borderRadius: 999,
+  },
   groupScroll: {
     flexGrow: 0,
+  },
+  groupRightFade: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: 32,
+    borderTopRightRadius: 999,
+    borderBottomRightRadius: 999,
   },
   groupWrapScroll: {
     alignItems: 'center',
@@ -2310,19 +2342,25 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: -14,
+    bottom: -58,
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 10,
     zIndex: 6,
   },
-  /** `#t5s1 .acts{top:304px}`（deck top 186 + 304 - 330 = -18）比 #sG 的 300 低 4px。 */
   tileActionsWall: {
-    bottom: -18,
+    bottom: -58,
   },
   roundBtn: {
     width: 44,
     height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wallActionPillBtn: {
+    height: 44,
+    paddingHorizontal: 16,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',

@@ -312,7 +312,7 @@ const CluePickerThumb = React.memo(function CluePickerThumb({
           <NightFilterImage
             source={src}
             nightMode={nightMode}
-            contentFit="cover"
+            contentFit="contain"
             style={StyleSheet.absoluteFill}
           />
         )}

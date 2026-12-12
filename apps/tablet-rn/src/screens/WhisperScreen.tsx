@@ -19,11 +19,13 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
+import { useKeyboardInset } from '../components/useKeyboardInset';
 import { ChatMessageBlocks, type ChatClueAlbum } from '../components/ChatMessageBlocks';
 import {
   ClueAttachButton,
@@ -108,22 +110,22 @@ export function WhisperScreen({
   const isNearBottomRef = useRef(true);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const keyboardInset = useKeyboardInset();
+  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', (event) => setKeyboardHeight(event.endCoordinates?.height ?? 0));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
     return () => {
       show.remove();
       hide.remove();
     };
   }, []);
-  const composerBottom = keyboardHeight > 0
-    ? Math.max(insets.bottom, keyboardHeight)
-    : Math.max(104, insets.bottom + 104);
+  const baseComposerBottom = Math.max(104, insets.bottom + 104);
   const reportComposerLayout = useCallback((event: LayoutChangeEvent) => {
     setComposerHeight((height) => height === event.nativeEvent.layout.height ? height : event.nativeEvent.layout.height);
   }, []);
-  const listBottomObstruction = composerHeight + composerBottom;
+  const listBottomObstruction = composerHeight + baseComposerBottom;
 
   const availableCards = useMemo(
     () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
@@ -203,6 +205,9 @@ export function WhisperScreen({
         horizontalPad={horizontalPad}
         whisperPortrait={whisperPortrait}
         bottomObstruction={listBottomObstruction}
+        keyboardInset={keyboardInset}
+        baseComposerBottom={baseComposerBottom}
+        safeBottom={insets.bottom}
         scrollRef={scrollRef}
         onScroll={handleScroll}
         onOpenCards={setViewerState}
@@ -213,7 +218,10 @@ export function WhisperScreen({
         app={app}
         availableCards={availableCards}
         privacyInset={privacyInset}
-        bottomInset={composerBottom}
+        keyboardInset={keyboardInset}
+        safeBottom={insets.bottom}
+        baseComposerBottom={baseComposerBottom}
+        androidKeyboardVisible={androidKeyboardVisible}
         onLayout={reportComposerLayout}
         sharedDraftState={sharedDraftState}
         onSharedDraftStateChange={onSharedDraftStateChange}
@@ -246,6 +254,9 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   horizontalPad,
   whisperPortrait,
   bottomObstruction,
+  keyboardInset,
+  baseComposerBottom,
+  safeBottom,
   scrollRef,
   onScroll,
   onOpenCards,
@@ -254,12 +265,18 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   horizontalPad: number;
   whisperPortrait: boolean;
   bottomObstruction: number;
+  keyboardInset: SharedValue<number>;
+  baseComposerBottom: number;
+  safeBottom: number;
   scrollRef: React.MutableRefObject<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>;
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onOpenCards: (album: ChatClueAlbum) => void;
 }) {
   const palette = useTheme();
   const hasMessages = messages.length > 0;
+  const keyboardFooterStyle = useAnimatedStyle(() => ({
+    height: Math.max(0, Math.max(safeBottom, keyboardInset.value) - baseComposerBottom),
+  }));
   const contentStyle = useMemo(
     () => [
       styles.whisperContent,
@@ -299,11 +316,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
         onScroll={onScroll}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={
-          <View style={styles.emptyWrap}>
-            <Text style={[styles.emptyDesc, { color: palette.ink3 }]}>只对主持人说…</Text>
-          </View>
-        }
+        ListFooterComponent={<Animated.View style={keyboardFooterStyle} />}
       />
     );
   }
@@ -317,12 +330,6 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
       scrollEventThrottle={16}
       keyboardShouldPersistTaps="handled"
     >
-      {!hasMessages ? (
-        <View style={styles.emptyWrap}>
-          <Text style={[styles.emptyDesc, { color: palette.ink3 }]}>只对主持人说…</Text>
-        </View>
-      ) : null}
-
       {messages.map((message) => (
         <WhisperMessageRow
           key={message.sequence}
@@ -330,6 +337,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
           onOpenCards={onOpenCards}
         />
       ))}
+      <Animated.View style={keyboardFooterStyle} />
     </ScrollView>
   );
 });
@@ -338,7 +346,10 @@ const WhisperComposer = React.memo(function WhisperComposer({
   app,
   availableCards,
   privacyInset,
-  bottomInset,
+  keyboardInset,
+  safeBottom,
+  baseComposerBottom,
+  androidKeyboardVisible,
   onLayout,
   sharedDraftState,
   onSharedDraftStateChange,
@@ -350,7 +361,10 @@ const WhisperComposer = React.memo(function WhisperComposer({
   app: ReturnType<typeof useAppState>;
   availableCards: readonly ClueCard[];
   privacyInset: number;
-  bottomInset: number;
+  keyboardInset: SharedValue<number>;
+  safeBottom: number;
+  baseComposerBottom: number;
+  androidKeyboardVisible: boolean;
   onLayout: (event: LayoutChangeEvent) => void;
   sharedDraftState?: WhisperDraftState;
   onSharedDraftStateChange?: React.Dispatch<React.SetStateAction<WhisperDraftState>>;
@@ -380,7 +394,15 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [onDraftPersist, onSharedDraftStateChange],
   );
 
-  const inputLiftStyle = useAnimatedStyle(() => ({ bottom: bottomInset }));
+  const inputLiftStyle = useAnimatedStyle(() => {
+    const k = keyboardInset.value;
+    const bottom = androidKeyboardVisible
+      ? Math.max(safeBottom, k > 0 ? k : 12)
+      : k > 0
+        ? Math.max(safeBottom, k)
+        : baseComposerBottom;
+    return { bottom };
+  });
 
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -694,19 +716,6 @@ const WhisperComposer = React.memo(function WhisperComposer({
             引用钮与发送钮都在玻璃内（.cbtn 40×40），不是播在胶囊外。 */}
         <GlassSurface borderRadius={999} style={styles.fieldGlass}>
           <View style={styles.fieldInner}>
-            {canAttachCard ? (
-              <ClueAttachButton
-                active={pickerOpen || selectedCards.length > 0}
-                disabled={sending}
-                onPress={() => {
-                  setPickerOpen((v) => {
-                    const next = !v;
-                    if (next) setPickerDraftIds(attachedCardIds);
-                    return next;
-                  });
-                }}
-              />
-            ) : null}
             {selectedCards.length > 0 ? (
               <ClueComposerChips
                 cards={selectedCards}
@@ -715,22 +724,6 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 }
                 onInspectCard={onInspectCard}
               />
-            ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={voiceMode === 'recording' ? '完成私聊语音并转写' : '开始私聊语音输入'}
-              accessibilityState={{ selected: voiceMode === 'recording' }}
-              disabled={sending || voiceMode === 'transcribing' || voiceMode === 'preparing'}
-              hitSlop={6}
-              onPress={() => void (voiceMode === 'recording' ? handleStopVoice() : handleStartVoice())}
-              style={[styles.voiceButton, { backgroundColor: voiceMode === 'recording' ? palette.brass : alpha(palette.ink, 0.1) }]}
-            >
-              <AppIcon name={voiceMode === 'recording' ? 'stop' : 'mic'} size={16} color={voiceMode === 'recording' ? palette.on : palette.ink2} />
-            </Pressable>
-            {voiceMode === 'recording' ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="取消私聊录音" hitSlop={8} onPress={() => void handleCancelVoice()}>
-                <Text style={{ color: palette.ink2 }}>取消</Text>
-              </Pressable>
             ) : null}
             <TextInput
               value={draft}
@@ -752,21 +745,52 @@ const WhisperComposer = React.memo(function WhisperComposer({
               onSubmitEditing={() => void handleSend()}
               style={[styles.textInput, { color: palette.ink }]}
             />
+            {canAttachCard ? (
+              <ClueAttachButton
+                active={pickerOpen || selectedCards.length > 0}
+                disabled={sending}
+                onPress={() => {
+                  setPickerOpen((v) => {
+                    const next = !v;
+                    if (next) setPickerDraftIds(attachedCardIds);
+                    return next;
+                  });
+                }}
+              />
+            ) : null}
+            {voiceMode === 'recording' ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="取消私聊录音" hitSlop={8} onPress={() => void handleCancelVoice()}>
+                <Text style={{ color: palette.ink2 }}>取消</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="发送私聊"
-              disabled={!canSend}
-              onPress={() => void handleSend()}
-              style={[
-                styles.circleBtn,
-                {
-                  backgroundColor: canSend ? palette.brass : alpha(palette.ink, 0.14),
-                  opacity: canSend ? 1 : 0.45,
-                },
-              ]}
+              accessibilityLabel={voiceMode === 'recording' ? '完成私聊语音并转写' : '开始私聊语音输入'}
+              accessibilityState={{ selected: voiceMode === 'recording' }}
+              disabled={sending || voiceMode === 'transcribing' || voiceMode === 'preparing'}
+              hitSlop={6}
+              onPress={() => void (voiceMode === 'recording' ? handleStopVoice() : handleStartVoice())}
+              style={[styles.voiceButton, { backgroundColor: voiceMode === 'recording' ? palette.brass : alpha(palette.ink, 0.1) }]}
             >
-              <AppIcon name="send" size={16} color={canSend ? palette.on : palette.ink3} />
+              <AppIcon name={voiceMode === 'recording' ? 'stop' : 'mic'} size={16} color={voiceMode === 'recording' ? palette.on : palette.ink2} />
             </Pressable>
+            {draft.trim().length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="发送私聊"
+                disabled={!canSend}
+                onPress={() => void handleSend()}
+                style={[
+                  styles.circleBtn,
+                  {
+                    backgroundColor: canSend ? palette.brass : alpha(palette.ink, 0.14),
+                    opacity: canSend ? 1 : 0.45,
+                  },
+                ]}
+              >
+                <AppIcon name="send" size={16} color={canSend ? palette.on : palette.ink3} />
+              </Pressable>
+            ) : null}
           </View>
         </GlassSurface>
       </View>

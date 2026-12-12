@@ -19,11 +19,35 @@ jest.mock('expo-haptics', () => ({
 
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
 
+const mockGestureByTestId = new Map<string, any>();
+
 jest.mock('react-native-gesture-handler', () => {
-  const chain = (): any => new Proxy({}, { get: () => () => chain() });
+  const React = require('react');
+  const chain = () => {
+    const handlers: Record<string, (...args: any[]) => unknown> = {};
+    const proxy: any = new Proxy(handlers, {
+      get(target, prop) {
+        if (prop === '__handlers') return target;
+        if (typeof prop === 'string' && prop.startsWith('on')) {
+          return (fn: (...args: any[]) => unknown) => {
+            target[prop] = fn;
+            return proxy;
+          };
+        }
+        return () => proxy;
+      },
+    });
+    return proxy;
+  };
   return {
     PointerType: { TOUCH: 0, STYLUS: 1, MOUSE: 2 },
-    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    GestureDetector: ({ gesture, children }: { gesture?: any; children?: React.ReactNode }) => {
+      const testID = (children as any)?.props?.testID;
+      if (testID && gesture?.__handlers) {
+        mockGestureByTestId.set(testID, gesture.__handlers);
+      }
+      return children ?? null;
+    },
     Gesture: {
       Pan: chain,
       Tap: chain,
@@ -379,10 +403,22 @@ describe('角色本全模式手写批注与笔记联动', () => {
     });
     const inkPad = container.querySelector<HTMLElement>('[data-testid="fs-fallback-ink-pad"]')!;
     expect(inkPad).not.toBeNull();
+    const inkHandler = mockGestureByTestId.get('fs-fallback-ink-pad');
+    expect(inkHandler).toBeDefined();
+    // 手指触摸必须 fail，不允许手指写字
+    let touchFailed = false;
     await act(async () => {
-      inkPad.dispatchEvent(new DomMouseEvent('mousedown', { bubbles: true, clientX: 200, clientY: 200 }));
-      inkPad.dispatchEvent(new DomMouseEvent('mousemove', { bubbles: true, clientX: 280, clientY: 320 }));
-      inkPad.dispatchEvent(new DomMouseEvent('mouseup', { bubbles: true }));
+      inkHandler.onTouchesDown?.({ allTouches: [{ pointerType: 0 }] }, { fail: () => { touchFailed = true; }, activate: () => {} });
+    });
+    expect(touchFailed).toBe(true);
+    // 触控笔正常落笔
+    await act(async () => {
+      let activated = false;
+      inkHandler.onTouchesDown?.({ allTouches: [{ pointerType: 1 }] }, { fail: () => {}, activate: () => { activated = true; } });
+      expect(activated).toBe(true);
+      inkHandler.onStart?.({ x: 200, y: 200 });
+      inkHandler.onUpdate?.({ x: 280, y: 320 });
+      inkHandler.onFinalize?.();
     });
     expect(mockApp.readerNotes.strokesFor(3).length).toBeGreaterThan(0);
 
@@ -396,18 +432,16 @@ describe('角色本全模式手写批注与笔记联动', () => {
     });
     expect(mockApp.readerNotes.strokesFor(3).length).toBe(1);
 
-    // 验证全屏无障碍语义
-    for (const id of ['fs-pen-btn', 'fs-undo-btn', 'fs-redo-btn', 'fs-note-btn', 'fs-draft-btn', 'fs-close-btn']) {
+    // 验证全屏无障碍语义（已移除 fs-close-btn，保留无障碍关闭）
+    for (const id of ['fs-pen-btn', 'fs-undo-btn', 'fs-redo-btn', 'fs-note-btn', 'fs-draft-btn']) {
       const btn = container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
       expect(btn.getAttribute('role')).toBe('button');
       expect(btn.getAttribute('aria-label')).toBeTruthy();
     }
+    expect(container.querySelector('[data-testid="fs-close-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="fs-close-btn"]')!.click();
-    });
-    expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).toBeNull();
-    // 回到单页仍能看到第 2 页笔迹数据不丢
+    // 验证第 2、3 页笔迹数据不丢
     expect(mockApp.readerNotes.strokesFor(2).length).toBe(1);
     expect(mockApp.readerNotes.strokesFor(3).length).toBeGreaterThan(0);
   }));
@@ -450,17 +484,21 @@ describe('角色本全模式手写批注与笔记联动', () => {
     expect(leftPad).not.toBeNull();
     expect(rightPad).not.toBeNull();
 
+    const leftHandler = mockGestureByTestId.get('fallback-ink-pad-2');
+    const rightHandler = mockGestureByTestId.get('fallback-ink-pad-3');
+    expect(leftHandler).toBeDefined();
+    expect(rightHandler).toBeDefined();
     await act(async () => {
-      leftPad.dispatchEvent(new DomMouseEvent('mousedown', { bubbles: true, clientX: 90, clientY: 120 }));
-      leftPad.dispatchEvent(new DomMouseEvent('mousemove', { bubbles: true, clientX: 160, clientY: 190 }));
-      leftPad.dispatchEvent(new DomMouseEvent('mouseup', { bubbles: true }));
+      leftHandler.onStart?.({ x: 90, y: 120 });
+      leftHandler.onUpdate?.({ x: 160, y: 190 });
+      leftHandler.onFinalize?.();
     });
     expect(mockApp.readerNotes.strokesFor(2).length).toBe(1);
 
     await act(async () => {
-      rightPad.dispatchEvent(new DomMouseEvent('mousedown', { bubbles: true, clientX: 110, clientY: 140 }));
-      rightPad.dispatchEvent(new DomMouseEvent('mousemove', { bubbles: true, clientX: 210, clientY: 240 }));
-      rightPad.dispatchEvent(new DomMouseEvent('mouseup', { bubbles: true }));
+      rightHandler.onStart?.({ x: 110, y: 140 });
+      rightHandler.onUpdate?.({ x: 210, y: 240 });
+      rightHandler.onFinalize?.();
     });
     expect(mockApp.readerNotes.strokesFor(3).length).toBe(1);
   }));

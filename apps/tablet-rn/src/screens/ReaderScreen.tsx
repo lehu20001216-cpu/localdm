@@ -34,6 +34,7 @@ import { GlassSurface } from '../components/GlassSurface';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { FallbackInkPad, PensBar } from '../components/PensBar';
+import { StylusInkOverlay } from '../components/StylusInkOverlay';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { toggleDrawerTab } from '../data/drawerTab';
 import { DEFAULT_PAGE_ASPECT, computeContainedPageRect, screenPointToNormalizedPagePoint } from '../data/inkGeometry';
@@ -523,11 +524,11 @@ export function ReaderScreen({
     opacity: penBarShown ? 1 : 0,
   }));
 
-  // 舞台尺寸与右侧抽屉平移动效（横屏保真全尺寸左移 -260 / -215；竖屏压缩并让位）
+  // 舞台尺寸与右侧抽屉平移动效（横屏保真全尺寸左移 -260 / -215；竖屏抽屉覆盖在页面上方，不压缩页面宽度）
   const drawerOpen = app.scratchPanelOpen || Boolean(app.readerNotes?.notebookVisible);
   const drawerTab: 'note' | 'draft' = app.scratchPanelOpen ? 'draft' : 'note';
   const drawerDesktopMode = drawerOpen && winW >= 960;
-  const effectiveW = drawerOpen && winW < 960 ? winW * (1 - app.scratchPanelFraction) : winW;
+  const effectiveW = winW;
   const stageScale = Math.min(effectiveW / 1180, winH / 820);
   const drawerShiftTarget = drawerDesktopMode
     ? Math.round((drawerTab === 'draft' ? -260 : -215) * stageScale)
@@ -670,7 +671,7 @@ export function ReaderScreen({
 
   const stackSwapStyle = useAnimatedStyle(() => ({
     opacity: stackAnimOpacity.value,
-    transform: [{ translateY: stackAnimY.value }],
+    transform: [{ translateX: drawerShiftX.value }, { translateY: stackAnimY.value }],
   }));
 
   const canGoTo = (p: number) => p >= 1 && p <= pageCount && (!isRole || p <= openedPages);
@@ -1999,8 +2000,13 @@ function TrioPageSlot({
               style={StyleSheet.absoluteFill}
             />
           )}
-          {isCenter && !offlineMissing && !sealed && penDrawing && (Platform.OS === 'web' || !isNativePencilKitAvailable()) ? (
-            <FallbackInkPad pageNum={pageNum} width={width} height={height} />
+          {isCenter && !isManual && !offlineMissing && !sealed && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
+            <FallbackInkPad
+              pageNum={pageNum}
+              width={width}
+              height={height}
+              onPencilTouch={onPencilTouch}
+            />
           ) : null}
           {spreadPreviewSide ? (
             <View
@@ -2450,6 +2456,12 @@ function FullscreenReaderOverlay({
       }),
   );
 
+  const containedRect = computeContainedPageRect(stageW, stageH, DEFAULT_PAGE_ASPECT);
+  const pageHitLeft = (fsAvailW - stageW) / 2 + containedRect.x;
+  const pageHitTop = (winH - stageH) / 2 + containedRect.y;
+  const pageHitRight = pageHitLeft + containedRect.width;
+  const pageHitBottom = pageHitTop + containedRect.height;
+
   const singleTapRaw = Gesture.Tap();
   const singleTap = attachStylusGuard(
     (typeof (singleTapRaw as { requireExternalGestureToFail?: (g: unknown) => typeof singleTapRaw }).requireExternalGestureToFail === 'function'
@@ -2458,9 +2470,18 @@ function FullscreenReaderOverlay({
     ).onEnd((e) => {
       'worklet';
       if (e.pointerType === STYLUS_POINTER_TYPE) return;
-      if (isRole) {
+      if (scale.value > 1.05) {
+        runOnJS(resetZoomAll)();
+        return;
+      }
+      const inPage =
+        e.x >= pageHitLeft &&
+        e.x <= pageHitRight &&
+        e.y >= pageHitTop &&
+        e.y <= pageHitBottom;
+      if (inPage && isRole) {
         runOnJS(toggleControls)();
-      } else if (scale.value <= 1.05) {
+      } else {
         runOnJS(onClose)();
       }
     }),
@@ -2492,7 +2513,6 @@ function FullscreenReaderOverlay({
 
   const strokes = app.readerNotes?.strokesFor?.(page) ?? [];
   const draftStroke = app.readerNotes?.draftFor?.(page) ?? null;
-  const containedRect = computeContainedPageRect(stageW, stageH, DEFAULT_PAGE_ASPECT);
   const pageIsCleared = clearedTick > 0 && strokes.length === 0 && eraseProgress === 0;
   const topBarTop = Math.max(insets.top + 12, 20);
   const flashRimMotion = useMemo(
@@ -2500,26 +2520,11 @@ function FullscreenReaderOverlay({
     [flashRim, flashRimKey, reducedMotion],
   );
 
-  const resolveFsTouchPoint = (evt: { nativeEvent?: { locationX?: number; locationY?: number; pageX?: number; pageY?: number } }) => {
-    const ne = evt?.nativeEvent;
-    if (Platform.OS === 'web' && typeof ne?.pageX === 'number' && typeof ne?.pageY === 'number') {
-      const el = stageContainerRef.current as unknown as {
-        getBoundingClientRect?: () => { left: number; top: number };
-      } | null;
-      const r = el?.getBoundingClientRect?.();
-      if (r) {
-        return { x: ne.pageX - r.left, y: ne.pageY - r.top };
-      }
-    }
-    return { x: ne?.locationX ?? 0, y: ne?.locationY ?? 0 };
-  };
-
-  const handleFallbackInkStart = (evt: { nativeEvent?: { locationX?: number; locationY?: number; pageX?: number; pageY?: number } }) => {
-    const touch = resolveFsTouchPoint(evt);
+  const mapPointToNorm = (x: number, y: number) => {
     const { scale: curS, tx: curTx, ty: curTy } = transformRef.current;
-    const norm = screenPointToNormalizedPagePoint({
-      touchX: touch.x,
-      touchY: touch.y,
+    return screenPointToNormalizedPagePoint({
+      touchX: x,
+      touchY: y,
       rootWidth: fsAvailW,
       rootHeight: winH,
       stageWidth: stageW,
@@ -2529,26 +2534,25 @@ function FullscreenReaderOverlay({
       ty: curTy,
       pageAspect: DEFAULT_PAGE_ASPECT,
     });
+  };
+
+  const handleFallbackInkStart = (x: number, y: number) => {
+    if ((app.readerNotes?.tool ?? 'off') === 'off') {
+      app.readerNotes?.selectTool?.('pen');
+    }
+    if (!fsPenOpen) setFsPenOpen(true);
+    const norm = mapPointToNorm(x, y);
     setClearedTick(0);
-    app.readerNotes?.beginStroke?.(page, norm.x, norm.y, 1, 1);
+    if (app.readerNotes?.tool === 'eraser') {
+      app.readerNotes.eraseNear?.(page, norm);
+    } else {
+      app.readerNotes?.beginStroke?.(page, norm.x, norm.y, 1, 1);
+    }
     setFallbackInkTick((v) => v + 1);
   };
 
-  const handleFallbackInkMove = (evt: { nativeEvent?: { locationX?: number; locationY?: number; pageX?: number; pageY?: number } }) => {
-    const touch = resolveFsTouchPoint(evt);
-    const { scale: curS, tx: curTx, ty: curTy } = transformRef.current;
-    const norm = screenPointToNormalizedPagePoint({
-      touchX: touch.x,
-      touchY: touch.y,
-      rootWidth: fsAvailW,
-      rootHeight: winH,
-      stageWidth: stageW,
-      stageHeight: stageH,
-      scale: curS,
-      tx: curTx,
-      ty: curTy,
-      pageAspect: DEFAULT_PAGE_ASPECT,
-    });
+  const handleFallbackInkMove = (x: number, y: number) => {
+    const norm = mapPointToNorm(x, y);
     if (app.readerNotes?.tool === 'eraser') {
       app.readerNotes.eraseNear?.(page, norm);
     } else {
@@ -2564,8 +2568,26 @@ function FullscreenReaderOverlay({
     void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, pageKey);
   };
 
+  const handleNativeMarginPress = () => {
+    if (isZoomed) {
+      resetZoomAll();
+    } else {
+      onClose();
+    }
+  };
+
   return (
-    <View style={styles.fsRoot} testID="fullscreen-reader-overlay">
+    <View
+      style={styles.fsRoot}
+      testID="fullscreen-reader-overlay"
+      onAccessibilityEscape={onClose}
+      accessibilityActions={[{ name: 'escape', label: '关闭全屏阅读' }]}
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === 'escape') {
+          onClose();
+        }
+      }}
+    >
       <View
         ref={stageContainerRef}
         style={[
@@ -2611,11 +2633,62 @@ function FullscreenReaderOverlay({
                   }
                 }}
               />
+              {containedRect.y > 1 ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="关闭全屏阅读"
+                    onPress={handleNativeMarginPress}
+                    style={{ position: 'absolute', left: 0, right: 0, top: 0, height: containedRect.y }}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="关闭全屏阅读"
+                    onPress={handleNativeMarginPress}
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      top: containedRect.y + containedRect.height,
+                      bottom: 0,
+                    }}
+                  />
+                </>
+              ) : null}
+              {containedRect.x > 1 ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="关闭全屏阅读"
+                    onPress={handleNativeMarginPress}
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      top: containedRect.y,
+                      width: containedRect.x,
+                      height: containedRect.height,
+                    }}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="关闭全屏阅读"
+                    onPress={handleNativeMarginPress}
+                    style={{
+                      position: 'absolute',
+                      left: containedRect.x + containedRect.width,
+                      right: 0,
+                      top: containedRect.y,
+                      height: containedRect.height,
+                    }}
+                  />
+                </>
+              ) : null}
             </Animated.View>
           </GestureDetector>
         ) : (
           <GestureDetector gesture={composed}>
-            <Animated.View style={[styles.fsStage, { width: stageW, height: stageH }, imgAnim]}>
+            <View style={styles.fsGestureRoot}>
+              <Animated.View style={[styles.fsStage, { width: stageW, height: stageH }, imgAnim]}>
               {isRole ? (
                 <NativePencilCanvas
                   sessionKey={app.pencilSessionKey}
@@ -2668,25 +2741,22 @@ function FullscreenReaderOverlay({
                   ]}
                 />
               ) : null}
-            </Animated.View>
+              </Animated.View>
+            </View>
           </GestureDetector>
         )}
 
-        {/* 非原生全屏手绘捕获层（置于 fsStageContainer 之上，接收未变换屏幕坐标并精确逆变换） */}
-        {penActive ? (
-          <View
+        {/* 非原生全屏手绘捕获层（置于 fsStageContainer 之上，原生端仅认笔，Web 端可用鼠标） */}
+        {isRole && !useNativeRoleCanvas && ((Platform.OS !== 'web' && !nativeAvailable) || (Platform.OS === 'web' && penActive)) ? (
+          <StylusInkOverlay
             testID="fs-fallback-ink-pad"
-            pointerEvents="auto"
-            onStartShouldSetResponder={() => true}
-            onMoveShouldSetResponder={() => true}
-            onResponderTerminationRequest={() => false}
-            onResponderGrant={handleFallbackInkStart}
-            onResponderMove={handleFallbackInkMove}
-            onResponderRelease={() => {
+            allowWebMouse={penActive}
+            onStrokeStart={handleFallbackInkStart}
+            onStrokeMove={handleFallbackInkMove}
+            onStrokeEnd={() => {
               app.readerNotes?.endStroke?.();
               setFallbackInkTick((v) => v + 1);
             }}
-            style={StyleSheet.absoluteFill}
           />
         ) : null}
 
@@ -2881,17 +2951,6 @@ function FullscreenReaderOverlay({
                 </Pressable>
               </>
             ) : null}
-            <Pressable
-              testID="fs-close-btn"
-              accessibilityRole="button"
-              accessibilityLabel="关闭全屏阅读"
-              hitSlop={6}
-              onPress={onClose}
-            >
-              <GlassSurface borderRadius={19} style={styles.fsToolBtn}>
-                <AppIcon name="x" size={18} color={palette.ink} />
-              </GlassSurface>
-            </Pressable>
           </View>
         </View>
       ) : null}
@@ -3025,6 +3084,15 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fsGestureRoot: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },

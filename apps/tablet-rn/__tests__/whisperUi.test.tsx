@@ -310,9 +310,8 @@ test('WhisperScreen 支持私聊语音草稿、发送与错误重试', withDom(a
   expect(container.querySelector('button[aria-label="开始私聊语音输入"]')).not.toBeNull();
 
   const input = container.querySelector('input') as HTMLInputElement;
-  const sendBtn = container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement;
   expect(input.maxLength).toBe(300);
-  expect(sendBtn.disabled).toBe(true);
+  expect(container.querySelector('button[aria-label="发送私聊"]')).toBeNull();
 
   await act(async () => {
     latestOnChangeText?.('  暗格里有什么  ');

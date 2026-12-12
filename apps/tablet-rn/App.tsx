@@ -199,8 +199,11 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   return { forceCameraUnavailable: params.get('camoff') === '1' };
 }
 
-function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolean }) {
+export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolean }) {
   const app = useAppState();
+  const prevStageRef = useRef<Stage>(app.stage);
+  const [cacheWaitTimedOut, setCacheWaitTimedOut] = useState(false);
+
   useAndroidBack(0, true, () => {
     if (app.stage === 'waitingStory' || app.stage === 'preparing' || app.stage === 'pickRole') {
       void app.disconnect();
@@ -211,6 +214,31 @@ function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolea
     return true;
   });
 
+  const shouldWaitCacheIdentity =
+    app.stage === 'inGame' &&
+    !app.readerCacheAvailable &&
+    !app.downloadSkipped &&
+    !app.downloadDisabled &&
+    app.online &&
+    app.api !== null &&
+    !app.showDemoMode;
+
+  useEffect(() => {
+    if (!shouldWaitCacheIdentity) {
+      setCacheWaitTimedOut(false);
+      return;
+    }
+    const timer = setTimeout(() => setCacheWaitTimedOut(true), 4000);
+    return () => clearTimeout(timer);
+  }, [shouldWaitCacheIdentity]);
+
+  useEffect(() => {
+    if (app.stage !== 'inGame') {
+      prevStageRef.current = app.stage;
+    }
+  }, [app.stage]);
+
+  const waitingForCache = shouldWaitCacheIdentity && !cacheWaitTimedOut;
   const showDownload =
     app.stage === 'inGame' &&
     app.readerCacheAvailable &&
@@ -220,13 +248,15 @@ function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolea
   return (
     <View style={styles.root}>
       {Platform.OS === 'android' ? <AndroidSystemUi /> : null}
-      {app.stage !== 'inGame' || showDownload ? <AmbientBackdrop /> : null}
+      {app.stage !== 'inGame' || showDownload || waitingForCache ? <AmbientBackdrop /> : null}
       {app.stage === 'connect' ? (
         <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
       ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
-        app.stage === 'waitingStory' && app.online && app.api ? <LobbyScreen /> : <WaitingScreen />
+        app.stage === 'waitingStory' && app.online && app.api && app.catalog.storyState !== 'Ready' ? <LobbyScreen /> : <WaitingScreen />
       ) : app.stage === 'pickRole' ? (
         <RolePickScreen />
+      ) : waitingForCache ? (
+        prevStageRef.current === 'pickRole' ? <RolePickScreen /> : <View style={styles.root} />
       ) : showDownload ? (
         <DownloadScreen />
       ) : (

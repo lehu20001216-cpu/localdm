@@ -164,6 +164,18 @@ export function Shell() {
   const activeSection: Section =
     !hasRole && app.section === 'whisper' ? 'talk' : app.section;
 
+  // 切离角色本/手册时自动关闭抽屉；切回来不必自动重开
+  const prevSectionRef = useRef<Section>(activeSection);
+  useEffect(() => {
+    const prev = prevSectionRef.current;
+    prevSectionRef.current = activeSection;
+    if (prev !== activeSection && activeSection !== 'book' && activeSection !== 'manual') {
+      if (app.readerNotes?.notebookVisible || app.scratchPanelOpen) {
+        setDrawerTab(app, null);
+      }
+    }
+  }, [activeSection, app]);
+
   const tabs: NavTab[] = useMemo(
     () => [
       { key: 'book', icon: 'book', label: '角色本' },
@@ -271,7 +283,11 @@ export function Shell() {
   };
 
   // 顶栏/底栏全屏退场动画（motion.html lines 18-19；桌面摊开书本时全数隐去；捏合跟手实时插值）
-  const chromeHidden = app.immersive || app.bookViewOpen;
+  const chromeHidden = app.immersive || app.bookViewOpen || app.cardViewerOpen;
+  const chromeHiddenSV = useSharedValue(chromeHidden ? 1 : 0);
+  useEffect(() => {
+    chromeHiddenSV.value = chromeHidden ? 1 : 0;
+  }, [chromeHidden, chromeHiddenSV]);
   const chromeProgress = useSharedValue(
     chromeHidden ? 0 : Math.max(0, 1 - (app.bookMorphProgress ?? 0) * 1.8),
   );
@@ -320,14 +336,20 @@ export function Shell() {
     drawerShiftX.value = withTiming(drawerShiftTarget, timing('common.settle420'));
   }, [drawerShiftTarget, drawerShiftX]);
 
+  const winWSV = useSharedValue(winW);
+  useEffect(() => {
+    winWSV.value = winW;
+  }, [winW, winWSV]);
+  const [trWidth, setTrWidth] = useState(46);
+
   const trStyle = useAnimatedStyle(() => ({
     opacity:
-      drawerOpenSV.value === 1
-        ? 0
-        : bookViewOpen
-          ? chromeProgress.value
+      chromeHiddenSV.value === 1
+        ? chromeProgress.value
+        : drawerOpenSV.value === 1
+          ? 1
           : 0.5 + 0.5 * chromeProgress.value,
-    right: sidePad + (drawerReserve.value > 0 ? drawerReserve.value + 12 : 0),
+    right: sidePad + (winWSV.value >= 960 && drawerReserve.value > 0 ? drawerReserve.value + 12 : 0),
   }));
 
   const settingsBtnStyle = useAnimatedStyle(() => ({
@@ -531,7 +553,17 @@ export function Shell() {
 
       {/* 左上：座位 + 环节 */}
       <Animated.View
-        style={[styles.tl, { top: topPad, left: sidePad }, topChromeStyle]}
+        style={[
+          styles.tl,
+          { top: topPad, left: sidePad },
+          winW < 960
+            ? {
+                maxWidth: Math.max(0, winW - sidePad * 2 - trWidth - 16),
+                flexWrap: 'wrap',
+              }
+            : null,
+          topChromeStyle,
+        ]}
         pointerEvents={chromeHidden ? 'none' : 'box-none'}
       >
         <Pressable
@@ -730,7 +762,18 @@ export function Shell() {
       </Animated.View>
 
       {/* 顶中：主持人正在说小标签 / 准备线索卡横幅（断线已静默融入左上胶囊） */}
-      <View style={[styles.topCenter, { top: topPad }]} pointerEvents="box-none">
+      <View
+        style={[
+          styles.topCenter,
+          activeSection === 'manual' || (activeSection === 'cards' && winW < 960)
+            ? { top: topPad + 46, alignItems: 'flex-start', paddingLeft: sidePad }
+            : { top: topPad },
+          activeSection !== 'manual' && activeSection !== 'cards' && winW < 960
+            ? { alignItems: 'flex-end', paddingRight: sidePad + trWidth + 12 }
+            : null,
+        ]}
+        pointerEvents="box-none"
+      >
         {app.readerCacheBusy && app.cardsToPrepare > 0 && app.cardsPrepared < app.cardsToPrepare ? (
           <GlassSurface borderRadius={16} style={styles.prepBanner}>
             <Text style={{ color: palette.ink2, fontSize: 13 }}>
@@ -775,95 +818,80 @@ export function Shell() {
         ) : null}
       </View>
 
-      {/* 右上：手册 / 阅读原型视图使用 [跳页, 手写批注, 设置]，其余保留 笔记 / 草稿 / 设置 */}
-      {activeSection === 'book' || activeSection === 'manual' ? (
-        <Animated.View
-          style={[styles.tr, { top: topPad }, trStyle]}
-          pointerEvents={app.bookViewOpen || drawerOpen ? 'none' : 'box-none'}
-        >
-          {false ? (
-            <>
-              <ToolButton
-                icon="note"
-                label="打开笔记"
-                testID="tool-note-btn"
-                active={app.readerNotes.notebookVisible || app.scratchPanelOpen}
-                onPress={() => toggleDrawerTab(app, 'note')}
-              />
-              <ToolButton
-                icon="pen"
-                label="手写批注"
-                testID="tool-pen-btn"
-                active={app.readerPenOpen}
-                onPress={() => app.setReaderPenOpen(!app.readerPenOpen)}
-              />
-            </>
-          ) : activeSection === 'manual' ? (
-            <>
-              <ToolButton
-                icon="grid"
-                label="跳页"
-                testID="tool-jump-btn"
-                active={app.readerJumpOpen}
-                onPress={() => app.setReaderJumpOpen(!app.readerJumpOpen)}
-              />
-              <ToolButton
-                icon="pen"
-                label="手写批注"
-                testID="tool-pen-btn"
-                active={app.readerPenOpen}
-                onPress={() => app.setReaderPenOpen(!app.readerPenOpen)}
-              />
-            </>
-          ) : (
-            <>
-              <ToolButton
-                icon="note"
-                label="打开笔记"
-                testID="tool-note-btn"
-                active={app.readerNotes.notebookVisible}
-                onPress={() => toggleDrawerTab(app, 'note')}
-              />
-              {app.readerPenOpen ? (
-                <ToolButton
-                  icon="pen"
-                  label="手写批注"
-                  testID="tool-pen-btn"
-                  active={app.readerPenOpen}
-                  onPress={() => app.setReaderPenOpen(!app.readerPenOpen)}
-                />
-              ) : (
-                <ToolButton
-                  icon="draft"
-                  label="打开草稿"
-                  testID="tool-draft-btn"
-                  active={app.scratchPanelOpen}
-                  onPress={() => toggleDrawerTab(app, 'draft')}
-                />
-              )}
-            </>
-          )}
-          <Animated.View
-            style={settingsBtnStyle}
-            pointerEvents={chromeHidden ? 'none' : 'auto'}
-          >
+      {/* 右上：手册 / 阅读视图使用 [跳页, 手写批注, 设置]，角色本保留 [笔记, 草稿, 设置]，其余页面显示设置 */}
+      <Animated.View
+        style={[styles.tr, { top: topPad }, trStyle]}
+        pointerEvents={chromeHidden ? 'none' : 'box-none'}
+        onLayout={(e) => {
+          const nextW = Math.ceil(e.nativeEvent.layout.width);
+          if (nextW > 0 && nextW !== trWidth) setTrWidth(nextW);
+        }}
+      >
+        {!drawerOpen && activeSection === 'manual' ? (
+          <>
             <ToolButton
-              icon="set"
-              label="打开设置"
-              testID="tool-settings-btn"
-              active={app.readingSheetOpen}
-              onPress={() => {
-                app.readingSheetOpen = true;
-                app.notify();
-              }}
+              icon="grid"
+              label="跳页"
+              testID="tool-jump-btn"
+              active={app.readerJumpOpen}
+              onPress={() => app.setReaderJumpOpen(!app.readerJumpOpen)}
             />
-          </Animated.View>
+            <ToolButton
+              icon="pen"
+              label="手写批注"
+              testID="tool-pen-btn"
+              active={app.readerPenOpen}
+              onPress={() => app.setReaderPenOpen(!app.readerPenOpen)}
+            />
+          </>
+        ) : !drawerOpen && activeSection === 'book' ? (
+          <>
+            <ToolButton
+              icon="note"
+              label="打开笔记"
+              testID="tool-note-btn"
+              active={app.readerNotes.notebookVisible}
+              onPress={() => toggleDrawerTab(app, 'note')}
+            />
+            {app.readerPenOpen ? (
+              <ToolButton
+                icon="pen"
+                label="手写批注"
+                testID="tool-pen-btn"
+                active={app.readerPenOpen}
+                onPress={() => app.setReaderPenOpen(!app.readerPenOpen)}
+              />
+            ) : (
+              <ToolButton
+                icon="draft"
+                label="打开草稿"
+                testID="tool-draft-btn"
+                active={app.scratchPanelOpen}
+                onPress={() => toggleDrawerTab(app, 'draft')}
+              />
+            )}
+          </>
+        ) : null}
+        <Animated.View
+          style={settingsBtnStyle}
+          pointerEvents={chromeHidden ? 'none' : 'auto'}
+        >
+          <ToolButton
+            icon="set"
+            label="打开设置"
+            testID="tool-settings-btn"
+            active={app.readingSheetOpen}
+            onPress={() => {
+              app.readingSheetOpen = true;
+              app.notify();
+            }}
+          />
         </Animated.View>
-      ) : null}
+      </Animated.View>
 
-      {/* 右上：公聊 / 私聊断网视图快速切换 (t6s8) */}
+      {/* 右上：公聊 / 私聊断网视图快速切换 (t6s8)，在设置按钮左侧留出间距避免重叠 */}
       {inChatSection && app.myRoleId && !app.online && !chromeHidden ? (
-        <View style={[styles.topChatSwitch, { top: topPad, right: sidePad }]}>
+        <View style={[styles.topChatSwitch, { top: topPad, right: sidePad + 54 }]}>
           <SegmentedControl<'talk' | 'whisper'>
             glassy
             options={[
@@ -1241,6 +1269,7 @@ const styles = StyleSheet.create({
   },
   phasePillWrap: {
     position: 'relative',
+    flexShrink: 1,
   },
   reconnectPillMotion: {
     position: 'relative',
@@ -1271,7 +1300,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    zIndex: 48,
+    zIndex: 88,
     shadowColor: APP_COLORS.black,
     shadowOpacity: 0.45,
     shadowRadius: 18,
@@ -1386,7 +1415,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     alignItems: 'center',
-    zIndex: 12,
+    zIndex: 65,
   },
   capsule: {
     height: 60,

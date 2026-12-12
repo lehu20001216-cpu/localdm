@@ -474,9 +474,11 @@ export function WaitingScreen() {
             <Text style={[styles.bookTitle, { color: palette.ink, fontFamily: FONT.disp }]}>
               {app.catalog.storyTitle}
             </Text>
-            <Text style={[styles.bookMeta, { color: palette.ink3, fontFamily: FONT.sans }]}>
-              {app.catalog.roles.length > 0 ? `${app.catalog.roles.length} 人 · 约 240 分钟` : ''}
-            </Text>
+            {app.catalog.roles.length > 0 ? (
+              <Text style={[styles.bookMeta, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                {app.catalog.roles.length} 人
+              </Text>
+            ) : null}
             <Pressable
               testID="waiting-go-pick-role"
               accessibilityRole="button"

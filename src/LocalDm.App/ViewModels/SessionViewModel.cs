@@ -709,7 +709,7 @@ public sealed class SessionViewModel : ObservableObject
                     if (type != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
                     PublishReadSnapshot();
                     RefreshView(_package, _projection);
-                    Status = CommandStatus(type, _projection);
+                    Status = CommandStatus(type, _projection, materials);
                     StatusIsSuccess = true;
 
                     // 状态已由程序裁决；主持台据此写入阶段事件并请求播报措辞
@@ -868,7 +868,7 @@ public sealed class SessionViewModel : ObservableObject
                     if (commandType != GameCommandType.SubmitVoteSummary) { _correctingVote = false; }
                     PublishReadSnapshot();
                     RefreshView(_package, _projection);
-                    Status = CommandStatus(commandType.Value, _projection);
+                    Status = CommandStatus(commandType.Value, _projection, materials);
                     StatusIsSuccess = true;
                     Committed?.Invoke(this, commandType.Value);
                     return new TabletFlowActionResult(true, "COMMITTED", Status, 200);
@@ -894,14 +894,16 @@ public sealed class SessionViewModel : ObservableObject
     /// <summary>
     /// 提交后的公开结果文案。只写玩家需要知道的事，不出现 revision、回执或工具细节。
     /// </summary>
-    private string CommandStatus(GameCommandType type, PublicSessionProjection projection)
+    private string CommandStatus(GameCommandType type, PublicSessionProjection projection, IReadOnlyList<string>? materials = null)
     {
         var phase = projection.CurrentPhase.Title;
         return type switch
         {
             GameCommandType.Start => $"本局已开始。现在是「{phase}」。",
             GameCommandType.Advance => $"已进入「{phase}」。",
-            GameCommandType.ReleaseMaterials => "材料编号已公开。",
+            GameCommandType.ReleaseMaterials => materials is { Count: > 0 }
+                ? $"已发放：{string.Join("、", materials)}"
+                : "已发放材料。",
             GameCommandType.BackfillMaterials => "已补发指定材料编号。",
             GameCommandType.SubmitVoteSummary => "票数汇总已生效。",
             GameCommandType.Reveal => "结局已公开。",

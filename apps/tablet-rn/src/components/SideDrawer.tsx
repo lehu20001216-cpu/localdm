@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
   useAnimatedStyle,
@@ -10,7 +11,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { useAppState } from '../data/AppStateContext';
-import { setDrawerTab, toggleDrawerTab, type DrawerTab } from '../data/drawerTab';
+import { setDrawerTab, shouldDismissDrawerSwipe, toggleDrawerTab, type DrawerTab } from '../data/drawerTab';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, MOTION } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
@@ -23,7 +24,10 @@ import { APP_MOTION } from '../theme/appMotion';
 import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
-export { setDrawerTab, toggleDrawerTab, type DrawerTab };
+export { setDrawerTab, shouldDismissDrawerSwipe, toggleDrawerTab, type DrawerTab };
+
+const STYLUS_POINTER_TYPE =
+  (PointerType as unknown as { STYLUS?: number } | undefined)?.STYLUS ?? 1;
 
 const TABS: { value: DrawerTab; label: string }[] = [
   { value: 'note', label: '笔记' },
@@ -38,7 +42,10 @@ const TABS: { value: DrawerTab; label: string }[] = [
 export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
   const app = useAppState();
   const palette = useTheme();
+  const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
+  const isCompactDrawer = winW < 960;
+  const portraitTop = (insets.top > 0 ? insets.top + 14 : winW < 900 ? 32 : 36) + 50;
 
   const open = Boolean(app.readerNotes.notebookVisible || app.scratchPanelOpen);
   const lastTab = useRef<DrawerTab>('note');
@@ -72,6 +79,7 @@ export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
   const startW = useSharedValue(resolvedWidthPx);
   const dragging = useSharedValue(0);
   const offset = useSharedValue(open ? 0 : resolvedWidthPx + 48);
+  const swipeCloseX = useSharedValue(0);
 
   useEffect(() => {
     if (dragging.value === 0) {
@@ -81,13 +89,18 @@ export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
 
   useEffect(() => {
     if (open) {
+      swipeCloseX.value = 0;
       offset.value = withSpring(0, MOTION.bounceSpring);
       reserve.value = resolvedWidthPx;
     } else {
       offset.value = withTiming(widthSV.value + 48, APP_MOTION.drawerSettle);
       reserve.value = 0;
     }
-  }, [open, resolvedWidthPx, offset, reserve, widthSV]);
+  }, [open, resolvedWidthPx, offset, reserve, widthSV, swipeCloseX]);
+
+  const closeDrawer = useCallback(() => {
+    setDrawerTab(app, null);
+  }, [app]);
 
   const commitDragWidth = useCallback(
     (w: number, finalize: boolean) => {
@@ -123,10 +136,48 @@ export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
       runOnJS(commitDragWidth)(finalW, true);
     });
 
+  const closePan = Gesture.Pan()
+    .activeOffsetX(18)
+    .failOffsetY([-14, 14])
+    .onTouchesDown((e, stateManager) => {
+      'worklet';
+      const touch = e.allTouches[0] as unknown as { pointerType?: number } | undefined;
+      const ptrType = touch?.pointerType ?? (e as unknown as { pointerType?: number }).pointerType;
+      if (ptrType === STYLUS_POINTER_TYPE) {
+        stateManager.fail();
+      }
+    })
+    .onUpdate((e) => {
+      'worklet';
+      swipeCloseX.value = Math.max(0, e.translationX);
+    })
+    .onEnd((e) => {
+      'worklet';
+      if (shouldDismissDrawerSwipe(e.translationX, e.velocityX, widthSV.value)) {
+        swipeCloseX.value = withTiming(
+          widthSV.value + 48,
+          APP_MOTION.drawerSettle,
+          (finished) => {
+            if (finished) runOnJS(closeDrawer)();
+          },
+        );
+        return;
+      }
+      swipeCloseX.value = withSpring(0, MOTION.springConfig);
+    })
+    .onFinalize((_e, success) => {
+      'worklet';
+      if (!success) {
+        swipeCloseX.value = withSpring(0, MOTION.springConfig);
+      }
+    });
+
   const hostStyle = useAnimatedStyle(() => ({
     width: widthSV.value,
-    transform: [{ translateX: offset.value }],
-    opacity: offset.value > widthSV.value + 24 ? 0 : 1,
+    transform: [{ translateX: offset.value + swipeCloseX.value }],
+    ...(Platform.OS === 'web'
+      ? { opacity: offset.value + swipeCloseX.value > widthSV.value + 24 ? 0 : 1 }
+      : null),
   }));
 
   const grabStyle = useAnimatedStyle(() => ({
@@ -151,12 +202,18 @@ export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
     <Animated.View
       style={[
         styles.host,
+        isCompactDrawer ? { top: portraitTop, bottom: 100 } : null,
         hostStyle,
       ]}
       pointerEvents={open ? 'auto' : 'none'}
     >
-      <GlassSurface borderRadius={26} style={styles.glass}>
-        <View style={[styles.inner, tab === 'note' ? styles.innerNote : null]}>
+      <GestureDetector gesture={closePan}>
+        <View style={styles.glass} collapsable={false}>
+          <GlassSurface
+            borderRadius={26}
+            style={[styles.glass, { backgroundColor: designAlpha(palette.panel, 0.94) }]}
+          >
+          <View style={[styles.inner, tab === 'note' ? styles.innerNote : null]}>
           <View style={styles.dhead}>
             <SegmentedControl
               size="sheet"
@@ -194,7 +251,9 @@ export function SideDrawer({ reserve }: { reserve: SharedValue<number> }) {
             )}
           </View>
         </View>
-      </GlassSurface>
+        </GlassSurface>
+        </View>
+      </GestureDetector>
       {tab === 'draft' ? (
         <GestureDetector gesture={pan}>
           <View style={styles.grabHit}>

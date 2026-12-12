@@ -91,12 +91,15 @@ export function GlassModal({
 
   const sheetAnim = useAnimatedStyle(() => ({
     transform: [{ translateY: (1 - progress.value) * 420 + dragY.value }],
-    opacity: Math.min(1, progress.value * 1.4),
+    ...(Platform.OS === 'web' ? { opacity: Math.min(1, progress.value * 1.4) } : null),
   }));
 
   const dialogAnim = useAnimatedStyle(() => ({
-    transform: [{ scale: 0.92 + 0.08 * progress.value }],
-    opacity: progress.value,
+    transform:
+      Platform.OS === 'web'
+        ? [{ scale: 0.92 + 0.08 * progress.value }]
+        : [{ translateY: (1 - progress.value) * 24 }, { scale: 0.96 + 0.04 * progress.value }],
+    ...(Platform.OS === 'web' ? { opacity: progress.value } : null),
   }));
 
   if (!visible) return null;
@@ -146,7 +149,12 @@ export function GlassModal({
             >
               <GlassSurface
                 borderRadius={SHAPE.sheet}
-                style={[styles.sheetGlass, sheetRoundAll ? { borderBottomLeftRadius: SHAPE.sheet, borderBottomRightRadius: SHAPE.sheet } : null, sheetHeight ? { flex: 1 } : null]}
+                style={[
+                  styles.sheetGlass,
+                  { backgroundColor: designAlpha(palette.panel, 0.94) },
+                  sheetRoundAll ? { borderBottomLeftRadius: SHAPE.sheet, borderBottomRightRadius: SHAPE.sheet } : null,
+                  sheetHeight ? { flex: 1 } : null,
+                ]}
               >
                 <View style={[styles.sheetInner, hideHandle ? { paddingTop: 24, paddingBottom: 24 } : null, sheetHeight ? { flex: 1 } : null, sheetInnerStyle]}>
                   {!hideHandle ? (
@@ -167,7 +175,10 @@ export function GlassModal({
               dialogAnim,
             ]}
           >
-            <GlassSurface borderRadius={SHAPE.dialog} style={styles.dialogGlass}>
+            <GlassSurface
+              borderRadius={SHAPE.dialog}
+              style={[styles.dialogGlass, { backgroundColor: designAlpha(palette.panel, 0.94) }]}
+            >
               <View style={styles.dialogInner}>{children}</View>
             </GlassSurface>
           </Animated.View>
@@ -188,7 +199,7 @@ const ABS_FILL = {
 const styles = StyleSheet.create({
   overlay: {
     ...ABS_FILL,
-    zIndex: 40,
+    zIndex: 80,
   },
   dim: {
     ...ABS_FILL,

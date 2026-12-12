@@ -12,6 +12,7 @@ import { playSfx } from '../utils/sfx';
 import { AndroidScratchCanvas } from './AndroidScratchCanvas';
 import { GlassModal } from './GlassModal';
 import { NativePencilCanvas } from './NativePencilCanvas';
+import { StylusInkOverlay } from './StylusInkOverlay';
 import { COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 import { designAnimation } from '../theme/designAnimation';
@@ -210,12 +211,14 @@ export function ScratchpadPanel({ drawerWidthPx }: { drawerWidthPx?: number } = 
               >
                 {allStrokes.map((s, idx) => {
                   if (!s.points || s.points.length === 0) return null;
-                  const d = s.points
-                    .map(
-                      (pt, i) =>
-                        `${i === 0 ? 'M' : 'L'} ${(pt.x * FIXED_PAD_W).toFixed(1)} ${(pt.y * FIXED_PAD_H).toFixed(1)}`,
-                    )
-                    .join(' ');
+                  const d = s.points.length === 1
+                    ? `M ${(s.points[0]!.x * FIXED_PAD_W).toFixed(1)} ${(s.points[0]!.y * FIXED_PAD_H).toFixed(1)} L ${(s.points[0]!.x * FIXED_PAD_W + 0.1).toFixed(1)} ${(s.points[0]!.y * FIXED_PAD_H).toFixed(1)}`
+                    : s.points
+                        .map(
+                          (pt, i) =>
+                            `${i === 0 ? 'M' : 'L'} ${(pt.x * FIXED_PAD_W).toFixed(1)} ${(pt.y * FIXED_PAD_H).toFixed(1)}`,
+                        )
+                        .join(' ');
                   return (
                     <Path
                       key={idx}
@@ -230,6 +233,39 @@ export function ScratchpadPanel({ drawerWidthPx }: { drawerWidthPx?: number } = 
                 })}
               </Svg>
             </View>
+          ) : null}
+
+          {!nativeAvailable && Platform.OS !== 'android' && Platform.OS !== 'web' ? (
+            <StylusInkOverlay
+              testID="scratch-stylus-ink-pad"
+              onStrokeStart={(x, y) => {
+                if ((app.readerNotes?.tool ?? 'off') === 'off') {
+                  app.readerNotes?.selectTool?.('pen');
+                }
+                app.readerNotes?.beginScratchStroke?.(
+                  app.scratchpadPage,
+                  Math.max(0, Math.min(FIXED_PAD_W, x)),
+                  Math.max(0, Math.min(FIXED_PAD_H, y)),
+                  FIXED_PAD_W,
+                  FIXED_PAD_H,
+                  palette.isDark ? COLORS.night.ink : APP_COLORS.tint261718,
+                );
+                setLocalTick((v) => v + 1);
+              }}
+              onStrokeMove={(x, y) => {
+                app.readerNotes?.extendScratchStroke?.(
+                  Math.max(0, Math.min(FIXED_PAD_W, x)),
+                  Math.max(0, Math.min(FIXED_PAD_H, y)),
+                  FIXED_PAD_W,
+                  FIXED_PAD_H,
+                );
+                setLocalTick((v) => v + 1);
+              }}
+              onStrokeEnd={() => {
+                app.readerNotes?.endScratchStroke?.();
+                setLocalTick((v) => v + 1);
+              }}
+            />
           ) : null}
         </View>
 

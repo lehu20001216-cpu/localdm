@@ -287,7 +287,7 @@ describe('生产主持台 P3', () => {
     fireEvent.click(within(bgmStrip).getByTestId('bgm-play-toggle'))
     expect(sent).toContainEqual({ command: 'host.toggle-bgm-play', payload: {} })
     fireEvent.click(within(bgmStrip).getByTestId('bgm-list-toggle'))
-    const pop = within(bgmStrip).getByTestId('bgm-popover')
+    const pop = screen.getByTestId('bgm-popover')
     fireEvent.click(within(pop).getByRole('option', { name: /真相揭晓/ }))
     expect(sent).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-2-reveal' } })
     fireEvent.change(within(bgmStrip).getByRole('slider', { name: '背景音乐音量' }), { target: { value: '42' } })

@@ -69,24 +69,28 @@ jest.mock('expo-linear-gradient', () => ({
 jest.mock('../src/components/GlassModal', () => ({
   GlassModal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
 }));
+let latestTapOnEnd: ((event: { x: number; y: number }, success: boolean) => void) | undefined;
 jest.mock('react-native-gesture-handler', () => {
-  const chain = (): any => ({
-    onUpdate: () => chain(),
-    onEnd: () => chain(),
-    onStart: () => chain(),
-    onFinalize: () => chain(),
-    minDuration: () => chain(),
-    maxDuration: () => chain(),
-    maxDistance: () => chain(),
+  const chain = (isTap = false): any => ({
+    onUpdate: () => chain(isTap),
+    onEnd: (cb: any) => {
+      if (isTap) latestTapOnEnd = cb;
+      return chain(isTap);
+    },
+    onStart: () => chain(isTap),
+    onFinalize: () => chain(isTap),
+    minDuration: () => chain(isTap),
+    maxDuration: () => chain(isTap),
+    maxDistance: () => chain(isTap),
   });
   return {
     GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
     Gesture: {
-      Pinch: chain,
-      Pan: chain,
-      LongPress: chain,
-      Tap: chain,
+      Pinch: () => chain(false),
+      Pan: () => chain(false),
+      LongPress: () => chain(false),
+      Tap: () => chain(true),
       Simultaneous: () => ({}),
       Exclusive: () => ({}),
     },
@@ -611,16 +615,12 @@ describe('Rich Chat UI 组件与页面', () => {
     });
     expect(mockApp.inspectCard).toHaveBeenCalledWith('card-1', 'chat');
     expect(container.textContent).toContain('1 / 2');
-    const showFront = container.querySelector<HTMLButtonElement>('button[aria-label="看正面"]');
-    expect(showFront).not.toBeNull();
-    await act(async () => { showFront?.click(); });
+    await act(async () => { latestTapOnEnd?.({ x: 590, y: 410 }, true); });
     expect(mockApp.recordCardView).toHaveBeenCalledWith('card-1', { showBack: false });
-    expect(container.querySelector('button[aria-label="翻面"]')).not.toBeNull();
 
-    // 关闭看图器
-    const closeViewerBtn = container.querySelector('button[aria-label="关闭看图"]') as HTMLButtonElement;
+    // 关闭看图器（点卡面外侧空白处关闭）
     await act(async () => {
-      closeViewerBtn.click();
+      latestTapOnEnd?.({ x: 0, y: 0 }, true);
     });
 
     // 打开线索引用选择器（只含可用线索，不含未分发卡）
@@ -798,7 +798,7 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(container.textContent).toContain('8 / 8');
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="下一张"]')?.disabled).toBe(true);
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="去线索页 便笺 8"]')?.click();
+      container.querySelector<HTMLButtonElement>('button[aria-label="去线索页 地点 便笺 8"]')?.click();
     });
     expect(mockApp.jumpToCard).toHaveBeenCalledWith('received-7');
     expect(container.textContent).not.toContain('8 / 8');

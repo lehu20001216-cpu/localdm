@@ -48,6 +48,7 @@ describe('生产宿主快照契约',()=>{
     const baseMessage={id:'m1',author:'主持',text:'先说一句',speechState:'Ready',speechNote:'',canReplay:true}
     // 宿主对没有声音的消息会序列化 audio: null；不能因此把整份快照判成非法。
     expect(isShellSnapshot(withMessage({...baseMessage,audio:null}))).toBe(true)
+    expect(isShellSnapshot(withMessage({...baseMessage,audio:null,isError:false}))).toBe(true)
     expect(isShellSnapshot(withMessage({...baseMessage,audio:{kind:'replay',label:'主持语音',url:'',durationSeconds:0}}))).toBe(true)
     expect(isShellSnapshot(withMessage({...baseMessage,audio:{kind:'recording',label:'甲 的原声',url:'/audio/recording/rec-1',durationSeconds:13}}))).toBe(true)
     expect(isShellSnapshot(withMessage({...baseMessage,audio:{kind:'bogus',label:'甲 的原声',url:'/audio/recording/rec-1',durationSeconds:13}}))).toBe(false)

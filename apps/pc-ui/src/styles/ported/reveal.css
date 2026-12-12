@@ -44,3 +44,13 @@ html[data-theme="light"] .dg.is-reveal .night { background:radial-gradient(70% 6
 .fy-reveal-node { padding:0; border:0; background:transparent; cursor:pointer; }
 .fy-reveal-node:focus-visible { outline:2px solid var(--brass); outline-offset:4px; }
 .fy-host.is-reveal .fy-truth-end { z-index:3; pointer-events:auto; }
+
+/* 真相原文常有上千字：正文止于复盘条之上并渐隐，在里面滚动，不压住复盘条。 */
+.fy-host.is-reveal.is-lit .fy-truth-reveal { inset:0 0 124px 0; padding-bottom:72px; -webkit-mask-image:linear-gradient(#000 calc(100% - 72px),transparent); mask-image:linear-gradient(#000 calc(100% - 72px),transparent); }
+/* 开场动效结束后右栏和顶栏恢复：「播放本幕音频」「停止朗读」都在那里。 */
+.fy-host.dg.is-reveal.lit.t3 .ctrl,.fy-host.dg.is-reveal.lit.t3 .topbar { opacity:1; z-index:4; }
+.fy-host.dg.is-reveal .ctrl.fy-drawer { max-height:calc(100% - 216px); }
+:root:has(.fy-host.is-lit.t3) .app-bar { opacity:1; }
+@media (min-width:1100px) {
+  .fy-host.is-reveal.is-lit.has-drawer .fy-truth-body { width:min(720px, calc(100% - 704px)); }
+}

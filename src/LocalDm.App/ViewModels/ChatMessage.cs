@@ -89,6 +89,9 @@ public sealed class ChatMessage : ObservableObject
     /// </summary>
     public bool IsLocalOnly { get; internal init; }
 
+    /// <summary>模型调用失败等错误提示：按系统提示小字显示，连续相同错误仅保留最新一条。</summary>
+    public bool IsError { get; internal init; }
+
     public bool IsPlayer => Author == ChatAuthor.Player;
 
     public bool IsEvent => Author == ChatAuthor.Event;

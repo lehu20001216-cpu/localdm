@@ -209,12 +209,13 @@ test('28 环呈现五段 2px 进度线，玩家默认查看有当前环标记的
   expect(container.textContent).toContain('08环节 8当前');
   expect(container.textContent).toContain('28环节 28');
   expect(container.textContent).not.toContain('控场');
-  await act(async () => button('匿名投票').click());
-  expect(container.textContent).toContain('当前环节未开启匿名投票');
+  expect(container.textContent).not.toContain('匿名投票');
 });
 
 test('路线图切换分页后保留阅读位置', async () => {
+  mockApp.ui.voteProgress = { canVote: true, roles: ['r1', '弃票'], submittedCount: 1, requiredCount: 4 };
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
+  await act(async () => button('全剧路线图').click());
   const route = container.querySelector<HTMLElement>('[data-scroll-view]')!;
   await act(async () => {
     route.scrollTop = 500;

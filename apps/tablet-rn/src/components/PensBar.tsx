@@ -12,6 +12,7 @@ import { playSfx } from '../utils/sfx';
 import { AppIcon } from './AppIcon';
 import { DesignGlowLayer } from './DesignOverlayLayers';
 import { GlassSurface } from './GlassSurface';
+import { StylusInkOverlay } from './StylusInkOverlay';
 
 const TOOL_LABELS: Record<Exclude<InkTool, 'off'>, string> = {
   pen: '钢笔',
@@ -297,69 +298,62 @@ export function PensBar({
 
 /**
  * 非 iPad PencilKit 环境的单页/书页手绘触摸捕获层。
+ * 原生端仅响应触控笔（Apple Pencil / Stylus），笔一碰自动启用 pen 工具；Web 端支持鼠标绘制。
  */
 export function FallbackInkPad({
   pageNum,
   width,
   height,
   onStrokeActivity,
+  onPencilTouch,
 }: {
   pageNum: number;
   width: number;
   height: number;
   onStrokeActivity?: (pageNum: number) => void;
+  onPencilTouch?: () => void;
 }) {
   const app = useAppState();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const inkRef = useRef<any>(null);
   const [, setLocalInkTick] = useState(0);
   const notesObj = app.readerNotes;
-
-  const resolveXY = (evt: { nativeEvent?: { locationX?: number; locationY?: number; pageX?: number; pageY?: number } }) => {
-    const ne = evt?.nativeEvent;
-    if (Platform.OS === 'web' && typeof ne?.pageX === 'number' && typeof ne?.pageY === 'number') {
-      const el = inkRef.current as unknown as {
-        getBoundingClientRect?: () => { left: number; top: number; width: number; height: number };
-      } | null;
-      const r = el?.getBoundingClientRect?.();
-      if (r && r.width > 0 && r.height > 0) {
-        return { x: ne.pageX - r.left, y: ne.pageY - r.top, w: r.width, h: r.height };
-      }
-    }
-    return { x: ne?.locationX ?? 0, y: ne?.locationY ?? 0, w: Math.max(1, width), h: Math.max(1, height) };
-  };
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
 
   return (
-    <View
-      ref={inkRef}
+    <StylusInkOverlay
       testID={`fallback-ink-pad-${pageNum}`}
-      pointerEvents="auto"
-      onStartShouldSetResponder={() => true}
-      onMoveShouldSetResponder={() => true}
-      onResponderTerminationRequest={() => false}
-      onResponderGrant={(e) => {
+      allowWebMouse
+      onStrokeStart={(x, y) => {
         onStrokeActivity?.(pageNum);
-        const pt = resolveXY(e);
-        notesObj?.beginStroke?.(pageNum, pt.x, pt.y, pt.w, pt.h);
-        setLocalInkTick((v) => v + 1);
-      }}
-      onResponderMove={(e) => {
-        const pt = resolveXY(e);
+        if ((notesObj?.tool ?? 'off') === 'off') {
+          notesObj?.selectTool?.('pen');
+          onPencilTouch?.();
+        }
         if (notesObj?.tool === 'eraser') {
           notesObj.eraseNear?.(pageNum, {
-            x: Math.min(1, Math.max(0, pt.x / pt.w)),
-            y: Math.min(1, Math.max(0, pt.y / pt.h)),
+            x: Math.min(1, Math.max(0, x / w)),
+            y: Math.min(1, Math.max(0, y / h)),
           });
         } else {
-          notesObj?.extendStroke?.(pt.x, pt.y, pt.w, pt.h);
+          notesObj?.beginStroke?.(pageNum, x, y, w, h);
         }
         setLocalInkTick((v) => v + 1);
       }}
-      onResponderRelease={() => {
+      onStrokeMove={(x, y) => {
+        if (notesObj?.tool === 'eraser') {
+          notesObj.eraseNear?.(pageNum, {
+            x: Math.min(1, Math.max(0, x / w)),
+            y: Math.min(1, Math.max(0, y / h)),
+          });
+        } else {
+          notesObj?.extendStroke?.(x, y, w, h);
+        }
+        setLocalInkTick((v) => v + 1);
+      }}
+      onStrokeEnd={() => {
         notesObj?.endStroke?.();
         setLocalInkTick((v) => v + 1);
       }}
-      style={StyleSheet.absoluteFill}
     />
   );
 }
