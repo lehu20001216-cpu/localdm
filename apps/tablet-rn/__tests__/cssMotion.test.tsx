@@ -56,7 +56,6 @@ jest.mock('../src/theme/cssMotion', () => {
 // This records props forwarded to Reanimated's CSS component; it does not emulate animation playback.
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockLobbyApp }));
 jest.mock('../src/components/DevicesPopover', () => ({ DevicesPopover: () => null }));
-jest.mock('../src/components/AndroidScratchCanvas', () => ({ AndroidScratchCanvas: () => null }));
 jest.mock('../src/components/NativePencilCanvas', () => ({ NativePencilCanvas: () => null }));
 jest.mock('../src/components/GlassSurface', () => ({
   GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -91,10 +90,6 @@ import { OverlaySecretPanel } from '../src/components/OverlaySecretPanel';
 import type { TabletSubmissionItem } from '../src/data/models';
 // eslint-disable-next-line import/first
 import { AppState } from '../src/data/appState';
-// eslint-disable-next-line import/first
-import { ScratchpadPanel } from '../src/components/ScratchpadPanel';
-// eslint-disable-next-line import/first
-import { NotebookPanel } from '../src/components/NotebookPanel';
 // eslint-disable-next-line import/first
 import { ClueComposerChips } from '../src/components/ClueAttachmentControl';
 // eslint-disable-next-line import/first
@@ -421,59 +416,6 @@ describe('组件把设计关键帧交给 CSS 版 Animated 组件', () => {
       expect(easingText(pop?.style.animationTimingFunction)).toBe(easingText(rule?.easing));
     } finally {
       await act(async () => root.unmount());
-      container.remove();
-    }
-  });
-
-  it('t4s2 切换草稿纸后把 t4s2pop 关键帧交给当前页签', async () => {
-    const app = new AppState();
-    app.addScratchpadPage();
-    app.setScratchpadPage(1);
-    mockLobbyApp = app;
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const { createRoot } = require('react-dom/client') as { createRoot: (el: Element) => { render: (n: React.ReactNode) => void; unmount: () => void } };
-    const root = createRoot(container);
-    try {
-      await act(async () => root.render(<ScratchpadPanel />));
-      await act(async () => {
-        container.querySelector<HTMLButtonElement>('[data-testid="scratch-tab-2"]')?.click();
-        root.render(<ScratchpadPanel />);
-      });
-      const tab = lastFor('scratch-tab-motion-2');
-      const rule = designRuleFor('t4s2pop');
-      expect(cssRulesOf(tab)).toEqual(designKeyframes('t4s2pop', undefined, rule?.base));
-      expect(tab.style.animationDuration).toBe(420);
-      expect(easingText(tab.style.animationTimingFunction)).toBe(easingText(rule?.easing));
-    } finally {
-      await act(async () => root.unmount());
-      mockLobbyApp = undefined;
-      container.remove();
-    }
-  });
-
-  it('t4s3 记下一条笔记后把 t4s3drop 关键帧交给新卡片', async () => {
-    const app = new AppState();
-    app.readerNotes.setShowcaseInMemory(true);
-    app.readerNotes.setDraftText('钥匙在旧信封里。');
-    mockLobbyApp = app;
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const { createRoot } = require('react-dom/client') as { createRoot: (el: Element) => { render: (n: React.ReactNode) => void; unmount: () => void } };
-    const root = createRoot(container);
-    try {
-      await act(async () => root.render(<NotebookPanel />));
-      await act(async () => {
-        container.querySelector<HTMLButtonElement>('[data-testid="notebook-submit"]')?.click();
-      });
-      const card = lastFor('notebook-note-drop');
-      const rule = designRuleFor('t4s3drop');
-      expect(cssRulesOf(card)).toEqual(designKeyframes('t4s3drop', undefined, rule?.base));
-      expect(card.style.animationDuration).toBe(550);
-      expect(easingText(card.style.animationTimingFunction)).toBe(easingText(rule?.easing));
-    } finally {
-      await act(async () => root.unmount());
-      mockLobbyApp = undefined;
       container.remove();
     }
   });

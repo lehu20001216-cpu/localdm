@@ -14,6 +14,8 @@ namespace LocalDm.Tablet;
 public sealed class PackageTabletContent : ITabletContent
 {
     private readonly TabletManifest _manifest;
+    private readonly ScriptPackage _script;
+    internal string? InspectedCardText(string id) => TabletCardText.For(_script, id);
     private readonly string _assetRoot;
     private readonly string _storyTitle;
     private readonly IReadOnlyDictionary<string, IReadOnlyList<RoleSourcePage>> _roleSourcePages;
@@ -25,12 +27,16 @@ public sealed class PackageTabletContent : ITabletContent
 
     private readonly record struct VerifiedAssetStamp(long Length, long LastWriteTicksUtc, string ContentHash);
 
-    public PackageTabletContent(ScriptPackage package, string assetRoot)
+    public PackageTabletContent(ScriptPackage package, string assetRoot, string? gameId = null,
+        Func<byte[], SeatFrame, byte[]?>? thumbnail = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetRoot);
 
+        _script = package;
         _storyTitle = package.Title;
+        StoryId = ReaderStoryId(package);
+        GameId = gameId;
         PublicSynopsis = !string.IsNullOrWhiteSpace(package.PublicSynopsis?.Text)
             ? package.PublicSynopsis!.Text.Trim()
             : null;
@@ -45,8 +51,41 @@ public sealed class PackageTabletContent : ITabletContent
         Cards = TabletQueries.BuildCatalog(_manifest);
 
         Roles = package.Roles.Select(role => PublicRole(role.RoleId)).ToArray();
+        if (thumbnail is not null && TryPrepareSeats(thumbnail, out var framed)) Roles = framed;
         _roleSourcePages = BuildRoleSourcePages(package, _manifest.Assets);
         RoleBooks = BuildRoleBooks(package, _roleSourcePages);
+    }
+
+    private readonly Dictionary<string, byte[]> _seatImages = new(StringComparer.Ordinal);
+
+    public byte[]? GetSeatImage(string key) => _seatImages.GetValueOrDefault(key);
+
+    private bool TryPrepareSeats(Func<byte[], SeatFrame, byte[]?> thumbnail, out TabletRole[] framed)
+    {
+        framed = Roles.ToArray();
+        if (_manifest.PublicRoleIntroductions is not { } introductions) return false;
+        var pending = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        for (var i = 0; i < framed.Length; i++)
+        {
+            var role = framed[i];
+            if (role.PublicImageUrl is null || !introductions.TryGetValue(role.RoleId, out var info)
+                || !info.ApprovedForSelection || info.SeatFrame is not { } frame) return false;
+            try
+            {
+                if (!TryGetPublicRoleImage(role.RoleId, out var bytes, out _) ||
+                    thumbnail(bytes, frame) is not { Length: > 0 } jpg) return false;
+                var key = Convert.ToHexStringLower(SHA256.HashData(jpg));
+                pending[key] = jpg;
+                framed[i] = role with { SeatImage = key };
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A malformed public image must not make the game unplayable.
+                return false;
+            }
+        }
+        foreach (var item in pending) _seatImages[item.Key] = item.Value;
+        return true;
     }
 
     public string? PublicSynopsis { get; }
@@ -98,7 +137,33 @@ public sealed class PackageTabletContent : ITabletContent
         return true;
     }
 
+    // 与导入向导的 CommonSourceRoot 一致，按目录边界求公共来源，而不是按可增删的文件列表。
+    // 只对完整、非盘根的绝对目录生成摘要；弱来源不作为平板清空整本的依据。
+    public static string? ReaderStoryId(ScriptPackage package)
+    {
+        string? common = null;
+        foreach (var source in package.SourceFiles)
+        {
+            if (string.IsNullOrWhiteSpace(source.PrivatePath) || !Path.IsPathFullyQualified(source.PrivatePath))
+                return null;
+            var directory = Path.GetDirectoryName(Path.GetFullPath(source.PrivatePath));
+            if (string.IsNullOrEmpty(directory)) return null;
+            common ??= directory;
+            while (!directory.Equals(common, StringComparison.OrdinalIgnoreCase) &&
+                   !directory.StartsWith(common + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                common = Path.GetDirectoryName(common);
+                if (string.IsNullOrEmpty(common)) return null;
+            }
+        }
+        if (common is null || string.Equals(common, Path.GetPathRoot(common), StringComparison.OrdinalIgnoreCase))
+            return null;
+        return Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(common.ToUpperInvariant())));
+    }
+
     public string StoryTitle => _storyTitle;
+    public string? StoryId { get; }
+    public string? GameId { get; }
 
     public IReadOnlyList<TabletRole> Roles { get; }
 
@@ -262,7 +327,78 @@ public sealed class PackageTabletContent : ITabletContent
         return TryGetVerifiedAssetHash(asset.RelativePath, asset.ContentHash, out contentHash);
     }
 
-    private bool TryReadGroupAssets(TabletCard requestedCard, string requestedAssetId, out byte[] requestedBytes, out string requestedPath)
+    /// <summary>清单用：只查包内声明的哈希，不读盘、不缩放。</summary>
+    public bool TryGetCardContentHash(string cardId, TabletCardSide side, out string contentHash)
+    {
+        contentHash = string.Empty;
+        var lookup = TabletQueries.TryResolve(_manifest, cardId, side);
+        if (!lookup.IsAvailable || lookup.AssetId is null
+            || !_manifest.Assets.TryGetValue(lookup.AssetId, out var asset)
+            || string.IsNullOrWhiteSpace(asset.ContentHash))
+        {
+            return false;
+        }
+
+        contentHash = asset.ContentHash;
+        return true;
+    }
+
+    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId)
+    {
+        var items = new List<TabletReaderManifestItem>();
+
+        if (_roleSourcePages.TryGetValue(roleId, out var pages))
+        {
+            for (var index = 0; index < pages.Count; index++)
+            {
+                if (pages[index].Asset is not { } asset) continue;
+                items.Add(Item($"/tablet/role/source/{index + 1}", asset));
+            }
+        }
+
+        for (var page = 1; page <= PublicHandbookPageCount; page++)
+        {
+            if (!_manifest.Assets.TryGetValue(_manifest.PublicHandbookPageAssetIds[page - 1], out var asset)
+                || asset.Kind != TabletAssetKind.HandbookPage) continue;
+            items.Add(Item($"/tablet/handbook/source/{page}", asset));
+        }
+
+        for (var page = 1; page <= TruthPageCount; page++)
+        {
+            if (!_manifest.Assets.TryGetValue(_manifest.TruthPageAssetIds[page - 1], out var asset)
+                || asset.Kind != TabletAssetKind.TruthPage) continue;
+            items.Add(Item($"/tablet/truth/source/{page}", asset));
+        }
+
+        return items;
+
+        TabletReaderManifestItem Item(string path, TabletAsset asset) => new()
+        {
+            Path = path,
+            ContentHash = asset.ContentHash,
+            OriginalSize = TryGetAssetLength(asset.RelativePath),
+        };
+    }
+
+    private long? TryGetAssetLength(string relativePath)
+    {
+        if (!TryResolveAssetPath(relativePath, out var resolved)) return null;
+        try
+        {
+            var info = new FileInfo(resolved);
+            return info.Exists ? info.Length : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private bool TryReadGroupAssets(
+        TabletCard requestedCard,
+        string requestedAssetId,
+        out byte[] requestedBytes,
+        out string requestedPath)
     {
         requestedBytes = [];
         requestedPath = string.Empty;

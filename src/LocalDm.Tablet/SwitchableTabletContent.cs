@@ -12,6 +12,7 @@ public sealed class SwitchableTabletContent : ITabletContent
 {
     public sealed record ContentSnapshot(TabletStoryState State, string Title, ITabletContent? Inner)
     {
+        public string? EndedSessionId { get; init; }
         public static readonly ContentSnapshot None = new(TabletStoryState.None, string.Empty, null);
     }
 
@@ -40,6 +41,8 @@ public sealed class SwitchableTabletContent : ITabletContent
         }
     }
 
+    public string? StoryId => _snapshot.Inner?.StoryId;
+    public string? GameId => _snapshot.Inner?.GameId;
     public string? PublicSynopsis => _snapshot.Inner?.PublicSynopsis;
 
     public IReadOnlyList<TabletRole> Roles => _snapshot.Inner?.Roles ?? [];
@@ -52,9 +55,9 @@ public sealed class SwitchableTabletContent : ITabletContent
 
     public IReadOnlyDictionary<string, RoleBookText> RoleBooks => _snapshot.Inner?.RoleBooks ?? NoBooks;
 
-    public void SetNone()
+    public void SetNone(string? endedSessionId = null)
     {
-        _snapshot = ContentSnapshot.None;
+        _snapshot = ContentSnapshot.None with { EndedSessionId = endedSessionId };
         Changed?.Invoke();
     }
 
@@ -165,6 +168,16 @@ public sealed class SwitchableTabletContent : ITabletContent
 
         bytes = [];
         contentType = "application/octet-stream";
+        return false;
+    }
+
+    public IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId) =>
+        _snapshot.Inner?.GetReaderManifestItems(roleId) ?? [];
+
+    public bool TryGetCardContentHash(string cardId, TabletCardSide side, out string contentHash)
+    {
+        if (_snapshot.Inner is { } inner) return inner.TryGetCardContentHash(cardId, side, out contentHash);
+        contentHash = string.Empty;
         return false;
     }
 }

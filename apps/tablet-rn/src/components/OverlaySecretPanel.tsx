@@ -236,7 +236,7 @@ export function OverlaySecretPanel({
         ]}
       />
       <MotionView testID="secret-panel" style={[styles.ovPanelWrap, isShortAnswer ? { width: 580 } : null, panelStyle, panelMotion]}>
-        <GlassSurface borderRadius={28} style={styles.ovPanelGlass}>
+        <GlassSurface borderRadius={28} surfaceRole="modal" style={styles.ovPanelGlass}>
           {/* 未提交态表单主体 */}
           <MotionView
             testID="secret-body"
@@ -752,7 +752,7 @@ const styles = StyleSheet.create({
   },
   ovShortRingText: {
     position: 'absolute',
-    fontSize: 10,
+    fontSize: 11,
   },
   ovSubBtn: {
     width: '100%',

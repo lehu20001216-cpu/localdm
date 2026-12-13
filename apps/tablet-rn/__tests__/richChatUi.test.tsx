@@ -106,7 +106,15 @@ jest.mock('react-native-reanimated', () => {
     interpolate: (v: number) => v,
     runOnJS: (fn: (...args: any[]) => unknown) => fn,
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
-    useSharedValue: (v: number) => ({ value: v }),
+    useSharedValue: (v: number) => React.useRef({ value: v }).current,
+    useAnimatedReaction: (prepare: () => unknown, react: (value: unknown, old: unknown) => void) => {
+      const last = React.useRef(null);
+      React.useEffect(() => {
+        const now = prepare();
+        if (now !== last.current) react(now, last.current);
+        last.current = now;
+      });
+    },
     useAnimatedStyle: () => ({}),
     withDelay: (_d: number, v: number) => v,
     withRepeat: (v: number) => v,
@@ -202,9 +210,12 @@ jest.mock('react-native', () => {
 });
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
 jest.mock('../src/components/NightFilterImage', () => ({
-  NightFilterImage: () => null,
+  NightFilterImage: ({ onDisplay }: { onDisplay?: () => void }) => {
+    require('react').useEffect(() => { onDisplay?.(); }, []);
+    return null;
+  },
 }));
-jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: () => null }));
+jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: (src: any) => src?.fakeKey ? { uri: src.fakeKey } : null }));
 jest.mock('../src/data/pageImages', () => ({
   ...jest.requireActual('../src/data/pageImages'),
   cardImageSource: () => ({ kind: 'fake', fakeKey: 'card-1_front' }),
@@ -515,6 +526,7 @@ describe('Rich Chat UI 组件与页面', () => {
         <FullscreenCardViewer
           cards={cards}
           initialIndex={0}
+          initialSides={new Map([['card-1', 'front'], ['card-2', 'front']])}
           onClose={() => {}}
           onCardViewed={(id) => viewed.push(id)}
         />,
@@ -523,6 +535,8 @@ describe('Rich Chat UI 组件与页面', () => {
 
     expect(container.textContent).toContain('1 / 2');
     expect(container.textContent).toContain('书房记事');
+    expect(viewed).toEqual([]);
+    await act(async () => { latestTapOnEnd?.({ x: 590, y: 410 }, true); });
     expect(viewed).toEqual(['card-1']);
 
     const nextBtn = container.querySelector('button[aria-label="下一张"]') as HTMLButtonElement;
@@ -532,6 +546,8 @@ describe('Rich Chat UI 组件与页面', () => {
 
     expect(container.textContent).toContain('2 / 2');
     expect(container.textContent).toContain('窗台水迹');
+    expect(viewed).toEqual(['card-1']);
+    await act(async () => { latestTapOnEnd?.({ x: 590, y: 410 }, true); });
     expect(viewed).toEqual(['card-1', 'card-2']);
 
     const prevBtn = container.querySelector('button[aria-label="上一张"]') as HTMLButtonElement;
@@ -539,7 +555,7 @@ describe('Rich Chat UI 组件与页面', () => {
       prevBtn.click();
     });
     expect(container.textContent).toContain('1 / 2');
-    expect(viewed).toEqual(['card-1', 'card-2', 'card-1']);
+    expect(viewed).toEqual(['card-1', 'card-2']);
   }));
 
   test('action_card 仅对管理员显示操作按钮，非管理员只读显示', withDom(async (container, root) => {
@@ -651,7 +667,6 @@ describe('Rich Chat UI 组件与页面', () => {
     });
 
     expect(mockApp.say).toHaveBeenCalledWith('这处水迹怎么解释？', {
-      asAll: false,
       attachedCardId: 'card-2',
     });
     expect(container.querySelector('button[aria-label="移除引用 窗台水迹"]')).toBeNull();
@@ -681,7 +696,7 @@ describe('Rich Chat UI 组件与页面', () => {
     mockApp = createAppMock({ api, say, talkMode: 'tap' });
 
     const record = async () => {
-      const start = container.querySelector<HTMLButtonElement>('button[aria-label="按住说话"]');
+      const start = container.querySelector<HTMLButtonElement>('button[aria-label="语音输入"]');
       expect(start).not.toBeNull();
       await act(async () => {
         start?.click();
@@ -786,6 +801,8 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(albums[0]?.textContent).toContain('8 张');
     expect(container.textContent).not.toContain(locked.displayName);
     await act(async () => { albums[0]?.click(); });
+    expect(mockApp.inspectCard).not.toHaveBeenCalled();
+    await act(async () => { latestTapOnEnd?.({ x: 590, y: 410 }, true); });
     expect(mockApp.inspectCard).toHaveBeenLastCalledWith('received-0', 'whisper');
     expect(container.textContent).toContain('1 / 8');
 
@@ -793,7 +810,9 @@ describe('Rich Chat UI 组件与页面', () => {
       const next = container.querySelector<HTMLButtonElement>('button[aria-label="下一张"]');
       expect(next?.disabled).toBe(false);
       await act(async () => { next?.click(); });
-      expect(mockApp.inspectCard).toHaveBeenLastCalledWith(`received-${i}`, 'whisper');
+      expect(mockApp.inspectCard).toHaveBeenCalledTimes(i);
+      await act(async () => { latestTapOnEnd?.({ x: 590, y: 410 }, true); });
+      expect(mockApp.inspectCard).toHaveBeenLastCalledWith('received-' + i, 'whisper');
     }
     expect(container.textContent).toContain('8 / 8');
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="下一张"]')?.disabled).toBe(true);
@@ -851,6 +870,7 @@ describe('Rich Chat UI 组件与页面', () => {
 
     expect(mockApp.whisper).toHaveBeenCalledWith('这张记事对我有什么含义？', {
       attachedCardId: 'card-1',
+      requestId: 'test-uuid',
     });
     expect(container.querySelector('button[aria-label="移除引用 书房记事"]')).toBeNull();
   }));
@@ -1093,7 +1113,8 @@ describe('Rich Chat UI 组件与页面', () => {
     });
     const input = container.querySelector<HTMLInputElement>('input');
     expect(input?.placeholder).toBe('当前离线，草稿已保留，联网后请手动发送');
-    expect(container.querySelector('[data-icon="stop"]')).toBeNull();
+    expect(container.querySelectorAll('[data-icon="stop"]').length).toBe(1);
+    expect(container.querySelector('[data-testid="talk-playback-stop"]')).not.toBeNull();
   }));
 
   test('测试音源仍展示由元数据提供的标题', withDom(async (container, root) => {

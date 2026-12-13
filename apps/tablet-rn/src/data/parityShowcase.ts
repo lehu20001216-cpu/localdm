@@ -995,8 +995,6 @@ export function applyParitySceneQuery(
       };
       app.ui = { ...app.ui, phaseTitle: '第一轮搜证', phaseIndex: 3, phaseCount: 7 };
       app.readerNotes.setShowcaseInMemory(true);
-      app.scratchPanelOpen = true;
-      app.scratchPanelFraction = settled ? 520 / 1180 : 1 / 3;
       app.scratchpadPageCount = settled ? 2 : 1;
       app.scratchpadPage = settled ? 2 : 1;
       app.readerNotes.setScratchStrokes(1, []);
@@ -1073,7 +1071,6 @@ export function applyParitySceneQuery(
       };
       app.ui = { ...app.ui, phaseTitle: '第一轮搜证', phaseIndex: 3, phaseCount: 7 };
       app.readerNotes.setShowcaseInMemory(true);
-      app.readerNotes.setNotebookVisible(true);
 
       const initialEntries = [
         { id: 'n3', page: 2, text: '时间线核对：八点半之前他还在廊下。', createdAt: '20:14', phaseTitle: '第一轮搜证' },
@@ -1779,7 +1776,6 @@ export function applyParitySceneQuery(
       app.isAdmin = true;
       app.myRoleId = 'role-3';
       app.catalog.claimedRoles.add('role-3');
-      app.speakerAll = settled;
       app.unreadTalk = 0;
       const t6Cards: ClueCard[] = [
         { cardId: 't6-f1', displayName: '信箱封条', groupName: '地点', sourceOrder: 1, isAvailable: true, hasBack: true, frontWidth: 150, frontHeight: 100 },

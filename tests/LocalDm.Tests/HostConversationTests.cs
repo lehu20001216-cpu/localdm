@@ -143,6 +143,36 @@ public sealed class HostConversationTests : IDisposable
     }
 
     [Fact]
+    public async Task T2_Tablet_pause_during_scripted_speech_keeps_the_bar_so_the_tablet_can_resume()
+    {
+        var tts = new CountingTts
+        {
+            SpeakGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+        var host = await NewHostAsync(new CountingGateway(), tts, autoRead: false);
+        Assert.False(host.PauseSpeakingForTablet());
+        await host.LoadPackageAsync(OpeningSpeechPackage(
+            scriptedSequence:
+            [
+                new SpeakPerformanceStep { Text = "先说这一句。" },
+                new SpeakPerformanceStep { Text = "继续后说这一句。" },
+            ]));
+        await host.Session.ExecuteAsync(GameCommandType.Start);
+        await tts.FirstSpeakStarted.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+
+        Assert.True(host.PauseSpeakingForTablet());
+        Assert.True(host.IsSpeaking);
+        Assert.True(host.IsSpeechPaused);
+        Assert.True(host.IsScriptedPerformanceActive);
+
+        Assert.True(host.ResumeSpeakingForTablet());
+        Assert.False(host.IsSpeechPaused);
+        tts.SpeakGate.TrySetResult();
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Equal(["先说这一句。", "继续后说这一句。"], tts.SpokenItems.Select(item => item.SafeText).ToArray());
+    }
+
+    [Fact]
     public async Task Cue_prefixed_reply_without_newline_shows_live_text_and_sentence_highlight()
     {
         const string sentence = "夜色落下，玩家们听见远处的钟声。";
@@ -724,7 +754,7 @@ public sealed class HostConversationTests : IDisposable
         // ModelId 空时 NoModel
         var store = new SessionStore(Path.Combine(_root, "sessions-nomodel.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
-        var noModelSettings = ToolSettings.Default with { ModelId = "", AutoRead = false };
+        var noModelSettings = ToolSettings.Default with { ModelId = "", AutoRead = false, TabletMentionOnly = false };
         var noModelHost = new HostViewModel(
             new HostDirector(gateway, new CountingTts()),
             () => noModelSettings,
@@ -809,7 +839,7 @@ public sealed class HostConversationTests : IDisposable
         bool autoRead,
         IShowControlBus? showControlBus = null)
     {
-        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = autoRead };
+        var settings = ToolSettings.Default with { ModelId = "test-model", AutoRead = autoRead, TabletMentionOnly = false };
         return new HostViewModel(
             new HostDirector(gateway, tts, showControlBus),
             () => settings,
@@ -962,6 +992,12 @@ public sealed class HostConversationTests : IDisposable
         public bool ReplayStarted => ReplayCount > 0;
 
         public bool IsSpeaking => false;
+
+        public bool IsSpeechPaused { get; private set; }
+
+        public void PauseSpeech() => IsSpeechPaused = SpeakCount > 0;
+
+        public void ResumeSpeech() => IsSpeechPaused = false;
 
         public IReadOnlyList<TtsVoice> GetChineseVoices() =>
             [new TtsVoice { Name = "测试音色", Culture = "zh-CN" }];

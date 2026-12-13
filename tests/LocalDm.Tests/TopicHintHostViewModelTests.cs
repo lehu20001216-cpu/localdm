@@ -26,7 +26,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Phase_without_checkpoints_routes_hint_request_to_normal_ask()
+    public async Task Phase_without_checkpoints_generates_guidance_without_future_content()
     {
         var basePkg = SyntheticPackage.Create();
         var phase0 = basePkg.Phases[0] with { Checkpoints = null };
@@ -44,7 +44,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Tablet_speech_with_attached_card_routes_hint_request_to_normal_ask()
+    public async Task Tablet_speech_with_attached_card_keeps_card_evidence_and_delivers_hint()
     {
         var basePkg = SyntheticPackage.Create();
         var card = new TabletCard
@@ -96,6 +96,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         fixture.Gateway.Requests.Clear();
 
         var sessionId = fixture.Host.Session.Session!.SessionId;
+        fixture.Host.TabletMentionOnly = false;
         fixture.Gateway.NextReply = "结合线索卡的普通回答。";
         var ack = fixture.Host.SubmitTabletSpeech(
             pkg.Roles[0].RoleId,
@@ -105,8 +106,9 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         Assert.Equal(TabletSpeechOutcome.Accepted, ack.Outcome);
         await ack.Completion;
 
-        Assert.Single(fixture.Gateway.Requests);
-        Assert.Empty(await fixture.Store.ReadCheckpointProgressAsync(sessionId, TestContext.Current.CancellationToken));
+        var request = Assert.Single(fixture.Gateway.Requests);
+        Assert.Contains("card-m1", request.Messages[^1].Content);
+        Assert.Equal(1, Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, TestContext.Current.CancellationToken)).HintLevelGiven);
     }
 
     [Fact]
@@ -134,50 +136,32 @@ public sealed class TopicHintHostViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Multiple_topics_without_name_asks_locally_then_follows_up_or_clears_waiting_state()
+    public async Task Multiple_topics_pick_recent_subject_without_local_only_menu_and_advance_on_followup()
     {
         var pkg = PackageWithCheckpoints(
             new PhaseCheckpoint("cp-1", "目标一", "动机轻提示", TopicLabel: "动机"),
-            new PhaseCheckpoint("cp-2", "目标二", "凶器轻提示", "凶器中提示", TopicLabel: "凶器"));
+            new PhaseCheckpoint("cp-2", "目标二", "物品轻提示", "物品中提示", TopicLabel: "物品"));
         using var fixture = await CreateFixtureAsync(pkg);
         var sessionId = fixture.Host.Session.Session!.SessionId;
-
-        // 第一次要提示：不调用模型、不消耗档位，主持人本地回一句询问
-        fixture.Host.InputText = "我们卡住了，给个提示吧";
-        await fixture.Host.SendAsync();
-
-        Assert.Empty(fixture.Gateway.Requests);
-        Assert.Empty(await fixture.Store.ReadCheckpointProgressAsync(sessionId, TestContext.Current.CancellationToken));
-        Assert.Contains(fixture.Host.Messages, m => m.Author == ChatAuthor.Host && m.Text == "想要哪一项的提示？动机、凶器");
-
-        // 紧接着下一条包含议题名 -> 直接给该议题提示
-        fixture.Gateway.NextReply = "这是凶器的轻提示。";
-        fixture.Host.InputText = "凶器";
-        await fixture.Host.SendAsync();
-
-        Assert.Single(fixture.Gateway.Requests);
-        Assert.Contains("凶器轻提示", fixture.Gateway.Requests[0].Messages[^1].Content, StringComparison.Ordinal);
+        var role = pkg.Roles[0].RoleId;
+        Assert.Equal(TabletSpeechOutcome.Posted, fixture.Host.SubmitTabletSpeech(role, "我还在核对物品").Outcome);
+        var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Gateway.NextReply = "先将这两项记录的时间作比较。";
+        fixture.Host.PublicMessageCommitted += (_, message) =>
+        {
+            if (message.Text == fixture.Gateway.NextReply) committed.TrySetResult();
+        };
+        await fixture.Host.SubmitTabletSpeech(role, "@主持人 给我多点提示").Completion;
+        await committed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var publicLog = await fixture.Store.ReadPublicMessagesAsync(sessionId, 0, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Contains(publicLog, message => message.Text == fixture.Gateway.NextReply);
+        Assert.Contains("物品轻提示", Assert.Single(fixture.Gateway.Requests).Messages[^1].Content);
+        Assert.DoesNotContain(fixture.Host.Messages, m => m.Text.Contains("想要哪一项"));
+        await fixture.Host.SubmitTabletSpeech(role, "@主持人 说点实在的").Completion;
+        Assert.Contains("物品中提示", fixture.Gateway.Requests[^1].Messages[^1].Content);
         var saved = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, TestContext.Current.CancellationToken));
         Assert.Equal("cp-2", saved.CheckpointId);
-        Assert.Equal(1, saved.HintLevelGiven);
-
-        // 再问一次触发等待状态，然后发一条不含议题的普通问题 -> 清除等待状态并走普通问答
-        fixture.Gateway.Requests.Clear();
-        fixture.Host.InputText = "给个提示";
-        await fixture.Host.SendAsync();
-        Assert.Empty(fixture.Gateway.Requests);
-
-        fixture.Gateway.NextReply = "普通回答。";
-        fixture.Host.InputText = "谁最后进过书房？";
-        await fixture.Host.SendAsync();
-        Assert.Single(fixture.Gateway.Requests);
-
-        // 等待状态已清除，后续再单独说「动机」不再当作选议题，走普通问答
-        fixture.Gateway.Requests.Clear();
-        fixture.Host.InputText = "动机";
-        await fixture.Host.SendAsync();
-        Assert.Single(fixture.Gateway.Requests);
-        Assert.DoesNotContain("动机轻提示", fixture.Gateway.Requests[0].Messages[^1].Content, StringComparison.Ordinal);
+        Assert.Equal(2, saved.HintLevelGiven);
     }
 
     [Fact]
@@ -198,7 +182,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
 
         fixture.Host.InputText = "给个提示";
         await fixture.Host.SendAsync();
-        Assert.Empty(fixture.Gateway.Requests);
+        Assert.Single(fixture.Gateway.Requests);
 
         await fixture.Host.Session.ExecuteAsync(GameCommandType.Advance);
         await WaitUntilAsync(() => !fixture.Host.IsBusy);
@@ -220,6 +204,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         var sessionId = fixture.Host.Session.Session!.SessionId;
 
         fixture.Gateway.NextReply = "平板公屏要提示的回复。";
+        fixture.Host.TabletMentionOnly = false;
         var ack = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "能不能给个提示");
         Assert.Equal(TabletSpeechOutcome.Accepted, ack.Outcome);
         await ack.Completion;
@@ -263,6 +248,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         using var fixture = await CreateFixtureAsync(pkg);
         var sessionId = fixture.Host.Session.Session!.SessionId;
 
+        fixture.Host.TabletMentionOnly = false;
         var first = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
         var second = fixture.Host.SubmitTabletSpeech(pkg.Roles[0].RoleId, "给个提示");
         await first.Completion;
@@ -276,26 +262,21 @@ public sealed class TopicHintHostViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Asking_again_while_choosing_a_topic_asks_again_and_stays_in_choice()
+    public async Task Repeated_help_never_returns_a_local_only_menu()
     {
         var pkg = PackageWithCheckpoints(
-            new PhaseCheckpoint("cp-1", "目标一", "动机轻提示", TopicLabel: "动机"),
-            new PhaseCheckpoint("cp-2", "目标二", "凶器轻提示", TopicLabel: "凶器"));
+            new PhaseCheckpoint("cp-1", "目标一", "第一轻", "第一中", TopicLabel: "动机"),
+            new PhaseCheckpoint("cp-2", "目标二", "第二轻", TopicLabel: "物品"));
         using var fixture = await CreateFixtureAsync(pkg);
-
-        for (var i = 0; i < 2; i++)
+        foreach (var text in new[] { "没头绪", "所以呢" })
         {
-            fixture.Host.InputText = "给个提示吧";
+            fixture.Host.InputText = text;
             await fixture.Host.SendAsync();
         }
-
-        Assert.Empty(fixture.Gateway.Requests);
+        Assert.Equal(2, fixture.Gateway.Requests.Count);
+        Assert.Contains("第一轻", fixture.Gateway.Requests[0].Messages[^1].Content);
+        Assert.Contains("第一中", fixture.Gateway.Requests[1].Messages[^1].Content);
         Assert.False(fixture.Host.IsBusy);
-        Assert.Equal(2, fixture.Host.Messages.Count(m => m.Text == "想要哪一项的提示？动机、凶器"));
-
-        fixture.Host.InputText = "凶器";
-        await fixture.Host.SendAsync();
-        Assert.Contains("凶器轻提示", Assert.Single(fixture.Gateway.Requests).Messages[^1].Content, StringComparison.Ordinal);
     }
 
     private static ScriptPackage PackageWithCheckpoints(params PhaseCheckpoint[] checkpoints)

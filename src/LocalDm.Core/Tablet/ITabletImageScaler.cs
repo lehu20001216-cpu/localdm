@@ -16,6 +16,18 @@ public static class TabletImageDefaults
 
 public readonly record struct TabletScaledImage(byte[] Bytes, string ContentType);
 
+public enum TabletAvatarImageStatus
+{
+    Ok = 0,
+    InvalidImage = 1,
+    DimensionsTooLarge = 2,
+}
+
+public readonly record struct TabletAvatarEncodeResult(
+    TabletAvatarImageStatus Status,
+    byte[]? JpegBytes = null,
+    string? Sha256 = null);
+
 /// <summary>将原图按平板显示尺寸缩放并编码为 JPEG，带本地磁盘缓存。</summary>
 public interface ITabletImageScaler
 {
@@ -57,4 +69,13 @@ public interface ITabletImageScaler
         scaled = default;
         return false;
     }
+
+    /// <summary>校验尺寸上限后中心裁正方形，重编码为指定边长 JPEG（不带 EXIF）。</summary>
+    TabletAvatarEncodeResult EncodeAvatarSquareJpeg(
+        byte[] sourceBytes,
+        int targetSize = 256,
+        int quality = 85,
+        int maxDimension = 12_000,
+        long maxTotalPixels = 50_000_000) =>
+        new(TabletAvatarImageStatus.InvalidImage);
 }

@@ -1,3 +1,4 @@
+import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
@@ -13,6 +14,7 @@ import Animated, {
   Extrapolation,
   interpolate,
   runOnJS,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -21,6 +23,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AbstractClueFace } from './AbstractClueFace';
 import { AppIcon } from './AppIcon';
+import { ClueSeenMark } from './ClueSeenMark';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
 import { SingleSideCardCover } from './SingleSideCardCover';
@@ -28,11 +31,13 @@ import { useAndroidBack } from './androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
-import { cardFrontAspectRatio } from '../data/models';
+import { cardFaceAspectRatio } from '../data/models';
+import { usePresentedCard } from './usePresentedCard';
 import { formatCardDisplayTitle, clueCardBorderRadius } from '../utils/cardsLayout';
 import { cardImageSource, isCardFaceVisible, prefetchCardImages } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT, MOTION } from '../theme/tokens';
+import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { playSfx } from '../utils/sfx';
 import { COLORS, alpha as designAlpha } from '../theme/design';
 import { timing } from '../theme/designEasing';
@@ -48,6 +53,7 @@ export interface FullscreenCardViewerProps {
   onClose: () => void;
   onJumpToCard?: (cardId: string) => void;
   onCardViewed?: (cardId: string) => void;
+  freshCardIds?: ReadonlySet<string>;
 }
 
 function clampIndex(index: number, length: number): number {
@@ -68,6 +74,7 @@ export function FullscreenCardViewer({
   onClose,
   onJumpToCard,
   onCardViewed,
+  freshCardIds,
 }: FullscreenCardViewerProps) {
   const app = useAppState();
   const palette = useTheme();
@@ -89,9 +96,11 @@ export function FullscreenCardViewer({
   ));
   const hasMultiple = gallery.length > 1;
   const canPrev = activeIdx > 0;
-  const canNext = activeIdx < gallery.length - 1;
+  const lastIdx = gallery.length - 1;
+  const canNext = activeIdx < lastIdx;
 
   const [pinching, setPinching] = useState(false);
+  const [barsDisabled, setBarsDisabled] = useState(false);
   const [peekSingleBack, setPeekSingleBack] = useState(false);
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -112,24 +121,21 @@ export function FullscreenCardViewer({
   const ty = useSharedValue(0);
   const savedTx = useSharedValue(0);
   const savedTy = useSharedValue(0);
+  const zoomedSV = useSharedValue(false);
   const hit = useSharedValue({ l: 0, t: 0, w: 0, h: 0 });
   const presentation = useSharedValue(0);
+  const { position, settle } = usePagedPosition(activeIdx, card?.cardId ?? '');
+  const swipeStart = useSharedValue(activeIdx);
+  /** 0 没动，1 左右换卡，2 上下拖走 */
+  const dragAxis = useSharedValue(0);
   const flipTarget = activeCard && !activeCard.hasBack
     ? peekSingleBack ? 1 : 0
     : showBack ? 1 : 0;
-  const flipVal = useSharedValue(flipTarget);
   const closingRef = useRef(false);
-
-  const onCardViewedRef = useRef(onCardViewed);
-  onCardViewedRef.current = onCardViewed;
 
   useEffect(() => {
     presentation.value = withTiming(1, APP_MOTION.drawerSettle);
   }, [presentation]);
-
-  useEffect(() => {
-    flipVal.value = withTiming(flipTarget, APP_MOTION.flipSettle);
-  }, [flipTarget, flipVal]);
 
   useEffect(() => {
     scale.value = 1;
@@ -138,13 +144,12 @@ export function FullscreenCardViewer({
     ty.value = 0;
     savedTx.value = 0;
     savedTy.value = 0;
+    zoomedSV.value = false;
+    setBarsDisabled(false);
     setPeekSingleBack(false);
     if (peekTimerRef.current) {
       clearTimeout(peekTimerRef.current);
       peekTimerRef.current = null;
-    }
-    if (activeCard) {
-      onCardViewedRef.current?.(activeCard.cardId);
     }
   }, [activeCard?.cardId, scale, savedScale, tx, ty, savedTx, savedTy]);
 
@@ -161,12 +166,19 @@ export function FullscreenCardViewer({
     return prefetchCardImages(app, neighbors, { scope: 'viewer:cards', priority: 'high' });
   }, [activeIdx, app, app.online, app.networkImageVersion, canNext, canPrev, gallery, hasMultiple]);
 
+  const resetClosing = () => {
+    closingRef.current = false;
+  };
+
   const closeViewer = () => {
     if (closingRef.current) return;
     closingRef.current = true;
+    zoomedSV.value = false;
+    setBarsDisabled(false);
     playSfx('tap');
     presentation.value = withTiming(0, timing('common.settle200'), (finished) => {
       if (finished) runOnJS(onClose)();
+      else runOnJS(resetClosing)();
     });
   };
 
@@ -209,7 +221,6 @@ export function FullscreenCardViewer({
 
   const closeStyle = useAnimatedStyle(() => ({
     opacity: interpolate(scale.value, [1.05, 1.2], [1, 0], Extrapolation.CLAMP),
-    pointerEvents: scale.value > 1.05 ? 'none' : 'auto',
   }));
 
   const presentationStyle = useAnimatedStyle(() => ({
@@ -217,130 +228,177 @@ export function FullscreenCardViewer({
     transform: [{ scale: 0.92 + presentation.value * 0.08 }],
   }));
 
-  const pinch = Gesture.Pinch()
-    .onStart(() => {
-      runOnJS(setPinching)(true);
-    })
-    .onUpdate((e) => {
-      scale.value = Math.min(4, Math.max(1, savedScale.value * e.scale));
-    })
-    .onEnd(() => {
-      runOnJS(setPinching)(false);
-      savedScale.value = scale.value;
-      if (scale.value <= 1.02) {
-        scale.value = withSpring(1);
-        savedScale.value = 1;
-        tx.value = withSpring(0);
-        ty.value = withSpring(0);
-        savedTx.value = 0;
-        savedTy.value = 0;
-      }
-    });
+  const activeIdxRef = useRef(activeIdx);
+  activeIdxRef.current = activeIdx;
+  const stepCardRef = useRef(stepCard);
+  stepCardRef.current = stepCard;
+  const triggerFlipRef = useRef(triggerFlip);
+  triggerFlipRef.current = triggerFlip;
+  const closeViewerRef = useRef(closeViewer);
+  closeViewerRef.current = closeViewer;
+  const callStepTo = useRef((target: number) => {
+    if (target === activeIdxRef.current) return;
+    settle(target);
+    stepCardRef.current(target - activeIdxRef.current);
+  }).current;
+  const callTriggerFlip = useRef(() => {
+    triggerFlipRef.current();
+  }).current;
+  const callCloseViewer = useRef(() => {
+    closeViewerRef.current();
+  }).current;
 
-  const pan = Gesture.Pan()
-    .onStart(() => {
-      savedTx.value = tx.value;
-      savedTy.value = ty.value;
-    })
-    .onUpdate((e) => {
-      if (scale.value > 1.05) {
-        tx.value = savedTx.value + e.translationX;
-        ty.value = savedTy.value + e.translationY;
-      } else if (hasMultiple && Math.abs(e.translationX) > Math.abs(e.translationY)) {
-        tx.value = e.translationX * 0.45;
-        ty.value = 0;
-      } else {
-        ty.value = e.translationY;
-      }
-    })
-    .onEnd((e) => {
-      if (scale.value > 1.05) {
+  const viewerGesture = useMemo(() => {
+    const pinch = Gesture.Pinch()
+      .onStart(() => {
+        runOnJS(setPinching)(true);
+      })
+      .onUpdate((e) => {
+        const nextScale = Math.min(4, Math.max(1, savedScale.value * e.scale));
+        scale.value = nextScale;
+        const nextDisabled = nextScale > 1.05;
+        if (nextDisabled !== zoomedSV.value) {
+          zoomedSV.value = nextDisabled;
+          runOnJS(setBarsDisabled)(nextDisabled);
+        }
+      })
+      .onEnd(() => {
+        runOnJS(setPinching)(false);
+        savedScale.value = scale.value;
+        if (scale.value <= 1.02) {
+          scale.value = withSpring(1);
+          savedScale.value = 1;
+          tx.value = withSpring(0);
+          ty.value = withSpring(0);
+          savedTx.value = 0;
+          savedTy.value = 0;
+          if (zoomedSV.value) {
+            zoomedSV.value = false;
+            runOnJS(setBarsDisabled)(false);
+          }
+        }
+      });
+
+    const pan = Gesture.Pan()
+      .onStart(() => {
         savedTx.value = tx.value;
         savedTy.value = ty.value;
-        return;
-      }
-      if (hasMultiple && Math.abs(e.translationX) > Math.abs(e.translationY)) {
-        if ((e.translationX < -winW / 5 || e.velocityX < -500) && canNext) {
-          runOnJS(stepCard)(1);
-        } else if ((e.translationX > winW / 5 || e.velocityX > 500) && canPrev) {
-          runOnJS(stepCard)(-1);
+      })
+      .onUpdate((e) => {
+        if (scale.value > 1.05) {
+          tx.value = savedTx.value + e.translationX;
+          ty.value = savedTy.value + e.translationY;
+          return;
         }
-        tx.value = withSpring(0);
+        if (dragAxis.value === 0) {
+          dragAxis.value = hasMultiple && Math.abs(e.translationX) > Math.abs(e.translationY) ? 1 : 2;
+          swipeStart.value = position.value;
+        }
+        if (dragAxis.value === 1) position.value = rubberPosition(swipeStart.value - e.translationX / winW, 0, lastIdx);
+        else ty.value = e.translationY;
+      })
+      .onEnd((e) => {
+        if (scale.value > 1.05) {
+          savedTx.value = tx.value;
+          savedTy.value = ty.value;
+          return;
+        }
+        if (dragAxis.value === 1) {
+          const target = swipeTarget(Math.round(swipeStart.value), e.translationX, e.velocityX, winW / 5, 0, lastIdx);
+          position.value = withSpring(target, swipeSpring(-e.velocityX / winW));
+          runOnJS(callStepTo)(target);
+          return;
+        }
+        if (Math.abs(e.translationY) > 120 || Math.abs(e.velocityY) > 850) {
+          runOnJS(callCloseViewer)();
+          return;
+        }
         ty.value = withSpring(0);
-        return;
-      }
-      if (Math.abs(e.translationY) > 120 || Math.abs(e.velocityY) > 850) {
-        runOnJS(closeViewer)();
-        return;
-      }
-      ty.value = withSpring(0);
-      tx.value = withSpring(0);
-    });
+      })
+      .onFinalize((_, ok) => {
+        if (!ok && dragAxis.value === 1) {
+          position.value = withSpring(Math.max(0, Math.min(lastIdx, Math.round(swipeStart.value))), swipeSpring());
+        } else if (!ok && dragAxis.value === 2) ty.value = withSpring(0);
+        dragAxis.value = 0;
+      });
 
-  const longPress = Gesture.LongPress()
-    .minDuration(420)
-    .onStart(() => {
-      runOnJS(triggerFlip)();
-    });
+    const longPress = Gesture.LongPress()
+      .minDuration(420)
+      .onStart(() => {
+        runOnJS(callTriggerFlip)();
+      });
 
-  const tap = Gesture.Tap()
-    .maxDuration(260)
-    .maxDistance(10)
-    .onEnd((event, success) => {
-      if (!success) return;
-      if (scale.value > 1.05) {
-        savedScale.value = 1;
-        savedTx.value = 0;
-        savedTy.value = 0;
-        scale.value = withTiming(1, APP_MOTION.revealSettle);
-        tx.value = withTiming(0, APP_MOTION.revealSettle);
-        ty.value = withTiming(0, APP_MOTION.revealSettle);
-        return;
-      }
-      const h = hit.value;
-      if (
-        event.x >= h.l &&
-        event.x <= h.l + h.w &&
-        event.y >= h.t &&
-        event.y <= h.t + h.h
-      ) {
-        runOnJS(triggerFlip)();
-      } else {
-        runOnJS(closeViewer)();
-      }
-    });
+    const tap = Gesture.Tap()
+      .maxDuration(260)
+      .maxDistance(10)
+      .onEnd((event, success) => {
+        if (!success) return;
+        if (scale.value > 1.05) {
+          savedScale.value = 1;
+          savedTx.value = 0;
+          savedTy.value = 0;
+          scale.value = withTiming(1, APP_MOTION.revealSettle);
+          tx.value = withTiming(0, APP_MOTION.revealSettle);
+          ty.value = withTiming(0, APP_MOTION.revealSettle);
+          if (zoomedSV.value) {
+            zoomedSV.value = false;
+            runOnJS(setBarsDisabled)(false);
+          }
+          return;
+        }
+        const h = hit.value;
+        if (
+          event.x >= h.l &&
+          event.x <= h.l + h.w &&
+          event.y >= h.t &&
+          event.y <= h.t + h.h
+        ) {
+          runOnJS(callTriggerFlip)();
+        } else {
+          runOnJS(callCloseViewer)();
+        }
+      });
+
+    return Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(longPress, tap));
+  }, [
+    dragAxis,
+    hasMultiple,
+    hit,
+    lastIdx,
+    position,
+    swipeStart,
+    savedScale,
+    savedTx,
+    savedTy,
+    scale,
+    tx,
+    ty,
+    winW,
+    zoomedSV,
+    callCloseViewer,
+    callStepTo,
+    callTriggerFlip,
+  ]);
 
   const imgStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
   }));
 
-  const frontFlipStyle = useAnimatedStyle(() => {
-    const rot = interpolate(flipVal.value, [0, 1], [0, 180]);
-    return {
-      opacity: flipVal.value < 0.5 ? 1 : 0,
-      zIndex: flipVal.value < 0.5 ? 2 : 1,
-      transform: [{ perspective: 1400 }, { rotateY: `${rot}deg` }],
-      backfaceVisibility: 'hidden',
-    };
-  });
-
-  const backFlipStyle = useAnimatedStyle(() => {
-    const rot = interpolate(flipVal.value, [0, 1], [180, 360]);
-    return {
-      opacity: flipVal.value >= 0.5 ? 1 : 0,
-      zIndex: flipVal.value >= 0.5 ? 2 : 1,
-      transform: [{ perspective: 1400 }, { rotateY: `${rot}deg` }],
-      backfaceVisibility: 'hidden',
-    };
-  });
+  // 卡片排在一条长带上，只移动长带：换卡时各张原地不动
+  const stripStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -position.value * winW }],
+  }));
 
   const topOffset = Math.max(32, insets.top + 16);
   const bottomOffset = Math.max(28, insets.bottom + 18);
-  const ratio = activeCard ? (cardFrontAspectRatio(activeCard) ?? 1.5) : 1.5;
   const maxStageW = Math.max(200, winW - 48);
   const maxStageH = Math.max(200, winH - (topOffset + 38 + 12) - (bottomOffset + 40 + 12));
-  const cardW = Math.round(Math.min(maxStageW, maxStageH * ratio));
-  const cardH = Math.round(cardW / ratio);
+  const fit = (c: ClueCard, back: boolean) => {
+    const r = cardFaceAspectRatio(c, back);
+    const w = Math.round(Math.min(maxStageW, maxStageH * r));
+    return { w, h: Math.round(w / r) };
+  };
+  const { w: cardW, h: cardH } = activeCard ? fit(activeCard, showBack) : { w: 0, h: 0 };
 
   useEffect(() => {
     hit.value = {
@@ -353,11 +411,6 @@ export function FullscreenCardViewer({
 
   if (!activeCard) return null;
 
-  const isSingleSidePrivacyCover = !isCardFaceVisible(activeCard, showBack);
-  const frontSrc = resolveImageSource(cardImageSource(app, activeCard.cardId, 'front'));
-  const backSrc = activeCard.hasBack
-    ? resolveImageSource(cardImageSource(app, activeCard.cardId, 'back'))
-    : null;
   const activeSeen = app.cardView(activeCard.cardId).seen;
   const activeCardLabel = formatCardDisplayTitle(activeCard);
 
@@ -370,7 +423,7 @@ export function FullscreenCardViewer({
       : '翻面';
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible
       transparent
       animationType="none"
@@ -403,65 +456,42 @@ export function FullscreenCardViewer({
           }}
         >
 
-          <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(longPress, tap))}>
-            <View style={styles.viewerStage}>
-              <Animated.View style={imgStyle}>
-              {isSingleSidePrivacyCover ? (
-                <View style={{ width: cardW, height: cardH, borderRadius: clueCardBorderRadius(cardW), overflow: 'hidden' }}>
-                  <SingleSideCardCover card={activeCard} />
-                </View>
-              ) : (
-                <View style={{ width: cardW, height: cardH, position: 'relative' }}>
-                  <Animated.View
-                    style={[
-                      styles.faceBox,
-                      { borderRadius: clueCardBorderRadius(cardW) },
-                      Platform.OS === 'web'
-                        ? ({
-                            boxShadow: `0 36px 80px -28px ${designAlpha(APP_COLORS.black, 0.85)}`,
-                          } as unknown as Record<string, unknown>)
-                        : null,
-                      frontFlipStyle,
-                    ]}
-                  >
-                    {frontSrc ? (
-                      <NightFilterImage
-                        source={frontSrc}
-                        nightMode={app.night}
-                        contentFit="contain"
-                        style={StyleSheet.absoluteFill}
-                      />
-                    ) : (
-                      <AbstractClueFace card={activeCard} back={false} fullscreen />
-                    )}
-                  </Animated.View>
-                  <Animated.View
-                    style={[
-                      styles.faceBox,
-                      { borderRadius: clueCardBorderRadius(cardW) },
-                      Platform.OS === 'web'
-                        ? ({
-                            boxShadow: `0 36px 80px -28px ${designAlpha(APP_COLORS.black, 0.85)}`,
-                          } as unknown as Record<string, unknown>)
-                        : null,
-                      backFlipStyle,
-                    ]}
-                  >
-                    {!activeCard.hasBack ? (
-                      <AbstractClueFace card={activeCard} back singleSideBack />
-                    ) : backSrc ? (
-                      <NightFilterImage
-                        source={backSrc}
-                        nightMode={app.night}
-                        contentFit="contain"
-                        style={StyleSheet.absoluteFill}
-                      />
-                    ) : (
-                      <AbstractClueFace card={activeCard} back />
-                    )}
-                  </Animated.View>
-                </View>
-              )}
+          <GestureDetector gesture={viewerGesture}>
+            <View style={styles.viewerStage} collapsable={false}>
+              <Animated.View style={[styles.strip, { width: gallery.length * winW }, stripStyle]}>
+                {[activeIdx - 1, activeIdx, activeIdx + 1].map((i) => {
+                  const c = gallery[i];
+                  if (!c) return null;
+                  const current = i === activeIdx;
+                  const side = sideOverrides?.get(c.cardId);
+                  const back = current ? showBack : side ? side === 'back' : app.cardView(c.cardId).showBack;
+                  const size = fit(c, back);
+                  return (
+                    <View
+                      key={c.cardId}
+                      pointerEvents={current ? 'auto' : 'none'}
+                      style={[styles.stripCell, { left: i * winW, width: winW }]}
+                      accessibilityElementsHidden={!current}
+                      importantForAccessibility={current ? 'auto' : 'no-hide-descendants'}
+                    >
+                      <Animated.View style={current ? imgStyle : null}>
+                        <ViewerCard
+                          card={c}
+                          width={size.w}
+                          height={size.h}
+                          showBack={back}
+                          presentation={presentation}
+                          position={position}
+                          slot={i}
+                          onPresented={current ? onCardViewed : undefined}
+                          flipTarget={current ? flipTarget : c.hasBack && back ? 1 : 0}
+                          seen={app.cardView(c.cardId).seen && !freshCardIds?.has(c.cardId)}
+                          seenTestID={current ? 'viewer-seen-mark' : undefined}
+                        />
+                      </Animated.View>
+                    </View>
+                  );
+                })}
               </Animated.View>
 
               {pinching ? (
@@ -483,11 +513,14 @@ export function FullscreenCardViewer({
             </View>
           </GestureDetector>
 
-          <Animated.View style={[styles.topBar, { top: topOffset }, closeStyle]}>
+          <Animated.View
+            pointerEvents={barsDisabled ? 'none' : 'box-none'}
+            style={[styles.topBar, { top: topOffset }, closeStyle]}
+          >
             <View style={styles.topLeft}>
               <GlassSurface borderRadius={19} style={styles.titlePill}>
                 <Text style={[styles.titleText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
-                  {activeCardLabel}
+                  {activeCardLabel}　编号 {activeCard.sourceOrder}
                 </Text>
               </GlassSurface>
             </View>
@@ -533,7 +566,10 @@ export function FullscreenCardViewer({
             </View>
           </Animated.View>
 
-          <Animated.View style={[styles.bottomBar, { bottom: bottomOffset }, closeStyle]}>
+          <Animated.View
+            pointerEvents={barsDisabled ? 'none' : 'box-none'}
+            style={[styles.bottomBar, { bottom: bottomOffset }, closeStyle]}
+          >
             <Pressable
               testID="viewer-seen-btn"
               accessibilityRole="button"
@@ -545,19 +581,35 @@ export function FullscreenCardViewer({
                 void app.toggleCardSeen(activeCard.cardId);
               }}
             >
-              <GlassSurface borderRadius={20} style={styles.seenBtn}>
-                <Text
-                  style={[
-                    styles.seenText,
-                    {
-                      color: activeSeen ? palette.brass : palette.ink,
-                      fontFamily: FONT.sans,
-                    },
-                  ]}
-                >
-                  {activeSeen ? '取消已看过' : '标为已看过'}
-                </Text>
-              </GlassSurface>
+              {activeSeen ? (
+                <View style={[styles.seenBtn, styles.seenBtnActive, { backgroundColor: palette.brass }]}>
+                  <Text
+                    style={[
+                      styles.seenText,
+                      {
+                        color: palette.on,
+                        fontFamily: FONT.sans,
+                      },
+                    ]}
+                  >
+                    取消已看过
+                  </Text>
+                </View>
+              ) : (
+                <GlassSurface borderRadius={20} style={styles.seenBtn}>
+                  <Text
+                    style={[
+                      styles.seenText,
+                      {
+                        color: palette.ink,
+                        fontFamily: FONT.sans,
+                      },
+                    ]}
+                  >
+                    标为已看过
+                  </Text>
+                </GlassSurface>
+              )}
             </Pressable>
           </Animated.View>
         </Animated.View>
@@ -566,7 +618,80 @@ export function FullscreenCardViewer({
   );
 }
 
+function ViewerCard({ card, width, height, showBack, flipTarget, seen, seenTestID, onPresented, presentation, position, slot }: {
+  presentation: SharedValue<number>;
+  position: SharedValue<number>;
+  slot: number;
+  onPresented?: (id: string) => void;
+  card: ClueCard;
+  width: number;
+  height: number;
+  showBack: boolean;
+  flipTarget: number;
+  seen: boolean;
+  seenTestID?: string;
+}) {
+  const app = useAppState();
+  const flipVal = useSharedValue(flipTarget);
+  useEffect(() => {
+    flipVal.value = withTiming(flipTarget, APP_MOTION.flipSettle);
+  }, [flipTarget, flipVal]);
+  const faceEvents = usePresentedCard(
+    card.cardId, !!onPresented && showBack && (card.hasBack || flipTarget === 0),
+    onPresented, presentation, flipVal, card.hasBack ? 1 : 0, position, slot,
+  );
+  const frontFlipStyle = useAnimatedStyle(() => ({
+    opacity: flipVal.value < 0.5 ? 1 : 0,
+    zIndex: flipVal.value < 0.5 ? 2 : 1,
+    transform: [{ perspective: 1400 }, { rotateY: `${interpolate(flipVal.value, [0, 1], [0, 180])}deg` }],
+    backfaceVisibility: 'hidden',
+  }));
+  const backFlipStyle = useAnimatedStyle(() => ({
+    opacity: flipVal.value >= 0.5 ? 1 : 0,
+    zIndex: flipVal.value >= 0.5 ? 2 : 1,
+    transform: [{ perspective: 1400 }, { rotateY: `${interpolate(flipVal.value, [0, 1], [180, 360])}deg` }],
+    backfaceVisibility: 'hidden',
+  }));
+  const radius = clueCardBorderRadius(width);
+  const box = [
+    styles.faceBox,
+    { borderRadius: radius },
+    Platform.OS === 'web'
+      ? ({ boxShadow: `0 36px 80px -28px ${designAlpha(APP_COLORS.black, 0.85)}` } as unknown as Record<string, unknown>)
+      : null,
+  ];
+  const face = (side: 'front' | 'back') => {
+    const source = resolveImageSource(cardImageSource(app, card.cardId, side));
+    return source ? (
+      <NightFilterImage source={source} {...(side === (card.hasBack ? 'back' : 'front') ? faceEvents : {})} nightMode={app.night} contentFit="contain" style={StyleSheet.absoluteFill} />
+    ) : side === 'front' ? (
+      <AbstractClueFace card={card} back={false} fullscreen />
+    ) : (
+      <AbstractClueFace card={card} back />
+    );
+  };
+  return (
+    <View style={{ width, height, position: 'relative' }}>
+      {!isCardFaceVisible(card, showBack) ? (
+        <View style={{ width, height, borderRadius: radius, overflow: 'hidden' }}>
+          <SingleSideCardCover card={card} />
+        </View>
+      ) : (
+        <View style={{ width, height, position: 'relative' }}>
+          <Animated.View style={[...box, frontFlipStyle]}>{face('front')}</Animated.View>
+          <Animated.View style={[...box, backFlipStyle]}>
+            {card.hasBack ? face('back') : <AbstractClueFace card={card} back singleSideBack />}
+          </Animated.View>
+        </View>
+      )}
+      <ClueSeenMark variant="wall" visible={seen} testID={seenTestID} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  strip: { position: 'absolute', left: 0, top: 0, bottom: 0 },
+  stripCell: { position: 'absolute', top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   modalRoot: {
     flex: 1,
   },
@@ -670,6 +795,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  seenBtnActive: {
+    borderRadius: 20,
   },
   seenText: {
     fontSize: 14,

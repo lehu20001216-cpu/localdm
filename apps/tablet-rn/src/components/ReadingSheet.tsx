@@ -1,12 +1,13 @@
 import { Image } from 'expo-image';
 import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from './AppIcon';
 import { GlassModal } from './GlassModal';
 import { GlassSurface } from './GlassSurface';
 import { SegmentedControl } from './SegmentedControl';
 import { useAppState } from '../data/AppStateContext';
-import type { GlassStylePref, TalkMode, ThemeModePref } from '../data/models';
+import type { GlassStylePref, ThemeModePref } from '../data/models';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
@@ -33,6 +34,7 @@ export function ReadingSheet({
 }) {
   const app = useAppState();
   const palette = useTheme();
+  const insets = useSafeAreaInsets();
   const [moreOpen, setMoreOpen] = useState(false);
 
   const totalOffline = app.readerCache.total;
@@ -46,7 +48,7 @@ export function ReadingSheet({
       variant="sheet"
       sheetMaxWidth={920}
       transparentDim
-      sheetInnerStyle={{ paddingHorizontal: 28, paddingTop: 16, paddingBottom: 18 }}
+      sheetInnerStyle={{ paddingHorizontal: 28, paddingTop: 16, paddingBottom: 18 + insets.bottom }}
       handleStyle={{ width: 44, height: 4, marginBottom: 10 }}
     >
       <View style={styles.shead}>
@@ -147,7 +149,7 @@ export function ReadingSheet({
             onPress={() => setMoreOpen((v) => !v)}
             style={[styles.moreToggle, { borderTopColor: palette.inkFaint }]}
           >
-            <Text style={[styles.keySub, { color: palette.ink3 }]}>
+            <Text style={[styles.moreToggleText, { color: palette.ink2 }]}>
               {moreOpen ? '收起平板设备与离线管理' : '展开平板设备与离线管理'}
             </Text>
           </Pressable>
@@ -168,20 +170,6 @@ export function ReadingSheet({
                 ]}
                 value={app.glassStyle}
                 onChange={(v) => app.setGlassStyle(v)}
-              />
-            </View>
-
-            <View style={[styles.row, { borderTopColor: palette.line }]}>
-              <View style={styles.keyCol}>
-                <Text style={[styles.keyText, { color: palette.ink }]}>说话方式</Text>
-              </View>
-              <SegmentedControl<TalkMode>
-                options={[
-                  { value: 'hold', label: '按住说话' },
-                  { value: 'tap', label: '点按开关' },
-                ]}
-                value={app.talkMode}
-                onChange={(v) => app.setTalkMode(v)}
               />
             </View>
 
@@ -342,9 +330,13 @@ const styles = StyleSheet.create({
   },
   moreToggle: {
     borderTopWidth: 1,
-    paddingTop: 10,
-    paddingBottom: 2,
+    minHeight: 44,
+    justifyContent: 'center',
     alignItems: 'center',
+  },
+  moreToggleText: {
+    fontSize: 12,
+    textAlign: 'center',
   },
   row: {
     flexDirection: 'row',

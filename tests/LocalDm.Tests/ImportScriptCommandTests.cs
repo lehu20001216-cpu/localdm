@@ -37,7 +37,7 @@ public sealed class ImportScriptCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Rebuild_moves_the_old_package_and_its_sessions_aside_and_keeps_the_recipient()
+    public async Task P2_Rebuild_moves_the_old_package_and_its_sessions_aside_and_keeps_the_recipient()
     {
         var ct = TestContext.Current.CancellationToken;
         var (story, flowPath, extractor, old) = await SeedOldPackageAsync();

@@ -153,6 +153,7 @@ public sealed class SettingsStore
             LastSelectedPackageId = dto.LastSelectedPackageId,
             HostAutonomyMode = dto.HostAutonomyMode ?? LocalDm.Core.Game.HostAutonomyMode.Assisted,
             ProactiveSpeechEnabled = dto.ProactiveSpeechEnabled ?? false,
+            TabletMentionOnly = dto.TabletMentionOnly ?? true,
         };
     }
 
@@ -230,6 +231,7 @@ public sealed class SettingsStore
         LastSelectedPackageId = settings.LastSelectedPackageId,
         HostAutonomyMode = settings.HostAutonomyMode,
         ProactiveSpeechEnabled = settings.ProactiveSpeechEnabled,
+        TabletMentionOnly = settings.TabletMentionOnly,
     };
 
     private static string Serialize(ToolSettings settings)
@@ -362,6 +364,9 @@ public sealed class SettingsStore
 
         /// <summary>可空：旧设置文件没有这一项时默认关闭。</summary>
         public bool? ProactiveSpeechEnabled { get; set; }
+
+        /// <summary>可空：旧设置文件没有这一项时默认开启（仅在被 @ 时回应平板对话）。</summary>
+        public bool? TabletMentionOnly { get; set; }
     }
 }
 

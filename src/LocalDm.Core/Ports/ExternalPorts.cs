@@ -101,6 +101,15 @@ public interface ITtsService
     /// <summary>当前是否在播音。</summary>
     bool IsSpeaking { get; }
 
+    /// <summary>当前朗读是否处于暂停状态（与背景音乐暂停独立）。</summary>
+    bool IsSpeechPaused => false;
+
+    /// <summary>暂停当前朗读；未在朗读时无操作。</summary>
+    void PauseSpeech() { }
+
+    /// <summary>继续已暂停的朗读。</summary>
+    void ResumeSpeech() { }
+
     /// <summary>开启一次流式按句播音会话；默认回退为逐句排队调用 <see cref="SpeakAsync"/>。</summary>
     ITtsStreamSession BeginStream(string? voiceId) => new FallbackTtsStreamSession(this, voiceId);
 

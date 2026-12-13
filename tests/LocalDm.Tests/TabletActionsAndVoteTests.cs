@@ -306,7 +306,7 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
-    public async Task Administration_requires_admin_and_dispatches_confirmed_actions()
+    public async Task A2_Administration_requires_admin_and_dispatches_confirmed_actions()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-admin-" + Guid.NewGuid().ToString("N"));
@@ -631,7 +631,7 @@ public sealed class TabletActionsAndVoteTests
     }
 
     [Fact]
-    public async Task Flow_and_independent_vote_collect_one_ballot_per_role_and_auto_submit_when_all_voted()
+    public async Task A3_Flow_and_independent_vote_collect_one_ballot_per_role_and_auto_submit_when_all_voted()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-vote-" + Guid.NewGuid().ToString("N"));

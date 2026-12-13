@@ -79,6 +79,9 @@ public static class PublicIntroService
                 Status = PublicIntroStatus.Confirmed,
                 Description = extracted.Description,
                 ImageAssetId = imageAssetId,
+                SeatFrame = imageAssetId is not null && extracted.SeatFrame is { } frame &&
+                    frame.TryPixels(assets[imageAssetId].PixelWidth ?? 0, assets[imageAssetId].PixelHeight ?? 0, out _)
+                    ? frame : null,
                 Sources = extracted.Sources,
             };
         }
@@ -204,6 +207,7 @@ public static class PublicIntroService
             Status = PublicIntroStatus.Confirmed,
             Description = trimmed,
             ImageAssetId = clearImage ? null : existing?.ImageAssetId,
+            SeatFrame = clearImage ? null : existing?.SeatFrame,
             Sources = existing?.Sources,
         };
 
@@ -415,6 +419,24 @@ public static class PublicIntroService
         {
             return null;
         }
+    }
+
+    public static byte[]? SeatThumbnail(byte[] bytes, SeatFrame frame)
+    {
+        using var input = new MemoryStream(bytes, writable: false);
+        var original = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+        if (!frame.TryPixels(original.PixelWidth, original.PixelHeight, out var box)) return null;
+        BitmapSource portrait = new CroppedBitmap(original, new System.Windows.Int32Rect(box.X, box.Y, box.Width, box.Height));
+        if (box.Width > 512)
+        {
+            var ratio = 512d / box.Width;
+            portrait = new TransformedBitmap(portrait, new ScaleTransform(ratio, ratio));
+        }
+        using var output = new MemoryStream();
+        var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+        encoder.Frames.Add(BitmapFrame.Create(portrait));
+        encoder.Save(output);
+        return output.ToArray();
     }
 
     private static byte[] EncodeThumbnailJpeg(byte[] imageBytes, int maxDimension)

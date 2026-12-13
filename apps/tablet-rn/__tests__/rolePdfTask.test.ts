@@ -20,9 +20,11 @@ function setup() {
   let pageGate: Promise<HttpResponseLike> | null = null;
   const pageEntered = deferred<void>();
   const requests: string[] = [];
+  let serverOpened = 2;
   const api = new TabletApi('http://pc/', 'device', async (url) => {
     const u = new URL(url);
     requests.push(url);
+    if (u.pathname === '/tablet/role/book') return response({ roleId: meta.roleId, openedPages: serverOpened });
     if (u.searchParams.get('generation') !== String(meta.generation) ||
         (u.searchParams.has('instanceId') && u.searchParams.get('instanceId') !== meta.instanceId) ||
         (u.searchParams.has('claimEpoch') && u.searchParams.get('claimEpoch') !== String(meta.claimEpoch))) {
@@ -43,11 +45,64 @@ function setup() {
   const discard = jest.fn((_uri: string) => {});
   const ops = { encode: (buffer: ArrayBufferLike) => Array.from(new Uint8Array(buffer)).join(','), prepare, publish, discard };
   return { app, meta, pages, pageEntered, requests, ops, prepare, publish, discard,
+    setServerOpened: (opened: number) => { serverOpened = opened; },
     blockPage: (promise: Promise<HttpResponseLike>) => { pageGate = promise; } };
 }
 
 describe('F-006 角色本全页 PDF 导出身份', () => {
-  test('正常导出全部三页，包含所有未拆封页', async () => {
+  test('显式分享本机批注只取已拆页，不读写原稿缓存，分享后清理临时文件', async () => {
+    const f = setup();
+    f.app.openedPages = 2;
+    const findCached = jest.fn(async () => 'file:///original.pdf');
+    const saveCached = jest.fn(async () => 'file:///cached.pdf');
+    const app = { ...f.app, readerManifest: { items: [1, 2, 3].map(n => ({
+      path: '/tablet/role/source/' + n, version: 'v1',
+    })) } };
+    const annotate = jest.fn(async (n: number) => ({ base64: 'ink' + n, contentType: 'image/png' }));
+    const progress = jest.fn();
+    const result = await runRolePdfExport(app, { ...f.ops, annotate, findCached, saveCached, onProgress: progress });
+    expect(result.ok).toBe(true);
+    expect(result.uri).toBeUndefined();
+    expect(f.pages).toEqual([1, 2]);
+    expect(progress).toHaveBeenLastCalledWith({ page: 2, total: 2 });
+    expect(findCached).not.toHaveBeenCalled();
+    expect(saveCached).not.toHaveBeenCalled();
+    expect(f.prepare).toHaveBeenCalledWith('合成角色-本机批注.pdf', [
+      { base64: 'ink1', contentType: 'image/png' }, { base64: 'ink2', contentType: 'image/png' },
+    ]);
+    expect(f.publish).toHaveBeenCalledWith('file:///task.pdf');
+    expect(f.discard).toHaveBeenCalledWith('file:///task.pdf');
+    f.app.api.close();
+  });
+
+  test('批注分享拒绝未拆页与中途失权，绝不降级成分享原稿', async () => {
+    const f = setup();
+    const annotate = jest.fn(async () => {
+      f.app.openedPages = 0;
+      return { base64: 'ink', contentType: 'image/png' };
+    });
+    expect((await runRolePdfExport(f.app, { ...f.ops, annotate })).ok).toBe(false);
+    expect(f.pages).toEqual([]);
+    f.app.openedPages = 2;
+    expect((await runRolePdfExport(f.app, { ...f.ops, annotate })).ok).toBe(false);
+    expect(f.pages).toEqual([1]);
+    expect(f.publish).not.toHaveBeenCalled();
+    expect(f.prepare).not.toHaveBeenCalled();
+    f.app.api.close();
+  });
+
+  test('批注分享不信任落后的本地页数，电脑端拆封数不足时取图前停止', async () => {
+    const f = setup();
+    f.app.openedPages = 2;
+    f.setServerOpened(1);
+    const annotate = jest.fn(async () => ({ base64: 'ink', contentType: 'image/png' }));
+    expect((await runRolePdfExport(f.app, { ...f.ops, annotate })).ok).toBe(false);
+    expect(f.pages).toEqual([]);
+    expect(f.publish).not.toHaveBeenCalled();
+    f.app.api.close();
+  });
+
+  test('R2 正常导出全部三页，包含所有未拆封页', async () => {
     const f = setup();
     expect((await runRolePdfExport(f.app, f.ops)).ok).toBe(true);
     expect(f.pages).toEqual([1, 2, 3]);

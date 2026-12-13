@@ -74,3 +74,12 @@ describe('生产宿主快照契约',()=>{
     }finally{adapter.dispose()}
   })
 })
+
+it('只接受白名单座位字段及缩略图摘要',()=>{
+  const seat = {roleId:'r2',name:'乙',image:'a'.repeat(64),joined:false,holding:true,device:null,admin:false,online:false}
+  const tablet = {running:true,summary:'0 / 1',status:'',error:null,localUrl:'',joinedRoles:[],addresses:[],
+    selectedAddress:null,roles:[],grantStatus:'',seats:[seat]}
+  expect(isShellSnapshot({...snapshot,tablet})).toBe(true)
+  expect(isShellSnapshot({...snapshot,tablet:{...tablet,seats:[{...seat,image:'file:///secret'}]}})).toBe(false)
+  expect(isShellSnapshot({...snapshot,tablet:{...tablet,seats:[{...seat,roleBook:'secret'}]}})).toBe(false)
+})

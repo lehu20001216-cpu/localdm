@@ -17,6 +17,10 @@ public interface IEpistemicLedgerWriter
         CancellationToken cancellationToken);
 
     Task<bool> RecordCardInspectedByRoleAsync(
+        string sessionId, string roleId, string cardId, DateTimeOffset? firstSeenAt, CancellationToken cancellationToken) =>
+        RecordCardInspectedByRoleAsync(sessionId, roleId, cardId, cancellationToken);
+
+    Task<bool> RecordCardInspectedByRoleAsync(
         string sessionId,
         string roleId,
         string cardId,

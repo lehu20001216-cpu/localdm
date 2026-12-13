@@ -523,6 +523,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                         PubliclyOpenedCardIds = openedCards,
                         PublicCardVersionsById = cardVersions,
                         CardInspectedByRole = inspectedByRole,
+                        CardFirstInspectedAtByRole = MergeInspectionTimes(currentLedger, ledgerToPersist),
                     };
                 }
             }
@@ -2128,6 +2129,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             PublicCardVersionsById = raw.PublicCardVersionsById ?? ImmutableDictionary.Create<string, long>(StringComparer.Ordinal),
             RoleBookProgressByRole = raw.RoleBookProgressByRole ?? ImmutableDictionary.Create<string, int>(StringComparer.Ordinal),
             CardInspectedByRole = inspected,
+            CardFirstInspectedAtByRole = raw.CardFirstInspectedAtByRole ?? EpistemicLedger.Empty.CardFirstInspectedAtByRole,
             DeclaredFacts = raw.DeclaredFacts.IsDefault ? ImmutableArray<string>.Empty : raw.DeclaredFacts,
         };
     }
@@ -2164,6 +2166,24 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
 
         return builder.ToImmutable();
+    }
+
+    private static ImmutableDictionary<string, ImmutableDictionary<string, DateTimeOffset>> MergeInspectionTimes(
+        EpistemicLedger current, EpistemicLedger incoming)
+    {
+        var merged = current.CardFirstInspectedAtByRole;
+        foreach (var (roleId, times) in incoming.CardFirstInspectedAtByRole)
+        {
+            if (times is null || !incoming.CardInspectedByRole.TryGetValue(roleId, out var inspected)) continue;
+            var roleTimes = merged.GetValueOrDefault(roleId) ?? ImmutableDictionary<string, DateTimeOffset>.Empty;
+            foreach (var (card, timestamp) in times)
+            {
+                if (inspected.Contains(card) && (!roleTimes.TryGetValue(card, out var previous) || timestamp < previous))
+                    roleTimes = roleTimes.SetItem(card, timestamp);
+            }
+            merged = merged.SetItem(roleId, roleTimes);
+        }
+        return merged;
     }
 
     private static ImmutableDictionary<string, ImmutableHashSet<string>> MergeInspectedCards(

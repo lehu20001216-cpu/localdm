@@ -171,6 +171,18 @@ public sealed class AppComposition : IDisposable
                 {
                     LocalDm.Core.Diagnostics.RunLog.Write("Settings", "保存主动说话开关失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.Message)));
                 }
+            },
+            tabletMentionOnly =>
+            {
+                try
+                {
+                    var current = Settings.Load();
+                    Settings.Save(current with { TabletMentionOnly = tabletMentionOnly });
+                }
+                catch (Exception ex)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Settings", "保存平板 @主持人 开关失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.Message)));
+                }
             });
         var library = new LibraryViewModel(Path.Combine(_context.DataRoot, "packages"));
         _host = host;
@@ -257,7 +269,7 @@ public sealed class AppComposition : IDisposable
             {
                 // 和换剧本走同一把锁：平板先回等待页、清掉认领，再按新局重开。
                 var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
-                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package));
+                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package), restart: true);
             }
             catch (Exception ex)
             {
@@ -297,6 +309,7 @@ public sealed class AppComposition : IDisposable
             host.RefreshVoices();
             host.ApplySettingsVoice(saved.VoiceId);
             host.ApplySettingsProactiveSpeechEnabled(saved.ProactiveSpeechEnabled);
+            host.ApplySettingsTabletMentionOnly(saved.TabletMentionOnly);
             _dictation?.Configure(ToDictationOptions(saved));
             ApplyUiSettings?.Invoke(saved);
         };
@@ -318,13 +331,13 @@ public sealed class AppComposition : IDisposable
             async package =>
             {
                 var row = library.AllPackages.FirstOrDefault(p => p.PackageId == package.PackageId);
-                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package));
+                await tablet.SetPackageAsync(package, row?.FilePath, () => host.RestartPackageAsync(package), restart: true);
             })
         {
             Host = host,
             EndSession = async () =>
             {
-                await tablet.SetPackageAsync(null, null, host.EndSessionAsync);
+                await tablet.SetPackageAsync(null, null, host.EndSessionAsync, endedSessionId: host.Session.Session?.SessionId);
                 shell.ShowLibraryCommand.Execute(null);
             }
         };

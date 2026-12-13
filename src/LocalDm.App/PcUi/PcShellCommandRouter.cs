@@ -54,7 +54,8 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     string? SpeakingMessageId = null,
     IReadOnlyList<string>? HintTopics = null,
     IReadOnlyList<PcCheckpointItem>? CheckpointItems = null,
-    bool ProactiveSpeechEnabled = false);
+    bool ProactiveSpeechEnabled = false,
+    bool TabletMentionOnly = true);
 public sealed record PcHostFlowState(
     IReadOnlyList<string> BackfillableMaterialIds,
     bool CheckpointGateBlocked,
@@ -92,11 +93,25 @@ public sealed record PcWizardState(string Step, string Label, bool FolderSelecte
 public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletDevice(string Id, string Label, string RoleName, bool Admin, bool Online);
+public sealed record PcSeat(string RoleId, string Name, string? Image, bool Joined, bool Holding,
+    bool Online, string? Device, bool Admin);
+public static class PcSeats
+{
+    public static PcSeat[] Project(IReadOnlyList<TabletRole> roles, IReadOnlyList<string> claimed,
+        IReadOnlyList<string> held, IReadOnlyList<LocalDm.Tablet.TabletSpikeState.ConnectedDevice> devices)
+        => roles.Select(role =>
+        {
+            var joined = claimed.Contains(role.RoleId);
+            var device = joined ? devices.FirstOrDefault(d => d.RoleId == role.RoleId) : null;
+            return new PcSeat(role.RoleId, role.DisplayName, role.SeatImage, joined,
+                !joined && held.Contains(role.RoleId), device?.Online == true, device?.Label, device?.IsAdmin == true);
+        }).ToArray();
+}
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
     IReadOnlyList<string>? FloorQueue = null, int AdminCount = 0, string? QrCodeDataUrl = null,
-    IReadOnlyList<PcTabletDevice>? Devices = null);
+    IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -107,6 +122,8 @@ public sealed record PcCommandReceipt(bool Accepted, string Command);
 public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = null,
     Func<PcRequest, bool>? windowCommands = null, WindowsUpdateCheckEntry? updateCheckEntry = null)
 {
+    internal byte[]? SeatImage(string key) => shell.Library.Tablet?.SeatImage(key);
+
     private static readonly HttpClient UpdateHttpClient = new(new HttpClientHandler { AllowAutoRedirect = false });
     private readonly WindowsUpdateCheckEntry _updateCheckEntry = updateCheckEntry ??
         new WindowsUpdateCheckEntry(UpdateHttpClient, null, null);
@@ -121,6 +138,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var setup = shell.Setup;
         var wizard = shell.Import;
         var tablet = shell.Library.Tablet;
+        var seats = tablet?.CurrentSeatState;
         var currentSession = session.Session;
         var sessionLabel = currentSession is null || currentSession.State == SessionState.Prepared
             ? string.Empty
@@ -235,7 +253,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.SpeakingMessageId,
                 host.HintTopics,
                 host.CheckpointItems.Select(c => new PcCheckpointItem(c.Index, c.Label, c.Solved)).ToArray(),
-                host.ProactiveSpeechEnabled),
+                host.ProactiveSpeechEnabled,
+                host.TabletMentionOnly),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -254,7 +273,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
                     new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
                 tablet.PrivateGrantStatus, tablet.FloorQueue, tablet.AdminCount, tablet.QrCodeDataUrl,
-                tablet.ConnectedDevices.Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online)).ToArray()));
+                tablet.ConnectedDevices.Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online)).ToArray(),
+                PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
+                    seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? [])));
     }
 
     /// <summary>返回向后兼容的混合控流补充快照（供 host.flow-state 查询）。</summary>
@@ -317,6 +338,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostRequestHint => RequestHint(request.Text),
             PcCommand.HostSetCheckpoint => SetCheckpoint(request.CheckpointUpdate),
             PcCommand.HostSetProactive => SetProactive(request.ProactiveEnabled),
+            PcCommand.HostSetMentionOnly => SetMentionOnly(request.MentionOnly),
             PcCommand.HostOpening => Run(host.OpeningSpeechCommand, host.ShowOpeningSpeech),
             PcCommand.HostToggleBgm => host.ToggleBgmMute(),
             PcCommand.HostToggleBgmPlay => host.ToggleBgmPlayPause(),
@@ -544,6 +566,17 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         }
 
         shell.Host.ProactiveSpeechEnabled = enabled.Value;
+        return true;
+    }
+
+    private bool SetMentionOnly(bool? enabled)
+    {
+        if (enabled is null)
+        {
+            return false;
+        }
+
+        shell.Host.TabletMentionOnly = enabled.Value;
         return true;
     }
 

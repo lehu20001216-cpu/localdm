@@ -22,6 +22,12 @@ internal static class ReplayProbe
         var asks = Values(args, "--ask");
         var thens = Values(args, "--then");
         var runs = int.TryParse(Value(args, "--runs"), out var n) && n > 0 ? n : 1;
+        if (args.Contains("--offline-check", StringComparer.Ordinal))
+        {
+            // This path has neither a model gateway nor a writable session store.
+            return OfflineReplay.Run(dataRoot, sessionId, Value(args, "--package"),
+                Value(args, "--phase"), Value(args, "--card"), Value(args, "--from"), Value(args, "--to"), runs);
+        }
         if (sessionId is null || asks.Length == 0)
         {
             Console.WriteLine("用法：--replay --session 会话ID --ask \"环节ID|玩家原话\" [--model 模型]");

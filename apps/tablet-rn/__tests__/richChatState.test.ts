@@ -214,7 +214,7 @@ describe('Rich Chat Blocks 数据契约、SSE 与 AppState 状态', () => {
     state.dispose();
   });
 
-  test('inspectCard 实现幂等去重上报、失败静默降级、demo 跳过与换角色重置', async () => {
+  test('inspectCard 失败保留首次时间、同局去重、demo 跳过与角色隔离', async () => {
     let failNext = false;
     const inspectCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
     const fetchImpl: FetchLike = async (input, init) => {
@@ -223,7 +223,8 @@ describe('Rich Chat Blocks 数据契约、SSE 与 AppState 状态', () => {
         if (failNext) throw new Error('network down');
         const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
         inspectCalls.push({ path: url.pathname, body });
-        return jsonResponse({ ok: true, inspected: true }, 200);
+        return jsonResponse({ ok: true, inspected: true, roleId: state.myRoleId,
+          cardId: 'card-1', claimEpoch: 8 }, 200);
       }
       return jsonResponse({}, 404);
     };
@@ -233,7 +234,10 @@ describe('Rich Chat Blocks 数据契约、SSE 与 AppState 状态', () => {
     state.myRoleId = 'role-3';
     state.api = new TabletApi('http://pc:5188/', 'dev-1', fetchImpl, 'sec-1');
 
-    // 失败静默降级，不抛异常且允许后续重试
+    Object.assign(state, { _sessionId: 'receipt-test', _generation: 12 });
+    state.catalog.taskIdentity = { sessionId: 'receipt-test', generation: 12, roleId: 'role-3',
+      claimEpoch: 8, transitionEpoch: 1, instanceId: 'instance' };
+    // Keep the original timestamp and source when reattempting after a failure.
     failNext = true;
     await expect(state.inspectCard('card-1', 'chat')).resolves.toBeUndefined();
     expect(inspectCalls).toHaveLength(0);
@@ -245,16 +249,17 @@ describe('Rich Chat Blocks 数据契约、SSE 与 AppState 状态', () => {
     expect(inspectCalls).toHaveLength(1);
     expect(inspectCalls[0]).toEqual({
       path: '/tablet/cards/card-1/inspect',
-      body: { source: 'chat' },
+      body: { source: 'chat', claimEpoch: 8, generation: 12, sessionId: 'receipt-test', firstSeenAt: expect.any(String) },
     });
 
     // 切换角色后重新允许上报
     state.myRoleId = 'role-4';
+    state.catalog.taskIdentity.roleId = 'role-4';
     await state.inspectCard('card-1', 'whisper');
     expect(inspectCalls).toHaveLength(2);
     expect(inspectCalls[1]).toEqual({
       path: '/tablet/cards/card-1/inspect',
-      body: { source: 'whisper' },
+      body: { source: 'whisper', claimEpoch: 8, generation: 12, sessionId: 'receipt-test', firstSeenAt: expect.any(String) },
     });
 
     // demo 模式下跳过真实网络请求

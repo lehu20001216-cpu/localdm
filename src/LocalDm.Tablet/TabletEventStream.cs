@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LocalDm.Core.Domain;
@@ -15,6 +16,7 @@ public sealed class TabletEventStream(
 {
     private readonly object _gate = new();
     private readonly Queue<(long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)> _history = new();
+    private readonly List<WhisperStreamSubscriber> _whisperSubscribers = [];
     private readonly CancellationTokenSource _shutdownCts = new();
     private CancellationTokenRegistration _stoppingRegistration;
     private long _version;
@@ -120,6 +122,69 @@ public sealed class TabletEventStream(
         Publish("whisper", data, deviceKey, identity);
     }
 
+    public void PublishWhisperStream(string deviceKey, TabletTaskIdentity identity, string requestId, string text, bool done)
+    {
+        if (string.IsNullOrEmpty(deviceKey) || string.IsNullOrEmpty(requestId))
+        {
+            return;
+        }
+
+        if (!(done && string.IsNullOrEmpty(text)) && !state.IsTaskIdentityCurrent(identity, deviceKey))
+        {
+            return;
+        }
+
+        var data = JsonSerializer.Serialize(new
+        {
+            sessionId = identity.SessionId,
+            generation = identity.Generation,
+            roleId = identity.RoleId,
+            requestId,
+            text,
+            done,
+        }, ChatMessageBlockJson.Options);
+        var frame = $"event: whisper_stream\ndata: {data}\n\n";
+        lock (_gate)
+        {
+            foreach (var subscriber in _whisperSubscribers)
+            {
+                if (string.Equals(subscriber.DeviceKey, deviceKey, StringComparison.Ordinal))
+                {
+                    subscriber.Enqueue(frame);
+                }
+            }
+        }
+    }
+
+    private sealed class WhisperStreamSubscriber(string deviceKey)
+    {
+        public string DeviceKey { get; } = deviceKey;
+        public ConcurrentQueue<string> Frames { get; } = new();
+        private TaskCompletionSource _signal = NewSignal();
+
+        public Task WaitSignal
+        {
+            get
+            {
+                lock (Frames)
+                {
+                    return _signal.Task;
+                }
+            }
+        }
+
+        public void Enqueue(string frame)
+        {
+            Frames.Enqueue(frame);
+            lock (Frames)
+            {
+                var old = _signal;
+                _signal = NewSignal();
+                old.TrySetResult();
+            }
+        }
+    }
+
     private sealed record WirePublicSseMessage(
         long Sequence,
         string MessageId,
@@ -163,7 +228,7 @@ public sealed class TabletEventStream(
                 if (projection is null)
                 {
                     var feed = await source.ReadAsync(long.MaxValue, stoppingToken);
-                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{feed.SessionId}:{feed.PhaseId}:{feed.NextSequence}";
+                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}:{feed.SessionId}:{feed.PhaseId}:{feed.NextSequence}";
                 }
                 else
                 {
@@ -174,6 +239,8 @@ public sealed class TabletEventStream(
                         sequence,
                         speech.HostBusy,
                         speech.HostSpeaking,
+                        speech.HostPaused,
+                        speech.MentionOnly,
                         projection.SessionId,
                         projection.Revision,
                         projection.State,
@@ -237,12 +304,18 @@ public sealed class TabletEventStream(
         Task? heartbeat = null;
         CancellationTokenSource? heartbeatCts = null;
         var cancelledTask = Task.Delay(Timeout.Infinite, streamToken);
+        var whisperSub = new WhisperStreamSubscriber(deviceKey);
+        lock (_gate)
+        {
+            _whisperSubscribers.Add(whisperSub);
+        }
         try
         {
             while (!streamToken.IsCancellationRequested)
             {
                 (long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)[] events;
                 Task signal;
+                var whisperSignal = whisperSub.WaitSignal;
                 lock (_gate)
                 {
                     events = _history.Where(e => e.Id > cursor).ToArray();
@@ -262,20 +335,28 @@ public sealed class TabletEventStream(
                     var data = item.Data ?? JsonSerializer.Serialize(new { type = item.Type, version = item.Id });
                     await context.Response.WriteAsync($"id: {item.Id}\nevent: {item.Type}\ndata: {data}\n\n", streamToken);
                 }
-                if (events.Length > 0) await context.Response.Body.FlushAsync(streamToken);
+                var wroteEphemeral = false;
+                while (whisperSub.Frames.TryDequeue(out var frame))
+                {
+                    await context.Response.WriteAsync(frame, streamToken);
+                    wroteEphemeral = true;
+                }
+                if (events.Length > 0 || wroteEphemeral) await context.Response.Body.FlushAsync(streamToken);
+                if (wroteEphemeral) continue;
                 if (heartbeat is null)
                 {
                     heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(streamToken);
                     heartbeat = Task.Delay(TimeSpan.FromSeconds(15), heartbeatCts.Token);
                 }
-                var completed = await Task.WhenAny(signal, heartbeat, cancelledTask);
+                var completed = await Task.WhenAny(signal, whisperSignal, heartbeat, cancelledTask);
                 if (completed == cancelledTask || streamToken.IsCancellationRequested)
                 {
                     break;
                 }
                 if (completed == heartbeat)
                 {
-                    state.TouchDevice(deviceKey);
+                    // An outbound write can succeed on a dead socket. Only inbound requests
+                    // (including the tablet's periodic catalog poll) establish presence.
                     await context.Response.WriteAsync(": heartbeat\n\n", streamToken);
                     await context.Response.Body.FlushAsync(streamToken);
                     heartbeatCts?.Dispose();
@@ -289,6 +370,10 @@ public sealed class TabletEventStream(
         }
         finally
         {
+            lock (_gate)
+            {
+                _whisperSubscribers.Remove(whisperSub);
+            }
             heartbeatCts?.Cancel();
             heartbeatCts?.Dispose();
         }

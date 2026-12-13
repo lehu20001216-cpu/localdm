@@ -122,6 +122,75 @@ public sealed class WicTabletImageScaler : ITabletImageScaler
         return true;
     }
 
+    public TabletAvatarEncodeResult EncodeAvatarSquareJpeg(
+        byte[] sourceBytes,
+        int targetSize = 256,
+        int quality = 85,
+        int maxDimension = 12_000,
+        long maxTotalPixels = 50_000_000)
+    {
+        if (sourceBytes is null || sourceBytes.Length == 0 || targetSize <= 0)
+        {
+            return new TabletAvatarEncodeResult(TabletAvatarImageStatus.InvalidImage);
+        }
+
+        try
+        {
+            using var input = new MemoryStream(sourceBytes, writable: false);
+            var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            if (decoder.Frames.Count == 0)
+            {
+                return new TabletAvatarEncodeResult(TabletAvatarImageStatus.InvalidImage);
+            }
+
+            var frame = decoder.Frames[0];
+            var width = frame.PixelWidth;
+            var height = frame.PixelHeight;
+            if (width <= 0 || height <= 0)
+            {
+                return new TabletAvatarEncodeResult(TabletAvatarImageStatus.InvalidImage);
+            }
+
+            if (width > maxDimension || height > maxDimension || (long)width * height > maxTotalPixels)
+            {
+                return new TabletAvatarEncodeResult(TabletAvatarImageStatus.DimensionsTooLarge);
+            }
+
+            var side = Math.Min(width, height);
+            var cropX = (width - side) / 2;
+            var cropY = (height - side) / 2;
+            BitmapSource square = side == width && side == height
+                ? frame
+                : new CroppedBitmap(frame, new System.Windows.Int32Rect(cropX, cropY, side, side));
+
+            BitmapSource resized = square;
+            if (side != targetSize)
+            {
+                var scale = (double)targetSize / side;
+                resized = new TransformedBitmap(square, new ScaleTransform(scale, scale));
+                if (resized.PixelWidth != targetSize || resized.PixelHeight != targetSize)
+                {
+                    var cw = Math.Min(targetSize, resized.PixelWidth);
+                    var ch = Math.Min(targetSize, resized.PixelHeight);
+                    resized = new CroppedBitmap(resized, new System.Windows.Int32Rect(0, 0, cw, ch));
+                }
+            }
+
+            using var output = new MemoryStream();
+            var encoder = new JpegBitmapEncoder { QualityLevel = Math.Clamp(quality, 1, 100) };
+            // 新建 BitmapFrame(resized) 不携带原图 Metadata，重编码后自动去除 EXIF。
+            encoder.Frames.Add(BitmapFrame.Create(resized));
+            encoder.Save(output);
+            var jpegBytes = output.ToArray();
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(jpegBytes));
+            return new TabletAvatarEncodeResult(TabletAvatarImageStatus.Ok, jpegBytes, sha256);
+        }
+        catch (Exception)
+        {
+            return new TabletAvatarEncodeResult(TabletAvatarImageStatus.InvalidImage);
+        }
+    }
+
     private static string BuildCachePath(string cacheDirectory, string normalizedHash, int clampedEdge) =>
         Path.Combine(cacheDirectory, $"{normalizedHash}-{clampedEdge}.jpg");
 

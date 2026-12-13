@@ -20,7 +20,7 @@ APP_CONFIG = ROOT / "apps/tablet-rn/app.json"
 BRAND_NAME = "绘合 Paletale"
 BRAND_ICON = ROOT / "apps/tablet/design/logo.png"
 CHECKS = ("fresh_install_brand", "scan_join_empty_lobby", "manual_join", "force_quit_reopen",
-          "host_offline_start", "upgrade_from_faulty_build")
+          "host_offline_start", "upgrade_from_faulty_build", "open_every_modal")
 
 
 def require(condition, message):

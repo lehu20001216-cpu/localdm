@@ -56,7 +56,7 @@ public sealed class TabletPageFlipTests
     }
 
     [Fact]
-    public void OpenPage_rejects_out_of_range_without_changing_progress()
+    public void R1_OpenPage_rejects_out_of_range_without_changing_progress()
     {
         var state = new TabletSpikeState(new MinimalTabletContent());
         Assert.True(state.TryClaim("device", "role-1"));
@@ -72,7 +72,7 @@ public sealed class TabletPageFlipTests
     }
 
     [Fact]
-    public void Page_flip_follows_order_and_resets_on_release()
+    public void R1_Page_flip_follows_order_and_resets_on_release()
     {
         var content = new MinimalTabletContent();
         var state = new TabletSpikeState(content);

@@ -52,9 +52,11 @@ export interface NativePencilCanvasProps {
   inkPage?: number;
   onReady?: () => void;
   onZoomChanged?: (zoomed: boolean) => void;
-  onTap?: () => void;
+  onTap?: (locationX?: number) => void;
+  allowFingerDrawing?: boolean;
+  onEdgePage?: (direction: -1 | 1) => void;
   onLongPress?: () => void;
-  onPencilTouch?: () => void;
+  onPencilTouch?: (finger?: boolean) => void;
   onDismissDragUpdate?: (dy: number) => void;
   onDismissDragEnd?: (velocityY: number) => void;
 }
@@ -94,6 +96,8 @@ export function NativePencilCanvas({
   onReady,
   onZoomChanged,
   onTap,
+  allowFingerDrawing = false,
+  onEdgePage,
   onLongPress,
   onPencilTouch,
   onDismissDragUpdate,
@@ -102,6 +106,10 @@ export function NativePencilCanvas({
   const draft = useSyncExternalStore(
     NativePencilView ? noSubscription : inkNotes?.subscribeDraft ?? noSubscription,
     () => inkNotes && inkPage !== undefined ? inkNotes.draftFor(inkPage) : fallbackDraftStroke,
+  );
+  const erasePreview = useSyncExternalStore(
+    NativePencilView ? noSubscription : inkNotes?.subscribeDraft ?? noSubscription,
+    () => inkPage !== undefined ? inkNotes?.erasePreviewFor?.(inkPage) ?? null : null,
   );
   const palette = useTheme();
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -149,9 +157,16 @@ export function NativePencilCanvas({
           onZoomChanged={(e: { nativeEvent?: { zoomed?: boolean } }) =>
             onZoomChanged?.(e.nativeEvent?.zoomed === true)
           }
-          onTap={() => onTap?.()}
+          allowFingerDrawing={allowFingerDrawing && interactive}
+          onTap={(e: { nativeEvent?: { x?: number } }) => onTap?.(e.nativeEvent?.x)}
+          onEdgePage={(e: { nativeEvent?: { direction?: number; pageKey?: string } }) => {
+            const event = e.nativeEvent;
+            if (event?.pageKey === pageKey && (event.direction === 1 || event.direction === -1)) {
+              onEdgePage?.(event.direction);
+            }
+          }}
           onLongPress={() => onLongPress?.()}
-          onPencilTouch={() => onPencilTouch?.()}
+          onPencilTouch={(e: { nativeEvent?: { finger?: boolean } }) => onPencilTouch?.(e.nativeEvent?.finger === true)}
           onDismissDragUpdate={(e: { nativeEvent?: { dy?: number } }) => {
             if (typeof e.nativeEvent?.dy === 'number') onDismissDragUpdate?.(e.nativeEvent.dy);
           }}
@@ -164,7 +179,7 @@ export function NativePencilCanvas({
   }
 
   // Fallback：Expo Go / Web / Android
-  const strokes = draft ? [...fallbackStrokes, draft] : fallbackStrokes;
+  const strokes = erasePreview ?? (draft ? [...fallbackStrokes, draft] : fallbackStrokes);
   const eraseCut = Math.min(100, Math.round(eraseProgress * 116));
   const eraseMaskStyle =
     Platform.OS === 'web' && eraseProgress > 0

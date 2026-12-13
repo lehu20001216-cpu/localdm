@@ -63,6 +63,8 @@ public static class TabletQueries
                     FrontHeight = frontAsset?.PixelHeight,
                     FrontHash = frontAsset?.ContentHash,
                     BackHash = backAsset?.ContentHash,
+                    BackWidth = backAsset?.PixelWidth,
+                    BackHeight = backAsset?.PixelHeight,
                 };
             })
             .ToArray();
@@ -255,6 +257,11 @@ public sealed record TabletCatalogItem
 
     /// <summary>背面内容哈希；没有背面时为空。</summary>
     public string? BackHash { get; init; }
+    public int? BackWidth { get; init; }
+    public int? BackHeight { get; init; }
+    public bool Inspected { get; init; }
+    public DateTimeOffset? InspectedAt { get; init; }
+    public string? InspectedText { get; init; }
 }
 
 public enum TabletCardSide

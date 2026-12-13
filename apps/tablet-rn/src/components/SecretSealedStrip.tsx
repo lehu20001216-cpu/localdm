@@ -87,10 +87,10 @@ const styles = StyleSheet.create({
   textBox: { flex: 1 },
   title: { fontSize: 15, fontWeight: '600' },
   sub: { fontSize: 12.5, marginTop: 2 },
-  ring: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
+  ring: { minWidth: 68, height: 56, alignItems: 'center', justifyContent: 'center' },
   ringNum: {
     position: 'absolute',
-    fontSize: 9.5,
+    fontSize: 11,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },

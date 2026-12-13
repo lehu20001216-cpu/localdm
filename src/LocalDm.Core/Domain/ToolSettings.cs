@@ -87,6 +87,9 @@ public sealed record ToolSettings
     /// <summary>AI 主动说话开关（默认关）；关掉时仅静默预判不开口，平板举手点名仍可用。</summary>
     public bool ProactiveSpeechEnabled { get; init; }
 
+    /// <summary>平板「对话」仅在 @主持人 时回应（默认开）；关掉后每句都回应。</summary>
+    public bool TabletMentionOnly { get; init; } = true;
+
     // 主持资料含全部角色本（ADR 0011），5 人本约 5 万 token，6.5 万的旧默认放不下对话。
     public const int DefaultContextWindowTokens = 1_000_000;
 

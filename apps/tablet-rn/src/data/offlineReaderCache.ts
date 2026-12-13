@@ -137,6 +137,21 @@ export class ReaderCacheScope {
   }
 }
 
+/**
+ * 离线文件的键：只由「路径 + 内容版本」决定。
+ *
+ * 版本由电脑端按「原件哈希 + 输出规格」算出，所以电脑重启、换一局、换地址、
+ * 重新开局都不会把已经下好的文件变成读不到的另一份。
+ */
+export const READER_ENTRY_SCHEME = 'reader-entry-v1';
+
+export function readerEntryKey(path: string, version: string): Promise<string> {
+  return sha256Hex(JSON.stringify([READER_ENTRY_SCHEME, path, version]));
+}
+
+/** 缓存目录里维护一份「路径 -> 版本」索引，用来认出并删掉被换掉版本的旧文件。 */
+const READER_INDEX_KEY_SOURCE = 'reader-entry-index-v1';
+
 export class MemoryReaderCacheStorage implements ReaderCacheStorage {
   private readonly records = new Map<string, ReaderCacheRecord>();
 
@@ -298,6 +313,11 @@ export class OfflineReaderCache {
   private snapshotOperations: Promise<void> = Promise.resolve();
   private resourceOperations: Promise<void> = Promise.resolve();
   private activeRetryCancel: (() => void) | null = null;
+  /** 当前清单里每条路径的版本；读取和写入都以它决定键。 */
+  private readonly versions = new Map<string, string>();
+  /** 本地目录里已经存过的「路径 -> 版本」，用来认出并删掉被换掉的旧文件。 */
+  private indexed: Map<string, string> = new Map();
+  private formatReady: Promise<void> | null = null;
 
   private recordVerified(path: string, bytes: Uint8Array): void {
     this.verifiedSizes.set(path, bytes.length);
@@ -345,9 +365,62 @@ export class OfflineReaderCache {
     return new OfflineReaderCache({ directory, maxBytes });
   }
 
-  private snapshotKey(server: string, device: string): Promise<string> {
+  /**
+   * 第一次使用新格式时清掉旧目录：旧键里含地址、局、代次和随机版本号，升级后永远对不上。
+   * 手写笔迹存在别处，不受影响。
+   */
+  private ensureFormat(): Promise<void> {
+    if (!this.formatReady) {
+      this.formatReady = (async () => {
+        const key = await sha256Hex(READER_INDEX_KEY_SOURCE);
+        const record = await this.store.read(key);
+        if (!record || (await sha256Hex(record.bytes)) !== record.digest) {
+          if (!record) await this.store.clearAll();
+          this.indexed = new Map();
+          await this.saveIndex();
+          return;
+        }
+        this.indexed = OfflineReaderCache.decodeIndex(record.bytes);
+      })();
+    }
+    return this.formatReady;
+  }
+
+  private static decodeIndex(bytes: Uint8Array): Map<string, string> {
+    const map = new Map<string, string>();
+    try {
+      const parsed = JSON.parse(new TextDecoder('utf-8').decode(bytes)) as Record<string, unknown>;
+      const entries = parsed?.entries;
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return map;
+      for (const [path, version] of Object.entries(entries as Record<string, unknown>)) {
+        if (typeof version === 'string') map.set(path, version);
+      }
+    } catch {
+      // 索引坏了就当没存过：后面的读取会重新校验每个文件。
+    }
+    return map;
+  }
+
+  private async saveIndex(): Promise<void> {
+    const key = await sha256Hex(READER_INDEX_KEY_SOURCE);
+    const entries: Record<string, string> = {};
+    for (const [path, version] of this.indexed) entries[path] = version;
+    const bytes = new TextEncoder().encode(JSON.stringify({ scheme: READER_ENTRY_SCHEME, entries }));
+    await this.store.write(key, bytes, await sha256Hex(bytes));
+  }
+
+  // 各角色共用页 URL，只替换本角色的旧版本。其余材料整本共享。
+  private indexSlot(path: string, scope: ReaderCacheScope): string {
+    return path.startsWith('/tablet/role/') ? JSON.stringify([scope.role, path]) : path;
+  }
+
+  private versionOf(path: string): string {
+    return this.versions.get(path) ?? '';
+  }
+
+  private snapshotKey(_server: string, device: string): Promise<string> {
     return sha256Hex(
-      JSON.stringify(['authorization', ReaderCacheScope.normalizeServer(server), device]),
+      JSON.stringify(['authorization-v2', device]),
     );
   }
 
@@ -358,6 +431,7 @@ export class OfflineReaderCache {
     stillAuthorized: () => boolean,
   ): Promise<void> {
     const operation = this.snapshotOperations.then(async () => {
+      await this.ensureFormat();
       if (!stillAuthorized()) return;
       const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
       const digest = await sha256Hex(bytes);
@@ -372,6 +446,7 @@ export class OfflineReaderCache {
   }
 
   async readSnapshot(server: string, device: string): Promise<Record<string, unknown> | null> {
+    await this.ensureFormat();
     await this.snapshotOperations;
     const key = await this.snapshotKey(server, device);
     const record = await this.store.read(key);
@@ -463,27 +538,33 @@ export class OfflineReaderCache {
   async activate(
     scope: ReaderCacheScope,
     allowed: Set<string>,
-    options?: { reuse?: boolean },
+    options?: { reuse?: boolean; versions?: ReadonlyMap<string, string> },
   ): Promise<void> {
     const reuse = options?.reuse ?? true;
     const epoch = ++this.epoch;
-    const sameScope = this.scope !== null && this.scope.identity === scope.identity;
+    const previousVersions = new Map(this.versions);
     this.scope = scope;
     this.allowed = new Set(allowed);
-    if (!reuse || !sameScope) {
+    this.versions.clear();
+    for (const path of this.allowed) {
+      this.versions.set(path, options?.versions?.get(path) ?? scope.identity);
+    }
+    const unchanged = (path: string): boolean =>
+      this.allowed.has(path) && previousVersions.get(path) === this.versions.get(path);
+    if (!reuse) {
       this.verifiedSizes.clear();
       this.verifiedBytes.clear();
       this.resolvedKeys.clear();
     } else {
       for (const existingPath of Array.from(this.verifiedSizes.keys())) {
-        if (!this.allowed.has(existingPath)) {
+        if (!unchanged(existingPath)) {
           this.verifiedSizes.delete(existingPath);
           this.verifiedBytes.delete(existingPath);
           this.resolvedKeys.delete(existingPath);
         }
       }
       for (const existingPath of Array.from(this.resolvedKeys.keys())) {
-        if (!this.allowed.has(existingPath)) {
+        if (!unchanged(existingPath)) {
           this.resolvedKeys.delete(existingPath);
         }
       }
@@ -493,14 +574,15 @@ export class OfflineReaderCache {
     if (!reuse) return;
     this._busy = true;
     try {
+      await this.ensureFormat();
       await this.resourceOperations;
       if (epoch !== this.epoch) return;
       for (const path of this.allowed) {
-        if (sameScope && this.verifiedSizes.has(path) && this.resolvedKeys.has(path)) {
+        if (this.verifiedSizes.has(path) && this.resolvedKeys.has(path)) {
           continue;
         }
         try {
-          const hashedKey = await scope.key(path);
+          const hashedKey = await readerEntryKey(path, this.versionOf(path));
           if (epoch !== this.epoch) return;
           this.resolvedKeys.set(path, hashedKey);
           const record = await this.store.read(hashedKey);
@@ -526,17 +608,21 @@ export class OfflineReaderCache {
     }
   }
 
+  /** 删掉这些路径当前版本的文件（重新下载前用；新文件下好之前不动旧版本）。 */
   async removePaths(scope: ReaderCacheScope, paths: Iterable<string>): Promise<void> {
     const pathList = Array.from(paths);
-    if (this.scope?.identity === scope.identity) {
-      for (const path of pathList) {
-        this.verifiedSizes.delete(path);
-        this.verifiedBytes.delete(path);
-        this.resolvedKeys.delete(path);
-      }
+    for (const path of pathList) {
+      this.verifiedSizes.delete(path);
+      this.verifiedBytes.delete(path);
+      this.resolvedKeys.delete(path);
     }
+    const entries: Array<[string, string]> = pathList.map((path) => [path, this.versionOf(path)]);
     const operation = this.resourceOperations.then(async () => {
-      for (const path of pathList) await this.store.remove(await scope.key(path));
+      for (const [path, version] of entries) {
+        await this.store.remove(await readerEntryKey(path, version));
+        this.indexed.delete(this.indexSlot(path, scope));
+      }
+      await this.saveIndex();
     });
     this.resourceOperations = operation.then(() => {}, () => {});
     await operation;
@@ -547,9 +633,10 @@ export class OfflineReaderCache {
     if (!scope || this.busy) return;
     const epoch = this.epoch;
     const allowed = new Set(this.allowed);
+    const versions = new Map(this.versions);
     await this.resourceOperations;
     if (epoch !== this.epoch || scope !== this.scope) return;
-    await this.activate(scope, allowed);
+    await this.activate(scope, allowed, { versions });
   }
 
   invalidate(): void {
@@ -557,6 +644,7 @@ export class OfflineReaderCache {
     this.activeRetryCancel?.();
     this.scope = null;
     this.allowed = new Set();
+    this.versions.clear();
     this.verifiedSizes.clear();
     this.verifiedBytes.clear();
     this.resolvedKeys.clear();
@@ -627,7 +715,8 @@ export class OfflineReaderCache {
           return;
         }
         const digest = await sha256Hex(data);
-        const hashedKey = await scope.key(path);
+        const version = this.versionOf(path);
+        const hashedKey = await readerEntryKey(path, version);
         if (epoch !== this.epoch || quotaExceeded) return;
         const writeOp = this.resourceOperations.then(async () => {
           if (epoch !== this.epoch || quotaExceeded) return;
@@ -638,6 +727,13 @@ export class OfflineReaderCache {
           }
           this.resolvedKeys.set(path, hashedKey);
           await this.store.write(hashedKey, data!, digest);
+          const slot = this.indexSlot(path, scope);
+          const previous = this.indexed.get(slot);
+          if (previous !== version) {
+            this.indexed.set(slot, version);
+            await this.saveIndex();
+            if (previous !== undefined) await this.store.remove(await readerEntryKey(path, previous));
+          }
           if (epoch === this.epoch) {
             this.recordVerified(path, data!);
           }
@@ -689,8 +785,14 @@ export class OfflineReaderCache {
     this.verifiedSizes.clear();
     this.verifiedBytes.clear();
     this.resolvedKeys.clear();
+    this.versions.clear();
+    this.indexed = new Map();
+    const pendingFormat = this.formatReady;
+    this.formatReady = null;
+    this.allowed = new Set();
     this.lastError = null;
-    const cleanup = Promise.all([this.resourceOperations, this.snapshotOperations]).then(() => this.store.clearAll());
+    const cleanup = Promise.all([pendingFormat?.catch(() => {}), this.resourceOperations, this.snapshotOperations])
+      .then(() => this.store.clearAll());
     this.resourceOperations = cleanup.then(() => {}, () => {});
     this.snapshotOperations = cleanup.then(() => {}, () => {});
     try {

@@ -1,14 +1,21 @@
 import type { ClueCard } from '../src/data/models';
 import {
+  computeGroupedGridCardOffsets,
+  computeLandscapeRoleCardSize,
   computeWallCardX,
   computeWallLayout,
+  layoutGroupedGridSections,
   layoutJustifiedGridRows,
   WALL_CARD_GAP,
   WALL_SIDE_SCALE,
 } from '../src/utils/cardsLayout';
-import { shouldDismissDrawerSwipe } from '../src/data/drawerTab';
 
-function makeCard(cardId: string, frontWidth: number, frontHeight: number): ClueCard {
+function makeCard(
+  cardId: string,
+  frontWidth: number,
+  frontHeight: number,
+  overrides: Partial<ClueCard> = {},
+): ClueCard {
   return {
     cardId,
     groupName: '现场',
@@ -18,6 +25,7 @@ function makeCard(cardId: string, frontWidth: number, frontHeight: number): Clue
     hasBack: true,
     frontWidth,
     frontHeight,
+    ...overrides,
   } as ClueCard;
 }
 
@@ -89,26 +97,94 @@ describe('等高行排版纯函数 layoutJustifiedGridRows', () => {
   });
 });
 
-describe('抽屉右滑关闭判定 shouldDismissDrawerSwipe', () => {
-  test('向右滑动超过宽度 30% 或速度大于 500 时关闭，其余情况不关闭', () => {
-    expect(shouldDismissDrawerSwipe(220, 100, 400)).toBe(true);
-    expect(shouldDismissDrawerSwipe(180, 400, 400)).toBe(true);
-    expect(shouldDismissDrawerSwipe(40, 550, 400)).toBe(true);
-    expect(shouldDismissDrawerSwipe(100, 400, 400)).toBe(false);
-    expect(shouldDismissDrawerSwipe(-120, -1200, 400)).toBe(false);
-    expect(shouldDismissDrawerSwipe(0, 1200, 400)).toBe(false);
+describe('分组网格排版纯函数 layoutGroupedGridSections / computeGroupedGridCardOffsets', () => {
+  test('按真实分组顺序独立排版，不跨组混排，不泄露不可用卡片', () => {
+    const cards = [
+      makeCard('b-1', 1500, 1000, { groupName: '第二轮环境线索', isAvailable: true }),
+      makeCard('a-1', 1500, 1000, { groupName: '第一轮尸体线索', isAvailable: true }),
+      makeCard('a-hidden', 1500, 1000, { groupName: '第一轮尸体线索', isAvailable: false }),
+      makeCard('c-hidden', 1500, 1000, { groupName: '未解锁分组', isAvailable: false }),
+      makeCard('b-2', 800, 1200, { groupName: '第二轮环境线索', isAvailable: true }),
+      makeCard('a-2', 1000, 1000, { groupName: '第一轮尸体线索', isAvailable: true }),
+    ];
+
+    const sections = layoutGroupedGridSections(
+      cards,
+      ['第一轮尸体线索', '未解锁分组', '第二轮环境线索'],
+      800,
+      200,
+      20,
+    );
+
+    expect(sections.map((s) => s.groupName)).toEqual(['第一轮尸体线索', '第二轮环境线索']);
+    expect(sections[0]!.visibleCount).toBe(2);
+    expect(sections[1]!.visibleCount).toBe(2);
+
+    const renderedIds = sections.flatMap((s) => s.rows.flatMap((r) => r.items.map((i) => i.card.cardId)));
+    expect(renderedIds).not.toContain('a-hidden');
+    expect(renderedIds).not.toContain('c-hidden');
+
+    for (const section of sections) {
+      for (const row of section.rows) {
+        expect(row.items.every((item) => item.card.groupName === section.groupName)).toBe(true);
+      }
+    }
   });
 
-  test('SideDrawer 右滑关闭手势仅配置右向 activeOffsetX(18)，右滑超过 18px 激活、左滑不激活', () => {
-    const fs = require('node:fs');
-    const path = require('node:path');
-    const src = fs.readFileSync(
-      path.resolve(__dirname, '../src/components/SideDrawer.tsx'),
-      'utf8',
-    ) as string;
-    const closePanMatch = src.match(/const closePan\s*=\s*Gesture\.Pan\(\)([\s\S]*?)\.failOffsetY/);
-    expect(closePanMatch).not.toBeNull();
-    expect(closePanMatch![1]).toContain('.activeOffsetX(18)');
-    expect(closePanMatch![1]).not.toContain('activeOffsetX([18');
+  test('各组首尾行独立封口：第一组短末行保持目标行高且不与第二组首行拼接', () => {
+    const cards = [
+      makeCard('g1-1', 1500, 1000, { groupName: '分组一' }),
+      makeCard('g2-1', 1500, 1000, { groupName: '分组二' }),
+      makeCard('g2-2', 1500, 1000, { groupName: '分组二' }),
+    ];
+
+    const sections = layoutGroupedGridSections(cards, ['分组一', '分组二'], 900, 200, 20);
+    expect(sections).toHaveLength(2);
+    expect(sections[0]!.rows).toHaveLength(1);
+    expect(sections[0]!.rows[0]!.items.map((i) => i.card.cardId)).toEqual(['g1-1']);
+    expect(sections[0]!.rows[0]!.height).toBeCloseTo(200, 4);
+    expect(sections[1]!.rows[0]!.items.map((i) => i.card.cardId)).toEqual(['g2-1', 'g2-2']);
+  });
+
+  test('分组滚动定位 offsets 准确计入前置组高度、标题高度、行间距与组间距', () => {
+    const cards = [
+      makeCard('g1-1', 1500, 1000, { groupName: '分组一' }),
+      makeCard('g1-2', 1500, 1000, { groupName: '分组一' }),
+      makeCard('g1-3', 1500, 1000, { groupName: '分组一' }),
+      makeCard('g2-1', 1500, 1000, { groupName: '分组二' }),
+      makeCard('g2-2', 1500, 1000, { groupName: '分组二' }),
+      makeCard('g2-3', 1500, 1000, { groupName: '分组二' }),
+    ];
+    // containerW = 620, targetH = 200, gap = 20 => natural w per 3:2 card = 300;
+    // 2 cards fit per row (300+20+300=620), so each group has 2 rows (height 200 each).
+    const sections = layoutGroupedGridSections(cards, ['分组一', '分组二'], 620, 200, 20);
+    expect(sections[0]!.rows).toHaveLength(2);
+    expect(sections[1]!.rows).toHaveLength(2);
+
+    const offsets = computeGroupedGridCardOffsets(sections, {
+      topPadding: 12,
+      headerHeight: 32,
+      headerMarginBottom: 14,
+      rowGap: 20,
+      sectionGap: 30,
+    });
+
+    // 分组一首行定位到分组一顶部 topPadding = 12，次行在 12 + (32+14) + 200 + 20 = 278
+    expect(offsets.get('g1-1')).toBe(12);
+    expect(offsets.get('g1-3')).toBe(278);
+
+    // 分组一末行结束在 278 + 200 = 478；加组间距 30 => 分组二顶部 = 508
+    expect(offsets.get('g2-1')).toBe(508);
+    // 分组二次行 = 508 + (32+14) + 200 + 20 = 774
+    expect(offsets.get('g2-3')).toBe(774);
+  });
+
+  test('选角页横屏角色卡尺寸按可用宽度与底部认领条安全距计算', () => {
+    // 5 人 1194x834：可用宽度足够，封顶 196
+    expect(computeLandscapeRoleCardSize(1194, 834, 5)).toEqual({ cardWidth: 196, cardHeight: 291 });
+    // 6 人 1194x834：(1194 - 48 - 5*22) / 6 = 172.66 -> 172
+    expect(computeLandscapeRoleCardSize(1194, 834, 6)).toEqual({ cardWidth: 172, cardHeight: 256 });
+    // 5 人 1133x744：宽度算得 196，高度 291 仍小于 744 - 136 - 220 - 40 = 348
+    expect(computeLandscapeRoleCardSize(1133, 744, 5)).toEqual({ cardWidth: 196, cardHeight: 291 });
   });
 });

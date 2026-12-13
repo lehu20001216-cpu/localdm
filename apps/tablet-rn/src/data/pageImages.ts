@@ -200,6 +200,15 @@ export function roleIntroImageSource(
   return { kind: 'uri', uri: resolved.uri, headers: resolved.headers };
 }
 
+/** 座位头像、聊天头像按内容命名，不随会话版本变，交给图片库自己缓存。 */
+export function seatImageSource(api: TabletApi | null | undefined, key: string) {
+  return api?.imageSource(`/tablet/seat-image/${key}`);
+}
+
+export function avatarImageSource(api: TabletApi | null | undefined, sha256: string) {
+  return api?.imageSource(`/tablet/avatar/${sha256}`);
+}
+
 /** 取用于原生画布底图等只需字符串 URI 的页面地址（本地优先）。 */
 export function pageImageUri(
   app: ImageLookupState,

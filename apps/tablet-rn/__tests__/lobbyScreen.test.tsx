@@ -58,12 +58,30 @@ jest.mock('react-native', () => {
       onPress,
       disabled,
       accessibilityLabel,
+      onPressIn,
+      onPressOut,
+      testID,
     }: {
       children: React.ReactNode;
       onPress?: () => void;
+      onPressIn?: () => void;
+      onPressOut?: () => void;
       disabled?: boolean;
       accessibilityLabel?: string;
-    }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel }, children),
+      testID?: string;
+    }) =>
+      React.createElement(
+        'button',
+        {
+          onClick: onPress,
+          onPointerDown: onPressIn,
+          onPointerUp: onPressOut,
+          disabled,
+          'aria-label': accessibilityLabel,
+          'data-testid': testID,
+        },
+        children,
+      ),
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
   };
 });
@@ -195,6 +213,73 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
   } finally {
     await act(async () => root.unmount());
     mockApp = undefined;
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  }
+});
+
+test('A1 连上后所有人都能看剧本和角色介绍，但只有管理员能选开哪一本', async () => {
+  jest.useFakeTimers();
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const actGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previousAct = actGlobal.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  actGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const pkg = {
+    id: 'pkg-1',
+    title: '合成测试剧本',
+    synopsis: '一段公开剧情简介',
+    playerCount: 4,
+    roles: [{ name: '角色甲', intro: '角色甲简介' }, { name: '角色乙', intro: '角色乙简介' }],
+  };
+  const adminAction = jest.fn(async () => ({ ok: true, message: '已开局' }));
+  const container = dom.window.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    // 非管理员：能看剧本和角色介绍，但没有选开按钮
+    mockApp = {
+      api: {},
+      serverAddress: '192.168.1.25:5188',
+      online: true,
+      isAdmin: false,
+      catalog: { devices: [] },
+      fetchPackages: jest.fn(async () => [pkg]),
+      adminActionContext: jest.fn(() => ({})),
+      adminAction,
+    };
+    await act(async () => {
+      root.render(<LobbyScreen />);
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('合成测试剧本');
+    expect(container.textContent).toContain('一段公开剧情简介');
+    expect(container.textContent).toContain('角色甲');
+    expect(container.querySelector('[data-testid="lobby-hold-open"]')).toBeNull();
+    expect(adminAction).not.toHaveBeenCalled();
+
+    // 管理员：可以看到并按住选开剧本
+    mockApp = { ...(mockApp as Record<string, unknown>), isAdmin: true };
+    await act(async () => {
+      root.render(<LobbyScreen />);
+      await Promise.resolve();
+    });
+    const openBtn = container.querySelector('[data-testid="lobby-hold-open"]') as HTMLButtonElement | null;
+    expect(openBtn).not.toBeNull();
+    await act(async () => {
+      openBtn!.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }));
+      jest.advanceTimersByTime(1100);
+      await Promise.resolve();
+    });
+    expect(adminAction).toHaveBeenCalledWith('open', 'pkg-1', {});
+  } finally {
+    jest.useRealTimers();
+    await act(async () => root.unmount());
     globalThis.window = originalWindow;
     globalThis.document = originalDocument;
     actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;

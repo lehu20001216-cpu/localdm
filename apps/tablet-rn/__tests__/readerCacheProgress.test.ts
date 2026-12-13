@@ -1,7 +1,7 @@
 import { describeLinkFailure, TabletApi } from '../src/data/api';
 import { AppState } from '../src/data/appState';
 import { isCardFaceVisible } from '../src/data/pageImages';
-import { OfflineReaderCache, ReaderCacheScope, type ReaderCacheStorage } from '../src/data/offlineReaderCache';
+import { OfflineReaderCache, ReaderCacheScope, readerEntryKey, type ReaderCacheStorage } from '../src/data/offlineReaderCache';
 import { estimateReaderCacheSeconds, formatCoarseEta, readerCacheProgress } from '../src/data/readerCacheProgress';
 
 test('按资源类别统计已下载项', () => {
@@ -27,12 +27,12 @@ test('下载写盘后不再整块回读，避免拖垮心跳', async () => {
   let readCalls = 0;
   let writeCalls = 0;
   const store: ReaderCacheStorage = {
-    async read() {
-      readCalls += 1;
+    async read(key) {
+      if (key === imageKey) readCalls += 1;
       return null;
     },
-    async write() {
-      writeCalls += 1;
+    async write(key) {
+      if (key === imageKey) writeCalls += 1;
     },
     async remove() {},
     async clearAll() {},
@@ -49,6 +49,7 @@ test('下载写盘后不再整块回读，避免拖垮心跳', async () => {
     role: 'role1',
     generation: 1,
   });
+  const imageKey = await readerEntryKey('/tablet/cards/c1/front', scope.identity);
   await cache.activate(scope, new Set(['/tablet/cards/c1/front']));
   await cache.prepare(async () => new Uint8Array([1, 2, 3, 4]));
   expect(writeCalls).toBe(1);
@@ -105,7 +106,9 @@ test('单张资源下载失败不中断后续资源，仍继续存完其余项',
     }
     return new Uint8Array([9, 8, 7]);
   });
-  expect(written.length).toBe(1);
+  const good = await readerEntryKey('/tablet/cards/good/front', scope.identity);
+  const bad = await readerEntryKey('/tablet/cards/bad/front', scope.identity);
+  expect(written.filter(key => key === good || key === bad)).toEqual([good]);
   expect(cache.has('/tablet/cards/good/front')).toBe(true);
   expect(cache.lastError).toContain('HTTP 404');
 });

@@ -259,8 +259,11 @@ public static class ChatBlockSanitizer
             }
         }
 
-        var requiresGrant = context.Content.RequiresCardGrant(card.CardId);
-        var recipient = context.Content.GetCardRecipientRoleId(card.CardId);
+        // The tablet intentionally allows browsing every card. Sharing or narrating it is a
+        // different decision: an unrestricted image endpoint is not permission to broadcast.
+        var metadata = context.Package?.Tablet?.Cards.GetValueOrDefault(card.CardId);
+        var requiresGrant = context.Content.RequiresCardGrant(card.CardId) || metadata?.RequiresGrant == true;
+        var recipient = context.Content.GetCardRecipientRoleId(card.CardId) ?? metadata?.RecipientRoleId;
 
         if (!context.IsPrivate)
         {

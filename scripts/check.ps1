@@ -180,17 +180,25 @@ try {
                 $testRoot = if ($root -eq 'apps/pc-ui') { "$root/src" } else { "$root/__tests__" }
                 $files = @(Get-ChildItem $testRoot -Recurse -File -Filter '*.test.*' | Where-Object { $_.Extension -in '.ts','.tsx','.js','.jsx' })
                 foreach ($source in $sources) {
-                    $name = [regex]::Escape([IO.Path]::GetFileNameWithoutExtension($source))
-                    $pattern = '(?:\bfrom\s*|\b(?:require|import)\s*\(?\s*)[''"](?:[^''"]*/)?' + $name + '(?:\.[jt]sx?)?[''"]'
+                    $stem = [IO.Path]::GetFileNameWithoutExtension($source)
+                    # 平台变体（NumeralFill.web.tsx / *.native.tsx）文件名带后缀，但测试 import 的是
+                    # 不带后缀的那个名字，按去后缀的基名一起匹配，免得明明有测试却报 Unmatched。
+                    $base = $stem -replace '\.(web|native|ios|android)$', ''
+                    $name = [regex]::Escape($stem)
+                    $baseName = [regex]::Escape($base)
+                    $pattern = '(?:\bfrom\s*|\b(?:require|import)\s*\(?\s*)[''"](?:[^''"]*/)?(?:' + $name + '|' + $baseName + ')(?:\.[jt]sx?)?[''"]'
                     $hits = @($files | Where-Object {
                         # 只 import type 的测试运行时碰不到这个文件，改由类型检查覆盖。
                         $lines = @(Select-String -LiteralPath $_.FullName -Pattern $pattern)
                         $runtime = @($lines | Where-Object { $_.Line -notmatch '^\s*import\s+type\b' })
                         if ($runtime.Count -lt $lines.Count) { $typeOnly = $true }
-                        $_.Name -match "^$name\.test\." -or $runtime.Count -gt 0
+                        $_.Name -match "^($name|$baseName)\.test\." -or $runtime.Count -gt 0
                     })
                     if (!$hits.Count) { $missing += $source }
                     $tests += @($hits | ForEach-Object { [IO.Path]::GetRelativePath((Resolve-Path $root).Path, $_.FullName).Replace('\','/') })
+                }
+                if ($root -eq 'apps/tablet-rn' -and @($sources | Where-Object { $_ -match '^src/' }).Count -gt 0 -and (Test-Path -LiteralPath "$root/__tests__/regressionInvariants.test.ts")) {
+                    $tests += '__tests__/regressionInvariants.test.ts'
                 }
             }
             [pscustomobject]@{

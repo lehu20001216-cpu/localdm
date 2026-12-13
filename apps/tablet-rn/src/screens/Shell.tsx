@@ -1,7 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { Directory, File, Paths } from 'expo-file-system';
-import * as ImagePicker from 'expo-image-picker';
-import * as Crypto from 'expo-crypto';
+import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Image } from 'expo-image';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -22,6 +20,9 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
+import { isShareCancellation, rolePdfCacheKey } from '../data/rolePdfTask';
+import { rolePdfStore } from '../data/rolePdfStore';
+import { readerCacheProgress } from '../data/readerCacheProgress';
 import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { AppIcon, type IconName } from '../components/AppIcon';
 import { SpinningArc } from '../components/ChatPendingTag';
@@ -31,14 +32,13 @@ import { PhaseSheet } from '../components/PhaseSheet';
 import { ReadingSheet } from '../components/ReadingSheet';
 import { RoleSheet } from '../components/RoleSheet';
 import { SegmentedControl } from '../components/SegmentedControl';
-import { SideDrawer, toggleDrawerTab, setDrawerTab } from '../components/SideDrawer';
 import { useAndroidBack } from '../components/androidSystemUi';
-import { readerDrawerWidth } from '../utils/readerLayout';
+import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess } from '../data/rolePdfExport';
+import { GlassModal } from '../components/GlassModal';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardThumbImageSource, pageImageSource } from '../data/pageImages';
-import { getPref, removePref, setPref } from '../data/storage';
 import type { Section } from '../data/models';
 import { CardsScreen } from '../screens/CardsScreen';
 import { ReaderScreen } from '../screens/ReaderScreen';
@@ -64,6 +64,8 @@ interface NavTab {
   label: string;
 }
 
+const PDF_RING_CIRC = 2 * Math.PI * 16;
+
 interface ConversationDrafts {
   identity: string;
   talk: TalkDraftState;
@@ -82,7 +84,7 @@ function emptyConversationDrafts(identity: string): ConversationDrafts {
  * 游戏中主外壳（对照 a-glass/01–21.png）：
  * - 左上：座位胶囊 + 环节胶囊
  * - 中上：主持人正在说小标签（仅说话/思考时显示 + 停止按钮）
- * - 右上：笔记 / 草稿 / 设置 三个玻璃按钮
+ * - 右上：导出 PDF / 设置 玻璃按钮
  * - 底部正中：液态玻璃胶囊导航（角色本 · 线索 · 手册 · 对话 · 私聊），带回弹滑块与新线索红点
  */
 export function Shell() {
@@ -110,16 +112,34 @@ export function Shell() {
     }
     draftsRef.current.whisper = next;
   }, [conversationIdentity]);
-  useAndroidBack(70, app.scratchPanelOpen || app.readerNotes.notebookVisible, () => {
-    setDrawerTab(app, null);
-    return true;
-  });
   useAndroidBack(60, app.immersive, () => { app.toggleImmersive(false); return true; });
   const palette = useTheme();
-  const [wallpaperUri, setWallpaperUri] = useState<string | null>(null);
-  const [wallpaperBusy, setWallpaperBusy] = useState(false);
-  const [wallpaperError, setWallpaperError] = useState<string | null>(null);
+  const wallpaper = useSeatWallpaper();
+  const { wallpaperUri } = wallpaper;
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [mentionToast, setMentionToast] = useState<string | null>(null);
+  const mentionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (mentionToastTimerRef.current) clearTimeout(mentionToastTimerRef.current);
+  }, []);
+  useEffect(() => {
+    if (app.pendingMentionToast) {
+      const msg = app.pendingMentionToast;
+      app.pendingMentionToast = null;
+      setMentionToast(msg);
+      if (mentionToastTimerRef.current) clearTimeout(mentionToastTimerRef.current);
+      mentionToastTimerRef.current = setTimeout(() => setMentionToast(null), 2800);
+    }
+  }, [app, app.pendingMentionToast]);
+  // 导出 PDF 先出面板，点「生成」才开始；进度是实际页数，不是动画。
+  const [pdfPanel, setPdfPanel] = useState<'closed' | 'preview' | 'generating' | 'done'>('closed');
+  const [pdfPage, setPdfPage] = useState(0);
+  const [pdfWithInk, setPdfWithInk] = useState(false);
+  const [pdfUri, setPdfUri] = useState<string | null>(null);
+  const pdfRun = useRef(0);
+  const [downloadDetailOpen, setDownloadDetailOpen] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [flyingBallotOrd, setFlyingBallotOrd] = useState<string | null>(null);
   const ballotProgress = useSharedValue(0);
   const ballotAnimStyle = useAnimatedStyle(() => ({
@@ -130,53 +150,147 @@ export function Shell() {
       { scale: 1 - ballotProgress.value * 0.78 },
     ],
   }));
-  const wallpaperOperation = useRef(false);
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
-  const isPortrait = winW < 900;
+  const isPortrait = winW < winH;
   const reducedMotion = useAppReducedMotion();
   const topPad = insets.top > 0 ? insets.top + 14 : isPortrait ? 32 : 36;
   const sidePad = isPortrait ? 32 : 36;
-  // 抽屉占用的右侧宽度，顶部工具栏据此让位
-  const drawerReserve = useSharedValue(0);
 
+  const pdfKey = rolePdfCacheKey(app, { roleId: app.myRoleId }, app.readerManifest);
+  const pdfTotal = Math.max(0, app.rolePageCount);
+  const pdfOpened = Math.min(pdfTotal, Math.max(0, app.openedPages ?? 0));
+  const pdfOutputTotal = pdfWithInk ? pdfOpened : pdfTotal;
+  const detail = downloadDetailOpen && app.downloadBannerVisible
+    ? readerCacheProgress(app.readerCache.authorizedPaths, app.readerCache.readyPaths) : null;
   useEffect(() => {
-    let active = true;
-    void getPref('localdm.wallpaper.uri').then((uri) => {
-      if (!active || !uri) return;
-      if (Platform.OS === 'web') {
-        setWallpaperUri(uri);
+    if (!app.downloadBannerVisible) setDownloadDetailOpen(false);
+  }, [app.downloadBannerVisible]);
+
+  // 换角色、换局、角色本内容变了：面板关掉，之前生成的那份不再挂着。
+  useEffect(() => {
+    setPdfPanel('closed');
+    setPdfWithInk(false);
+    setPdfPage(0);
+    setPdfUri(null);
+    setPdfBusy(false);
+    setPdfError(null);
+    const run = pdfRun.current;
+    // 冷启动也可直接显示已生成状态。这里只查本地文件，真正分享必须再向电脑核验。
+    if (pdfKey) {
+      void rolePdfStore().find(pdfKey).then(uri => {
+        if (uri && run === pdfRun.current) {
+          setPdfUri(uri);
+          setPdfPanel(panel => panel === 'preview' ? 'done' : panel);
+        }
+      }).catch(() => { /* 文件不可读时允许重新生成。 */ });
+    }
+    return () => { ++pdfRun.current; };
+  }, [app.sessionId, app.generation, app.myRoleId, app.taskIdentityEpoch, pdfKey, pdfTotal]);
+
+  /** 点「导出 PDF」只出面板：写明页数，等用户点「生成」。 */
+  const openPdfPanel = useCallback(() => {
+    if (pdfBusy) return;
+    playSfx('tap');
+    setPdfError(null);
+    setPdfPanel(pdfKey && pdfUri ? 'done' : 'preview');
+  }, [pdfBusy, pdfUri, pdfKey]);
+
+  const startPdfGeneration = useCallback(async (includeLocalInk = false) => {
+    if (pdfBusy) return;
+    playSfx('tap');
+    const run = ++pdfRun.current;
+    setPdfWithInk(includeLocalInk);
+    setPdfError(null);
+    setPdfPage(0);
+    setPdfPanel('generating');
+    setPdfBusy(true);
+    try {
+      const res = await exportRolePdf(app, {
+        share: includeLocalInk,
+        includeLocalInk,
+        onProgress: ({ page }) => { if (pdfRun.current === run) setPdfPage(page); },
+        isCancelled: () => pdfRun.current !== run,
+      });
+      if (pdfRun.current !== run) return;
+      if (includeLocalInk) {
+        setPdfPanel(res.ok ? 'closed' : 'preview');
+        if (!res.ok && !res.cancelled) setPdfError(res.message || '批注分享失败，请重试');
         return;
       }
-      const wallpaper = new File(uri);
-      if (wallpaper.exists) {
-        setWallpaperUri(uri);
-      } else {
-        void removePref('localdm.wallpaper.uri');
+      if (res.cancelled) {
+        setPdfPanel('preview');
+        return;
       }
-    });
-    return () => {
-      active = false;
-    };
+      if (res.ok && res.uri) {
+        setPdfUri(res.uri);
+        setPdfPanel('done');
+        playSfx('done');
+        return;
+      }
+      setPdfPanel('preview');
+      setPdfError(res.message || '导出角色本 PDF 失败');
+    } catch {
+      if (pdfRun.current !== run) return;
+      setPdfPanel('preview');
+      setPdfError('生成失败，请重试');
+    } finally {
+      if (pdfRun.current === run) {
+        setPdfBusy(false);
+        setPdfWithInk(false);
+      }
+    }
+  }, [app, pdfBusy]);
+
+  const cancelPdfGeneration = useCallback(() => {
+    playSfx('tap');
+    ++pdfRun.current;
+    setPdfWithInk(false);
+    setPdfBusy(false);
+    setPdfPage(0);
+    setPdfPanel('preview');
   }, []);
+
+  /** 「保存或分享」：只打开已经生成好的同一份，不再重新生成；打开前仍向电脑复核身份。 */
+  const sharePdf = useCallback(async () => {
+    if (pdfBusy) return;
+    const run = ++pdfRun.current;
+    setPdfError(null);
+    setPdfBusy(true);
+    try {
+      const verified = await verifyRolePdfAccess(app);
+      if (run !== pdfRun.current) return;
+      if (!verified.ok) {
+        setPdfUri(null);
+        setPdfPanel('preview');
+        setPdfError(verified.message || '这份 PDF 已过期，需要重新生成');
+        return;
+      }
+      if (!pdfUri) {
+        setPdfPanel('preview');
+        return;
+      }
+      await shareRolePdfFile(pdfUri);
+    } catch (error) {
+      if (run === pdfRun.current && !isShareCancellation(error)) setPdfError('分享失败，文件已保留，请重试');
+    } finally {
+      if (run === pdfRun.current) setPdfBusy(false);
+    }
+  }, [app, pdfBusy, pdfUri]);
+
+  const closePdf = () => {
+    if (pdfPanel === 'generating') cancelPdfGeneration();
+    else if (!pdfBusy) {
+      setPdfPanel('closed');
+      if (!pdfKey) setPdfUri(null);
+    }
+  };
 
   const hasManual =
     app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
   const hasRole = Boolean(app.myRoleId);
   const activeSection: Section =
     !hasRole && app.section === 'whisper' ? 'talk' : app.section;
-
-  // 切离角色本/手册时自动关闭抽屉；切回来不必自动重开
-  const prevSectionRef = useRef<Section>(activeSection);
-  useEffect(() => {
-    const prev = prevSectionRef.current;
-    prevSectionRef.current = activeSection;
-    if (prev !== activeSection && activeSection !== 'book' && activeSection !== 'manual') {
-      if (app.readerNotes?.notebookVisible || app.scratchPanelOpen) {
-        setDrawerTab(app, null);
-      }
-    }
-  }, [activeSection, app]);
 
   const tabs: NavTab[] = useMemo(
     () => [
@@ -205,84 +319,6 @@ export function Shell() {
     }
     return null;
   }, [app.section, app.page, app.openedPages, app.catalog.cards, app.online]);
-
-  const chooseWallpaper = async () => {
-    if (wallpaperOperation.current) return;
-    wallpaperOperation.current = true;
-    setWallpaperError(null);
-    setWallpaperBusy(true);
-    try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        setWallpaperError('请允许读取照片图库后再选择壁纸');
-        return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: false,
-        quality: 0.9,
-      });
-      if (result.canceled || !result.assets[0]) return;
-
-      const asset = result.assets[0];
-      if (Platform.OS === 'web') {
-        await setPref('localdm.wallpaper.uri', asset.uri);
-        setWallpaperUri(asset.uri);
-        return;
-      }
-      const extension =
-        asset.fileName?.match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase() ??
-        asset.uri.match(/\.([a-zA-Z0-9]+)(?:$|\?)/)?.[1]?.toLowerCase() ??
-        'jpg';
-      const folder = new Directory(Paths.document, 'wallpaper');
-      folder.create({ idempotent: true, intermediates: true });
-      const destination = new File(folder, `background-${Crypto.randomUUID()}.${extension}`);
-      await new File(asset.uri).copy(destination);
-      const previousUri = wallpaperUri;
-      await setPref('localdm.wallpaper.uri', destination.uri);
-      setWallpaperUri(destination.uri);
-      if (previousUri) {
-        const previous = new File(previousUri);
-        try {
-          if (previous.exists) previous.delete();
-        } catch {
-          // The replacement is already saved. Keep an old file if cleanup fails.
-        }
-      }
-    } catch (error) {
-      setWallpaperError(`壁纸保存失败：${String(error)}`);
-    } finally {
-      wallpaperOperation.current = false;
-      setWallpaperBusy(false);
-    }
-  };
-
-  const resetWallpaper = async () => {
-    if (!wallpaperUri || wallpaperOperation.current) return;
-    wallpaperOperation.current = true;
-    setWallpaperError(null);
-    setWallpaperBusy(true);
-    try {
-      if (Platform.OS === 'web') {
-        await removePref('localdm.wallpaper.uri');
-        setWallpaperUri(null);
-        return;
-      }
-      const previous = new File(wallpaperUri);
-      await removePref('localdm.wallpaper.uri');
-      setWallpaperUri(null);
-      try {
-        if (previous.exists) previous.delete();
-      } catch {
-        // Restoring the default does not depend on removing the old file.
-      }
-    } catch (error) {
-      setWallpaperError(`恢复默认壁纸失败：${String(error)}`);
-    } finally {
-      wallpaperOperation.current = false;
-      setWallpaperBusy(false);
-    }
-  };
 
   // 顶栏/底栏全屏退场动画（motion.html lines 18-19；桌面摊开书本时全数隐去；捏合跟手实时插值）
   const chromeHidden = app.immersive || app.bookViewOpen || app.cardViewerOpen;
@@ -320,37 +356,15 @@ export function Shell() {
     transform: [{ translateY: (1 - chromeProgress.value) * -28 }],
   }));
 
-  // 沉浸时笔记/草稿保留半透明，书本视图时全隐藏，设置键随 chrome 退场
   const bookViewOpen = app.bookViewOpen;
-  const drawerOpen = Boolean(app.readerNotes?.notebookVisible || app.scratchPanelOpen);
-  const drawerOpenSV = useSharedValue(drawerOpen ? 1 : 0);
-  useEffect(() => {
-    drawerOpenSV.value = drawerOpen ? 1 : 0;
-  }, [drawerOpen, drawerOpenSV]);
-
-  const drawerShiftTarget =
-    drawerOpen && winW >= 960
-      ? -Math.round(readerDrawerWidth(winW, app.scratchPanelFraction, app.scratchPanelOpen ? 'draft' : 'note') / 2)
-      : 0;
-  const drawerShiftX = useSharedValue(drawerShiftTarget);
-  useEffect(() => {
-    drawerShiftX.value = withTiming(drawerShiftTarget, timing('common.settle420'));
-  }, [drawerShiftTarget, drawerShiftX]);
-
-  const winWSV = useSharedValue(winW);
-  useEffect(() => {
-    winWSV.value = winW;
-  }, [winW, winWSV]);
   const [trWidth, setTrWidth] = useState(46);
 
   const trStyle = useAnimatedStyle(() => ({
     opacity:
       chromeHiddenSV.value === 1
         ? chromeProgress.value
-        : drawerOpenSV.value === 1
-          ? 1
-          : 0.5 + 0.5 * chromeProgress.value,
-    right: sidePad + (winWSV.value >= 960 && drawerReserve.value > 0 ? drawerReserve.value + 12 : 0),
+        : 0.5 + 0.5 * chromeProgress.value,
+    right: sidePad,
   }));
 
   const settingsBtnStyle = useAnimatedStyle(() => ({
@@ -360,7 +374,6 @@ export function Shell() {
   const bottomChromeStyle = useAnimatedStyle(() => ({
     opacity: chromeProgress.value,
     transform: [
-      { translateX: drawerShiftX.value },
       { translateY: (1 - chromeProgress.value) * 44 },
     ],
   }));
@@ -552,6 +565,16 @@ export function Shell() {
         </View>
       </Animated.View>
 
+      {activeSection !== 'talk' && mentionToast ? (
+        <View pointerEvents="none" style={[styles.mentionToastWrap, { top: topPad + 54 }]}>
+          <GlassSurface borderRadius={999} style={styles.mentionToastPill}>
+            <Text style={[styles.mentionToastText, { color: palette.ink, fontFamily: FONT.sans }]}>
+              {mentionToast}
+            </Text>
+          </GlassSurface>
+        </View>
+      ) : null}
+
       {/* 左上：座位 + 环节 */}
       <Animated.View
         style={[
@@ -663,7 +686,7 @@ export function Shell() {
                     : app.ui.phaseTitle}
                 </Text>
                 {inlineChatReconn ? null : (
-                  <Text style={[styles.chipSub, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
+                  <Text style={[styles.chipSub, { color: palette.ink2, fontFamily: FONT.sans }, FONT.tabularNums]}>
                     {`${app.ui.phaseIndex}/${app.ui.phaseCount}`}
                   </Text>
                 )}
@@ -762,64 +785,83 @@ export function Shell() {
         ) : null}
       </Animated.View>
 
-      {/* 顶中：主持人正在说小标签 / 准备线索卡横幅（断线已静默融入左上胶囊） */}
+      {/* 顶中：主持标签与下载提示分行显示（断线已静默融入左上胶囊） */}
       <View
         style={[
           styles.topCenter,
-          activeSection === 'manual' || (activeSection === 'cards' && winW < 960)
-            ? { top: topPad + 46, alignItems: 'flex-start', paddingLeft: sidePad }
-            : { top: topPad },
-          activeSection !== 'manual' && activeSection !== 'cards' && winW < 960
-            ? { alignItems: 'flex-end', paddingRight: sidePad + trWidth + 12 }
-            : null,
+          { top: topPad + (app.downloadBannerVisible || activeSection === 'manual' || winW < 960 ? 54 : 0) },
         ]}
         pointerEvents="box-none"
       >
-        {app.readerCacheBusy && app.cardsToPrepare > 0 && app.cardsPrepared < app.cardsToPrepare ? (
-          <GlassSurface borderRadius={16} style={styles.prepBanner}>
-            <Text style={{ color: palette.ink2, fontSize: 13 }}>
-              正在准备线索卡 {app.cardsPrepared} / {app.cardsToPrepare}
-            </Text>
-            <View style={[styles.prepTrack, { backgroundColor: palette.line }]}>
-              <View
-                style={[
-                  styles.prepFill,
-                  {
-                    backgroundColor: palette.brass,
-                    width: `${Math.round((app.cardsPrepared / app.cardsToPrepare) * 100)}%`,
-                  },
-                ]}
-              />
-            </View>
-          </GlassSurface>
-        ) : (app.hostSpeaking || app.hostBusy) && !app.immersive ? (
-          <GlassSurface borderRadius={18} style={styles.hostPill}>
-            <View style={styles.hostInner}>
-              <Animated.View
-                style={[styles.hostDot, { backgroundColor: palette.brass }, hostDotStyle]}
-              />
-              <Text style={[styles.hostText, { color: palette.ink2 }]}>
-                {app.hostSpeaking ? '主持人正在说' : '主持人在想'}
-              </Text>
-              {app.hostSpeaking ? (
-                <Pressable
-                  testID="shell-stop-speaking-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel="停止播报"
-                  hitSlop={{ top: 11, bottom: 11, left: 10, right: 10 }}
-                  onPress={() => app.stopSpeaking()}
-                  style={[styles.stopBtn, { backgroundColor: palette.high }]}
-                >
-                  <AppIcon name="stop" size={11} color={palette.ink} />
-                  <Text style={{ color: palette.ink, fontSize: 12 }}>停止</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </GlassSurface>
-        ) : null}
+        <View pointerEvents="box-none" style={styles.topCenterStack}>
+          {app.downloadBannerVisible ? (
+            <Pressable
+              testID="shell-download-banner"
+              accessibilityRole="button"
+              accessibilityLabel={
+                app.downloadInterrupted
+                  ? '下载中断，点这里重试'
+                  : `正在下载剧本 ${app.downloadPercent}%`
+              }
+              onPress={() => {
+                playSfx('tap');
+                if (app.downloadInterrupted) {
+                  void app.restartReaderDownload();
+                } else {
+                  setDownloadDetailOpen(true);
+                }
+              }}
+              style={styles.downloadBannerHit}
+            >
+              <GlassSurface borderRadius={16} style={styles.prepBanner}>
+                <Text style={{ color: palette.ink2, fontSize: 13 }}>
+                  {app.downloadInterrupted
+                    ? '下载中断，点这里重试'
+                    : `正在下载剧本 ${app.downloadPercent}%`}
+                </Text>
+                <View style={[styles.prepTrack, { backgroundColor: palette.line }]}>
+                  <View
+                    style={[
+                      styles.prepFill,
+                      {
+                        backgroundColor: palette.brass,
+                        width: `${app.downloadPercent}%`,
+                      },
+                    ]}
+                  />
+                </View>
+              </GlassSurface>
+            </Pressable>
+          ) : null}
+          {(app.hostSpeaking || app.hostBusy) && !app.immersive ? (
+            <GlassSurface borderRadius={18} style={styles.hostPill}>
+              <View style={styles.hostInner}>
+                <Animated.View
+                  style={[styles.hostDot, { backgroundColor: palette.brass }, hostDotStyle]}
+                />
+                <Text style={[styles.hostText, { color: palette.ink2 }]}>
+                  {app.hostPaused ? '已暂停' : app.hostSpeaking ? '主持人正在说' : '主持人在想'}
+                </Text>
+                {app.hostSpeaking ? (
+                  <Pressable
+                    testID="shell-stop-speaking-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel="停止播报"
+                    hitSlop={{ top: 11, bottom: 11, left: 10, right: 10 }}
+                    onPress={() => app.stopSpeaking()}
+                    style={[styles.stopBtn, { backgroundColor: palette.high }]}
+                  >
+                    <AppIcon name="stop" size={11} color={palette.ink} />
+                    <Text style={{ color: palette.ink, fontSize: 12 }}>停止</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </GlassSurface>
+          ) : null}
+        </View>
       </View>
 
-      {/* 右上：手册 / 阅读视图使用 [跳页, 手写批注, 设置]，角色本保留 [笔记, 草稿, 设置]，其余页面显示设置 */}
+      {/* 右上：手册使用 [跳页, 手写批注, 设置]，角色本使用 [导出 PDF, 设置]，其余页面显示设置 */}
       <Animated.View
         style={[styles.tr, { top: topPad }, trStyle]}
         pointerEvents={chromeHidden ? 'none' : 'box-none'}
@@ -828,7 +870,7 @@ export function Shell() {
           if (nextW > 0 && nextW !== trWidth) setTrWidth(nextW);
         }}
       >
-        {!drawerOpen && activeSection === 'manual' ? (
+        {activeSection === 'manual' ? (
           <>
             <ToolButton
               icon="grid"
@@ -847,15 +889,23 @@ export function Shell() {
                 : app.setReaderPenOpen(!app.readerPenOpen)}
             /> : null}
           </>
-        ) : !drawerOpen && activeSection === 'book' ? (
+        ) : activeSection === 'book' && hasRole ? (
           <>
-            <ToolButton
-              icon="note"
-              label="打开笔记"
-              testID="tool-note-btn"
-              active={app.readerNotes.notebookVisible}
-              onPress={() => toggleDrawerTab(app, 'note')}
-            />
+            <View style={styles.pdfBtnWrap}>
+              <ToolButton
+                icon="pdf"
+                label={
+                  pdfPanel === 'generating'
+                    ? '正在导出角色本 PDF'
+                    : pdfUri
+                      ? '已导出角色本 PDF'
+                      : '导出角色本 PDF'
+                }
+                testID="tool-export-pdf"
+                active={pdfUri !== null}
+                onPress={openPdfPanel}
+              />
+            </View>
             {app.readerPenOpen ? (
               <ToolButton
                 icon="pen"
@@ -864,15 +914,7 @@ export function Shell() {
                 active={app.readerPenOpen}
                 onPress={() => app.setReaderPenOpen(!app.readerPenOpen)}
               />
-            ) : (
-              <ToolButton
-                icon="draft"
-                label="打开草稿"
-                testID="tool-draft-btn"
-                active={app.scratchPanelOpen}
-                onPress={() => toggleDrawerTab(app, 'draft')}
-              />
-            )}
+            ) : null}
           </>
         ) : null}
         <Animated.View
@@ -957,17 +999,76 @@ export function Shell() {
       })() : null}
       </View>
 
-      {/* 右侧玻璃抽屉：笔记 / 草稿 */}
-      <SideDrawer reserve={drawerReserve} />
+      {pdfPanel !== 'closed' ? (
+        <GlassModal visible variant="dialog" dialogMaxWidth={380} onClose={closePdf}>
+          <View style={styles.transferPanel}>
+            <Text style={[styles.transferTitle, { color: palette.ink }]}>
+              {pdfWithInk ? '生成本机批注 PDF' : pdfPanel === 'done' ? 'PDF 已生成' : '导出角色本 PDF，共 ' + pdfTotal + ' 页'}
+            </Text>
+            {pdfPanel === 'generating' ? (
+              <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: pdfOutputTotal, now: pdfPage }}>
+                <Text style={[styles.transferCount, { color: palette.ink2 }]}>第 {pdfPage} / {pdfOutputTotal} 页</Text>
+                <View style={[styles.prepTrack, { backgroundColor: palette.line }]}>
+                  <View style={[styles.prepFill, {
+                    backgroundColor: palette.brass,
+                    width: `${100 * pdfPage / Math.max(1, pdfOutputTotal)}%`,
+                  }]} />
+                </View>
+              </View>
+            ) : null}
+            {pdfError ? <Text testID="shell-pdf-error" accessibilityRole="alert" style={{ color: palette.ink }}>{pdfError}</Text> : null}
+            {pdfPanel !== 'generating' && pdfOpened > 0 && Platform.OS !== 'web' ? (
+              <Pressable accessibilityRole="button" testID="pdf-share-ink" disabled={pdfBusy}
+                accessibilityLabel={`分享已拆的 ${pdfOpened} 页，含本机手写批注`}
+                accessibilityState={{ disabled: pdfBusy }} onPress={() => startPdfGeneration(true)}
+                style={[styles.transferAction, { borderWidth: 1, borderColor: palette.line }]}>
+                <Text style={{ color: palette.ink }}>分享已拆的 {pdfOpened} 页（含本机手写批注）</Text>
+              </Pressable>
+            ) : null}
+            <View style={styles.transferActions}>
+              <Pressable accessibilityRole="button" testID="pdf-close" accessibilityLabel={pdfPanel === 'done' ? '关闭' : '取消'}
+                style={styles.transferAction} onPress={closePdf}>
+                <Text style={{ color: palette.ink2 }}>{pdfPanel === 'done' ? '关闭' : '取消'}</Text>
+              </Pressable>
+              {pdfPanel !== 'generating' ? (
+                <Pressable accessibilityRole="button" testID="pdf-primary" disabled={pdfBusy}
+                  accessibilityState={{ disabled: pdfBusy }} accessibilityLabel={pdfPanel === 'done' ? '保存或分享' : '生成'}
+                  style={[styles.transferAction, { backgroundColor: palette.brass }]}
+                  onPress={pdfPanel === 'done' ? sharePdf : () => startPdfGeneration()}>
+                  <Text style={{ color: palette.on, fontWeight: '600' }}>{pdfPanel === 'done' ? '保存或分享' : '生成'}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        </GlassModal>
+      ) : null}
+
+      {detail ? (
+        <GlassModal visible variant="dialog" dialogMaxWidth={380} onClose={() => setDownloadDetailOpen(false)}>
+          <View style={styles.transferPanel}>
+            <Text style={[styles.transferTitle, { color: palette.ink }]}>正在下载剧本 {app.downloadPercent}%</Text>
+            {([['role', '角色本'], ['handbook', '手册'], ['truth', '真相'], ['cards', '线索']] as const).map(([key, name]) => (
+              <View key={key} style={styles.transferRow}>
+                <Text style={{ color: palette.ink }}>{name}</Text>
+                <Text style={{ color: palette.ink2 }}>{detail[key].ready} / {detail[key].total}</Text>
+              </View>
+            ))}
+            <Pressable accessibilityRole="button" testID="download-detail-close"
+              accessibilityLabel={app.downloadInterrupted ? '重试' : '关闭'} style={styles.transferAction}
+              onPress={() => {
+                setDownloadDetailOpen(false);
+                if (app.downloadInterrupted) void app.restartReaderDownload();
+              }}>
+              <Text style={{ color: palette.ink }}>{app.downloadInterrupted ? '重试' : '关闭'}</Text>
+            </Pressable>
+          </View>
+        </GlassModal>
+      ) : null}
 
       {/* 抽屉弹窗：阅读设置 / 环节面板 / 我的座位 */}
       <ReadingSheet
         visible={app.readingSheetOpen}
-        wallpaperUri={wallpaperUri}
-        wallpaperBusy={wallpaperBusy}
-        wallpaperError={wallpaperError}
-        onChooseWallpaper={() => void chooseWallpaper()}
-        onResetWallpaper={() => void resetWallpaper()}
+        {...wallpaper}
         onClose={() => {
           app.readingSheetOpen = false;
           app.notify();
@@ -1314,7 +1415,7 @@ const styles = StyleSheet.create({
     fontWeight: '300',
   },
   flyBallotSub: {
-    fontSize: 10,
+    fontSize: 11,
     opacity: 0.75,
   },
   chipInnerAdmin: {
@@ -1323,6 +1424,20 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
   },
+  pdfBtnWrap: {
+    position: 'relative',
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  transferPanel: { gap: 18, width: '100%' },
+  transferTitle: { fontSize: 20, fontWeight: '600', textAlign: 'center' },
+  transferCount: { fontSize: 16, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  transferActions: { flexDirection: 'row', justifyContent: 'center', gap: 12 },
+  transferRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  transferAction: { minHeight: 48, minWidth: 96, paddingHorizontal: 18, borderRadius: 24,
+    alignItems: 'center', justifyContent: 'center' },
   admDot: {
     width: 6,
     height: 6,
@@ -1350,6 +1465,8 @@ const styles = StyleSheet.create({
   chipSub: {
     fontSize: 13,
   },
+  topCenterStack: { alignItems: 'center', gap: 4 },
+  downloadBannerHit: { minHeight: 48, justifyContent: 'center' },
   topCenter: {
     position: 'absolute',
     left: 0,
@@ -1385,8 +1502,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   prepBanner: {
-    width: 340,
-    paddingVertical: 10,
+    width: 240,
+    paddingVertical: 9,
     paddingHorizontal: 16,
   },
   prepTrack: {
@@ -1458,5 +1575,20 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
+  },
+  mentionToastWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 70,
+  },
+  mentionToastPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  mentionToastText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

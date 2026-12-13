@@ -300,7 +300,7 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
-    public async Task Joined_authenticated_unclaimed_device_can_read_handbook_and_truth_but_old_session_cannot()
+    public async Task V1_Joined_authenticated_unclaimed_device_can_read_handbook_and_truth_but_old_session_cannot()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = TempDir();
@@ -622,7 +622,7 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
-    public async Task Truth_marked_role_page_is_denied_before_reveal()
+    public async Task V3_Truth_marked_role_page_is_denied_before_reveal()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = TempDir();

@@ -424,14 +424,6 @@ public sealed class PcWebViewWindow : Window
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsWebMessageEnabled = true;
             core.Settings.IsNonClientRegionSupportEnabled = true;
-#if DEBUG
-            if (_devUri is null)
-            {
-                core.SetVirtualHostNameToFolderMapping("paletale.local", _assets, CoreWebView2HostResourceAccessKind.Deny);
-            }
-#else
-            core.SetVirtualHostNameToFolderMapping("paletale.local", _assets, CoreWebView2HostResourceAccessKind.Deny);
-#endif
             core.NavigationStarting += (_, e) =>
             {
 #if DEBUG
@@ -467,6 +459,7 @@ public sealed class PcWebViewWindow : Window
                         Forbid(e, environment);
                         return;
                     }
+                    if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
                     if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
                     {
                         ServeAudio(e, environment, uri.AbsolutePath);
@@ -482,8 +475,14 @@ public sealed class PcWebViewWindow : Window
                     return;
                 }
 
-                // 页面与打包资源由虚拟目录映射直接提供。
-                if (uri.AbsolutePath == "/index.html" || uri.AbsolutePath.StartsWith("/assets/", StringComparison.Ordinal)) return;
+                if (ServeSeat(e, environment, uri.AbsolutePath)) return;
+                if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
+                {
+                    e.Response = environment.CreateWebResourceResponse(
+                        new MemoryStream(File.ReadAllBytes(asset.FilePath), writable: false), 200, "OK",
+                        "Content-Type: " + asset.ContentType);
+                    return;
+                }
 
                 // 本局玩家原声 / 刚录好的听写片段：同源、按需切片，不经过快照 JSON。
                 if (uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
@@ -550,6 +549,18 @@ public sealed class PcWebViewWindow : Window
             if (!_closed) ShowFailure();
             throw;
         }
+    }
+
+    private bool ServeSeat(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, string path)
+    {
+        const string prefix = "/seat-image/";
+        if (!path.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var bytes = _router?.SeatImage(path[prefix.Length..]);
+        e.Response = bytes is null
+            ? environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain")
+            : environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
+                "Content-Type: image/jpeg\r\nCache-Control: private, max-age=86400, immutable");
+        return true;
     }
 
     private void ServeAudio(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, string absolutePath)

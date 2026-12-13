@@ -808,6 +808,17 @@ public sealed class EpistemicLedgerTests
                     Assert.Equal(HttpStatusCode.OK, second.StatusCode);
                     Assert.Equal(1L, await ReadLedgerWriteCountAsync(dbPath, ct));
 
+                    // Delayed retries preserve the original observation time, not the upload time.
+                    var firstSeenAt = DateTimeOffset.UtcNow.AddMinutes(-2);
+                    using var retry = await clientA.PostAsJsonAsync("/tablet/cards/public-card/inspect",
+                        new { source = "whisper", firstSeenAt }, ct);
+                    Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+                    Assert.Equal(firstSeenAt, view.Session!.EpistemicLedger.CardFirstInspectedAtByRole["role-1"]["public-card"]);
+                    var ownCatalog = await clientA.GetFromJsonAsync<JsonElement>("/tablet/catalog", ct);
+                    var ownCard = ownCatalog.GetProperty("cards")[0];
+                    Assert.True(ownCard.GetProperty("inspected").GetBoolean());
+                    Assert.Equal(firstSeenAt, ownCard.GetProperty("inspectedAt").GetDateTimeOffset());
+
                     // 非法 source 拒绝
                     using var badSource = await clientA.PostAsJsonAsync(
                         "/tablet/cards/public-card/inspect",
@@ -848,6 +859,9 @@ public sealed class EpistemicLedgerTests
             Assert.NotNull(afterMerge);
             Assert.Contains("public-card", afterMerge.EpistemicLedger.CardInspectedByRole["role-1"]);
             Assert.Contains("other-public-card", afterMerge.EpistemicLedger.PubliclyOpenedCardIds);
+            var firstSeen = recovered.Session.EpistemicLedger.CardFirstInspectedAtByRole["role-1"]["public-card"];
+            Assert.Equal(firstSeen, afterMerge.EpistemicLedger.CardFirstInspectedAtByRole["role-1"]["public-card"]);
+            Assert.False(afterMerge.EpistemicLedger.CardFirstInspectedAtByRole.ContainsKey("role-2"));
 
             // 旧 JSON 存档（有其它字段、无 CardInspectedByRole）无缝加载
             await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
@@ -1048,8 +1062,14 @@ public sealed class EpistemicLedgerTests
         public Task<bool> RecordCardInspectedByRoleAsync(string sessionId, string roleId, string cardId,
             CancellationToken cancellationToken)
         {
+            return RecordCardInspectedByRoleAsync(sessionId, roleId, cardId, null, cancellationToken);
+        }
+
+        public Task<bool> RecordCardInspectedByRoleAsync(string sessionId, string roleId, string cardId,
+            DateTimeOffset? firstSeenAt, CancellationToken cancellationToken)
+        {
             StoreInspectCalls++;
-            return inner.RecordCardInspectedByRoleAsync(sessionId, roleId, cardId, cancellationToken);
+            return inner.RecordCardInspectedByRoleAsync(sessionId, roleId, cardId, firstSeenAt, cancellationToken);
         }
     }
 

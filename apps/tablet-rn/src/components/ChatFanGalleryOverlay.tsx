@@ -1,3 +1,4 @@
+import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useState } from 'react';
 import {
   Modal,
@@ -13,6 +14,7 @@ import Animated, {
   Easing,
   Extrapolation,
   interpolate,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -21,6 +23,7 @@ import { AppIcon } from './AppIcon';
 import { mixHex, withAlpha } from './chatPalette';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
+import { usePresentedCard } from './usePresentedCard';
 import { SegmentedControl } from './SegmentedControl';
 import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
@@ -56,7 +59,11 @@ function GalleryCard({
   width,
   height,
   onToggleSide,
+  visible,
+  presentation,
 }: {
+  visible: boolean;
+  presentation: SharedValue<number>;
   card: ClueCard;
   index: number;
   side: 'front' | 'back';
@@ -96,7 +103,9 @@ function GalleryCard({
   });
 
   const frontImg = resolveImageSource(cardThumbImageSource(app, card.cardId, 'front'));
-  const backImg = card.hasBack ? resolveImageSource(cardThumbImageSource(app, card.cardId, 'back')) : null;
+  const backImg = card.hasBack ? resolveImageSource(cardThumbImageSource(app, card.cardId, 'back')) : frontImg;
+  const faceEvents = usePresentedCard(card.cardId, visible && side === 'back',
+    id => void app.inspectCard(id, 'chat'), presentation, flipDeg, 180);
   const numStr = String(index + 1).padStart(2, '0');
   const lineWidths: readonly number[] = [0.78, 0.92, 0.84, 0.62];
 
@@ -161,7 +170,7 @@ function GalleryCard({
     }
     return (
       <View style={[styles.innerFrame, { borderWidth: 1, borderColor: face === 'back' ? designAlpha(COLORS.night.brass, 0.30) : withAlpha(palette.paperInk, 0.35), padding: 0, overflow: 'hidden' }]}>
-        <NightFilterImage source={imgSrc} nightMode={app.night} contentFit="contain" style={StyleSheet.absoluteFill} />
+        <NightFilterImage {...(face === 'back' ? faceEvents : {})} source={imgSrc} nightMode={app.night} contentFit="contain" style={StyleSheet.absoluteFill} />
       </View>
     );
   };
@@ -232,7 +241,6 @@ export function ChatFanGalleryOverlay({
 
   const openProg = useSharedValue(visible ? 1 : 0);
   const bgOpacity = useSharedValue(visible ? 1 : 0);
-  const inspectedOpenRef = React.useRef(false);
 
   const activeSide = controlledSide ?? internalSide;
 
@@ -248,14 +256,7 @@ export function ChatFanGalleryOverlay({
         openProg.value = withTiming(1, timing('common.tab550'));
         bgOpacity.value = withTiming(1, timing('common.settle450'));
       }
-      if (!inspectedOpenRef.current) {
-        inspectedOpenRef.current = true;
-        cards.slice(0, 3).forEach((card) => {
-          app.inspectCard?.(card.cardId, 'chat');
-        });
-      }
     } else if (mounted) {
-      inspectedOpenRef.current = false;
       if (reducedMotion) {
         openProg.value = 0;
         bgOpacity.value = 0;
@@ -266,8 +267,6 @@ export function ChatFanGalleryOverlay({
       bgOpacity.value = withTiming(0, APP_MOTION.chromeFade);
       const timer = setTimeout(() => setMounted(false), 380);
       return () => clearTimeout(timer);
-    } else {
-      inspectedOpenRef.current = false;
     }
     return undefined;
   }, [app, bgOpacity, cards, controlledSide, mounted, openProg, reducedMotion, visible]);
@@ -308,7 +307,7 @@ export function ChatFanGalleryOverlay({
   };
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={mounted}
       transparent
       animationType="none"
@@ -384,6 +383,8 @@ export function ChatFanGalleryOverlay({
                 card={card}
                 index={i}
                 side={activeSide}
+                visible={visible}
+                presentation={openProg}
                 width={cardW}
                 height={cardH}
                 onToggleSide={() => setSide(activeSide === 'back' ? 'front' : 'back')}

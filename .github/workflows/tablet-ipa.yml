@@ -115,7 +115,8 @@ jobs:
           APP=$(ls -d "$PRODUCTS/"*.app | head -1)
           test -d "$APP.dSYM"
           test -s build/main.jsbundle.map
-          dwarfdump --uuid "$APP" "$APP.dSYM" | tee build/symbol-uuids.txt
+          EXE=$(plutil -extract CFBundleExecutable raw "$APP/Info.plist")
+          dwarfdump --uuid "$APP/$EXE" "$APP.dSYM" | tee build/symbol-uuids.txt
           test "$(awk '{print $2}' build/symbol-uuids.txt | sort -u | wc -l | tr -d ' ')" = 1
           zip -qr localdm-tablet-symbols.zip "$PRODUCTS/"*.dSYM build/main.jsbundle.map build/symbol-uuids.txt
       - uses: actions/upload-artifact@v4

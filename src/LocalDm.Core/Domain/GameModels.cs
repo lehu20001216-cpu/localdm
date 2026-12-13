@@ -93,6 +93,10 @@ public sealed record EpistemicLedger
     public ImmutableDictionary<string, ImmutableHashSet<string>> CardInspectedByRole { get; init; } =
         ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.Ordinal);
 
+    /// <summary>每个角色、每张卡第一次看到正文的时间。旧存档没有时间，不从手动标记推断。</summary>
+    public ImmutableDictionary<string, ImmutableDictionary<string, DateTimeOffset>> CardFirstInspectedAtByRole { get; init; }
+        = ImmutableDictionary<string, ImmutableDictionary<string, DateTimeOffset>>.Empty;
+
     /// <summary>当前环节已进行秒数。</summary>
     public long PhaseElapsedSeconds { get; init; }
 

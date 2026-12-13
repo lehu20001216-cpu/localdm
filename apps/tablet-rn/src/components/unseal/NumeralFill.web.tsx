@@ -8,7 +8,6 @@ export function NumeralFill(_props: {
   source: ExpoImageSource | null;
   progress: SharedValue<number>;
   reveal: SharedValue<number>;
-  canOpen: boolean;
 }) {
   return null;
 }

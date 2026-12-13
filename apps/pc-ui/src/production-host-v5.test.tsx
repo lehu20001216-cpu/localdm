@@ -225,4 +225,113 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(sent).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-2' } })
     expect(screen.queryByTestId('bgm-popover')).toBeNull()
   })
+
+  it('历史与当前主持消息的重播/停止按钮均内联位于 p.dm-text 末尾与光标之后且可点击', () => {
+    const snapshot = makeV5Snapshot()
+    snapshot.host.isSpeaking = true
+    snapshot.host.speakingMessageId = 'm-now'
+    snapshot.host.currentSpeechSentenceIndex = 1
+    snapshot.host.currentSpeechSentenceText = '随后再发角色本。'
+    snapshot.host.currentSpeechSentenceStart = '先聊聊各自的线索。'.length
+    const { sent } = renderV5(snapshot)
+
+    const oldRow = document.querySelector('[data-msg-id="m-old"]') as HTMLElement
+    const oldText = oldRow.querySelector('p.dm-text') as HTMLElement
+    const oldBtn = within(oldText).getByRole('button', { name: '重播这一段' })
+    expect(oldText.lastElementChild).toBe(oldBtn)
+    expect(oldText.querySelectorAll('span.fy-sent').length).toBeGreaterThan(0)
+    fireEvent.click(oldBtn)
+    expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'm-old' } })
+
+    const nowRow = document.querySelector('[data-msg-id="m-now"]') as HTMLElement
+    const nowText = nowRow.querySelector('p.dm-text') as HTMLElement
+    const nowStop = within(nowText).getByTestId('host-speech-wave')
+    const nowCaret = nowText.querySelector('.fy-caret.speaking') as HTMLElement
+    expect(nowCaret).not.toBeNull()
+    expect(nowCaret.nextElementSibling).toBe(nowStop)
+    expect(nowText.lastElementChild).toBe(nowStop)
+    expect(within(nowText).getByTestId('current-speech-sentence')).toHaveTextContent('随后再发角色本。')
+    fireEvent.click(nowStop)
+    expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })
+  })
+
+  it('本环材料区有主操作且已发多份时操作在已发之前且默认收起，全部发完后区块自动收起', () => {
+    let listener: (() => void) | undefined
+    const initial = makeV5Snapshot()
+    initial.session = {
+      ...initial.session,
+      pendingMaterials: ['待发线索A'],
+      releasedMaterials: ['已发线索1', '已发线索2', '已发线索3'],
+      actions: [
+        ...initial.session.actions,
+        { command: 'session.release', label: '发放材料', enabled: true },
+        { command: 'session.reveal', label: '公开真相', enabled: true },
+      ],
+    }
+    let current = initial
+    const adapter = {
+      getShellState: () => current,
+      subscribeShell: (cb: () => void) => {
+        listener = cb
+        return () => { listener = undefined }
+      },
+      readShellState: async () => current,
+      dispose: () => {},
+      command: vi.fn(async (req: PcActionRequest) => ({ accepted: true, command: req.command })),
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+
+    const sec = screen.getByTestId('inspector-sec-materials')
+    const toggle = within(sec).getByRole('button', { name: /本环材料/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+
+    const releaseBtn = within(sec).getByRole('button', { name: '发放材料' })
+    const revealBtn = within(sec).getByRole('button', { name: '公开真相' })
+    const details = sec.querySelector('details') as HTMLDetailsElement
+    expect(details).not.toBeNull()
+    expect(details.open).toBe(false)
+    expect(within(details).getByText('已发材料').tagName).toBe('SUMMARY')
+    expect(releaseBtn.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(revealBtn.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const done = makeV5Snapshot()
+    done.session = {
+      ...done.session,
+      revision: 2,
+      pendingMaterials: [],
+      releasedMaterials: ['已发线索1', '已发线索2', '已发线索3', '待发线索A'],
+    }
+    current = done
+    act(() => { listener?.() })
+
+    const secAfter = screen.getByTestId('inspector-sec-materials')
+    const toggleAfter = within(secAfter).getByRole('button', { name: /本环材料/ })
+    expect(toggleAfter).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(toggleAfter)
+    expect(toggleAfter).toHaveAttribute('aria-expanded', 'true')
+    expect(secAfter.querySelector('details')).toBeNull()
+    expect(within(secAfter).getByText('已发线索1')).toBeVisible()
+  })
+})
+
+it.each([false,true])('入座准备保留原始座位顺序，必须人工开局（人齐 %s）', async full=>{
+  const snapshot=makeV5Snapshot()
+  snapshot.session.state='Prepared'
+  snapshot.session.actions=[{command:'session.start',label:'开始本局',enabled:true}]
+  const seats=['甲','乙','丙','丁','戊'].map((name,i)=>({
+    roleId:'r'+i,name,joined:full||i===1||i===3,holding:!full&&i===2,
+    image:null,online:i===1,device:i===1?'设备乙':null,admin:i===1,
+  }))
+  snapshot.tablet={...snapshot.tablet!,seats,joinedRoles:seats.filter(s=>s.joined).map(s=>s.name)}
+  const {sent}=renderV5(snapshot)
+  const panel=screen.getByTestId('prep-panel')
+  expect(Array.from(panel.querySelectorAll('.arrival-name'),x=>x.textContent)).toEqual(['甲','乙','丙','丁','戊'])
+  expect(Array.from(panel.querySelectorAll('.arrival-guest'),x=>x.getAttribute('data-state'))).toEqual(
+    full?Array(5).fill('lit'):['unlit','lit','charging','lit','unlit'])
+  expect(sent.some(x=>x.command==='session.start')).toBe(false)
+  expect(screen.getByTestId('prep-start')).toBeEnabled()
+  await act(async()=>{fireEvent.click(screen.getByTestId('prep-start'))})
+  expect(sent.filter(x=>x.command==='session.start')).toHaveLength(1)
 })

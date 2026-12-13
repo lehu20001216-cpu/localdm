@@ -29,6 +29,57 @@ public sealed record CheckpointHintSelection(
 /// </summary>
 public static class PhaseHintSelector
 {
+    /// <summary>Use the player's topic, then the live conversation, then the last delivered tier.</summary>
+    public static CheckpointHintSelection SelectForConversation(ScriptPackage package, ScriptPhase phase,
+        IReadOnlyDictionary<string, CheckpointProgress>? progress, string? explicitTopic,
+        string? question, DmConversation conversation)
+    {
+        var recent = conversation.Turns.TakeLast(8).Reverse().Select(t => t.Content).ToArray();
+        var checkpoints = (phase.Checkpoints ?? []).Where(c =>
+            !string.IsNullOrWhiteSpace(c.CheckpointId) && !IsSolved(phase, c, progress)).ToArray();
+        var available = checkpoints.Where(c => !string.IsNullOrWhiteSpace(c.TopicLabel))
+            .OrderByDescending(c => c.TopicLabel!.Length).ToArray();
+
+        PhaseCheckpoint? Match(string? text) => string.IsNullOrWhiteSpace(text) ? null :
+            available.FirstOrDefault(c => text.Contains(c.TopicLabel!.Trim(), StringComparison.Ordinal));
+        var selected = explicitTopic is null
+            ? Match(question) ?? recent.Select(Match).FirstOrDefault(c => c is not null)
+            : available.FirstOrDefault(c => c.TopicLabel!.Trim() == explicitTopic.Trim());
+        if (selected is null && explicitTopic is null)
+        {
+            selected = checkpoints.Where(c => HintLevelOf(phase, c.CheckpointId, progress) is > 0 and < 3)
+                .OrderByDescending(c => FindProgress(phase, c.CheckpointId, progress)?.UpdatedAt)
+                .FirstOrDefault();
+            if (selected is null && SelectNextHint(phase, progress) is { } ordinary) return ordinary;
+        }
+        if (selected is not null && SelectNextHintForCheckpoint(phase, selected, progress) is { } match)
+            return match;
+
+        // In an investigation without authored hints borrow at most one public topic, never a
+        // future goal, phase, tier or conclusion. Its delivery counter belongs to this phase only.
+        var adjacent = new List<string>();
+        var index = package.Phases.ToList().FindIndex(p => p.PhaseId == phase.PhaseId);
+        if (phase.Checkpoints is not { Count: > 0 } && index >= 0)
+        {
+            foreach (var i in new[] { index - 1, index + 1 })
+            {
+                if (i < 0 || i >= package.Phases.Count) continue;
+                foreach (var c in package.Phases[i].Checkpoints ?? [])
+                    if (!string.IsNullOrWhiteSpace(c.TopicLabel)) adjacent.Add(c.TopicLabel.Trim());
+            }
+        }
+        var nearby = new[] { question ?? "" }.Concat(recent)
+            .Select(text => adjacent.OrderByDescending(label => label.Length)
+                .FirstOrDefault(label => text.Contains(label, StringComparison.Ordinal)))
+            .FirstOrDefault(label => label is not null) ?? adjacent.FirstOrDefault();
+        var key = selected?.CheckpointId ?? $"local-help-{adjacent.IndexOf(nearby ?? "") + 1}";
+        var level = Math.Min(3, Math.Max(0, HintLevelOf(phase, key, progress)) + 1);
+        var anchor = selected?.TopicLabel ?? nearby;
+        var hint = (anchor is null ? "" : $"仅作内部选题参考：{anchor}。")
+            + "结合刚才的问题和本环节已翻开的证据现场生成。不得提及后续环节或未公开信息；没有合适的证据就指明下一张要翻的卡和本环节规则。若上一档已讲过，换例子拆解。";
+        return new CheckpointHintSelection(phase.PhaseId, key, level, hint, StatusOf(phase, key, progress));
+    }
+
     /// <summary>本环节下一档该给的提示；没有可给的返回 null。</summary>
     public static CheckpointHintSelection? SelectNextHint(
         ScriptPhase phase,

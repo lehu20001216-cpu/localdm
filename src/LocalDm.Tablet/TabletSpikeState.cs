@@ -365,11 +365,14 @@ public sealed class TabletSpikeState
                 readyGeneration = Interlocked.Increment(ref _contentGeneration);
                 foreach (var session in _sessions.Values)
                 {
+                    session.SeatHold = null;
+                    session.TakenOverRoleId = null;
                     session.RoleId = null;
                     session.SelectedCardId = null;
                     session.ReadingOffset = 0;
                     session.OpenedPages = 0;
                     session.Settings = session.Settings with { SourcePageNumber = 1 };
+                    ClearRoleBoundAvatar(session);
                 }
 
                 _cardViews.Clear();
@@ -839,7 +842,80 @@ public sealed class TabletSpikeState
         return (Content.StoryState, Content);
     }
 
-    public ClaimResult TryClaimDetailed(string key, string? roleId)
+    // A hold drives only the PC lighting. It never grants access or participates in arbitration.
+    private static readonly TimeSpan SeatHoldLifetime = TimeSpan.FromMilliseconds(2250);
+    public IReadOnlyList<string> HeldSeats
+    {
+        get
+        {
+            lock (_claimGate)
+            {
+                var now = _timeProvider.GetUtcNow();
+                return _sessions.Values.Where(s => s.SeatHold is { } h && h.Expires > now)
+                    .Select(s => s.SeatHold!.Value.Role).Distinct(StringComparer.Ordinal).ToArray();
+            }
+        }
+    }
+
+    public int NotifySeatHold(string key, string liveId, string roleId, bool active, string token)
+    {
+        DateTimeOffset expires;
+        lock (_claimGate)
+        {
+            if (!_sessions.TryGetValue(key, out var device) || device.CredentialHash is null ||
+                CaptureJoinedContent(key, liveId, true).Content is not { } current) return 403;
+            if (token.Length is < 8 or > 48 || !token.All(char.IsAsciiLetterOrDigit) ||
+                !current.Roles.Any(r => r.RoleId == roleId)) return 400;
+            var now = _timeProvider.GetUtcNow();
+            expires = now + SeatHoldLifetime;
+            if (active)
+            {
+                if (now - device.LastSeatHold < TimeSpan.FromMilliseconds(180)) return 429;
+                device.LastSeatHold = now;
+                if (device.RoleId is not null || _sessions.Values.Any(s => s.RoleId == roleId)) return 409;
+                if (device.LastSeatRelease == token) return 200;
+                device.SeatHold = (roleId, token, expires);
+            }
+            else
+            {
+                device.LastSeatRelease = token;
+                if (device.SeatHold is not { } h || h.Token != token || h.Role != roleId) return 200;
+                device.SeatHold = null;
+            }
+        }
+        if (active) _ = ExpireSeatHoldAsync(key, token, expires);
+        TabletSessions.RaiseChanged();
+        return 200;
+    }
+
+    private async Task ExpireSeatHoldAsync(string key, string token, DateTimeOffset expires)
+    {
+        await Task.Delay(SeatHoldLifetime, _timeProvider).ConfigureAwait(false);
+        lock (_claimGate)
+        {
+            if (!_sessions.TryGetValue(key, out var device) ||
+                device.SeatHold is not { } hold || hold.Token != token || hold.Expires != expires) return;
+            device.SeatHold = null;
+        }
+        TabletSessions.RaiseChanged();
+    }
+
+    // A confirmation is valid for this viewer, session, role and uninterrupted absence only.
+    // Called under _claimGate both when showing the offer and when consuming it.
+    private string? TakeoverTokenLocked(string? viewer, string? liveId, SessionEntry owner, DateTimeOffset now)
+    {
+        if (viewer is null || liveId is null || owner.RoleId is null || owner.CredentialHash is null
+            || now - owner.LastSeen <= PresenceTimeout
+            || !_sessions.TryGetValue(viewer, out var candidate)
+            || candidate.RoleId is not null || candidate.CredentialHash is null
+            || CaptureJoinedContent(viewer, liveId, true).Content is null
+            || owner.JoinedIdentity != candidate.JoinedIdentity) return null;
+
+        owner.OfflineNonce ??= Guid.NewGuid().ToString("N");
+        return HashCredential($"{owner.OfflineNonce}:{viewer}:{liveId}");
+    }
+
+    public ClaimResult TryClaimDetailed(string key, string? roleId, string? takeoverToken = null, string? liveId = null)
     {
         _claimMutationGate.Wait();
         try
@@ -855,26 +931,38 @@ public sealed class TabletSpikeState
                     return ClaimResult.NotFound;
                 }
 
-                var current = Session(key).RoleId;
-                if (string.Equals(current, roleId, StringComparison.Ordinal))
+                var session = Session(key);
+                if (takeoverToken is null && session.RoleId == roleId) return ClaimResult.Claimed;
+                var owner = _sessions.Values.FirstOrDefault(s => s.RoleId == roleId);
+                long offset = 0;
+                int openedPages = 0, page = 1;
+                if (takeoverToken is not null)
                 {
-                    return ClaimResult.Claimed;
-                }
+                    // A stale confirmation must never turn into an ordinary claim, even after a PC release.
+                    if (owner is null || TakeoverTokenLocked(key, liveId, owner, _timeProvider.GetUtcNow()) != takeoverToken)
+                        return ClaimResult.Taken;
 
-                var taken = _sessions.Values.Any(s => string.Equals(s.RoleId, roleId, StringComparison.Ordinal));
-                if (taken)
+                    offset = owner.ReadingOffset;
+                    openedPages = owner.OpenedPages;
+                    page = owner.Settings.SourcePageNumber;
+                    ReleaseRoleLocked(roleId);
+                    owner.TakenOverRoleId = roleId;
+                }
+                else if (owner is not null)
                 {
                     LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
                     return ClaimResult.Taken;
                 }
 
-                var session = Session(key);
+                foreach (var other in _sessions.Values)
+                    if (other == session || other.SeatHold?.Role == roleId) other.SeatHold = null;
                 session.RoleId = roleId;
-                // 管理员是按角色授权的，换角色不能把旧角色的权限带过去。
+                session.TakenOverRoleId = null;
                 session.SelectedCardId = null;
-                session.ReadingOffset = 0;
-                session.OpenedPages = 0;
-                session.Settings = session.Settings with { SourcePageNumber = 1 };
+                session.ReadingOffset = offset;
+                session.OpenedPages = openedPages;
+                session.Settings = session.Settings with { SourcePageNumber = page };
+                ClearRoleBoundAvatar(session);
                 Interlocked.Increment(ref _stateVersion);
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
                 return ClaimResult.Claimed;
@@ -913,6 +1001,146 @@ public sealed class TabletSpikeState
         session.ReadingOffset = 0;
         session.OpenedPages = 0;
         session.Settings = session.Settings with { SourcePageNumber = 1 };
+        ClearRoleBoundAvatar(session);
+    }
+
+    private static void ClearRoleBoundAvatar(SessionEntry session)
+    {
+        if (session.AvatarToken is not null && session.AvatarToken.StartsWith("role:", StringComparison.Ordinal))
+        {
+            session.AvatarToken = null;
+        }
+    }
+
+    public int ValidateAvatarUploadEligible(string key, string liveId)
+    {
+        lock (_claimGate)
+        {
+            if (!_sessions.TryGetValue(key, out var device) || device.CredentialHash is null ||
+                CaptureJoinedContent(key, liveId, true).Content is null || string.IsNullOrEmpty(device.RoleId))
+            {
+                return 403;
+            }
+            return 200;
+        }
+    }
+
+    public int SetSessionAvatarBuiltin(string key, string liveId, string? kind, string? roleId) =>
+        SetSessionAvatarBuiltin(key, liveId, kind, roleId, id: null);
+
+    public int SetSessionAvatarBuiltin(string key, string liveId, string? kind, string? roleId, string? id)
+    {
+        lock (_claimGate)
+        {
+            if (!_sessions.TryGetValue(key, out var device) || device.CredentialHash is null ||
+                CaptureJoinedContent(key, liveId, true).Content is not { } current || string.IsNullOrEmpty(device.RoleId))
+            {
+                return 403;
+            }
+
+            if (string.Equals(kind, "default", StringComparison.Ordinal) ||
+                string.Equals(kind, "none", StringComparison.Ordinal))
+            {
+                device.AvatarToken = null;
+                device.AvatarPhotoBytes = null;
+                Interlocked.Increment(ref _stateVersion);
+                return 200;
+            }
+
+            if (string.Equals(kind, "codex", StringComparison.Ordinal))
+            {
+                device.AvatarToken = "codex";
+                device.AvatarPhotoBytes = null;
+                Interlocked.Increment(ref _stateVersion);
+                return 200;
+            }
+
+            if (string.Equals(kind, "mbti", StringComparison.Ordinal))
+            {
+                if (!IsValidMbtiAvatarId(id))
+                {
+                    return 400;
+                }
+
+                device.AvatarToken = "mbti:" + id;
+                device.AvatarPhotoBytes = null;
+                Interlocked.Increment(ref _stateVersion);
+                return 200;
+            }
+
+            if (string.Equals(kind, "role", StringComparison.Ordinal))
+            {
+                if (string.IsNullOrEmpty(roleId) || !current.Roles.Any(r => r.RoleId == roleId))
+                {
+                    return 400;
+                }
+
+                device.AvatarToken = "role:" + roleId;
+                device.AvatarPhotoBytes = null;
+                Interlocked.Increment(ref _stateVersion);
+                return 200;
+            }
+
+            return 400;
+        }
+    }
+
+    private static bool IsValidMbtiAvatarId(string? id) =>
+        !string.IsNullOrEmpty(id)
+        && System.Text.RegularExpressions.Regex.IsMatch(
+            id,
+            @"\A[EI][NS][TF][JP]-[mf]\z",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    public int SetSessionAvatarPhoto(string key, string liveId, byte[] jpegBytes, string sha256)
+    {
+        lock (_claimGate)
+        {
+            if (!_sessions.TryGetValue(key, out var device) || device.CredentialHash is null ||
+                CaptureJoinedContent(key, liveId, true).Content is null || string.IsNullOrEmpty(device.RoleId))
+            {
+                return 403;
+            }
+
+            device.AvatarToken = sha256;
+            device.AvatarPhotoBytes = jpegBytes;
+            Interlocked.Increment(ref _stateVersion);
+            return 200;
+        }
+    }
+
+    public byte[]? GetSessionAvatarPhoto(string sha256)
+    {
+        if (string.IsNullOrEmpty(sha256)) return null;
+        lock (_claimGate)
+        {
+            foreach (var session in _sessions.Values)
+            {
+                if (!string.IsNullOrEmpty(session.RoleId)
+                    && string.Equals(session.AvatarToken, sha256, StringComparison.Ordinal)
+                    && session.AvatarPhotoBytes is { Length: > 0 } bytes)
+                {
+                    return bytes;
+                }
+            }
+            return null;
+        }
+    }
+
+    public IReadOnlyDictionary<string, string> GetClaimedAvatarsSnapshot()
+    {
+        lock (_claimGate)
+        {
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var session in _sessions.Values)
+            {
+                if (!string.IsNullOrEmpty(session.RoleId) && !string.IsNullOrEmpty(session.AvatarToken))
+                {
+                    result[session.RoleId] = session.AvatarToken;
+                }
+            }
+            return result;
+        }
     }
 
     /// <summary>
@@ -972,7 +1200,7 @@ public sealed class TabletSpikeState
         bool IsAdmin,
         bool IsSelf,
         string RoleName = "还没选角色",
-        bool Online = true);
+        bool Online = true, string? RoleId = null, string? TakeoverToken = null, string? TakenOverRoleId = null);
     private static readonly TimeSpan PresenceTimeout = TimeSpan.FromSeconds(45);
 
     public void TouchDevice(string key)
@@ -984,18 +1212,20 @@ public sealed class TabletSpikeState
             var now = _timeProvider.GetUtcNow();
             changed = now - entry.LastSeen > PresenceTimeout;
             entry.LastSeen = now;
+            entry.OfflineNonce = null;
         }
         if (changed) RaiseChanged();
     }
 
-    public IReadOnlyList<ConnectedDevice> ConnectedDevices(string? self = null)
+    public IReadOnlyList<ConnectedDevice> ConnectedDevices(string? self = null, string? liveId = null)
     {
         lock (_claimGate)
         {
             var now = _timeProvider.GetUtcNow();
             ReclaimExpiredTemporarySessionsLocked(now);
             var roles = Content.Roles.ToDictionary(r => r.RoleId, r => r.DisplayName, StringComparer.Ordinal);
-            return _sessions.Where(pair => pair.Value.CredentialHash is not null)
+            return _sessions.Where(pair => pair.Value.CredentialHash is not null
+                    && (pair.Value.TakenOverRoleId is null || now - pair.Value.LastSeen <= PresenceTimeout || IsAdmin(pair.Key)))
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair =>
                 {
@@ -1009,7 +1239,9 @@ public sealed class TabletSpikeState
                         IsAdmin(pair.Key),
                         pair.Key == self,
                         roleName,
-                        online);
+                        online, pair.Value.RoleId,
+                        online ? null : TakeoverTokenLocked(self, liveId, pair.Value, now),
+                        pair.Key == self ? pair.Value.TakenOverRoleId : null);
                 })
                 .ToArray();
         }
@@ -1238,6 +1470,7 @@ public sealed class TabletSpikeState
             }
 
             session.LastSeen = _timeProvider.GetUtcNow();
+            session.OfflineNonce = null;
             return true;
         }
     }
@@ -1249,6 +1482,8 @@ public sealed class TabletSpikeState
             if (session.CredentialHash is null
                 || now - session.LastSeen <= PresenceTimeout
                 || session.RoleId is not null
+                // Keep the device credential and private notice until it rejoins or this game ends.
+                || session.TakenOverRoleId is not null
                 || _adminCredentials.ContainsKey(HashCredential(key)))
             {
                 continue;
@@ -1408,6 +1643,9 @@ public sealed class TabletSpikeState
         }
     }
 
+    /// <summary>刚被结束的局号；没有对局也不是「刚结束」时为 null。</summary>
+    public string? EndedSessionId => (Content as SwitchableTabletContent)?.Snapshot.EndedSessionId;
+
     private void SyncSessionLocked(string? sessionId)
     {
         var normalized = string.IsNullOrEmpty(sessionId) ? null : sessionId;
@@ -1415,6 +1653,7 @@ public sealed class TabletSpikeState
         {
             if (_activeSessionId is not null)
             {
+                // 空会话也可能是断开或重载，绝不能推断为管理员结束。
                 _cardViews.Clear();
                 _cardGrants.Clear();
                 _activeSessionId = null;
@@ -1934,10 +2173,20 @@ public sealed class TabletSpikeState
             get => _roleId;
             set
             {
-                if (!string.Equals(_roleId, value, StringComparison.Ordinal)) ClaimEpoch++;
+                if (!string.Equals(_roleId, value, StringComparison.Ordinal))
+                {
+                    ClaimEpoch++;
+                    OfflineNonce = null;
+                }
                 _roleId = value;
             }
         }
+
+        internal (string Role, string Token, DateTimeOffset Expires)? SeatHold { get; set; }
+        internal string? OfflineNonce { get; set; }
+        internal string? TakenOverRoleId { get; set; }
+        internal DateTimeOffset LastSeatHold { get; set; }
+        internal string? LastSeatRelease { get; set; }
 
         public TabletTaskIdentity? JoinedIdentity { get; set; }
 
@@ -1953,5 +2202,9 @@ public sealed class TabletSpikeState
         public int OpenedPages { get; set; }
 
         public ReadingSettings Settings { get; set; } = new();
+
+        public string? AvatarToken { get; set; }
+
+        public byte[]? AvatarPhotoBytes { get; set; }
     }
 }

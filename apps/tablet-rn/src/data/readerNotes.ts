@@ -18,6 +18,32 @@ export interface InkStroke {
   points: InkPoint[];
 }
 
+type RemovedStroke = { index: number; stroke: InkStroke };
+type InkEdit = { kind: 'draw'; stroke: InkStroke } | { kind: 'erase'; removed: RemovedStroke[] };
+
+// Held lines only contain their endpoints. Hit-test segments, not just samples.
+function nearestStroke(strokes: readonly InkStroke[], pt: InkPoint): number {
+  let closest = -1;
+  let best = 0.035 ** 2;
+  for (let i = 0; i < strokes.length; i++) {
+    const points = strokes[i]!.points;
+    for (let j = 0; j < points.length; j++) {
+      const a = points[j]!;
+      const b = points[j + 1] ?? a;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / len2));
+      const dist = (pt.x - a.x - t * dx) ** 2 + (pt.y - a.y - t * dy) ** 2;
+      if (dist <= best) {
+        closest = i;
+        best = dist;
+      }
+    }
+  }
+  return closest;
+}
+
 export interface NotebookEntry {
   id: string;
   page: number;
@@ -38,11 +64,13 @@ export class ReaderNotes {
   private disposed = false;
   private entryIndex = 0;
   private readonly byPage = new Map<number, InkStroke[]>();
-  private readonly redoByPage = new Map<number, InkStroke[]>();
+  private readonly undoByPage = new Map<number, InkEdit[]>();
+  private readonly redoByPage = new Map<number, InkEdit[]>();
   private _entries: NotebookEntry[] = [];
   private _draftText = '';
   private showcaseInMemory = false;
   private pendingWrites: Promise<void> = Promise.resolve();
+  private restoringInk: { pages: Promise<Map<number, InkStroke[]>>; replaced: Set<number> } | null = null;
   private readonly listeners = new Set<() => void>();
 
   // During a stroke only the active canvas needs new points. A completed
@@ -55,6 +83,8 @@ export class ReaderNotes {
 
   private draft: InkStroke | null = null;
   private draftPage: number | null = null;
+  private straight = false;
+  private eraseDraft: { visible: InkStroke[]; removed: RemovedStroke[] } | null = null;
   private readonly scratchStrokes = new Map<number, InkStroke[]>();
   private scratchDraft: InkStroke | null = null;
   private scratchDraftPage: number | null = null;
@@ -67,7 +97,6 @@ export class ReaderNotes {
   flashRimTick = 0;
   clearRevision = 0;
   lastClearedPage: number | null = null;
-  notebookVisible = false;
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -114,16 +143,30 @@ export class ReaderNotes {
     return this.showcaseInMemory || (this.sessionId !== null && this.roleId !== null);
   }
 
+  get inkReady(): boolean {
+    return !this.disposed && this.isBound && this.restoringInk === null;
+  }
+
   draftFor(page: number): InkStroke | null {
     return this.draftPage === page ? this.draft : null;
   }
 
+  erasePreviewFor(page: number): readonly InkStroke[] | null {
+    return this.draftPage === page ? this.eraseDraft?.visible ?? null : null;
+  }
+
   strokesFor(page: number): readonly InkStroke[] {
+    // Keep live eraser feedback for existing readers. Storage and history only
+    // use byPage; a later touch can still roll the whole gesture back.
+    return this.erasePreviewFor(page) ?? this.committedStrokesFor(page);
+  }
+
+  committedStrokesFor(page: number): readonly InkStroke[] {
     return this.byPage.get(page) ?? [];
   }
 
   canUndo(page: number): boolean {
-    return (this.byPage.get(page)?.length ?? 0) > 0;
+    return !!this.undoByPage.get(page)?.length || !!this.byPage.get(page)?.length;
   }
 
   canRedo(page: number): boolean {
@@ -150,59 +193,49 @@ export class ReaderNotes {
     if (this.disposed || this.showcaseInMemory) return;
     const nextSession = sessionId && sessionId.length > 0 ? sessionId : null;
     const nextRole = roleId && roleId.length > 0 ? roleId : null;
-    if (this.sessionId === nextSession && this.roleId === nextRole) return;
+    if (this.sessionId === nextSession && this.roleId === nextRole) {
+      await this.restoringInk?.pages;
+      return;
+    }
 
     const epoch = ++this.epoch;
     this.sessionId = nextSession;
     this.roleId = nextRole;
     this.byPage.clear();
+    this.undoByPage.clear();
     this.redoByPage.clear();
     this._entries = [];
     this._draftText = '';
-    this.draft = null;
-    this.draftPage = null;
+    this.resetDraft();
     this.highlightedBlockId = null;
     this.tool = 'off';
-    this.notebookVisible = false;
+    const restoring = this.isBound ? {
+      pages: this.loadInkPages(this.scopeKey('ink') + '.page.'),
+      replaced: new Set<number>(),
+    } : null;
+    this.restoringInk = restoring;
     this.notify();
-    if (!this.isBound) return;
+    if (!restoring) return;
 
-    const inkPrefix = `${this.scopeKey('ink')}.page.`;
     const notebookKey = this.scopeKey('notebook');
     const draftKey = this.scopeKey('notebook-draft');
-    await this.pendingWrites;
+    const savedPages = await restoring.pages;
     if (epoch !== this.epoch) return;
-
-    const keys = await getAllPrefKeys();
-    if (epoch !== this.epoch) return;
-
-    for (const key of keys) {
-      if (!key.startsWith(inkPrefix)) continue;
-      const pageNum = Number.parseInt(key.slice(inkPrefix.length), 10);
-      if (!Number.isSafeInteger(pageNum) || pageNum === 0) continue;
-      const raw = await getPref(key);
-      if (epoch !== this.epoch) return;
-      if (!raw) continue;
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          this.byPage.set(
-            pageNum,
-            parsed.map((item) => ({
-              tool: (item.tool as InkTool) || 'pen',
-              color: String(item.color ?? APP_COLORS.tintC0392B),
-              width: Number(item.width ?? 0.004),
-              points: Array.isArray(item.points)
-                ? item.points.map((pt: { x?: unknown; y?: unknown }) => ({
-                    x: Number(pt.x ?? 0),
-                    y: Number(pt.y ?? 0),
-                  }))
-                : [],
-            })),
-          );
+    this.restoringInk = null;
+    // Ink written during a slow restore belongs above the saved page. Shift
+    // eraser indices by the same prefix so its undo restores the correct order.
+    for (const [page, saved] of savedPages) {
+      if (restoring.replaced.has(page) || !saved.length) continue;
+      this.byPage.set(page, [...saved, ...this.committedStrokesFor(page)]);
+      for (const history of [this.undoByPage, this.redoByPage]) {
+        for (const edit of history.get(page) ?? []) {
+          if (edit.kind === 'erase') for (const item of edit.removed) item.index += saved.length;
         }
-      } catch {
-        // 跳过无效缓存
+      }
+      if (this.draftPage === page && this.eraseDraft) {
+        this.eraseDraft.visible = [...saved, ...this.eraseDraft.visible];
+        for (const item of this.eraseDraft.removed) item.index += saved.length;
+        this.notifyDraft();
       }
     }
 
@@ -235,10 +268,40 @@ export class ReaderNotes {
     }
   }
 
+  private async loadInkPages(inkPrefix: string): Promise<Map<number, InkStroke[]>> {
+    const pages = new Map<number, InkStroke[]>();
+    await this.pendingWrites;
+    for (const key of await getAllPrefKeys()) {
+      if (!key.startsWith(inkPrefix)) continue;
+      const page = Number.parseInt(key.slice(inkPrefix.length), 10);
+      if (!Number.isSafeInteger(page) || page === 0) continue;
+      const raw = await getPref(key);
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          pages.set(page, parsed.map((item) => ({
+            tool: (item.tool as InkTool) || 'pen',
+            color: String(item.color ?? APP_COLORS.tintC0392B),
+            width: Number(item.width ?? 0.004),
+            points: Array.isArray(item.points)
+              ? item.points.map((pt: { x?: unknown; y?: unknown }) => ({
+                  x: Number(pt.x ?? 0),
+                  y: Number(pt.y ?? 0),
+                }))
+              : [],
+          })));
+        }
+      } catch {
+        // Skip malformed cache entries.
+      }
+    }
+    return pages;
+  }
+
   selectTool(next: InkTool): void {
     this.tool = this.tool === next ? 'off' : next;
-    this.draft = null;
-    this.draftPage = null;
+    this.cancelStroke();
     this.notify();
   }
 
@@ -260,11 +323,6 @@ export class ReaderNotes {
     this.notify();
   }
 
-  setNotebookVisible(visible: boolean): void {
-    this.notebookVisible = visible;
-    this.notify();
-  }
-
   selectBlock(blockId: string | null): void {
     this.highlightedBlockId = blockId;
     this.notify();
@@ -277,7 +335,10 @@ export class ReaderNotes {
   }
 
   setPageStrokes(page: number, strokes: InkStroke[]): void {
+    if (this.draftPage === page) this.cancelStroke();
+    this.restoringInk?.replaced.add(page);
     this.byPage.set(page, strokes.map((s) => ({ ...s, points: [...s.points] })));
+    this.undoByPage.delete(page);
     this.redoByPage.delete(page);
     this.notify();
   }
@@ -360,71 +421,139 @@ export class ReaderNotes {
   }
 
   beginStroke(page: number, x: number, y: number, width: number, height: number): void {
-    if (!this.isBound || this.tool === 'off') return;
+    if (this.disposed || !this.isBound || this.tool === 'off') return;
+    this.cancelStroke();
+    this.draftPage = page;
     const pt = this.normalize(x, y, width, height);
     if (this.tool === 'eraser') {
-      this.eraseNear(page, pt);
+      // A second finger can take over at any point. Never erase the committed
+      // page (or clear its redo stack) until this gesture ends successfully.
+      this.eraseDraft = { visible: this.byPage.get(page) ?? [], removed: [] };
+      this.previewErase(pt);
       return;
     }
-    this.draftPage = page;
     this.draft = {
       tool: this.tool,
       color: this.strokeColorValue(),
       width: this.strokeWidthFactor(),
       points: [pt],
     };
-    this.notify();
+    this.notifyDraft();
   }
 
-  extendStroke(x: number, y: number, width: number, height: number): void {
-    if (!this.draft) return;
-    const pt = this.normalize(x, y, width, height);
-    const last = this.draft.points[this.draft.points.length - 1]!;
-    if (Math.abs(pt.x - last.x) + Math.abs(pt.y - last.y) < 0.001) return;
-    this.draft = {
-      ...this.draft,
-      points: [...this.draft.points, pt],
-    };
+  private notifyDraft(): void {
     for (const listener of this.inkListeners) listener();
   }
 
-  endStroke(): void {
-    if (!this.draft || this.draftPage == null || !this.isBound) return;
-    const page = this.draftPage;
-    const list = this.byPage.get(page) ?? [];
-    list.push(this.draft);
-    this.byPage.set(page, list);
-    this.redoByPage.delete(page);
+  private previewErase(pt: InkPoint): void {
+    const draft = this.eraseDraft;
+    if (!draft) return;
+    const index = nearestStroke(draft.visible, pt);
+    if (index < 0) return;
+    draft.removed.push({ index, stroke: draft.visible[index]! });
+    draft.visible = draft.visible.slice();
+    draft.visible.splice(index, 1);
+    this.notifyDraft();
+  }
+
+  extendStroke(x: number, y: number, width: number, height: number): void {
+    const pt = this.normalize(x, y, width, height);
+    if (this.eraseDraft) {
+      this.previewErase(pt);
+      return;
+    }
+    if (!this.draft) return;
+    const points = this.draft.points;
+    const last = points[points.length - 1]!;
+    if (Math.abs(pt.x - last.x) + Math.abs(pt.y - last.y) < 0.001) return;
+    this.draft = { ...this.draft, points: this.straight ? [points[0]!, pt] : [...points, pt] };
+    this.notifyDraft();
+  }
+
+  straightenDraft(): void {
+    if (!this.draft || this.straight || this.draft.points.length < 2) return;
+    const points = this.draft.points;
+    this.straight = true;
+    this.draft = { ...this.draft, points: [points[0]!, points[points.length - 1]!] };
+    this.notifyDraft();
+  }
+
+  cancelStroke(): void {
+    const restore = !!this.eraseDraft?.removed.length;
+    this.resetDraft();
+    if (restore) this.notify();
+  }
+
+  private resetDraft(): void {
+    if (this.draftPage === null) return;
     this.draft = null;
     this.draftPage = null;
+    this.eraseDraft = null;
+    this.straight = false;
+    this.notifyDraft();
+  }
+
+  endStroke(straighten = false): void {
+    const page = this.draftPage;
+    if (page == null || !this.isBound || this.disposed) return;
+    if (straighten) this.straightenDraft();
+    const ink = this.draft;
+    const erased = this.eraseDraft;
+    this.resetDraft();
+    if (ink) {
+      this.applyEdit(page, { kind: 'draw', stroke: ink });
+    } else if (erased?.removed.length) {
+      this.applyEdit(page, { kind: 'erase', removed: erased.removed });
+    }
+  }
+
+  private applyEdit(page: number, edit: InkEdit, redo = false): void {
+    const list = [...(this.byPage.get(page) ?? [])];
+    if (edit.kind === 'draw') list.push(edit.stroke);
+    else for (const item of edit.removed) list.splice(item.index, 1);
+    const undo = this.undoByPage.get(page) ?? [];
+    undo.push(edit);
+    this.undoByPage.set(page, undo);
+    if (!redo) this.redoByPage.delete(page);
+    this.byPage.set(page, list);
     this.notify();
     this.savePage(page);
   }
 
   undoStroke(page: number): void {
-    const list = this.byPage.get(page);
-    if (!list || list.length === 0) return;
-    const removed = list.pop()!;
+    if (this.draftPage === page) this.cancelStroke();
+    const list = [...this.strokesFor(page)];
+    // Restored pages predate this session's edit stack. They can still be
+    // undone one stroke at a time just like freshly created pages.
+    const last = list[list.length - 1];
+    const edit = this.undoByPage.get(page)?.pop() ?? (last ? { kind: 'draw' as const, stroke: last } : null);
+    if (!edit) return;
+    if (edit.kind === 'draw') list.pop();
+    else {
+      for (let i = edit.removed.length - 1; i >= 0; i--) {
+        const { index, stroke } = edit.removed[i]!;
+        list.splice(index, 0, stroke);
+      }
+    }
     const redo = this.redoByPage.get(page) ?? [];
-    redo.push(removed);
+    redo.push(edit);
     this.redoByPage.set(page, redo);
-    this.notify();
-    this.savePage(page);
-  }
-
-  redoStroke(page: number): void {
-    const redo = this.redoByPage.get(page);
-    if (!redo || redo.length === 0) return;
-    const restored = redo.pop()!;
-    const list = this.byPage.get(page) ?? [];
-    list.push(restored);
     this.byPage.set(page, list);
     this.notify();
     this.savePage(page);
   }
 
+  redoStroke(page: number): void {
+    if (this.draftPage === page) this.cancelStroke();
+    const edit = this.redoByPage.get(page)?.pop();
+    if (edit) this.applyEdit(page, edit, true);
+  }
+
   clearPageStrokes(page: number): void {
+    if (this.draftPage === page) this.cancelStroke();
+    this.restoringInk?.replaced.add(page);
     this.byPage.delete(page);
+    this.undoByPage.delete(page);
     this.redoByPage.delete(page);
     this.clearRevision += 1;
     this.lastClearedPage = page;
@@ -433,28 +562,30 @@ export class ReaderNotes {
   }
 
   eraseNear(page: number, pt: InkPoint): void {
-    const strokes = this.byPage.get(page);
-    if (!strokes || strokes.length === 0) return;
-    let closest = -1;
-    let minDist = Infinity;
-    for (let i = 0; i < strokes.length; i++) {
-      for (const p of strokes[i]!.points) {
-        const d = Math.hypot(p.x - pt.x, p.y - pt.y);
-        if (d < minDist) {
-          minDist = d;
-          closest = i;
-        }
-      }
+    if (this.draftPage === page && this.eraseDraft) {
+      this.previewErase(pt);
+      return;
     }
-    if (closest < 0 || minDist > 0.035) return;
-    strokes.splice(closest, 1);
-    this.notify();
-    this.savePage(page);
+    const list = this.strokesFor(page);
+    const index = nearestStroke(list, pt);
+    if (index >= 0) this.applyEdit(page, { kind: 'erase', removed: [{ index, stroke: list[index]! }] });
   }
 
   private savePage(page: number): void {
     if (!this.isBound || this.showcaseInMemory) return;
-    this.scheduleWrite(this.pageKey(page), JSON.stringify(this.byPage.get(page) ?? []));
+    const key = this.pageKey(page);
+    const restoring = this.restoringInk;
+    const strokes = this.committedStrokesFor(page);
+    if (restoring && !restoring.replaced.has(page)) {
+      // Capture the original role's key and page snapshot even if a rebind
+      // happens before the pending reads resolve.
+      this.pendingWrites = this.pendingWrites.then(async () => {
+        const saved = (await restoring.pages).get(page) ?? [];
+        await setPref(key, JSON.stringify([...saved, ...strokes]));
+      });
+    } else {
+      this.scheduleWrite(key, JSON.stringify(strokes));
+    }
   }
 
   addText(text: string, page: number, phaseTitle?: string | null): void {

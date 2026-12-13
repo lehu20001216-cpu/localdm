@@ -78,6 +78,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "下载构建诊断文件失败 (Run ID: $runId)。" }
     }
 
+    if (-not $isDevClient) {
+        # 文件名直接写明状态，避免候选包没经过真机验收就发给所有人
+        $ipa = (Rename-Item -LiteralPath $ipa -NewName 'localdm-tablet-未验收.ipa' -PassThru).FullName
+    }
+
     $mb = [math]::Round((Get-Item -LiteralPath $ipa).Length / 1MB, 2)
     Write-Host "未签名候选 IPA ($Profile)：$ipa ($mb MB)"
     if ($isDevClient) {

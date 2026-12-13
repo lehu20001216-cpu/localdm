@@ -394,4 +394,16 @@ describe('生产主持台常驻输入框', () => {
     expect(sent).toContainEqual({ command: 'host.set-proactive', payload: { enabled: true } })
     expect(screen.getByTestId('more-menu')).toHaveClass('open')
   })
+
+  it('只在被 @ 时回应开关默认开，点击发 host.set-mention-only', () => {
+    const snapshot = createHostSnapshot([])
+    const { sent } = renderHost(snapshot)
+    const menu = openComposerMenu()
+    const sw = menu.getByRole('switch', { name: '只在被 @ 时回应' })
+    expect(sw).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.click(sw)
+    expect(sent).toContainEqual({ command: 'host.set-mention-only', payload: { enabled: false } })
+    expect(screen.getByTestId('more-menu')).toHaveClass('open')
+  })
 })

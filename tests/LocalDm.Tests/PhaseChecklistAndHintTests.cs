@@ -549,11 +549,11 @@ public sealed class PhaseChecklistAndHintTests : IDisposable
         var after3 = Assert.Single(await fixture.Store.ReadCheckpointProgressAsync(sessionId, ct));
         Assert.Equal(3, after3.HintLevelGiven);
 
-        // 已无可用提示：不再调模型，给出中性回复
+        // After the last authored tier, change the explanation rather than silently dropping the question.
         var requestsBefore = fixture.Gateway.Requests.Count;
         await host.RequestProgressiveHintAsync();
-        Assert.Equal(requestsBefore, fixture.Gateway.Requests.Count);
-        Assert.Contains(host.Messages, m => m.Text == "当前环节暂时没有更多提示");
+        Assert.Equal(requestsBefore + 1, fixture.Gateway.Requests.Count);
+        Assert.Contains("换例子", fixture.Gateway.Requests[^1].Messages.Last().Content);
     }
 
     [Fact]

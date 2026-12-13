@@ -435,10 +435,10 @@ p { overflow-wrap: anywhere; }
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.fy-session-meta { font-size: var(--fs-14); color: var(--ink3); white-space: nowrap; flex: 0 1 240px; min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.fy-session-meta { font-size: var(--fs-14); color: var(--ink2); white-space: nowrap; flex: 0 1 240px; min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 
-.window-controls { display: flex; align-items: center; gap: 2px; margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
-.window-controls .ui-button { width: 30px; height: 30px; color: var(--ink3); }
+.window-controls { display: flex; align-items: center; gap: 2px; margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); app-region: no-drag; -webkit-app-region: no-drag; }
+.window-controls .ui-button { min-width: 32px; min-height: 28px; width: 32px; height: 28px; color: var(--ink3); app-region: no-drag; -webkit-app-region: no-drag; }
 .window-close:hover:not(:disabled) { background: var(--warn); color: var(--on-brass); }
 
 .app-main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
@@ -837,9 +837,9 @@ p { overflow-wrap: anywhere; }
 .fy-seat.off { background: transparent; border: 1px dashed color-mix(in srgb, var(--ink) 18%, transparent); color: var(--ink3); box-shadow: none; }
 .fy-seat.off .fy-seat-dot { background: transparent; border: 1px solid var(--ink3); }
 .fy-clue { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: var(--fs-15); }
-.fy-clue em { display: inline-block; padding: 2px 8px; border-radius: 999px; font-style: normal; color: var(--ink3); font-size: var(--fs-11); transition: all var(--dur-400); }
+.fy-clue em { display: inline-block; padding: 2px 8px; border-radius: 999px; font-style: normal; color: var(--ink2); font-size: var(--fs-12); transition: all var(--dur-400); }
 .fy-clue.go em { color: var(--brass); background: color-mix(in srgb, var(--brass) 14%, transparent); }
-.fy-clue.is-delivered em { color: var(--ink3); background: transparent; }
+.fy-clue.is-delivered em { color: var(--ink2); background: transparent; }
 .fy-clue.is-flash { animation: fyClueFlash var(--dur-900); }
 @keyframes fyClueFlash { from { box-shadow: 0 0 0 0 var(--brass); } to { box-shadow: 0 0 0 14px transparent; } }
 .fy-drawer-foot { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -974,7 +974,7 @@ p { overflow-wrap: anywhere; }
   display: flex;
   justify-content: space-between;
   gap: 4px;
-  color: var(--ink3);
+  color: var(--ink2);
   font-size: var(--fs-13);
   white-space: nowrap;
 }
@@ -1006,7 +1006,7 @@ p { overflow-wrap: anywhere; }
   gap: 12px;
   font-size: var(--fs-13);
 }
-.fy-step-prev { color: var(--ink3); }
+.fy-step-prev { color: var(--ink2); }
 .fy-step-index, .fy-step-next {
   display: inline-flex;
   align-items: center;
@@ -1022,7 +1022,7 @@ p { overflow-wrap: anywhere; }
   font-weight: var(--weight-500);
 }
 .fy-step-index:hover, .fy-step-index[aria-expanded=true] { background: var(--high); }
-.fy-step-count { flex: none; white-space: nowrap; color: var(--ink3); font-size: var(--fs-13); font-weight: var(--weight-400); }
+.fy-step-count { flex: none; white-space: nowrap; color: var(--ink2); font-size: var(--fs-13); font-weight: var(--weight-400); }
 .fy-step-next {
   justify-self: end;
   background: var(--brass);

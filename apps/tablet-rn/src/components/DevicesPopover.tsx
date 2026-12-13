@@ -135,11 +135,11 @@ export function DevicesPopover({
       >
         <GlassSurface
           borderRadius={isInGame ? 24 : 22}
+          surfaceRole="modal"
           style={[
             styles.card,
             isInGame ? { gap: 0, paddingTop: 20, paddingHorizontal: 20, paddingBottom: 18 } : { padding: 18 },
             {
-              backgroundColor: designAlpha(palette.panel, 0.94),
               borderColor: lineBorder,
             },
           ]}

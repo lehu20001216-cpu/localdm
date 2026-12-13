@@ -16,6 +16,10 @@ public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher
 
     public bool IsSpeaking => host.IsSpeaking;
 
+    public bool MentionOnly => host.TabletMentionOnly;
+
+    public bool NeedsHostReply(string text) => host.NeedsHostReplyForTablet(text);
+
     public Task<TabletSpeechAck> SubmitAsync(string roleName, string text)
     {
         return dispatcher.InvokeAsync(() => host.SubmitTabletSpeech(roleName, text)).Task;
@@ -79,4 +83,13 @@ public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher
     {
         return dispatcher.Invoke(host.StopSpeakingForTablet);
     }
+
+    public bool IsPaused => host.IsSpeechPaused;
+
+    public bool PauseSpeaking() => dispatcher.Invoke(host.PauseSpeakingForTablet);
+
+    public bool ResumeSpeaking() => dispatcher.Invoke(host.ResumeSpeakingForTablet);
+
+    public Task<TabletSpeechAck> ReplayAsync(string messageId, Func<string?, bool> isCurrent) =>
+        dispatcher.InvokeAsync(() => host.ReplayTabletMessage(messageId, isCurrent)).Task;
 }

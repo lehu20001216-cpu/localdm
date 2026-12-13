@@ -57,10 +57,13 @@ npx jest --runTestsByPath __tests__/<相关测试>
     "manual_join": {"result": "pending", "evidence": ""},
     "force_quit_reopen": {"result": "pending", "evidence": ""},
     "host_offline_start": {"result": "pending", "evidence": ""},
-    "upgrade_from_faulty_build": {"result": "pending", "evidence": ""}
+    "upgrade_from_faulty_build": {"result": "pending", "evidence": ""},
+    "open_every_modal": {"result": "pending", "evidence": ""}
   }
 }
 ```
+
+`open_every_modal`：在一局里依次点开线索卡大图、聊天图片、悄悄话图片、发言时附线索的面板，每个都能打开再关上。在横屏、竖屏分别进入，各旋转一次再关闭。再查头像/壁纸相册、扫码相机、原生看图与 PDF 系统分享。仅以安装包真机结果为准；更改方向配置需重新构建，不靠热更新验收。
 
 在仓库根目录执行以下命令。只有全部检查为 `pass` 且通过产物比对的签名包，才会进入 `artifacts/ipa/verified/<SHA-256>/`。
 

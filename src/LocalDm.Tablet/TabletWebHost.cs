@@ -276,7 +276,92 @@ public static partial class TabletWebHost
 
         // 认领角色：同一角色被别的会话占用时返回 409。网页按钮与测试都走这一个入口，
         // 保证「界面能点到」和「接口能被验证」是同一套逻辑。
-        app.MapPost("/tablet/claim", async (string? roleId, TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        static bool SessionStarted(IPublicFeedSource source, string liveId) =>
+            source is ISessionSnapshotReader reader && reader.ReadCurrentSessionSnapshot().Session is { } session
+            && session.SessionId == liveId && session.State != LocalDm.Core.Domain.SessionState.Prepared;
+
+        app.MapPost("/tablet/seat-hold", async (string roleId, bool active, string token, TabletSpikeState state,
+            IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            if (!key.StartsWith("app-", StringComparison.Ordinal) ||
+                string.IsNullOrEmpty(context.Request.Headers[TabletSessions.SecretHeader])) return Results.StatusCode(403);
+            var code = await InvokeWithAuthoritativeSessionAsync(source,
+                liveId => state.NotifySeatHold(key, liveId, roleId, active, token), context.RequestAborted);
+            return Results.StatusCode(code);
+        });
+
+        app.MapPost("/tablet/avatar", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            if (!key.StartsWith("app-", StringComparison.Ordinal) ||
+                string.IsNullOrEmpty(context.Request.Headers[TabletSessions.SecretHeader]) ||
+                !state.AuthenticateDevice(key, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
+            {
+                return Results.StatusCode(403);
+            }
+
+            if (context.Request.Query.TryGetValue("kind", out var kindValues))
+            {
+                var kind = kindValues.ToString();
+                var roleId = context.Request.Query["roleId"].ToString();
+                var id = context.Request.Query["id"].ToString();
+                var code = await InvokeWithAuthoritativeSessionAsync(source,
+                    liveId => state.SetSessionAvatarBuiltin(key, liveId, kind, roleId, id), context.RequestAborted);
+                if (code == 200) state.RaiseChanged();
+                return Results.StatusCode(code);
+            }
+
+            const int maxBytes = 12 * 1024 * 1024;
+            if (context.Request.ContentLength is > maxBytes)
+            {
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            }
+
+            var eligibleCode = await InvokeWithAuthoritativeSessionAsync(source,
+                liveId => state.ValidateAvatarUploadEligible(key, liveId), context.RequestAborted);
+            if (eligibleCode != 200)
+            {
+                return Results.StatusCode(eligibleCode);
+            }
+
+            var (tooLarge, rawBytes) = await ReadAvatarBodyWithLimitAsync(context.Request.Body, maxBytes, context.RequestAborted);
+            if (tooLarge)
+            {
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            }
+
+            if (rawBytes.Length == 0 || imageScaler is null)
+            {
+                return rawBytes.Length == 0 ? Results.BadRequest(new { code = "EMPTY_IMAGE" }) : Results.StatusCode(500);
+            }
+
+            var encoded = imageScaler.EncodeAvatarSquareJpeg(rawBytes);
+            if (encoded.Status == TabletAvatarImageStatus.DimensionsTooLarge)
+            {
+                return Results.BadRequest(new { code = "DIMENSIONS_TOO_LARGE" });
+            }
+
+            if (encoded.Status != TabletAvatarImageStatus.Ok || encoded.JpegBytes is null || encoded.Sha256 is null)
+            {
+                return Results.BadRequest(new { code = "INVALID_IMAGE" });
+            }
+
+            var commitCode = await InvokeWithAuthoritativeSessionAsync(source,
+                liveId => state.SetSessionAvatarPhoto(key, liveId, encoded.JpegBytes, encoded.Sha256), context.RequestAborted);
+            if (commitCode != 200)
+            {
+                return Results.StatusCode(commitCode);
+            }
+
+            state.RaiseChanged();
+            return Results.Json(new { ok = true, avatar = encoded.Sha256 });
+        });
+
+        app.MapPost("/tablet/claim", async (string? roleId, string? takeoverToken, TabletSpikeState state,
+            IPublicFeedSource source, HttpContext context) =>
         {
             // 没有会话 Cookie 的请求先发一个：认领必须落到某个具体会话上，
             // 否则「谁认领的」无从谈起。
@@ -284,11 +369,11 @@ public static partial class TabletWebHost
             if (!state.AuthenticateDevice(key, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
                 return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据不匹配。" }, statusCode: 403);
             // 探针也可能提供非空会话 ID；认领成功和加入记录必须走同一条会话来源。
-            var result = await InvokeWithAuthoritativeSessionAsync(source, liveId =>
+            var (result, sessionId, claimEpoch, sessionStarted) = await InvokeWithAuthoritativeSessionAsync(source, liveId =>
             {
-                var claimed = state.TryClaimDetailed(key, roleId);
+                var claimed = state.TryClaimDetailed(key, roleId, takeoverToken, liveId);
                 if (claimed == TabletSpikeState.ClaimResult.Claimed) state.JoinCurrentSession(key, liveId);
-                return claimed;
+                return (claimed, liveId, state.Session(key).ClaimEpoch, SessionStarted(source, liveId));
             }, context.RequestAborted);
             if (result == TabletSpikeState.ClaimResult.NotFound)
             {
@@ -298,7 +383,7 @@ public static partial class TabletWebHost
             if (result == TabletSpikeState.ClaimResult.Claimed)
             {
                 state.RaiseChanged();
-                return Results.Json(new { claimed = true, roleId });
+                return Results.Json(new { claimed = true, roleId, sessionId, claimEpoch, sessionStarted });
             }
 
             return Results.Conflict(new { claimed = false, reason = "TAKEN" });
@@ -322,8 +407,8 @@ public static partial class TabletWebHost
                     liveId =>
                     {
                         var identity = state.CaptureTaskIdentity(liveId);
-                        if (source is IEpistemicLedgerReader ledgerReader &&
-                            ledgerReader.ReadCurrentEpistemicLedger(liveId) is { } ledger)
+                        var ledger = (source as IEpistemicLedgerReader)?.ReadCurrentEpistemicLedger(liveId);
+                        if (ledger is not null)
                         {
                             state.RestorePublicCardViews(liveId, ledger);
                         }
@@ -337,6 +422,10 @@ public static partial class TabletWebHost
                         var mine = state.Session(key).RoleId ?? string.Empty;
                         var cardViews = state.CardViewsSnapshot(state.RoleIdForSession(key));
                         var cards = state.CardsForSession(key);
+                        var inspected = ledger?.CardInspectedByRole.GetValueOrDefault(mine);
+                        var inspectedAt = ledger?.CardFirstInspectedAtByRole.GetValueOrDefault(mine);
+                        var inspectionMask = inspected is null ? string.Empty : string.Join(";", inspected
+                            .Order(StringComparer.Ordinal).Select(id => $"{id}:{inspectedAt?.GetValueOrDefault(id).UtcTicks}"));
                         var isAdmin = state.IsAdmin(key);
                         if (identity != state.CaptureTaskIdentity(liveId))
                         {
@@ -345,7 +434,7 @@ public static partial class TabletWebHost
                         }
                         state.JoinCurrentSession(key, liveId);
                         state.TouchDevice(key);
-                        var devices = state.ConnectedDevices(key);
+                        var devices = state.ConnectedDevices(key, liveId);
                         var taskIdentity = state.CaptureTaskIdentity(liveId, key);
                         if (identity != state.CaptureTaskIdentity(liveId))
                         {
@@ -355,18 +444,42 @@ public static partial class TabletWebHost
 
                         state.RecordCatalogObserved(key, storyState.ToString(), storyTitle, identity.SessionId);
 
-                        var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}"));
-                        var catalogEtag = ComputeShortTag("cat", $"{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}");
+                        var avatars = state.GetClaimedAvatarsSnapshot();
+                        var avatarMask = avatars.Count == 0
+                            ? string.Empty
+                            : string.Join(";", avatars.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"));
+                        var deviceMask = string.Join(";", devices.Select(d => $"{d.Id}:{(d.IsAdmin ? 1 : 0)}:{(d.IsSelf ? 1 : 0)}:{d.RoleName}:{(d.Online ? 1 : 0)}:{d.RoleId}:{d.TakeoverToken}:{d.TakenOverRoleId}"));
+                        var sessionStarted = SessionStarted(source, liveId);
+                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}");
                         if (TryReturnNotModified(context, catalogEtag))
                         {
                             return Results.StatusCode(StatusCodes.Status304NotModified);
                         }
 
+                        var activePackage = (content is SwitchableTabletContent sc ? sc.Snapshot.Inner : content) as PackageTabletContent;
+                        if (mine.Length > 0 && inspected is { Count: > 0 })
+                        {
+                            cards = cards.Select(card => card.IsAvailable && inspected.Contains(card.CardId)
+                                ? card with
+                                {
+                                    Inspected = true,
+                                    InspectedAt = inspectedAt is not null && inspectedAt.TryGetValue(card.CardId, out var at) ? at : null,
+                                    InspectedText = activePackage?.InspectedCardText(card.CardId),
+                                } : card).ToArray();
+                        }
+                        if (mine != (state.Session(key).RoleId ?? string.Empty) ||
+                            taskIdentity != state.CaptureTaskIdentity(liveId, key))
+                            return Results.Json(new { resyncRequired = true });
+
                         return Results.Json(new
                         {
                             storyTitle, publicSynopsis, storyState = storyState.ToString(),
                             generation = identity.Generation, sessionId = identity.SessionId,
-                            roles, cards, claimedRoles, mine, isAdmin, cardViews, taskIdentity, devices,
+                            roles, cards, claimedRoles, mine, isAdmin, cardViews, taskIdentity, devices, sessionStarted,
+                            avatars,
+                            endedSessionId = state.EndedSessionId,
+                            storyId = content.StoryId,
+                            readerManifestSupported = true,
                         });
                     },
                     context.RequestAborted);
@@ -537,7 +650,7 @@ public static partial class TabletWebHost
                     generation,
                     liveId,
                     async () => source is not IEpistemicLedgerWriter ledgerWriter
-                        || await ledgerWriter.RecordCardInspectedByRoleAsync(liveId, roleId, cardId, CancellationToken.None),
+                        || await ledgerWriter.RecordCardInspectedByRoleAsync(liveId, roleId, cardId, body.FirstSeenAt, CancellationToken.None),
                     context.RequestAborted);
 
                 return commitResult switch
@@ -677,6 +790,27 @@ public static partial class TabletWebHost
         }
 
         // 公开人物图片：仅从审核通过且类型匹配的清单资产读取，不返回本地路径。
+        app.MapGet("/tablet/seat-image/{key}", (string key, TabletSpikeState state, HttpContext context) =>
+        {
+            if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
+            var active = state.Content is SwitchableTabletContent sw ? sw.Snapshot.Inner : state.Content;
+            if (active is not PackageTabletContent package || package.GetSeatImage(key) is not { } jpeg)
+                return Results.NotFound();
+            context.Response.Headers.CacheControl = "private, max-age=86400, immutable";
+            return Results.Bytes(jpeg, "image/jpeg");
+        });
+
+        app.MapGet("/tablet/avatar/{sha256}", (string sha256, TabletSpikeState state, HttpContext context) =>
+        {
+            if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
+            if (sha256.Length != 64 || !sha256.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                return Results.NotFound();
+            if (state.GetSessionAvatarPhoto(sha256) is not { } jpeg)
+                return Results.NotFound();
+            context.Response.Headers.CacheControl = "private, max-age=86400, immutable";
+            return Results.Bytes(jpeg, "image/jpeg");
+        });
+
         app.MapMethods("/tablet/roles/{roleId}/introduction/image", ["GET", "HEAD"], async (string roleId, TabletSpikeState state, TabletImagePipeline pipeline, HttpContext context) =>
         {
             if (TabletSessions.KeyFor(context) is null) return Results.Unauthorized();
@@ -939,6 +1073,88 @@ public static partial class TabletWebHost
             return CacheImageWithETag(loaded.Bytes, loaded.ContentType, loaded.ETag, ResolveImageCacheControl(allowPrivateCache: true, immutableAfterLoad), context);
         }
 
+        // 平板离线清单：列出已认领角色可下载的阅读资源与内容版本。
+        // 版本只由原件哈希与输出规格决定，电脑重启、换局、换地址都不影响；清单不包别的角色的页。
+        app.MapGet("/tablet/reader/manifest", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            return await InvokeWithAuthoritativeSessionAsync<IResult>(source, liveId =>
+            {
+                var identity = state.CaptureTaskIdentity(liveId, key);
+                var role = SessionRoleWithContent(state, context, out var activeContent);
+                if (role is null || role.RoleId != identity.RoleId) return Results.NotFound();
+
+                var items = new List<object>();
+                foreach (var item in activeContent.GetReaderManifestItems(role.RoleId))
+                {
+                    items.Add(ReaderManifestItem(activeContent, item, imageScaler));
+                }
+
+                foreach (var card in state.CardsForSession(key))
+                {
+                    if (!card.IsAvailable) continue;
+                    var escaped = Uri.EscapeDataString(card.CardId);
+                    if (activeContent.TryGetCardContentHash(card.CardId, TabletCardSide.Front, out var frontHash))
+                    {
+                        items.Add(ReaderManifestItem(activeContent, new TabletReaderManifestItem
+                        {
+                            Path = $"/tablet/cards/{escaped}/front",
+                            ContentHash = frontHash,
+                        }, imageScaler));
+                    }
+
+                    if (card.HasBack
+                        && activeContent.TryGetCardContentHash(card.CardId, TabletCardSide.Back, out var backHash))
+                    {
+                        items.Add(ReaderManifestItem(activeContent, new TabletReaderManifestItem
+                        {
+                            Path = $"/tablet/cards/{escaped}/back",
+                            ContentHash = backHash,
+                        }, imageScaler));
+                    }
+                }
+
+                if (!state.IsTaskIdentityCurrent(identity, key, liveId)) return Results.Conflict();
+                return Results.Json(new
+                {
+                    sessionId = liveId,
+                    generation = identity.Generation,
+                    roleId = role.RoleId,
+                    storyTitle = activeContent.StoryTitle,
+                    storyId = activeContent.StoryId,
+                    gameId = activeContent.GameId,
+                    items,
+                });
+            }, context.RequestAborted);
+        });
+
+        // 清单项：版本号只看原件内容与输出规格；要大小时只查已落盘的缩图长度，不为算大小去现做缩放。
+        static object ReaderManifestItem(
+            ITabletContent content,
+            TabletReaderManifestItem item,
+            ITabletImageScaler? imageScaler)
+        {
+            var scaled = imageScaler is not null;
+            long? size = null;
+            if (!scaled)
+            {
+                size = item.OriginalSize;
+            }
+            else if (imageScaler!.TryGetCachedTabletJpegLength(
+                         item.ContentHash, content.TabletSizedCacheDirectory, out var cachedLength))
+            {
+                size = cachedLength;
+            }
+
+            return new
+            {
+                path = item.Path,
+                version = TabletReaderManifestVersions.Resolve(item.ContentHash, scaled),
+                size,
+            };
+        }
+
         // PDF 导出是独立的全页访问能力。普通阅读接口及逐页拆封规则保持不变。
         // 首次请求固定任务身份与页数，后续每页及最终校验必须携带完整身份。
         app.MapGet("/tablet/role/export", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
@@ -959,6 +1175,10 @@ public static partial class TabletWebHost
                     transitionEpoch = snapshot.Identity.TransitionEpoch,
                     instanceId = snapshot.Identity.InstanceId,
                     pageCount = snapshot.Count,
+                    gameId = snapshot.Content.GameId,
+                    roleVersions = snapshot.Content.GetReaderManifestItems(snapshot.Identity.RoleId!)
+                        .Where(item => item.Path.StartsWith("/tablet/role/source/", StringComparison.Ordinal))
+                        .Select(item => TabletReaderManifestVersions.Resolve(item.ContentHash, imageScaler is not null)).ToArray(),
                 });
             }, context.RequestAborted);
         });
@@ -1020,6 +1240,100 @@ public static partial class TabletWebHost
             return Results.Json(new { stopped });
         });
 
+        app.MapPost("/tablet/say/pause", (TabletSpeechService service, TabletEventStream events, HttpContext context) =>
+        {
+            var ok = service.Pause(TabletSessions.KeyFor(context), out var failure, out var paused);
+            if (failure is TabletSayCode.NoSessionKey)
+            {
+                return Results.Json(
+                    new { ok = false, code = "NO_SESSION_KEY", message = "请先从电脑上的二维码或网址重新打开本页。" },
+                    statusCode: 401);
+            }
+
+            if (failure is TabletSayCode.NoRole)
+            {
+                return Results.Json(
+                    new { ok = false, code = "NO_ROLE", message = "请先认领角色" },
+                    statusCode: 403);
+            }
+
+            if (!ok)
+            {
+                return Results.Json(new { ok = false, code = "NOT_SPEAKING", message = "当前没有正在朗读的内容" });
+            }
+
+            events.PublishEvent("state");
+            return Results.Json(new { ok = true, paused });
+        });
+
+        app.MapPost("/tablet/say/resume", (TabletSpeechService service, TabletEventStream events, HttpContext context) =>
+        {
+            var ok = service.Resume(TabletSessions.KeyFor(context), out var failure, out var paused);
+            if (failure is TabletSayCode.NoSessionKey)
+            {
+                return Results.Json(
+                    new { ok = false, code = "NO_SESSION_KEY", message = "请先从电脑上的二维码或网址重新打开本页。" },
+                    statusCode: 401);
+            }
+
+            if (failure is TabletSayCode.NoRole)
+            {
+                return Results.Json(
+                    new { ok = false, code = "NO_ROLE", message = "请先认领角色" },
+                    statusCode: 403);
+            }
+
+            if (!ok)
+            {
+                return Results.Json(new { ok = false, code = "NOT_SPEAKING", message = "当前没有正在朗读的内容" });
+            }
+
+            events.PublishEvent("state");
+            return Results.Json(new { ok = true, paused });
+        });
+
+        app.MapPost("/tablet/say/replay", async (
+            TabletSpeechService service,
+            TabletSpikeState state,
+            IPublicFeedSource source,
+            TabletEventStream events,
+            HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            var identity = key is not null && source is IAuthoritativeSessionSource
+                ? await InvokeWithAuthoritativeSessionAsync(source,
+                    liveId => state.CaptureTaskIdentity(liveId, key), context.RequestAborted)
+                : null;
+            ReplaySayRequest? request = null;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<ReplaySayRequest>(UiJson, context.RequestAborted);
+            }
+            catch
+            {
+                // 缺失或无效 JSON 按空消息 ID 处理。
+            }
+
+            var result = await service.ReplayAsync(
+                key,
+                request?.SessionId,
+                request?.Generation,
+                request?.RoleId,
+                request?.MessageId,
+                identity,
+                context.RequestAborted);
+            if (result.HttpStatus == 200)
+            {
+                events.PublishEvent("state");
+                return Results.Json(new { ok = true }, UiJson);
+            }
+
+            return Results.Json(
+                new { ok = false, code = result.CodeText, message = result.Message },
+                statusCode: result.HttpStatus,
+                options: UiJson);
+        });
+
         // 公开消息：按序号取。断线重连时带着上次的序号来要，就只拿新的。
         // 没有浏览器会话就拒绝：平板必须先加入这一局，不能凭猜来读。
         app.MapGet("/tablet/public", async (IPublicFeedSource source, TabletSpikeState state, TabletSpeechService speechService, HttpContext context) =>
@@ -1065,7 +1379,7 @@ public static partial class TabletWebHost
             else
             {
                 var lastSeq = snapshot.Messages.Count > 0 ? snapshot.Messages[^1].Sequence : -1L;
-                var publicEtag = ComputeShortTag("pub", $"{snapshot.SessionId}|{liveIdentity.Generation}|{liveIdentity.TransitionEpoch}|{liveIdentity.InstanceId}|{snapshot.PhaseId}|{snapshot.PhaseTitle}|{after}|{snapshot.NextSequence}|{snapshot.Messages.Count}|{lastSeq}|{speechService.HostBusy}|{speechService.HostSpeaking}|{state.CardViewsVersion}");
+                var publicEtag = ComputeShortTag("pub", $"{snapshot.SessionId}|{liveIdentity.Generation}|{liveIdentity.TransitionEpoch}|{liveIdentity.InstanceId}|{snapshot.PhaseId}|{snapshot.PhaseTitle}|{after}|{snapshot.NextSequence}|{snapshot.Messages.Count}|{lastSeq}|{speechService.HostBusy}|{speechService.HostSpeaking}|{speechService.HostPaused}|{speechService.MentionOnly}|{state.CardViewsVersion}");
                 if (TryReturnNotModified(context, publicEtag))
                 {
                     return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -1087,7 +1401,7 @@ public static partial class TabletWebHost
                     m.CreatedAt.ToString("O"),
                     m.Blocks)),
                 nextSequence = snapshot.NextSequence,
-                host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking },
+                host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking, paused = speechService.HostPaused, mentionOnly = speechService.MentionOnly },
                 cardViews,
             }, UiJson);
         });
@@ -1173,6 +1487,7 @@ public static partial class TabletWebHost
                     {
                         Controls = isAdmin ? projection.Controls : projection.Controls.Where(c => c.Kind == TabletUiControlKind.SubmitVote).ToArray(),
                         HostActions = isAdmin ? projection.HostActions : null,
+                        HostPaused = speechService.HostPaused,
                         VoteProgress = voteProgress,
                         PublicGuideCount = innerContent.PublicHandbookPageCount,
                         ReviewUnlocked = true,
@@ -1214,6 +1529,7 @@ public static partial class TabletWebHost
                         lastMsgSeq,
                         enriched.HostBusy,
                         enriched.HostSpeaking,
+                        enriched.HostPaused,
                         isAdmin,
                         coordinator.Version,
                         voteProgressKey,
@@ -1704,7 +2020,8 @@ public static partial class TabletWebHost
         string? Source = null,
         long? ClaimEpoch = null,
         string? SessionId = null,
-        int? Generation = null);
+        int? Generation = null,
+        DateTimeOffset? FirstSeenAt = null);
 
     internal static IReadOnlyList<string>? NormalizeAttachedCards(IReadOnlyList<string>? cardIds, string? cardId)
     {
@@ -1753,6 +2070,34 @@ public static partial class TabletWebHost
         string? AttachedCardId = null,
         string? RecordingId = null,
         long? RecordingSeq = null);
+
+    private sealed record ReplaySayRequest(
+        string? SessionId = null,
+        int? Generation = null,
+        string? RoleId = null,
+        string? MessageId = null);
+
+    private static async Task<(bool TooLarge, byte[] Bytes)> ReadAvatarBodyWithLimitAsync(
+        Stream body,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var ms = new MemoryStream();
+        var buffer = new byte[64 * 1024];
+        var total = 0;
+        while (true)
+        {
+            var read = await body.ReadAsync(buffer, cancellationToken);
+            if (read == 0) break;
+            total += read;
+            if (total > maxBytes)
+            {
+                return (true, []);
+            }
+            ms.Write(buffer, 0, read);
+        }
+        return (false, ms.ToArray());
+    }
 
     private static bool TryGetLoopbackOrigin(string? rawOrigin, out string normalizedOrigin)
     {

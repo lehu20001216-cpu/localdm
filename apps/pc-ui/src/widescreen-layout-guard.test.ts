@@ -55,6 +55,13 @@ describe('宽屏布局与深色滚动条防回归守卫', () => {
     expect(globalCss).toMatch(/\.is-reveal\s+\.recap\s*\{[^}]*left\s*:\s*50%[^}]*translateX\(-50%\)/s)
     expect(globalCss).toMatch(/\.fy-extract-bins\s*\{[^}]*position\s*:\s*static/s)
     expect(globalCss).toMatch(/\.fy-vote-tally\s*\{[^}]*left\s*:\s*50%[^}]*translateX\(-50%\)/s)
+
+    expect(globalCss).toMatch(/--fy-drawer-width\s*:\s*clamp\(276px,\s*22vw,\s*316px\)/)
+    expect(globalCss).toMatch(/--fy-drawer-clearance\s*:\s*calc\(var\(--fy-drawer-right\)\s*\+\s*var\(--fy-drawer-width\)\s*\+\s*var\(--fy-drawer-gap\)\)/)
+    expect(globalCss).toMatch(/\.dg-host\s+\.ctrl\.fy-drawer\s*\{[^}]*right\s*:\s*var\(--fy-drawer-right\)[^}]*width\s*:\s*var\(--fy-drawer-width\)/s)
+    expect(globalCss).toMatch(/\.dg-host\.fy-host\.has-drawer:not\(\.is-narrow-drawer\):not\(\.is-voting\):not\(\.is-prepared\)\s+\.fy-stage-wrap\s*\{[^}]*padding-right\s*:\s*var\(--fy-drawer-clearance\)/s)
+    expect(globalCss).toMatch(/\.dg-host\s+\.dm-audio-ic\s*\{[^}]*display\s*:\s*inline-grid/s)
+    expect(globalCss).toMatch(/\.dg-host\s+\.fy-stage-scroll\s+\.dm-text\s+\.dm-audio-ic\s+\.mini-bars\s*\{[^}]*display\s*:\s*inline-flex/s)
   })
 
   it('styles 目录下除受豁免生成文件外，滚动容器不再把 overflow-y: auto 与过约束窄宽写在同一规则块', () => {

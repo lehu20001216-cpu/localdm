@@ -453,7 +453,7 @@ public sealed class TabletAppTests : IDisposable
     }
 
     [Fact]
-    public async Task Source_page_is_available_only_for_the_claimed_role()
+    public async Task V3_Source_page_is_available_only_for_the_claimed_role()
     {
         using var host = TabletBlazorHost.Start(RepoRoot("LocalDm.Tablet.csproj"));
         var baseAddress = new Uri($"http://127.0.0.1:{PortOf(host)}");

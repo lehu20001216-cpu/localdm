@@ -119,20 +119,13 @@ export function DownloadScreen() {
   const reducedMotion = useAppReducedMotion();
   const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
   const { width: winW, height: winH } = useWindowDimensions();
-  const isPortrait = winW < 900 || winW < winH;
+  const isPortrait = winW < winH;
   const isWeb = Platform?.OS === 'web';
 
   const cache = app.readerCache;
   const categories = readerCacheProgress(cache.authorizedPaths, cache.readyPaths);
   const totalBytes = app.downloadTotalBytes;
   const downloadedBytes = cache.usedBytes;
-  const rawFraction =
-    totalBytes > 0
-      ? Math.min(1, downloadedBytes / totalBytes)
-      : cache.total > 0
-        ? cache.ready / cache.total
-        : 0;
-
   const shortage = app.downloadSpaceShortage;
   const realDisconnected =
     !app.online || (!cache.busy && (app.downloadFailed || cache.lastError !== null));
@@ -145,7 +138,7 @@ export function DownloadScreen() {
       : 'progress';
 
   const isComplete = cache.complete && (!shortage || shortage.availableBytes >= shortage.requiredBytes);
-  const displayPct = Math.round(rawFraction * 100);
+  const displayPct = app.downloadPercent;
   const downloadedMb = Math.round(downloadedBytes / (1024 * 1024));
 
   // 空间不足：有缺口时是 short；清理后重检期间 checking；差额补上后 ok/done
@@ -322,17 +315,15 @@ export function DownloadScreen() {
               {isComplete ? '断网也能看角色本、手册、真相和线索' : '存好后断网也能翻看全部材料'}
             </Text>
 
-            {totalBytes > 0 ? (
-              <View style={styles.pctRow}>
+            <View style={styles.pctRow}>
                 <Text style={[styles.pctBig, { color: palette.ink, fontFamily: FONT.serif }, FONT.tabularNums]}>
                   {displayPct}
                   <Text style={[styles.pctUnit, { color: palette.ink2 }]}>%</Text>
                 </Text>
-                <Text style={[styles.mbText, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
+                {totalBytes > 0 ? <Text style={[styles.mbText, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
                   {`${formatMb(downloadedBytes).replace(' MB', '')} / ${formatMb(totalBytes)}`}
-                </Text>
-              </View>
-            ) : null}
+                </Text> : null}
+            </View>
 
             <View style={styles.catsGrid}>
               {catList.map((c) => {
@@ -411,7 +402,7 @@ export function DownloadScreen() {
                 ) : (
                   <GlassSurface borderRadius={999} style={styles.ghostBtn}>
                     <Text style={[styles.ghostBtnText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                      先进去看
+                      先进去玩
                     </Text>
                   </GlassSurface>
                 )}
@@ -525,11 +516,10 @@ export function DownloadScreen() {
               </View>
             </GlassSurface>
 
-            {shortageOk ? (
-              <View style={styles.savingWrap}>
+            <View style={styles.savingWrap}>
                 <View style={styles.savingRow}>
                   <Text style={[styles.savingLbl, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                    {shortageState === 'done' ? '已全部存入' : '正在存入剧本'}
+                    {shortageState === 'done' ? '已全部存入' : '剧本下载进度'}
                   </Text>
                   <Text style={[styles.savingLbl, { color: palette.ink2, fontFamily: FONT.sans }, FONT.tabularNums]}>
                     {shortageSavePct}%
@@ -545,7 +535,6 @@ export function DownloadScreen() {
                   />
                 </View>
               </View>
-            ) : null}
 
             <View style={styles.actionsRow}>
               <Pressable
@@ -585,7 +574,7 @@ export function DownloadScreen() {
               <Pressable
                 testID="download-skip-btn"
                 accessibilityRole="button"
-                accessibilityLabel="连着电脑看"
+                accessibilityLabel="先进去玩"
                 onPress={() => {
                   playSfx('tap');
                   app.skipDownload();
@@ -594,7 +583,7 @@ export function DownloadScreen() {
                 {/* 设计稿 `.stage .ghost`：999 圆角 + ink 16% 细描边，无玻璃投影/模糊。 */}
                 <View style={[styles.ghostBtn, { borderColor: designAlpha(themeInk, 0.16) }]}>
                   <Text style={[styles.ghostBtnText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                    连着电脑看
+                    先进去玩
                   </Text>
                 </View>
               </Pressable>
@@ -654,7 +643,7 @@ export function DownloadScreen() {
                 <Text style={[styles.pctUnit, { color: palette.ink2 }]}>%</Text>
               </Text>
               <Text style={[styles.mbText, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
-                {downloadedMb} / {Math.max(1, Math.round(totalBytes / (1024 * 1024)))} MB 已存好
+                {totalBytes > 0 ? downloadedMb + ' / ' + Math.max(1, Math.round(totalBytes / (1024 * 1024))) + ' MB 已存好' : cache.ready + ' / ' + cache.total + ' 项已存好'}
               </Text>
             </View>
 
@@ -763,7 +752,7 @@ export function DownloadScreen() {
               <Pressable
                 testID="download-skip-btn"
                 accessibilityRole="button"
-                accessibilityLabel="先看已存的"
+                accessibilityLabel="先进去玩"
                 onPress={() => {
                   playSfx('tap');
                   app.skipDownload();
@@ -771,7 +760,7 @@ export function DownloadScreen() {
               >
                 <GlassSurface borderRadius={999} style={styles.ghostBtn}>
                   <Text style={[styles.ghostBtnText, { color: palette.ink2, fontFamily: FONT.sans }]}>
-                    先看已存的
+                    先进去玩
                   </Text>
                 </GlassSurface>
               </Pressable>

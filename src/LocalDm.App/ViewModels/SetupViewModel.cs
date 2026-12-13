@@ -848,9 +848,10 @@ public sealed class SetupViewModel : ObservableObject
                 DictationVadSilenceMs = DictationVadSilenceMs,
                 DictationDeviceName = SelectedMicrophone == DefaultMicrophoneOption ? null : SelectedMicrophone,
                 LastSelectedPackageId = _lastSelectedPackageId ?? persisted.LastSelectedPackageId,
-                // 这两项在主持台改，设置页只负责原样带回。
+                // 这几项在主持台改，设置页只负责原样带回。
                 HostAutonomyMode = persisted.HostAutonomyMode,
                 ProactiveSpeechEnabled = persisted.ProactiveSpeechEnabled,
+                TabletMentionOnly = persisted.TabletMentionOnly,
             };
             _settings.Validate();
             await _settingsStore.SaveAsync(_settings, CancellationToken.None);

@@ -113,10 +113,49 @@ public sealed class HostDirector
             {
                 ModelId = modelId,
                 ModelProvider = modelProvider,
-                ReasoningEffort = reasoningEffort,
+                ReasoningEffort = reasoningEffort ?? "low",
                 Messages = messages,
             },
             cancellationToken);
+
+    /// <summary>流式生成平板私聊回复，按块回调累计原始文本；不读取或改变公屏忙碌、朗读和播音状态。</summary>
+    public async Task<MagpieCompletion> StreamWhisperOnlyAsync(
+        string modelId,
+        IReadOnlyList<MagpieMessage> messages,
+        Action<string>? onAccumulatedText,
+        CancellationToken cancellationToken = default,
+        string? modelProvider = null,
+        string? reasoningEffort = null)
+    {
+        var full = new StringBuilder();
+        MagpieUsage? usage = null;
+        await foreach (var chunk in _gateway.StreamAsync(
+            new MagpieCompletionRequest
+            {
+                ModelId = modelId,
+                ModelProvider = modelProvider,
+                ReasoningEffort = reasoningEffort ?? "low",
+                Messages = messages,
+                Stream = true,
+            },
+            cancellationToken).ConfigureAwait(false))
+        {
+            if (chunk.Usage is not null)
+            {
+                usage = chunk.Usage;
+            }
+
+            if (string.IsNullOrEmpty(chunk.Delta))
+            {
+                continue;
+            }
+
+            full.Append(chunk.Delta);
+            onAccumulatedText?.Invoke(full.ToString());
+        }
+
+        return new MagpieCompletion(full.ToString(), usage);
+    }
 
     /// <summary>
     /// 主动控场的后台预判：只调用模型并返回草稿，不占用常规请求状态、取消源或 token 用量。

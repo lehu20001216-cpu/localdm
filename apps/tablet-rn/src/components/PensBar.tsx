@@ -328,28 +328,12 @@ export function FallbackInkPad({
           notesObj?.selectTool?.('pen');
           onPencilTouch?.();
         }
-        if (notesObj?.tool === 'eraser') {
-          notesObj.eraseNear?.(pageNum, {
-            x: Math.min(1, Math.max(0, x / w)),
-            y: Math.min(1, Math.max(0, y / h)),
-          });
-        } else {
-          notesObj?.beginStroke?.(pageNum, x, y, w, h);
-        }
+        notesObj?.beginStroke?.(pageNum, x, y, w, h);
       }}
-      onStrokeMove={(x, y) => {
-        if (notesObj?.tool === 'eraser') {
-          notesObj.eraseNear?.(pageNum, {
-            x: Math.min(1, Math.max(0, x / w)),
-            y: Math.min(1, Math.max(0, y / h)),
-          });
-        } else {
-          notesObj?.extendStroke?.(x, y, w, h);
-        }
-      }}
-      onStrokeEnd={() => {
-        notesObj?.endStroke?.();
-      }}
+      onStrokeMove={(x, y) => notesObj?.extendStroke?.(x, y, w, h)}
+      onStrokeHold={() => notesObj?.straightenDraft?.()}
+      onStrokeEnd={(straighten) => notesObj?.endStroke?.(straighten)}
+      onStrokeCancel={() => notesObj?.cancelStroke?.()}
     />
   );
 }

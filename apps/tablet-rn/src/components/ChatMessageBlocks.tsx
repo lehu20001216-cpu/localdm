@@ -24,6 +24,7 @@ import { NightFilterImage } from './NightFilterImage';
 import { renderMarkdownBold } from './markdownText';
 import { useAppStateRef, useAppSelector } from '../data/useAppSelector';
 import { resolveImageSource } from '../data/fakeAssets';
+import { clueMentions } from '../utils/clueIndex';
 import {
   type ActionCardChatBlock,
   type AudioClipChatBlock,
@@ -69,6 +70,7 @@ export interface ChatMessageBlocksProps {
   onOpenPhotoViewer?: (req: PhotoViewerOpenRequest) => void;
   fanSpreadOpen?: boolean;
   audioOverrides?: Readonly<Record<string, { playing?: boolean; fraction?: number }>>;
+  mentionNames?: readonly string[];
 }
 
 type RenderGroup =
@@ -82,6 +84,43 @@ const EASE_FAN_SPREAD = EASE.overshoot;
 /**
  * 富内容消息块渲染器：支持 text / clue_card / entity_link / action_card / audio_clip。
  */
+export function HostClueText({ text, color, names, open }: {
+  text: string;
+  color: string;
+  names?: readonly string[];
+  open?: ChatMessageBlocksProps['onOpenCards'];
+}) {
+  const cards = useAppSelector(s => s.catalog.cards);
+  const app = useAppStateRef();
+  const palette = useTheme();
+  const highlight = names?.length ? { names, color: palette.brass } : undefined;
+  const parts = useMemo(() => text.split(/(\*\*[^*]+\*\*)/g).map(part => {
+    const bold = part.startsWith('**') && part.endsWith('**') && part.length > 4;
+    const prose = bold ? part.slice(2, -2) : part;
+    return { bold, prose, hits: clueMentions(prose, cards ?? []) };
+  }), [cards, text]);
+  return <>{parts.map(({ bold, prose, hits }, i) => {
+    let start = 0;
+    return <Text key={i} style={bold ? { fontWeight: '700' } : undefined}>
+      {hits.map(({ from, to, card }) => {
+        const before = prose.slice(start, from);
+        start = to;
+        return <React.Fragment key={from}>
+          {renderMarkdownBold(before, color, highlight)}
+          <Text accessibilityRole="link" accessibilityLabel={'查看 ' + card.groupName + ' ' + card.sourceOrder}
+            style={{ color: palette.brass, textDecorationLine: 'underline' }}
+            onPress={() => open
+              ? open({ cards: [card], initialSides: new Map([[card.cardId, 'front']]) })
+              : app.jumpToCard(card.cardId)}>
+            {prose.slice(from, to)}
+          </Text>
+        </React.Fragment>;
+      })}
+      {renderMarkdownBold(prose.slice(start), color, highlight)}
+    </Text>;
+  })}</>;
+}
+
 export function ChatMessageBlocks({
   blocks,
   source,
@@ -94,7 +133,9 @@ export function ChatMessageBlocks({
   onOpenPhotoViewer,
   fanSpreadOpen = false,
   audioOverrides,
+  mentionNames,
 }: ChatMessageBlocksProps) {
+  const palette = useTheme();
   const groups = useMemo<RenderGroup[]>(() => {
     const out: RenderGroup[] = [];
     let links: EntityLinkChatBlock[] = [];
@@ -160,7 +201,13 @@ export function ChatMessageBlocks({
         if (block.kind === 'text') {
           return (
             <Text key={item.key} style={textStyle}>
-              {renderMarkdownBold(block.text, textColor)}
+              {isHost ? <HostClueText text={block.text} color={textColor} names={mentionNames} open={onOpenCards} /> : renderMarkdownBold(
+                block.text,
+                textColor,
+                mentionNames && mentionNames.length > 0
+                  ? { names: mentionNames, color: palette.brass }
+                  : undefined,
+              )}
             </Text>
           );
         }

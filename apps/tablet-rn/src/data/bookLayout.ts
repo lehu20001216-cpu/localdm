@@ -4,19 +4,72 @@ export function bookPair(page: number, pageCount: number): { left: number | null
   return { left: right > 1 ? right - 1 : null, right: right <= pageCount ? right : null };
 }
 
+export function bookPairWithCover(
+  page: number,
+  pageCount: number,
+  hasCover: boolean,
+): { left: number | null; right: number | null } {
+  if (hasCover && page <= 0) {
+    return { left: null, right: 0 };
+  }
+  return bookPair(page, pageCount);
+}
+
 export function bookLayers(page: number, pageCount: number): { left: number; right: number } {
   const pair = bookPair(page, pageCount);
   return { left: Math.min(10, Math.max(0, (pair.left ?? 1) - 1)), right: Math.min(10, Math.max(0, pageCount - (pair.right ?? pageCount))) };
 }
 
-export function pageAtPosition(x: number, width: number, pageCount: number): number {
+export function bookLayersWithCover(
+  page: number,
+  pageCount: number,
+  hasCover: boolean,
+): { left: number; right: number } {
+  if (hasCover && page <= 0) {
+    return { left: 0, right: Math.min(10, Math.max(0, pageCount)) };
+  }
+  return bookLayers(page, pageCount);
+}
+
+export function pageAtPosition(x: number, width: number, pageCount: number, minPage = 1): number {
   'worklet';
-  if (pageCount <= 1 || width <= 0) return 1;
-  return Math.max(1, Math.min(pageCount, 1 + Math.round(x / width * (pageCount - 1))));
+  const span = pageCount - minPage;
+  if (span <= 0 || width <= 0) return minPage;
+  return Math.max(minPage, Math.min(pageCount, minPage + Math.round((x / width) * span)));
 }
 
 export function limitBookPage(page: number, opened: number, isRole: boolean): number {
   return isRole ? Math.max(1, Math.min(page, opened)) : page;
+}
+
+export function limitBookPageWithCover(
+  page: number,
+  opened: number,
+  isRole: boolean,
+  hasCover: boolean,
+): number {
+  if (hasCover && page <= 0) return 0;
+  return limitBookPage(page, opened, isRole);
+}
+
+export function stepBookSpreadWithCover(
+  currentEffectivePage: number,
+  forward: boolean,
+  pageCount: number,
+  hasCover: boolean,
+): number {
+  if (hasCover && currentEffectivePage <= 0) {
+    return forward ? 1 : 0;
+  }
+  const pair = bookPair(currentEffectivePage, pageCount);
+  if (forward) {
+    const nextRight = (pair.right ?? currentEffectivePage) + 1;
+    return Math.min(pageCount, nextRight);
+  }
+  if (pair.left === null) {
+    return hasCover ? 0 : 1;
+  }
+  return Math.max(1, pair.left - 1);
 }
 
 export interface BookStageMetrics {
@@ -34,7 +87,7 @@ export interface BookStageMetrics {
   barTop: number;
   barWidth: number;
   barHeight: number;
-  dotCenterX: (pageNum: number, pageCount: number) => number;
+  dotCenterX: (pageNum: number, pageCount: number, minPage?: number) => number;
 }
 
 /**
@@ -74,9 +127,10 @@ export function computeBookStage(width: number, height: number, topInset = 0): B
     barTop,
     barWidth,
     barHeight,
-    dotCenterX: (pageNum: number, pageCount: number) => {
-      if (pageCount <= 1) return barWidth / 2;
-      return 34 * s + (Math.max(1, Math.min(pageCount, pageNum)) - 1) * ((532 * s) / (pageCount - 1));
+    dotCenterX: (pageNum: number, pageCount: number, minPage = 1) => {
+      const span = pageCount - minPage;
+      if (span <= 0) return barWidth / 2;
+      return 34 * s + (Math.max(minPage, Math.min(pageCount, pageNum)) - minPage) * ((532 * s) / span);
     },
   };
 }

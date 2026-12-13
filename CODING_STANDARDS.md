@@ -19,5 +19,6 @@ Read during code review. Mechanical checks live in Vitest/ESLint/`scripts/check-
 
 ## 4. Regression & Honesty
 - Account for every gesture, button and menu entry a diff removes: name where the user now finds it, or restore it.
+- Behaviour owned by the OS or a native host (modals, orientation, permissions, WebView2 requests) counts as verified only in the packaged app. When the evidence comes from Expo Go, Jest or Vitest, the report says 「正式包未验证」.
 - Show a value only when the data carries it; an unknown duration, player count or status is left out, never defaulted.
 - Any floating panel that holds text sits on an opaque or fully blurred ground, so nothing behind it reads through.

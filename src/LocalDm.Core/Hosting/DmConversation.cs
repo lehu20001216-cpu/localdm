@@ -10,6 +10,8 @@ namespace LocalDm.Core.Hosting;
 /// </summary>
 public sealed class DmConversation
 {
+    public const string TableChatPrefix = "（桌上聊天，不用回应）";
+
     private readonly List<MagpieMessage> _turns = [];
 
     /// <summary>本局备忘，没压缩过为 null。</summary>
@@ -27,6 +29,32 @@ public sealed class DmConversation
     /// <summary>记下一句玩家说的话。</summary>
     public void AppendUser(string text) =>
         _turns.Add(new MagpieMessage { Role = "user", Content = text });
+
+    /// <summary>记下一句桌上聊天（不触发主持回应）；若末尾已是 user，则换行并入，前缀只写一次。</summary>
+    public void AppendTableChat(string text)
+    {
+        if (_turns.Count > 0 && _turns[^1].Role == "user")
+        {
+            var prev = _turns[^1].Content;
+            var merged = prev.StartsWith(TableChatPrefix, StringComparison.Ordinal)
+                ? $"{prev}\n{text}"
+                : $"{prev}\n{TableChatPrefix}\n{text}";
+            _turns[^1] = new MagpieMessage { Role = "user", Content = merged };
+            return;
+        }
+
+        _turns.Add(new MagpieMessage { Role = "user", Content = $"{TableChatPrefix}\n{text}" });
+    }
+
+    public static bool IsTableChat(MagpieMessage message) =>
+        message.Role == "user" && message.Content.StartsWith(TableChatPrefix, StringComparison.Ordinal);
+
+    /// <summary>统计保留的问答轮数（不把纯桌上聊天算作独立问答轮）。</summary>
+    public int CountRounds()
+    {
+        var nonChatUsers = _turns.Count(t => t.Role == "user" && !IsTableChat(t));
+        return nonChatUsers > 0 ? nonChatUsers : (_turns.Count + 1) / 2;
+    }
 
     /// <summary>记下一句主持回复，并更新这一轮的真实 token 用量。</summary>
     public void AppendAssistant(string text, MagpieUsage? usage)
@@ -297,7 +325,7 @@ public static class ContextBudget
         var remaining = Math.Max(1, rounds);
         for (var i = turns.Count - 1; i >= 0; i--)
         {
-            if (turns[i].Role != "user")
+            if (turns[i].Role != "user" || DmConversation.IsTableChat(turns[i]))
             {
                 continue;
             }

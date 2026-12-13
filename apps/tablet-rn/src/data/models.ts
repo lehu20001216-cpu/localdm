@@ -5,6 +5,7 @@ export interface Role {
   displayName: string;
   publicDescription?: string | null;
   publicImageUrl?: string | null;
+  seatImage?: string | null;
 }
 
 export interface ClueCard {
@@ -17,6 +18,11 @@ export interface ClueCard {
   hasBack: boolean;
   frontWidth?: number | null;
   frontHeight?: number | null;
+  backWidth?: number | null;
+  backHeight?: number | null;
+  inspected?: boolean;
+  inspectedAt?: string | null;
+  inspectedText?: string | null;
   frontHash?: string | null;
   backHash?: string | null;
 }
@@ -31,6 +37,13 @@ export function cardFrontAspectRatio(card: ClueCard): number | null {
     return card.frontWidth / card.frontHeight;
   }
   return null;
+}
+
+export function cardFaceAspectRatio(card: ClueCard, showBack: boolean): number {
+  if (showBack && card.hasBack && card.backWidth && card.backHeight && card.backWidth > 0 && card.backHeight > 0) {
+    return card.backWidth / card.backHeight;
+  }
+  return cardFrontAspectRatio(card) ?? 1.5;
 }
 
 export interface CardViewState {
@@ -49,6 +62,7 @@ export interface TabletAdministrativeIdentity {
 }
 
 export interface Catalog {
+  sessionStarted?: boolean;
   storyTitle: string;
   storyState: string; // 'None' | 'Preparing' | 'Ready'
   generation: number;
@@ -65,11 +79,23 @@ export interface Catalog {
     label: string;
     isAdmin: boolean;
     isSelf: boolean;
+    roleId?: string | null;
     roleName?: string | null;
     online?: boolean;
+    takeoverToken?: string | null;
+    takenOverRoleId?: string | null;
   }[];
   hasCardViews: boolean;
   cardViews: Record<string, CardViewState>;
+  avatars?: Record<string, string>;
+}
+
+/** Only a fresh, server-issued offer can unlock the confirmation UI. */
+export function seatTakeoverToken(catalog: Catalog, role: string): string | null {
+  if (catalog.mine || !catalog.claimedRoles.has(role)) return null;
+  const device = catalog.devices?.find(d => d.roleId === role && !d.isSelf && d.online === false);
+  return typeof device?.takeoverToken === 'string' && device.takeoverToken.length > 0
+    ? device.takeoverToken : null;
 }
 
 export interface Block {
@@ -411,12 +437,11 @@ export interface AdminActionContext {
   correctionId?: string | null;
 }
 
-export type Stage = 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'inGame';
+export type Stage = 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'waitingSeats' | 'inGame';
 export type Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper';
 export type NightMode = 'off' | 'dim' | 'invert';
 export type ThemeModePref = 'dark' | 'light' | 'system';
 export type GlassStylePref = 'clear' | 'regular' | 'solid';
-export type TalkMode = 'hold' | 'tap';
 export type DraftPaperStyle = 'blank' | 'lined' | 'grid';
 
 export const DRAFT_PAPER_LABELS: Record<DraftPaperStyle, string> = {
@@ -446,6 +471,7 @@ export function parseRole(j: Record<string, unknown>): Role {
     roleId: String(j.roleId ?? ''),
     displayName: String(j.displayName ?? ''),
     publicDescription: typeof j.publicDescription === 'string' ? j.publicDescription : null,
+    seatImage: typeof j.seatImage === 'string' && /^[0-9a-f]{64}$/.test(j.seatImage) ? j.seatImage : null,
     publicImageUrl: typeof j.publicImageUrl === 'string' ? j.publicImageUrl : null,
   };
 }
@@ -459,6 +485,11 @@ export function parseClueCard(j: Record<string, unknown>): ClueCard {
     isAvailable: j.isAvailable === true,
     notReadyReason: typeof j.notReadyReason === 'string' ? j.notReadyReason : null,
     hasBack: j.hasBack === true,
+    backWidth: typeof j.backWidth === 'number' ? j.backWidth : null,
+    backHeight: typeof j.backHeight === 'number' ? j.backHeight : null,
+    inspected: j.inspected === true,
+    inspectedAt: j.inspected === true && typeof j.inspectedAt === 'string' ? j.inspectedAt : null,
+    inspectedText: j.inspected === true && typeof j.inspectedText === 'string' ? j.inspectedText : null,
     frontWidth: typeof j.frontWidth === 'number' ? Math.trunc(j.frontWidth) : null,
     frontHeight: typeof j.frontHeight === 'number' ? Math.trunc(j.frontHeight) : null,
     frontHash: typeof j.frontHash === 'string' ? j.frontHash : null,
@@ -470,7 +501,18 @@ export function parseCatalog(j: Record<string, unknown>): Catalog {
   const rolesRaw = Array.isArray(j.roles) ? j.roles : [];
   const cardsRaw = Array.isArray(j.cards) ? j.cards : [];
   const claimedRaw = Array.isArray(j.claimedRoles) ? j.claimedRoles : [];
+  const avatarsRaw = j.avatars && typeof j.avatars === 'object' && !Array.isArray(j.avatars)
+    ? (j.avatars as Record<string, unknown>)
+    : {};
+  const avatars: Record<string, string> = {};
+  for (const [k, v] of Object.entries(avatarsRaw)) {
+    if (typeof v === 'string' && v.length > 0) {
+      avatars[k] = v;
+    }
+  }
   return {
+    avatars,
+    sessionStarted: typeof j.sessionStarted === 'boolean' ? j.sessionStarted : undefined,
     storyTitle: String(j.storyTitle ?? ''),
     storyState: typeof j.storyState === 'string' ? j.storyState : 'Ready',
     generation: typeof j.generation === 'number' ? Math.trunc(j.generation) : 0,

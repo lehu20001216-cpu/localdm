@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using LocalDm.Core.Domain;
 
 namespace LocalDm.Core.Hosting;
@@ -27,16 +26,42 @@ public sealed class HostIntentRouter
         "/compact", "压缩上下文",
     ];
 
-    private static readonly string[] HintExclusions =
-    [
-        "别给提示", "不要提示", "不用提示", "不需要提示", "不用给提示", "别提示", "不提示",
-        "先别", "不想听", "提示卡", "是什么意思", "啥意思", "什么意思",
-        "刚才的提示", "上一条提示", "上一个提示", "之前的提示", "没听清",
-    ];
+    // Turn intent is a combination of a speech act, a target and polarity,
+    // rather than an exact sentence pattern. Keep command matching separate.
+    public static HostHelpKind HelpKind(string text)
+    {
+        // A later positive request can replace an earlier rejected option ("不要提示，直接帮我算").
+        var compact = string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
+        var clauses = compact.Split(['，', ',', '。', '？', '?', '！', '!', '；', ';'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var clause in clauses.Reverse())
+        {
+            var result = ClauseKind(clause);
+            if (result is not HostHelpKind.Other) return result;
+        }
+        return HostHelpKind.Other;
+    }
 
-    private static readonly Regex HintRequestPattern = new(
-        @"^(?:.*(?:卡住了?|卡死了?|没思路了?|没头绪了?|想不出来了?))?(?:那|就)?(?:关于.+?)?(?:能不能|可不可以|可以|能|帮我们|帮我|请|麻烦|想要|想|需要)?(?:再)?(?:(?:给|来|要|发|求)(?:我们|我)?(?:(?:一|两)?[个条点些])?(?:.{1,20}的)?提示(?:一下)?|提示一下(?:(?!大家|他们|各位).{1,12}?)?)(?:吧|吗|呀|啊|呢|嘛)?$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static HostHelpKind ClauseKind(string value)
+    {
+        bool Has(params string[] words) => words.Any(w => value.Contains(w, StringComparison.Ordinal));
+        if (Has("不想听", "不要提示", "别给提示", "不需要提示", "不要给提示", "不用提示",
+            "不用给提示", "别提示", "先别", "不提示", "不给提示", "提示卡", "没听清",
+            "提示一下大家", "提示一下他们", "提示一下各位", "不要答案", "不要直接", "别直接", "不用解释", "不要解释", "别解释", "不用讲", "别帮我算"))
+            return HostHelpKind.Other;
+        if (Has("帮我算", "帮我们算", "算出来", "直接说", "直接告诉", "直接给", "要答案", "给答案", "直接报", "算一下", "求答案")
+            && !Has("提示", "讲解", "解释")) return HostHelpKind.Answer;
+        if (Has("讲解", "解释", "讲述", "讲一讲", "什么含义", "什么意思", "啥意思", "是什么意思", "讲讲", "讲一下", "整张", "逐段", "解读"))
+            return HostHelpKind.Explain;
+        if (Has("讲") && Has("这张", "线索", "卡片")) return HostHelpKind.Explain;
+        if (Has("没头绪", "没思路", "卡住", "想不出", "不知道怎么", "往哪想", "看不懂", "听不懂", "所以呢",
+            "实在的", "别让我们看", "具体一点", "更具体", "说具体", "再具体")) return HostHelpKind.Hint;
+        if (Has("提示", "给点方向", "给个方向", "思路", "指点", "引导")
+            && !Has("给的提示", "给了提示", "刚才的提示", "之前的提示", "上一条提示", "上一个提示")
+            && (Has("给", "来", "要", "求", "另", "还", "再", "有没有", "提示一下", "提示下", "能", "可以", "请", "指点")
+                || value.TrimEnd('！','!','。','？','?') == "提示"))
+            return HostHelpKind.Hint;
+        return HostHelpKind.Other;
+    }
 
     public HostIntent Route(string? text)
     {
@@ -64,38 +89,13 @@ public sealed class HostIntentRouter
             return new HostIntent(HostIntentKind.ProposeCommand, PublicAction.Advance);
         }
 
-        if (IsExplicitHintRequest(sentence))
+        if (HelpKind(sentence) == HostHelpKind.Hint)
         {
             return new HostIntent(HostIntentKind.HintRequest, null);
         }
 
         // 其余一律交给模型：「谁是凶手？」这类问题由主持提示词里的准则回应。
         return new HostIntent(HostIntentKind.PublicQuestion, null);
-    }
-
-    private static bool IsExplicitHintRequest(string sentence)
-    {
-        if (!sentence.Contains("提示", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        foreach (var excluded in HintExclusions)
-        {
-            if (sentence.Contains(excluded, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        if (HintRequestPattern.IsMatch(sentence))
-        {
-            return true;
-        }
-
-        // 支持「我们卡住了，给个提示吧」这类前面带背景说明、后半句明确要提示的表达
-        var clauses = sentence.Split(['，', ',', '；', ';', '。', '！', '!', '？', '?'], StringSplitOptions.RemoveEmptyEntries);
-        return clauses.Any(clause => HintRequestPattern.IsMatch(clause.Trim()));
     }
 
     /// <summary>
@@ -117,6 +117,8 @@ public sealed class HostIntentRouter
         return trimmed;
     }
 }
+
+public enum HostHelpKind { Other, Explain, Hint, Answer }
 
 public enum HostIntentKind
 {

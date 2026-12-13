@@ -56,6 +56,7 @@ public sealed record TabletUiProjection
     public required long NextSequence { get; init; }
     public required bool HostBusy { get; init; }
     public required bool HostSpeaking { get; init; }
+    public bool HostPaused { get; init; }
     public TabletHostActions? HostActions { get; init; }
     public IReadOnlyList<string> BackfillableMaterialIds { get; init; } = [];
     public HostAutonomyMode HostAutonomyMode { get; init; } = HostAutonomyMode.Assisted;

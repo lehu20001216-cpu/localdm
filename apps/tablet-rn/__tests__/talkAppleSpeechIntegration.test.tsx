@@ -291,7 +291,7 @@ async function withDom(fn: (container: HTMLElement, root: any) => Promise<void>)
 }
 
 async function recordOnce(container: HTMLElement) {
-  const start = container.querySelector<HTMLButtonElement>('button[aria-label="按住说话"]');
+  const start = container.querySelector<HTMLButtonElement>('button[aria-label="语音输入"]');
   expect(start).not.toBeNull();
   await act(async () => {
     start?.click();
@@ -326,7 +326,7 @@ describe('TalkScreen 端侧苹果语音识别与防坏胶囊集成', () => {
     latestOnChangeText = undefined;
   });
 
-  test('端侧识别成功：进页预热、零拷贝直传、不走 postAudio、清理临时文件且不写 pendingVoice', () =>
+  test('T1 端侧识别成功：进页预热、零拷贝直传、不走 postAudio、清理临时文件且不写 pendingVoice', () =>
     withDom(async (container, root) => {
       const postAudio = jest.fn();
       const notifySpeechStarted = jest.fn(async () => ({ status: 200 }));
@@ -402,5 +402,37 @@ describe('TalkScreen 端侧苹果语音识别与防坏胶囊集成', () => {
       expect(secondOptions?.recordingId).toBeUndefined();
       expect(secondOptions?.recordingSeq).toBeUndefined();
       void latestOnChangeText;
+    }));
+
+  test('T4 主持正在念时点麦克风，先停朗读再开始录音', () =>
+    withDom(async (container, root) => {
+      const order: string[] = [];
+      const stopSpeaking = jest.fn(() => {
+        order.push('stopSpeaking');
+      });
+      mockAudioRecorder.record.mockImplementation(() => {
+        order.push('startRecording');
+      });
+      mockApp = createAppMock({
+        hostSpeaking: true,
+        stopSpeaking,
+      });
+
+      await act(async () => {
+        root.render(<TalkScreen />);
+        await Promise.resolve();
+      });
+
+      const micBtn = container.querySelector<HTMLButtonElement>('button[aria-label="语音输入"]')!;
+      expect(micBtn).not.toBeNull();
+      await act(async () => {
+        micBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(stopSpeaking).toHaveBeenCalledTimes(1);
+      expect(order[0]).toBe('stopSpeaking');
+      expect(order[1]).toBe('startRecording');
     }));
 });

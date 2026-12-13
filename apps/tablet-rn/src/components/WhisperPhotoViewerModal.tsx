@@ -1,3 +1,4 @@
+import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useState } from 'react';
 import {
   Modal,
@@ -22,6 +23,7 @@ import { mixHex, withAlpha } from './chatPalette';
 import type { PhotoViewerOpenRequest } from './ChatMessageBlocks';
 import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
+import { usePresentedCard } from './usePresentedCard';
 import { SingleSideCardCover } from './SingleSideCardCover';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
@@ -57,16 +59,14 @@ export function WhisperPhotoViewerModal({
   const flipProg = useSharedValue(request ? 1 : 0);
   const bgOpacity = useSharedValue(request ? 1 : 0);
   const cardOpacity = useSharedValue(request ? 1 : 0);
-  const inspectedRef = React.useRef<string | null>(null);
+  const faceEvents = usePresentedCard(activeReq?.card.cardId,
+    !!request && activeReq === request && request.side === 'back',
+    id => void app.inspectCard(id, 'whisper'), flipProg);
 
   useEffect(() => {
     if (request) {
       setActiveReq(request);
       setMounted(true);
-      if (inspectedRef.current !== request.card.cardId) {
-        inspectedRef.current = request.card.cardId;
-        void app.inspectCard(request.card.cardId, 'whisper');
-      }
       if (reducedMotion) {
         flipProg.value = 1;
         bgOpacity.value = 1;
@@ -80,7 +80,6 @@ export function WhisperPhotoViewerModal({
       bgOpacity.value = withTiming(1, timing('common.settle400'));
       cardOpacity.value = withTiming(1, timing('common.settle200'));
     } else if (mounted) {
-      inspectedRef.current = null;
       if (reducedMotion) {
         flipProg.value = 0;
         bgOpacity.value = 0;
@@ -138,14 +137,14 @@ export function WhisperPhotoViewerModal({
 
   if (!mounted || !activeReq) return null;
 
-  const imgSrc = resolveImageSource(cardImageSource(app, activeReq.card.cardId, activeReq.side));
+  const imgSrc = resolveImageSource(cardImageSource(app, activeReq.card.cardId, activeReq.card.hasBack ? activeReq.side : 'front'));
   const handleClose = () => {
     playSfx('tap');
     onClose();
   };
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={mounted}
       transparent
       animationType="none"
@@ -237,6 +236,8 @@ export function WhisperPhotoViewerModal({
                   <SingleSideCardCover card={activeReq.card} />
                 ) : (
                   <NightFilterImage
+                    key={activeReq.card.cardId + activeReq.side}
+                    {...(activeReq.side === 'back' ? faceEvents : {})}
                     source={imgSrc}
                     nightMode={app.night}
                     contentFit="contain"

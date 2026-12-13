@@ -1,8 +1,10 @@
+import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import { IOSOutputFormat, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { File } from 'expo-file-system';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   FlatList,
   Keyboard,
   Platform,
@@ -14,8 +16,6 @@ import {
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
@@ -25,22 +25,36 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
+import { BackToLatest, useChatFollow, type ChatListProps } from '../components/ChatFollow';
 import { useKeyboardInset } from '../components/useKeyboardInset';
-import { ChatMessageBlocks, type ChatClueAlbum } from '../components/ChatMessageBlocks';
+import { ChatMessageBlocks, HostClueText, type ChatClueAlbum } from '../components/ChatMessageBlocks';
 import {
   ClueAttachButton,
   ClueAttachmentTray,
   ClueComposerChips,
   MAX_ATTACHED_CARDS,
 } from '../components/ClueAttachmentControl';
+import { AvatarPicker } from '../components/AvatarPicker';
+import { ChatAvatar } from '../components/ChatAvatar';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { renderMarkdownBold } from '../components/markdownText';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
+import { useAppSelector } from '../data/useAppSelector';
 import { defaultAppleSpeechController } from '../data/appleSpeechStrategy';
 import { useAndroidPcmRecorder } from '../data/useAndroidPcmRecorder';
-import type { ClueCard, PrivateMessage } from '../data/models';
+import type { TabletApi } from '../data/api';
+import {
+  type AvatarChoice,
+  type AvatarTarget,
+  type ResolvedAvatar,
+  computeWhisperShowHeaders,
+  resolveHostAvatar,
+  resolveMyAvatar,
+  shouldUseSeatPhotos,
+} from '../data/chatAvatar';
+import type { ClueCard, PrivateMessage, Role } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
 import { useTheme } from '../theme/ThemeContext';
@@ -82,6 +96,36 @@ function normalizeWhisperCardIds(draft: WhisperDraftState): string[] {
   return draft.attachedCardId ? [draft.attachedCardId] : [];
 }
 
+export interface FailedWhisperItem {
+  id: string;
+  text: string;
+  attachedCardIds: string[];
+  error: string;
+}
+
+const WHISPER_STOP_TIMEOUT_MS = 5000;
+
+async function stopWhisperRecorderWithTimeout(stopPromise: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      stopPromise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('录音停止超时')), WHISPER_STOP_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function makeRequestId(): string {
+  if (typeof Crypto?.randomUUID === 'function') {
+    return Crypto.randomUUID();
+  }
+  return `w-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 const whisperKeyExtractor = (item: PrivateMessage) => String(item.sequence);
 
 /**
@@ -102,13 +146,15 @@ export function WhisperScreen({
   const app = useAppState();
   const palette = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const topPad = insets.top > 0 ? insets.top : 24;
   const horizontalPad = Math.max(24, (width - 860) / 2);
 
-  const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
-  const isNearBottomRef = useRef(true);
+  const { listProps, readingHistory, toLatest } = useChatFollow(
+    `${app.sessionId}|${app.generation}|${app.myRoleId}`,
+  );
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
+  const [failedWhisper, setFailedWhisper] = useState<FailedWhisperItem | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
   const keyboardInset = useKeyboardInset();
   const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
@@ -126,6 +172,11 @@ export function WhisperScreen({
     setComposerHeight((height) => height === event.nativeEvent.layout.height ? height : event.nativeEvent.layout.height);
   }, []);
   const listBottomObstruction = composerHeight + baseComposerBottom;
+  const latestStyle = useAnimatedStyle(() => ({
+    bottom: composerHeight + 8 + (androidKeyboardVisible
+      ? Math.max(insets.bottom, keyboardInset.value || 12)
+      : keyboardInset.value > 0 ? Math.max(insets.bottom, keyboardInset.value) : baseComposerBottom),
+  }));
 
   const availableCards = useMemo(
     () => (app.catalog.cards ?? []).filter((c) => c.isAvailable),
@@ -143,25 +194,31 @@ export function WhisperScreen({
   }, []);
 
   useEffect(() => {
-    isNearBottomRef.current = true;
+    setFailedWhisper(null);
   }, [app.sessionId, app.generation, app.myRoleId]);
 
   useEffect(() => {
-    if (isNearBottomRef.current) {
-      scrollRef.current?.scrollToEnd({ animated: true });
+    if (!app.online) {
+      setFailedWhisper(null);
     }
-  }, [app.whisperMessages.length]);
+  }, [app.online]);
 
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
-    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    isNearBottomRef.current = distanceFromBottom <= 80;
-  }, []);
-
-  const handleScrolledAfterSend = useCallback(() => {
-    isNearBottomRef.current = true;
-    scrollRef.current?.scrollToEnd({ animated: true });
-  }, []);
+  const handleRetryFailed = useCallback(async () => {
+    if (!failedWhisper || !app.online || app.pendingWhisper) return;
+    const item = failedWhisper;
+    setFailedWhisper(null);
+    const requestId = makeRequestId();
+    const attachOpts =
+      item.attachedCardIds.length > 1
+        ? { attachedCardIds: item.attachedCardIds }
+        : item.attachedCardIds[0]
+          ? { attachedCardId: item.attachedCardIds[0] }
+          : undefined;
+    const res = await app.whisper(item.text, { ...attachOpts, requestId });
+    if (!res.ok) {
+      setFailedWhisper({ ...item, error: res.message });
+    }
+  }, [app, failedWhisper]);
 
   const handleInspectComposerCard = useCallback((card: ClueCard) => {
     setViewerState({
@@ -170,9 +227,23 @@ export function WhisperScreen({
     });
   }, []);
 
+  const [avatarTarget, setAvatarTarget] = useState<AvatarTarget | null>(null);
+  const openMeAvatar = useCallback(() => {
+    app.clearAvatarError?.();
+    setAvatarTarget('me');
+  }, [app]);
+  const openHostAvatar = useCallback(() => {
+    app.clearAvatarError?.();
+    setAvatarTarget('host');
+  }, [app]);
+  const closeAvatarPicker = useCallback(() => {
+    app.clearAvatarError?.();
+    setAvatarTarget(null);
+  }, [app]);
+
   // 设计稿 #t6s6 .priv-hdr（frags/t6.html:44-59）= left/right 160px、top 88px，字号 12、字距 .16em；
   // 竖屏 #t6s7 .priv-hdr（t6.html:49）= left/right 40px、top 96px（DOM 同一份，两者只差这三项）。
-  const whisperPortrait = width < 1000;
+  const whisperPortrait = height > width;
   const privacyInset = whisperPortrait ? 40 : Math.max(24, (width - 860) / 2);
   const privacyTop = topPad + (whisperPortrait ? 72 : 64);
 
@@ -195,23 +266,39 @@ export function WhisperScreen({
           <AppIcon name="seal" size={13} color={palette.brass} />
           <Text style={[styles.privacyBadgeText, { color: palette.brass }]}>私聊 · 主持人</Text>
         </View>
-        <Text style={[styles.privacyText, { color: palette.ink3 }]}>仅你可见</Text>
+        <Text style={[styles.privacyText, { color: palette.ink2 }]}>仅你可见</Text>
         <View style={[styles.privacyRule, { backgroundColor: alpha(palette.brass, 0.26) }]} />
       </View>
 
       {/* 居中流式私聊消息（独立记忆化组件，输入打字 0 重渲染） */}
       <WhisperMessageList
         messages={app.whisperMessages}
+        pendingWhisper={app.pendingWhisper ?? null}
+        streamingWhisper={app.streamingWhisper ?? null}
+        failedWhisper={failedWhisper}
+        onRetryFailed={handleRetryFailed}
         horizontalPad={horizontalPad}
         whisperPortrait={whisperPortrait}
         bottomObstruction={listBottomObstruction}
         keyboardInset={keyboardInset}
         baseComposerBottom={baseComposerBottom}
         safeBottom={insets.bottom}
-        scrollRef={scrollRef}
-        onScroll={handleScroll}
+        listProps={listProps}
         onOpenCards={setViewerState}
+        roles={app.catalog.roles}
+        mine={app.catalog.mine ?? app.myRoleId}
+        meChoice={app.effectiveMeAvatar ?? { kind: 'default' }}
+        hostChoice={app.effectiveHostAvatar ?? { kind: 'default' }}
+        api={app.api}
+        onPressMeAvatar={openMeAvatar}
+        onPressHostAvatar={openHostAvatar}
       />
+
+      {readingHistory ? (
+        <Animated.View style={[styles.latestWrap, latestStyle]}>
+          <BackToLatest onPress={toLatest} />
+        </Animated.View>
+      ) : null}
 
       {/* 底部悬浮玻璃输入栏（独立草稿状态，不触发消息流或 Shell 重渲染） */}
       <WhisperComposer
@@ -227,8 +314,10 @@ export function WhisperScreen({
         onSharedDraftStateChange={onSharedDraftStateChange}
         initialDraftState={initialDraftState}
         onDraftPersist={onDraftPersist}
-        onScrolledAfterSend={handleScrolledAfterSend}
+        onScrolledAfterSend={toLatest}
         onInspectCard={handleInspectComposerCard}
+        onWhisperStarted={() => setFailedWhisper(null)}
+        onWhisperFailed={setFailedWhisper}
       />
 
       {viewerState ? (
@@ -245,35 +334,84 @@ export function WhisperScreen({
           }}
         />
       ) : null}
+
+      {avatarTarget !== null ? (
+        <AvatarPicker
+          visible
+          target={avatarTarget}
+          currentChoice={
+            avatarTarget === 'host'
+              ? (app.effectiveHostAvatar ?? { kind: 'default' })
+              : (app.effectiveMeAvatar ?? { kind: 'default' })
+          }
+          roles={app.catalog.roles}
+          sessionId={app.catalog.sessionId}
+          generation={app.catalog.generation}
+          myRoleId={app.catalog.mine ?? app.myRoleId}
+          api={app.api}
+          busy={Boolean(app.avatarBusy)}
+          error={app.avatarError ?? null}
+          onSelectBuiltin={(choice) =>
+            app.selectAvatarChoice(avatarTarget, choice)
+          }
+          onPickPhoto={() =>
+            app.pickAvatarFromLibrary(avatarTarget)
+          }
+          onResetDefault={() =>
+            app.resetAvatar(avatarTarget)
+          }
+          onClose={closeAvatarPicker}
+        />
+      ) : null}
     </View>
   );
 }
 
 const WhisperMessageList = React.memo(function WhisperMessageList({
   messages,
+  pendingWhisper,
+  streamingWhisper,
+  failedWhisper,
+  onRetryFailed,
   horizontalPad,
   whisperPortrait,
   bottomObstruction,
   keyboardInset,
   baseComposerBottom,
   safeBottom,
-  scrollRef,
-  onScroll,
+  listProps,
   onOpenCards,
+  roles,
+  mine,
+  meChoice,
+  hostChoice,
+  api,
+  onPressMeAvatar,
+  onPressHostAvatar,
 }: {
   messages: readonly PrivateMessage[];
+  pendingWhisper: { requestId: string; text: string; attachedCardIds: string[]; createdAt: Date } | null;
+  streamingWhisper: { requestId: string; text: string } | null;
+  failedWhisper: FailedWhisperItem | null;
+  onRetryFailed: () => void;
   horizontalPad: number;
   whisperPortrait: boolean;
   bottomObstruction: number;
   keyboardInset: SharedValue<number>;
   baseComposerBottom: number;
   safeBottom: number;
-  scrollRef: React.MutableRefObject<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>;
-  onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  listProps: ChatListProps;
   onOpenCards: (album: ChatClueAlbum) => void;
+  roles: readonly Role[];
+  mine: string | null;
+  meChoice: AvatarChoice;
+  hostChoice: AvatarChoice;
+  api?: TabletApi | null;
+  onPressMeAvatar?: () => void;
+  onPressHostAvatar?: () => void;
 }) {
   const palette = useTheme();
-  const hasMessages = messages.length > 0;
+  const hasMessages = messages.length > 0 || Boolean(pendingWhisper) || Boolean(failedWhisper);
   const keyboardFooterStyle = useAnimatedStyle(() => ({
     height: Math.max(0, Math.max(safeBottom, keyboardInset.value) - baseComposerBottom),
   }));
@@ -290,12 +428,146 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
     [bottomObstruction, hasMessages, horizontalPad, whisperPortrait],
   );
 
-  const renderItem = useCallback(
-    ({ item }: { item: PrivateMessage }) => (
-      <WhisperMessageRow message={item} onOpenCards={onOpenCards} />
-    ),
-    [onOpenCards],
+  const useSeatPhotos = useMemo(() => shouldUseSeatPhotos(roles), [roles]);
+  const myRole = useMemo(
+    () => (mine ? roles.find((r) => r.roleId === mine) : undefined),
+    [mine, roles],
   );
+  const meAvatar = useMemo(
+    () => resolveMyAvatar(meChoice, myRole, roles, useSeatPhotos),
+    [meChoice, myRole, roles, useSeatPhotos],
+  );
+  const hostAvatar = useMemo(
+    () => resolveHostAvatar(hostChoice, roles, useSeatPhotos),
+    [hostChoice, roles, useSeatPhotos],
+  );
+  const showHeaders = useMemo(() => computeWhisperShowHeaders(messages), [messages]);
+  const indexedMessages = useMemo(
+    () => messages.map((message, index) => ({ message, showHeader: showHeaders[index] ?? true })),
+    [messages, showHeaders],
+  );
+  const lastMessageIsUser = messages.length > 0 && messages[messages.length - 1]?.role === 'user';
+
+  const renderItem = useCallback(
+    ({ item }: { item: { message: PrivateMessage; showHeader: boolean } }) => (
+      <WhisperMessageRow
+        message={item.message}
+        showHeader={item.showHeader}
+        meAvatar={meAvatar}
+        hostAvatar={hostAvatar}
+        api={api}
+        onPressMeAvatar={onPressMeAvatar}
+        onPressHostAvatar={onPressHostAvatar}
+        onOpenCards={onOpenCards}
+      />
+    ),
+    [api, hostAvatar, meAvatar, onOpenCards, onPressHostAvatar, onPressMeAvatar],
+  );
+
+  const pendingFooter = useMemo(() => {
+    const showStreaming =
+      pendingWhisper &&
+      streamingWhisper &&
+      streamingWhisper.requestId === pendingWhisper.requestId &&
+      streamingWhisper.text.trim().length > 0;
+    const footerMeAvatarSlot = !lastMessageIsUser ? (
+      <ChatAvatar
+        avatar={meAvatar}
+        size={36}
+        api={api}
+        onPress={onPressMeAvatar}
+        accessibilityLabel="更换我的头像"
+        testID="whisper-me-avatar"
+      />
+    ) : (
+      <View style={styles.avatarSpacer36} />
+    );
+    return (
+      <>
+        {pendingWhisper ? (
+          <View style={styles.pendingGroup}>
+            <View testID="whisper-pending-bubble" style={styles.meRow}>
+              <View
+                style={[
+                  styles.meBubble,
+                  {
+                    backgroundColor: alpha(palette.ink, 0.06),
+                    borderColor: alpha(palette.brass, 0.38),
+                    borderStyle: 'dashed',
+                  },
+                ]}
+              >
+                <Text style={[styles.meText, { color: palette.ink }]}>{pendingWhisper.text}</Text>
+              </View>
+              {footerMeAvatarSlot}
+            </View>
+            <View style={styles.hostMsgWrap}>
+              <View style={styles.hostMetaRow}>
+                <ChatAvatar
+                  avatar={hostAvatar}
+                  size={28}
+                  api={api}
+                  onPress={onPressHostAvatar}
+                  accessibilityLabel="更换主持人头像"
+                  testID="whisper-host-avatar"
+                />
+                <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
+              </View>
+              {showStreaming ? (
+                <Text testID="whisper-streaming-preview" style={[styles.hostMsgText, { color: palette.ink }]}>
+                  {renderMarkdownBold(streamingWhisper.text, palette.ink)}
+                </Text>
+              ) : (
+                <Text testID="whisper-waiting-status" style={[styles.waitingStatusText, { color: palette.ink2 }]}>
+                  正在回应…
+                </Text>
+              )}
+            </View>
+          </View>
+        ) : null}
+        {failedWhisper && !pendingWhisper ? (
+          <View style={styles.meRow}>
+            <Pressable
+              testID="whisper-failed-bubble"
+              accessibilityRole="button"
+              accessibilityLabel={`发送失败：${failedWhisper.error}，点击重发`}
+              onPress={onRetryFailed}
+              style={[
+                styles.meBubble,
+                {
+                  backgroundColor: alpha(palette.warn, 0.1),
+                  borderColor: alpha(palette.warn, 0.5),
+                },
+              ]}
+            >
+              <Text style={[styles.meText, { color: palette.ink }]}>{failedWhisper.text}</Text>
+              <Text style={[styles.failedRetryHint, { color: palette.warn }]}>
+                {failedWhisper.error} · 点击重发
+              </Text>
+            </Pressable>
+            {footerMeAvatarSlot}
+          </View>
+        ) : null}
+        <Animated.View style={keyboardFooterStyle} />
+      </>
+    );
+  }, [
+    api,
+    failedWhisper,
+    hostAvatar,
+    keyboardFooterStyle,
+    lastMessageIsUser,
+    meAvatar,
+    onPressHostAvatar,
+    onPressMeAvatar,
+    onRetryFailed,
+    palette.brass,
+    palette.ink,
+    palette.ink2,
+    palette.warn,
+    pendingWhisper,
+    streamingWhisper,
+  ]);
 
   const hasFlatList =
     typeof FlatList === 'function' || (typeof FlatList === 'object' && FlatList !== null);
@@ -303,9 +575,9 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   if (hasFlatList) {
     return (
       <FlatList
-        ref={scrollRef as never}
-        data={messages as PrivateMessage[]}
-        keyExtractor={whisperKeyExtractor}
+        {...listProps}
+        data={indexedMessages}
+        keyExtractor={(item) => whisperKeyExtractor(item.message)}
         renderItem={renderItem}
         style={styles.whisperScroll}
         contentContainerStyle={contentStyle}
@@ -313,31 +585,35 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
         maxToRenderPerBatch={16}
         windowSize={11}
         removeClippedSubviews={Platform.OS !== 'web'}
-        onScroll={onScroll}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
-        ListFooterComponent={<Animated.View style={keyboardFooterStyle} />}
+        ListFooterComponent={pendingFooter}
       />
     );
   }
 
   return (
     <ScrollView
-      ref={scrollRef as never}
+      {...listProps}
       style={styles.whisperScroll}
       contentContainerStyle={contentStyle}
-      onScroll={onScroll}
       scrollEventThrottle={16}
       keyboardShouldPersistTaps="handled"
     >
-      {messages.map((message) => (
+      {indexedMessages.map((item) => (
         <WhisperMessageRow
-          key={message.sequence}
-          message={message}
+          key={item.message.sequence}
+          message={item.message}
+          showHeader={item.showHeader}
+          meAvatar={meAvatar}
+          hostAvatar={hostAvatar}
+          api={api}
+          onPressMeAvatar={onPressMeAvatar}
+          onPressHostAvatar={onPressHostAvatar}
           onOpenCards={onOpenCards}
         />
       ))}
-      <Animated.View style={keyboardFooterStyle} />
+      {pendingFooter}
     </ScrollView>
   );
 });
@@ -357,6 +633,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
   onDraftPersist,
   onScrolledAfterSend,
   onInspectCard,
+  onWhisperStarted,
+  onWhisperFailed,
 }: {
   app: ReturnType<typeof useAppState>;
   availableCards: readonly ClueCard[];
@@ -372,8 +650,19 @@ const WhisperComposer = React.memo(function WhisperComposer({
   onDraftPersist?: (next: WhisperDraftState) => void;
   onScrolledAfterSend: () => void;
   onInspectCard: (card: ClueCard) => void;
+  onWhisperStarted?: () => void;
+  onWhisperFailed?: (item: FailedWhisperItem) => void;
 }) {
   const palette = useTheme();
+  const online = useAppSelector((s) => s.online);
+  const myRoleId = useAppSelector((s) => s.myRoleId);
+  const sessionId = useAppSelector((s) => s.sessionId);
+  const generation = useAppSelector((s) => s.generation);
+  const taskIdentityEpoch = useAppSelector((s) => s.taskIdentityEpoch);
+  const api = useAppSelector((s) => s.api);
+  const hostSpeaking = useAppSelector((s) => s.hostSpeaking);
+  const hostBusy = useAppSelector((s) => s.hostBusy);
+  const pendingWhisper = useAppSelector((s) => s.pendingWhisper);
   const [localDraftState, setLocalDraftState] = useState<WhisperDraftState>(
     () => initialDraftState ?? EMPTY_WHISPER_DRAFT,
   );
@@ -409,6 +698,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerDraftIds, setPickerDraftIds] = useState<string[]>([]);
   const [voiceMode, setVoiceMode] = useState<'idle' | 'preparing' | 'recording' | 'transcribing'>('idle');
+  const [secs, setSecs] = useState(0);
   const mountedRef = useRef(true);
   const voiceModeRef = useRef(voiceMode);
   voiceModeRef.current = voiceMode;
@@ -430,7 +720,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
     if (voiceLimitTimerRef.current) clearTimeout(voiceLimitTimerRef.current);
     const active = recorderRef.current;
     if (voiceModeRef.current === 'recording' || voiceModeRef.current === 'preparing') {
-      void active.stop().then(() => {
+      void stopWhisperRecorderWithTimeout(active.stop()).then(() => {
         if (active.uri) {
           try { new File(active.uri).delete(); } catch { /* 临时录音只在当前页使用。 */ }
         }
@@ -438,9 +728,9 @@ const WhisperComposer = React.memo(function WhisperComposer({
     }
   }, []);
 
-  const prevIdentityRef = useRef(`${app.sessionId}|${app.generation}|${app.myRoleId}`);
+  const prevIdentityRef = useRef(`${sessionId}|${generation}|${myRoleId}`);
   useEffect(() => {
-    const nextIdentity = `${app.sessionId}|${app.generation}|${app.myRoleId}`;
+    const nextIdentity = `${sessionId}|${generation}|${myRoleId}`;
     if (prevIdentityRef.current !== nextIdentity) {
       prevIdentityRef.current = nextIdentity;
       if (!isDraftControlled) setDraftState(initialDraftState ?? EMPTY_WHISPER_DRAFT);
@@ -449,13 +739,13 @@ const WhisperComposer = React.memo(function WhisperComposer({
       setPickerOpen(false);
       setPickerDraftIds([]);
     }
-  }, [app.sessionId, app.generation, app.myRoleId, initialDraftState, isDraftControlled, setDraftState]);
+  }, [sessionId, generation, myRoleId, initialDraftState, isDraftControlled, setDraftState]);
 
   const draft = draftState.text;
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const attachedCardIds = useMemo(() => normalizeWhisperCardIds(draftState), [draftState]);
-  const canAttachCard = Boolean(app.myRoleId) && availableCards.length > 0;
+  const canAttachCard = Boolean(myRoleId) && availableCards.length > 0;
   const selectedCards = useMemo(() => {
     const byId = new Map(availableCards.map((c) => [c.cardId, c]));
     return attachedCardIds
@@ -481,6 +771,13 @@ const WhisperComposer = React.memo(function WhisperComposer({
       return;
     }
     if (voiceModeRef.current !== 'idle') return;
+    if (hostBusy && !hostSpeaking) {
+      setError('主持人正在回应，请稍后再试');
+      return;
+    }
+    if (hostSpeaking) {
+      app.stopSpeaking();
+    }
     const identity = captureTaskIdentity(app);
     if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
       setError('连上主持电脑并认领角色后可使用私聊语音输入');
@@ -508,8 +805,14 @@ const WhisperComposer = React.memo(function WhisperComposer({
       if (Platform.OS === 'android' && !androidRecorder) throw new Error('安卓 PCM 录音模块不可用');
       await recorder.prepareToRecordAsync();
       if (!isCurrent()) {
-        await recorder.stop();
-        if (recorder.uri) new File(recorder.uri).delete();
+        try {
+          await stopWhisperRecorderWithTimeout(recorder.stop());
+        } catch {
+          // ignore
+        }
+        if (recorder.uri) {
+          try { new File(recorder.uri).delete(); } catch { /* ignore */ }
+        }
         recordingIdentityRef.current = null;
         updateVoiceMode('idle');
         return;
@@ -526,6 +829,10 @@ const WhisperComposer = React.memo(function WhisperComposer({
   };
 
   const handleStopVoice = async () => {
+    if (voiceModeRef.current === 'preparing') {
+      await handleCancelVoice();
+      return;
+    }
     if (voiceModeRef.current !== 'recording') return;
     if (voiceLimitTimerRef.current) clearTimeout(voiceLimitTimerRef.current);
     voiceLimitTimerRef.current = null;
@@ -534,8 +841,8 @@ const WhisperComposer = React.memo(function WhisperComposer({
     const isCurrent = () => mountedRef.current && recordingIdentityRef.current === identity && isTaskIdentityCurrent(app, identity);
     updateVoiceMode('transcribing');
     try {
-      await recorder.stop();
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false });
+      await stopWhisperRecorderWithTimeout(recorder.stop());
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
       const uri = recorder.uri;
       if (!uri) throw new Error('未录到声音，请重新录音');
       const file = new File(uri);
@@ -598,8 +905,10 @@ const WhisperComposer = React.memo(function WhisperComposer({
     recordingIdentityRef.current = null;
     updateVoiceMode('idle');
     try {
-      await recorder.stop();
-      if (recorder.uri) new File(recorder.uri).delete();
+      await stopWhisperRecorderWithTimeout(recorder.stop());
+      if (recorder.uri) {
+        try { new File(recorder.uri).delete(); } catch { /* ignore */ }
+      }
     } catch { /* 取消录音时尽力清理临时文件。 */ }
     await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
   };
@@ -609,11 +918,40 @@ const WhisperComposer = React.memo(function WhisperComposer({
   }, []);
 
   useEffect(() => {
+    if (typeof AppState?.addEventListener !== 'function') return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' && (voiceModeRef.current === 'preparing' || voiceModeRef.current === 'recording')) {
+        void handleCancelVoice();
+      }
+    });
+    return () => {
+      sub?.remove?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (voiceMode !== 'preparing' && voiceMode !== 'recording') {
+      setSecs(0);
+      return;
+    }
+    const t0 = Date.now();
+    const id = setInterval(() => {
+      const s = Math.floor((Date.now() - t0) / 1000);
+      setSecs(s);
+      if (s >= 60 && voiceModeRef.current === 'recording') {
+        clearInterval(id);
+        void handleStopVoice();
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [voiceMode]);
+
+  useEffect(() => {
     const identity = recordingIdentityRef.current;
     if (identity && voiceModeRef.current !== 'transcribing' && !isTaskIdentityCurrent(app, identity)) {
       void handleCancelVoice();
     }
-  }, [app, app.api, app.generation, app.myRoleId, app.sessionId, app.taskIdentityEpoch]);
+  }, [app, api, generation, myRoleId, sessionId, taskIdentityEpoch]);
 
   const updateAttachedCardIds = useCallback(
     (cardIds: string[]) => {
@@ -653,39 +991,57 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [updateAttachedCardIds],
   );
 
+  const isPendingReply = Boolean(pendingWhisper) || sending;
+
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || !app.online || sending) return;
+    if (!trimmed || !online || isPendingReply || voiceMode !== 'idle') return;
     const identity = captureTaskIdentity(app);
+    const requestId = makeRequestId();
+    const savedDraftState = draftState;
+    const savedCardIds = selectedCards.map((c) => c.cardId);
+    const attachOpts =
+      savedCardIds.length > 1
+        ? { attachedCardIds: savedCardIds }
+        : savedCardIds[0]
+          ? { attachedCardId: savedCardIds[0] }
+          : undefined;
+    if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setSending(true);
     setError(null);
-    const attachOpts =
-      selectedCards.length > 1
-        ? { attachedCardIds: selectedCards.map((c) => c.cardId) }
-        : selectedCards[0]
-          ? { attachedCardId: selectedCards[0].cardId }
-          : undefined;
-    const result = attachOpts
-      ? await app.whisper(trimmed, attachOpts)
-      : await app.whisper(trimmed);
-    if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) return;
+    onWhisperStarted?.();
+    draftRef.current = '';
+    setDraftState(EMPTY_WHISPER_DRAFT);
+    setPickerOpen(false);
+    setPickerDraftIds([]);
+    onScrolledAfterSend();
+    const result = await app.whisper(trimmed, { ...attachOpts, requestId });
+    if (!mountedRef.current || (identity && !isTaskIdentityCurrent(app, identity))) {
+      setSending(false);
+      return;
+    }
     setSending(false);
-    if (result.ok) {
-      if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      setDraftState(EMPTY_WHISPER_DRAFT);
-      setPickerOpen(false);
-      setPickerDraftIds([]);
-      onScrolledAfterSend();
-    } else {
+    if (!result.ok) {
+      if (draftRef.current.trim().length === 0) {
+        draftRef.current = savedDraftState.text;
+        setDraftState(savedDraftState);
+      } else {
+        onWhisperFailed?.({
+          id: requestId,
+          text: trimmed,
+          attachedCardIds: savedCardIds,
+          error: result.message,
+        });
+      }
       setError(result.message);
     }
   };
 
-  const canSend = app.online && !sending && voiceMode === 'idle' && draft.trim().length > 0;
+  const canSend = online && !isPendingReply && voiceMode === 'idle' && draft.trim().length > 0;
 
   return (
     <Animated.View onLayout={onLayout} style={[styles.inputWrap, inputLiftStyle, { left: privacyInset, right: privacyInset }]}>
-      {!app.online ? (
+      {!online ? (
         <Text accessibilityRole="status" style={[styles.offlineHint, { color: palette.ink2 }]}>
           当前离线，草稿已保留，联网后请手动发送
         </Text>
@@ -731,14 +1087,18 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 updateDraft(text);
                 if (error) setError(null);
               }}
-              editable={!sending && voiceMode === 'idle'}
+              editable={voiceMode === 'idle'}
               maxLength={300}
               placeholder={
-                sending
-                  ? '正在等待私聊回复…'
-                  : selectedCards.length > 0
-                    ? '补充说明…'
-                    : '只对主持人说…'
+                voiceMode === 'preparing' || voiceMode === 'recording'
+                  ? '正在听… 再点一下结束'
+                  : voiceMode === 'transcribing'
+                    ? '正在识别语音…'
+                    : isPendingReply
+                      ? '正在等待私聊回复，可先起草…'
+                      : selectedCards.length > 0
+                        ? '补充说明…'
+                        : '只对主持人说…'
               }
               placeholderTextColor={palette.ink3}
               returnKeyType="send"
@@ -748,7 +1108,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
             {canAttachCard ? (
               <ClueAttachButton
                 active={pickerOpen || selectedCards.length > 0}
-                disabled={sending}
+                disabled={isPendingReply}
                 onPress={() => {
                   setPickerOpen((v) => {
                     const next = !v;
@@ -758,26 +1118,43 @@ const WhisperComposer = React.memo(function WhisperComposer({
                 }}
               />
             ) : null}
-            {voiceMode === 'recording' ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="取消私聊录音" hitSlop={8} onPress={() => void handleCancelVoice()}>
-                <Text style={{ color: palette.ink2 }}>取消</Text>
-              </Pressable>
+            {voiceMode === 'preparing' || voiceMode === 'recording' ? (
+              <Text style={{ color: palette.warn, fontSize: 13, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
             ) : null}
             <Pressable
+              testID="whisper-mic-btn"
               accessibilityRole="button"
-              accessibilityLabel={voiceMode === 'recording' ? '完成私聊语音并转写' : '开始私聊语音输入'}
-              accessibilityState={{ selected: voiceMode === 'recording' }}
-              disabled={sending || voiceMode === 'transcribing' || voiceMode === 'preparing'}
+              accessibilityLabel={voiceMode === 'preparing' || voiceMode === 'recording' ? '结束录音' : '开始私聊语音输入'}
+              accessibilityState={{
+                selected: voiceMode === 'preparing' || voiceMode === 'recording',
+                disabled: voiceMode === 'transcribing' || (hostBusy && !hostSpeaking),
+              }}
+              disabled={voiceMode === 'transcribing'}
               hitSlop={6}
-              onPress={() => void (voiceMode === 'recording' ? handleStopVoice() : handleStartVoice())}
-              style={[styles.voiceButton, { backgroundColor: voiceMode === 'recording' ? palette.brass : alpha(palette.ink, 0.1) }]}
+              onPress={() => {
+                if (voiceMode === 'idle') void handleStartVoice();
+                else if (voiceMode === 'preparing' || voiceMode === 'recording') void handleStopVoice();
+              }}
+              style={[
+                styles.voiceButton,
+                {
+                  backgroundColor:
+                    voiceMode === 'preparing' || voiceMode === 'recording' ? palette.warn : alpha(palette.ink, 0.1),
+                  opacity: voiceMode === 'transcribing' || (hostBusy && !hostSpeaking) ? 0.45 : 1,
+                },
+              ]}
             >
-              <AppIcon name={voiceMode === 'recording' ? 'stop' : 'mic'} size={16} color={voiceMode === 'recording' ? palette.on : palette.ink2} />
+              <AppIcon
+                name={voiceMode === 'preparing' || voiceMode === 'recording' ? 'stop' : 'mic'}
+                size={16}
+                color={voiceMode === 'preparing' || voiceMode === 'recording' ? palette.on : palette.ink2}
+              />
             </Pressable>
             {draft.trim().length > 0 ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="发送私聊"
+                hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
                 disabled={!canSend}
                 onPress={() => void handleSend()}
                 style={[
@@ -800,9 +1177,21 @@ const WhisperComposer = React.memo(function WhisperComposer({
 
 const WhisperMessageRow = React.memo(function WhisperMessageRow({
   message,
+  showHeader = true,
+  meAvatar,
+  hostAvatar,
+  api,
+  onPressMeAvatar,
+  onPressHostAvatar,
   onOpenCards,
 }: {
   message: PrivateMessage;
+  showHeader?: boolean;
+  meAvatar: ResolvedAvatar;
+  hostAvatar: ResolvedAvatar;
+  api?: TabletApi | null;
+  onPressMeAvatar?: () => void;
+  onPressHostAvatar?: () => void;
   onOpenCards: (album: ChatClueAlbum) => void;
 }) {
   const palette = useTheme();
@@ -831,7 +1220,19 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
   if (message.role === 'assistant') {
     return (
       <Animated.View style={[styles.hostMsgWrap, animStyle]}>
-        <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
+        {showHeader ? (
+          <View style={styles.hostMetaRow}>
+            <ChatAvatar
+              avatar={hostAvatar}
+              size={28}
+              api={api}
+              onPress={onPressHostAvatar}
+              accessibilityLabel="更换主持人头像"
+              testID="whisper-host-avatar"
+            />
+            <Text style={[styles.msgMeta, { color: palette.brass }]}>主持人</Text>
+          </View>
+        ) : null}
         {hasBlocks ? (
           <ChatMessageBlocks
             blocks={message.blocks!}
@@ -844,7 +1245,7 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
           />
         ) : (
           <Text style={hostTextStyle}>
-            {renderMarkdownBold(message.text, palette.ink)}
+            <HostClueText text={message.text} color={palette.ink} open={onOpenCards} />
           </Text>
         )}
       </Animated.View>
@@ -852,7 +1253,7 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
   }
 
   return (
-    <Animated.View style={[styles.meMsgWrap, animStyle]}>
+    <Animated.View style={[styles.meRow, animStyle]}>
       <View
         style={[
           styles.meBubble,
@@ -873,6 +1274,18 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
           <Text style={meTextStyle}>{message.text}</Text>
         )}
       </View>
+      {showHeader ? (
+        <ChatAvatar
+          avatar={meAvatar}
+          size={36}
+          api={api}
+          onPress={onPressMeAvatar}
+          accessibilityLabel="更换我的头像"
+          testID="whisper-me-avatar"
+        />
+      ) : (
+        <View style={styles.avatarSpacer36} />
+      )}
     </Animated.View>
   );
 });
@@ -911,6 +1324,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1.92,
     textAlign: 'center',
   },
+  latestWrap: { position: 'absolute', alignSelf: 'center' },
   whisperScroll: {
     flex: 1,
   },
@@ -936,6 +1350,17 @@ const styles = StyleSheet.create({
   hostMsgWrap: {
     width: '100%',
   },
+  hostMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  avatarSpacer36: {
+    width: 36,
+    height: 1,
+    flexShrink: 0,
+  },
   msgMeta: {
     // 设计稿 .host small（t6.html:106-109）：12px，行高继承 .host 的 1.65，字距 .2em，margin-bottom 2px。
     fontSize: 12,
@@ -947,6 +1372,13 @@ const styles = StyleSheet.create({
     // 设计稿 .host（t6.html:105）：16px/1.65。
     fontSize: 16,
     lineHeight: 26.4,
+  },
+  meRow: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'flex-start',
+    gap: 10,
   },
   meMsgWrap: {
     width: '100%',
@@ -962,6 +1394,7 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 18,
     borderBottomRightRadius: 4,
     maxWidth: 500,
+    flexShrink: 1,
   },
   meText: {
     // 设计稿 .me：15px/1.55。
@@ -1030,5 +1463,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  pendingGroup: {
+    gap: 12,
+  },
+  waitingStatusText: {
+    fontSize: 14,
+    lineHeight: 22,
+  },
+  failedRetryHint: {
+    fontSize: 12,
+    marginTop: 6,
   },
 });

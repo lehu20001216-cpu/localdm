@@ -17,6 +17,7 @@ export type PcActionRequest=
   |{command:'host.request-hint';payload:{topic?:string}}
   |{command:'host.set-checkpoint';payload:{index:number;topic:string;solved:boolean}}
   |{command:'host.set-proactive';payload:{enabled:boolean}}
+  |{command:'host.set-mention-only';payload:{enabled:boolean}}
   |{command:'host.replay'|'session.vote';payload:{text:string}}
   |{command:'host.select-bgm';payload:{trackId:string}}
   |{command:'host.set-bgm-volume';payload:{volume:number}}
@@ -41,7 +42,7 @@ export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean}
 export type PcBgmTrack={id:string;title:string;phaseTitle:string}
 export type PcCheckpointItem={index:number;label:string;solved:boolean}
-export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
+export type PcHostState={isBusy:boolean;isGenerating:boolean;isSpeaking:boolean;canSend:boolean;dictationAvailable:boolean;isListening:boolean;dictationHint:string;dictationPartial?:string;dictationLevel?:number;dictationProcessing?:boolean;countdownStatus?:string;currentSpeechSentenceIndex?:number|null;currentSpeechSentenceText?:string|null;currentSpeechSentenceStart?:number|null;speakingMessageId?:string|null;hintTopics?:string[];checkpointItems?:PcCheckpointItem[];proactiveSpeechEnabled?:boolean;tabletMentionOnly?:boolean;currentBgmId?:string|null;currentBgmName?:string|null;bgmMuted?:boolean;bgmPaused?:boolean;bgmVolume?:number;bgmTracks?:PcBgmTrack[];scriptedPerformanceActive?:boolean;canReplayScript?:boolean;canSkipScript?:boolean;canToggleBgmMute?:boolean;inputText:string;status:string;contextUsage:string;pendingCorrection:string|null;messages:PcHostMessage[];actions:PcAction[];dictationClip?:PcDictationClip|null;hasEarlierMessages?:boolean;isLoadingEarlierMessages?:boolean}
 export type PcModel={id:string;provider:string;label:string;availability:string;supportedReasoningEfforts?:string[]|null}
 export type PcVoice={id:string;label:string}
 export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;updateStatus?:string;updateCheckBusy?:boolean}
@@ -52,7 +53,8 @@ type PcWizardFlow={title:string;kind:string;hint:string;editable:boolean;conditi
 type PcCardGroup={name:string;requiresGrant:boolean;flipped:boolean;roles:string[];sheets:{name:string;rows:number;columns:number;mirrored:boolean;hasFace:boolean;cells:{label:string;present:boolean;recipient:string}[]}[]}
 export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:PcWizardGroup[];flow:PcWizardFlow[];actions:PcAction[];layers?:{label:string;value:string;options:string[]}[];draftPages?:PcCheckedRow[];cards?:PcCardGroup[];hasBlankFiles?:boolean;blankFilesConfirmed?:boolean;publicLayerReviewConfirmed?:boolean}
 export type PcTabletDevice={id:string;label:string;roleName:string;admin:boolean;online:boolean}
-export type PcTabletState={running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;floorQueue?:string[];adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
+export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;holding:boolean;device:string|null;admin:boolean;online:boolean}
+export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;floorQueue?:string[];adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
 export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
 export type PcCommandReceipt={accepted:true;command:string}
 type Validator=(value:unknown)=>boolean
@@ -125,6 +127,7 @@ const host:Validator=strictObject(hostFields,{
   hintTopics:array(str),
   checkpointItems:array(object({index:int,label:str,solved:bool})),
   proactiveSpeechEnabled:bool,
+  tabletMentionOnly:bool,
   speakingMessageId:nullable(str),
   currentBgmId:nullable(str),
   currentBgmName:nullable(str),
@@ -144,7 +147,9 @@ const qrDataUrl:Validator=v=>typeof v==='string'&&v.startsWith('data:image/png;b
 const tabletFields={running:bool,summary:str,status:str,error:nullable(str),localUrl:str,joinedRoles:array(str)}
 const tabletExtendedFields={...tabletFields,addresses:array(str),selectedAddress:nullable(str),roles:array(object({label:str,admin:bool,cards:array(object({label:str,granted:bool}))})),grantStatus:str}
 const tabletDevice=object({id:str,label:str,roleName:str,admin:bool,online:bool})
-const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{floorQueue:nullable(array(str)),adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice)})(v)
+const seatImage:Validator=v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)
+const seat=object({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool})
+const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{floorQueue:nullable(array(str)),adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat))})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
 export function isShellSnapshot(v:unknown):v is PcShellSnapshot{return snapshot(v)}
 export function isReceipt(v:unknown):v is PcCommandReceipt{return object({accepted:x=>x===true,command:str})(v)}

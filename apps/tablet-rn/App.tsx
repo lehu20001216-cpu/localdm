@@ -53,13 +53,6 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   if (params.get('speaking') === '1') app.hostSpeaking = true;
   if (params.get('admin') === '1') app.isAdmin = true;
   if (params.get('admin') === '0') app.isAdmin = false;
-  if (params.get('scratch') === '1') app.scratchPanelOpen = true;
-  if (params.get('notebook') === '1') {
-    void app.bindReaderNotes().then(() => {
-      app.readerNotes.addText('时间线核对：八点半之前他还在廊下。', 2);
-      app.readerNotes.setNotebookVisible(true);
-    });
-  }
   if (params.get('empty') === '1') {
     app.catalog = { ...app.catalog, cards: [] };
     app.cardsToPrepare = 14;
@@ -205,7 +198,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   const [cacheWaitTimedOut, setCacheWaitTimedOut] = useState(false);
 
   useAndroidBack(0, true, () => {
-    if (app.stage === 'waitingStory' || app.stage === 'preparing' || app.stage === 'pickRole') {
+    if (app.stage === 'waitingStory' || app.stage === 'preparing' || app.stage === 'pickRole' || app.stage === 'waitingSeats') {
       void app.disconnect();
     } else if (app.stage === 'inGame' && app.section !== 'book') {
       app.select('book');
@@ -253,10 +246,10 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
         <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
       ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
         app.stage === 'waitingStory' && app.online && app.api && app.catalog.storyState !== 'Ready' ? <LobbyScreen /> : <WaitingScreen />
-      ) : app.stage === 'pickRole' ? (
+      ) : app.stage === 'pickRole' || app.stage === 'waitingSeats' ? (
         <RolePickScreen />
       ) : waitingForCache ? (
-        prevStageRef.current === 'pickRole' ? <RolePickScreen /> : <View style={styles.root} />
+        prevStageRef.current === 'pickRole' || prevStageRef.current === 'waitingSeats' ? <RolePickScreen /> : <View style={styles.root} />
       ) : showDownload ? (
         <DownloadScreen />
       ) : (

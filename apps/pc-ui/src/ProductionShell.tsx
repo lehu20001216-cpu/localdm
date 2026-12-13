@@ -1,3 +1,4 @@
+import { SeatArc, seatImages } from './SeatArc'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode } from 'react'
@@ -1345,16 +1346,18 @@ function SubmissionProgressSection({
   state,
   reducedMotion,
   run,
+  showHeading = true,
 }: {
   submissionProgress: NonNullable<PcShellSnapshot['session']['submissionProgress']>
   state: PcShellSnapshot
   reducedMotion: boolean
   run: Run
+  showHeading?: boolean
 }) {
   if (submissionProgress.length === 0) return null
   return (
     <>
-      <h5><span>私密提交</span><span>本环 {submissionProgress.length} 项</span></h5>
+      {showHeading && <h5><span>私密提交</span><span>本环 {submissionProgress.length} 项</span></h5>}
       <div className="priv-list" data-testid="submission-progress">
         {submissionProgress.map(item => (
           <section
@@ -2071,24 +2074,19 @@ const StageControlBody = memo(function StageControlBody({
 
       {hasMaterialsOrActions && (
         <InspectorSection
+          key={materialsAllDone ? 'materials-done' : 'materials-active'}
           id="materials"
           title="本环材料"
           meta={materialsMeta}
           defaultOpen={!materialsAllDone}
         >
-          {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
           {session.pendingMaterials.map((m, i) => (
             <div key={`p-${i}`} className={'fy-clue' + (m === autoDeliveredMaterial ? ' is-delivered' + (deliveryFlash ? ' is-flash' : '') : ' go')}>
               <span>{m}</span>
               <em>{m === autoDeliveredMaterial ? '已发' : '待发'}</em>
             </div>
           ))}
-          {session.releasedMaterials.map((m, i) => (
-            <div key={`r-${i}`} className="fy-clue">
-              <span>{m}</span>
-              <em>已发</em>
-            </div>
-          ))}
+          {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
           {releaseAction && (
             <ActionButton
               action={autoDeliveredMaterial ? { ...releaseAction, label: '发下一组' } : releaseAction}
@@ -2115,12 +2113,32 @@ const StageControlBody = memo(function StageControlBody({
           {onReopenVoteBoard && (
             <Button variant="outline" size="sm" onClick={onReopenVoteBoard}>查看计票板</Button>
           )}
+          {session.releasedMaterials.length > 0 && (
+            materialsAllDone ? (
+              session.releasedMaterials.map((m, i) => (
+                <div key={`r-${i}`} className="fy-clue">
+                  <span>{m}</span>
+                  <em>已发</em>
+                </div>
+              ))
+            ) : (
+              <details className="fy-released-details">
+                <summary><ChevronDown size={13} className="fy-inspector-chevron" aria-hidden="true" />已发材料</summary>
+                {session.releasedMaterials.map((m, i) => (
+                  <div key={`r-${i}`} className="fy-clue">
+                    <span>{m}</span>
+                    <em>已发</em>
+                  </div>
+                ))}
+              </details>
+            )
+          )}
         </InspectorSection>
       )}
 
       {submissionProgress.length > 0 && (
         <InspectorSection id="submissions" title="私密提交" meta={`本环 ${submissionProgress.length} 项`}>
-          <SubmissionProgressSection submissionProgress={submissionProgress} state={state} reducedMotion={reducedMotion} run={run} />
+          <SubmissionProgressSection submissionProgress={submissionProgress} state={state} reducedMotion={reducedMotion} run={run} showHeading={false} />
         </InspectorSection>
       )}
 
@@ -2654,39 +2672,39 @@ const TranscriptHostRow = memo(function TranscriptHostRow({
         )}
         {isLatestNarration && isGenerating && <span className="fy-caret" aria-hidden="true" />}
         {isThisSpeaking && !isGenerating && <span className="fy-caret speaking" aria-hidden="true" />}
+        {(message.canReplay || isThisSpeaking) && (
+          isThisSpeaking ? (
+            <button
+              type="button"
+              className="dm-audio-ic speaking"
+              data-testid="host-speech-wave"
+              aria-label="停止朗读"
+              title="正在朗读（点击停止）"
+              onClick={onStopReading}
+            >
+              <span className="mini-bars is-active" aria-hidden="true">
+                <i style={{ '--h': '9px', animationDelay: '0s' } as CSSProperties} />
+                <i style={{ '--h': '12px', animationDelay: '.14s' } as CSSProperties} />
+                <i style={{ '--h': '7px', animationDelay: '.28s' } as CSSProperties} />
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="dm-audio-ic"
+              aria-label="重播这一段"
+              title="重播这一段"
+              disabled={isBusy}
+              onClick={() => onReplay(message.id)}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              </svg>
+            </button>
+          )
+        )}
       </p>
-      {(message.canReplay || isThisSpeaking) && (
-        isThisSpeaking ? (
-          <button
-            type="button"
-            className="dm-audio-ic speaking"
-            data-testid="host-speech-wave"
-            aria-label="停止朗读"
-            title="正在朗读（点击停止）"
-            onClick={onStopReading}
-          >
-            <span className="mini-bars is-active" aria-hidden="true">
-              <i style={{ '--h': '9px', animationDelay: '0s' } as CSSProperties} />
-              <i style={{ '--h': '12px', animationDelay: '.14s' } as CSSProperties} />
-              <i style={{ '--h': '7px', animationDelay: '.28s' } as CSSProperties} />
-            </span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="dm-audio-ic"
-            aria-label="重播这一段"
-            title="重播这一段"
-            disabled={isBusy}
-            onClick={() => onReplay(message.id)}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-            </svg>
-          </button>
-        )
-      )}
     </div>
   )
 })
@@ -3014,6 +3032,7 @@ const HostComposerDock = memo(function HostComposerDock({
   hintTopics,
   checkpointItems,
   proactiveSpeechEnabled,
+  tabletMentionOnly,
   replayableMessageId,
   quickHostActions,
   restartAction,
@@ -3050,6 +3069,7 @@ const HostComposerDock = memo(function HostComposerDock({
   hintTopics: readonly string[]
   checkpointItems: readonly PcCheckpointItem[]
   proactiveSpeechEnabled: boolean
+  tabletMentionOnly: boolean
   replayableMessageId: string | undefined
   quickHostActions: readonly PcAction[]
   restartAction: PcAction | undefined
@@ -3065,6 +3085,7 @@ const HostComposerDock = memo(function HostComposerDock({
   const [hintTopicsOpen, setHintTopicsOpen] = useState(false)
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const proactiveLabelId = useId()
+  const mentionOnlyLabelId = useId()
   const [dictationUsed, setDictationUsed] = useState('')
   const [polishedText, setPolishedText] = useState('')
   const [dictTokens, setDictTokens] = useState<string[]>([])
@@ -3463,6 +3484,20 @@ const HostComposerDock = memo(function HostComposerDock({
                 className={'p5-sw sw' + (proactiveSpeechEnabled ? ' on' : '')}
                 tabIndex={moreOpen ? 0 : -1}
                 onClick={() => void run({ command: 'host.set-proactive', payload: { enabled: !proactiveSpeechEnabled } })}
+              >
+                <i />
+              </button>
+            </div>
+            <div className="p3-narration-size-row">
+              <span className="p3-size-label" id={mentionOnlyLabelId}>只在被 @ 时回应</span>
+              <button
+                type="button"
+                role="switch"
+                aria-labelledby={mentionOnlyLabelId}
+                aria-checked={tabletMentionOnly}
+                className={'p5-sw sw' + (tabletMentionOnly ? ' on' : '')}
+                tabIndex={moreOpen ? 0 : -1}
+                onClick={() => void run({ command: 'host.set-mention-only', payload: { enabled: !tabletMentionOnly } })}
               >
                 <i />
               </button>
@@ -4094,8 +4129,6 @@ function ProductionHost({
   const completeAction = session.actions.find(a => a.command === 'session.complete')
   const voteAction = session.actions.find(a => a.command === 'session.vote')
   const restartAction = session.actions.find(a => a.command === 'session.restart')
-  const confirmRestart = session.actions.find(a => a.command === 'session.confirm-restart')
-  const cancelRestart = session.actions.find(a => a.command === 'session.cancel-restart')
   const privateAudioAction = session.actions.find(a => a.command === 'session.dispatch-private-audio')
   const phaseAudioAction = session.actions.find(a => a.command === 'host.toggle-phase-audio')
 
@@ -4150,11 +4183,15 @@ function ProductionHost({
   }
 
   const joinedRoles = useMemo(() => tablet?.joinedRoles ?? [], [tablet?.joinedRoles])
-  const totalSeats = tablet ? parseTotalSeats(tablet.summary, joinedRoles.length) : 0
+  const totalSeats = tablet?.seats?.length || session.roleIds?.length || (tablet ? parseTotalSeats(tablet.summary, joinedRoles.length) : 0)
   const seatNames = useMemo(
-    () => Array.from({ length: totalSeats }, (_, index) => tablet?.roles?.[index]?.label ?? `${toCnNum(index + 1)}号位`),
-    [totalSeats, tablet?.roles],
+    () => Array.from({ length: totalSeats }, (_, index) => tablet?.seats?.[index]?.name ?? session.roleIds?.[index] ??
+      (tablet?.roles?.length === totalSeats ? tablet.roles[index]?.label : null) ?? `${toCnNum(index + 1)}号位`),
+    [totalSeats, tablet?.roles, tablet?.seats, session.roleIds],
   )
+  const arrivalSeats = tablet?.seats?.length ? tablet.seats : seatNames.map((name,i) => ({
+    roleId: String(i), name, joined: joinedRoles.includes(name), image: null, device: null, online:false, admin:false, holding:false,
+  }))
   const unjoinedCount = Math.max(0, totalSeats - joinedRoles.length)
   const hasControls = hasStageControlContent(state)
   const showInlineDrawer = !showLaunch && !narrowDrawer && hasControls
@@ -4323,7 +4360,7 @@ function ProductionHost({
                     </span>
                     <span className="p3-start-book-meta">{totalSeats || '—'} 人 · {session.phases.length} 环</span>
                   </div>
-                  <section className="fy-ready-card fy-glass p3-ready-card prep" aria-label="开局准备" data-testid="prep-panel">
+                  <section className={'fy-ready-card fy-glass p3-ready-card prep' + (arrivalSeats.length && arrivalSeats.every(s=>s.joined) ? ' all-seated' : '')} aria-label="开局准备" data-testid="prep-panel">
                     <div className="p3-ready-head">
                       <div>
                         <div className="p3-ready-kick" data-testid="prep-kick">准备开局</div>
@@ -4354,43 +4391,10 @@ function ProductionHost({
                           )}
                         </span>
                       </div>
-                      <svg className="p3-round-table" viewBox="0 0 264 196" role="img" aria-label={`已连接 ${joinedRoles.length} 台平板，共 ${totalSeats} 个座位`}>
-                        <defs>
-                          <radialGradient id="p3-round-table-surface" cx="50%" cy="38%" r="70%">
-                            <stop offset="0" stopColor="var(--high)" />
-                            <stop offset="1" stopColor="var(--deep)" />
-                          </radialGradient>
-                          <radialGradient id="p3-round-table-glow" cx="50%" cy="50%" r="50%">
-                            <stop offset="0" stopColor="var(--brass)" stopOpacity=".42" />
-                            <stop offset=".55" stopColor="var(--brass)" stopOpacity=".16" />
-                            <stop offset="1" stopColor="var(--brass)" stopOpacity="0" />
-                          </radialGradient>
-                        </defs>
-                        <ellipse cx="132" cy="107" rx="84" ry="41" fill="var(--shade)" />
-                        <ellipse cx="132" cy="100" rx="84" ry="41" fill="url(#p3-round-table-surface)" stroke="var(--line)" />
-                        <ellipse cx="132" cy="100" rx="68" ry="31" fill="none" stroke="var(--line)" strokeOpacity=".5" />
-                        <ellipse cx="132" cy="100" rx="82" ry="39" fill="url(#p3-round-table-glow)" />
-                        <ellipse className="p3-round-table-rim" cx="132" cy="100" rx="84" ry="41" />
-                        <text className="p3-round-table-count" x="132" y="106">{joinedRoles.length || ''}</text>
-                        <text className="p3-round-table-sub" x="132" y="121">已连 · 共{totalSeats || 0}</text>
-                        {seatNames.map((name, index) => {
-                          const angle = -Math.PI / 2 + index * 2 * Math.PI / Math.max(1, totalSeats)
-                          const x = 132 + Math.cos(angle) * 112
-                          const y = 100 + Math.sin(angle) * 62
-                          const scale = .82 + ((Math.sin(angle) + 1) / 2) * .28
-                          const labelY = Math.sin(angle) > .2 ? y + 18 * scale : y - 10 * scale
-                          const joined = joinedRoles.includes(name)
-                          return (
-                            <g key={name}>
-                              <circle className={'p3-round-table-seat' + (joined ? ' is-on' : ' is-empty')} cx={x} cy={y} r={4.4 * scale} />
-                              <text className="p3-round-table-label" x={x} y={labelY} textAnchor="middle" style={{ fontSize: `calc(var(--fs-10) * ${scale})` }}>{joined ? name : '空位'}</text>
-                            </g>
-                          )
-                        })}
-                      </svg>
+                      <SeatArc key={session.sessionId} seats={arrivalSeats} active={prepReady && prepared} reducedMotion={reducedMotion} />
                     </div>
                     <div className="p3-ready-foot">
-                      <span data-testid="prep-hint">{tablet?.running ? `${toCnNum(joinedRoles.length)}台平板已连上` : '等待平板接入'}，空位可开局后再入座</span>
+                      <span data-testid="prep-hint">{tablet?.running ? `${toCnNum(arrivalSeats.filter(s=>s.joined).length)}人已入座` : '等待平板接入'}，空位可开局后再入座</span>
                       {prepared && startAction
                         ? <ActionButton action={startAction} run={run} variant="default" size="lg" testId="prep-start" />
                         : session.hasSession ? <span className="p3-started-label">已开局</span> : <span>等待开局操作</span>}
@@ -4567,6 +4571,7 @@ function ProductionHost({
                 hintTopics={host.hintTopics ?? []}
                 checkpointItems={host.checkpointItems ?? []}
                 proactiveSpeechEnabled={host.proactiveSpeechEnabled ?? false}
+                tabletMentionOnly={host.tabletMentionOnly ?? true}
                 replayableMessageId={replayableMessage?.id}
                 quickHostActions={quickHostActions}
                 restartAction={restartAction}
@@ -4580,13 +4585,6 @@ function ProductionHost({
           )}
         </div>
 
-        {session.restartWarning && (
-          <div className="fy-restart-bar fy-glass" role="alert">
-            <p>{session.restartWarning}</p>
-            {cancelRestart && <ActionButton action={cancelRestart} run={run} variant="outline" size="sm" />}
-            {confirmRestart && <ActionButton action={confirmRestart} run={run} variant="default" size="sm" />}
-          </div>
-        )}
       </div>
 
       <PhaseTimeline
@@ -5146,6 +5144,7 @@ function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) 
 }
 
 export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
+  const [failedPairKey,setFailedPairKey] = useState('')
   const state = useSyncExternalStore(adapter.subscribeShell, adapter.getShellState, adapter.getShellState)
   const keyboardInset = useKeyboardInset()
   const keyboardOpen = keyboardInset > 0
@@ -5188,6 +5187,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [soundEnabled, setSoundEnabled] = useState(isUiSoundEnabled)
   const [narrationSize, setNarrationSize] = useNarrationSize()
   const narrowDrawer = useMediaQuery('(max-width: 1100px)')
+  const compactTopbar = useMediaQuery('(max-width: 680px)')
   const appReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const prevHostPage = useRef<PcShellSnapshot['page'] | null>(null)
   const spaceHeldRef = useRef(false)
@@ -5520,12 +5520,18 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const modelLabel = currentModelObj ? cleanModelLabel(currentModelObj.label) : (model && model !== 'none' ? model : '未选模型')
   const effortIndex = ['default', 'low', 'medium', 'high', 'xhigh'].indexOf(selectedEffort)
   const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
+  const restartAction = state.session.actions.find(a => a.command === 'session.restart')
+  const confirmRestart = state.session.actions.find(a => a.command === 'session.confirm-restart')
+  const cancelRestart = state.session.actions.find(a => a.command === 'session.cancel-restart')
   const startAction = state.session.actions.find(a => a.command === 'session.start')
-  const pairTotalSeats = state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0
-  const seatCount = state.tablet?.joinedRoles.length ?? 0
+  const roster = state.tablet?.seats ?? []
+  const pairKey = JSON.stringify(roster.map(s => [s.roleId,s.image]))
+  const pairImages = seatImages(roster,failedPairKey === pairKey)
+  const pairTotalSeats = roster.length || state.session.roleIds?.length || (state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0)
+  const seatCount = roster.length ? roster.filter(s=>s.joined).length : state.tablet?.joinedRoles.length ?? 0
   const pairReady = pairTotalSeats > 0 && seatCount >= pairTotalSeats
   const pairRoomCode = formatRoomCode(pairAddress)
-  const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => state.tablet?.roles?.[index]?.label ?? seatRoleName(index))
+  const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => roster[index]?.name ?? state.session.roleIds?.[index] ?? (state.tablet?.roles?.length === pairTotalSeats ? state.tablet.roles[index]?.label : null) ?? seatRoleName(index))
   const seatDevices = new Map<string, string>()
   for (const device of state.tablet?.devices ?? []) seatDevices.set(device.roleName, device.label)
   const seatHint = pairReady
@@ -5632,6 +5638,20 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     onClick={() => void run({ command: 'session.pause-resume', payload: {} })}
                   >
                     {shellPaused ? <Play size={11} fill="currentColor" aria-hidden="true" /> : <Pause size={11} fill="currentColor" aria-hidden="true" />}
+                  </button>
+                )}
+                {!launchScreen && state.session.hasSession && state.session.state !== 'Prepared' && restartAction && isEmptyCommand(restartAction.command) && (
+                  <button
+                    type="button"
+                    className="pill fy-pill"
+                    data-testid="topbar-restart-pill"
+                    aria-label="重启本局"
+                    title="重启本局"
+                    disabled={!restartAction.enabled}
+                    onClick={() => void run({ command: 'session.restart', payload: {} })}
+                  >
+                    <RotateCcw size={13} aria-hidden="true" />
+                    {!compactTopbar && <span>重启本局</span>}
                   </button>
                 )}
               </>
@@ -5769,6 +5789,14 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           </section>
         )}
         {showPauseWorld && pauseRevealing && <div className="restore-ring" aria-hidden="true" />}
+        {/* 暂停时 world-live 会被裁切并禁用指针，确认条须与它同级。 */}
+        {effectivePage === 'host' && state.session.restartWarning && (
+          <div className="fy-restart-bar fy-glass" role="alert">
+            <p>{state.session.restartWarning}</p>
+            {cancelRestart && <ActionButton action={cancelRestart} run={run} variant="outline" size="sm" />}
+            {confirmRestart && <ActionButton action={confirmRestart} run={run} variant="default" size="sm" />}
+          </div>
+        )}
         <div className="world-live">
         <main className="app-main">
           {effectivePage === 'host' ? (
@@ -5896,12 +5924,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     </div>
                     <div className="fy-pair-hint hint" data-testid="pairing-hint">{seatHint}</div>
                     <div className="fy-pair-slots slots">
-                      {seatNames.map(name => {
-                        const device = seatDevices.get(name)
-                        const joined = state.tablet!.joinedRoles.includes(name)
+                      {seatNames.map((name,i) => {
+                        const device = roster[i] ? roster[i].device : seatDevices.get(name)
+                        const joined = roster[i]?.joined ?? state.tablet!.joinedRoles.includes(name)
                         return (
-                          <div key={name} className={'fy-pair-slot slot' + (joined ? ' is-on on' : '')} data-testid={`pairing-slot-${seatNames.indexOf(name) + 1}`}>
-                            <span className="fy-pair-av av" aria-hidden="true">{name.slice(0, 1)}</span>
+                          <div key={roster[i]?.roleId ?? name} className={'fy-pair-slot slot' + (joined ? ' is-on on' : '')} data-testid={`pairing-slot-${i + 1}`}>
+                            <span className="fy-pair-av av" aria-hidden="true">{pairImages[i] ? <img alt="" src={pairImages[i]} onError={roster[i]?.image ? () => setFailedPairKey(pairKey) : undefined}/> : Array.from(name)[0]}</span>
                             <span className="fy-pair-nm nm"><span>{name}</span><small>{joined ? device ?? '已接入' : ''}</small></span>
                           </div>
                         )

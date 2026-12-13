@@ -78,7 +78,7 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
     const storage = new ExpoFileReaderCacheStorage(tmpDir);
     setReaderCacheTestAdapters({
       expoFileSystem: {
-        Directory: class { uri = tmpDir; exists = true; create() {} },
+        Directory: class { uri = tmpDir; exists = true; create() {} delete() { files.clear(); } },
         Paths: { document: tmpDir },
         File: FakeFile,
       } as unknown as typeof import('expo-file-system'),

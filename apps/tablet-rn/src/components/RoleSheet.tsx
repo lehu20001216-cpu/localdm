@@ -1,13 +1,10 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import React from 'react';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
-import { exportRolePdf } from '../data/rolePdfExport';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 import { playSfx } from '../utils/sfx';
-import { AppIcon } from './AppIcon';
 import { GlassModal } from './GlassModal';
 import { HoldButton } from './HoldButton';
 import { COLORS, alpha as designAlpha } from '../theme/design';
@@ -24,15 +21,6 @@ const SEAT_PALETTES: readonly [string, string][] = [
   [APP_COLORS.tint3B4A38, APP_COLORS.tint141C13],
 ];
 
-const RING_CIRC = 2 * Math.PI * 11;
-
-/**
- * 角色本管理浮层（t4s4）：
- * - 底部浮起（bottom: 44, maxWidth: 720, radius: 28），背景虚化
- * - 左上 64x84 座位徽章（壹..陆）
- * - PDF 导出内联 SVG 细线圆环进度（导出 -> 导出中 -> • 已导出）
- * - 「按住退出」warn 色长按确认（1100ms），松手回退、按满直退选角页并带提示条
- */
 export function RoleSheet({
   visible,
   onClose,
@@ -42,35 +30,8 @@ export function RoleSheet({
 }) {
   const app = useAppState();
   const palette = useTheme();
-  const { width: winW } = useWindowDimensions();
-  const isPortrait = winW < 900;
-
-  const [expStatus, setExpStatus] = useState<'idle' | 'running' | 'done'>('idle');
-  const [expProg, setExpProg] = useState(0);
-  const rafRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!visible) {
-      setExpStatus('idle');
-      setExpProg(0);
-      if (rafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    }
-  }, [visible]);
-
-  useEffect(
-    () => () => {
-      if (rafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafRef.current);
-      }
-    },
-    [],
-  );
-
-  const effectiveExpStatus = expStatus;
-  const effectiveExpProg = expProg;
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isPortrait = winW < winH;
 
   const roleName = app.myRole?.displayName ?? '未选角色';
   const rawIdx = app.catalog.roles.findIndex((r) => r.roleId === app.myRoleId);
@@ -78,70 +39,12 @@ export function RoleSheet({
   const seatChar = ORDINALS[roleIdx - 1] ?? String(roleIdx);
   const seatColors = SEAT_PALETTES[(roleIdx - 1) % SEAT_PALETTES.length] ?? [COLORS.night.accent, APP_COLORS.tint3B1219];
 
-  const handleExportPdf = async () => {
-    if (effectiveExpStatus === 'running') return;
-    playSfx('tap');
-    setExpStatus('running');
-    setExpProg(0.08);
-
-    const start = Date.now();
-    const duration = 1250;
-    const step = () => {
-      const t = Math.min(1, (Date.now() - start) / duration);
-      setExpProg(t);
-      if (t < 1) {
-        if (typeof requestAnimationFrame === 'function') {
-          rafRef.current = requestAnimationFrame(step);
-        }
-      } else {
-        setExpStatus('done');
-        playSfx('done');
-      }
-    };
-
-    if (Platform.OS === 'web') {
-      if (typeof requestAnimationFrame === 'function') {
-        rafRef.current = requestAnimationFrame(step);
-      } else {
-        setExpProg(1);
-        setExpStatus('done');
-      }
-      return;
-    }
-
-    if (typeof requestAnimationFrame === 'function') {
-      const nativeStep = () => {
-        setExpProg((p) => (p < 0.85 ? p + 0.04 : p));
-        if (typeof requestAnimationFrame === 'function') {
-          rafRef.current = requestAnimationFrame(nativeStep);
-        }
-      };
-      rafRef.current = requestAnimationFrame(nativeStep);
-    }
-
-    const res = await exportRolePdf(app);
-    if (rafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (res.ok) {
-      setExpProg(1);
-      setExpStatus('done');
-      playSfx('done');
-    } else {
-      setExpStatus('idle');
-      setExpProg(0);
-    }
-  };
-
   const handleReleaseRole = () => {
     const releasedId = app.myRoleId;
     app.setReleasedNotice(`已退回选角界面 · ${roleIdx} 号座现可重新认领`, releasedId);
     onClose();
     app.release();
   };
-
-  const dashOffset = RING_CIRC * (1 - Math.max(0, Math.min(1, effectiveExpProg)));
 
   return (
     <GlassModal
@@ -196,93 +99,6 @@ export function RoleSheet({
 
       <View style={[styles.srow, { borderTopColor: palette.line }]}>
         <View style={styles.slab}>
-          <Text style={[styles.sTitle, { color: palette.ink, fontFamily: FONT.sans }]}>角色本 PDF</Text>
-          <Text style={[styles.sSub, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
-            全部 {app.rolePageCount} 页
-          </Text>
-        </View>
-        <View style={styles.expWrap}>
-          {effectiveExpStatus === 'running' ? (
-            <View style={styles.expRing}>
-              <Svg width={28} height={28} viewBox="0 0 28 28">
-                <Circle
-                  cx={14}
-                  cy={14}
-                  r={11}
-                  stroke={palette.line}
-                  strokeWidth={2}
-                  fill="none"
-                />
-                <Circle
-                  cx={14}
-                  cy={14}
-                  r={11}
-                  stroke={palette.brass}
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeDasharray={RING_CIRC}
-                  strokeDashoffset={dashOffset}
-                  fill="none"
-                  transform="rotate(-90 14 14)"
-                />
-              </Svg>
-            </View>
-          ) : null}
-          <Pressable
-            testID="role-export-pdf"
-            accessibilityRole="button"
-            accessibilityLabel={
-              effectiveExpStatus === 'running'
-                ? '正在导出角色本 PDF'
-                : effectiveExpStatus === 'done'
-                  ? '已导出角色本 PDF'
-                  : '导出角色本 PDF'
-            }
-            accessibilityState={{ disabled: effectiveExpStatus === 'running' }}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            disabled={effectiveExpStatus === 'running'}
-            onPress={() => void handleExportPdf()}
-            style={[
-              styles.ghostBtn,
-              effectiveExpStatus === 'done'
-                ? {
-                    borderColor: palette.brass,
-                    backgroundColor: palette.isDark
-                      ? designAlpha(COLORS.night.brass, 0.12)
-                      : designAlpha(COLORS.night.accent, 0.08),
-                  }
-                : { borderColor: palette.line },
-            ]}
-          >
-            {effectiveExpStatus === 'done' ? (
-              <View style={[styles.doneDot, { backgroundColor: palette.brass }]} />
-            ) : null}
-            <AppIcon
-              name="pdf"
-              size={14}
-              color={effectiveExpStatus === 'done' ? palette.brass : palette.ink2}
-            />
-            <Text
-              style={[
-                styles.ghostText,
-                {
-                  color: effectiveExpStatus === 'done' ? palette.brass : palette.ink2,
-                  fontFamily: FONT.sans,
-                },
-              ]}
-            >
-              {effectiveExpStatus === 'running'
-                ? '导出中'
-                : effectiveExpStatus === 'done'
-                  ? '已导出'
-                  : '导出'}
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={[styles.srow, { borderTopColor: palette.line }]}>
-        <View style={styles.slab}>
           <Text style={[styles.sTitle, { color: palette.ink, fontFamily: FONT.sans }]}>退出这个角色</Text>
           <Text style={[styles.sSub, { color: palette.ink3, fontFamily: FONT.sans }]}>
             离开当前座位，别人可以选它
@@ -332,7 +148,7 @@ const styles = StyleSheet.create({
     color: COLORS.day.glow,
   },
   mcardSub: {
-    fontSize: 10.5,
+    fontSize: 11,
     color: designAlpha(COLORS.day.glow, 0.72),
     marginTop: 2,
   },

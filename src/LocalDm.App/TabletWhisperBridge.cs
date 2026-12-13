@@ -32,4 +32,15 @@ public sealed class TabletWhisperBridge(HostViewModel host, Dispatcher dispatche
         CancellationToken cancellationToken) =>
         dispatcher.InvokeAsync(() => host.ReplyWhisperForTabletAsync(
             sessionId, roleId, text, attachedCards, commitIfCurrent, cancellationToken)).Task.Unwrap();
+
+    public Task<PrivateMessage?> ReplyAsync(
+        string sessionId,
+        string roleId,
+        string text,
+        IReadOnlyList<ClueCardRef>? attachedCards,
+        ConditionalWhisperCommit commitIfCurrent,
+        Action<string>? onStreamText,
+        CancellationToken cancellationToken) =>
+        dispatcher.InvokeAsync(() => host.ReplyWhisperForTabletAsync(
+            sessionId, roleId, text, attachedCards, commitIfCurrent, onStreamText, cancellationToken)).Task.Unwrap();
 }

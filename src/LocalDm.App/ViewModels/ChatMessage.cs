@@ -47,12 +47,12 @@ public sealed class ChatMessage : ObservableObject
     private string _speechNote = string.Empty;
     private string _text;
 
-    public ChatMessage(ChatAuthor author, string text, string? time = null, string speechNote = "")
+    public ChatMessage(ChatAuthor author, string text, string? time = null, string speechNote = "", string? id = null)
     {
         Author = author;
         _text = text;
         Time = time ?? DateTime.Now.ToString("HH:mm");
-        Id = Guid.NewGuid().ToString("N");
+        Id = string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N") : id;
         _speechNote = speechNote;
         _speechState = author == ChatAuthor.Host ? ChatSpeechState.Ready : ChatSpeechState.NotApplicable;
     }
@@ -135,6 +135,9 @@ public sealed class ChatMessage : ObservableObject
 
     /// <summary>逐条重播命令。由主持台在加入消息时接线。</summary>
     public RelayCommand? ReplayCommand { get; internal set; }
+
+    /// <summary>固定台词的角色音色；为空时用主持音色。</summary>
+    internal string? ReplayVoiceId { get; init; }
 
     public ChatMessage SetSpeech(ChatSpeechState state, string note)
     {

@@ -31,6 +31,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     private CancellationTokenSource _currentCts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
     private bool _isPlayingEdge;
     private bool _isPlayingTts;
+    private bool _isSpeechPaused;
+    private TaskCompletionSource? _speechResumeSignal;
     private CancellationTokenSource _speechEpoch = new();
     private Lazy<KokoroPcmSynthesizer>? _kokoro;
     private StreamingPcmTurn? _pcmTurn;
@@ -293,8 +295,76 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         {
             lock (_stateLock)
             {
-                return !_disposed && (_synth.State == SynthesizerState.Speaking || _isPlayingEdge || _isPlayingTts || _pcmTurn is not null);
+                return IsSpeakingLocked();
             }
+        }
+    }
+
+    private bool IsSpeakingLocked() =>
+        !_disposed && (_synth.State == SynthesizerState.Speaking || _isPlayingEdge || _isPlayingTts || _pcmTurn is not null);
+
+    public bool IsSpeechPaused
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return !_disposed && _isSpeechPaused;
+            }
+        }
+    }
+
+    public void PauseSpeech()
+    {
+        lock (_stateLock)
+        {
+            if (_disposed || _isSpeechPaused || !IsSpeakingLocked())
+            {
+                return;
+            }
+
+            _isSpeechPaused = true;
+            _mixer.IsTtsPaused = true;
+            _speechResumeSignal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    public void ResumeSpeech()
+    {
+        lock (_stateLock)
+        {
+            if (_disposed || !_isSpeechPaused)
+            {
+                return;
+            }
+
+            ClearSpeechPauseLocked();
+        }
+    }
+
+    private void ClearSpeechPauseLocked()
+    {
+        _isSpeechPaused = false;
+        _mixer.IsTtsPaused = false;
+        Interlocked.Exchange(ref _speechResumeSignal, null)?.TrySetResult();
+    }
+
+    private async Task WaitIfSpeechPausedAsync(CancellationToken token)
+    {
+        Task? waitTask;
+        lock (_stateLock)
+        {
+            if (_disposed || !_isSpeechPaused)
+            {
+                return;
+            }
+
+            waitTask = _speechResumeSignal?.Task;
+        }
+
+        if (waitTask is not null)
+        {
+            await waitTask.WaitAsync(token).ConfigureAwait(false);
         }
     }
 
@@ -356,6 +426,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         {
             if (_disposed) return;
             _isPlayingEdge = false;
+            ClearSpeechPauseLocked();
             _speechEpoch.Cancel();
             _speechEpoch.Dispose();
             _speechEpoch = new CancellationTokenSource();
@@ -783,6 +854,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
                 lock (_owner._stateLock)
                 {
                     _owner._isPlayingEdge = false;
+                    _owner.ClearSpeechPauseLocked();
                 }
                 _owner._queueLock.Release();
             }
@@ -825,6 +897,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             lock (_stateLock) { _isPlayingTts = true; }
             try
             {
+                await WaitIfSpeechPausedAsync(token).ConfigureAwait(false);
                 await _localSpeechPlayer(text, voiceId, token, onPlaybackStarted).ConfigureAwait(false);
                 return;
             }
@@ -1328,6 +1401,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         {
             _isPlayingEdge = false;
             _isPlayingTts = false;
+            ClearSpeechPauseLocked();
             _speechEpoch.Cancel();
             _currentCts.Cancel();
             _pcmTurn?.Stop();

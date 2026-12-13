@@ -169,7 +169,11 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
         string sessionId,
         string roleId,
         string cardId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        RecordCardInspectedByRoleAsync(sessionId, roleId, cardId, null, cancellationToken);
+
+    public Task<bool> RecordCardInspectedByRoleAsync(
+        string sessionId, string roleId, string cardId, DateTimeOffset? firstSeenAt, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(sessionId)
             || string.IsNullOrWhiteSpace(roleId)
@@ -184,9 +188,13 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
             {
                 var inspected = ledger.CardInspectedByRole
                     ?? ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.Ordinal);
+                var now = DateTimeOffset.UtcNow;
+                var first = firstSeenAt is { } time && time > DateTimeOffset.UnixEpoch && time < now ? time.ToUniversalTime() : now;
+                var times = ledger.CardFirstInspectedAtByRole.GetValueOrDefault(roleId)
+                    ?? ImmutableDictionary<string, DateTimeOffset>.Empty;
                 if (inspected.TryGetValue(roleId, out var cards)
-                    && cards is not null
-                    && cards.Contains(cardId))
+                    && cards is not null && cards.Contains(cardId)
+                    && (!times.TryGetValue(cardId, out var previous) || previous <= first))
                 {
                     return ledger;
                 }
@@ -195,6 +203,7 @@ public sealed class CurrentSessionPublicFeedSource : IPublicFeedSource, IAuthori
                 return ledger with
                 {
                     CardInspectedByRole = inspected.SetItem(roleId, updatedCards),
+                    CardFirstInspectedAtByRole = ledger.CardFirstInspectedAtByRole.SetItem(roleId, times.SetItem(cardId, first)),
                 };
             },
             cancellationToken);

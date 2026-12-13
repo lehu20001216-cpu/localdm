@@ -51,8 +51,8 @@ export function WaitingScreen() {
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
   const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
-  const { width: winW } = useWindowDimensions();
-  const isPortrait = winW < 900;
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isPortrait = winW < winH;
 
   const preparing = app.stage === 'preparing';
   const [confirmSwap, setConfirmSwap] = useState(false);

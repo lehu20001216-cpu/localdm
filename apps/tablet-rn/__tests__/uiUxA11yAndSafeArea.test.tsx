@@ -3,11 +3,12 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { ConnectScreen } from '../src/screens/ConnectScreen';
 import { LobbyScreen } from '../src/screens/LobbyScreen';
 import { DownloadScreen } from '../src/screens/DownloadScreen';
+import { RolePickScreen } from '../src/screens/RolePickScreen';
 import { WaitingScreen } from '../src/screens/WaitingScreen';
 import { CardsScreen } from '../src/screens/CardsScreen';
+jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
 import { ReadingSheet } from '../src/components/ReadingSheet';
 import { DevicesPopover } from '../src/components/DevicesPopover';
-import { NotebookPanel } from '../src/components/NotebookPanel';
 import { RoleSheet } from '../src/components/RoleSheet';
 import { OverlaySecretPanel } from '../src/components/OverlaySecretPanel';
 import type { TabletSubmissionItem } from '../src/data/models';
@@ -23,6 +24,10 @@ jest.mock('../src/components/useKeyboardInset', () => ({
   useKeyboardInset: () => mockKeyboardInset,
 }));
 
+jest.mock('../src/components/useSeatWallpaper', () => ({ useSeatWallpaper: () => ({}) }), {virtual:true});
+jest.mock('expo-crypto', () => ({}));
+jest.mock('expo-file-system', () => ({}));
+jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-camera', () => ({
   CameraView: () => null,
   useCameraPermissions: () => [mockCameraPermission, mockRequestCameraPermission],
@@ -59,7 +64,7 @@ jest.mock('react-native-svg', () => {
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): Record<string, unknown> => {
     const obj: Record<string, unknown> = {};
-    for (const k of ['enabled', 'activeOffsetX', 'failOffsetY', 'maxPointers', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+    for (const k of ['enabled', 'activeOffsetX', 'failOffsetY', 'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
       obj[k] = () => obj;
     }
     return obj;
@@ -134,6 +139,7 @@ jest.mock('react-native', () => {
       hairlineWidth: 1,
     },
     Alert: { alert: jest.fn() },
+    AppState: { addEventListener: () => ({remove(){}}) },
     Keyboard: { addListener: () => ({ remove: jest.fn() }) },
     PanResponder: { create: () => ({ panHandlers: {} }) },
     useWindowDimensions: () => mockWindow,
@@ -198,6 +204,7 @@ jest.mock('../src/theme/ThemeContext', () => ({
   useTheme: () => ({
     bg: '#1B0A0E',
     deep: '#120609',
+    blobA: '#411424',
     panel: '#2A1016',
     ink: '#fff',
     ink2: '#eee',
@@ -258,6 +265,7 @@ jest.mock('../src/data/storage', () => ({
 }));
 jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: () => null }));
 jest.mock('../src/data/pageImages', () => ({
+  cardThumbImageSource: () => ({ kind:'none',uri:null }),
   cardImageSource: () => ({ kind: 'none', uri: null }),
   isCardFaceVisible: () => true,
 }));
@@ -542,7 +550,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
       root.render(<CardsScreen />);
     });
 
-    for (const id of ['cards-search-btn', 'cards-layout-btn', 'cards-filter-ALL', 'strip-thumb-c1']) {
+    for (const id of ['cards-search-btn', 'cards-layout-btn', 'cards-filter-ALL', 'scene-card-c1', 'cards-toc-书房']) {
       const btn = container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
       expect(btn).not.toBeNull();
       expect(btn!.getAttribute('role')).toBe('button');
@@ -559,7 +567,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     expect(34 + searchSlop * 2).toBeGreaterThanOrEqual(44);
   }));
 
-  test('ReadingSheet / DevicesPopover / NotebookPanel / RoleSheet / OverlaySecretPanel 补齐无障碍语义', withDom(async (container, root) => {
+  test('ReadingSheet / DevicesPopover / RoleSheet / OverlaySecretPanel 补齐无障碍语义', withDom(async (container, root) => {
     mockApp = makeBaseApp();
     const submission: TabletSubmissionItem = {
       submissionId: 'sub-1',
@@ -587,7 +595,6 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
             onResetWallpaper={jest.fn()}
           />
           <DevicesPopover visible onClose={jest.fn()} anchor="left" />
-          <NotebookPanel />
           <RoleSheet visible onClose={jest.fn()} />
           <OverlaySecretPanel
             primary={submission}
@@ -610,9 +617,6 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     const ids = [
       'rset-close-btn',
       'device-action-d2',
-      'notebook-submit',
-      'note-jump-n1',
-      'role-export-pdf',
       'role-release-hold',
       'secret-opt-press-0',
       'secret-code',
@@ -626,3 +630,96 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     }
   }));
 });
+
+for (const n of [3,5,12]) {
+  test('选角 ' + n + ' 人的简介、换电脑和设置', withDom(async (container, root) => {
+    const roles = Array.from({length:n}, (_,i)=>({roleId:'r'+i, displayName:'角色'+i, publicDescription:'介绍'+i}));
+    const disconnect=jest.fn();
+    mockApp = makeBaseApp({stage:'pickRole', myRoleId:null, ownsOrFree:()=>true, disconnect,
+      stopSeatHold:jest.fn(), catalog:{storyTitle:'测试',roles,claimedRoles:new Set(),mine:''}});
+    await act(async()=>root.render(<RolePickScreen/>));
+    const button = (id:string)=>container.querySelector<HTMLButtonElement>('[data-testid="'+id+'"]')!;
+    expect(container.querySelectorAll('[data-testid^="role-seat-"]')).toHaveLength(n);
+    await act(async()=>button('role-seat-'+(n-1)).click());
+    await act(async()=>button('role-open-intro').click());
+    expect(container.textContent).toContain('介绍'+(n-1));
+    expect(button('role-intro-claim')).toBeTruthy();
+    await act(async()=>button('role-intro-close').click());
+    await act(async()=>button('rolepick-change-pc-btn').click());
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    await act(async()=>button('tool-settings-btn').click());
+    expect(container.textContent).toContain('阅读设置');
+  }));
+}
+
+test('离线入座必须确认；取消和原平板重连都不能发出接管', withDom(async(container,root)=>{
+  const claim=jest.fn(async()=> '未接管');
+  const owner={roleId:'r1',online:false,isSelf:false,takeoverToken:'offer'};
+  mockApp=makeBaseApp({stage:'pickRole',myRoleId:null,online:true,ownsOrFree:()=>false,claim,stopSeatHold:jest.fn(),
+    catalog:{storyTitle:'测试',roles:[{roleId:'r1',displayName:'甲'}],claimedRoles:new Set(['r1']),mine:'',devices:[owner]}});
+  const button=(suffix='')=>container.querySelector<HTMLButtonElement>('[data-testid="role-hold-claim'+suffix+'"]')!;
+  await act(async()=>root.render(<RolePickScreen/>));
+  expect(button().textContent).toContain('接管座位');
+  await act(async()=>button().click());
+  expect(container.textContent).toContain('超过 45 秒');
+  await act(async()=>button('-cancel').click());
+  expect(claim).not.toHaveBeenCalled();
+  await act(async()=>button().click());
+  owner.online=true;
+  await act(async()=>root.render(<RolePickScreen/>));
+  expect(button('-confirm')).toBeNull();
+  expect(button().disabled).toBe(true);
+  expect(claim).not.toHaveBeenCalled();
+  owner.online=false;
+  owner.takeoverToken='new-offer';
+  await act(async()=>root.render(<RolePickScreen/>));
+  await act(async()=>button().click());
+  await act(async()=>button('-confirm').click());
+  expect(claim).toHaveBeenCalledTimes(1);
+  expect(claim).toHaveBeenCalledWith('r1','new-offer');
+}));
+
+test('入座按住提前松手不认领，按满只提交一次，确认前不庆祝，失败能重选', withDom(async(container,root)=>{
+  const {notificationAsync}=require('expo-haptics');
+  notificationAsync.mockClear();
+  const roles=['甲','乙','丙'].map(roleId=>({roleId,displayName:roleId}));
+  let resolve!: (v:string|null)=>void;
+  const claim=jest.fn(()=>new Promise<string|null>(r=>{resolve=r;}));
+  const startSeatHold=jest.fn(), stopSeatHold=jest.fn();
+  mockApp=makeBaseApp({stage:'pickRole',myRoleId:null,ownsOrFree:()=>true,startSeatHold,stopSeatHold,claim,
+    catalog:{storyTitle:'测试',roles,claimedRoles:new Set(),mine:''}});
+  const button=(id:string)=>container.querySelector<HTMLButtonElement>('[data-testid="'+id+'"]')!;
+  const dispatch=async(name:string)=>act(async()=>{
+    button('role-hold-claim').dispatchEvent(new window.Event(name,{bubbles:true}));
+  });
+  jest.useFakeTimers();
+  try {
+    await act(async()=>root.render(<RolePickScreen/>));
+    await dispatch('pointerdown');
+    await act(async()=>jest.advanceTimersByTime(180));
+    await dispatch('pointerup');
+    await act(async()=>jest.advanceTimersByTime(1000));
+    expect(startSeatHold).toHaveBeenCalledWith('甲');
+    expect(stopSeatHold).toHaveBeenCalled();
+    expect(claim).not.toHaveBeenCalled();
+    await dispatch('pointerdown');
+    await act(async()=>jest.advanceTimersByTime(920));
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('正在确认');
+    expect(container.textContent).not.toContain('已入座');
+    expect(notificationAsync).not.toHaveBeenCalled();
+    await act(async()=>resolve('刚被别人选走了，换一个吧'));
+    expect(container.textContent).toContain('刚被别人选走了');
+    expect(notificationAsync).not.toHaveBeenCalled();
+    await act(async()=>button('role-seat-1').click());
+    await dispatch('pointerdown');
+    await act(async()=>jest.advanceTimersByTime(920));
+    expect(claim).toHaveBeenLastCalledWith('乙');
+    await act(async()=>{mockApp.myRoleId='乙'; mockApp.stage='waitingSeats';resolve(null);});
+    expect(notificationAsync).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('等其他人入座');
+    expect(button('seat-skip')).toBeTruthy();
+    await act(async()=>button('tool-settings-btn').click());
+    expect(container.textContent).toContain('阅读设置');
+  } finally {jest.useRealTimers();}
+}));

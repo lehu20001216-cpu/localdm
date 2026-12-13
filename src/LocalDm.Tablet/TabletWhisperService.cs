@@ -57,11 +57,20 @@ public sealed class TabletWhisperService(
         CancellationToken cancellationToken) =>
         ReplyAsync(deviceKey, capturedIdentity, text, attachedCardIds: null, cancellationToken);
 
+    public Task<TabletWhisperResult> ReplyAsync(
+        string? deviceKey,
+        TabletTaskIdentity? capturedIdentity,
+        string? text,
+        IReadOnlyList<string>? attachedCardIds,
+        CancellationToken cancellationToken) =>
+        ReplyAsync(deviceKey, capturedIdentity, text, attachedCardIds, requestId: null, cancellationToken);
+
     public async Task<TabletWhisperResult> ReplyAsync(
         string? deviceKey,
         TabletTaskIdentity? capturedIdentity,
         string? text,
         IReadOnlyList<string>? attachedCardIds,
+        string? requestId,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(deviceKey))
@@ -99,30 +108,78 @@ public sealed class TabletWhisperService(
             return new TabletWhisperResult(attachment.HttpStatus, attachment.Code, attachment.Message, []);
         }
 
+        var trimmedRequestId = string.IsNullOrWhiteSpace(requestId) ? null : requestId.Trim();
+        if (trimmedRequestId is { Length: > 64 })
+        {
+            trimmedRequestId = trimmedRequestId[..64];
+        }
+
+        Action<string>? onStream = trimmedRequestId is null
+            ? null
+            : preview => events.PublishWhisperStream(deviceKey, identity, trimmedRequestId, preview, done: false);
+
         try
         {
-            var reply = attachment.Cards.Count > 0
+            var cards = attachment.Cards.Count > 0 ? attachment.Cards : null;
+            var reply = onStream is not null
                 ? await whisper.ReplyAsync(
                     identity.SessionId,
                     identity.RoleId,
                     trimmed,
-                    attachment.Cards,
+                    cards,
                     append => state.TryCommitWhisperAsync(identity, deviceKey, append, cancellationToken),
+                    onStream,
                     cancellationToken)
-                : await whisper.ReplyAsync(
-                    identity.SessionId,
-                    identity.RoleId,
-                    trimmed,
-                    append => state.TryCommitWhisperAsync(identity, deviceKey, append, cancellationToken),
-                    cancellationToken);
-            if (reply is null || !state.IsTaskIdentityCurrent(identity, deviceKey)) return Stale();
+                : cards is not null
+                    ? await whisper.ReplyAsync(
+                        identity.SessionId,
+                        identity.RoleId,
+                        trimmed,
+                        cards,
+                        append => state.TryCommitWhisperAsync(identity, deviceKey, append, cancellationToken),
+                        cancellationToken)
+                    : await whisper.ReplyAsync(
+                        identity.SessionId,
+                        identity.RoleId,
+                        trimmed,
+                        append => state.TryCommitWhisperAsync(identity, deviceKey, append, cancellationToken),
+                        cancellationToken);
+
+            if (reply is null || !state.IsTaskIdentityCurrent(identity, deviceKey))
+            {
+                if (trimmedRequestId is not null)
+                {
+                    events.PublishWhisperStream(deviceKey, identity, trimmedRequestId, string.Empty, done: true);
+                }
+
+                return Stale();
+            }
+
+            if (trimmedRequestId is not null)
+            {
+                events.PublishWhisperStream(deviceKey, identity, trimmedRequestId, reply.Content, done: true);
+            }
 
             events.PublishWhisper(deviceKey, identity, reply);
             return new TabletWhisperResult(200, "OK", "已发送私聊", [], reply);
         }
         catch (DomainRuleException ex)
         {
+            if (trimmedRequestId is not null)
+            {
+                events.PublishWhisperStream(deviceKey, identity, trimmedRequestId, string.Empty, done: true);
+            }
+
             return Failure(ex);
+        }
+        catch
+        {
+            if (trimmedRequestId is not null)
+            {
+                events.PublishWhisperStream(deviceKey, identity, trimmedRequestId, string.Empty, done: true);
+            }
+
+            throw;
         }
     }
 

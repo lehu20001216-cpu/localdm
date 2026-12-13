@@ -166,7 +166,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 3,
     borderWidth: 1,
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
     position: 'relative',
   },
   indicator: {

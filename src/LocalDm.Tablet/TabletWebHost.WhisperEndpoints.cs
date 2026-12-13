@@ -79,7 +79,7 @@ public static partial class TabletWebHost
             }
 
             var attachedCardIds = NormalizeAttachedCards(request?.AttachedCardIds, request?.AttachedCardId);
-            var result = await service.ReplyAsync(key, identity, request?.Text, attachedCardIds, context.RequestAborted);
+            var result = await service.ReplyAsync(key, identity, request?.Text, attachedCardIds, request?.RequestId, context.RequestAborted);
             return Results.Json(new
             {
                 ok = result.Ok,
@@ -114,5 +114,6 @@ public static partial class TabletWebHost
         int? Generation,
         string? RoleId,
         IReadOnlyList<string>? AttachedCardIds = null,
-        string? AttachedCardId = null);
+        string? AttachedCardId = null,
+        string? RequestId = null);
 }

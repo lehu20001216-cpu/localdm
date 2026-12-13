@@ -220,6 +220,25 @@ async function installProductionBridge(page: Page, initialPage: StartPage) {
           dictationProcessing: state.host.dictationProcessing,
           inputText: state.host.inputText,
         }),
+        applyPatch: (patch: {
+          session?: Record<string, unknown>
+          host?: Record<string, unknown>
+          setup?: Record<string, unknown>
+          tablet?: Record<string, unknown>
+        }) => {
+          const assignDefined = (target: Record<string, unknown>, src?: Record<string, unknown>) => {
+            if (!src) return
+            for (const [k, v] of Object.entries(src)) {
+              if (v === undefined) delete target[k]
+              else target[k] = v
+            }
+          }
+          assignDefined(state.session as unknown as Record<string, unknown>, patch.session)
+          assignDefined(state.host as unknown as Record<string, unknown>, patch.host)
+          assignDefined(state.setup as unknown as Record<string, unknown>, patch.setup)
+          assignDefined(state.tablet as unknown as Record<string, unknown>, patch.tablet)
+          emitSnapshot()
+        },
       },
     })
 
@@ -746,5 +765,233 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       expect(f.overlaps, `设置页 [${f.tab}] 存在控件互相遮挡: ${f.overlaps.join('; ')}`).toEqual([])
       expect(f.clipped, `设置页 [${f.tab}] 存在控件横向裁切或顶栏遮挡: ${f.clipped.join('; ')}`).toEqual([])
     }
+  })
+
+  test('5. 主持台行内音控尾随与右侧面板避让不重叠（1920x1032 及缩放视口）', async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1032 })
+    await installProductionBridge(page, 'host')
+    await page.goto('https://paletale.local/index.html')
+    await page.evaluate(() => document.fonts.ready)
+    await expect(page.getByTestId('production-app')).toBeVisible()
+
+    const multiParagraphLong =
+      '各位，欢迎来到《年轮》。多年前，一场大火烧毁了山谷里的村庄。今天，你们五个人来到了这片废墟。\n\n' +
+      '先说一条搜证家规。平板的线索页从开局起就能看到全部卡牌分组，请大家遵守规则，未消耗点数搜查的卡千万不要提前点开。\n\n' +
+      '搜证共两轮，每人每轮有四点行动点。搜一处或深入查一条线索，各扣一点。同一处每人每轮最多搜两次。请各自记好剩余点数，每轮搜证开始和结束时，我都会跟大家核对。'
+
+    await page.evaluate((longText: string) => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({
+        host: {
+          messages: [
+            { id: 'm-past', author: 'DM', text: longText, speechState: 'Done', speechNote: '', canReplay: true },
+            { id: 'p-1', author: '玩家', text: '明白，我们开始吧。', speechState: 'Done', speechNote: '', canReplay: false },
+            { id: 'm-now', author: 'DM', text: longText, speechState: 'Done', speechNote: '', canReplay: true },
+          ],
+        },
+      })
+    }, multiParagraphLong)
+
+    await expect(page.locator('[data-msg-id="m-past"] .dm-audio-ic')).toBeVisible()
+    await expect(page.locator('[data-msg-id="m-now"] .dm-audio-ic')).toBeVisible()
+
+    const measureInlineButton = async (msgId: string, expectCaret: boolean) => {
+      return page.evaluate(({ id, withCaret }) => {
+        const row = document.querySelector(`[data-msg-id="${id}"]`) as HTMLElement
+        const p = row.querySelector('p.dm-text') as HTMLElement
+        const sents = [...p.querySelectorAll('span.fy-sent')]
+        const firstSent = sents[0]
+        const lastSent = sents[sents.length - 1]
+        const firstRange = document.createRange()
+        firstRange.setStart(firstSent.firstChild!, 0)
+        firstRange.setEnd(firstSent.firstChild!, 1)
+        const firstCharRect = firstRange.getBoundingClientRect()
+
+        const lastText = lastSent.firstChild!
+        const len = (lastText.textContent ?? '').length
+        const lastRange = document.createRange()
+        lastRange.setStart(lastText, Math.max(0, len - 1))
+        lastRange.setEnd(lastText, len)
+        const lastCharRect = lastRange.getBoundingClientRect()
+
+        const btn = p.querySelector('.dm-audio-ic') as HTMLButtonElement
+        const btnRect = btn.getBoundingClientRect()
+        const btnStyle = getComputedStyle(btn)
+        const caret = p.querySelector('.fy-caret') as HTMLElement | null
+        const caretRect = caret ? caret.getBoundingClientRect() : null
+        const miniBars = btn.querySelector('.mini-bars') as HTMLElement | null
+        const miniBarsStyle = miniBars ? getComputedStyle(miniBars) : null
+        const scroll = document.querySelector('.fy-stage-scroll')!
+        const scrollRect = scroll.getBoundingClientRect()
+
+        return {
+          inParagraph: btn.parentElement === p,
+          btnDisplay: btnStyle.display,
+          miniBarsDisplay: miniBarsStyle?.display ?? null,
+          miniBarsOpacity: miniBarsStyle?.opacity ?? null,
+          firstLineTop: firstCharRect.top,
+          lastLineTop: lastCharRect.top,
+          lastLineBottom: lastCharRect.bottom,
+          lastCharRight: lastCharRect.right,
+          caretLeft: caretRect?.left ?? null,
+          caretRight: caretRect?.right ?? null,
+          btnLeft: btnRect.left,
+          btnRight: btnRect.right,
+          btnTop: btnRect.top,
+          btnBottom: btnRect.bottom,
+          scrollRight: scrollRect.right,
+          hasCaret: Boolean(caret),
+          expectCaret: withCaret,
+        }
+      }, { id: msgId, withCaret: expectCaret })
+    }
+
+    // 1A. 历史与当前长文：重播按钮都在最后一行末尾（绝不在第一行），且可点击触发命令
+    for (const id of ['m-past', 'm-now']) {
+      const m = await measureInlineButton(id, false)
+      expect(m.inParagraph).toBe(true)
+      expect(m.btnDisplay).toBe('inline-grid')
+      expect(m.lastLineTop).toBeGreaterThan(m.firstLineTop + 60)
+      expect(Math.abs(m.btnTop - m.lastLineTop)).toBeLessThan(24)
+      expect(m.btnLeft).toBeGreaterThanOrEqual(m.lastCharRight - 1)
+      expect(m.btnRight).toBeLessThanOrEqual(m.scrollRight)
+    }
+    await page.locator('[data-msg-id="m-past"] .dm-audio-ic').click()
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands().includes('host.replay'))).toBe(true)
+
+    // 1B. 朗读态（停止按钮 + .fy-caret.speaking）：按钮紧跟最后一句及光标之后，.mini-bars 不被 ink 动画吞掉
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void; clearCommands: () => void } }).__testBridge
+      bridge.clearCommands()
+      bridge.applyPatch({
+        host: {
+          isSpeaking: true,
+          speakingMessageId: 'm-now',
+          currentSpeechSentenceIndex: 0,
+          currentSpeechSentenceText: '各位，欢迎来到《年轮》。',
+          currentSpeechSentenceStart: 0,
+        },
+      })
+    })
+    const speakingMeasure = await measureInlineButton('m-now', true)
+    expect(speakingMeasure.inParagraph).toBe(true)
+    expect(speakingMeasure.hasCaret).toBe(true)
+    expect(['flex', 'inline-flex']).toContain(speakingMeasure.miniBarsDisplay)
+    expect(speakingMeasure.miniBarsOpacity).toBe('1')
+    expect(speakingMeasure.caretLeft!).toBeGreaterThanOrEqual(speakingMeasure.lastCharRight - 1)
+    expect(speakingMeasure.btnLeft).toBeGreaterThanOrEqual(speakingMeasure.caretRight! - 1)
+    expect(Math.abs(speakingMeasure.btnTop - speakingMeasure.lastLineTop)).toBeLessThan(24)
+    await page.locator('[data-msg-id="m-now"] [data-testid="host-speech-wave"]').click()
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands().includes('voice.stop-reading'))).toBe(true)
+
+    // 2. 右侧抽屉与主舞台滚动条避让（正常 / 开日志 / 倒计时 / 举手 / 私密进度 / 音频进度，含 1920x1032 与 125%/150% 缩放有效宽度）
+    const assertDrawerClearance = async (label: string) => {
+      const geo = await page.evaluate(() => {
+        const wrap = document.querySelector('.fy-stage-wrap')!
+        const scroll = document.querySelector('.fy-stage-scroll')!
+        const drawer = document.querySelector('.ctrl.fy-drawer') as HTMLElement | null
+        const scrollRect = scroll.getBoundingClientRect()
+        const drawerRect = drawer ? drawer.getBoundingClientRect() : null
+        const wrapCs = getComputedStyle(wrap)
+        const drawerCs = drawer ? getComputedStyle(drawer) : null
+        return {
+          scrollClientW: scroll.clientWidth,
+          scrollScrollW: scroll.scrollWidth,
+          scrollRight: scrollRect.right,
+          drawerLeft: drawerRect?.left ?? null,
+          drawerWidth: drawerRect?.width ?? null,
+          wrapPaddingRight: parseFloat(wrapCs.paddingRight),
+          drawerRight: drawerCs ? parseFloat(drawerCs.right) : null,
+        }
+      })
+      expect(geo.drawerLeft, `${label}: 缺少右侧抽屉`).not.toBeNull()
+      expect(geo.scrollScrollW, `${label}: 出现横向溢出`).toBeLessThanOrEqual(geo.scrollClientW + 1)
+      expect(geo.scrollRight, `${label}: 滚动条侵入右侧抽屉`).toBeLessThanOrEqual(geo.drawerLeft! - 12)
+      expect(geo.wrapPaddingRight, `${label}: paddingRight 未与侧栏宽/偏移保持一致`).toBeGreaterThanOrEqual(geo.drawerRight! + geo.drawerWidth! + 12)
+    }
+
+    await assertDrawerClearance('normal@1920x1032')
+
+    // 开日志（验证 .has-log 与 .has-drawer 共存时左右避让）
+    await page.evaluate(() => document.querySelector('.fy-host')?.classList.add('has-log', 'is-logged'))
+    await assertDrawerClearance('has-log@1920x1032')
+    await page.evaluate(() => document.querySelector('.fy-host')?.classList.remove('has-log', 'is-logged'))
+
+    // 倒计时
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({ host: { isSpeaking: false, speakingMessageId: null, countdownStatus: '倒计时 04:30' } })
+    })
+    await expect(page.locator('.fy-host.has-countdown')).toBeVisible()
+    await assertDrawerClearance('has-countdown@1920x1032')
+
+    // 举手发言队列
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({
+        host: { countdownStatus: '' },
+        tablet: { floorQueue: ['一号位', '二号位'] },
+      })
+    })
+    await expect(page.locator('.fy-host.has-speaker-queue')).toBeVisible()
+    await assertDrawerClearance('has-speaker-queue@1920x1032')
+
+    // 私密提交进度
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({
+        tablet: { floorQueue: null },
+        session: {
+          submissionProgress: [
+            {
+              submissionId: 'sub-1',
+              title: '第一题',
+              submittedCount: 1,
+              requiredCount: 2,
+              allCollected: false,
+              revealed: false,
+              unlockMaterialIds: [],
+              choiceResults: [{ label: 'A', count: 1 }],
+            },
+          ],
+        },
+      })
+    })
+    await expect(page.locator('.fy-host.has-private-progress')).toBeVisible()
+    await assertDrawerClearance('has-private-progress@1920x1032')
+
+    // 私密音频分发进度
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({
+        session: {
+          submissionProgress: [],
+          privateAudio: '秘密录音 · 已送达 1 / 2',
+        },
+      })
+    })
+    await expect(page.locator('.fy-host.has-private-audio')).toBeVisible()
+    await assertDrawerClearance('has-private-audio@1920x1032')
+
+    // 恢复正常并在 125% (1536x826) 与 150% (1280x688) 有效视口复验
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({ session: { privateAudio: undefined } })
+    })
+    for (const vp of [{ width: 1536, height: 826 }, { width: 1280, height: 688 }]) {
+      await page.setViewportSize(vp)
+      await assertDrawerClearance(`normal@${vp.width}x${vp.height}`)
+      await page.evaluate(() => document.querySelector('.fy-host')?.classList.add('has-log', 'is-logged'))
+      await assertDrawerClearance(`has-log@${vp.width}x${vp.height}`)
+      await page.evaluate(() => document.querySelector('.fy-host')?.classList.remove('has-log', 'is-logged'))
+    }
+
+    // 3. 窄屏抽屉保持原有布局
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await expect(page.locator('.fy-host.is-narrow-drawer')).toBeVisible()
+    await expect(page.locator('.ctrl.fy-drawer')).toHaveCount(0)
+    await expect(page.locator('.edge-handle')).toBeVisible()
+    const narrowPadR = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.fy-stage-wrap')!).paddingRight))
+    expect(narrowPadR).toBe(0)
   })
 })

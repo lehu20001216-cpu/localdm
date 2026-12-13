@@ -47,7 +47,7 @@ public static partial class TabletWebHost
             var attachedCardIds = NormalizeAttachedCards(request?.AttachedCardIds, request?.AttachedCardId);
             var audio = key is null ? null : ResolvePlayerAudio(key, state, identity, recordings, request?.RecordingId);
             var result = await service.SayAsync(key, request?.Text, request?.SpeakerMode, identity, attachedCardIds, audio);
-            if ((result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed) &&
+            if ((result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed or TabletSayCode.Posted) &&
                 state.IsTaskIdentityCurrent(identity, key))
             {
                 var role = SessionRole(state, context);
@@ -57,7 +57,7 @@ public static partial class TabletWebHost
             return Results.Json(
                 new
                 {
-                    ok = result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed,
+                    ok = result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed or TabletSayCode.Posted,
                     code = result.CodeText,
                     message = result.Message,
                 },
@@ -110,7 +110,7 @@ public static partial class TabletWebHost
             return Results.Json(
                 new
                 {
-                    ok = result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed,
+                    ok = result.Code is TabletSayCode.Accepted or TabletSayCode.Proposed or TabletSayCode.Posted,
                     code = result.CodeText,
                     message = result.Message,
                 },

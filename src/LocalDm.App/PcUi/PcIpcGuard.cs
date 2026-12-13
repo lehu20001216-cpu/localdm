@@ -8,7 +8,7 @@ namespace LocalDm.App.PcUi;
 public enum PcCommand
 {
     LibraryList, LibraryPreview, LibraryIntroReview, LibraryPreviewSource, LibraryConfirmIntro, LibrarySelect, LibraryOpen, StateGet, NavLibrary, NavHost, NavSettings,
-    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostSetCheckpoint, HostSetProactive, HostOpening, HostToggleBgm, HostToggleBgmPlay, HostTogglePhaseAudio, HostSelectBgm, HostSetBgmVolume, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
+    HostSend, HostStop, HostAskStatus, HostAskRules, HostRequestHint, HostSetCheckpoint, HostSetProactive, HostSetMentionOnly, HostOpening, HostToggleBgm, HostToggleBgmPlay, HostTogglePhaseAudio, HostSelectBgm, HostSetBgmVolume, HostReplayScript, HostSkipScript, HostResumeScript, HostSkipOneScript, HostPauseScript, HostSetAutonomyMode, HostFlowState, HostCompact, HostReplay, HostLoadEarlierMessages,
     SessionStart, SessionAdvance, SessionRevert, SessionRelease, SessionBackfillMaterials, SessionPauseResume, SessionReveal, SessionRevealSubmission, SessionComplete,
     SessionVote, SessionRestart, SessionConfirmRestart, SessionCancelRestart, SessionDispatchPrivateAudio, SessionSendPrivateClue, HostConfirmCorrection, HostDismissCorrection,
     SettingsRefreshModels, SettingsSave, SettingsTheme, SettingsCheckVoices, SettingsCheckUpdates, SettingsCancelUpdateCheck, SettingsPreviewVoice, SettingsRefreshMicrophones, SettingsToggleMicTest,
@@ -30,7 +30,7 @@ public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcComm
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
     PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
     string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false,
-    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null);
+    string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null, bool? MentionOnly = null);
 
 /// <summary>Per-document read-only protocol boundary. Host must supply trusted context.
 /// This parser does not grant navigation or frame access.</summary>
@@ -167,6 +167,7 @@ public sealed class PcIpcGuard
             int? bgmVolume = null;
             PcSetCheckpointInput? checkpointUpdate = null;
             bool? proactiveEnabled = null;
+            bool? mentionOnly = null;
             error = "invalid-command";
             switch (root.GetProperty("command").GetString())
             {
@@ -274,6 +275,12 @@ public sealed class PcIpcGuard
                     if (!ExactKeys(payload, "enabled") || !ReadBool(payload.GetProperty("enabled"), out var enabledValue))
                         return false;
                     proactiveEnabled = enabledValue;
+                    break;
+                case "host.set-mention-only":
+                    command = PcCommand.HostSetMentionOnly;
+                    if (!ExactKeys(payload, "enabled") || !ReadBool(payload.GetProperty("enabled"), out var mentionOnlyValue))
+                        return false;
+                    mentionOnly = mentionOnlyValue;
                     break;
                 case "host.select-bgm":
                     command = PcCommand.HostSelectBgm;
@@ -395,7 +402,7 @@ public sealed class PcIpcGuard
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
                 tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate,
-                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled);
+                targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled, mentionOnly);
             error = "";
             return true;
         }

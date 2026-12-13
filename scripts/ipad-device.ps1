@@ -11,7 +11,7 @@ param(
     [ValidateSet('status', 'crashes', 'logs', 'apps', 'install', 'tunnel')]
     [string]$Action = 'status',
     [string]$Udid = '',
-    [string]$Filter = 'LocalDm|localdm|PencilKit|AppleSpeech|SpeechAnalyzer|SFSpeech|ReactNative|Expo',
+    [string]$Filter = 'Paletale|LocalDm|localdm|PencilKit|AppleSpeech|SpeechAnalyzer|SFSpeech|ReactNative|Expo',
     [string]$IpaPath = '',
     [string]$BundleId = 'com.localdm.tablet'
 )
@@ -48,6 +48,8 @@ function Invoke-Pmd {
 
 function Check-AppleUsbService {
     $svc = Get-Service -Name 'Apple Mobile Device Service' -ErrorAction SilentlyContinue
+    # 商店版「Apple 设备」没有系统服务，只有这个进程
+    if (-not $svc -and (Get-Process -Name 'AppleMobileDeviceProcess' -ErrorAction SilentlyContinue)) { return $true }
     if (-not $svc) {
         Write-Warning "未检测到 Apple Mobile Device Service。若要通过 USB 连接 iPad，请先安装 Apple Devices（Microsoft Store）或 iTunes 桌面版。"
         return $false
@@ -101,7 +103,7 @@ switch ($Action) {
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
         $outDir = Join-Path $repoRoot "artifacts/ipad-crashes/$stamp"
         New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-        $argsList = Add-UdidArg -BaseArgs @('crash', 'pull', $outDir)
+        $argsList = Add-UdidArg -BaseArgs @('crash', 'pull', $outDir, '-m', '(Paletale|LocalDm|Expo).*')
         Write-Host "正在从 iPad 拉取崩溃日志到 $outDir ..."
         $res = Invoke-Pmd -Arguments $argsList -CaptureOutput
         if ($res.Code -ne 0) {
@@ -110,16 +112,19 @@ switch ($Action) {
             exit $res.Code
         }
         $allFiles = @(Get-ChildItem -Path $outDir -Recurse -File -ErrorAction SilentlyContinue)
-        $matched = @($allFiles | Where-Object { $_.Name -match 'LocalDm|localdm|tablet|Expo' } | Sort-Object LastWriteTime -Descending)
-        Write-Host "共拉取 $($allFiles.Count) 个崩溃记录，匹配本应用 $($matched.Count) 个。"
+        $matched = @($allFiles | Where-Object { $_.Extension -eq '.ips' } | Sort-Object Name -Descending)
+        Write-Host "本应用崩溃记录 $($matched.Count) 个。"
         if ($matched.Count -eq 0) {
-            Write-Host "未发现本应用的原生崩溃日志；全部日志已保存至：$outDir"
+            Write-Host "未发现本应用的原生崩溃日志。"
             exit 0
         }
         $latest = $matched[0]
         Write-Host "最新匹配日志：$($latest.FullName)"
-        $lines = Get-Content -LiteralPath $latest.FullName -TotalCount 60
-        $lines | ForEach-Object { Write-Host $_ }
+        # .ips 第一行是摘要，其余是一份 JSON；只打印出错调用链
+        $report = (Get-Content -LiteralPath $latest.FullName -Encoding UTF8 | Select-Object -Skip 1) -join "`n" | ConvertFrom-Json
+        Write-Host "$($report.captureTime)  $($report.exception.type) $($report.termination.indicator)"
+        $frames = if ($report.lastExceptionBacktrace) { $report.lastExceptionBacktrace } else { $report.threads[$report.faultingThread].frames }
+        $frames | Select-Object -First 30 | ForEach-Object { Write-Host "  $($report.usedImages[$_.imageIndex].name)  $($_.symbol)" }
     }
 
     'logs' {

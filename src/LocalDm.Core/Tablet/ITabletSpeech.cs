@@ -8,6 +8,9 @@ public enum TabletSpeechOutcome
     /// <summary>接受并开始处理一轮发言。</summary>
     Accepted,
 
+    /// <summary>平板桌上聊天已记入公开记录与记忆，不触发主持回应。</summary>
+    Posted,
+
     /// <summary>识别为环节或揭秘等推进提议，仅提示主持人确认，不送模型。</summary>
     Proposed,
 
@@ -25,6 +28,9 @@ public enum TabletSpeechOutcome
 
     /// <summary>发言任务的对局或认领已过期，客户端应重新同步。</summary>
     StaleSession,
+
+    /// <summary>指定消息不存在或不允许重播。</summary>
+    NotReplayable,
 }
 
 /// <summary>
@@ -64,6 +70,12 @@ public interface ITabletSpeech
     /// <summary>是否正在朗读语音。</summary>
     bool IsSpeaking { get; }
 
+    /// <summary>平板对话是否仅在 @主持人 时才回应。</summary>
+    bool MentionOnly => false;
+
+    /// <summary>判断一条平板发言是否需要主持介入（回应、提案或等待议题）。</summary>
+    bool NeedsHostReply(string text) => true;
+
     /// <summary>提交平板角色发言。</summary>
     Task<TabletSpeechAck> SubmitAsync(string roleName, string text);
 
@@ -101,6 +113,19 @@ public interface ITabletSpeech
 
     /// <summary>打断当前的朗读。若正在朗读则打断并返回 true；否则返回 false。</summary>
     bool StopSpeaking();
+
+    /// <summary>当前朗读是否处于暂停状态。</summary>
+    bool IsPaused => false;
+
+    /// <summary>暂停当前朗读。若正在朗读则暂停并返回 true；否则返回 false。</summary>
+    bool PauseSpeaking() => false;
+
+    /// <summary>继续已暂停的朗读。若处于暂停状态则继续并返回 true；否则返回 false。</summary>
+    bool ResumeSpeaking() => false;
+
+    /// <summary>按 messageId 重播一条主持公开消息，不等待播完即返回。</summary>
+    Task<TabletSpeechAck> ReplayAsync(string messageId, Func<string?, bool> isCurrent) =>
+        Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.NotReplayable));
 }
 
 /// <summary>平板发言身份常量。</summary>

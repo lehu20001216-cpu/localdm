@@ -10,6 +10,7 @@ import * as Haptics from 'expo-haptics';
 import * as Crypto from 'expo-crypto';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   FlatList,
   Platform,
   Keyboard,
@@ -20,8 +21,6 @@ import {
   TextInput,
   useWindowDimensions,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
@@ -36,7 +35,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AppIcon } from '../components/AppIcon';
 import { ChatFanGalleryOverlay } from '../components/ChatFanGalleryOverlay';
-import { ChatMessageBlocks, type ChatClueAlbum } from '../components/ChatMessageBlocks';
+import { ChatMessageBlocks, HostClueText, type ChatClueAlbum } from '../components/ChatMessageBlocks';
 import { PendingWaitTag } from '../components/ChatPendingTag';
 import { withAlpha } from '../components/chatPalette';
 import {
@@ -47,18 +46,42 @@ import {
   MAX_ATTACHED_CARDS,
   type ClueFlyGhost,
 } from '../components/ClueAttachmentControl';
+import { AvatarPicker } from '../components/AvatarPicker';
+import { ChatAvatar } from '../components/ChatAvatar';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
 import { GlassModal } from '../components/GlassModal';
 import { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { renderMarkdownBold } from '../components/markdownText';
-import { SegmentedControl } from '../components/SegmentedControl';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { BackToLatest, useChatFollow, type ChatListProps } from '../components/ChatFollow';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { talkInputBottom } from '../components/androidLayout';
 import { useAppState } from '../data/AppStateContext';
-import { nextRecordingSequence } from '../data/api';
-import type { ClueCard, PublicMessage } from '../data/models';
+import { useAppSelector } from '../data/useAppSelector';
+import { nextRecordingSequence, type TabletApi } from '../data/api';
+import {
+  type AvatarChoice,
+  type AvatarTarget,
+  type PublicMessagePresentation,
+  type ResolvedAvatar,
+  buildPublicMessagePresentations,
+  resolveHostAvatar,
+  resolveMyAvatar,
+  resolvePeerAvatar,
+  resolvePublicSpeaker,
+  shouldUseSeatPhotos,
+} from '../data/chatAvatar';
+import {
+  HOST_MENTION,
+  appendMentionAt,
+  deleteMentionWhole,
+  findMentionQuery,
+  insertMention,
+  mentionsHost,
+  splitMentions,
+} from '../data/mentions';
+import type { ClueCard, PublicMessage, Role } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
 import { defaultAppleSpeechController } from '../data/appleSpeechStrategy';
 import { isNativeAppleSpeechAvailable } from '../data/nativeBridge';
@@ -114,7 +137,37 @@ const PCM_16K_PRESET = {
   },
 };
 
-const talkKeyExtractor = (m: PublicMessage) => `${m.sequence}-${m.text.slice(0, 8)}`;
+const EMPTY_HINT_TOPICS: readonly string[] = [];
+const EMPTY_ROLES: readonly Role[] = [];
+const EMPTY_AVATARS: Readonly<Record<string, string>> = {};
+
+function shallowEqualTopics(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+const VOICE_STOP_TIMEOUT_MS = 5000;
+
+async function stopRecorderWithTimeout(stopPromise: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      stopPromise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('录音停止超时')), VOICE_STOP_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+const talkKeyExtractor = (p: PublicMessagePresentation) =>
+  `${p.message.sequence}-${p.message.text.slice(0, 8)}`;
 
 /**
  * 公开对话页（对照 a-glass/12.png、13.png）：
@@ -137,14 +190,14 @@ export function TalkScreen({
   const app = useAppState();
   const palette = useTheme();
   const reducedMotion = useAppReducedMotion();
-  const { width } = useWindowDimensions();
-  const isPortrait = width < 900;
-  const horizontalPad = isPortrait ? 40 : Math.max(40, (width - 860) / 2);
-  const scrollRef = useRef<{
-    scrollToEnd: (options?: { animated?: boolean }) => void;
-    scrollTo: (options: { x?: number; y?: number; animated?: boolean }) => void;
-  } | null>(null);
-  const isNearBottomRef = useRef(true);
+  const { width, height } = useWindowDimensions();
+  const isPortrait = height > width;
+  const stackAsk = width < 560;
+  const horizontalPad = stackAsk ? 16 : isPortrait ? 40 : Math.max(40, (width - 860) / 2);
+  const keyboardInset = useKeyboardInset();
+  const { listProps, readingHistory, toLatest } = useChatFollow(
+    `${app.sessionId}|${app.generation}|${app.myRoleId}`,
+  );
   const [hasPrivateSubmissions, setHasPrivateSubmissions] = useState(false);
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
   const [gallerySide, setGallerySide] = useState<'front' | 'back'>('front');
@@ -179,26 +232,8 @@ export function TalkScreen({
     if (prevIdentityRef.current !== nextIdentity) {
       prevIdentityRef.current = nextIdentity;
       setHasPrivateSubmissions(false);
-      isNearBottomRef.current = true;
     }
   }, [app.sessionId, app.generation, app.myRoleId]);
-
-  useEffect(() => {
-    if (isNearBottomRef.current) {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }
-  }, [app.messages.length, app.streamingPublicMessage?.text]);
-
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
-    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    isNearBottomRef.current = distanceFromBottom <= 80;
-  }, []);
-
-  const handleScrolledAfterSend = useCallback(() => {
-    isNearBottomRef.current = true;
-    scrollRef.current?.scrollToEnd({ animated: true });
-  }, []);
 
   const showTip = useCallback((msg: string) => {
     if (!mountedRef.current) return;
@@ -277,24 +312,83 @@ export function TalkScreen({
     return count > 1 ? lastSeq : null;
   }, [shownMessages]);
 
-  const scrollMarginBottom = activeProposal || app.isAdmin || isPortrait ? 256 : 184;
+  const handleReplay = useCallback(
+    async (messageId: string) => {
+      const res = await app.replayMessage(messageId);
+      if (!res.ok && res.message) {
+        showTip(res.message);
+      }
+    },
+    [app, showTip],
+  );
+
+  const [avatarTarget, setAvatarTarget] = useState<AvatarTarget | null>(null);
+  const openMeAvatar = useCallback(() => {
+    app.clearAvatarError?.();
+    setAvatarTarget('me');
+  }, [app]);
+  const openHostAvatar = useCallback(() => {
+    app.clearAvatarError?.();
+    setAvatarTarget('host');
+  }, [app]);
+  const mentionInsertRef = useRef<((name: string) => void) | null>(null);
+  const mentionDismissRef = useRef<(() => void) | null>(null);
+  const handleLongPressAvatar = useCallback((name: string) => {
+    mentionInsertRef.current?.(name);
+  }, []);
+  const handleMessageAreaTouch = useCallback(() => {
+    mentionDismissRef.current?.();
+  }, []);
+  const closeAvatarPicker = useCallback(() => {
+    app.clearAvatarError?.();
+    setAvatarTarget(null);
+  }, [app]);
+
+  const playbackBarVisible = Boolean((app.hostSpeaking || app.hostPaused) && app.myRoleId);
+  const replayDisabled = !app.online || !app.myRoleId || app.hostBusy || app.hostSpeaking;
+  // 保持底部留白恒定（避免播放小条显隐时列表跳动，且不盖住最后一条消息）
+  const extraRow = stackAsk ? 56 : 0;
+  const proposalBottom = (playbackBarVisible ? 228 : 176) + extraRow;
+  const scrollMarginBottom = activeProposal ? proposalBottom + 80 : 224 + extraRow;
+  const listLiftStyle = useAnimatedStyle(() => ({
+    marginBottom: scrollMarginBottom + Math.max(0, keyboardInset.value + 12 - 104),
+  }));
 
   return (
     <View style={styles.root}>
       {/* 消息流（居中宽度）；私密提交浮层出现时整层虚化（设计稿 .back） */}
       <View style={[styles.mainWrap, hasPrivateSubmissions ? backDimStyle : null]}>
-        <TalkMessageList
-          streamingMessage={app.streamingPublicMessage}
-          messages={shownMessages}
-          latestFlowSequence={latestFlowSequence}
-          isPortrait={isPortrait}
-          reducedMotion={reducedMotion}
-          horizontalPad={horizontalPad}
-          marginBottom={scrollMarginBottom}
-          scrollRef={scrollRef}
-          onScroll={handleScroll}
-          onOpenCards={setViewerState}
-        />
+        <Animated.View style={[styles.listTouchWrap, listLiftStyle]}>
+          <TalkMessageList
+            streamingMessage={app.streamingPublicMessage}
+            messages={shownMessages}
+            latestFlowSequence={latestFlowSequence}
+            isPortrait={isPortrait}
+            reducedMotion={reducedMotion}
+            horizontalPad={horizontalPad}
+            listProps={listProps}
+            onOpenCards={setViewerState}
+            replayDisabled={replayDisabled}
+            onReplay={handleReplay}
+            roles={app.catalog.roles}
+            mine={app.catalog.mine ?? app.myRoleId}
+            online={app.online}
+            catalogAvatars={app.catalog.avatars}
+            meChoice={app.effectiveMeAvatar ?? { kind: 'default' }}
+            hostChoice={app.effectiveHostAvatar ?? { kind: 'default' }}
+            api={app.api}
+            onPressMeAvatar={openMeAvatar}
+            onPressHostAvatar={openHostAvatar}
+            onLongPressAvatar={handleLongPressAvatar}
+            onMessageAreaTouch={handleMessageAreaTouch}
+          />
+
+          {readingHistory ? (
+            <View style={styles.latestWrap}>
+              <BackToLatest onPress={toLatest} />
+            </View>
+          ) : null}
+        </Animated.View>
 
         {statusTip ? (
           <Pressable
@@ -317,6 +411,7 @@ export function TalkScreen({
             ctaLabel={activeProposal.ctaLabel}
             readonlyTag={app.isAdmin ? undefined : '仅管理员可确认'}
             horizontalPad={horizontalPad}
+            bottomOffset={proposalBottom}
             isAdmin={app.isAdmin}
             confirmDisabled={proposalSubmitting || !app.online || app.hostBusy}
             flyingOut={proposalFlyOut}
@@ -369,6 +464,8 @@ export function TalkScreen({
         {/* 输入栏（独立子组件，打字/录音态不重渲染消息列表） */}
         <TalkComposer
           app={app}
+          stackAsk={stackAsk}
+          keyboardInset={keyboardInset}
           availableCards={availableCards}
           horizontalPad={horizontalPad}
           isPortrait={isPortrait}
@@ -378,8 +475,10 @@ export function TalkScreen({
           initialDraftState={initialDraftState}
           onDraftPersist={onDraftPersist}
           onShowTip={showTip}
-          onScrolledAfterSend={handleScrolledAfterSend}
+          onScrolledAfterSend={toLatest}
           onInspectCard={handleInspectComposerCard}
+          mentionInsertRef={mentionInsertRef}
+          mentionDismissRef={mentionDismissRef}
         />
       </View>
 
@@ -422,6 +521,35 @@ export function TalkScreen({
           }}
         />
       ) : null}
+
+      {avatarTarget !== null ? (
+        <AvatarPicker
+          visible
+          target={avatarTarget}
+          currentChoice={
+            avatarTarget === 'host'
+              ? (app.effectiveHostAvatar ?? { kind: 'default' })
+              : (app.effectiveMeAvatar ?? { kind: 'default' })
+          }
+          roles={app.catalog.roles}
+          sessionId={app.catalog.sessionId}
+          generation={app.catalog.generation}
+          myRoleId={app.catalog.mine ?? app.myRoleId}
+          api={app.api}
+          busy={Boolean(app.avatarBusy)}
+          error={app.avatarError ?? null}
+          onSelectBuiltin={(choice) =>
+            app.selectAvatarChoice(avatarTarget, choice)
+          }
+          onPickPhoto={() =>
+            app.pickAvatarFromLibrary(avatarTarget)
+          }
+          onResetDefault={() =>
+            app.resetAvatar(avatarTarget)
+          }
+          onClose={closeAvatarPicker}
+        />
+      ) : null}
     </View>
   );
 }
@@ -433,10 +561,21 @@ const TalkMessageList = React.memo(function TalkMessageList({
   isPortrait,
   reducedMotion,
   horizontalPad,
-  marginBottom,
-  scrollRef,
-  onScroll,
+  listProps,
   onOpenCards,
+  replayDisabled = false,
+  onReplay,
+  roles,
+  mine,
+  online,
+  catalogAvatars,
+  meChoice,
+  hostChoice,
+  api,
+  onPressMeAvatar,
+  onPressHostAvatar,
+  onLongPressAvatar,
+  onMessageAreaTouch,
 }: {
   messages: readonly PublicMessage[];
   streamingMessage: { messageId: string; text: string } | null;
@@ -444,18 +583,22 @@ const TalkMessageList = React.memo(function TalkMessageList({
   isPortrait: boolean;
   reducedMotion: boolean;
   horizontalPad: number;
-  marginBottom: number;
-  scrollRef: React.MutableRefObject<{
-    scrollToEnd: (options?: { animated?: boolean }) => void;
-    scrollTo: (options: { x?: number; y?: number; animated?: boolean }) => void;
-  } | null>;
-  onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  listProps: ChatListProps;
   onOpenCards: (album: ChatClueAlbum) => void;
+  replayDisabled?: boolean;
+  onReplay?: (messageId: string) => void;
+  roles: readonly Role[];
+  mine: string | null;
+  online: boolean;
+  catalogAvatars?: Readonly<Record<string, string>>;
+  meChoice: AvatarChoice;
+  hostChoice: AvatarChoice;
+  api?: TabletApi | null;
+  onPressMeAvatar?: () => void;
+  onPressHostAvatar?: () => void;
+  onLongPressAvatar?: (name: string) => void;
+  onMessageAreaTouch?: () => void;
 }) {
-  const scrollStyle = useMemo(
-    () => [styles.talkScroll, { marginBottom }],
-    [marginBottom],
-  );
   const contentStyle = useMemo(
     () => [
       styles.talkContent,
@@ -467,93 +610,208 @@ const TalkMessageList = React.memo(function TalkMessageList({
     [horizontalPad, isPortrait],
   );
 
+  const useSeatPhotos = useMemo(() => shouldUseSeatPhotos(roles), [roles]);
+  const myRole = useMemo(
+    () => (mine ? roles.find((r) => r.roleId === mine) : undefined),
+    [mine, roles],
+  );
+  const myRoleName = myRole?.displayName ?? null;
+  const mentionNames = useMemo(
+    () => [HOST_MENTION, ...roles.map((r) => r.displayName)],
+    [roles],
+  );
+  const meAvatar = useMemo(
+    () => resolveMyAvatar(meChoice, myRole, roles, useSeatPhotos),
+    [meChoice, myRole, roles, useSeatPhotos],
+  );
+  const hostAvatar = useMemo(
+    () => resolveHostAvatar(hostChoice, roles, useSeatPhotos),
+    [hostChoice, roles, useSeatPhotos],
+  );
+  const presentations = useMemo(
+    // 头像对象在这里一次算好，流式回复刷新列表时气泡不跟着重渲染。
+    () =>
+      buildPublicMessagePresentations(messages, { roles, mine, online }).map((p) => ({
+        ...p,
+        peerAvatar:
+          p.speaker.side === 'peer'
+            ? resolvePeerAvatar({
+                roleId: p.speaker.roleId,
+                speakerName: p.speaker.speakerName,
+                isAll: p.speaker.isAll,
+                roles,
+                catalogAvatars,
+                useSeatPhotos,
+              })
+            : undefined,
+      })),
+    [catalogAvatars, messages, mine, online, roles, useSeatPhotos],
+  );
+
   const renderItem = useCallback(
-    ({ item }: { item: PublicMessage }) => (
-      <MessageRow
-        message={item}
-        isLatestFlow={latestFlowSequence !== null && item.sequence === latestFlowSequence}
-        isPortrait={isPortrait}
-        reducedMotion={reducedMotion}
-        onOpenCards={onOpenCards}
-      />
-    ),
-    [isPortrait, latestFlowSequence, onOpenCards, reducedMotion],
+    ({ item }: { item: (typeof presentations)[number] }) => {
+      return (
+        <MessageRow
+          message={item.message}
+          speaker={item.speaker}
+          showHeader={item.showHeader}
+          meAvatar={meAvatar}
+          hostAvatar={hostAvatar}
+          peerAvatar={item.peerAvatar}
+          api={api}
+          onPressMeAvatar={onPressMeAvatar}
+          onPressHostAvatar={onPressHostAvatar}
+          onLongPressAvatar={onLongPressAvatar}
+          mentionNames={mentionNames}
+          myRoleName={myRoleName}
+          isLatestFlow={latestFlowSequence !== null && item.message.sequence === latestFlowSequence}
+          isPortrait={isPortrait}
+          reducedMotion={reducedMotion}
+          onOpenCards={onOpenCards}
+          replayDisabled={replayDisabled}
+          onReplay={onReplay}
+        />
+      );
+    },
+    [
+      api,
+      hostAvatar,
+      isPortrait,
+      latestFlowSequence,
+      meAvatar,
+      mentionNames,
+      myRoleName,
+      onLongPressAvatar,
+      onOpenCards,
+      onPressHostAvatar,
+      onPressMeAvatar,
+      onReplay,
+      reducedMotion,
+      replayDisabled,
+    ],
   );
 
   const hasFlatList =
     typeof FlatList === 'function' || (typeof FlatList === 'object' && FlatList !== null);
 
-  const streamingRow = useMemo(
-    () =>
-      streamingMessage ? (
-        <MessageRow
-          message={{
-            sequence: 0,
-            author: 'Host',
-            kind: 'HostReply',
-            text: streamingMessage.text,
-            createdAt: new Date(0),
-          }}
-          isLatestFlow={false}
-          isPortrait={isPortrait}
-          reducedMotion={reducedMotion}
-          onOpenCards={onOpenCards}
-        />
-      ) : null,
-    [isPortrait, onOpenCards, reducedMotion, streamingMessage],
-  );
+  const streamingRow = useMemo(() => {
+    if (!streamingMessage) return null;
+    const msg: PublicMessage = {
+      sequence: 0,
+      author: 'Host',
+      kind: 'HostReply',
+      text: streamingMessage.text,
+      createdAt: new Date(0),
+    };
+    const speaker = resolvePublicSpeaker(msg, { roles, mine, online });
+    const lastPresentation = presentations[presentations.length - 1];
+    const showHeader = lastPresentation?.speaker.side !== 'host';
+    return (
+      <MessageRow
+        message={msg}
+        speaker={speaker}
+        showHeader={showHeader}
+        meAvatar={meAvatar}
+        hostAvatar={hostAvatar}
+        api={api}
+        onPressHostAvatar={onPressHostAvatar}
+        onLongPressAvatar={onLongPressAvatar}
+        mentionNames={mentionNames}
+        myRoleName={myRoleName}
+        isLatestFlow={false}
+        isPortrait={isPortrait}
+        reducedMotion={reducedMotion}
+        onOpenCards={onOpenCards}
+      />
+    );
+  }, [
+    api,
+    hostAvatar,
+    isPortrait,
+    meAvatar,
+    mentionNames,
+    mine,
+    myRoleName,
+    onLongPressAvatar,
+    onOpenCards,
+    onPressHostAvatar,
+    online,
+    presentations,
+    reducedMotion,
+    roles,
+    streamingMessage,
+  ]);
 
   if (hasFlatList) {
     return (
-      <FlatList
-        ref={scrollRef as never}
-        data={messages as PublicMessage[]}
-        keyExtractor={talkKeyExtractor}
-        renderItem={renderItem}
-        showsVerticalScrollIndicator={false}
-        style={scrollStyle}
-        contentContainerStyle={contentStyle}
-        initialNumToRender={40}
-        maxToRenderPerBatch={16}
-        windowSize={11}
-        removeClippedSubviews={Platform.OS !== 'web'}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={<View style={{ flex: 1 }} />}
-        ListFooterComponent={streamingRow ?? undefined}
-      />
+      <View style={styles.listTouchWrap} onTouchStart={onMessageAreaTouch}>
+        <FlatList
+          {...listProps}
+          data={presentations}
+          keyExtractor={talkKeyExtractor}
+          renderItem={renderItem}
+          showsVerticalScrollIndicator={false}
+          style={styles.talkScroll}
+          contentContainerStyle={contentStyle}
+          initialNumToRender={40}
+          maxToRenderPerBatch={16}
+          windowSize={11}
+          removeClippedSubviews={Platform.OS !== 'web'}
+          scrollEventThrottle={16}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={<View style={{ flex: 1 }} />}
+          ListFooterComponent={streamingRow ?? undefined}
+        />
+      </View>
     );
   }
 
   return (
-    <ScrollView
-      ref={scrollRef as never}
-      showsVerticalScrollIndicator={false}
-      style={scrollStyle}
-      contentContainerStyle={contentStyle}
-      onScroll={onScroll}
-      scrollEventThrottle={16}
-      keyboardShouldPersistTaps="handled"
-    >
-      <View style={{ flex: 1 }} />
-      {messages.map((m) => (
-        <MessageRow
-          key={talkKeyExtractor(m)}
-          message={m}
-          isLatestFlow={latestFlowSequence !== null && m.sequence === latestFlowSequence}
-          isPortrait={isPortrait}
-          reducedMotion={reducedMotion}
-          onOpenCards={onOpenCards}
-        />
-      ))}
+    <View style={styles.listTouchWrap} onTouchStart={onMessageAreaTouch}>
+      <ScrollView
+        {...listProps}
+        showsVerticalScrollIndicator={false}
+        style={styles.talkScroll}
+        contentContainerStyle={contentStyle}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={{ flex: 1 }} />
+        {presentations.map((p) => {
+          return (
+            <MessageRow
+              key={talkKeyExtractor(p)}
+              message={p.message}
+              speaker={p.speaker}
+              showHeader={p.showHeader}
+              meAvatar={meAvatar}
+              hostAvatar={hostAvatar}
+              peerAvatar={p.peerAvatar}
+              api={api}
+              onPressMeAvatar={onPressMeAvatar}
+              onPressHostAvatar={onPressHostAvatar}
+              onLongPressAvatar={onLongPressAvatar}
+              mentionNames={mentionNames}
+              myRoleName={myRoleName}
+            isLatestFlow={latestFlowSequence !== null && p.message.sequence === latestFlowSequence}
+            isPortrait={isPortrait}
+            reducedMotion={reducedMotion}
+            onOpenCards={onOpenCards}
+            replayDisabled={replayDisabled}
+            onReplay={onReplay}
+          />
+        );
+      })}
       {streamingRow}
     </ScrollView>
+    </View>
   );
 });
 
 const TalkComposer = React.memo(function TalkComposer({
   app,
+  stackAsk,
+  keyboardInset,
   availableCards,
   horizontalPad,
   isPortrait,
@@ -565,8 +823,12 @@ const TalkComposer = React.memo(function TalkComposer({
   onShowTip,
   onScrolledAfterSend,
   onInspectCard,
+  mentionInsertRef,
+  mentionDismissRef,
 }: {
   app: ReturnType<typeof useAppState>;
+  stackAsk: boolean;
+  keyboardInset: ReturnType<typeof useKeyboardInset>;
   availableCards: readonly ClueCard[];
   horizontalPad: number;
   isPortrait: boolean;
@@ -578,8 +840,27 @@ const TalkComposer = React.memo(function TalkComposer({
   onShowTip: (msg: string) => void;
   onScrolledAfterSend: () => void;
   onInspectCard: (card: ClueCard) => void;
+  mentionInsertRef?: React.MutableRefObject<((name: string) => void) | null>;
+  mentionDismissRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const palette = useTheme();
+  const hostBusy = useAppSelector((s) => s.hostBusy);
+  const hostSpeaking = useAppSelector((s) => s.hostSpeaking);
+  const hostPaused = useAppSelector((s) => s.hostPaused);
+  const hostMentionOnly = useAppSelector((s) => s.hostMentionOnly);
+  const online = useAppSelector((s) => s.online);
+  const myRoleId = useAppSelector((s) => s.myRoleId);
+  const roles = useAppSelector((s) => s.catalog?.roles ?? EMPTY_ROLES);
+  const catalogAvatars = useAppSelector((s) => s.catalog?.avatars ?? EMPTY_AVATARS);
+  const hostChoice = useAppSelector((s) => s.effectiveHostAvatar);
+  const sessionId = useAppSelector((s) => s.sessionId);
+  const generation = useAppSelector((s) => s.generation);
+  const taskIdentityEpoch = useAppSelector((s) => s.taskIdentityEpoch);
+  const api = useAppSelector((s) => s.api);
+  const hintTopics = useAppSelector(
+    (s) => s.ui?.hintTopics ?? EMPTY_HINT_TOPICS,
+    shallowEqualTopics,
+  );
   const [localDraftState, setLocalDraftState] = useState<TalkDraftState>(
     () => initialDraftState ?? EMPTY_TALK_DRAFT,
   );
@@ -600,7 +881,6 @@ const TalkComposer = React.memo(function TalkComposer({
     [onDraftPersist, onSharedDraftStateChange],
   );
 
-  const keyboardInset = useKeyboardInset();
   const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -636,7 +916,6 @@ const TalkComposer = React.memo(function TalkComposer({
   const [fieldW, setFieldW] = useState(0);
   const [reveal, setReveal] = useState<{ before: string; added: string; count: number } | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const tapMode = app.talkMode === 'tap';
   const stopRef = useRef<() => Promise<void>>(async () => {});
 
   const expoRecorder = useAudioRecorder(PCM_16K_PRESET);
@@ -714,21 +993,23 @@ const TalkComposer = React.memo(function TalkComposer({
     }
   }, []);
 
-  const prevIdentityRef = useRef(`${app.sessionId}|${app.generation}|${app.myRoleId}`);
+  const prevIdentityRef = useRef(`${sessionId}|${generation}|${myRoleId}`);
   useEffect(() => {
-    const nextIdentity = `${app.sessionId}|${app.generation}|${app.myRoleId}`;
+    const nextIdentity = `${sessionId}|${generation}|${myRoleId}`;
     if (prevIdentityRef.current !== nextIdentity) {
       prevIdentityRef.current = nextIdentity;
       if (!isDraftControlled) setDraftState(initialDraftState ?? EMPTY_TALK_DRAFT);
       setPickerOpen(false);
       setPickerDraftIds([]);
     }
-  }, [app.sessionId, app.generation, app.myRoleId, initialDraftState, isDraftControlled, setDraftState]);
+  }, [sessionId, generation, myRoleId, initialDraftState, isDraftControlled, setDraftState]);
 
-  const locked = app.hostBusy || sending || requestingHint;
-  const inputLocked = sending || requestingHint || voiceBusy;
-  const hintDisabled = !app.myRoleId || locked || voiceActive || voiceBusy;
-  const canAttachCard = Boolean(app.myRoleId) && availableCards.length > 0;
+  const locked = (hostMentionOnly ? false : hostBusy) || sending || requestingHint;
+  // 群聊时发送中也保持可编辑：一锁 iOS 就会收起键盘，没法连着聊。
+  const inputLocked = (!hostMentionOnly && sending) || requestingHint || voiceBusy;
+  const hintDisabled = !myRoleId || hostBusy || sending || requestingHint || voiceActive || voiceBusy;
+  const micDisabled = voiceBusy || (!hostMentionOnly && hostBusy && !hostSpeaking);
+  const canAttachCard = Boolean(myRoleId) && availableCards.length > 0;
   const selectedCards = useMemo(() => {
     const byId = new Map(availableCards.map((c) => [c.cardId, c]));
     return attachedCardIds
@@ -748,9 +1029,201 @@ const TalkComposer = React.memo(function TalkComposer({
     }
   }, [attachedCardIds.length, selectedCards, updateAttachedCardIds]);
 
+  const textInputRef = useRef<{ focus: () => void } | null>(null);
+  const selectionRef = useRef<{ start: number; end: number }>({ start: draft.length, end: draft.length });
+  const [cursorPos, setCursorPos] = useState(draft.length);
+  const [controlledSelection, setControlledSelection] = useState<{ start: number; end: number } | undefined>(undefined);
+  const composingRef = useRef(false);
+  const [dismissedAtStart, setDismissedAtStart] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!controlledSelection) return;
+    const id = requestAnimationFrame(() => setControlledSelection(undefined));
+    return () => cancelAnimationFrame(id);
+  }, [controlledSelection]);
+
+  const mentionNames = useMemo(
+    () => [HOST_MENTION, ...roles.map((r) => r.displayName)],
+    [roles],
+  );
+  const useSeatPhotos = useMemo(() => shouldUseSeatPhotos(roles), [roles]);
+  const hostAvatar = useMemo(
+    () => resolveHostAvatar(hostChoice, roles, useSeatPhotos),
+    [hostChoice, roles, useSeatPhotos],
+  );
+  const mentionQuery = useMemo(
+    () => findMentionQuery(draft, cursorPos),
+    [draft, cursorPos],
+  );
+
+  useEffect(() => {
+    if (dismissedAtStart !== null && (!mentionQuery || mentionQuery.start !== dismissedAtStart)) {
+      setDismissedAtStart(null);
+    }
+  }, [dismissedAtStart, mentionQuery]);
+
+  const mentionCandidates = useMemo(() => {
+    if (!mentionQuery) return { host: null as { name: string; avatar: ResolvedAvatar } | null, peers: [] as { roleId: string; name: string; avatar: ResolvedAvatar }[] };
+    const q = mentionQuery.query.trim().toLowerCase();
+    const hostMatches = !q || HOST_MENTION.toLowerCase().includes(q);
+    const host = hostMatches ? { name: HOST_MENTION, avatar: hostAvatar } : null;
+    const peers: { roleId: string; name: string; avatar: ResolvedAvatar }[] = [];
+    for (const r of roles) {
+      if (r.roleId === myRoleId) continue;
+      if (q && !r.displayName.toLowerCase().includes(q)) continue;
+      peers.push({
+        roleId: r.roleId,
+        name: r.displayName,
+        avatar: resolvePeerAvatar({
+          roleId: r.roleId,
+          speakerName: r.displayName,
+          roles,
+          catalogAvatars,
+          useSeatPhotos,
+        }),
+      });
+    }
+    return { host, peers };
+  }, [catalogAvatars, hostAvatar, mentionQuery, myRoleId, roles, useSeatPhotos]);
+
+  const mentionBarOpen = Boolean(
+    mentionQuery &&
+      dismissedAtStart !== mentionQuery.start &&
+      (mentionCandidates.host !== null || mentionCandidates.peers.length > 0) &&
+      !voiceActive &&
+      !voiceBusy,
+  );
+
+  useEffect(() => {
+    if (mentionBarOpen) {
+      setMoreMenuOpen(false);
+      setPickerOpen(false);
+    }
+  }, [mentionBarOpen]);
+
+  useAndroidBack(55, mentionBarOpen, () => {
+    if (mentionQuery) {
+      setDismissedAtStart(mentionQuery.start);
+    }
+    return true;
+  });
+
+  const [mentionBarMounted, setMentionBarMounted] = useState(false);
+  const mentionAnim = useSharedValue(0);
+  useEffect(() => {
+    if (mentionBarOpen) {
+      setMentionBarMounted(true);
+      if (reducedMotion) {
+        mentionAnim.value = 1;
+      } else {
+        mentionAnim.value = withTiming(1, timing('common.settle200'));
+      }
+      return;
+    }
+    if (!mentionBarMounted) return;
+    if (reducedMotion) {
+      mentionAnim.value = 0;
+      setMentionBarMounted(false);
+      return;
+    }
+    mentionAnim.value = withTiming(0, timing('common.settle200'));
+    const timer = setTimeout(() => {
+      if (mountedRef.current) setMentionBarMounted(false);
+    }, dur('common.settle200'));
+    return () => clearTimeout(timer);
+  }, [mentionAnim, mentionBarMounted, mentionBarOpen, reducedMotion]);
+
+  const mentionBarStyle = useAnimatedStyle(() => ({
+    opacity: mentionAnim.value,
+    transform: [{ translateY: (1 - mentionAnim.value) * 8 }],
+  }));
+
+  const applyProgrammaticText = useCallback(
+    (nextText: string, nextCursor: number) => {
+      updateDraft(nextText);
+      selectionRef.current = { start: nextCursor, end: nextCursor };
+      setCursorPos(nextCursor);
+      setControlledSelection({ start: nextCursor, end: nextCursor });
+    },
+    [updateDraft],
+  );
+
+  const handleSelectMention = useCallback(
+    (name: string) => {
+      if (!mentionQuery) return;
+      const result = insertMention(draftRef.current, mentionQuery, name);
+      if (!result) {
+        onShowTip('内容已达 300 字上限');
+        return;
+      }
+      if (Platform.OS !== 'web') {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
+      setDismissedAtStart(null);
+      applyProgrammaticText(result.text, result.cursor);
+    },
+    [applyProgrammaticText, mentionQuery, onShowTip],
+  );
+
+  const handleTextChange = useCallback(
+    (next: string) => {
+      const prev = draftRef.current;
+      if (!composingRef.current) {
+        const deleted = deleteMentionWhole(prev, next, mentionNames);
+        if (deleted) {
+          applyProgrammaticText(deleted.text, deleted.cursor);
+          return;
+        }
+      }
+      // 光标 = 改动处的末尾，按新旧文字的公共后缀算，不依赖选区事件先到还是后到。
+      let suffix = 0;
+      while (
+        suffix < Math.min(prev.length, next.length) &&
+        prev[prev.length - 1 - suffix] === next[next.length - 1 - suffix]
+      ) {
+        suffix += 1;
+      }
+      const estimatedCursor = next.length - suffix;
+      selectionRef.current = { start: estimatedCursor, end: estimatedCursor };
+      setCursorPos(estimatedCursor);
+      updateDraft(next);
+    },
+    [applyProgrammaticText, mentionNames, updateDraft],
+  );
+
+  const addMention = useCallback((name: string) => {
+    const text = draftRef.current;
+    const cursor = selectionRef.current.start;
+    const query = findMentionQuery(text, cursor);
+    const result = query && name.startsWith(query.query)
+      ? insertMention(text, query, name)
+      : appendMentionAt(text, cursor, name);
+    if (!result) {
+      onShowTip('内容已达 300 字上限');
+      return;
+    }
+    applyProgrammaticText(result.text, result.cursor);
+    textInputRef.current?.focus();
+  }, [applyProgrammaticText, onShowTip]);
+
+  useEffect(() => {
+    if (mentionInsertRef) mentionInsertRef.current = addMention;
+    if (mentionDismissRef) {
+      mentionDismissRef.current = () => {
+        if (mentionQuery) {
+          setDismissedAtStart(mentionQuery.start);
+        }
+      };
+    }
+  }, [addMention, mentionDismissRef, mentionInsertRef, mentionQuery]);
+
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || !app.online || locked || voiceActive || voiceBusy) return;
+    if (!trimmed || !online || locked || voiceActive || voiceBusy) return;
+    if (hostMentionOnly && hostBusy && mentionsHost(trimmed)) {
+      onShowTip('主持人还在回应，等一下再 @');
+      return;
+    }
     const identity = captureTaskIdentity(app);
     setSending(true);
     const voiceRecording = draftState.pendingVoice;
@@ -775,7 +1248,6 @@ const TalkComposer = React.memo(function TalkComposer({
     setPickerDraftIds([]);
     onScrolledAfterSend();
     const res = await app.say(trimmed, {
-      asAll: app.isAdmin && app.speakerAll,
       ...attachOpts,
       recordingId,
       recordingSeq,
@@ -794,7 +1266,6 @@ const TalkComposer = React.memo(function TalkComposer({
     }
   };
 
-  const hintTopics = app.ui?.hintTopics ?? [];
   useEffect(() => {
     if (hintTopicsOpen && hintTopics.length < 2) {
       setHintTopicsOpen(false);
@@ -814,18 +1285,71 @@ const TalkComposer = React.memo(function TalkComposer({
     onShowTip(res.message || (res.ok ? '已请求提示' : '暂时无法要提示'));
   };
 
+  const cancelActiveVoice = useCallback(() => {
+    const mode = recordingRef.current;
+    if (mode === 'preparing') {
+      recordingRef.current = 'cancelled';
+      recordingIdentityRef.current = null;
+      if (mountedRef.current) setVoiceActive(false);
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
+      return;
+    }
+    if (mode === 'recording') {
+      recordingRef.current = 'stopping';
+      const oldIdentity = recordingIdentityRef.current;
+      recordingIdentityRef.current = null;
+      if (mountedRef.current) setVoiceActive(false);
+      void finishServerRecording(oldIdentity);
+      const activeRecorder = recorderRef.current;
+      void stopRecorderWithTimeout(activeRecorder.stop())
+        .then(() => {
+          if (activeRecorder.uri) {
+            try {
+              new File(activeRecorder.uri).delete();
+            } catch {
+              // ignore
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          recordingRef.current = 'idle';
+          void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
+        });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof AppState?.addEventListener !== 'function') return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background') {
+        cancelActiveVoice();
+      }
+    });
+    return () => {
+      sub?.remove?.();
+    };
+  }, [cancelActiveVoice]);
+
   const startHoldToTalk = async () => {
     if (Platform.OS === 'web') {
       onShowTip('浏览器 SIL 模式暂不支持原声录音，请直接输入文字发言（真机麦克风留待 HIL 验收）');
       return;
     }
-    if (locked || recordingRef.current !== 'idle') return;
-    const identity = captureTaskIdentity(app);
-    if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
-      onShowTip('连上主持电脑并认领角色后可使用按住说话');
+    if (recordingRef.current !== 'idle' || voiceBusy || sending || requestingHint) return;
+    if (hostBusy && !hostSpeaking) {
+      onShowTip('主持人正在回应，请稍后再试');
       return;
     }
-    // 录音权限申请之前固定身份，绝不能在松手时重新取当前局。
+    if (hostSpeaking) {
+      app.stopSpeaking();
+    }
+    const identity = captureTaskIdentity(app);
+    if (!identity || !identity.sessionId || identity.generation === null || !identity.roleId) {
+      onShowTip('连上主持电脑并认领角色后可使用语音输入');
+      return;
+    }
+    // 录音权限申请之前固定身份，绝不能在结束时重新取当前局。
     recordingIdentityRef.current = identity;
     const current = () => mountedRef.current && recordingIdentityRef.current === identity &&
       isTaskIdentityCurrent(app, identity);
@@ -854,7 +1378,11 @@ const TalkComposer = React.memo(function TalkComposer({
       }
       await recorder.prepareToRecordAsync();
       if (!isPreparing() || !current()) {
-        await recorder.stop();
+        try {
+          await stopRecorderWithTimeout(recorder.stop());
+        } catch {
+          // ignore
+        }
         if (recorder.uri) {
           try { new File(recorder.uri).delete(); } catch { /* 临时文件尽力清理。 */ }
         }
@@ -888,9 +1416,7 @@ const TalkComposer = React.memo(function TalkComposer({
 
   const stopHoldToTalk = async () => {
     if (recordingRef.current === 'preparing') {
-      recordingRef.current = 'cancelled';
-      setVoiceActive(false);
-      onShowTip('请按住麦克风，看到录音提示后再说话');
+      cancelActiveVoice();
       return;
     }
     if (recordingRef.current !== 'recording') return;
@@ -911,10 +1437,10 @@ const TalkComposer = React.memo(function TalkComposer({
           // 过期也必须停录音、删临时文件；过期录音不再读入内存或上传。
           let stopped = false;
           try {
-            await recorder.stop();
+            await stopRecorderWithTimeout(recorder.stop());
             stopped = true;
           } finally {
-            await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false });
+            await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
             if (!stopped && recorder.uri) {
               try { new File(recorder.uri).delete(); } catch { /* 临时文件尽力清理。 */ }
             }
@@ -1059,13 +1585,8 @@ const TalkComposer = React.memo(function TalkComposer({
   useEffect(() => {
     const identity = recordingIdentityRef.current;
     if (!identity || isTaskIdentityCurrent(app, identity)) return;
-    if (recordingRef.current === 'preparing') {
-      recordingRef.current = 'cancelled';
-      setVoiceActive(false);
-    } else if (recordingRef.current === 'recording') {
-      void stopRef.current();
-    }
-  }, [app, app.api, app.sessionId, app.generation, app.myRoleId, app.taskIdentityEpoch]);
+    cancelActiveVoice();
+  }, [app, api, sessionId, generation, myRoleId, taskIdentityEpoch, cancelActiveVoice]);
 
   // 所有录音模式：满 60 秒自动结束（不超过服务端 70s 租期与 60s 字节上限）；点按模式同时展示读秒
   useEffect(() => {
@@ -1129,12 +1650,11 @@ const TalkComposer = React.memo(function TalkComposer({
     }));
   };
 
-  const showScopeSeg = app.isAdmin;
-
   const togglePicker = () => {
     setPickerOpen((prev) => {
       const next = !prev;
       if (next) {
+        if (mentionQuery) setDismissedAtStart(mentionQuery.start);
         setPickerDraftIds(attachedCardIds);
         playSfx('tap');
       }
@@ -1159,6 +1679,32 @@ const TalkComposer = React.memo(function TalkComposer({
     updateAttachedCardIds(cardIds);
     playSfx('done');
   };
+
+  const askDisabled = inputLocked || voiceActive;
+  const askHost = (
+    <Pressable
+      testID="talk-ask-host"
+      accessibilityRole="button"
+      accessibilityLabel="问主持人"
+      accessibilityState={{ disabled: askDisabled }}
+      disabled={askDisabled}
+      onPress={() => {
+        setMoreMenuOpen(false);
+        if (mentionsHost(draftRef.current)) {
+          textInputRef.current?.focus();
+        } else {
+          addMention(HOST_MENTION);
+        }
+      }}
+      style={({ pressed }) => [
+        styles.askHost,
+        { backgroundColor: palette.panel, borderColor: palette.brass, opacity: askDisabled ? 0.45 : pressed ? 0.75 : 1 },
+        stackAsk && { alignSelf: 'flex-start', marginBottom: 8 },
+      ]}
+    >
+      <Text style={{ color: palette.brass, fontSize: 14, fontFamily: FONT.sans }}>问主持人</Text>
+    </Pressable>
+  );
 
   return (
     <>
@@ -1200,19 +1746,7 @@ const TalkComposer = React.memo(function TalkComposer({
 
         {moreMenuOpen ? (
           <View style={[styles.moreMenuAnchor, { right: horizontalPad }]}>
-            <GlassSurface borderRadius={20} style={styles.moreMenuGlass}>
-              {showScopeSeg ? (
-                <SegmentedControl
-                  size="compact"
-                  testIdPrefix="talk-scope"
-                  options={[
-                    { value: 'self', label: '本人' },
-                    { value: 'all', label: '全体' },
-                  ]}
-                  value={app.speakerAll ? 'all' : 'self'}
-                  onChange={(v) => app.setSpeakerAll(v === 'all')}
-                />
-              ) : null}
+            <GlassSurface borderRadius={20} surfaceRole="modal" style={styles.moreMenuGlass}>
               <View style={styles.moreMenuActions}>
                 {canAttachCard ? (
                   <Pressable
@@ -1262,10 +1796,118 @@ const TalkComposer = React.memo(function TalkComposer({
           </View>
         ) : null}
 
+        {(hostSpeaking || hostPaused) && Boolean(myRoleId) ? (
+          <View style={[styles.playbackBarWrap, { maxWidth: isPortrait ? undefined : 860 }]}>
+            <GlassSurface borderRadius={22} style={styles.playbackBarGlass}>
+              <Text style={[styles.playbackBarText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
+                {hostPaused ? '已暂停' : '主持人正在说'}
+              </Text>
+              <View style={styles.playbackBarBtns}>
+                <Pressable
+                  testID="talk-playback-toggle"
+                  accessibilityRole="button"
+                  accessibilityLabel={hostPaused ? '继续播报' : '暂停播报'}
+                  onPress={() => {
+                    playSfx('tap');
+                    void (hostPaused ? app.resumeSpeaking() : app.pauseSpeaking()).then((res) => {
+                      if (!res.ok && res.message) onShowTip(res.message);
+                    });
+                  }}
+                  style={styles.playbackIconBtn}
+                >
+                  <AppIcon name={hostPaused ? 'play' : 'pause'} size={16} color={palette.ink} />
+                </Pressable>
+                <Pressable
+                  testID="talk-playback-stop"
+                  accessibilityRole="button"
+                  accessibilityLabel="停止播报"
+                  onPress={() => {
+                    playSfx('tap');
+                    app.stopSpeaking();
+                  }}
+                  style={styles.playbackIconBtn}
+                >
+                  <AppIcon name="stop" size={16} color={palette.ink} />
+                </Pressable>
+              </View>
+            </GlassSurface>
+          </View>
+        ) : null}
+
+        {mentionBarMounted ? (
+          <Animated.View
+            testID="talk-mention-bar"
+            pointerEvents={mentionBarOpen ? 'auto' : 'none'}
+            style={[
+              styles.mentionBarWrap,
+              { maxWidth: isPortrait ? undefined : 860 },
+              mentionBarStyle,
+            ]}
+          >
+            <GlassSurface borderRadius={24} surfaceRole="modal" style={styles.mentionBarGlass}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                contentContainerStyle={styles.mentionBarContent}
+              >
+                {mentionCandidates.host ? (
+                  <Pressable
+                    testID="mention-item-host"
+                    accessibilityRole="button"
+                    accessibilityLabel={`提及${mentionCandidates.host.name}`}
+                    onPress={() => handleSelectMention(mentionCandidates.host!.name)}
+                    style={({ pressed }) => [
+                      styles.mentionItem,
+                      mentionCandidates.peers.length > 0 ? styles.mentionItemWithGap : null,
+                      pressed ? styles.mentionItemPressed : null,
+                    ]}
+                  >
+                    <ChatAvatar avatar={mentionCandidates.host.avatar} size={48} api={api} />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.mentionName, { color: palette.brass, fontFamily: FONT.sans }]}
+                    >
+                      {mentionCandidates.host.name}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {mentionCandidates.host && mentionCandidates.peers.length > 0 ? (
+                  <View style={[styles.mentionDivider, { backgroundColor: palette.line }]} />
+                ) : null}
+                {mentionCandidates.peers.map((peer, idx) => (
+                  <Pressable
+                    key={peer.roleId}
+                    testID={`mention-item-${peer.roleId}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`提及${peer.name}`}
+                    onPress={() => handleSelectMention(peer.name)}
+                    style={({ pressed }) => [
+                      styles.mentionItem,
+                      idx < mentionCandidates.peers.length - 1 ? styles.mentionItemWithGap : null,
+                      pressed ? styles.mentionItemPressed : null,
+                    ]}
+                  >
+                    <ChatAvatar avatar={peer.avatar} size={48} api={api} />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.mentionName, { color: palette.ink2, fontFamily: FONT.sans }]}
+                    >
+                      {peer.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </GlassSurface>
+          </Animated.View>
+        ) : null}
+
+        {stackAsk ? askHost : null}
         <View style={[styles.inputRow, { maxWidth: isPortrait ? undefined : 860 }]}>
+          {!stackAsk ? askHost : null}
           <GlassSurface
             borderRadius={999}
-            style={[styles.fieldGlass, !app.online && { opacity: 0.42 }]}
+            style={[styles.fieldGlass, !online && { opacity: 0.42 }]}
           >
             <View
               style={[
@@ -1298,29 +1940,45 @@ const TalkComposer = React.memo(function TalkComposer({
               ) : null}
 
               <TextInput
+                ref={textInputRef as never}
                 value={draft}
-                onChangeText={updateDraft}
+                selection={controlledSelection}
+                onChangeText={handleTextChange}
+                onSelectionChange={(e) => {
+                  const sel = e.nativeEvent.selection;
+                  selectionRef.current = sel;
+                  setCursorPos(sel.start);
+                }}
+                {...(Platform.OS === 'web'
+                  ? ({
+                      onCompositionStart: () => {
+                        composingRef.current = true;
+                      },
+                      onCompositionEnd: () => {
+                        composingRef.current = false;
+                      },
+                    } as Record<string, unknown>)
+                  : null)}
                 editable={!inputLocked}
                 maxLength={300}
                 placeholder={
                   voiceActive
-                    ? tapMode ? '正在听… 再点一下结束' : '正在听… 松开识别'
+                    ? '正在听… 再点一下结束'
                     : voiceBusy
                       ? '正在识别语音…'
-                      : !app.online
+                      : !online
                         ? '当前离线，草稿已保留，联网后请手动发送'
                         : selectedCards.length > 0
                           ? '补充说明…'
-                          : app.hostBusy
-                            ? '主持正在回应，可先起草…'
-                            : app.isAdmin
-                              ? app.speakerAll
-                                ? '对大家说…'
-                                : '仅本人询问主持人…'
+                          : hostMentionOnly
+                            ? '聊点什么，@主持人 才会回应'
+                            : hostBusy
+                              ? '主持正在回应，可先起草…'
                               : '对大家说…'
                 }
                 placeholderTextColor={palette.ink3}
                 returnKeyType="send"
+                submitBehavior={hostMentionOnly ? 'submit' : 'blurAndSubmit'}
                 onSubmitEditing={() => void handleSend()}
                 style={[styles.textInput, { color: palette.ink, fontFamily: FONT.sans }, reveal && { opacity: 0 }]}
               />
@@ -1356,7 +2014,13 @@ const TalkComposer = React.memo(function TalkComposer({
                 testID="talk-more-btn"
                 onPress={() => {
                   playSfx('tap');
-                  setMoreMenuOpen((prev) => !prev);
+                  setMoreMenuOpen((prev) => {
+                    const next = !prev;
+                    if (next && mentionQuery) {
+                      setDismissedAtStart(mentionQuery.start);
+                    }
+                    return next;
+                  });
                 }}
                 style={[
                   styles.cmpIconBtn,
@@ -1374,34 +2038,37 @@ const TalkComposer = React.memo(function TalkComposer({
                 />
               </Pressable>
 
-              {tapMode && voiceActive ? (
+              {voiceActive ? (
                 <Text style={{ color: palette.warn, fontSize: 14, fontVariant: ['tabular-nums'] }}>{secs}s</Text>
               ) : null}
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={voiceActive ? '结束录音' : '按住说话'}
-                accessibilityState={{ selected: voiceActive }}
+                accessibilityLabel={voiceActive ? '结束录音' : '语音输入'}
+                accessibilityState={{
+                  selected: voiceActive,
+                  disabled: micDisabled,
+                }}
                 hitSlop={4}
-                {...(tapMode
-                  ? {
-                      onPress: () => {
-                        if (recordingRef.current === 'idle') void startHoldToTalk();
-                        else if (recordingRef.current === 'recording') void stopHoldToTalk();
-                      },
-                    }
-                  : {
-                      onPressIn: () => void startHoldToTalk(),
-                      onPressOut: () => void stopHoldToTalk(),
-                    })}
+                testID="talk-mic-btn"
+                disabled={voiceBusy}
+                onPress={() => {
+                  if (recordingRef.current === 'idle') {
+                    void startHoldToTalk();
+                  } else if (
+                    recordingRef.current === 'preparing' ||
+                    recordingRef.current === 'recording'
+                  ) {
+                    void stopHoldToTalk();
+                  }
+                }}
                 style={[
                   styles.cmpIconBtn,
                   {
                     backgroundColor: voiceActive
-                      ? tapMode
-                        ? palette.warn
-                        : palette.brass
+                      ? palette.warn
                       : withAlpha(palette.ink, 0.08),
+                    opacity: micDisabled ? 0.45 : 1,
                   },
                 ]}
               >
@@ -1412,30 +2079,20 @@ const TalkComposer = React.memo(function TalkComposer({
                 )}
               </Pressable>
 
-              {app.hostSpeaking && app.immersive ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="停止播报"
-                  hitSlop={4}
-                  onPress={() => app.stopSpeaking()}
-                  style={[styles.cmpIconBtn, { backgroundColor: palette.high }]}
-                >
-                  <AppIcon name="stop" size={16} color={palette.ink} />
-                </Pressable>
-              ) : draft.trim().length > 0 ? (
+              {draft.trim().length > 0 ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="发送"
-                  accessibilityState={{ disabled: !app.online || locked || voiceActive || voiceBusy }}
+                  accessibilityState={{ disabled: !online || locked || voiceActive || voiceBusy }}
                   hitSlop={4}
                   testID="talk-send-btn"
-                  disabled={!app.online || locked || voiceActive || voiceBusy}
+                  disabled={!online || locked || voiceActive || voiceBusy}
                   onPress={() => void handleSend()}
                   style={[
                     styles.cmpIconBtn,
                     {
                       backgroundColor: palette.brass,
-                      opacity: !app.online || locked ? 0.55 : 1,
+                      opacity: !online || locked ? 0.55 : 1,
                     },
                   ]}
                 >
@@ -1539,6 +2196,7 @@ function FloatingProposalBar({
   ctaLabel = '推进',
   readonlyTag = '仅管理员可确认',
   horizontalPad,
+  bottomOffset = 176,
   isAdmin,
   confirmDisabled = false,
   flyingOut,
@@ -1553,6 +2211,7 @@ function FloatingProposalBar({
   ctaLabel?: string;
   readonlyTag?: string;
   horizontalPad: number;
+  bottomOffset?: number;
   isAdmin: boolean;
   confirmDisabled?: boolean;
   flyingOut: boolean;
@@ -1604,7 +2263,7 @@ function FloatingProposalBar({
     <Animated.View
       style={[
         styles.propWrap,
-        { left: horizontalPad, right: horizontalPad },
+        { left: horizontalPad, right: horizontalPad, bottom: bottomOffset },
         animStyle,
       ]}
     >
@@ -1699,6 +2358,17 @@ function FloatingProposalBar({
 
 const MessageRow = React.memo(function MessageRow({
   message,
+  speaker,
+  showHeader = true,
+  meAvatar,
+  hostAvatar,
+  peerAvatar,
+  api,
+  onPressMeAvatar,
+  onPressHostAvatar,
+  onLongPressAvatar,
+  mentionNames = EMPTY_HINT_TOPICS,
+  myRoleName = null,
   isLatestFlow = false,
   isPortrait = false,
   reducedMotion = false,
@@ -1706,8 +2376,21 @@ const MessageRow = React.memo(function MessageRow({
   fanSpreadOpen = false,
   audioOverrides,
   onOpenCards,
+  replayDisabled = false,
+  onReplay,
 }: {
   message: PublicMessage;
+  speaker: ReturnType<typeof resolvePublicSpeaker>;
+  showHeader?: boolean;
+  meAvatar: ResolvedAvatar;
+  hostAvatar: ResolvedAvatar;
+  peerAvatar?: ResolvedAvatar;
+  api?: TabletApi | null;
+  onPressMeAvatar?: () => void;
+  onPressHostAvatar?: () => void;
+  onLongPressAvatar?: (name: string) => void;
+  mentionNames?: readonly string[];
+  myRoleName?: string | null;
   isLatestFlow?: boolean;
   isPortrait?: boolean;
   reducedMotion?: boolean;
@@ -1715,6 +2398,8 @@ const MessageRow = React.memo(function MessageRow({
   fanSpreadOpen?: boolean;
   audioOverrides?: Readonly<Record<string, { playing?: boolean; fraction?: number }>>;
   onOpenCards: (album: ChatClueAlbum) => void;
+  replayDisabled?: boolean;
+  onReplay?: (messageId: string) => void;
 }) {
   const palette = useTheme();
   const hostTextStyle = useMemo(
@@ -1791,7 +2476,7 @@ const MessageRow = React.memo(function MessageRow({
         <Text
           style={[
             styles.flowLabel,
-            { color: isGold ? palette.brass : palette.ink3, fontFamily: FONT.sans },
+            { color: isGold ? palette.brass : palette.ink2, fontFamily: FONT.sans },
           ]}
         >
           {message.text}
@@ -1808,24 +2493,48 @@ const MessageRow = React.memo(function MessageRow({
     );
   }
 
-  const hasBlocks = Boolean(message.blocks && message.blocks.length > 0);
+  const displayBlocks = speaker.displayBlocks;
+  const displayText = speaker.displayText;
+  const hasBlocks = Boolean(displayBlocks && displayBlocks.length > 0);
+  const mentionHighlight = useMemo(
+    () => (mentionNames.length > 0 ? { names: mentionNames, color: palette.brass } : undefined),
+    [mentionNames, palette.brass],
+  );
+  const mentionsMe = useMemo(() => {
+    if (!myRoleName || speaker.side === 'me' || speaker.side === 'host' || speaker.side === 'system') {
+      return false;
+    }
+    return splitMentions(displayText, [myRoleName]).some((s) => s.isMention);
+  }, [displayText, myRoleName, speaker.side]);
   const hideHostMeta =
-    (message.blocks?.length === 1 &&
-      message.blocks[0]?.kind === 'audio_clip' &&
-      Boolean(message.blocks[0].metaLabel)) ||
-    (message.blocks?.length === 1 &&
-      message.blocks[0]?.kind === 'clue_card' &&
-      !message.text?.trim());
-  const isHost = message.author === 'Host';
-  if (isHost) {
+    (displayBlocks?.length === 1 &&
+      displayBlocks[0]?.kind === 'audio_clip' &&
+      Boolean(displayBlocks[0].metaLabel)) ||
+    (displayBlocks?.length === 1 &&
+      displayBlocks[0]?.kind === 'clue_card' &&
+      !displayText.trim());
+  if (speaker.side === 'host') {
+    const canReplay = Boolean(message.messageId && onReplay);
     return (
       <MotionView style={[styles.hostMsgWrap, ...animStyle]}>
-        {!hideHostMeta ? (
-          <Text style={[styles.msgMeta, { color: palette.brass, fontFamily: FONT.sans }]}>主持人</Text>
+        {showHeader && !hideHostMeta ? (
+          <View style={styles.hostMetaRow}>
+            <ChatAvatar
+              avatar={hostAvatar}
+              size={28}
+              api={api}
+              onPress={onPressHostAvatar}
+              onLongPress={onLongPressAvatar ? () => onLongPressAvatar(HOST_MENTION) : undefined}
+              onMentionAction={onLongPressAvatar ? () => onLongPressAvatar(HOST_MENTION) : undefined}
+              accessibilityLabel="更换主持人头像"
+              testID="talk-host-avatar"
+            />
+            <Text style={[styles.msgMeta, { color: palette.brass, fontFamily: FONT.sans }]}>主持人</Text>
+          </View>
         ) : null}
         {hasBlocks ? (
           <ChatMessageBlocks
-            blocks={message.blocks!}
+            blocks={displayBlocks!}
             source="chat"
             isHost
             stackGap={isPortrait ? 14 : 12}
@@ -1833,67 +2542,113 @@ const MessageRow = React.memo(function MessageRow({
             textColor={palette.ink}
             fanSpreadOpen={fanSpreadOpen}
             audioOverrides={audioOverrides}
+            mentionNames={mentionNames}
             onOpenCards={onOpenCards}
           />
         ) : (
           <Text style={hostTextStyle}>
-            {renderMarkdownBold(message.text, palette.ink)}
+            <HostClueText text={displayText} color={palette.ink} names={mentionNames} open={onOpenCards} />
           </Text>
         )}
+        {canReplay ? (
+          <Pressable
+            testID={`talk-replay-${message.messageId}`}
+            accessibilityRole="button"
+            accessibilityLabel="重播"
+            accessibilityState={{ disabled: replayDisabled }}
+            disabled={replayDisabled}
+            onPress={() => {
+              if (message.messageId && onReplay) {
+                onReplay(message.messageId);
+              }
+            }}
+            style={[styles.replayBtn, { opacity: replayDisabled ? 0.3 : 0.68 }]}
+          >
+            <AppIcon name="play" size={14} color={palette.ink2} />
+          </Pressable>
+        ) : null}
       </MotionView>
     );
   }
 
-  const isPeer = Boolean(
-    message.isPeer ||
-      message.speakerSeat !== undefined ||
-      (message.author !== 'Player' && message.author !== 'System'),
-  );
-  if (isPeer) {
-    const seatStr = message.speakerSeat !== undefined ? String(message.speakerSeat) : '·';
-    const speakerTitle = message.speakerName ?? message.author;
+  if (speaker.side === 'peer-anonymous') {
     return (
       <MotionView style={[styles.peerWrap, ...animStyle]}>
-        <View
-          style={[
-            styles.peerAv,
-            {
-              backgroundColor: withAlpha(palette.brass, 0.16),
-              borderColor: withAlpha(palette.brass, 0.45),
-            },
-          ]}
-        >
-          <Text style={[styles.peerAvText, { color: palette.brass, fontFamily: FONT.sans }, FONT.tabularNums]}>
-            {seatStr}
-          </Text>
-        </View>
         <View
           style={[
             styles.peerBody,
             {
               backgroundColor: withAlpha(palette.panel, 0.84),
-              borderColor: withAlpha(palette.ink, 0.09),
+              borderColor: mentionsMe ? designAlpha(palette.brass, 0.55) : withAlpha(palette.ink, 0.09),
             },
           ]}
         >
-          {speakerTitle ? (
+          {hasBlocks ? (
+            <ChatMessageBlocks
+              blocks={displayBlocks!}
+              source="chat"
+              isHost
+              textStyle={meTextStyle}
+              textColor={palette.ink}
+              audioOverrides={audioOverrides}
+              mentionNames={mentionNames}
+              onOpenCards={onOpenCards}
+            />
+          ) : (
+            <Text style={meTextStyle}>
+              {renderMarkdownBold(displayText, palette.ink, mentionHighlight)}
+            </Text>
+          )}
+        </View>
+      </MotionView>
+    );
+  }
+
+  if (speaker.side === 'peer') {
+    const speakerTitle = speaker.speakerName;
+    const canMentionPeer = Boolean(!speaker.isAll && speaker.roleId && speakerTitle && onLongPressAvatar);
+    return (
+      <MotionView style={[styles.peerWrap, ...animStyle]}>
+        {showHeader && peerAvatar ? (
+          <ChatAvatar
+            avatar={peerAvatar}
+            size={36}
+            api={api}
+            onLongPress={canMentionPeer ? () => onLongPressAvatar?.(speakerTitle!) : undefined}
+            onMentionAction={canMentionPeer ? () => onLongPressAvatar?.(speakerTitle!) : undefined}
+            accessibilityLabel={canMentionPeer ? `${speakerTitle}，长按提及` : undefined}
+          />
+        ) : (
+          <View style={styles.avatarSpacer36} />
+        )}
+        <View
+          style={[
+            styles.peerBody,
+            {
+              backgroundColor: withAlpha(palette.panel, 0.84),
+              borderColor: mentionsMe ? designAlpha(palette.brass, 0.55) : withAlpha(palette.ink, 0.09),
+            },
+          ]}
+        >
+          {showHeader && speakerTitle ? (
             <Text style={[styles.peerMeta, { color: palette.ink3, fontFamily: FONT.sans }]}>
               {speakerTitle}
             </Text>
           ) : null}
           {hasBlocks ? (
             <ChatMessageBlocks
-              blocks={message.blocks!}
+              blocks={displayBlocks!}
               source="chat"
               isHost
               textStyle={meTextStyle}
               textColor={palette.ink}
               audioOverrides={audioOverrides}
+              mentionNames={mentionNames}
               onOpenCards={onOpenCards}
             />
           ) : (
             <Text style={meTextStyle}>
-              {renderMarkdownBold(message.text, palette.ink)}
+              {renderMarkdownBold(displayText, palette.ink, mentionHighlight)}
             </Text>
           )}
         </View>
@@ -1902,13 +2657,26 @@ const MessageRow = React.memo(function MessageRow({
   }
 
   const isStandaloneAudio =
-    Boolean(message.blocks?.length) &&
-    Boolean(message.blocks?.every((b) => b.kind === 'audio_clip'));
+    Boolean(displayBlocks?.length) &&
+    Boolean(displayBlocks?.every((b) => b.kind === 'audio_clip'));
+  const meAvatarSlot = showHeader ? (
+    <ChatAvatar
+      avatar={meAvatar}
+      size={36}
+      api={api}
+      onPress={onPressMeAvatar}
+      accessibilityLabel="更换我的头像"
+      testID="talk-me-avatar"
+    />
+  ) : (
+    <View style={styles.avatarSpacer36} />
+  );
+
   if (isStandaloneAudio) {
     return (
-      <MotionView style={[styles.meMsgWrap, ...animStyle]}>
+      <MotionView style={[styles.meRow, ...animStyle]}>
         <ChatMessageBlocks
-          blocks={message.blocks!}
+          blocks={displayBlocks!}
           source="chat"
           isHost={false}
           textStyle={meTextStyle}
@@ -1916,12 +2684,13 @@ const MessageRow = React.memo(function MessageRow({
           audioOverrides={audioOverrides}
           onOpenCards={onOpenCards}
         />
+        {meAvatarSlot}
       </MotionView>
     );
   }
 
   return (
-    <MotionView style={[styles.meMsgWrap, ...animStyle]}>
+    <MotionView style={[styles.meRow, ...animStyle]}>
       <View
         style={[
           styles.meBubble,
@@ -1948,19 +2717,21 @@ const MessageRow = React.memo(function MessageRow({
       >
         {hasBlocks ? (
           <ChatMessageBlocks
-            blocks={message.blocks!}
+            blocks={displayBlocks!}
             source="chat"
             isHost={false}
             textStyle={meTextStyle}
             textColor={palette.ink}
             audioOverrides={audioOverrides}
+            mentionNames={mentionNames}
             onOpenCards={onOpenCards}
           />
         ) : (
-          <Text style={meTextStyle}>{message.text}</Text>
+          <Text style={meTextStyle}>{renderMarkdownBold(displayText, palette.ink, mentionHighlight)}</Text>
         )}
         {message.pending ? <PendingWaitTag /> : null}
       </View>
+      {meAvatarSlot}
     </MotionView>
   );
 });
@@ -1973,10 +2744,10 @@ const styles = StyleSheet.create({
   mainWrap: {
     flex: 1,
   },
+  latestWrap: { position: 'absolute', alignSelf: 'center', bottom: 4 },
   talkScroll: {
     flex: 1,
     marginTop: 92,
-    marginBottom: 176,
   },
   talkContent: {
     flexGrow: 1,
@@ -1998,7 +2769,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 12,
     lineHeight: 19.2,
-    letterSpacing: 3.6,
+    letterSpacing: 0.6,
   },
   peerWrap: {
     flexDirection: 'row',
@@ -2039,6 +2810,17 @@ const styles = StyleSheet.create({
   hostMsgWrap: {
     width: '100%',
   },
+  hostMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  avatarSpacer36: {
+    width: 36,
+    height: 1,
+    flexShrink: 0,
+  },
   msgMeta: {
     // 设计稿 `.host small{font-size:12px;letter-spacing:.2em}`（frags/b2tab.html:31），
     // 行高继承 `.host{line-height:1.7}` → 20.4；原文没有下边距。
@@ -2050,6 +2832,13 @@ const styles = StyleSheet.create({
     // 设计稿 `.host{font-size:17px;line-height:1.7}`（frags/b2tab.html:30）→ 17/28.9。
     fontSize: 17,
     lineHeight: 28.9,
+  },
+  meRow: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'flex-start',
+    gap: 10,
   },
   meMsgWrap: {
     width: '100%',
@@ -2064,6 +2853,7 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 4,
     borderWidth: 1,
     maxWidth: 470,
+    flexShrink: 1,
   },
   meText: {
     fontSize: 15,
@@ -2176,6 +2966,43 @@ const styles = StyleSheet.create({
     right: 0,
     alignItems: 'center',
   },
+  playbackBarWrap: {
+    width: '100%',
+    marginBottom: 8,
+  },
+  playbackBarGlass: {
+    height: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingLeft: 18,
+    paddingRight: 6,
+  },
+  playbackBarText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  playbackBarBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  playbackIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  replayBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    paddingLeft: 2,
+    marginTop: 2,
+  },
   inputRow: {
     width: '100%',
     maxWidth: 860,
@@ -2236,9 +3063,10 @@ const styles = StyleSheet.create({
     fontSize: 15,
     height: 44,
   },
-  qpillBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+  askHost: {
+    paddingHorizontal: 14,
+    minHeight: 48,
+    borderWidth: 1,
     borderRadius: 999,
     justifyContent: 'center',
     alignItems: 'center',
@@ -2326,5 +3154,45 @@ const styles = StyleSheet.create({
   hintTopicText: {
     fontSize: 15,
     lineHeight: 22,
+  },
+  listTouchWrap: {
+    flex: 1,
+  },
+  mentionBarWrap: {
+    width: '100%',
+    alignSelf: 'center',
+    marginBottom: 10,
+  },
+  mentionBarGlass: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  mentionBarContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  mentionItem: {
+    width: 68,
+    minHeight: 72,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  mentionItemWithGap: {
+    marginRight: 8,
+  },
+  mentionItemPressed: {
+    transform: [{ scale: 0.94 }],
+  },
+  mentionName: {
+    fontSize: 12,
+    lineHeight: 16,
+    maxWidth: 68,
+    textAlign: 'center',
+  },
+  mentionDivider: {
+    width: 1,
+    height: 40,
+    marginRight: 8,
   },
 });

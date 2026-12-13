@@ -128,7 +128,7 @@ public sealed class WhisperIsolationTests : IDisposable
         // 1. 公屏主持人上下文包含所有角色的看卡记录，且与已公开翻开线索区分表达
         var publicMessages = HostNarration.BuildAskMessages(package, session, "谁看过了什么？", modelId: "synthetic-model");
         var publicContext = publicMessages[^1].Content;
-        Assert.Contains("已翻开的公开线索卡 ID：card-pub-1", publicContext, StringComparison.Ordinal);
+        Assert.Contains("手动标记（不能作为翻开依据）的公开线索卡 ID：card-pub-1", publicContext, StringComparison.Ordinal);
         Assert.Contains("各角色已点开查看的线索卡：", publicContext, StringComparison.Ordinal);
         Assert.Contains("role-a：角色A秘密日记（id=card-a1）", publicContext, StringComparison.Ordinal);
         Assert.Contains("role-b：角色B绝密船票（id=card-b1）", publicContext, StringComparison.Ordinal);
@@ -294,7 +294,7 @@ public sealed class WhisperIsolationTests : IDisposable
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateway = new SyntheticGateway { FirstRequestGate = gate };
         var tts = new CountingTts();
-        var settings = ToolSettings.Default with { ModelId = "synthetic-model", AutoRead = false };
+        var settings = ToolSettings.Default with { ModelId = "synthetic-model", AutoRead = false, TabletMentionOnly = false };
         using var host = new HostViewModel(
             new HostDirector(gateway, tts),
             () => settings,
@@ -469,7 +469,7 @@ public sealed class WhisperIsolationTests : IDisposable
     }
 
     [Fact]
-    public async Task Whisper_endpoint_pushes_reply_only_to_the_sending_device_event_stream()
+    public async Task V3_Whisper_endpoint_pushes_reply_only_to_the_sending_device_event_stream()
     {
         var contentRoot = Path.Combine(_root, "tablet-web");
         Directory.CreateDirectory(contentRoot);

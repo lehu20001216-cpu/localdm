@@ -32,4 +32,15 @@ public interface ITabletWhisper
         ConditionalWhisperCommit commitIfCurrent,
         CancellationToken cancellationToken) =>
         ReplyAsync(sessionId, roleId, text, commitIfCurrent, cancellationToken);
+
+    /// <summary>带可选逐字预览回调的私聊提交入口，兼容未重写该重载的测试替身。</summary>
+    Task<PrivateMessage?> ReplyAsync(
+        string sessionId,
+        string roleId,
+        string text,
+        IReadOnlyList<ClueCardRef>? attachedCards,
+        ConditionalWhisperCommit commitIfCurrent,
+        Action<string>? onStreamText,
+        CancellationToken cancellationToken) =>
+        ReplyAsync(sessionId, roleId, text, attachedCards, commitIfCurrent, cancellationToken);
 }

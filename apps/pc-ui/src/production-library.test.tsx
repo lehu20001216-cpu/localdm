@@ -621,4 +621,71 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(textarea.placeholder).toBeTruthy()
     expect(textarea.value).not.toContain('合成公开简介')
   })
+
+  it('P1 剧本详情页能看到并打开导入的原件（手册、角色本、线索卡）', async () => {
+    const rows = makeRows(1)
+    const review: PcLibraryIntroReview = {
+      key: rows[0].key,
+      synopsisText: '合成公开简介',
+      synopsisStatus: 'confirmed',
+      synopsisSources: [{ fileId: 'f-manual', fileName: '手册.pdf', pageNumber: 1 }],
+      roles: [
+        {
+          roleId: 'r1',
+          displayName: '角色甲',
+          description: '角色甲简介',
+          status: 'confirmed',
+          imageUrl: null,
+          sources: [{ fileId: 'f-role', fileName: '角色甲.pdf', pageNumber: 1 }],
+        },
+      ],
+      clueSources: [{ fileId: 'f-clue', fileName: '线索卡.pdf', pageNumber: 1 }],
+    }
+    const previewCommands: string[] = []
+    let receive: (data: unknown) => void = () => {}
+    const transport: PcTransport = {
+      send: msg => {
+        if (msg.command === 'library.preview-source') previewCommands.push(msg.command)
+        queueMicrotask(() => {
+          if (msg.command === 'state.get') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: makeSnapshot(null) })
+          } else if (msg.command === 'library.list') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: rows })
+          } else if (msg.command === 'library.preview') {
+            const pkg = msg.payload as PcLibraryRow['key']
+            const found = rows.find(r => r.key.packageId === pkg.packageId) ?? rows[0]
+            receive({
+              version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true,
+              data: { key: found.key, title: found.title, playerCount: found.playerCount, canStart: true, materialCount: 3, synopsis: '合成公开简介', roles: [{ name: '角色甲', description: '角色甲简介' }], phases: [{ title: '开场' }] },
+            })
+          } else if (msg.command === 'library.intro-review') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: review })
+          } else if (msg.command === 'library.preview-source') {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { dataUrl: 'data:image/png;base64,AA==' } })
+          } else {
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { accepted: true, command: msg.command } })
+          }
+        })
+      },
+      subscribe: listener => { receive = listener; return () => { receive = () => {} } },
+    }
+    const adapter = new WebView2Adapter(transport, { epoch: '11111111-1111-4111-8111-111111111111', revision: 1 })
+    render(<ProductionShell adapter={adapter} />)
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
+
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    const drawer = await screen.findByTestId('shelf-detail')
+    await waitFor(() => expect(drawer.getAttribute('aria-hidden')).toBe('false'))
+
+    fireEvent.click(screen.getByRole('button', { name: '查看原件源页' }))
+    expect(drawer.textContent).toContain('公开资料')
+    expect(drawer.textContent).toContain('角色本')
+    expect(drawer.textContent).toContain('线索卡')
+
+    const thumbBtn = within(drawer).getByRole('button', { name: /角色本.*第 1 页/ })
+    fireEvent.click(thumbBtn)
+    const dialog = await screen.findByRole('dialog', { name: /第 1 页/ })
+    expect(dialog.getAttribute('aria-hidden')).toBe('false')
+    expect(previewCommands).toContain('library.preview-source')
+  })
 })

@@ -238,6 +238,9 @@ public sealed record PublicSourceRef
 /// <summary>通用候选资料须经人工批准后才能进入选角接口，不从角色本自动提取。</summary>
 public sealed record TabletPublicRoleIntroduction
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SeatFrame? SeatFrame { get; init; }
+
     public bool ApprovedForSelection { get; init; }
     public string? Description { get; init; }
     public string? ImageAssetId { get; init; }
@@ -247,6 +250,22 @@ public sealed record TabletPublicRoleIntroduction
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PublicSourceRef>? Sources { get; init; }
+}
+
+/// <summary>Origin relative to width and height; edge relative to the shorter side.</summary>
+public sealed record SeatFrame(double X, double Y, double Size)
+{
+    public bool TryPixels(int width, int height, out PixelRegion square)
+    {
+        square = default;
+        if (!(X is >= 0 and < 1 && Y is >= 0 and < 1 && Size is > 0 and <= 1) ||
+            width < 48 || height < 48) return false;
+        var edge = Math.Min(width, height) * Size;
+        if (edge < 48 || width * X + edge > width + 1e-8 || height * Y + edge > height + 1e-8) return false;
+        var side = (int)Math.Floor(edge);
+        square = new((int)Math.Floor(X * width), (int)Math.Floor(Y * height), side, side);
+        return true;
+    }
 }
 
 public enum TabletAssetKind

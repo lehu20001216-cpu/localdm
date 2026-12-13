@@ -1,3 +1,4 @@
+import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
@@ -385,7 +386,7 @@ function FlyGhostCard({ ghost }: { ghost: ClueFlyGhost }) {
 export function ClueFlyGhostsOverlay({ ghosts }: { ghosts: readonly ClueFlyGhost[] }) {
   if (ghosts.length === 0) return null;
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="none" statusBarTranslucent>
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         {ghosts.map((g) => (
           <FlyGhostCard key={g.id} ghost={g} />
@@ -587,11 +588,11 @@ export function ClueAttachmentTray({
         <Animated.View style={pickerAnimStyle}>
           <GlassSurface
             borderRadius={24}
+            surfaceRole="modal"
             style={[
               styles.pickerCard,
               {
                 borderColor: palette.glassBorder,
-                backgroundColor: palette.isDark ? designAlpha(APP_COLORS.tint1A0A0E, 0.88) : designAlpha(APP_COLORS.tintFFFAF4, 0.94),
               },
             ]}
           >

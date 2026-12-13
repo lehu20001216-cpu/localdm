@@ -1,18 +1,16 @@
 import { BlurMask, Canvas, Group, LinearGradient, Skia, Text as SkiaText, vec } from '@shopify/react-native-skia';
 import { Image } from 'expo-image';
 import React, { useEffect, useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import Animated, { Easing, type SharedValue, useAnimatedStyle, useDerivedValue, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import { StyleSheet, View } from 'react-native';
+import Animated, { type SharedValue, useAnimatedStyle, useDerivedValue, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import type { ExpoImageSource } from '../../data/fakeAssets';
 import { APP_MOTION } from '../../theme/appMotion';
 import { APP_COLORS } from '../../theme/appColors';
 import { COLORS } from '../../theme/design';
 
-
-
-export function NumeralFill({ page, width, height, source, progress, reveal, canOpen }: {
+export function NumeralFill({ page, width, height, source, progress, reveal }: {
   page: number; width: number; height: number; source: ExpoImageSource | null;
-  progress: SharedValue<number>; reveal: SharedValue<number>; canOpen: boolean;
+  progress: SharedValue<number>; reveal: SharedValue<number>;
 }) {
   const breath = useSharedValue(0);
   useEffect(() => { breath.value = withRepeat(withTiming(1, APP_MOTION.numeralBreath), -1, true); }, [breath]);
@@ -25,18 +23,24 @@ export function NumeralFill({ page, width, height, source, progress, reveal, can
   const bottom = top + bounds.height;
   const clip = useDerivedValue(() => Skia.XYWHRect(0, bottom - bounds.height * progress.value, width, bounds.height * progress.value));
   const edgeClip = useDerivedValue(() => Skia.XYWHRect(0, bottom - bounds.height * progress.value - 1, width, progress.value > 0 && progress.value < 1 ? 2 : 0));
-  const hasCover = Boolean(source);
-  const outlineOpacity = useDerivedValue(() => progress.value > 0 ? 0.4 : hasCover ? 0 : 0.84 + breath.value * 0.16);
+  const outlineOpacity = useDerivedValue(() => progress.value > 0 ? 0.4 : 0.84 + breath.value * 0.16);
   const glowOpacity = useDerivedValue(() => progress.value > 0 ? 0.15 + 0.35 * (1 - Math.pow(1 - progress.value, 3)) : 0);
   const glowRadius = useDerivedValue(() => 10 + 30 * (1 - Math.pow(1 - progress.value, 3)));
-  const flashStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - Math.abs(reveal.value - 0.35) / 0.35) * 0.45 }));
+  // 模糊半径不能逐帧变：expo-image 每改一次属性都会重新加载并模糊整张图，改为清晰图淡入
+  const clearStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, Math.min(1, reveal.value)) }));
+  const imageStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + progress.value * 0.012 * (1 - reveal.value) }] }));
   const numberStyle = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, reveal.value / 0.45), transform: [{ scale: 1 + 0.08 * reveal.value }] }));
-  const veilStyle = useAnimatedStyle(() => ({ opacity: (hasCover ? 0.12 : 1) * (1 - reveal.value) }));
-  const promptStyle = useAnimatedStyle(() => ({ opacity: progress.value > 0 ? 0 : 0.84 + breath.value * 0.16 }));
+  const veilStyle = useAnimatedStyle(() => ({ opacity: (0.5 - 0.1 * progress.value) * (1 - reveal.value) }));
+  // 来源对象每次渲染都是新的，内容没变就沿用同一个，免得整张图重载
+  const sourceKey = JSON.stringify(source);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stableSource = useMemo(() => source, [sourceKey]);
+  const blurred = useMemo(() => <Image source={stableSource} blurRadius={30} style={StyleSheet.absoluteFill} contentFit="cover" />, [stableSource]);
+  const clear = useMemo(() => <Image source={stableSource} style={StyleSheet.absoluteFill} contentFit="cover" />, [stableSource]);
   return <View style={StyleSheet.absoluteFill} pointerEvents="none">
-    {source ? <Image source={source} style={StyleSheet.absoluteFill} contentFit="contain" /> : null}
+    {source ? <Animated.View style={[StyleSheet.absoluteFill, imageStyle]}>{blurred}</Animated.View> : null}
+    {source ? <Animated.View style={[StyleSheet.absoluteFill, clearStyle]}>{clear}</Animated.View> : null}
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: APP_COLORS.tint10080B }, veilStyle]} />
-    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: APP_COLORS.tintFFF6E2 }, flashStyle]} />
     <Animated.View style={[StyleSheet.absoluteFill, numberStyle]}>
       <Canvas style={StyleSheet.absoluteFill}>
         <SkiaText x={x} y={y} text={value} font={font} color={COLORS.night.ink} opacity={outlineOpacity} style="stroke" strokeWidth={2} />
@@ -52,8 +56,6 @@ export function NumeralFill({ page, width, height, source, progress, reveal, can
         </Group>
         <Group clip={edgeClip}><SkiaText x={x} y={y} text={value} font={font} color={APP_COLORS.tintFFF6E2} /></Group>
       </Canvas>
-      <Animated.View style={[styles.prompt, { top: height * (source ? 0.84 : 0.65) }, promptStyle]}><Text style={styles.promptText}>{canOpen ? '长按拆封' : '请先拆前一页'}</Text></Animated.View>
     </Animated.View>
   </View>;
 }
-const styles = StyleSheet.create({ prompt: { position: 'absolute', width: '100%', alignItems: 'center' }, promptText: { backgroundColor: APP_COLORS.tint10080B, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 8, color: APP_COLORS.tintFFF6E2, letterSpacing: 3, fontSize: 17 } });

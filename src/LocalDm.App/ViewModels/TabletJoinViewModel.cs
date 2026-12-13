@@ -180,6 +180,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     public string StoryTitle => _package?.Title ?? "尚未打开剧本";
 
     internal ITabletContent TabletContent => _content;
+    internal TabletSpikeState? CurrentSeatState => _server?.Services.GetRequiredService<TabletSpikeState>();
+    internal byte[]? SeatImage(string key) => (_content.Snapshot.Inner as PackageTabletContent)?.GetSeatImage(key);
 
     internal bool HasCardGrant(string cardId, string roleId) =>
         _server?.Services.GetRequiredService<TabletSpikeState>().HasCardGrant(cardId, roleId) ?? false;
@@ -199,7 +201,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             if (ensured.Tablet is not null)
             {
                 var assetsRoot = TabletAssetRoot.Resolve(packagePath, ensured.Tablet);
-                _content.Set(new PackageTabletContent(ensured, assetsRoot));
+                _content.Set(new PackageTabletContent(ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail));
             }
         }
         catch (Exception)
@@ -285,7 +287,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     /// 换剧本：先让平板离开旧剧本，再切桌面会话，最后给平板装新剧本的材料。
     /// 平板材料由 <see cref="TabletMaterials.Ensure"/> 保证（读旁路文件，没有才准备）。
     /// </summary>
-    public async Task SetPackageAsync(ScriptPackage? package, string? packagePath, Func<Task>? loadDesktop = null)
+    public async Task SetPackageAsync(ScriptPackage? package, string? packagePath, Func<Task>? loadDesktop = null,
+        string? endedSessionId = null, bool restart = false)
     {
         await _gate.WaitAsync();
         try
@@ -296,8 +299,11 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             {
                 // 先完成桌面切局/归档，再让平板离开旧剧本：若归档失败中止重启，平板仍留在原局。
                 if (loadDesktop is not null) { await loadDesktop(); }
+                if (endedSessionId is not null && _package is not null)
+                    ReaderGameId(PackageTabletContent.ReaderStoryId(_package), restart: true);
                 _package = null;
-                _content.SetNone();
+                // 归档失败时上面的委托抛出，绝不发送清理标记。普通卸载不等于结束。
+                _content.SetNone(package is null ? endedSessionId : null);
                 _package = package;
                 PrivateGrantStatus = string.Empty;
                 OnPropertyChanged(nameof(StoryTitle));
@@ -319,7 +325,9 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 try
                 {
                     var ready = await Task.Run(() => TabletMaterials.Ensure(package, packagePath));
-                    _content.Set(new PackageTabletContent(ready, TabletAssetRoot.Resolve(packagePath, ready.Tablet!)));
+                    var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart);
+                    _content.Set(await Task.Run(() => new PackageTabletContent(ready,
+                        TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail)));
                     SetReady($"平板扫码后选角色，当前剧本：《{package.Title}》。");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -332,6 +340,25 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             finally { _content.EndSessionTransition(); }
         }
         finally { _gate.Release(); }
+    }
+
+    // 同本重开复用存档 id；独立轮次只影响 PDF，不能改变各页缓存键。
+    private string ReaderGameId(string? storyId, bool restart)
+    {
+        var next = Guid.NewGuid().ToString("N");
+        if (storyId is null || string.IsNullOrEmpty(_grantStorePath)) return next;
+        try
+        {
+            var file = Path.Combine(Path.GetDirectoryName(_grantStorePath)!, $"reader-game-{storyId}.txt");
+            if (!restart && File.Exists(file) && Guid.TryParseExact(File.ReadAllText(file), "N", out var saved))
+                return saved.ToString("N");
+            File.WriteAllText(file, next);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 目录不可写时宁可下次重做 PDF，不复用未知轮次的文件。
+        }
+        return next;
     }
 
     /// <summary>软件启动时调一次：起服务，端口优先 5188。</summary>

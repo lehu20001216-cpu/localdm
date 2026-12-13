@@ -99,10 +99,22 @@ jest.mock('../src/data/pageImages', () => ({
   pageImageSource: () => ({ uri: null }),
 }));
 jest.mock('../src/components/AppIcon', () => ({ AppIcon: () => null }));
+jest.mock('react-native-svg', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    Circle: () => null,
+    Path: () => null,
+    Rect: () => null,
+  };
+});
+jest.mock('../src/data/rolePdfExport', () => ({
+  exportRolePdf: jest.fn(async () => ({ ok: true, message: '' })),
+}));
 jest.mock('../src/components/GlassSurface', () => ({
   GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
-jest.mock('../src/components/SideDrawer', () => ({ SideDrawer: () => null }));
 jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
 jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
 jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
@@ -148,8 +160,7 @@ test.each([true, false])('桌面对局顶栏仅对管理员显示「管理员」
     bookViewOpen: false,
     section: 'book',
     online: true,
-    scratchPanelOpen: false,
-    readerNotes: { notebookVisible: false },
+    readerNotes: {},
     cardsToPrepare: 0,
     cardsPrepared: 0,
     hostSpeaking: false,
@@ -222,8 +233,7 @@ test('Shell 停止播报按钮与顶栏小型胶囊具备 ≥44pt 热区与无�
     bookViewOpen: false,
     section: 'book',
     online: true,
-    scratchPanelOpen: false,
-    readerNotes: { notebookVisible: false },
+    readerNotes: {},
     cardsToPrepare: 0,
     cardsPrepared: 0,
     hostSpeaking: true,

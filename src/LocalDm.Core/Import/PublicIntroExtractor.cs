@@ -34,6 +34,7 @@ public sealed record ExtractedRoleIntro
     public required string RoleId { get; init; }
     public required string Description { get; init; }
     public required IReadOnlyList<PublicSourceRef> Sources { get; init; }
+    public SeatFrame? SeatFrame { get; init; }
     public PublicSourceRef? PortraitSource { get; init; }
 }
 
@@ -70,6 +71,7 @@ public sealed class PublicIntroExtractor
         4. 「公开人物介绍」(roles)：必须覆盖输入里给出的**每一个** roleId（字段值与原文一字不差，一个都不能少）。每个角色写 1 到 3 句选角前可公开的身份、职业、表层性格或公开印象；如果手册没有单列该角色，从对应角色本第 1 页的公开信息提炼；即使字数很少也要给出无剧透的一句话公开说明。
         5. 强制出处 (sourceIds)：每条简介和每个角色介绍都必须填写 sourceIds（填入真实支撑该内容的 [P数字] 中的整数编号数组，至少 1 个，不可引用未提供的编号）。
         6. 可选立绘/人物页 (portraitSourceId)：如果某页是该角色的人物卡、海报或文字很少的角色本封面页（第 1 页或末页），填入对应的整数编号；没有或不确定就填 null。
+        仅当对应公开图片已有明确可靠的头像位置时给 seatFrame: {"x":左边占宽比例,"y":上边占高比例,"size":正方形边长占短边比例}。取头肩，避开文字和边框。没有图像坐标、仅有文字描述、一张图有多人或无法确定时必须填 null，禁止猜测。
         7. 只输出 JSON，不要任何代码块以外的解释文字，严格使用以下字段名：
         {
           "synopsis": {
@@ -81,7 +83,8 @@ public sealed class PublicIntroExtractor
               "roleId": "与输入完全一致的角色ID",
               "description": "1-3句无剧透公开人物介绍",
               "sourceIds": [2],
-              "portraitSourceId": 2
+              "portraitSourceId": 2,
+              "seatFrame": null
             }
           ]
         }
@@ -245,6 +248,11 @@ public sealed class PublicIntroExtractor
                 Description = desc,
                 Sources = roleSources,
                 PortraitSource = portrait,
+                SeatFrame = portrait is not null && roleDto.SeatFrame is { ValueKind: JsonValueKind.Object } box &&
+                    box.TryGetProperty("x", out var x) && x.ValueKind == JsonValueKind.Number && x.TryGetDouble(out var left) &&
+                    box.TryGetProperty("y", out var y) && y.ValueKind == JsonValueKind.Number && y.TryGetDouble(out var top) &&
+                    box.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetDouble(out var edge)
+                    ? new SeatFrame(left, top, edge) : null,
             };
         }
 
@@ -385,6 +393,7 @@ public sealed class PublicIntroExtractor
         public string? RoleId { get; set; }
         public string? Description { get; set; }
         public List<int>? SourceIds { get; set; }
+        public JsonElement? SeatFrame { get; set; }
         public int? PortraitSourceId { get; set; }
     }
 }

@@ -19,6 +19,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/fonts';
 import { designAnimation } from '../theme/designAnimation';
 import { MotionPressable, MotionText, MotionView } from '../theme/cssMotion';
+import { swipeSpring } from '../utils/pagedPosition';
 import { useAppReducedMotion } from '../theme/motion';
 import { playSfx } from '../utils/sfx';
 import { COLORS, alpha as designAlpha } from '../theme/design';
@@ -28,7 +29,6 @@ import { designTransition } from '../theme/designAnimation';
 
 const Platform = (RN as { Platform?: { OS?: string } }).Platform;
 
-const coverSpring = { damping: 27, stiffness: 340, mass: 0.85 };
 
 function SlidingCover({ index, position, children }: {
   index: number; position: SharedValue<number>; children: React.ReactNode;
@@ -64,7 +64,7 @@ export function LobbyScreen() {
   const reducedMotion = useAppReducedMotion();
   const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
   const { width: winW, height: winH } = useWindowDimensions();
-  const isPortrait = winW < 900 || winW < winH;
+  const isPortrait = winW < winH;
   const isWeb = Platform?.OS === 'web';
 
   const [packages, setPackages] = useState<PackageSummary[]>([]);
@@ -213,7 +213,7 @@ export function LobbyScreen() {
   const last = packages.length - 1;
   useEffect(() => {
     position.value = reducedMotion || Math.abs(position.value - safeIdx) > 2
-      ? safeIdx : withSpring(safeIdx, coverSpring);
+      ? safeIdx : withSpring(safeIdx, swipeSpring());
   }, [safeIdx, position, reducedMotion]);
   const settleCover = (index: number) => {
     if (index !== safeIdx) playSfx('tap');
@@ -231,11 +231,11 @@ export function LobbyScreen() {
     .onEnd((e) => {
       const projected = position.value - Math.max(-0.65, Math.min(0.65, e.velocityX / 1550));
       const target = Math.max(0, Math.min(last, Math.round(projected)));
-      position.value = reducedMotion ? target : withSpring(target, coverSpring);
+      position.value = reducedMotion ? target : withSpring(target, swipeSpring(-e.velocityX / 326));
       runOnJS(settleCover)(target);
     })
     .onFinalize((_, ok) => {
-      if (!ok) position.value = withSpring(safeIdx, coverSpring);
+      if (!ok) position.value = withSpring(safeIdx, swipeSpring());
     });
 
   const hostShort = app.serverAddress

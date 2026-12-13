@@ -165,6 +165,13 @@ export const APP_COLORS = {
   tintC49545: '#C49545',
   /** 阅读笔记「黄铜」笔色淡档（data/readerNotes.ts）。依据：同上。 */
   tintB48C50: '#B48C50',
+  /** 依据：用户 2026-12-12 批准的线索页设计稿，夜间标题和光晕。 */
+  clueAmber: '#E0B56D',
+  clueLight: '#FFF3DA',
+  clueHalo: '#E9BE76',
+  /** 依据：用户 2026-12-12 批准的线索页设计稿，日间标题。 */
+  clueRed: '#8E2B33',
+  clueBrightRed: '#C4564A',
   // END APPROVED-EXCEPTIONS
 } as const;
 

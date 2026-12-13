@@ -4,7 +4,7 @@
     "slug": "localdm-tablet",
     "scheme": "localdm",
     "version": "1.0.0",
-    "orientation": "landscape",
+    "orientation": "default",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#1B0A0E",
     "splash": {
@@ -15,7 +15,7 @@
       "icon": "../tablet/design/logo.png",
       "buildNumber": "2",
       "supportsTablet": true,
-      "requireFullScreen": true,
+      "requireFullScreen": false,
       "bundleIdentifier": "com.localdm.tablet",
       "infoPlist": {
         "NSCameraUsageDescription": "用于扫描电脑屏幕上的局域网连接二维码",
@@ -32,7 +32,7 @@
         "expo-camera",
         {
           "cameraPermission": "用于扫描电脑屏幕上的连接二维码",
-          "microphonePermission": false,
+          "microphonePermission": "用于按住说话语音输入",
           "recordAudioAndroid": false
         }
       ],
@@ -45,9 +45,9 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "用于从照片图库选择本机背景壁纸",
+          "photosPermission": "用于从照片图库选择背景壁纸和聊天头像",
           "cameraPermission": false,
-          "microphonePermission": false
+          "microphonePermission": "用于按住说话语音输入"
         }
       ],
       "expo-secure-store",

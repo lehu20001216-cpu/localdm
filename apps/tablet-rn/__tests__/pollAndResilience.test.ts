@@ -32,6 +32,10 @@ class FakePc {
   phaseCount = 3;
   messages: Array<Record<string, unknown>> = [];
   readingProgressWrites: Array<Record<string, unknown>> = [];
+  progressReads: Promise<HttpResponseLike>[] = [];
+  progressPosts: Promise<HttpResponseLike>[] = [];
+  progressPage = 1;
+  claimEpoch = 1;
   speechRequests: Array<Record<string, unknown>> = [];
   captureSpeechRequests = false;
   pendingCatalog: { promise: Promise<HttpResponseLike>; resolve: (r: HttpResponseLike) => void } | null = null;
@@ -73,6 +77,10 @@ class FakePc {
         cards: [],
         claimedRoles: this.mine ? [this.mine] : [],
         mine: this.mine ?? '',
+        taskIdentity: this.mine ? {
+          sessionId: this.sessionId, generation: this.generation, roleId: this.mine,
+          claimEpoch: this.claimEpoch, transitionEpoch: 0, instanceId: 'server-instance',
+        } : undefined,
       });
     }
     if (path === '/tablet/claim') {
@@ -101,19 +109,19 @@ class FakePc {
           const body: unknown = JSON.parse(init.body);
           if (isRecord(body)) this.readingProgressWrites.push(body);
         }
-        return jsonRes({ saved: true });
+        return this.progressPosts.shift() ?? jsonRes({ saved: true });
       }
-      return jsonRes({
+      return this.progressReads.shift() ?? jsonRes({
         identity: {
           sessionId: this.sessionId,
           generation: this.generation,
           roleId: this.mine,
-          claimEpoch: 1,
+          claimEpoch: this.claimEpoch,
           transitionEpoch: 0,
           instanceId: 'server-instance',
         },
         characterOffset: 0,
-        settings: { sourcePageNumber: 1 },
+        settings: { sourcePageNumber: this.progressPage },
       });
     }
     if (path === '/tablet/public') {
@@ -246,6 +254,101 @@ describe('轮询容错与加载不卡死', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(pc.readingProgressWrites).toHaveLength(1);
     state.dispose();
+  });
+
+  test('读取进度临时失败不挡入局，后续轮询找回上次页码和写入身份', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    pc.progressPage = 3;
+    pc.progressReads.push(Promise.resolve(jsonRes({}, 503)));
+    const state = await connectFake(pc);
+    try {
+      expect(state.stage).toBe('inGame');
+      await state.poll();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state.page).toBe(3);
+      expect(pc.readingProgressWrites).toHaveLength(0);
+      state.setPage(2);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pc.readingProgressWrites).toMatchObject([{ sourcePageNumber: 2, identity: { roleId: 'role-1' } }]);
+    } finally { state.dispose(); }
+  });
+
+  test('补读身份期间已经翻页则不回跳，只补发最后一页', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    pc.progressReads.push(Promise.resolve(jsonRes({}, 503)));
+    const state = await connectFake(pc);
+    try {
+      state.setPage(2);
+      state.setPage(3);
+      await state.poll();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state.page).toBe(3);
+      expect(pc.readingProgressWrites.map(w => w.sourcePageNumber)).toEqual([3]);
+    } finally { state.dispose(); }
+  });
+
+  test('阅读进度串行写入，网络失败后只重试最新页，成功后停止重试', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const first = makeDeferred<HttpResponseLike>();
+    pc.progressPosts.push(first.promise, Promise.resolve(jsonRes({}, 503)));
+    const state = await connectFake(pc);
+    try {
+      state.setPage(2);
+      state.setPage(1);
+      state.setPage(3);
+      const before = pc.readingProgressWrites.map(w => w.sourcePageNumber);
+      first.resolve(jsonRes({ saved: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(before).toEqual([2]);
+      expect(pc.readingProgressWrites.map(w => w.sourcePageNumber)).toEqual([2, 3]);
+      await state.poll();
+      await state.poll();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pc.readingProgressWrites.map(w => w.sourcePageNumber)).toEqual([2, 3, 3]);
+    } finally { state.dispose(); }
+  });
+
+  test('进度写入遇到认领冲突时不把旧页码重放给下一位持有者', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    const first = makeDeferred<HttpResponseLike>();
+    pc.progressPosts.push(first.promise);
+    const state = await connectFake(pc);
+    try {
+      state.setPage(2);
+      state.setPage(3);
+      first.resolve(jsonRes({ saved: false, code: 'STALE_CONTEXT' }, 409));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      pc.mine = 'role-2';
+      await state.poll();
+      await state.poll();
+      expect(state.myRoleId).toBe('role-2');
+      expect(pc.readingProgressWrites.map(w => w.sourcePageNumber)).toEqual([2]);
+      state.setPage(1);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pc.readingProgressWrites[1]).toMatchObject({ sourcePageNumber: 1, identity: { roleId: 'role-2' } });
+    } finally { state.dispose(); }
+  });
+
+  test('恢复进度时同角色已重新认领，不重放上一轮待写页码', async () => {
+    const pc = new FakePc();
+    pc.mine = 'role-1';
+    pc.progressReads.push(Promise.resolve(jsonRes({}, 503)));
+    const state = await connectFake(pc);
+    try {
+      state.setPage(3);
+      pc.claimEpoch++;
+      await state.poll();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pc.readingProgressWrites).toHaveLength(0);
+      expect(state.page).toBe(1);
+      state.setPage(2);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pc.readingProgressWrites).toMatchObject([{ sourcePageNumber: 2, identity: { claimEpoch: 2 } }]);
+    } finally { state.dispose(); }
   });
 
   test('normalizeAddress 自动补全端口 5188 并保留 IPv6', () => {

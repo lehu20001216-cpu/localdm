@@ -1,0 +1,172 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
+using LocalDm.App;
+using LocalDm.App.ViewModels;
+using LocalDm.Core.Domain;
+using LocalDm.Core.Game;
+using LocalDm.Core.Hosting;
+using LocalDm.Core.Import;
+using LocalDm.Core.Ports;
+using LocalDm.Core.Tablet;
+using LocalDm.Infrastructure.Storage;
+using LocalDm.Tablet;
+
+namespace LocalDm.Tests;
+
+public sealed class TabletReaderManifestTests
+{
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CatalogOnlyReportsExplicitEndAfterPackageReset(bool end)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var root = new TempDir();
+        using var store = new SessionStore(Path.Combine(root.Path, "test.db"));
+        await store.InitializeAsync(ct);
+        var silent = new SilentTts();
+        using var host = new HostViewModel(new HostDirector(new TrajectoryGateway(""), silent),
+            () => ToolSettings.Default with { AutoRead = false }, new HostIntentRouter(), new CommandDispatcher(store), store, silent);
+        await host.LoadDemoAsync();
+        var original = host.Session.Session!.SessionId;
+        var feed = new CurrentSessionPublicFeedSource(store, host.Session);
+        await using var tablet = new TabletJoinViewModel(feed, root.Path, grantStorePath: Path.Combine(root.Path, "grants.json"));
+        var content = (SwitchableTabletContent)tablet.TabletContent;
+        content.Set(new PackageTabletContent(Package(), root.Path));
+        await using var web = TabletWebHost.Create(content, feed, ["--urls", TabletTestEndpoint.ListenUrl], root.Path);
+        var port = await TabletTestEndpoint.StartAsync(web, ct);
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        await client.GetAsync("/", ct);
+        async Task<JsonElement> Catalog()
+        {
+            using var doc = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct));
+            return doc.RootElement.Clone();
+        }
+        Assert.Equal(original, (await Catalog()).GetProperty("sessionId").GetString());
+        if (end) await tablet.SetPackageAsync(null, null, host.EndSessionAsync, endedSessionId: host.Session.Session?.SessionId);
+        else host.Session.Detach();
+        var after = await Catalog();
+        Assert.Equal(end ? original : null, after.TryGetProperty("endedSessionId", out var marker) ? marker.GetString() : null);
+        await web.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task ManifestRejectsUnclaimedAndContainsOnlyOwnNonSecretPagesWithStableVersions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var root = new TempDir();
+        async Task<string> Read()
+        {
+            var content = new PackageTabletContent(Package(), root.Path);
+            await using var web = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root.Path);
+            var port = await TabletTestEndpoint.StartAsync(web, ct);
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            await client.GetAsync("/", ct);
+            Assert.False((await client.GetAsync("/tablet/reader/manifest", ct)).IsSuccessStatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=a", null, ct)).StatusCode);
+            using var doc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct));
+            var item = Assert.Single(doc.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Equal("/tablet/role/source/1", item.GetProperty("path").GetString());
+            var actual = item.GetProperty("version").GetString()!;
+            Assert.Equal(TabletReaderManifestVersions.Resolve(new string('a', 64), false), actual);
+            await web.StopAsync(ct);
+            return actual;
+        }
+        Assert.Equal(await Read(), await Read());
+    }
+
+    [Fact]
+    public void StoryIdentitySurvivesPageRevisionButNotOtherFolderWithSameTitle()
+    {
+        using var root = new TempDir();
+        string? Id(string folder, string id, bool addPage = false)
+        {
+            var package = Package() with
+            {
+                PackageId = id,
+                SourceFiles = [new SourceFile
+                {
+                    FileId = "file", PrivatePath = Path.Combine(root.Path, folder, "source.pdf"),
+                    PageCount = 1, ContentHash = new string('a', 64), Origin = SourceOrder.PageOrder,
+                    ToolIdentity = "synthetic", ParseState = FileParseState.Complete,
+                }],
+            };
+            if (addPage)
+            {
+                var extra = package.SourceFiles[0] with
+                {
+                    FileId = "extra", PrivatePath = Path.Combine(root.Path, folder, "pages", "extra.png"),
+                };
+                package = package with { SourceFiles = [.. package.SourceFiles, extra] };
+            }
+            return new PackageTabletContent(package, root.Path).StoryId;
+        }
+        var original = Id("one", "pkg-v1");
+        Assert.Matches("^[a-f0-9]{64}$", original);
+        Assert.Equal(original, Id("one", "pkg-v2"));
+        Assert.Equal(original, Id("one", "pkg-v3", addPage: true));
+        Assert.Equal(Id("one", "pkg-v3", addPage: true), Id("one", "pkg-v4"));
+        Assert.Null(PackageTabletContent.ReaderStoryId(Package() with { SourceFiles = [] }));
+        Assert.NotEqual(Id("one", "pkg-v1"), Id("two", "pkg-v1"));
+    }
+
+    private static ScriptPackage Package()
+    {
+        var package = LocalDm.App.Demo.DemoPackage.Create();
+        var assets = new Dictionary<string, TabletAsset>();
+        var spans = new List<SourceSpan>();
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            assets[id] = new TabletAsset
+            {
+                AssetId = id, ContentHash = new string(id[0], 64), RelativePath = id + ".png",
+                SourceFileId = id, SourceContentHash = new string(id[0], 64), SourcePageNumber = 1,
+                Kind = TabletAssetKind.RolePage, PixelHeight = 1, PixelWidth = 1,
+            };
+            spans.Add(new SourceSpan { SpanId = id, FileId = id, PageNumber = 1, BlockNumber = 0,
+                ToolLocator = id, OriginalText = id, TextHash = new string(id[0], 64) });
+        }
+        return package with
+        {
+            Spans = spans, Segments = [new CanonicalSegment { SegmentId = "c", Visibility = SegmentVisibility.Truth,
+                SourceSpanIds = ["c"], OriginalText = "c" }],
+            Roles = [new RoleIndex { RoleId = "a", PrivateMaterialRef = "a", SourceSpanIds = ["a", "c"] },
+                     new RoleIndex { RoleId = "b", PrivateMaterialRef = "b", SourceSpanIds = ["b"] }],
+            Tablet = new TabletManifest
+            {
+                ManifestVersion = TabletManifest.CurrentManifestVersion, AssetRootFingerprint = new string('a', 64),
+                Assets = assets, Cards = new Dictionary<string, TabletCard>(), Groups = new Dictionary<string, TabletGroupPreparationState>(),
+                PublicHandbookPageAssetIds = [], TruthPageAssetIds = [],
+            },
+        };
+    }
+
+    private sealed class TempDir : IDisposable
+    {
+        public string Path { get; } = Directory.CreateTempSubdirectory("LocalDm-reader-").FullName;
+        public void Dispose() => Directory.Delete(Path, true);
+    }
+    private sealed class TrajectoryGateway(string reply) : IMagpieGateway
+    {
+        public List<MagpieCompletionRequest> CapturedRequests { get; } = [];
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["eval-model"]);
+        public Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken)
+        {
+            CapturedRequests.Add(request);
+            return Task.FromResult(reply);
+        }
+    }
+
+    private sealed class SilentTts : ITtsService
+    {
+        public bool IsSpeaking => false;
+        public IReadOnlyList<TtsVoice> GetChineseVoices() => [new TtsVoice { Name = "测试音色", Culture = "zh-CN" }];
+        public Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public void Stop() { }
+    }
+}

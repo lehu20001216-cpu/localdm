@@ -13,7 +13,7 @@ final class PencilNoteStore {
   private let lock = NSLock()
   private var memoryCache: [String: PKDrawing] = [:]
   private var loadedKeys: Set<String> = []
-  private var loadingKeys: Set<String> = []
+  private var waiters: [String: [(PKDrawing) -> Void]] = [:]
   private var clearEpochByKey: [String: UInt64] = [:]
 
   private func cacheKey(sessionKey: String, roleId: String, pageKey: String) -> String {
@@ -47,101 +47,70 @@ final class PencilNoteStore {
     lock.unlock()
   }
 
-  /// 线程安全的 0ms 内存快速读取：未命中时先返回空画布并后台读盘，读完后与新落笔安全合并。
-  func loadDrawing(
-    sessionKey: String,
-    roleId: String,
-    pageKey: String,
-    onAsyncLoaded: ((PKDrawing) -> Void)? = nil
-  ) -> PKDrawing {
+  // A prefetch and a newly visible canvas must share one read, not append the same file twice.
+  func loadDrawing(sessionKey: String, roleId: String, pageKey: String, ready: ((PKDrawing) -> Void)? = nil) {
     let key = cacheKey(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
     lock.lock()
     if loadedKeys.contains(key) {
-      let hit = memoryCache[key] ?? PKDrawing()
+      let drawing = memoryCache[key] ?? PKDrawing()
       lock.unlock()
-      return hit
+      ready?(drawing)
+      return
     }
-    let immediate = memoryCache[key] ?? PKDrawing()
-    if loadingKeys.contains(key) {
-      lock.unlock()
-      return immediate
-    }
-    loadingKeys.insert(key)
-    let epoch = clearEpochByKey[key] ?? 0
+    let started = waiters[key] != nil
+    if !started { waiters[key] = [] }
+    if let ready { waiters[key]?.append(ready) }
+    let epoch = clearEpochByKey[key, default: 0]
+    clearEpochByKey[key] = epoch
     lock.unlock()
+    if started { return }
 
     let url = fileURL(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
     ioQueue.async { [weak self] in
       guard let self else { return }
-      let diskDrawing: PKDrawing
-      if let data = try? Data(contentsOf: url), !data.isEmpty, let parsed = try? PKDrawing(data: data) {
-        diskDrawing = parsed
-      } else {
-        diskDrawing = PKDrawing()
-      }
-
+      let data = try? Data(contentsOf: url)
+      let drawing = data.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
       self.lock.lock()
-      self.loadingKeys.remove(key)
-      guard (self.clearEpochByKey[key] ?? 0) == epoch else {
+      guard self.clearEpochByKey[key] == epoch else {
         self.lock.unlock()
         return
       }
-      self.loadedKeys.insert(key)
-      let merged: PKDrawing
-      if let current = self.memoryCache[key], !current.strokes.isEmpty {
-        merged = diskDrawing.strokes.isEmpty ? current : diskDrawing.appending(current)
-      } else {
-        merged = diskDrawing
+      if !self.loadedKeys.contains(key) {
+        self.memoryCache[key] = drawing
+        self.loadedKeys.insert(key)
       }
-      self.memoryCache[key] = merged
+      let callbacks = self.waiters.removeValue(forKey: key) ?? []
       self.lock.unlock()
-
-      if !diskDrawing.strokes.isEmpty, let onAsyncLoaded {
-        DispatchQueue.main.async {
-          onAsyncLoaded(merged)
-        }
+      if callbacks.isEmpty { return }
+      DispatchQueue.main.async {
+        self.lock.lock()
+        let current = self.memoryCache[key] ?? PKDrawing()
+        let valid = self.clearEpochByKey[key] == epoch
+        self.lock.unlock()
+        if valid { callbacks.forEach { $0(current) } }
       }
     }
-
-    return immediate
   }
 
   func preloadDrawings(sessionKey: String, roleId: String, pageKeys: [String]) {
-    let uniqueKeys = Array(NSOrderedSet(array: pageKeys.filter { !$0.isEmpty }).array.compactMap { $0 as? String }.prefix(16))
-    guard !uniqueKeys.isEmpty else { return }
-    ioQueue.async { [weak self] in
-      guard let self else { return }
-      for pageKey in uniqueKeys {
-        let key = self.cacheKey(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
-        self.lock.lock()
-        let alreadyHandled = self.loadedKeys.contains(key) || self.loadingKeys.contains(key)
-        let epoch = self.clearEpochByKey[key] ?? 0
-        self.lock.unlock()
-        if alreadyHandled { continue }
+    for key in pageKeys.lazy.filter({ !$0.isEmpty }).prefix(16) {
+      loadDrawing(sessionKey: sessionKey, roleId: roleId, pageKey: key)
+    }
+  }
 
-        let url = self.fileURL(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
-        let diskDrawing: PKDrawing
-        if let data = try? Data(contentsOf: url), !data.isEmpty, let parsed = try? PKDrawing(data: data) {
-          diskDrawing = parsed
-        } else {
-          diskDrawing = PKDrawing()
-        }
-
-        self.lock.lock()
-        guard (self.clearEpochByKey[key] ?? 0) == epoch else {
-          self.lock.unlock()
-          continue
-        }
-        self.loadedKeys.insert(key)
-        if let current = self.memoryCache[key], !current.strokes.isEmpty {
-          if !diskDrawing.strokes.isEmpty {
-            self.memoryCache[key] = diskDrawing.appending(current)
-          }
-        } else if !diskDrawing.strokes.isEmpty {
-          self.memoryCache[key] = diskDrawing
-        }
-        self.lock.unlock()
-      }
+  // Read only the role page; pending saves, undo and clears are newer than the disk copy.
+  func drawingForPdf(sessionKey: String, roleId: String, page: Int) throws -> PKDrawing {
+    let pageKey = "role_\(page)"
+    let key = cacheKey(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+    return try ioQueue.sync {
+      lock.lock()
+      let loaded = loadedKeys.contains(key)
+      let cached = memoryCache[key]
+      lock.unlock()
+      if loaded { return cached ?? PKDrawing() }
+      let url = fileURL(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+      if !fileManager.fileExists(atPath: url.path) { return PKDrawing() }
+      return try PKDrawing(data: Data(contentsOf: url))
     }
   }
 
@@ -183,6 +152,7 @@ final class PencilNoteStore {
 
     lock.lock()
     memoryCache.removeValue(forKey: key)
+    waiters.removeValue(forKey: key)
     loadedKeys.insert(key)
     clearEpochByKey[key, default: 0] &+= 1
     lock.unlock()
@@ -199,12 +169,14 @@ final class PencilNoteStore {
       memoryCache = memoryCache.filter { $0.key.hasPrefix("\(keepName)|") }
       loadedKeys = Set(loadedKeys.filter { $0.hasPrefix("\(keepName)|") })
       for k in clearEpochByKey.keys where !k.hasPrefix("\(keepName)|") {
+        waiters.removeValue(forKey: k)
         clearEpochByKey[k, default: 0] &+= 1
       }
     } else {
       memoryCache.removeAll()
       loadedKeys.removeAll()
       for k in clearEpochByKey.keys {
+        waiters.removeValue(forKey: k)
         clearEpochByKey[k, default: 0] &+= 1
       }
     }
@@ -501,6 +473,7 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   func clearPage(sessionKey: String, roleId: String, pageKey: String?) {
     let key = (pageKey?.isEmpty == false) ? pageKey! : (focusedView?.pageKey ?? "")
     guard !key.isEmpty else { return }
+    PageInkHistory.shared.clear(InkPage(session: sessionKey, role: roleId, page: key))
     PencilNoteStore.shared.clearPage(sessionKey: sessionKey, roleId: roleId, pageKey: key)
     for view in activeViews.allObjects where view.matches(sessionKey: sessionKey, roleId: roleId, pageKey: key) {
       view.clearCanvas()
@@ -516,7 +489,7 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   private func targetView(pageKey: String?) -> LocalDmPencilKitCanvasView? {
     if let key = pageKey, !key.isEmpty {
       if let focused = focusedView, focused.isInteractive, focused.pageKey == key { return focused }
-      if let match = activeViews.allObjects.first(where: { $0.isInteractive && $0.pageKey == key }) { return match }
+      return activeViews.allObjects.first(where: { $0.isInteractive && $0.pageKey == key })
     }
     if let focused = focusedView, focused.isInteractive { return focused }
     return activeViews.allObjects.last(where: { $0.isInteractive })
@@ -534,6 +507,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   let onReady = EventDispatcher()
   let onZoomChanged = EventDispatcher()
   let onTap = EventDispatcher()
+  let onEdgePage = EventDispatcher()
   let onLongPress = EventDispatcher()
   let onPencilTouch = EventDispatcher()
   let onDismissDragUpdate = EventDispatcher()
@@ -544,7 +518,25 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   private let imageView = UIImageView()
   private let draftPaperView = DraftPaperBackgroundView()
   private let previewDrawingView = UIImageView()
-  private let canvasView = PKCanvasView()
+  private let canvasView = PageCanvas()
+  private let contacts = PencilContacts(target: nil, action: nil)
+  private let line = PencilLineHold()
+  private let edgePan = UIPanGestureRecognizer()
+  private var dragOrigin: CGFloat = 0
+  private var dragZoom: CGFloat = 1
+  private var dragPinched = false
+  private var inkLoaded = false
+  private var toolDown = false
+  private var pencilDown = false
+  private var rejectFingerSequence = false
+  private var fingerDrawing = false
+  private var strokeStart: PKDrawing?
+  private var snapPending = false
+  private var displayedDrawing = PKDrawing()
+  private var inkPage: InkPage { InkPage(session: sessionKey, role: roleId, page: pageKey) }
+  var nextSessionKey = "default"
+  var nextRoleId = "default"
+  var nextFingerDrawing = false
 
   var sessionKey: String = "default"
   var roleId: String = "default"
@@ -613,6 +605,14 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     self.sessionKey == sessionKey && self.roleId == roleId && self.pageKey == pageKey
   }
 
+  override func willMove(toWindow newWindow: UIWindow?) {
+    if newWindow == nil {
+      finishStroke()
+      flushSaveSynchronously()
+    }
+    super.willMove(toWindow: newWindow)
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     layoutContent()
@@ -661,11 +661,24 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     canvasView.isScrollEnabled = false
     canvasView.bounces = false
     canvasView.drawingPolicy = .pencilOnly
+    canvasView.drawingGestureRecognizer.addTarget(self, action: #selector(observeInk(_:)))
     contentContainer.addSubview(canvasView)
   }
 
   private func setupGestures() {
     let fingerOnly = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+
+    contacts.cancelsTouchesInView = false
+    contacts.delaysTouchesEnded = false
+    contacts.changed = { [weak self] count, pencil in
+      self?.contactCountChanged(count, pencil: pencil)
+    }
+    scrollView.addGestureRecognizer(contacts)
+    edgePan.addTarget(self, action: #selector(handleEdgePan(_:)))
+    edgePan.delegate = self
+    edgePan.allowedTouchTypes = fingerOnly
+    edgePan.cancelsTouchesInView = false
+    scrollView.addGestureRecognizer(edgePan)
 
     undoTap.addTarget(self, action: #selector(handleTwoFingerTap))
     undoTap.numberOfTouchesRequired = 2
@@ -702,8 +715,8 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
 
   func commitProps() {
     updateProps(
-      sessionKey: sessionKey,
-      roleId: roleId,
+      sessionKey: nextSessionKey,
+      roleId: nextRoleId,
       pageKey: nextPageKey,
       imageUrl: nextImageUrl,
       placeholderUrl: nextPlaceholderUrl,
@@ -743,7 +756,11 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   ) {
     let identityChanged = sessionKey != self.sessionKey || roleId != self.roleId || pageKey != self.pageKey
     if identityChanged {
+      finishStroke()
       flushSaveSynchronously()
+      rejectFingerSequence = false
+      inkLoaded = false
+      canvasView.drawingGestureRecognizer.isEnabled = false
       self.sessionKey = sessionKey
       self.roleId = roleId
       self.pageKey = pageKey
@@ -770,10 +787,25 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       syncCanvasContentScale(forZoomScale: 1.0)
     }
 
-    singleTap.isEnabled = interactive && tapEnabled
-    doubleTap.isEnabled = self.zoomEnabled
-    longPress.isEnabled = interactive && longPressEnabled
-    dismissPan.isEnabled = interactive && dismissEnabled
+    let allowFinger = interactive && self.zoomEnabled && nextFingerDrawing
+    if fingerDrawing != allowFinger {
+      if rejectFingerSequence {
+        rejectFingerSequence = false
+        canvasView.drawingGestureRecognizer.isEnabled = inkLoaded
+      }
+      fingerDrawing = allowFinger
+      canvasView.drawingPolicy = allowFinger ? .anyInput : .pencilOnly
+    }
+    let panContacts = allowFinger ? 2 : 1
+    scrollView.panGestureRecognizer.minimumNumberOfTouches = panContacts
+    if allowFinger { edgePan.maximumNumberOfTouches = 2 }
+    edgePan.minimumNumberOfTouches = panContacts
+    edgePan.maximumNumberOfTouches = panContacts
+    edgePan.isEnabled = self.zoomEnabled
+    singleTap.isEnabled = interactive && tapEnabled && !allowFinger
+    doubleTap.isEnabled = self.zoomEnabled && !allowFinger
+    longPress.isEnabled = interactive && longPressEnabled && !allowFinger
+    dismissPan.isEnabled = interactive && dismissEnabled && !allowFinger
     undoTap.isEnabled = interactive
     redoTap.isEnabled = interactive
 
@@ -796,14 +828,12 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       self.imageUrl = imageUrl
       rawImage = nil
       // 换页时立即切到新页缓存图或低清占位图，绝不保留上一页底图叠在新页笔迹下方
-      if let cachedFull = PencilImageCache.shared.filteredImage(for: imageUrl, nightMode: nightMode)
-        ?? PencilImageCache.shared.image(for: imageUrl) {
+      if let cachedFull = PencilImageCache.shared.filteredImage(for: imageUrl, nightMode: nightMode) {
         draftPaperView.isHidden = true
         imageView.isHidden = false
         imageView.image = cachedFull
       } else if !placeholderUrl.isEmpty,
-        let cachedPh = PencilImageCache.shared.filteredImage(for: placeholderUrl, nightMode: nightMode)
-          ?? PencilImageCache.shared.image(for: placeholderUrl) {
+        let cachedPh = PencilImageCache.shared.filteredImage(for: placeholderUrl, nightMode: nightMode) {
         if cachedPh.size.height > 0 { contentAspect = cachedPh.size.width / cachedPh.size.height }
         draftPaperView.isHidden = true
         imageView.isHidden = false
@@ -823,7 +853,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       loadSavedDrawing()
     } else if interactiveChanged {
       if isInteractive {
-        applyCanonicalDrawing(lastCanonicalDrawing, clearUndo: false)
+        applyCanonicalDrawing(lastCanonicalDrawing)
       } else {
         renderPreviewDrawing()
       }
@@ -842,6 +872,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     canvasView.isUserInteractionEnabled = interactive
     previewDrawingView.isHidden = interactive
     if interactive {
+      canvasView.drawingGestureRecognizer.isEnabled = inkLoaded && !rejectFingerSequence
       previewDrawingView.image = nil
     }
   }
@@ -854,6 +885,9 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   }
 
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    if gestureRecognizer === edgePan {
+      return isInteractive && zoomEnabled && (fingerDrawing || scrollView.zoomScale > 1.01)
+    }
     if gestureRecognizer === dismissPan {
       guard isInteractive, scrollView.zoomScale <= 1.01 else { return false }
       let vel = dismissPan.velocity(in: self)
@@ -862,7 +896,70 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     return super.gestureRecognizerShouldBegin(gestureRecognizer)
   }
 
-  @objc private func handleSingleTap() { onTap([:]) }
+  @objc private func handleSingleTap() {
+    onTap(["x": Double(singleTap.location(in: self).x)])
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    gestureRecognizer === edgePan && (other === scrollView.panGestureRecognizer ||
+      other === scrollView.pinchGestureRecognizer)
+  }
+
+  @objc private func handleEdgePan(_ g: UIPanGestureRecognizer) {
+    let move = g.translation(in: self)
+    let room = max(0, scrollView.contentSize.width - scrollView.bounds.width)
+    switch g.state {
+    case .began:
+      dragZoom = scrollView.zoomScale
+      dragOrigin = min(room, max(0, scrollView.contentOffset.x + move.x))
+      dragPinched = scrollView.isZooming || (!fingerDrawing && dragZoom <= 1.01)
+    case .changed:
+      if scrollView.isZooming || abs(scrollView.zoomScale - dragZoom) > 0.035 {
+        dragPinched = true
+      }
+    case .ended:
+      guard !dragPinched, !scrollView.isZooming, abs(move.x) > abs(move.y) * 1.2 else { return }
+      let projected = dragOrigin - move.x
+      let extra = projected - min(room, max(0, projected))
+      guard abs(extra) > 60 else { return }
+      onEdgePage(["direction": extra > 0 ? 1 : -1, "pageKey": pageKey])
+    default: break
+    }
+  }
+
+  private func contactCountChanged(_ count: Int, pencil: Bool) {
+    pencilDown = pencil
+    guard fingerDrawing && !pencil else { return }
+    if count > 1 && !rejectFingerSequence {
+      // Cancel before the scroll view takes over. A partial erasure must roll back too.
+      rejectFingerSequence = true
+      let before = strokeStart ?? lastCanonicalDrawing
+      toolDown = false
+      strokeStart = nil
+      snapPending = false
+      line.reset()
+      canvasView.drawingGestureRecognizer.isEnabled = false
+      applyCanonicalDrawing(before)
+    } else if count == 0 && rejectFingerSequence {
+      rejectFingerSequence = false
+      canvasView.drawingGestureRecognizer.isEnabled = inkLoaded
+    }
+  }
+
+  @objc private func observeInk(_ g: UIGestureRecognizer) {
+    guard isInteractive, inkLoaded, !rejectFingerSequence else { return }
+    switch g.state {
+    case .began, .changed:
+      line.sample(g.location(in: canvasView), on: canvasView)
+    case .ended:
+      snapPending = snapPending || line.latched
+      line.reset()
+    case .cancelled, .failed:
+      line.reset()
+    default: break
+    }
+  }
   @objc private func handleLongPress(_ g: UILongPressGestureRecognizer) {
     if g.state == .began { onLongPress([:]) }
   }
@@ -900,22 +997,15 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     performRedo()
   }
 
-  func performUndo() {
-    guard isInteractive else { return }
-    if canvasView.undoManager?.canUndo == true {
-      canvasView.undoManager?.undo()
-      updateCachedCanonicalAndBroadcast()
-      scheduleSave()
-    }
-  }
+  func performUndo() { stepHistory(redo: false) }
+  func performRedo() { stepHistory(redo: true) }
 
-  func performRedo() {
-    guard isInteractive else { return }
-    if canvasView.undoManager?.canRedo == true {
-      canvasView.undoManager?.redo()
-      updateCachedCanonicalAndBroadcast()
-      scheduleSave()
-    }
+  private func stepHistory(redo: Bool) {
+    guard isInteractive, inkLoaded, !toolDown else { return }
+    finishStroke()
+    guard let target = PageInkHistory.shared.step(inkPage, from: lastCanonicalDrawing, redo: redo) else { return }
+    applyCanonicalDrawing(target)
+    publishDrawing()
   }
 
   func resetZoomScale() {
@@ -927,17 +1017,18 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   }
 
   func applySyncedDrawing(_ canonicalDrawing: PKDrawing) {
-    applyCanonicalDrawing(canonicalDrawing, clearUndo: true)
+    guard !toolDown else { return }
+    saveWorkItem?.cancel()
+    saveWorkItem = nil
+    applyCanonicalDrawing(canonicalDrawing)
   }
 
-  private func applyCanonicalDrawing(_ canonicalDrawing: PKDrawing, clearUndo: Bool) {
+  private func applyCanonicalDrawing(_ canonicalDrawing: PKDrawing) {
     lastCanonicalDrawing = canonicalDrawing
     if isInteractive {
       isLoadingDrawing = true
-      canvasView.drawing = PencilGeometry.rescale(canonicalDrawing, from: 1, to: drawingScale)
-      if clearUndo {
-        canvasView.undoManager?.removeAllActions()
-      }
+      displayedDrawing = PencilGeometry.rescale(canonicalDrawing, from: 1, to: drawingScale)
+      if canvasView.drawing != displayedDrawing { canvasView.drawing = displayedDrawing }
       isLoadingDrawing = false
     } else {
       renderPreviewDrawing()
@@ -955,23 +1046,23 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     previewDrawingView.image = scaled.image(from: targetBounds, scale: min(UIScreen.main.scale, 2.0))
   }
 
-  private func updateCachedCanonicalAndBroadcast() {
-    let canonical = PencilGeometry.rescale(canvasView.drawing, from: drawingScale, to: 1)
-    lastCanonicalDrawing = canonical
-    PencilNoteStore.shared.cacheDrawing(canonical, sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
-    PencilCanvasManager.shared.broadcastDrawing(canonical, from: self, sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+  private func publishDrawing() {
+    PencilNoteStore.shared.cacheDrawing(lastCanonicalDrawing, sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+    PencilCanvasManager.shared.broadcastDrawing(lastCanonicalDrawing, from: self, sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+    scheduleSave()
   }
 
   func clearCanvas() {
-    lastCanonicalDrawing = PKDrawing()
-    if isInteractive {
-      isLoadingDrawing = true
-      canvasView.drawing = PKDrawing()
-      canvasView.undoManager?.removeAllActions()
-      isLoadingDrawing = false
-    } else {
-      previewDrawingView.image = nil
-    }
+    saveWorkItem?.cancel()
+    saveWorkItem = nil
+    line.reset()
+    strokeStart = nil
+    snapPending = false
+    toolDown = false
+    inkLoaded = true
+    canvasView.drawingGestureRecognizer.isEnabled = !rejectFingerSequence
+    canvasView.undoManager?.removeAllActions()
+    applyCanonicalDrawing(PKDrawing())
   }
 
   func applyTool(_ tool: PKTool) { canvasView.tool = tool }
@@ -1070,7 +1161,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     if preFiltered || (nightMode != "dim" && nightMode != "invert") {
       imageView.image = image
     } else {
-      if imageView.image == nil { imageView.image = image }
+      // Keep the already tinted React placeholder visible until the filtered image arrives.
       applyNightFilterAsync(raw: image, forUrl: imageUrl, mode: nightMode)
     }
     layoutContent()
@@ -1144,11 +1235,9 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
 
       let newScale = PencilGeometry.scale(forCanvasWidth: targetSize.width)
       if abs(newScale - drawingScale) > 0.0001 {
-        isLoadingDrawing = true
-        canvasView.drawing = PencilGeometry.rescale(lastCanonicalDrawing, from: 1, to: newScale)
+        if !isLoadingDrawing && inkLoaded && toolDown { finishStroke() }
         drawingScale = newScale
-        canvasView.undoManager?.removeAllActions()
-        isLoadingDrawing = false
+        if isInteractive { applyCanonicalDrawing(lastCanonicalDrawing) }
       }
       if !isInteractive {
         renderPreviewDrawing()
@@ -1205,31 +1294,72 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   }
 
   private func loadSavedDrawing() {
-    let expectedSession = sessionKey
-    let expectedRole = roleId
-    let expectedPage = pageKey
-    let initial = PencilNoteStore.shared.loadDrawing(
-      sessionKey: expectedSession,
-      roleId: expectedRole,
-      pageKey: expectedPage
-    ) { [weak self] loadedDrawing in
-      guard let self else { return }
-      guard self.matches(sessionKey: expectedSession, roleId: expectedRole, pageKey: expectedPage) else { return }
-      self.applyCanonicalDrawing(loadedDrawing, clearUndo: true)
+    let identity = inkPage
+    canvasView.undoManager?.removeAllActions()
+    snapPending = false
+    strokeStart = nil
+    line.reset()
+    applyCanonicalDrawing(PKDrawing())
+    PencilNoteStore.shared.loadDrawing(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey) {
+      [weak self] drawing in
+      guard let self, self.inkPage == identity else { return }
+      self.applyCanonicalDrawing(drawing)
+      self.inkLoaded = true
+      self.canvasView.drawingGestureRecognizer.isEnabled = !self.rejectFingerSequence
     }
-    applyCanonicalDrawing(initial, clearUndo: true)
   }
 
   func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-    guard !isLoadingDrawing, isInteractive else { return }
-    PencilCanvasManager.shared.focus(self, showPicker: true)
-    onPencilTouch([:])
+    guard !isLoadingDrawing, isInteractive, inkLoaded, !rejectFingerSequence else { return }
+    if !toolDown && strokeStart != nil { finishStroke() }
+    toolDown = true
+    strokeStart = lastCanonicalDrawing
+    snapPending = false
+    if !fingerDrawing || pencilDown {
+      PencilCanvasManager.shared.focus(self, showPicker: true)
+      onPencilTouch([:])
+    } else {
+      PencilCanvasManager.shared.focus(self, showPicker: nextShowToolPicker)
+      onPencilTouch(["finger": true])
+    }
+  }
+
+  func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+    guard !rejectFingerSequence, toolDown else { return }
+    toolDown = false
+    snapPending = snapPending || line.latched
+    line.reset()
+    let identity = inkPage
+    // PencilKit can publish its final stroke after the end delegate callback.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.inkPage == identity, !self.toolDown, self.strokeStart != nil else { return }
+      self.finishStroke()
+    }
   }
 
   func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-    guard !isLoadingDrawing, isInteractive else { return }
-    updateCachedCanonicalAndBroadcast()
-    scheduleSave()
+    guard !isLoadingDrawing, isInteractive, inkLoaded, !rejectFingerSequence,
+          !toolDown, strokeStart != nil, canvasView.drawing != displayedDrawing else { return }
+    finishStroke()
+  }
+
+  private func finishStroke() {
+    guard isInteractive, inkLoaded, !rejectFingerSequence else { return }
+    toolDown = false
+    let before = strokeStart ?? lastCanonicalDrawing
+    let current = canvasView.drawing
+    guard current != displayedDrawing else { return }
+    let final = snapPending ? PencilLineHold.straightened(current, after: before.strokes.count) : current
+    strokeStart = nil
+    snapPending = false
+    line.reset()
+    PageInkHistory.shared.record(before, for: inkPage)
+    displayedDrawing = final
+    isLoadingDrawing = true
+    if final != current { canvasView.drawing = final }
+    isLoadingDrawing = false
+    lastCanonicalDrawing = PencilGeometry.rescale(final, from: drawingScale, to: 1)
+    publishDrawing()
   }
 
   private func scheduleSave() {
@@ -1237,10 +1367,8 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       self.saveWorkItem = nil
-      let canonical = PencilGeometry.rescale(self.canvasView.drawing, from: self.drawingScale, to: 1)
-      self.lastCanonicalDrawing = canonical
       PencilNoteStore.shared.saveDrawing(
-        canonical,
+        self.lastCanonicalDrawing,
         sessionKey: self.sessionKey, roleId: self.roleId, pageKey: self.pageKey
       )
     }
@@ -1278,7 +1406,36 @@ public class LocalDmPencilKitModule: Module {
       }
     }
     AsyncFunction("clearSession") { (keepSessionKey: String?) in
-      PencilNoteStore.shared.clearOtherSessions(keeping: keepSessionKey)
+      DispatchQueue.main.async {
+        PageInkHistory.shared.keep(session: keepSessionKey)
+        PencilNoteStore.shared.clearOtherSessions(keeping: keepSessionKey)
+      }
+    }
+    AsyncFunction("renderRolePdfPage") { (sessionKey: String, roleId: String, page: Int, source: String, promise: Promise) in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          let drawing = try PencilNoteStore.shared.drawingForPdf(sessionKey: sessionKey, roleId: roleId, page: page)
+          guard !drawing.strokes.isEmpty else { promise.resolve(source); return }
+          guard let data = Data(base64Encoded: source), let image = UIImage(data: data), image.size.width > 0 else {
+            promise.reject("PDF_PAGE_INVALID", "原稿图片无法解析")
+            return
+          }
+          let scale = PencilGeometry.scale(forCanvasWidth: image.size.width)
+          let bounds = CGRect(origin: .zero, size: image.size)
+          let canonical = CGRect(x: 0, y: 0, width: PencilGeometry.canonicalWidth, height: image.size.height / scale)
+          let format = UIGraphicsImageRendererFormat()
+          format.scale = 1
+          format.opaque = true
+          let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+          let result = renderer.jpegData(withCompressionQuality: 0.96) { context in
+            UIColor.white.setFill()
+            context.fill(bounds)
+            image.draw(in: bounds)
+            drawing.image(from: canonical, scale: scale).draw(in: bounds)
+          }
+          promise.resolve(result.base64EncodedString())
+        } catch { promise.reject("PDF_INK_FAILED", "读取本页批注失败") }
+      }
     }
     AsyncFunction("preloadImages") { (urls: [String], deviceHeader: String?, secretHeader: String?) in
       PencilImageCache.shared.preload(urls: urls, deviceHeader: deviceHeader, secretHeader: secretHeader)
@@ -1291,10 +1448,11 @@ public class LocalDmPencilKitModule: Module {
     }
 
     View(LocalDmPencilKitCanvasView.self) {
-      Events("onReady", "onZoomChanged", "onTap", "onLongPress", "onPencilTouch", "onDismissDragUpdate", "onDismissDragEnd")
+      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onDismissDragUpdate", "onDismissDragEnd")
 
-      Prop("sessionKey") { (view: LocalDmPencilKitCanvasView, v: String) in view.sessionKey = v }
-      Prop("roleId") { (view: LocalDmPencilKitCanvasView, v: String) in view.roleId = v }
+      Prop("sessionKey") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextSessionKey = v }
+      Prop("roleId") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextRoleId = v }
+      Prop("allowFingerDrawing") { (view: LocalDmPencilKitCanvasView, v: Bool?) in view.nextFingerDrawing = v ?? false }
       Prop("pageKey") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextPageKey = v }
       Prop("imageUrl") { (view: LocalDmPencilKitCanvasView, v: String?) in view.nextImageUrl = v ?? "" }
       Prop("placeholderUrl") { (view: LocalDmPencilKitCanvasView, v: String?) in view.nextPlaceholderUrl = v ?? "" }

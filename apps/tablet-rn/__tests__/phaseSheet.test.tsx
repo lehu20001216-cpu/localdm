@@ -356,7 +356,7 @@ function byTestId(id: string): HTMLElement {
   return el;
 }
 
-test('面板靠右宽420、上下右留20、圆角30实色无玻璃，横竖屏一致且支持点空白与右滑关闭', async () => {
+test('A4 面板靠右宽420、上下右留20、圆角30实色无玻璃，横竖屏一致且支持点空白与右滑关闭', async () => {
   const onClose = jest.fn();
   await act(async () => root.render(<PhaseSheet visible onClose={onClose} />));
 
@@ -406,7 +406,7 @@ test('去掉旧页签/四段进度条/百分比/第N段，全部环节一条竖�
   expect(mockScrollToCalls.at(-1)?.animated).toBe(true);
 });
 
-test('非管理员仅见环节线与自己的投票入口，无主按钮和底部四项', async () => {
+test('A4 非管理员仅见环节线与自己的投票入口，无主按钮和底部四项', async () => {
   mockApp.isAdmin = false;
   mockApp.ui.voteProgress = { canVote: true, roles: ['r1', 'r2', '弃票'], submittedCount: 1, requiredCount: 4 };
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));
@@ -419,7 +419,7 @@ test('非管理员仅见环节线与自己的投票入口，无主按钮和底�
   expect(byTestId('phase-vote-entry').textContent).toContain('去投票');
 });
 
-test('底部主按钮按住 800ms 执行且填充与亮线同步，提前松开取消且无二次确认', async () => {
+test('A4 底部主按钮按住 800ms 执行且填充与亮线同步，提前松开取消且无二次确认', async () => {
   installRafTimers();
   mockApp.isAdmin = true;
   await act(async () => root.render(<PhaseSheet visible onClose={jest.fn()} />));

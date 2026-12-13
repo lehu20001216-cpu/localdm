@@ -149,9 +149,9 @@ export function GlassModal({
             >
               <GlassSurface
                 borderRadius={SHAPE.sheet}
+                surfaceRole="modal"
                 style={[
                   styles.sheetGlass,
-                  { backgroundColor: designAlpha(palette.panel, 0.94) },
                   sheetRoundAll ? { borderBottomLeftRadius: SHAPE.sheet, borderBottomRightRadius: SHAPE.sheet } : null,
                   sheetHeight ? { flex: 1 } : null,
                 ]}
@@ -177,7 +177,8 @@ export function GlassModal({
           >
             <GlassSurface
               borderRadius={SHAPE.dialog}
-              style={[styles.dialogGlass, { backgroundColor: designAlpha(palette.panel, 0.94) }]}
+              surfaceRole="modal"
+              style={styles.dialogGlass}
             >
               <View style={styles.dialogInner}>{children}</View>
             </GlassSurface>

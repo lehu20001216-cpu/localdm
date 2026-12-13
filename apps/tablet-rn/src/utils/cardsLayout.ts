@@ -204,6 +204,111 @@ export function layoutJustifiedGridRows<T extends ClueCard>(
   return rows;
 }
 
+export interface GridGroupSection<T extends ClueCard = ClueCard> {
+  groupName: string;
+  visibleCount: number;
+  rows: JustifiedGridRow<T>[];
+}
+
+export interface GroupedGridOffsetMetrics {
+  topPadding: number;
+  headerHeight: number;
+  headerMarginBottom: number;
+  rowGap: number;
+  sectionGap: number;
+}
+
+/**
+ * 按真实分组顺序为网格总览分组排版：
+ * 各组独立调用 `layoutJustifiedGridRows`，不跨组混排，并过滤掉不可用卡片与空分组。
+ */
+export function layoutGroupedGridSections<T extends ClueCard>(
+  cards: readonly T[],
+  groupOrder: readonly string[],
+  containerWidth: number,
+  targetRowHeight: number,
+  gap: number,
+): GridGroupSection<T>[] {
+  if (containerWidth <= 0 || targetRowHeight <= 0 || cards.length === 0) {
+    return [];
+  }
+
+  const byGroup = new Map<string, T[]>();
+  for (const card of cards) {
+    if (!card.isAvailable) continue;
+    const list = byGroup.get(card.groupName) ?? [];
+    list.push(card);
+    byGroup.set(card.groupName, list);
+  }
+
+  const orderedNames: string[] = [];
+  const seen = new Set<string>();
+  for (const name of groupOrder) {
+    if (!seen.has(name) && byGroup.has(name)) {
+      seen.add(name);
+      orderedNames.push(name);
+    }
+  }
+  for (const name of byGroup.keys()) {
+    if (!seen.has(name)) {
+      seen.add(name);
+      orderedNames.push(name);
+    }
+  }
+
+  const sections: GridGroupSection<T>[] = [];
+  for (const groupName of orderedNames) {
+    const groupCards = byGroup.get(groupName);
+    if (!groupCards || groupCards.length === 0) continue;
+    const rows = layoutJustifiedGridRows(groupCards, containerWidth, targetRowHeight, gap);
+    if (rows.length === 0) continue;
+    sections.push({
+      groupName,
+      visibleCount: groupCards.length,
+      rows,
+    });
+  }
+  return sections;
+}
+
+/**
+ * 计算分组网格中每张卡片的垂直滚动定位点（计入分组标题、行间距与组间距）。
+ * 首行定位到该组标题顶部，其余行定位到对应行顶部。
+ */
+export function computeGroupedGridCardOffsets<T extends ClueCard>(
+  sections: readonly GridGroupSection<T>[],
+  metrics: GroupedGridOffsetMetrics,
+): Map<string, number> {
+  const offsets = new Map<string, number>();
+  let y = Math.max(0, metrics.topPadding);
+  const headerTotal = Math.max(0, metrics.headerHeight) + Math.max(0, metrics.headerMarginBottom);
+
+  for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+    const section = sections[sIdx]!;
+    const sectionTop = y;
+    let rowY = sectionTop + headerTotal;
+
+    for (let rIdx = 0; rIdx < section.rows.length; rIdx++) {
+      const row = section.rows[rIdx]!;
+      const targetOffset = rIdx === 0 ? sectionTop : rowY;
+      for (const item of row.items) {
+        offsets.set(item.card.cardId, targetOffset);
+      }
+      rowY += row.height;
+      if (rIdx < section.rows.length - 1) {
+        rowY += Math.max(0, metrics.rowGap);
+      }
+    }
+
+    y = rowY;
+    if (sIdx < sections.length - 1) {
+      y += Math.max(0, metrics.sectionGap);
+    }
+  }
+
+  return offsets;
+}
+
 /**
  * 格式化线索卡展示名称：「组名 卡名」，若卡名已含组名则只显示卡名。
  */
@@ -224,4 +329,30 @@ export function formatCardDisplayTitle(
 export function clueCardBorderRadius(cardWidth: number): number {
   if (!Number.isFinite(cardWidth) || cardWidth <= 0) return 6;
   return Math.max(4, Math.round(cardWidth * 0.08));
+}
+
+/**
+ * 选角页横屏非 released 状态下的角色卡尺寸：
+ * 按每行张数（最多 6 张）与可用宽度 clamp 到 [156, 196]，等比算高度，
+ * 并保证 cardRowTop + cardHeight 到底部认领条顶边至少留 40px（最低缩到 156）。
+ */
+export function computeLandscapeRoleCardSize(
+  winW: number,
+  winH: number,
+  roleCount: number,
+  cardRowTop = 220,
+  claimBarBottom = 40,
+  claimBarHeight = 96,
+): { cardWidth: number; cardHeight: number } {
+  const n = Math.max(1, Math.min(6, roleCount));
+  const rawW = (winW - 48 - (n - 1) * 22) / n;
+  let cardWidth = Math.max(156, Math.min(196, Math.floor(rawW)));
+  let cardHeight = Math.round(cardWidth * (232 / 156));
+  const maxCardHeight = winH - claimBarBottom - claimBarHeight - cardRowTop - 40;
+  if (cardHeight > maxCardHeight) {
+    const shrunkW = Math.floor(maxCardHeight * (156 / 232));
+    cardWidth = Math.max(156, Math.min(cardWidth, shrunkW));
+    cardHeight = Math.round(cardWidth * (232 / 156));
+  }
+  return { cardWidth, cardHeight };
 }

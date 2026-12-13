@@ -11,6 +11,7 @@
  * 等待页三环 1.3–4s→18–26s），本轮按原值恢复，并逐条写明为什么设计稿不该管它。
  * `noHandMotion.test.ts` 只放行这一段里的具名键，段外出现数字字面量仍然失败。
  */
+import { Easing } from 'react-native-reanimated';
 import { easing, timing } from './designEasing';
 
 export const APP_MOTION = {
@@ -74,6 +75,22 @@ export const APP_MOTION = {
   ambientRingMid: { duration: 2660, easing: easing('common.ambientDrift2') },
   /** 等待页三环：最长错拍延迟。依据：同上。 */
   ambientRingSlow: { duration: 4000, easing: easing('common.ambientDrift3') },
+  /** 依据：用户 2026-12-12 批准的线索页设计稿。原位飞出及收回。 */
+  clueFlight: {duration: 340, easing: Easing.bezier(.2, .8, .2, 1)},
+  /** 依据：用户 2026-12-12 批准的线索页设计稿。组名渐进与全亮。 */
+  clueFill: {duration: 1300, easing: Easing.bezier(.3, .6, .2, 1)},
+  clueFlash: {duration: 900, easing: easing('common.inOut300')},
+  /** 依据：用户 2026-12-12 批准的线索页设计稿。接手指速度；静止回中与低通滤波。 */
+  clueDeck: {stiffness: 95, damping: 19, mass: 1},
+  clueTilt: {follow: .12, center: .008, maxX: 7, maxY: 4.5},
+  /** 依据：用户 2026-12-12 批准的线索页设计稿。保留原单面卡限时翻看。 */
+  cluePeek: {hold: 420, reveal: 1500, tap: 260},
+  /** 依据：用户批准的入座设计。按住未满松手时灌光回退时长。 */
+  seatHoldCancel: {duration: 180},
+  /** 依据：用户批准的入座设计。认领确认与全桌齐席的闪光时长。 */
+  seatConfirmFlash: {duration: 900},
+  /** 依据：用户批准的入座设计。认领请求结束后的进度复位时长。 */
+  seatClaimReset: {duration: 175},
   // END APPROVED-EXCEPTIONS
 } as const;
 

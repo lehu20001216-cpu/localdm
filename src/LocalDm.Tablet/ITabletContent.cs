@@ -12,6 +12,8 @@ public interface ITabletContent
 {
     /// <summary>剧本名，显示在阅读器顶部。</summary>
     string StoryTitle { get; }
+    string? StoryId => null;
+    string? GameId => null;
 
     /// <summary>仅当组织者确认可公开时才返回的剧本简介；未确认时始终为 null。</summary>
     string? PublicSynopsis => null;
@@ -111,6 +113,20 @@ public interface ITabletContent
     {
         bytes = [];
         contentType = "application/octet-stream";
+        return false;
+    }
+
+    /// <summary>
+    /// 该角色可离线下载的阅读资源（角色本、手册、真相原稿页）。只给这个角色自己的页，
+    /// 别的角色的角色本一条都不能出现；揭秘门槛拦住的页同样不列。
+    /// 默认空：合成探针不参与离线清单。
+    /// </summary>
+    IReadOnlyList<TabletReaderManifestItem> GetReaderManifestItems(string roleId) => [];
+
+    /// <summary>线索卡图片的原件哈希（不读取、不缩放），供离线清单算版本；不知道时返回 false。</summary>
+    bool TryGetCardContentHash(string cardId, TabletCardSide side, out string contentHash)
+    {
+        contentHash = string.Empty;
         return false;
     }
 }

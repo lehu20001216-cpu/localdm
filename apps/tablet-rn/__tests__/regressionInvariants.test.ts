@@ -281,6 +281,8 @@ describe('平板端防退化机械守卫', () => {
   it('守卫 1：线索卡缩略条与选卡列表禁止使用虚拟化卸载组件，且全量预下载授权完整', () => {
     const targets = [
       'screens/CardsScreen.tsx',
+      'screens/CardStage.tsx',
+      'screens/CardScene.tsx',
       'components/ClueAttachmentControl.tsx',
       'screens/LobbyScreen.tsx',
     ];
@@ -408,7 +410,7 @@ describe('平板端防退化机械守卫', () => {
   });
 
   it('守卫 5：线索网格必须使用缩略图分级入口且图片组件统一开启 memory-disk、transition={0} 与 recyclingKey', () => {
-    const cardsScreen = readRel('screens/CardsScreen.tsx');
+    const cardsScreen = readRel('screens/CardStage.tsx');
     expect(cardsScreen).toContain('cardThumbImageSource');
     const gridCellStart = cardsScreen.indexOf('const GridCardCell');
     expect(gridCellStart).toBeGreaterThan(-1);

@@ -12,7 +12,7 @@ import Animated, {
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { GlassSurface } from '../components/GlassSurface';
 import { useAppState } from '../data/AppStateContext';
-import { bookPair, type BookStageMetrics, computeBookStage } from '../data/bookLayout';
+import { bookPairWithCover, type BookStageMetrics, computeBookStage } from '../data/bookLayout';
 import { useTheme } from '../theme/ThemeContext';
 import { MOTION } from '../theme/tokens';
 import { BookDotBarVisual, BookPageFace, BookStacksAndSpine } from './BookView';
@@ -55,7 +55,7 @@ function MorphPage({
   const wallW = centerWidth * wallScale;
   const wallH = centerHeight * wallScale;
   const wallLeft = width / 2 + delta * sideOffset - wallW / 2;
-  const wallTop = height / 2 - (width < 900 ? 30 : 24) - wallH / 2;
+  const wallTop = height / 2 - (width < height ? 30 : 24) - wallH / 2;
 
   const isLeft = pageNum === pair.left;
   const isRight = pageNum === pair.right;
@@ -133,6 +133,8 @@ export function BookTransition({
   opened,
   isRole,
   kind,
+  hasCover = false,
+  showingCover = false,
   width,
   height,
   centerWidth,
@@ -147,6 +149,8 @@ export function BookTransition({
   opened: number;
   isRole: boolean;
   kind: 'role' | 'handbook' | 'truth';
+  hasCover?: boolean;
+  showingCover?: boolean;
   width: number;
   height: number;
   centerWidth: number;
@@ -159,7 +163,10 @@ export function BookTransition({
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const closeTop = Math.max(36, insets.top > 0 ? insets.top : 36);
   const metrics = computeBookStage(width, height, insets.top);
-  const pair = bookPair(page, count);
+  const effectiveHasCover = Boolean(isRole && hasCover);
+  const effectivePage = effectiveHasCover && showingCover ? 0 : page;
+  const minMorphPage = effectiveHasCover ? 0 : 1;
+  const pair = bookPairWithCover(effectivePage, count, effectiveHasCover);
 
   const internalProgress = useSharedValue(entering ? 0 : 1);
   const activeProgress = externalProgress ?? internalProgress;
@@ -194,7 +201,7 @@ export function BookTransition({
     transform: [{ translateY: interpolate(activeProgress.value, [0.82, 1], [-10, 0], Extrapolation.CLAMP) }],
   }));
 
-  const pagesToMorph = [page - 1, page, page + 1].filter((n) => n >= 1 && n <= count);
+  const pagesToMorph = [effectivePage - 1, effectivePage, effectivePage + 1].filter((n) => n >= minMorphPage && n <= count);
 
   return (
     <View style={[styles.stage, { width, height }]} pointerEvents="none">
@@ -212,6 +219,7 @@ export function BookTransition({
           pageCount={count}
           opened={opened}
           isRole={isRole}
+          hasCover={effectiveHasCover}
           spineProgress={activeProgress}
         />
       </Animated.View>
@@ -221,7 +229,7 @@ export function BookTransition({
         <MorphPage
           key={n}
           pageNum={n}
-          current={page}
+          current={effectivePage}
           pair={pair}
           opened={opened}
           isRole={isRole}
@@ -252,10 +260,11 @@ export function BookTransition({
       >
         <BookDotBarVisual
           metrics={metrics}
-          page={page}
+          page={effectivePage}
           pageCount={count}
           opened={opened}
           isRole={isRole}
+          hasCover={effectiveHasCover}
           palette={palette}
         />
       </Animated.View>

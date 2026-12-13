@@ -1,0 +1,66 @@
+import { useEffect, useRef, useState } from 'react'
+import type { PcSeat } from './pc-shell-contract'
+import './styles/arrival.css'
+
+export function seatImages(seats: readonly PcSeat[], failed = false): (string | undefined)[] {
+  const framed = !failed && seats.length > 0 && seats.every(s => s.image && /^[0-9a-f]{64}$/.test(s.image))
+  // 无真人头像时整本统一用名字底板（以后加动物头像时在此按序位提供）
+  return seats.map(s => framed ? '/seat-image/' + s.image : undefined)
+}
+
+export function SeatArc({ seats, reducedMotion, active }: {
+  seats: readonly PcSeat[]
+  reducedMotion: boolean
+  active: boolean
+}) {
+  const signature = JSON.stringify(seats.map(s => [s.roleId, s.image]))
+  const occupied = seats.filter(s => s.joined).length
+  const full = !!seats.length && occupied === seats.length
+  const last = useRef({ signature, full, active })
+  const [lit, setLit] = useState(false)
+  const [failed, setFailed] = useState('')
+  const portraits = seatImages(seats, failed === signature)
+  const rows = seats.length > 6 ? Math.ceil(seats.length / 6) : 1
+  const perRow = Math.ceil(seats.length / rows)
+  useEffect(() => {
+    const previous = last.current
+    last.current = { signature, full, active }
+    if (!active || !previous.active || reducedMotion || previous.signature !== signature || previous.full ||
+        !full || document.hidden) { setLit(false); return }
+    setLit(true)
+    const timer = window.setTimeout(() => setLit(false), 900)
+    return () => window.clearTimeout(timer)
+  }, [signature, full, reducedMotion, active])
+  return <div className={'arrival' + (rows > 1 ? ' multiline' : '') + (lit ? ' gleam' : '')}
+    data-still={reducedMotion || !active} aria-label={'已入座 ' + occupied + ' 人，共 ' + seats.length + ' 个座位'} role="img">
+    {Array.from({ length: rows }, (_, row) => {
+      const first = row * perRow
+      const group = seats.slice(first, first + perRow)
+      const n = group.length
+      const point = (i: number) => ({
+        x: (i + .5) * 100 / n,
+        y: n < 3 ? 0 : 1 - Math.pow(2 * i / (n - 1) - 1, 2),
+      })
+      return <div key={row} className="arrival-row" style={{gridTemplateColumns:'repeat(' + Math.max(1,n) + ', minmax(0, 1fr))'}}>
+        <svg className="arrival-track" aria-hidden="true" viewBox="0 0 100 1" preserveAspectRatio="none">
+          {group.slice(0,-1).map((s, i) => {
+            const a = point(i), b = point(i+1)
+            const c = point(i+.5)
+            return <path key={s.roleId} className={s.joined ? 'powered' : ''}
+              vectorEffect="non-scaling-stroke" d={['M',a.x,a.y,'Q',c.x,2*c.y-(a.y+b.y)/2,b.x,b.y].join(' ')}/>
+          })}
+        </svg>
+        {group.map((s, i) => <div key={s.roleId} data-state={s.joined ? 'lit' : s.holding ? 'charging' : 'unlit'}
+          className="arrival-guest" style={{paddingTop:'calc(var(--rise) * ' + point(i).y + ')'}}
+          aria-label={s.name + '，' + (s.joined ? '已入座' : s.holding ? '正在按住' : '等待入座')}>
+          <div className="arrival-rim">
+            {portraits[first+i] ? <img alt="" src={portraits[first+i]}
+              onError={s.image ? () => setFailed(signature) : undefined}/> : <span title={s.name}>{s.name}</span>}
+          </div>
+          <div className="arrival-name" title={s.name}>{s.name}</div>
+        </div>)}
+      </div>
+    })}
+    {seats.length > 0 && <div role="status" className="arrival-count">{full ? '人齐了' : occupied + ' 人已入座'}</div>}
+  </div>
+}

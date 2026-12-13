@@ -110,7 +110,7 @@ describe('投票、手册与举手队列', () => {
     state.dispose();
   });
 
-  test('手册与真相随时可切换、无锁', async () => {
+  test('V1 手册与真相随时可切换、无锁', async () => {
     const state = new AppState();
     state.loadFixtures();
     expect(state.handbookPageCount).toBe(12);

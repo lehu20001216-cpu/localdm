@@ -20,7 +20,7 @@ public sealed record PcAudioResponse(int StatusCode, string ReasonPhrase, byte[]
 /// 也不给外部留第二个监听口。两种内容：
 /// - <c>/audio/recording/{id}</c>：这一局里玩家说出口的原声（平板与电脑共用一份缓存）；
 /// - <c>/audio/dictation/{id}</c>：刚录好、还没发出去的那一段（只在输入栏上方试听）。
-/// 其它路径一律不认，交给固定资源映射或 403。
+/// 其它路径一律不认，交给打包资源或 403。
 /// </summary>
 public static class PcAudioResource
 {

@@ -12,6 +12,9 @@ jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }))
 jest.mock('../src/components/useKeyboardInset', () => ({
   useKeyboardInset: () => ({ value: 0 }),
 }));
+jest.mock('expo-crypto', () => ({}));
+jest.mock('expo-file-system', () => ({}));
+jest.mock('expo-image-picker', () => ({}));
 jest.mock('expo-camera', () => ({
   CameraView: () => null,
   useCameraPermissions: () => [{ granted: false, canAskAgain: false }, jest.fn(async () => ({ granted: false, canAskAgain: false }))],

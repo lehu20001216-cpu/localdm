@@ -20,6 +20,8 @@ export function NightFilterImage({
   transition: _transition = 0,
   cachePolicy: _cachePolicy = 'memory-disk',
   recyclingKey,
+  onDisplay,
+  onError,
   style,
 }: {
   source: ExpoImageSource | null;
@@ -30,6 +32,8 @@ export function NightFilterImage({
   transition?: 0;
   cachePolicy?: 'memory-disk';
   recyclingKey?: string;
+  onDisplay?: () => void;
+  onError?: () => void;
   style?: StyleProp<ViewStyle>;
 }) {
   if (!source) return null;
@@ -73,6 +77,8 @@ export function NightFilterImage({
         transition={0}
         cachePolicy="memory-disk"
         recyclingKey={resolvedRecyclingKey}
+        onDisplay={onDisplay}
+        onError={onError}
         style={[StyleSheet.absoluteFill, webFilterStyle as never]}
       />
       {paperTone === 'eye' && !skipEyeFilter ? (

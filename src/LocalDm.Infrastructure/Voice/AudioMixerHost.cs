@@ -15,6 +15,7 @@ public sealed class AudioMixerHost : IDisposable
     private readonly bool _openOutputDevice;
     private readonly Func<WaveOut> _outputDeviceFactory;
     private readonly MutedSampleProvider _mutedBgm;
+    private readonly MutedSampleProvider _pausedTts;
     private readonly MixingSampleProvider _backgroundBus;
     private readonly DuckingGainSampleProvider _duckedBackground;
     private readonly MixingSampleProvider _output;
@@ -29,13 +30,14 @@ public sealed class AudioMixerHost : IDisposable
         _mutedBgm = new MutedSampleProvider(BgmBus);
         SfxBus = new MixingSampleProvider(format) { ReadFully = true };
         TtsBus = new MixingSampleProvider(format) { ReadFully = true };
+        _pausedTts = new MutedSampleProvider(TtsBus);
         _backgroundBus = new MixingSampleProvider(format) { ReadFully = true };
         _backgroundBus.AddMixerInput(_mutedBgm);
         _backgroundBus.AddMixerInput(SfxBus);
         _duckedBackground = new DuckingGainSampleProvider(_backgroundBus);
         _output = new MixingSampleProvider(format) { ReadFully = true };
         _output.AddMixerInput(_duckedBackground);
-        _output.AddMixerInput(TtsBus);
+        _output.AddMixerInput(_pausedTts);
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
     }
 
@@ -57,6 +59,12 @@ public sealed class AudioMixerHost : IDisposable
     {
         get => _mutedBgm.IsPaused;
         set => _mutedBgm.IsPaused = value;
+    }
+
+    public bool IsTtsPaused
+    {
+        get => _pausedTts.IsPaused;
+        set => _pausedTts.IsPaused = value;
     }
 
     public int BgmVolume

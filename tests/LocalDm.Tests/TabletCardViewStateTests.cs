@@ -242,7 +242,7 @@ public sealed class TabletCardViewStateTests : IDisposable
     }
 
     [Fact]
-    public async Task Shared_card_seen_syncs_across_devices_without_syncing_flip_direction()
+    public async Task C2_Shared_card_seen_syncs_across_devices_without_syncing_flip_direction()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = TempDir();

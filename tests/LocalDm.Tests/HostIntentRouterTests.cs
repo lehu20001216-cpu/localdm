@@ -69,6 +69,9 @@ public sealed class HostIntentRouterTests
 
     [Theory]
     [InlineData("给个提示")]
+    [InlineData("给我多点提示")]
+    [InlineData("还有什么别的提示能给吗")]
+    [InlineData("没头绪")]
     [InlineData("给点提示吧")]
     [InlineData("要提示")]
     [InlineData("来一条提示")]

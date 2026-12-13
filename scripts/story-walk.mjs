@@ -304,7 +304,7 @@ async function walk() {
       if (phase.AudioCues?.some((x) => x.Kind === 'spoiler') && !(await pc.getByText('播放本幕音频').count())) fail('电脑', `${phase.Title}：没有播放音频的按钮`);
       await everyPage(land, label); await everyPage(port, label);
       if (phase.IsVotePhase) {
-        await land.tap('查看环节', { wait: 1500 }); await land.tap('匿名投票', { wait: 1500 }); await land.shot(`${label}-投票`); await land.page.keyboard.press('Escape'); await land.touch(land.view.width / 2, land.view.height - 6);
+        await land.tap('查看环节', { wait: 1500 }); await land.tap('去投票', { wait: 1500 }); await land.shot(`${label}-投票`); await land.page.keyboard.press('Escape'); await land.touch(land.view.width / 2, land.view.height - 6);
         for (let n = 0; n < roles.length; n++) {
           const u = await api('ui', undefined, n);
           const v = await api('vote', { targetRoleId: roles[(n + 1) % roles.length].roleId, operationId: randomUUID(), sessionId: u.sessionId, contentGeneration: u.contentGeneration, phaseId: u.phaseId, expectedRevision: u.revision }, n);

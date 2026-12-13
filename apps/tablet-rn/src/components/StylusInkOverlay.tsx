@@ -1,135 +1,173 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 
-const STYLUS_POINTER_TYPE =
-  (PointerType as unknown as { STYLUS?: number } | undefined)?.STYLUS ?? 1;
+const STYLUS_POINTER_TYPE = PointerType?.STYLUS ?? 1;
+const TOUCH_POINTER_TYPE = PointerType?.TOUCH ?? 0;
+const HOLD_MS = 450;
+const HOLD_SLOP = 4;
+const MIN_LINE_LENGTH = 16;
 
 export interface StylusInkOverlayProps {
   testID?: string;
-  /** 是否在 Web 端允许鼠标绘图（原生端始终只认 Apple Pencil / Stylus） */
   allowWebMouse?: boolean;
+  allowFingerDrawing?: boolean;
+  simultaneousWith?: ReturnType<typeof Gesture.Simultaneous>;
   onStrokeStart: (x: number, y: number) => void;
   onStrokeMove: (x: number, y: number) => void;
-  onStrokeEnd: () => void;
+  onStrokeEnd: (straighten?: boolean) => void;
+  onStrokeHold?: () => void;
+  onStrokeCancel?: () => void;
+  children?: React.ReactNode;
 }
 
-/**
- * 共用触控笔（Apple Pencil / Stylus）手写覆盖层：
- * - iOS / Android 上仅响应 STYLUS，手指触摸立即 fail，绝不阻断翻页/缩放；
- * - 笔一落即 activate，轻点一下也会触发 start + end 留下单点；
- * - Web 端仅在 allowWebMouse=true 时响应鼠标。
- */
-export function StylusInkOverlay({
-  testID,
-  allowWebMouse = false,
-  onStrokeStart,
-  onStrokeMove,
-  onStrokeEnd,
-}: StylusInkOverlayProps) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const viewRef = useRef<any>(null);
-  const startRef = useRef(onStrokeStart);
-  const moveRef = useRef(onStrokeMove);
-  const endRef = useRef(onStrokeEnd);
-  startRef.current = onStrokeStart;
-  moveRef.current = onStrokeMove;
-  endRef.current = onStrokeEnd;
+type ActiveStroke = {
+  startX: number;
+  startY: number;
+  anchorX: number;
+  anchorY: number;
+  straight: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+};
 
-  const activeRef = useRef(false);
+/** Stylus by default. The fullscreen reader can opt into single-finger ink. */
+export function StylusInkOverlay(props: StylusInkOverlayProps) {
+  const { testID, allowWebMouse = false, allowFingerDrawing = false, simultaneousWith, children } = props;
+  const callbacks = useRef(props);
+  callbacks.current = props;
+  const active = useRef<ActiveStroke | null>(null);
+  const mounted = useRef(true);
+  const webPointers = useRef(new Set<number>());
 
-  const handleStart = (x: number, y: number) => {
-    activeRef.current = true;
-    startRef.current(x, y);
+  const finish = (cancel = false) => {
+    const stroke = active.current;
+    if (!stroke) return;
+    active.current = null;
+    clearTimeout(stroke.timer);
+    if (cancel) callbacks.current.onStrokeCancel?.();
+    else callbacks.current.onStrokeEnd(stroke.straight);
   };
 
-  const handleMove = (x: number, y: number) => {
-    if (!activeRef.current) return;
-    moveRef.current(x, y);
-  };
-
-  const handleEnd = () => {
-    if (!activeRef.current) return;
-    activeRef.current = false;
-    endRef.current();
-  };
-
-  const stylusPan = useMemo(
-    () =>
-      Gesture.Pan()
-        .minDistance(0)
-        .onTouchesDown((e, stateManager) => {
-          'worklet';
-          const touch = e.allTouches[0] as unknown as { pointerType?: number } | undefined;
-          const ptrType = touch?.pointerType ?? (e as unknown as { pointerType?: number }).pointerType;
-          if (ptrType !== STYLUS_POINTER_TYPE) {
-            stateManager.fail();
-            return;
-          }
-          stateManager.activate();
-        })
-        .onStart((e) => {
-          'worklet';
-          runOnJS(handleStart)(e.x, e.y);
-        })
-        .onUpdate((e) => {
-          'worklet';
-          runOnJS(handleMove)(e.x, e.y);
-        })
-        .onFinalize(() => {
-          'worklet';
-          runOnJS(handleEnd)();
-        }),
-    // refs keep callbacks fresh
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      webPointers.current.clear();
+      finish(true);
+    };
+    // Handlers read current props via refs; cancel only on mode change or unmount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  }, [allowFingerDrawing]);
+
+  const start = (x: number, y: number) => {
+    if (!mounted.current) return;
+    finish(true);
+    active.current = { startX: x, startY: y, anchorX: x, anchorY: y, straight: false };
+    callbacks.current.onStrokeStart(x, y);
+  };
+
+  const move = (x: number, y: number) => {
+    const stroke = active.current;
+    if (!stroke) return;
+    callbacks.current.onStrokeMove(x, y);
+    if (stroke.straight) return;
+    if (Math.hypot(x - stroke.startX, y - stroke.startY) < MIN_LINE_LENGTH) {
+      clearTimeout(stroke.timer);
+      stroke.timer = undefined;
+      return;
+    }
+    // Measure against the beginning of a pause, not the preceding sample:
+    // slow continuous movement must not be mistaken for resting the pen.
+    if (stroke.timer !== undefined && Math.hypot(x - stroke.anchorX, y - stroke.anchorY) <= HOLD_SLOP) return;
+    clearTimeout(stroke.timer);
+    stroke.anchorX = x;
+    stroke.anchorY = y;
+    stroke.timer = setTimeout(() => {
+      if (active.current !== stroke) return;
+      stroke.straight = true;
+      callbacks.current.onStrokeHold?.();
+    }, HOLD_MS);
+  };
+
+  const stylusPan = useMemo(() => {
+    const pan = Gesture.Pan()
+      .minDistance(0)
+      .onTouchesDown((e, manager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        const multiple = (e.numberOfTouches ?? e.allTouches?.length ?? 0) > 1;
+        if (multiple || (type !== STYLUS_POINTER_TYPE && !(allowFingerDrawing && type === TOUCH_POINTER_TYPE))) {
+          if (multiple) runOnJS(finish)(true);
+          manager.fail();
+          return;
+        }
+        manager.activate();
+      })
+      .onStart((e) => {
+        'worklet';
+        if (e.numberOfPointers > 1 || (e.pointerType != null && e.pointerType !== STYLUS_POINTER_TYPE &&
+            !(allowFingerDrawing && e.pointerType === TOUCH_POINTER_TYPE))) return;
+        runOnJS(start)(e.x, e.y);
+      })
+      .onUpdate((e) => {
+        'worklet';
+        if (e.numberOfPointers > 1) runOnJS(finish)(true);
+        else runOnJS(move)(e.x, e.y);
+      })
+      .onFinalize((_, success) => {
+        'worklet';
+        runOnJS(finish)(success === false);
+      });
+    pan.maxPointers?.(1);
+    // The parent must still see the initial contact of a pinch, drag or tap.
+    if (allowFingerDrawing && simultaneousWith?.toGestureArray) {
+      pan.simultaneousWithExternalGesture(...simultaneousWith.toGestureArray());
+    }
+    return pan;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowFingerDrawing, simultaneousWith]);
 
   if (Platform.OS === 'web') {
-    if (!allowWebMouse) return null;
-    const resolveWebPoint = (evt: {
-      nativeEvent?: { locationX?: number; locationY?: number; pageX?: number; pageY?: number };
-    }) => {
-      const ne = evt?.nativeEvent;
-      if (typeof ne?.pageX === 'number' && typeof ne?.pageY === 'number') {
-        const el = viewRef.current as unknown as {
-          getBoundingClientRect?: () => { left: number; top: number };
-        } | null;
-        const r = el?.getBoundingClientRect?.();
-        if (r) {
-          return { x: ne.pageX - r.left, y: ne.pageY - r.top };
-        }
-      }
-      return { x: ne?.locationX ?? 0, y: ne?.locationY ?? 0 };
-    };
+    if (!allowWebMouse && !allowFingerDrawing) return children ? <>{children}</> : null;
+    // DOM pointer events preserve the device kind; the web responder emulates
+    // touches for the mouse, so it cannot enforce the pen-only default.
     return (
       <View
-        ref={viewRef}
         testID={testID}
         pointerEvents="auto"
-        onStartShouldSetResponder={() => true}
-        onMoveShouldSetResponder={() => true}
-        onResponderTerminationRequest={() => false}
-        onResponderGrant={(e) => {
-          const pt = resolveWebPoint(e);
-          handleStart(pt.x, pt.y);
+        onPointerDown={(e) => {
+          const { pointerId, pointerType, offsetX, offsetY } = e.nativeEvent;
+          if (pointerType !== 'pen' && !(allowWebMouse && pointerType === 'mouse') &&
+              !(allowFingerDrawing && pointerType === 'touch')) return;
+          const el = e.currentTarget as unknown as { setPointerCapture?: (id: number) => void };
+          el.setPointerCapture?.(pointerId);
+          webPointers.current.add(pointerId);
+          if (webPointers.current.size > 1) finish(true);
+          else start(offsetX, offsetY);
         }}
-        onResponderMove={(e) => {
-          const pt = resolveWebPoint(e);
-          handleMove(pt.x, pt.y);
+        onPointerMove={({ nativeEvent: e }) => {
+          if (webPointers.current.has(e.pointerId)) move(e.offsetX, e.offsetY);
         }}
-        onResponderRelease={() => {
-          handleEnd();
+        onPointerUp={({ nativeEvent: e }) => {
+          if (webPointers.current.delete(e.pointerId)) finish();
+        }}
+        onPointerCancel={({ nativeEvent: e }) => {
+          if (webPointers.current.delete(e.pointerId)) finish(true);
         }}
         style={StyleSheet.absoluteFill}
-      />
+      >
+        {children}
+      </View>
     );
   }
 
   return (
     <GestureDetector gesture={stylusPan}>
-      <View ref={viewRef} testID={testID} pointerEvents="box-none" style={StyleSheet.absoluteFill} />
+      <View testID={testID} pointerEvents="auto" style={StyleSheet.absoluteFill}>
+        {children}
+      </View>
     </GestureDetector>
   );
 }

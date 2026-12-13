@@ -174,7 +174,6 @@ export type CardInspectSource = 'chat' | 'whisper' | 'cards';
 
 export interface SayRequestPayload {
   text: string;
-  speakerMode?: 'all';
   sessionId?: string;
   generation?: number;
   roleId?: string;
@@ -196,11 +195,20 @@ export interface WhisperRequestPayload {
   sessionId: string;
   generation: number;
   roleId: string;
+  requestId?: string;
   attachedCardId?: string;
   attachedCardIds?: string[];
 }
 
+export interface ReplayRequestPayload {
+  sessionId: string;
+  generation: number;
+  roleId: string;
+  messageId: string;
+}
+
 export interface CardInspectContext {
+  firstSeenAt?: string;
   claimEpoch?: number;
   sessionId?: string;
   generation?: number;
@@ -441,6 +449,36 @@ export class TabletApi implements TabletSubmissionClient {
 
   async whisper(payload: WhisperRequestPayload): Promise<HttpResponseLike> {
     return this.post('/tablet/whisper', payload);
+  }
+
+  async pauseSpeaking(): Promise<HttpResponseLike> {
+    return this.post('/tablet/say/pause');
+  }
+
+  async resumeSpeaking(): Promise<HttpResponseLike> {
+    return this.post('/tablet/say/resume');
+  }
+
+  async replayMessage(payload: ReplayRequestPayload): Promise<HttpResponseLike> {
+    return this.post('/tablet/say/replay', payload);
+  }
+
+  async setAvatarBuiltin(kind: 'default' | 'codex' | 'role' | 'mbti', roleId?: string, id?: string): Promise<HttpResponseLike> {
+    const query = new URLSearchParams({ kind });
+    if (kind === 'role' && roleId) {
+      query.set('roleId', roleId);
+    } else if (kind === 'mbti' && id) {
+      query.set('id', id);
+    }
+    return this.post(`/tablet/avatar?${query.toString()}`);
+  }
+
+  async uploadAvatarPhoto(bytes: Uint8Array, contentType = 'image/jpeg'): Promise<HttpResponseLike> {
+    return this.request('POST', '/tablet/avatar', {
+      headers: { 'content-type': contentType },
+      body: bytes,
+      timeoutMs: 30000,
+    });
   }
 
   async readSubmissions(): Promise<{ status: number; body: TabletSubmissionsSnapshot | null }> {

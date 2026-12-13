@@ -288,9 +288,9 @@
   stroke: color-mix(in srgb, var(--ink) 28%, transparent);
 }
 .p3-round-table-label {
-  fill: var(--ink3);
-  font: 400 10.5px "Noto Sans SC", sans-serif;
-  letter-spacing: .06em;
+  fill: var(--ink2);
+  font: 400 var(--fs-12) "Noto Sans SC", sans-serif;
+  letter-spacing: .04em;
 }
 .p3-round-table-count {
   fill: var(--ink);
@@ -299,9 +299,9 @@
   text-anchor: middle;
 }
 .p3-round-table-sub {
-  fill: var(--ink3);
-  font: 400 9px "Noto Sans SC", sans-serif;
-  letter-spacing: .32em;
+  fill: var(--ink2);
+  font: 400 var(--fs-12) "Noto Sans SC", sans-serif;
+  letter-spacing: .16em;
   text-anchor: middle;
 }
 .p3-round-table-rim {
@@ -351,9 +351,9 @@
   --narration-fs: var(--fs-20);
 }
 .fy-drawer {
-  right: 20px;
+  right: var(--fy-drawer-right, 20px);
   top: 64px;
-  width: clamp(240px, 20vw, 288px);
+  width: var(--fy-drawer-width, clamp(276px, 22vw, 316px));
   max-height: calc(100% - 162px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -427,7 +427,7 @@
 /* 设计稿 #sB .st.sent{color:var(--ink3)}：已发是纯文字，不套灰底胶囊。 */
 .fy-drawer .fy-clue:not(.go) em {
   background: transparent;
-  color: var(--ink3);
+  color: var(--ink2);
 }
 .fy-drawer .ui-button.button-primary:not(.fy-vote-submit-row > button) {
   width: 100%;
@@ -811,18 +811,8 @@
 .dg-host.fy-host.is-reveal .fy-stage-wrap {
   padding-bottom: 110px;
 }
-.dg-host.fy-host.has-drawer:not(.has-log):not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap {
-  padding-right: 280px;
-}
-.dg-host.fy-host.has-drawer.has-countdown:not(.has-log):not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap {
-  padding-right: clamp(296px, 24vw, 328px);
-}
-.dg-host.fy-host.has-drawer.has-speaker-queue:not(.has-log):not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap {
-  padding-right: 356px;
-}
-.dg-host.fy-host.has-drawer.has-private-progress:not(.has-log):not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap,
-.dg-host.fy-host.has-drawer.has-private-audio:not(.has-log):not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap {
-  padding-right: 344px;
+.dg-host.fy-host.has-drawer:not(.is-narrow-drawer):not(.is-voting):not(.is-prepared) .fy-stage-wrap {
+  padding-right: var(--fy-drawer-clearance, calc(var(--fy-drawer-right, 20px) + var(--fy-drawer-width, clamp(276px, 22vw, 316px)) + var(--fy-drawer-gap, 16px)));
 }
 .dg-host.fy-host.has-log:not(.is-prepared) .fy-stage-wrap {
   padding-left: 384px;
@@ -999,8 +989,8 @@
 }
 .fy-host.has-countdown .fy-drawer {
   top: 68px;
-  right: 20px;
-  width: clamp(258px, 22vw, 288px);
+  right: var(--fy-drawer-right, 20px);
+  width: var(--fy-drawer-width, clamp(276px, 22vw, 316px));
   max-height: calc(100% - 160px);
   padding: 16px;
 }

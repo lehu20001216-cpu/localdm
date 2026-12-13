@@ -3,6 +3,8 @@ import { Shell } from '../src/screens/Shell';
 import { WhisperScreen } from '../src/screens/WhisperScreen';
 
 let mockApp: any;
+let mockWhisperList: any;
+const mockScrollToEnd = jest.fn();
 const iconNames: string[] = [];
 let latestOnChangeText: ((v: string) => void) | undefined;
 const mockAudioRecorder = {
@@ -84,11 +86,10 @@ jest.mock('react-native', () => {
     },
     View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
     Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
-    ScrollView: React.forwardRef(({ children }: { children?: React.ReactNode }, ref: any) => {
-      if (ref && typeof ref === 'object') {
-        ref.current = { scrollToEnd: () => {} };
-      }
-      return React.createElement('div', null, children);
+    ScrollView: React.forwardRef((props: any, ref: any) => {
+      if (ref) mockWhisperList = props;
+      React.useImperativeHandle(ref, () => ({ scrollToEnd: mockScrollToEnd }), []);
+      return React.createElement('div', null, props.children);
     }),
     TextInput: ({
       value,
@@ -146,10 +147,22 @@ jest.mock('../src/components/AppIcon', () => ({
     return React.createElement('span', { 'data-icon': name });
   },
 }));
+jest.mock('react-native-svg', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    Circle: () => null,
+    Path: () => null,
+    Rect: () => null,
+  };
+});
+jest.mock('../src/data/rolePdfExport', () => ({
+  exportRolePdf: jest.fn(async () => ({ ok: true, message: '' })),
+}));
 jest.mock('../src/components/GlassSurface', () => ({
   GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
-jest.mock('../src/components/SideDrawer', () => ({ SideDrawer: () => null }));
 jest.mock('../src/components/ReadingSheet', () => ({ ReadingSheet: () => null }));
 jest.mock('../src/components/PhaseSheet', () => ({ PhaseSheet: () => null }));
 jest.mock('../src/components/RoleSheet', () => ({ RoleSheet: () => null }));
@@ -189,8 +202,7 @@ function createBaseApp(overrides: Record<string, unknown> = {}) {
     bookViewOpen: false,
     section: 'book',
     online: true,
-    scratchPanelOpen: false,
-    readerNotes: { notebookVisible: false },
+    readerNotes: {},
     cardsToPrepare: 0,
     cardsPrepared: 0,
     hostSpeaking: false,
@@ -321,7 +333,7 @@ test('WhisperScreen 支持私聊语音草稿、发送与错误重试', withDom(a
   await act(async () => {
     (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click();
   });
-  expect(whisperMock).toHaveBeenCalledWith('暗格里有什么');
+  expect(whisperMock).toHaveBeenCalledWith('暗格里有什么', { requestId: expect.any(String) });
   expect(container.textContent).toContain('私聊没有发出去，请重试。');
   expect((container.querySelector('input') as HTMLInputElement).value).toBe('  暗格里有什么  ');
 
@@ -345,7 +357,7 @@ test('私聊录音插入草稿，确认后走私聊发送路径，不触发公�
   await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
   expect(mockAudioRecorder.record).toHaveBeenCalled();
   await act(async () => {
-    (container.querySelector('button[aria-label="完成私聊语音并转写"]') as HTMLButtonElement).click();
+    (container.querySelector('button[aria-label="结束录音"]') as HTMLButtonElement).click();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(transcribe).toHaveBeenCalled();
@@ -355,13 +367,16 @@ test('私聊录音插入草稿，确认后走私聊发送路径，不触发公�
   expect(whisper).not.toHaveBeenCalled();
 
   await act(async () => { (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click(); });
-  expect(whisper).toHaveBeenCalledWith('私聊转写内容');
+  expect(whisper).toHaveBeenCalledWith('私聊转写内容', { requestId: expect.any(String) });
 }));
 
 test('私聊录音拒权与取消不会识别或发送', withDom(async (container, root) => {
   mockAudioRecorder.uri = 'file:///cancelled-whisper.wav';
   const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
-  requestPermission.mockReset().mockResolvedValueOnce({ granted: false }).mockResolvedValueOnce({ granted: true });
+  let resolvePerm!: (v: { granted: boolean }) => void;
+  requestPermission.mockReset()
+    .mockResolvedValueOnce({ granted: false })
+    .mockImplementationOnce(() => new Promise((r) => { resolvePerm = r; }));
   const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController.transcribeWithFallback as jest.Mock;
   transcribe.mockClear();
   const whisper = jest.fn();
@@ -371,7 +386,8 @@ test('私聊录音拒权与取消不会识别或发送', withDom(async (containe
   await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
   expect(container.textContent).toContain('请允许使用麦克风');
   await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
-  await act(async () => { (container.querySelector('button[aria-label="取消私聊录音"]') as HTMLButtonElement).click(); });
+  await act(async () => { (container.querySelector('button[aria-label="结束录音"]') as HTMLButtonElement).click(); });
+  await act(async () => { resolvePerm({ granted: true }); });
   expect(transcribe).not.toHaveBeenCalled();
   expect(whisper).not.toHaveBeenCalled();
 }));
@@ -387,7 +403,7 @@ test('私聊识别失败保留草稿，切换身份后的迟到结果丢弃', wi
   await act(async () => { root.render(<WhisperScreen />); });
   await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
   await act(async () => {
-    (container.querySelector('button[aria-label="完成私聊语音并转写"]') as HTMLButtonElement).click();
+    (container.querySelector('button[aria-label="结束录音"]') as HTMLButtonElement).click();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(container.textContent).toContain('未识别到有效语音');
@@ -397,7 +413,7 @@ test('私聊识别失败保留草稿，切换身份后的迟到结果丢弃', wi
   transcribe.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
   await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
   await act(async () => {
-    (container.querySelector('button[aria-label="完成私聊语音并转写"]') as HTMLButtonElement).click();
+    (container.querySelector('button[aria-label="结束录音"]') as HTMLButtonElement).click();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   mockApp.myRoleId = 'r2';
@@ -409,4 +425,41 @@ test('私聊识别失败保留草稿，切换身份后的迟到结果丢弃', wi
   });
   expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
   expect(whisper).not.toHaveBeenCalled();
+}));
+
+test('私聊向前查阅时暂停自动跟随，手动滑到底和换局后恢复，不混入公聊提及', withDom(async (container, root) => {
+  mockApp = createBaseApp({ whisperMessages: [
+    { sequence: 1, role: 'assistant', text: '私聊回复', createdAt: new Date(1000) },
+  ] });
+  await act(async () => { root.render(<WhisperScreen />); });
+  expect(container.querySelector('button[aria-label="问主持人"]')).toBeNull();
+  const scroll = (y: number, height = 700) => ({
+    nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 400 }, contentSize: { height } },
+  });
+  const latest = () => container.querySelector('button[aria-label="回到最新"]');
+  act(() => {
+    mockWhisperList.onLayout({ nativeEvent: { layout: { height: 400 } } });
+    mockWhisperList.onContentSizeChange(650, 700);
+    mockWhisperList.onScrollBeginDrag(scroll(300));
+    mockWhisperList.onScrollEndDrag(scroll(240));
+  });
+  expect(latest()).not.toBeNull();
+  mockScrollToEnd.mockClear();
+  act(() => mockWhisperList.onContentSizeChange(650, 830));
+  expect(mockScrollToEnd).not.toHaveBeenCalled();
+  act(() => {
+    mockWhisperList.onScrollBeginDrag(scroll(240, 830));
+    mockWhisperList.onScrollEndDrag(scroll(430, 830));
+    mockWhisperList.onContentSizeChange(650, 900);
+  });
+  expect(latest()).toBeNull();
+  expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: false });
+  act(() => {
+    mockWhisperList.onScrollBeginDrag(scroll(500, 900));
+    mockWhisperList.onScrollEndDrag(scroll(210, 900));
+  });
+  expect(latest()).not.toBeNull();
+  mockApp = { ...mockApp, sessionId: 's2' };
+  await act(async () => { root.render(<WhisperScreen />); });
+  expect(latest()).toBeNull();
 }));

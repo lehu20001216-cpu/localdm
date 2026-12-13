@@ -2,6 +2,7 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Platform } from 'react-native';
 
 export interface PencilKitNativeModule {
+  renderRolePdfPage?(sessionKey: string, roleId: string, page: number, base64: string): Promise<string>;
   setToolPickerVisible(visible: boolean): Promise<void>;
   undo(pageKey?: string | null): Promise<void>;
   redo(pageKey?: string | null): Promise<void>;

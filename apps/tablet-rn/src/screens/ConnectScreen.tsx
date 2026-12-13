@@ -70,7 +70,7 @@ export function ConnectScreen({
   const insets = useContext(SafeAreaInsetsContext) ?? DEFAULT_INSETS;
   const keyboardInset = useKeyboardInset();
   const { width: winW, height: winH } = useWindowDimensions();
-  const isPortrait = winW < 900 || winW < winH;
+  const isPortrait = winW < winH;
   const isWeb = Platform?.OS === 'web';
   const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
   useEffect(() => {

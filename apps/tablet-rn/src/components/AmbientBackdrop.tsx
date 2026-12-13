@@ -178,13 +178,9 @@ export function AmbientBackdrop({
               source={ambientSource}
               contentFit="cover"
               blurRadius={Platform.OS === 'web' ? 50 : 24}
-              transition={0}
+              // 不设 recyclingKey：换页时旧图留到新图模糊好再淡过去，否则背景会闪一下
+              transition={timing('common.settle320').duration}
               cachePolicy="memory-disk"
-              recyclingKey={
-                typeof ambientSource === 'object' && ambientSource !== null && 'uri' in ambientSource && typeof ambientSource.uri === 'string'
-                  ? `ambient-src-${ambientSource.uri}`
-                  : 'ambient-src'
-              }
               style={[
                 StyleSheet.absoluteFill,
                 {

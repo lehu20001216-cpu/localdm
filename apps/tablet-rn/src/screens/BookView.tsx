@@ -23,15 +23,18 @@ import { HoldButton } from '../components/HoldButton';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { FallbackInkPad, PensBar } from '../components/PensBar';
-import { toggleDrawerTab } from '../data/drawerTab';
+import { RoleCoverFace } from '../components/RoleCoverFace';
 import { useAppState } from '../data/AppStateContext';
 import {
-  bookLayers,
+  bookLayersWithCover,
   bookPair,
+  bookPairWithCover,
   type BookStageMetrics,
   computeBookStage,
   darkenHex,
   limitBookPage,
+  limitBookPageWithCover,
+  stepBookSpreadWithCover,
 } from '../data/bookLayout';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import { resolveImageSource } from '../data/fakeAssets';
@@ -52,14 +55,14 @@ import { useAppReducedMotion } from '../theme/motion';
 const FLIP_EASING = EASE.slide;
 const STYLUS_POINTER_TYPE = (PointerType as unknown as { STYLUS?: number } | undefined)?.STYLUS ?? 1;
 
-function attachStylusGuard<T>(gesture: T): T {
+function attachStylusGuard<T>(gesture: T, maxTouches?: number): T {
   const candidate = gesture as T & {
-    onTouchesDown?: (cb: (e: { pointerType?: number }, mgr: { fail: () => void }) => void) => T;
+    onTouchesDown?: (cb: (e: { pointerType?: number; numberOfTouches?: number }, mgr: { fail: () => void }) => void) => T;
   };
   if (typeof candidate.onTouchesDown === 'function') {
     candidate.onTouchesDown((e, mgr) => {
       'worklet';
-      if (e.pointerType === STYLUS_POINTER_TYPE) {
+      if (e.pointerType === STYLUS_POINTER_TYPE || (maxTouches && (e.numberOfTouches ?? 1) > maxTouches)) {
         mgr.fail();
       }
     });
@@ -137,16 +140,24 @@ export function BookPageFace({
       ? { borderTopLeftRadius: radius, borderBottomLeftRadius: radius }
       : { borderTopRightRadius: radius, borderBottomRightRadius: radius };
 
-  const src = pageNum !== null ? resolveImageSource(pageImageSource(app, pageKind, pageNum)) : null;
-  const sealed = pageNum !== null && isRole && pageNum > opened;
-  const paperBg = pageKind === 'truth' ? mixHex(palette.paper, palette.ink, 0.04) : palette.paper;
+  const isCover = isRole && pageNum === 0;
+  const sealed = pageNum !== null && pageNum >= 1 && isRole && pageNum > opened;
+  const src = pageNum !== null && pageNum >= 1 && (!sealed || pageNum === opened + 1 || !app.api)
+    ? resolveImageSource(pageImageSource(app, pageKind, pageNum))
+    : null;
+  const paperBg = isCover
+    ? palette.deep
+    : pageKind === 'truth'
+      ? mixHex(palette.paper, palette.ink, 0.04)
+      : palette.paper;
   const cnumColor = mixHex(palette.paperInk, palette.paper, 0.52);
   const paperTone = app.paperTone ?? 'orig';
   const resolvedNight = paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : app.night;
-  const coverRole = sealed && pageNum === 1 ? app.catalog?.roles?.find(r => r.roleId === app.myRoleId) : undefined;
+  const coverRole = isCover ? (app.myRole ?? app.catalog?.roles?.find((r) => r.roleId === app.myRoleId) ?? null) : null;
   const cover = coverRole?.publicImageUrl
-    ? resolveImageSource(roleIntroImageSource(app, coverRole.roleId, coverRole.publicImageUrl)) : null;
-  const pageUrl = pageNum !== null && !sealed ? pageImageUri(app, pageKind, pageNum) : null;
+    ? resolveImageSource(roleIntroImageSource(app, coverRole.roleId, coverRole.publicImageUrl))
+    : null;
+  const pageUrl = pageNum !== null && pageNum >= 1 && !sealed ? pageImageUri(app, pageKind, pageNum) : null;
   const spineStyle = useAnimatedStyle(() => ({
     opacity: spineProgress
       ? interpolate(spineProgress.value, [0, 0.84, 1], [0, 0, 1], Extrapolation.CLAMP)
@@ -163,8 +174,26 @@ export function BookPageFace({
           { backgroundColor: paperBg },
         ]}
       >
-        {pageNum !== null && src ? (
-          sealed ? null : isRole ? (
+        {isCover ? (
+          <RoleCoverFace
+            source={cover}
+            roleName={coverRole?.displayName}
+            storyTitle={app.catalog?.storyTitle}
+            online={app.online}
+            scale={scale}
+            palette={palette}
+          />
+        ) : pageNum !== null && src ? (
+          sealed ? (
+            <NightFilterImage
+              source={src}
+              nightMode={app.night}
+              paperTone={paperTone}
+              contentFit="cover"
+              blurRadius={Platform.OS === 'ios' ? 12 : 7}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : isRole ? (
             <NativePencilCanvas
               sessionKey={app.pencilSessionKey ?? 'default'}
               roleId={app.pencilRoleKey ?? 'default'}
@@ -200,7 +229,7 @@ export function BookPageFace({
           )
         ) : null}
 
-        {isRole && !sealed && pageNum !== null && interactive && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
+        {!isCover && isRole && !sealed && pageNum !== null && interactive && ((Platform.OS !== 'web' && !isNativePencilKitAvailable()) || (Platform.OS === 'web' && penDrawing)) ? (
           <FallbackInkPad
             pageNum={pageNum}
             width={pageWidth}
@@ -231,7 +260,7 @@ export function BookPageFace({
               StyleSheet.absoluteFill,
               styles.sealedScrim,
               {
-                backgroundColor: palette.deep,
+                backgroundColor: designAlpha(palette.deep, 0.56),
               },
               Platform.OS === 'web'
                 ? ({
@@ -241,25 +270,23 @@ export function BookPageFace({
                 : {},
             ]}
           >
-            {cover ? <NightFilterImage source={cover} nightMode="off" contentFit="contain" style={StyleSheet.absoluteFill} /> : null}
             <Text
               style={[
                 styles.sealedBigNum,
                 {
                   fontFamily: FONT.serif,
                   fontSize: Math.max(40, Math.round(68 * scale)),
-                  color: palette.ink,
+                  color: `${palette.ink}73`,
                 },
                 FONT.tabularNums,
               ]}
             >
-              {cover ? '' : pageNum}
+              {pageNum}
             </Text>
-            {pageNum === opened + 1 ? <Text style={{ color: palette.ink, backgroundColor: palette.deep, padding: 8, borderRadius: 12 }}>长按拆封</Text> : null}
           </View>
         ) : null}
 
-        {pageNum !== null ? (
+        {pageNum !== null && !isCover ? (
           <View
             pointerEvents="none"
             style={[
@@ -277,9 +304,8 @@ export function BookPageFace({
                 },
               ]}
             >
-              {cover ? '' : pageNum}
+              {pageNum}
             </Text>
-            {pageNum === opened + 1 ? <Text style={{ color: palette.ink, backgroundColor: palette.deep, padding: 8, borderRadius: 12 }}>长按拆封</Text> : null}
           </View>
         ) : null}
       </View>
@@ -296,6 +322,7 @@ export function BookStacksAndSpine({
   pageCount,
   opened,
   isRole,
+  hasCover = false,
   palette,
   spineProgress,
 }: {
@@ -304,12 +331,13 @@ export function BookStacksAndSpine({
   pageCount: number;
   opened: number;
   isRole: boolean;
+  hasCover?: boolean;
   palette?: Palette;
   spineProgress?: SharedValue<number>;
 }) {
   const ctxPalette = useTheme();
   const activePalette = palette ?? ctxPalette;
-  const layers = bookLayers(pair.left ?? pair.right ?? 1, pageCount);
+  const layers = bookLayersWithCover(pair.left ?? pair.right ?? (hasCover ? 0 : 1), pageCount, hasCover);
   const leftCount = Math.min(5, layers.left);
   const rightCount = Math.min(6, layers.right);
   const s = metrics.scale;
@@ -404,6 +432,7 @@ export function BookDotBarVisual({
   pageCount,
   opened,
   isRole,
+  hasCover = false,
   palette,
   shakeX,
 }: {
@@ -412,6 +441,7 @@ export function BookDotBarVisual({
   pageCount: number;
   opened: number;
   isRole: boolean;
+  hasCover?: boolean;
   palette: Palette;
   shakeX?: SharedValue<number>;
 }) {
@@ -442,11 +472,12 @@ export function BookDotBarVisual({
   const shakeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shakeX ? shakeX.value : 0 }],
   }));
-  const pair = bookPair(page, pageCount);
+  const minDotPage = hasCover ? 0 : 1;
+  const pair = bookPairWithCover(page, pageCount, hasCover);
   const capL = pair.left ?? pair.right ?? page;
   const capR = pair.right ?? pair.left ?? page;
-  const x1 = metrics.dotCenterX(capL, pageCount);
-  const x2 = metrics.dotCenterX(capR, pageCount);
+  const x1 = metrics.dotCenterX(capL, pageCount, minDotPage);
+  const x2 = metrics.dotCenterX(capR, pageCount, minDotPage);
   const cy = metrics.barHeight / 2;
   const capH = 20 * s;
 
@@ -489,12 +520,12 @@ export function BookDotBarVisual({
           ]}
         />
 
-        {Array.from({ length: pageCount }, (_, i) => {
-          const n = i + 1;
-          const cx = metrics.dotCenterX(n, pageCount);
+        {Array.from({ length: pageCount - minDotPage + 1 }, (_, i) => {
+          const n = minDotPage + i;
+          const cx = metrics.dotCenterX(n, pageCount, minDotPage);
           const inCap = n === capL || n === capR;
-          const next = isRole && n === opened + 1;
-          const locked = isRole && n > opened + 1;
+          const next = n >= 1 && isRole && n === opened + 1;
+          const locked = n >= 1 && isRole && n > opened + 1;
 
           if (inCap) {
             return null;
@@ -621,6 +652,9 @@ export function BookView({
   setPage,
   onExit,
   onZoomPage,
+  hasCover = false,
+  showingCover = false,
+  onSetShowingCover,
   morphProgressSV,
   onLivePinchStart,
   onLivePinchEnd,
@@ -635,6 +669,9 @@ export function BookView({
   setPage: (page: number) => void;
   onExit: () => void;
   onZoomPage?: (pageNum: number) => void;
+  hasCover?: boolean;
+  showingCover?: boolean;
+  onSetShowingCover?: (showing: boolean) => void;
   morphProgressSV?: SharedValue<number>;
   onLivePinchStart?: () => void;
   onLivePinchEnd?: (shouldExit: boolean) => void;
@@ -643,6 +680,9 @@ export function BookView({
   const palette = useTheme();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const closeTop = Math.max(36, insets.top > 0 ? insets.top : 36);
+  const effectiveHasCover = Boolean(isRole && hasCover);
+  const effectivePage = effectiveHasCover && showingCover ? 0 : page;
+  const minDotPage = effectiveHasCover ? 0 : 1;
 
   const metrics = computeBookStage(width, height, insets.top);
   const s = metrics.scale;
@@ -655,7 +695,7 @@ export function BookView({
   const nativePencilAvailable = isNativePencilKitAvailable();
   const penBarOpen = nativePencilAvailable ? app.pencilToolPickerVisible : Boolean(app.readerPenOpen);
   const activeTool = app.readerNotes?.tool ?? 'off';
-  const penDrawingActive = Platform.OS !== 'ios' && isRole && penBarOpen && activeTool !== 'off';
+  const penDrawingActive = Platform.OS !== 'ios' && isRole && effectivePage >= 1 && penBarOpen && activeTool !== 'off';
   const penDrawingSV = useSharedValue(penDrawingActive ? 1 : 0);
   useEffect(() => {
     penDrawingSV.value = penDrawingActive ? 1 : 0;
@@ -663,77 +703,56 @@ export function BookView({
 
   const leafDeg = useSharedValue(0);
   const bookDragX = useSharedValue(0);
+  /** 手指正带着翻的方向：1 往后，-1 往前，0 没在翻 */
+  const leafDir = useSharedValue(0);
   const shakeX = useSharedValue(0);
   const tipOpacity = useSharedValue(0);
   const dragActive = useSharedValue(0);
-  const scrubPageSV = useSharedValue(0);
-  const prevRenderedPage = useRef(page);
-  const prevPair = useRef(bookPair(page, pageCount));
+  const scrubPageSV = useSharedValue(-1);
+  const prevRenderedPage = useRef(effectivePage);
+  const prevPair = useRef(bookPairWithCover(effectivePage, pageCount, effectiveHasCover));
 
-  // 翻跨不同对开时触发真实双面叶子 320ms 翻页动画
+  type Spread = ReturnType<typeof bookPairWithCover>;
+  const flipBetween = (prev: Spread, next: Spread, forward: boolean) => setFlip(forward
+    ? { frontPage: prev.right, backPage: next.left, baseLeft: prev.left, baseRight: next.right }
+    : { frontPage: next.right, backPage: prev.left, baseLeft: next.left, baseRight: prev.right });
+
+  // 翻跨不同对开时触发真实双面叶子 320ms 翻页动画（手指带着翻完的不重播）
   useEffect(() => {
     const prev = prevPair.current;
-    const next = bookPair(page, pageCount);
-    const prevAnchor = prev.left ?? prev.right ?? 1;
-    const nextAnchor = next.left ?? next.right ?? 1;
+    const next = bookPairWithCover(effectivePage, pageCount, effectiveHasCover);
     if (prev.left !== next.left || prev.right !== next.right) {
-      const forward = nextAnchor > prevAnchor;
-      if (forward) {
-        setFlip({
-          frontPage: prev.right,
-          backPage: next.left,
-          baseLeft: prev.left,
-          baseRight: next.right,
-        });
-        leafDeg.value = 0;
-        leafDeg.value = withTiming(
-          -180,
-          APP_MOTION.drawerSettle,
-          (done) => {
-            if (done) runOnJS(setFlip)(null);
-          },
-        );
-        playSfx('tap');
-      } else {
-        setFlip({
-          frontPage: next.right,
-          backPage: prev.left,
-          baseLeft: next.left,
-          baseRight: prev.right,
-        });
-        leafDeg.value = -180;
-        leafDeg.value = withTiming(
-          0,
-          APP_MOTION.drawerSettle,
-          (done) => {
-            if (done) runOnJS(setFlip)(null);
-          },
-        );
-        playSfx('tap');
-      }
+      const forward = (next.left ?? next.right ?? minDotPage) > (prev.left ?? prev.right ?? minDotPage);
+      flipBetween(prev, next, forward);
+      leafDeg.value = forward ? 0 : -180;
+      leafDeg.value = withTiming(forward ? -180 : 0, APP_MOTION.drawerSettle, (done) => {
+        if (done) runOnJS(setFlip)(null);
+      });
+      playSfx('tap');
     }
-    prevRenderedPage.current = page;
+    prevRenderedPage.current = effectivePage;
     prevPair.current = next;
-  }, [page, pageCount, leafDeg]);
+  }, [effectivePage, effectiveHasCover, minDotPage, pageCount, leafDeg]);
 
   // 预加载当前对开及相邻页（page - 1 / +1 / +2）和原生笔迹，消除翻页白屏与加载延迟
   useEffect(() => {
     if (typeof prefetchAdjacentPages !== 'function') return;
-    const pairNow = bookPair(page, pageCount);
+    const pairNow = bookPairWithCover(effectivePage, pageCount, effectiveHasCover);
+    const basePage = Math.max(1, effectivePage);
     const prefetchNums = Array.from(new Set([
-      page - 1,
-      page + 1,
-      page + 2,
-      (pairNow.left ?? page) - 2,
-      (pairNow.left ?? page) - 1,
-      (pairNow.right ?? page) + 1,
-      (pairNow.right ?? page) + 2,
+      basePage - 1,
+      basePage + 1,
+      basePage + 2,
+      (pairNow.left ?? basePage) - 2,
+      (pairNow.left ?? basePage) - 1,
+      (pairNow.right ?? basePage) + 1,
+      (pairNow.right ?? basePage) + 2,
     ])).filter((n) => n >= 1 && n <= pageCount && (!isRole || n <= opened));
     if (isRole) {
       const drawingPages = Array.from(new Set([
-        page,
-        ...(pairNow.left ? [pairNow.left] : []),
-        ...(pairNow.right ? [pairNow.right] : []),
+        basePage,
+        ...(pairNow.left && pairNow.left >= 1 ? [pairNow.left] : []),
+        ...(pairNow.right && pairNow.right >= 1 ? [pairNow.right] : []),
         ...prefetchNums,
       ]))
         .filter((n) => n >= 1 && n <= pageCount && n <= opened)
@@ -747,7 +766,7 @@ export function BookView({
       }
     }
     return prefetchAdjacentPages(app, pageKind, prefetchNums, { scope: `book:${pageKind}` });
-  }, [app, app.online, app.networkImageVersion, pageKind, page, pageCount, isRole, opened]);
+  }, [app, app.online, app.networkImageVersion, effectiveHasCover, effectivePage, pageKind, pageCount, isRole, opened]);
 
   const triggerShake = () => {
     shakeX.value = withSequence(
@@ -760,13 +779,27 @@ export function BookView({
   };
 
   const selectPage = (requested: number) => {
-    if (isRole && requested > opened) {
+    if (effectiveHasCover && requested <= 0) {
+      onSetShowingCover?.(true);
+      if (page !== 1) setPage(1);
+      return;
+    }
+    if (showingCover) {
+      onSetShowingCover?.(false);
+    }
+    const allowCoverToFirst = effectiveHasCover && effectivePage === 0 && requested === 1;
+    if (isRole && requested > opened && !allowCoverToFirst) {
       triggerShake();
     }
-    const clamped = limitBookPage(requested, opened, isRole);
+    const clamped = limitBookPageWithCover(requested, opened, isRole, effectiveHasCover);
     if (clamped !== page) {
       setPage(clamped);
     }
+  };
+
+  const stepSpread = (forward: boolean) => {
+    const nextTarget = stepBookSpreadWithCover(effectivePage, forward, pageCount, effectiveHasCover);
+    selectPage(nextTarget);
   };
 
   const pinchStarted = useSharedValue(0);
@@ -801,6 +834,44 @@ export function BookView({
       }),
   );
 
+  // 这个方向能翻到的对开；被封住或到头时为 null，松手走原来的抖动提示
+  const spreadToward = (forward: boolean) => {
+    const requested = stepBookSpreadWithCover(effectivePage, forward, pageCount, effectiveHasCover);
+    const coverToFirst = effectiveHasCover && effectivePage === 0 && requested === 1;
+    if (flip || (isRole && requested > opened && !coverToFirst)) return null;
+    const target = effectiveHasCover && requested <= 0
+      ? 0
+      : limitBookPageWithCover(requested, opened, isRole, effectiveHasCover);
+    const next = bookPairWithCover(target, pageCount, effectiveHasCover);
+    const now = bookPairWithCover(effectivePage, pageCount, effectiveHasCover);
+    return next.left === now.left && next.right === now.right ? null : { target, now, next };
+  };
+  const canTurnForward = spreadToward(true) !== null;
+  const canTurnBack = spreadToward(false) !== null;
+  const turning = useRef<ReturnType<typeof spreadToward>>(null);
+  const beginTurn = (forward: boolean) => {
+    const turn = spreadToward(forward);
+    turning.current = turn;
+    if (turn) flipBetween(turn.now, turn.next, forward);
+  };
+  const endTurn = (done: boolean) => {
+    const turn = turning.current;
+    turning.current = null;
+    leafDir.value = 0;
+    setFlip(null);
+    if (!turn || !done) return;
+    prevPair.current = turn.next;
+    playSfx('tap');
+    selectPage(turn.target);
+  };
+  const leafWidth = Math.max(1, metrics.pageWidth);
+  const settleTurn = (dir: number, done: boolean) => {
+    'worklet';
+    leafDeg.value = withTiming((dir > 0) === done ? -180 : 0, APP_MOTION.drawerSettle, () => {
+      runOnJS(endTurn)(done);
+    });
+  };
+
   const swipe = attachStylusGuard(
     Gesture.Pan()
       .activeOffsetX([-7, 7])
@@ -808,24 +879,50 @@ export function BookView({
       .onUpdate((e) => {
         'worklet';
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
-        bookDragX.value = Math.max(-120, Math.min(120, e.translationX * 0.85));
+        if (leafDir.value === 0) {
+          const dir = e.translationX < 0 ? 1 : -1;
+          if (dir > 0 ? !canTurnForward : !canTurnBack) {
+            bookDragX.value = Math.max(-36, Math.min(36, e.translationX * 0.3));
+            return;
+          }
+          leafDir.value = dir;
+          runOnJS(beginTurn)(dir > 0);
+        }
+        // 书页外沿正好跟着指尖：外沿横向走过 0 到两个页宽，对应转过 0 到 180 度
+        const moved = Math.max(0, Math.min(2 * leafWidth, -leafDir.value * e.translationX));
+        const deg = (Math.acos(1 - moved / leafWidth) * 180) / Math.PI;
+        leafDeg.value = leafDir.value > 0 ? -deg : deg - 180;
       })
       .onEnd((e) => {
         'worklet';
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
-        bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
-        if (Math.abs(e.translationX) > 48 || Math.abs(e.velocityX) > 420) {
-          const step = e.translationX < 0 ? 2 : -2;
-          runOnJS(selectPage)(Math.max(1, Math.min(pageCount, page + step)));
+        const dir = leafDir.value;
+        if (dir === 0) {
+          bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
+          if (Math.abs(e.translationX) > 48 || Math.abs(e.velocityX) > 420) {
+            runOnJS(stepSpread)(e.translationX < 0);
+          }
+          return;
         }
+        const along = -dir * e.translationX;
+        const speed = -dir * e.velocityX;
+        settleTurn(dir, speed > 420 || (along > 48 && speed > -420));
+      })
+      .onFinalize((_, ok) => {
+        'worklet';
+        if (ok) return;
+        bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
+        if (leafDir.value !== 0) settleTurn(leafDir.value, false);
       }),
+    1,
   );
 
   const handleUnsealPage = (pageNum: number) => {
-    if (!isRole || pageNum !== opened + 1) return;
+    if (!isRole || pageNum < 1 || pageNum !== opened + 1) return;
     app.openPage(
       pageNum,
       () => {
+        onSetShowingCover?.(false);
         setPage(pageNum);
       },
       () => {
@@ -838,11 +935,18 @@ export function BookView({
   const padX = 34 * s;
   const trackW = Math.max(1, 532 * s);
   const maxAllowed = isRole ? Math.max(1, opened) : pageCount;
+  const dotSpan = Math.max(0, pageCount - minDotPage);
 
   const commitScrub = (nextPage: number, hitSealed: boolean) => {
     if (hitSealed) {
       triggerShake();
     }
+    if (effectiveHasCover && nextPage <= 0) {
+      onSetShowingCover?.(true);
+      if (page !== 1) setPage(1);
+      return;
+    }
+    if (showingCover) onSetShowingCover?.(false);
     if (nextPage !== page) {
       setPage(nextPage);
     }
@@ -851,7 +955,7 @@ export function BookView({
   useAnimatedReaction(
     () => scrubPageSV.value,
     (next, prev) => {
-      if (next > 0 && next !== prev) {
+      if (next >= minDotPage && next !== prev) {
         runOnJS(commitScrub)(next, false);
       }
     },
@@ -864,7 +968,7 @@ export function BookView({
       dragActive.value = 1;
       tipOpacity.value = 1;
       const ratio = Math.max(0, Math.min(1, (e.x - padX) / trackW));
-      const raw = pageCount <= 1 ? 1 : Math.round(ratio * (pageCount - 1)) + 1;
+      const raw = dotSpan <= 0 ? minDotPage : Math.round(ratio * dotSpan) + minDotPage;
       if (isRole && raw > maxAllowed) {
         shakeX.value = withSequence(
           withTiming(-4, APP_MOTION.tiltMid),
@@ -873,13 +977,13 @@ export function BookView({
           withTiming(0, APP_MOTION.tiltSmall),
         );
       }
-      scrubPageSV.value = Math.max(1, Math.min(maxAllowed, raw));
+      scrubPageSV.value = Math.max(minDotPage, Math.min(maxAllowed, raw));
     })
     .onUpdate((e) => {
       'worklet';
       const ratio = Math.max(0, Math.min(1, (e.x - padX) / trackW));
-      const raw = pageCount <= 1 ? 1 : Math.round(ratio * (pageCount - 1)) + 1;
-      const clamped = Math.max(1, Math.min(maxAllowed, raw));
+      const raw = dotSpan <= 0 ? minDotPage : Math.round(ratio * dotSpan) + minDotPage;
+      const clamped = Math.max(minDotPage, Math.min(maxAllowed, raw));
       if (isRole && raw > maxAllowed && scrubPageSV.value !== clamped) {
         shakeX.value = withSequence(
           withTiming(-4, APP_MOTION.tiltMid),
@@ -930,11 +1034,11 @@ export function BookView({
     ],
   }));
 
-  const pair = bookPair(page, pageCount);
+  const pair = bookPairWithCover(effectivePage, pageCount, effectiveHasCover);
   const displayLeft = flip ? flip.baseLeft : pair.left;
   const displayRight = flip ? flip.baseRight : pair.right;
-  const leftOpened = displayLeft !== null && (!isRole || displayLeft <= opened);
-  const rightOpened = displayRight !== null && (!isRole || displayRight <= opened);
+  const leftOpened = displayLeft !== null && displayLeft >= 1 && (!isRole || displayLeft <= opened);
+  const rightOpened = displayRight !== null && displayRight >= 1 && (!isRole || displayRight <= opened);
   const resolvedInkPage =
     activeInkPage === displayLeft && leftOpened && displayLeft !== null
       ? displayLeft
@@ -953,6 +1057,10 @@ export function BookView({
 
   const handleLeftPress = () => {
     if (displayLeft === null || penDrawingActive) return;
+    if (displayLeft === 0) {
+      selectPage(0);
+      return;
+    }
     const sealed = isRole && displayLeft > opened;
     if (sealed) {
       triggerShake();
@@ -968,6 +1076,10 @@ export function BookView({
 
   const handleRightPress = () => {
     if (displayRight === null || penDrawingActive) return;
+    if (displayRight === 0) {
+      selectPage(1);
+      return;
+    }
     const sealed = isRole && displayRight > opened;
     if (sealed) {
       triggerShake();
@@ -1021,6 +1133,7 @@ export function BookView({
             pageCount={pageCount}
             opened={opened}
             isRole={isRole}
+            hasCover={effectiveHasCover}
             palette={palette}
           />
 
@@ -1030,7 +1143,7 @@ export function BookView({
             disabled={displayLeft === null}
             delayLongPress={250}
             onLongPress={() => {
-              if (displayLeft !== null) handleUnsealPage(displayLeft);
+              if (displayLeft !== null && displayLeft >= 1) handleUnsealPage(displayLeft);
             }}
             onPress={handleLeftPress}
             style={[
@@ -1077,7 +1190,7 @@ export function BookView({
             disabled={displayRight === null}
             delayLongPress={250}
             onLongPress={() => {
-              if (displayRight !== null) handleUnsealPage(displayRight);
+              if (displayRight !== null && displayRight >= 1) handleUnsealPage(displayRight);
             }}
             onPress={handleRightPress}
             style={[
@@ -1180,11 +1293,11 @@ export function BookView({
         </Animated.View>
       </GestureDetector>
 
-      {/* 右上角控制区：角色本含手写笔、全屏放大、笔记、草稿与退出书页 */}
+      {/* 右上角控制区：角色本含手写笔、全屏放大与退出书页 */}
       <View style={[styles.topRightBar, { top: closeTop }]}>
         {isRole ? (
           <>
-            {Platform.OS !== 'ios' || nativePencilAvailable ? <Pressable
+            {effectivePage >= 1 && (Platform.OS !== 'ios' || nativePencilAvailable) ? <Pressable
               testID="book-pen-btn"
               accessibilityRole="button"
               accessibilityLabel={penBarOpen ? '收起手写笔工具' : '打开手写笔工具'}
@@ -1212,7 +1325,7 @@ export function BookView({
                 <AppIcon name="pen" size={16} color={penBarOpen ? palette.brass : palette.ink2} />
               </GlassSurface>
             </Pressable> : null}
-            {onZoomPage ? (
+            {effectivePage >= 1 && onZoomPage ? (
               <Pressable
                 testID="book-zoom-btn"
                 accessibilityRole="button"
@@ -1228,50 +1341,6 @@ export function BookView({
                 </GlassSurface>
               </Pressable>
             ) : null}
-            <Pressable
-              testID="book-note-btn"
-              accessibilityRole="button"
-              accessibilityLabel="打开笔记"
-              accessibilityState={{ selected: Boolean(app.readerNotes?.notebookVisible) }}
-              hitSlop={6}
-              onPress={() => {
-                playSfx('tap');
-                toggleDrawerTab(app, 'note');
-              }}
-            >
-              <GlassSurface
-                borderRadius={19}
-                tintColor={app.readerNotes?.notebookVisible ? designAlpha(palette.brass, 0.22) : undefined}
-                style={[
-                  styles.toolIconPill,
-                  app.readerNotes?.notebookVisible ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 } : null,
-                ]}
-              >
-                <AppIcon name="note" size={16} color={app.readerNotes?.notebookVisible ? palette.brass : palette.ink2} />
-              </GlassSurface>
-            </Pressable>
-            <Pressable
-              testID="book-draft-btn"
-              accessibilityRole="button"
-              accessibilityLabel="打开草稿"
-              accessibilityState={{ selected: Boolean(app.scratchPanelOpen) }}
-              hitSlop={6}
-              onPress={() => {
-                playSfx('tap');
-                toggleDrawerTab(app, 'draft');
-              }}
-            >
-              <GlassSurface
-                borderRadius={19}
-                tintColor={app.scratchPanelOpen ? designAlpha(palette.brass, 0.22) : undefined}
-                style={[
-                  styles.toolIconPill,
-                  app.scratchPanelOpen ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 } : null,
-                ]}
-              >
-                <AppIcon name="draft" size={16} color={app.scratchPanelOpen ? palette.brass : palette.ink2} />
-              </GlassSurface>
-            </Pressable>
           </>
         ) : null}
         <Pressable
@@ -1288,7 +1357,7 @@ export function BookView({
       </View>
 
       {/* 书本模式手写辅助栏（原生端提供撤销/重做/长按清空；非原生端提供完整 PensBar） */}
-      {isRole && penBarOpen && Platform.OS !== 'ios' ? (
+      {isRole && effectivePage >= 1 && penBarOpen && Platform.OS !== 'ios' ? (
         nativePencilAvailable ? (
           <View style={[styles.bookNativeBarWrap, { top: closeTop, left: 36 }]}>
             <GlassSurface borderRadius={20} style={styles.bookNativeBarGlass}>
@@ -1405,10 +1474,11 @@ export function BookView({
         >
           <BookDotBarVisual
             metrics={metrics}
-            page={page}
+            page={effectivePage}
             pageCount={pageCount}
             opened={opened}
             isRole={isRole}
+            hasCover={effectiveHasCover}
             palette={palette}
             shakeX={shakeX}
           />
@@ -1418,13 +1488,13 @@ export function BookView({
               styles.tipWrap,
               {
                 top: -58 * s,
-                left: metrics.dotCenterX(page, pageCount) - 36,
+                left: metrics.dotCenterX(effectivePage, pageCount, minDotPage) - 36,
               },
               tipStyle,
             ]}
           >
-            <Text style={[styles.tipText, { color: palette.brassHi, fontSize: Math.max(20, 26 * s) }]}>
-              {page}
+            <Text style={[styles.tipText, { color: palette.brassHi, fontSize: effectivePage === 0 ? Math.max(15, 18 * s) : Math.max(20, 26 * s) }]}>
+              {effectivePage === 0 ? '封面' : effectivePage}
             </Text>
           </Animated.View>
         </View>
@@ -1475,6 +1545,7 @@ const styles = StyleSheet.create({
   sealedScrim: {
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 12,
   },
   sealedBigNum: {
     fontWeight: '200',

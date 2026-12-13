@@ -388,6 +388,7 @@ describe('平板长局输入隔离、3 卡上限与翻页预加载性能测试',
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送私聊"]')?.click(); });
     expect(whisper).toHaveBeenCalledWith('私聊三卡测试', {
       attachedCardIds: ['card-1', 'card-2', 'card-3'],
+      requestId: 'uuid-perf',
     });
     expect(container.textContent).toContain('参数无效（400）');
   }));
