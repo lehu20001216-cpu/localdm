@@ -10,9 +10,10 @@ import path from 'node:path';
  * 生成器内部还会与 `src/theme/designSpec.generated.ts` 的 MOTION 对账，
  * 两处口径不一致时生成器直接失败（不会生成一份和组件不同的期望值）。
  */
+const designRoot: string = require('../scripts/design-source.cjs');
 const APP_ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(APP_ROOT, '__tests__/generated/motionCases.generated.ts');
-const GEN = path.resolve(APP_ROOT, '../../docs/ui-redesign/parity/tools/spec/gen-tablet-motion-tests.mjs');
+const GEN = path.join(designRoot, 'parity/tools/spec/gen-tablet-motion-tests.mjs');
 
 describe('动效用例数据同步', () => {
   it('生成器存在且带贝塞尔自测', () => {

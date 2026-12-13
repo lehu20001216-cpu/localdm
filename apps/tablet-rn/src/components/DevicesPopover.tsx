@@ -181,7 +181,7 @@ export function DevicesPopover({
                               ? designAlpha(palette.ink, 0.10)
                               : isDark
                                 ? designAlpha(COLORS.night.ink, 0.09)
-                                : designAlpha(APP_COLORS.tint362024, 0.08),
+                                : designAlpha(APP_COLORS.dayText, 0.08),
                       },
                     ]}
                   >

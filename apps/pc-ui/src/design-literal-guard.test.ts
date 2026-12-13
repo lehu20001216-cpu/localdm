@@ -1,8 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// 设计数字只准来自 src/styles/designSpec.generated.css（parity/spec → gen-pc.mjs）。
+// 设计数字只准来自 parity/spec 和 paletale.tokens.json 的生成结果。
 // 非生成文件里出现设计用的颜色、px 字号、ms/s 动效时长、cubic-bezier 即失败。
 
 type Provenance = {
@@ -50,11 +51,22 @@ function normalizeColor(raw: string): string | null {
 }
 
 const designColors = new Set<string>()
+// Both the historical design and the effective product roles must stay tokenized.
+const productCss = readFileSync('src/generated/tokens.css', 'utf8')
+for (const match of productCss.matchAll(/--(?:bg|deep|panel|high|ink[23]?|line):\s*(#[\da-f]{6});/gi)) {
+  const color = normalizeColor(match[1])
+  if (color) designColors.add(color)
+}
 for (const per of Object.values(provenance.colors)) {
   for (const theme of ['night', 'day'] as const) {
     const value = normalizeColor(per[theme].value)
     if (value) designColors.add(value)
   }
+}
+
+function generatedFont(value: string) {
+  const role = /^var\((--type-(?:display|title|section|body|meta|tabular))\)$/.exec(value.trim())
+  return value.includes('var(--fs-') || (!!role && productCss.includes(role[1] + ':'))
 }
 
 type Violation = { file: string; line: number; rule: string; text: string }
@@ -79,11 +91,11 @@ for (const file of files) {
     // 2. px 字号 / 数值字号
     if (isCss) {
       for (const match of line.matchAll(/font-size\s*:\s*([^;]+)/g)) {
-        if (!match[1].includes('var(--fs-')) report(file, i + 1, '字号不是生成变量', match[0])
+        if (!generatedFont(match[1])) report(file, i + 1, '字号不是生成变量', match[0])
       }
     } else {
       for (const match of line.matchAll(/fontSize\s*:\s*([^,}]+)/g)) {
-        if (!match[1].includes('var(--fs-')) report(file, i + 1, '字号不是生成变量', match[0])
+        if (!generatedFont(match[1])) report(file, i + 1, '字号不是生成变量', match[0])
       }
     }
 
@@ -138,6 +150,24 @@ for (const file of files) {
 }
 
 describe('设计数字字面量守卫', () => {
+  it('日夜四级表面及玻璃层都达到各自的正文、次级和辅助字对比度', () => {
+    const rows = JSON.parse(execFileSync(process.execPath, ['scripts/check-contrast.mjs'], { encoding: 'utf8' }))
+    expect(rows).toHaveLength(16)
+    expect(generatedFont('var(--type-meta)')).toBe(true)
+    expect(generatedFont('var(--type-fake)')).toBe(false)
+    expect(generatedFont('var(--type-body) 16px')).toBe(false)
+    expect(productCss).toContain('--day-ink:')
+    const [fallback, product] = productCss.split('/* Product roles */')
+    expect(fallback).toContain('@layer paletale-fallback')
+    expect(product).not.toContain('--book-tone-')
+    expect(product).not.toContain('--brass:')
+    expect(readFileSync('src/styles/p5.css', 'utf8')).toContain('--ink:var(--day-ink);')
+    const shell = readFileSync('src/styles/design.generated.css', 'utf8')
+    expect(shell).not.toMatch(/(?:^|\n)(?:html\[data-theme="light"\] )?\.dg\{[^}]*--(?:bg|deep|panel|high|ink[23]?|line):/)
+    const styles = readFileSync('src/styles.css', 'utf8')
+    expect(styles).toMatch(/@import "\.\/styles\/designSpec\.generated\.css";[\s\S]*@import "\.\/generated\/tokens\.css";/)
+  })
+
   it('非生成文件里没有设计用的颜色 / 字号 / 时长 / 缓动字面量', () => {
     expect(violations.map(v => `${v.file}:${v.line} [${v.rule}] ${v.text}`)).toEqual([])
   })

@@ -196,14 +196,14 @@ export function HoldButton({
   const resolvedBg =
     done && doneFillHidden
       ? palette.isDark
-        ? designAlpha(APP_COLORS.tint2A1318, 0.84)
-        : designAlpha(APP_COLORS.tintFFFBF6, 0.88)
+        ? designAlpha(APP_COLORS.nightPanel, 0.84)
+        : designAlpha(APP_COLORS.dayPanel, 0.88)
       : variant === 'cta'
         ? palette.brass
         : variant === 'warn'
           ? palette.isDark
-            ? designAlpha(APP_COLORS.tint2E1216, 0.84)
-            : designAlpha(APP_COLORS.tintFFF2EE, 0.90)
+            ? designAlpha(APP_COLORS.nightPanel, 0.84)
+            : designAlpha(APP_COLORS.dayPanel, 0.90)
           : variant === 'glass'
             ? palette.glassFillTop
             : 'transparent';

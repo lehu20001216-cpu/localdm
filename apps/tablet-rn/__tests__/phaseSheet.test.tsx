@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import React, { act } from 'react';
 import { PhaseSheet } from '../src/components/PhaseSheet';
 import type { AdminActionContext, Catalog, PhaseItem, TableUi } from '../src/data/models';
@@ -362,7 +364,11 @@ test('A4 面板靠右宽420、上下右留20、圆角30实色无玻璃，横竖�
   expect(panelLand.style.right).toBe('20px');
   expect(panelLand.style.bottom).toBe('20px');
   expect(panelLand.style.borderRadius).toBe('30px');
-  expect(panelLand.style.backgroundColor).toBe('rgb(42, 16, 22)');
+  // Compare to the upstream RGB triplet, independently of the generated app palette.
+  const source = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../design/tokens/paletale.tokens.json'), 'utf8'));
+  const panelRGB = source.dark.panel.$value.components.map((c: number) => Math.round(c * 255));
+  const solidPanel = 'rgb(' + panelRGB.join(', ') + ')';
+  expect(panelLand.style.backgroundColor).toBe(solidPanel);
 
   // 竖屏同样靠右 420、留 20、圆角 30
   mockWindow = { width: 834, height: 1194 };
@@ -371,6 +377,7 @@ test('A4 面板靠右宽420、上下右留20、圆角30实色无玻璃，横竖�
   expect(panelPort.style.width).toBe('420px');
   expect(panelPort.style.right).toBe('20px');
   expect(panelPort.style.borderRadius).toBe('30px');
+  expect(panelPort.style.backgroundColor).toBe(solidPanel);
 
   // 点空白关闭
   await act(async () => byTestId('phase-sheet-backdrop').click());

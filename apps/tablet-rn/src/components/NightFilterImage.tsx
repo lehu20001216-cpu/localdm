@@ -86,7 +86,7 @@ export function NightFilterImage({
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: designAlpha(APP_COLORS.tintB6D0AA, 0.34) },
+            { backgroundColor: designAlpha(APP_COLORS.nightInk3, 0.34) },
           ]}
         />
       ) : null}
@@ -101,7 +101,7 @@ export function NightFilterImage({
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: designAlpha(APP_COLORS.tint1C1612, 0.72) },
+            { backgroundColor: designAlpha(APP_COLORS.nightPanel, 0.72) },
           ]}
         />
       ) : null}

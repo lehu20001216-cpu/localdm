@@ -1,5 +1,4 @@
 import {
-  COLORS,
   FONT_SIZES,
   FONT_WEIGHTS,
   MOTION,
@@ -10,11 +9,12 @@ import {
 import type { MotionName, SpecEasing, SpecMotion } from './designSpec.generated';
 
 /**
- * 设计规格的唯一出口。数值全部来自 `designSpec.generated.ts`（由
+ * 设计规格的唯一出口。产品颜色与尺度由 paletale.tokens.json 生成，其他值来自 `designSpec.generated.ts`（由
  * docs/ui-redesign/parity/tools/spec/gen-tablet.mjs 从 spec/*.json 生成）。
  * 组件里不要再写时长、延迟、贝塞尔四数或设计色字面量，一律走这里。
  */
-export { COLORS, FONT_SIZES, FONT_WEIGHTS, MOTION, PERCENT_RADII, RADII, SURFACE_OPACITY };
+export { COLORS, SPACE, TYPE_SCALE, SURFACE } from './semantic.generated';
+export { FONT_SIZES, FONT_WEIGHTS, MOTION, PERCENT_RADII, RADII, SURFACE_OPACITY };
 export type { MotionName, SpecEasing, SpecMotion };
 
 /** 语义名的完整参数（duration/delay/easing/iterations/at）。 */

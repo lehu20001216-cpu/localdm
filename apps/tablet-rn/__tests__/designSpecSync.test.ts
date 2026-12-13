@@ -8,12 +8,10 @@ import path from 'node:path';
  * 生成器在 docs/ui-redesign/parity/tools/spec/gen-tablet.mjs，数据源是 parity/spec/*.json
  * 加 tablet-map.json。改了 spec 或映射表之后必须重新生成，否则本测试失败。
  */
+const designRoot: string = require('../scripts/design-source.cjs');
 const APP_ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(APP_ROOT, 'src/theme/designSpec.generated.ts');
-const GEN = path.resolve(
-  APP_ROOT,
-  '../../docs/ui-redesign/parity/tools/spec/gen-tablet.mjs',
-);
+const GEN = path.join(designRoot, 'parity/tools/spec/gen-tablet.mjs');
 
 describe('designSpec 生成结果同步', () => {
   it('生成器存在且能读到映射表', () => {

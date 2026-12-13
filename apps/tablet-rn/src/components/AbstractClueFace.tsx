@@ -102,7 +102,7 @@ export function AbstractClueFace({
     if (wireframeBack && compact) {
       return (
         <LinearGradient
-          colors={[APP_COLORS.tint3A1A22, APP_COLORS.tint1A0A0E]}
+          colors={[APP_COLORS.nightHigh, APP_COLORS.nightBg]}
           start={{ x: 0.15, y: 0 }}
           end={{ x: 0.85, y: 1 }}
           style={StyleSheet.absoluteFill}
@@ -141,7 +141,7 @@ export function AbstractClueFace({
     if (wireframeBack) {
       return (
         <LinearGradient
-          colors={[APP_COLORS.tint3A1A22, APP_COLORS.tint1A0A0E]}
+          colors={[APP_COLORS.nightHigh, APP_COLORS.nightBg]}
           start={{ x: 0.15, y: 0 }}
           end={{ x: 0.85, y: 1 }}
           style={StyleSheet.absoluteFill}
@@ -172,7 +172,7 @@ export function AbstractClueFace({
     }
     return (
       <LinearGradient
-        colors={[APP_COLORS.tint3A1A22, APP_COLORS.tint1A0A0E]}
+        colors={[APP_COLORS.nightHigh, APP_COLORS.nightBg]}
         start={{ x: 0.15, y: 0 }}
         end={{ x: 0.85, y: 1 }}
         style={[StyleSheet.absoluteFill, styles.centerBox]}

@@ -114,7 +114,7 @@ export function GlassModal({
               ? 'transparent'
               : dimBackground ? dimBackground : blurDim
                 ? palette.isDark
-                  ? designAlpha(APP_COLORS.tint0A0306, 0.56)
+                  ? designAlpha(APP_COLORS.nightDeep, 0.56)
                   : designAlpha(COLORS.day.bg, 0.28)
                 : palette.shade,
           },

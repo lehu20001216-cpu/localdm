@@ -394,7 +394,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
     const divs = Array.from(container.querySelectorAll('div'));
     const veil = divs.find((d) => {
       const s = JSON.parse(d.getAttribute('data-style') || '{}');
-      return s.backgroundColor === APP_COLORS.tint10080B;
+      return s.backgroundColor === APP_COLORS.nightDeep;
     });
     expect(JSON.parse(veil!.getAttribute('data-style')!).opacity).toBeCloseTo(0.5);
     expect(container.textContent).not.toContain('拆');
@@ -421,7 +421,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
     expect(clearOpacity()).toBe(0);
     const veilHalf = Array.from(container.querySelectorAll('div')).find((d) => {
       const s = JSON.parse(d.getAttribute('data-style') || '{}');
-      return s.backgroundColor === APP_COLORS.tint10080B;
+      return s.backgroundColor === APP_COLORS.nightDeep;
     });
     expect(JSON.parse(veilHalf!.getAttribute('data-style')!).opacity).toBeCloseTo(0.45);
     expect(container.textContent).not.toContain('拆');

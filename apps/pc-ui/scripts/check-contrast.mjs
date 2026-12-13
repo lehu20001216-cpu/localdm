@@ -1,0 +1,84 @@
+// Signed text contrast in sRGB. SAPC 0.0.98G-4g W3, as documented by Myndex:
+// https://github.com/Myndex/apca-w3/blob/master/src/apca-w3.js (apca-w3 0.1.9).
+// This is an independent calculation, not a WCAG or legibility certification.
+import { readFileSync } from 'node:fs'
+import { strict as assert } from 'node:assert'
+import { productColors, surfaces } from './semantic-roles.mjs'
+
+const read = file => readFileSync(new URL(file, import.meta.url), 'utf8')
+const dtcg = JSON.parse(read('../../../design/tokens/paletale.tokens.json'))
+const css = read('../src/generated/tokens.css').split('/* Product roles */')[1]
+const styles = read('../src/styles.css')
+const glass = read('../../tablet-rn/src/theme/appColors.ts').split('export const APP_GLASS = {')[1]
+const weights = [0.2126729, 0.7151522, 0.0721750]
+const rgb = hex => hex.slice(1).match(/../g).map(pair => Number.parseInt(pair, 16))
+const blend = (fore, back, opacity) => fore.map((channel, i) => channel * opacity + back[i] * (1 - opacity))
+const linearY = (channels, transform) => channels.reduce((sum, channel, i) =>
+  sum + weights[i] * transform(channel / 255), 0)
+
+function lightness(channels) {
+  // Adjacent subtle surfaces can be inside the text metric's low-contrast clip.
+  const y = linearY(channels, c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  return y > (6 / 29) ** 3 ? 116 * Math.cbrt(y) - 16 : y * 24389 / 27
+}
+function apcaY(channels) {
+  const y = linearY(channels, c => c ** 2.4)
+  return y + Math.max(0, 0.022 - y) ** 1.414
+}
+function lc(ink, surface) {
+  const a = apcaY(ink), b = apcaY(surface)
+  if (Math.abs(a - b) < 0.0005) return 0
+  const p = b > a ? 1 : -1
+  const gap = 1.14 * (b ** (p > 0 ? 0.56 : 0.65) - a ** (p > 0 ? 0.57 : 0.62))
+  return p * gap < 0.1 ? 0 : 100 * (gap - p * 0.027)
+}
+assert.equal(lc(rgb('#000000'), rgb('#ffffff')).toFixed(2), '106.04')
+assert.equal(lc(rgb('#ffffff'), rgb('#000000')).toFixed(2), '-107.88')
+assert.equal(lc(rgb('#9A8274'), rgb('#1B0A0E')).toFixed(2), '-37.55')
+
+function fraction(text, matcher, scale = 1) {
+  const value = Number(matcher.exec(text)?.[1]) / scale
+  assert(value > 0 && value <= 1, 'Expected current surface recipe: ' + matcher)
+  return value
+}
+const disabledMix = fraction(styles, /--disabled: color-mix\(in srgb, var\(--high\) ([\d.]+)%, var\(--bg\)\)/, 100)
+const disabledOpacity = fraction(styles, /\.ui-button:disabled\s*\{[^}]*opacity:\s*([\d.]+)/)
+assert(styles.includes('--disabled-text: var(--ink3)'))
+const fill = fraction(glass, /\bfill:\s*([\d.]+)/)
+const stroke = fraction(glass, /\bborder:\s*([\d.]+)/)
+const report = []
+for (const theme of ['dark', 'light']) {
+  const block = css.split(':root[data-theme=' + theme + '] {')[1].split('}')[0]
+  const c = Object.fromEntries(productColors.map(key => {
+    const hex = dtcg[theme][key].$value.hex
+    assert(block.includes('--' + key + ': ' + hex + ';'), 'Stale product color ' + theme + '.' + key)
+    return [key, rgb(hex)]
+  }))
+  const disabled = blend(c.high, c.bg, disabledMix)
+  let previous = null
+  for (const role of surfaces) {
+    const base = c[role], L = lightness(base)
+    if (previous !== null) assert(L - previous >= 2.5 && L - previous <= 10, 'Irregular L* step at ' + theme + '.' + role)
+    const group = blend(disabled, base, disabledOpacity)
+    const disabledText = blend(c.ink3, base, disabledOpacity)
+    const disabledLine = blend(c.line, base, disabledOpacity)
+    for (const [layer, surface] of [['solid', base], ['glass', blend(c.panel, base, fill)]]) {
+      const row = { theme, role, layer, lightness: lightness(surface) }
+      for (const [key, floor] of [['ink', 75], ['ink2', 60], ['ink3', 45]]) {
+        const value = lc(c[key], surface)
+        assert((theme === 'dark' ? -value : value) >= floor, [theme, role, layer, key, value].join(' '))
+        row[key] = value
+      }
+      row.line = lc(layer === 'solid' ? c.line : blend(c.ink, surface, stroke), surface)
+      if (layer === 'solid') {
+        row.step = previous === null ? null : L - previous
+        row.disabledFill = lc(group, base)
+        row.disabledBorder = lc(disabledLine, group)
+        row.disabledText = lc(disabledText, group)
+      }
+      report.push(row)
+    }
+    previous = L
+  }
+}
+console.log(JSON.stringify(report, (_key, value) => typeof value === 'number' ? Number(value.toFixed(2)) : value, 2))

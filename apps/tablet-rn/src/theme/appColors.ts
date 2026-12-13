@@ -2,7 +2,7 @@
  * 应用色出口。
  *
  * 三段来源：
- * 1. `COLORS` / `SHADOW_BASE`：`designSpec.generated.ts`，由 `parity/spec/*.json` 生成
+ * 1. 产品语义色来自 paletale.tokens.json；保留色 / `SHADOW_BASE`：`designSpec.generated.ts`，由 `parity/spec/*.json` 生成
  *    （蒙版纯黑取自 `--shade` 的颜色通道）。
  * 2. `DESIGN_COLORS`：设计稿源文件里的 CSS 渐变停与角色调色板。spec 的抽取器只存纯色
  *    `background`，渐变（role card 的 `--c1/--c2`、lobby cover）会被丢掉，所以这一组由
@@ -20,7 +20,8 @@
  * - 夜视滤镜（`NightFilterImage.tsx`）：改用语义最近的墨色 token（`night.ink3`）。
  * - 暗纸页脚 / 真相纸（`ReaderScreen.tsx`）：改用语义最近的纸色 token（`day.rule` / `night.paper`）。
  */
-import { COLORS, DESIGN_COLORS, SHADOW_BASE } from './designSpec.generated';
+import { COLORS } from './semantic.generated';
+import { DESIGN_COLORS, SHADOW_BASE } from './designSpec.generated';
 
 const N = COLORS.night;
 const D = COLORS.day;
@@ -32,52 +33,31 @@ export const APP_COLORS = {
   /** 纯白：设计稿元素色（sF 选中卡面序号）。 */
   white: N.pureWhite,
 
-  /** 玻璃/浮层的夜色（原样对齐 spec night token）。 */
-  tint0A0306: N.deep,
-  tint0A0406: N.deep,
-  tint10080B: N.deep,
-  tint12080B: N.deep,
-  tint17080C: N.bg,
-  tint180E11: N.bg,
-  tint191417: N.panel,
-  tint1A0A0E: N.bg,
-  tint1C1612: N.panel,
-  tint1E1115: N.deep,
+  /** 玻璃/浮层的夜色（产品语义色）。 */
+  nightDeep: N.deep,
+  nightBg: N.bg,
+  nightPanel: N.panel,
   tint22160C: N.plank2,
-  tint231015: N.panel,
-  tint241016: N.panel,
-  tint241215: N.panel,
-  tint2A1216: N.panel,
-  tint2A1318: N.panel,
-  tint2A1F22: N.panel,
-  tint2B1318: N.panel,
-  tint2E1216: N.panel,
-  tint3A1A22: N.high,
+  nightHigh: N.high,
 
   /** 日色板对应物。 */
-  tint1A1817: D.text,
-  tint362024: D.text,
-  tint5A4637: D.ink2,
+  dayText: D.text,
+  dayInk2: D.ink2,
   tint8F2E37: D.accent,
   tintDFC18A: N.brass,
-  tintF4ECE1: D.bg,
-  tintF6EEE4: D.bg,
+  dayBg: D.bg,
   tintFFF2DF: D.onBrass,
-  tintFFF2EE: D.panel,
+  dayPanel: D.panel,
   tintFFF5DF: D.blobC,
-  tintFFFAF2: D.panel,
-  tintFFFAF4: D.panel,
-  tintFFFBF6: D.panel,
-  tintFFFCF6: D.panel,
 
   /** 笔与纸（设计稿元素色 / token）。 */
-  tint261718: N.text,
+  nightText: N.text,
   tint2D3C28: N.eyePaperInk,
   tintDCE7D3: N.eyePaper,
   tintEAA08E: N.warn,
 
   /** 夜视滤镜叠加色：设计稿没有滤镜元素，按裁决取语义最近的墨色 token。 */
-  tintB6D0AA: N.ink3,
+  nightInk3: N.ink3,
   /** 阅读器暗纸页脚：设计稿没有这套纸样，按裁决取语义最近的纸色 token。 */
   tintD6C4B8: D.rule,
   /** 真相纸（阅读器暗纸正文）：按裁决取语义最近的纸色 token。 */

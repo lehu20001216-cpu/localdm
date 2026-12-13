@@ -12,7 +12,7 @@
 .p5-settings .p5-ch { font-size: var(--fs-12); font-weight: var(--weight-400); line-height: 1.6; letter-spacing: .26em; }
 #p5s3.sc-layer { position: absolute; z-index: 2; inset: 0; overflow: auto; color: var(--ink); background: var(--deep); }
 /* 舞台位于 .app-main 内（已在顶栏下方），因此 .sc-layer 必须使用 inset: 0 与其余分类对齐。 */
-#p5s3.sc-layer[data-local="day"] { --bg:var(--day-bg); --deep:var(--day-deep); --glow:var(--day-glow); --panel:var(--day-panel); --high:var(--day-high); --ink:var(--text); --ink2:var(--day-ink2); --ink3:var(--day-ink3); --line:var(--day-line); --brass:var(--accent); --on-brass:var(--day-on-brass); --warn:var(--day-warn); }
+#p5s3.sc-layer[data-local="day"] { --bg:var(--day-bg); --deep:var(--day-deep); --glow:var(--day-glow); --panel:var(--day-panel); --high:var(--day-high); --ink:var(--day-ink); --ink2:var(--day-ink2); --ink3:var(--day-ink3); --line:var(--day-line); --brass:var(--accent); --on-brass:var(--day-on-brass); --warn:var(--day-warn); }
 #p5s3.sc-layer[data-local="day"] .bgx { background:radial-gradient(60% 55% at 45% 36%,var(--glow),transparent 72%),repeating-linear-gradient(90deg,rgba(120,80,50,.05) 0 1px,transparent 1px 24px),linear-gradient(180deg,var(--bg),var(--deep)); }
 #p5s3.sc-layer.sc-under { z-index: 1; pointer-events: none; }
 #p5s3.sc-layer.sc-under, #p5s3.sc-layer.sc-under * { transition: none !important; }

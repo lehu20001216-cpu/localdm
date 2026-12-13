@@ -102,7 +102,7 @@ export function AmbientBackdrop({
           <View
             style={[
               StyleSheet.absoluteFill,
-              { backgroundColor: palette.isDark ? designAlpha(APP_COLORS.black, 0.25) : designAlpha(APP_COLORS.tintFFFAF4, 0.25) },
+              { backgroundColor: palette.isDark ? designAlpha(APP_COLORS.black, 0.25) : designAlpha(APP_COLORS.dayPanel, 0.25) },
             ]}
           />
         </>

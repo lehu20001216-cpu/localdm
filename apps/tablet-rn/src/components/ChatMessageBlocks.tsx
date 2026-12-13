@@ -397,14 +397,14 @@ function FanCardSheet({
         styles.albumSheet,
         {
           zIndex: slot === 'left' ? 1 : slot === 'right' ? 2 : 3,
-          backgroundColor: darkCard ? APP_COLORS.tint241016 : paperColor,
+          backgroundColor: darkCard ? APP_COLORS.nightPanel : paperColor,
           borderColor,
         },
         Platform.OS === 'web'
           ? ({
               boxShadow: `0 12px 24px -12px ${designAlpha(APP_COLORS.black, 0.65)}`,
               ...(darkCard
-                ? { backgroundImage: `linear-gradient(160deg, ${APP_COLORS.tint3A1A22}, ${APP_COLORS.tint1A0A0E})` }
+                ? { backgroundImage: `linear-gradient(160deg, ${APP_COLORS.nightHigh}, ${APP_COLORS.nightBg})` }
                 : null),
             } as unknown as ViewStyle)
           : null,
@@ -852,7 +852,7 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
         styles.actionCard,
         {
           borderColor: designAlpha(COLORS.night.brass, 0.4),
-          backgroundColor: palette.isDark ? designAlpha(COLORS.night.panel, 0.62) : designAlpha(APP_COLORS.tintFFFAF2, 0.84),
+          backgroundColor: palette.isDark ? designAlpha(COLORS.night.panel, 0.62) : designAlpha(APP_COLORS.dayPanel, 0.84),
         },
       ]}
     >
@@ -1040,7 +1040,7 @@ const styles = StyleSheet.create({
     zIndex: 3,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    backgroundColor: designAlpha(APP_COLORS.tint191417, 0.92),
+    backgroundColor: designAlpha(APP_COLORS.nightPanel, 0.92),
     borderRadius: 8,
   },
   albumRemainderText: {

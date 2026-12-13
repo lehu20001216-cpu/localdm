@@ -1,3 +1,4 @@
+import { COLORS, SPACE, SURFACE, TYPE_SCALE } from '../src/theme/semantic.generated';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -8,11 +9,10 @@ import path from 'node:path';
  * 1. `duration:` / `delay:` 后面不准出现数字字面量，`withDelay(N, …)` 同理，
  *    `Easing.bezier(...)` 的四个数也不准直接写。组件只能用 `design.ts` 的
  *    `timing('语义名')` / `dur()` / `del()` / `EASE`，或 `appMotion.ts` 的 `APP_MOTION`。
- * 2. 颜色十六进制 / rgb(a) 字面量只能出现在 `src/theme/appColors.ts` 与
- *    `src/theme/designSpec.generated.ts` 里。
+ * 2. 颜色十六进制 / rgb(a) 字面量只能出现在 `src/theme/appColors.ts` 及两份生成的主题文件里。
  * 3. 白名单：动效里的 0 与 1（非设计值，如"从 0 到 1 的进度"），以及数组下标。
  *
- * 说明：设计数字的唯一出口是 `designSpec.generated.ts`（由 spec 生成）；
+ * 说明：设计数字来自 parity/spec 和 paletale.tokens.json 生成的两份主题文件；
  * 设计稿没有覆盖的应用内微反馈集中在 `appMotion.ts`，两处都在 `src/theme/` 下，
  * 所以主题层允许出现数字，组件层不允许。
  */
@@ -22,6 +22,7 @@ const THEME_DIR = path.join(APP_ROOT, 'src/theme');
 const COLOR_ALLOWED = [
   // 生成文件：颜色字面量的唯一合法来源
   path.join(THEME_DIR, 'designSpec.generated.ts'),
+  path.join(THEME_DIR, 'semantic.generated.ts'),
   // 应用自有色出口：颜色字面量只允许出现在「批准例外」段，由本文件末尾的专项断言守住
   path.join(THEME_DIR, 'appColors.ts'),
   // alpha() 在这里把设计色拼成 rgba(…)，是全仓唯一的 rgba 字符串构造函数
@@ -60,6 +61,23 @@ function stripIndexAccess(source: string): string {
 }
 
 describe('组件里不准手写设计数字', () => {
+  it('产品语义色、排版和间距均与令牌原稿一致，不再按旧色值命名等价别名', () => {
+    const source = JSON.parse(fs.readFileSync(path.resolve(APP_ROOT, '../../design/tokens/paletale.tokens.json'), 'utf8'));
+    for (const [theme, mode] of [['dark', 'night'], ['light', 'day']] as const) {
+      const colors = COLORS[mode];
+      for (const role of ['deep', 'bg', 'panel', 'high', 'ink', 'ink2', 'ink3', 'line'] as const) {
+        expect(colors[role]).toBe(source[theme][role].$value.hex);
+      }
+      expect(SURFACE[mode]).toEqual([colors.deep, colors.bg, colors.panel, colors.high]);
+    }
+    for (const role of ['display', 'title', 'section', 'body', 'meta', 'tabular'] as const) {
+      expect(TYPE_SCALE[role]).toBe(source.shared['type-' + role].$value.value);
+    }
+    expect(Object.values(SPACE)).toEqual([4, 8, 12, 16, 20, 24, 28, 32]);
+    const app = fs.readFileSync(path.join(THEME_DIR, 'appColors.ts'), 'utf8');
+    expect(app).not.toMatch(/tint[\dA-F]{6}: [ND]\.(?:deep|bg|panel|high|ink[23]?|line|text),/);
+  });
+
   it('扫描范围覆盖组件与入口', () => {
     expect(FILES.length).toBeGreaterThan(20);
     expect(FILES.some((f) => f.endsWith(path.join('src', 'screens', 'ReaderScreen.tsx')))).toBe(true);

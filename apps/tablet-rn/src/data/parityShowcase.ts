@@ -135,7 +135,7 @@ function parityPaperSvgUri(
 
 function parityCardSvgUri(isBack: boolean, isDay: boolean, parityId?: string): string {
   const paperInk = isDay ? COLORS.day.paperInk : COLORS.night.paperInk;
-  const bg = isBack ? APP_COLORS.tint2B1318 : isDay ? COLORS.day.paper : COLORS.night.paper;
+  const bg = isBack ? APP_COLORS.nightPanel : isDay ? COLORS.day.paper : COLORS.night.paper;
   const border = isBack
     ? designAlpha(COLORS.night.ink, 0.16)
     : designAlpha(paperInk, parityId === 'sG' ? 0.7 : 0.65);
@@ -172,7 +172,7 @@ function parityCardSvgUri(isBack: boolean, isDay: boolean, parityId?: string): s
   const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}">`,
     isBack
-      ? `<defs><linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0%" stop-color="${APP_COLORS.tint3A1A22}"/><stop offset="100%" stop-color="${APP_COLORS.tint1A0A0E}"/></linearGradient></defs><rect width="${w}" height="${h}" fill="url(#bg)"/>`
+      ? `<defs><linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0%" stop-color="${APP_COLORS.nightHigh}"/><stop offset="100%" stop-color="${APP_COLORS.nightBg}"/></linearGradient></defs><rect width="${w}" height="${h}" fill="url(#bg)"/>`
       : `<rect width="${w}" height="${h}" fill="${bg}"/>`,
     `<rect x="${inset + 0.5}" y="${inset + 0.5}" width="${w - inset * 2 - 1}" height="${h - inset * 2 - 1}" rx="4" fill="none" stroke="${border}" stroke-width="1"/>`,
     `<rect x="${x}" y="${kY}" width="${kW}" height="${kH}" rx="${kH / 2}" fill="${line}"/>`,
@@ -909,20 +909,20 @@ export function applyParitySceneQuery(
       driver.trigger = (action: string) => {
         if (action === 'drawInitial') {
           const strokes = [
-            { tool: 'pen' as const, color: APP_COLORS.tint261718, width: 0.006, points: s1Pts },
+            { tool: 'pen' as const, color: APP_COLORS.nightText, width: 0.006, points: s1Pts },
           ];
           app.readerNotes.setPageStrokes(2, strokes);
           setTimeout(() => {
             app.readerNotes.setPageStrokes(2, [
               ...strokes,
-              { tool: 'pen', color: APP_COLORS.tint261718, width: 0.006, points: s2Pts },
+              { tool: 'pen', color: APP_COLORS.nightText, width: 0.006, points: s2Pts },
             ]);
           }, 550);
           setTimeout(() => {
             app.readerNotes.setPageStrokes(2, [
               ...strokes,
-              { tool: 'pen', color: APP_COLORS.tint261718, width: 0.006, points: s2Pts },
-              { tool: 'pen', color: APP_COLORS.tint261718, width: 0.006, points: s3Pts },
+              { tool: 'pen', color: APP_COLORS.nightText, width: 0.006, points: s2Pts },
+              { tool: 'pen', color: APP_COLORS.nightText, width: 0.006, points: s3Pts },
             ]);
           }, 1150);
           setTimeout(() => {
@@ -934,8 +934,8 @@ export function applyParitySceneQuery(
           setTimeout(() => {
             app.readerNotes.setPageStrokes(2, [
               ...strokes,
-              { tool: 'pen', color: APP_COLORS.tint261718, width: 0.006, points: s2Pts },
-              { tool: 'pen', color: APP_COLORS.tint261718, width: 0.006, points: s3Pts },
+              { tool: 'pen', color: APP_COLORS.nightText, width: 0.006, points: s2Pts },
+              { tool: 'pen', color: APP_COLORS.nightText, width: 0.006, points: s3Pts },
               { tool: 'highlighter', color: designAlpha(COLORS.night.brass, 0.42), width: 0.045, points: s4Pts },
             ]);
           }, 2700);

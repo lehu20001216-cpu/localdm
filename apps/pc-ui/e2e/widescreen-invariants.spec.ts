@@ -260,7 +260,10 @@ async function installProductionBridge(page: Page, initialPage: StartPage) {
             commands.push(req.command)
 
             let shouldEmitSnapshot = true
-            if (req.command === 'nav.library') {
+            if (req.command === 'host.load-earlier-messages') {
+              state.host.messages.unshift({ id: 'm0', author: 'DM', text: '已载入更早的消息', canReplay: false, speechState: 'Done', speechNote: '' })
+              state.host.hasEarlierMessages = false
+            } else if (req.command === 'nav.library') {
               state.page = 'library'
             } else if (req.command === 'nav.host') {
               state.page = 'host'
@@ -372,12 +375,15 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     expect(closedOpacity.more).toBe('0')
     expect(closedOpacity.mdl).toBe('0')
 
+    await expect(page.getByTestId('topbar-timer').locator('strong')).toBeVisible()
+    await expect(page.getByTestId('topbar-timer')).toContainText('开场说明')
     // 2. 滚动区占满主舞台、无横向溢出、居中阅读列对称、章节头/滚动区/状态栏/输入框无重叠
     const geo = await page.evaluate(() => {
       const wrap = document.querySelector('.fy-stage-wrap')!.getBoundingClientRect()
       const scroll = document.querySelector('.fy-stage-scroll')!
       const scrollRect = scroll.getBoundingClientRect()
-      const chapter = document.querySelector('.fy-chapter.phase')!.getBoundingClientRect()
+      const chapter = document.querySelector('[data-testid="topbar-timer"] strong')!.getBoundingClientRect()
+      const header = document.querySelector('[data-testid="topbar"]')!.getBoundingClientRect()
       const stack = document.querySelector('.script-stack')!.getBoundingClientRect()
       const composer = document.querySelector('.composer')!.getBoundingClientRect()
       const status = document.querySelector('.fy-host-status')?.getBoundingClientRect() ?? null
@@ -392,6 +398,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
         scrollBottom: scrollRect.bottom,
         wrapLeft: wrap.left,
         chapterBottom: chapter.bottom,
+        headerBottom: header.bottom,
         stackCenterOffset: Math.abs((stack.left + stack.width / 2) - (scrollRect.left + scrollRect.width / 2)),
         composerCenterOffset: Math.abs((composer.left + composer.width / 2) - (scrollRect.left + scrollRect.width / 2)),
         composerTop: composer.top,
@@ -402,6 +409,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     expect(geo.subtitleTextLen).toBeGreaterThanOrEqual(200)
     expect(geo.scrollScrollW).toBeLessThanOrEqual(geo.scrollClientW + 1)
     expect(geo.scrollClientW).toBeGreaterThan(1000)
+    expect(geo.headerBottom).toBeLessThanOrEqual(geo.scrollTop + 2)
     expect(geo.chapterBottom).toBeLessThanOrEqual(geo.scrollTop + 2)
     expect(geo.scrollBottom).toBeLessThanOrEqual(geo.composerTop + 2)
     if (geo.statusBottom !== null) {
@@ -445,6 +453,8 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(catalog).not.toHaveClass(/open/)
     await expect(catalog).toHaveCSS('opacity', '0')
 
+    await expect(catalogPill).toBeFocused()
+
     // 展开目录并点外部收起
     await catalogPill.click()
     await expect(catalog).toHaveClass(/open/)
@@ -464,25 +474,51 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await expect(moreMenu).toHaveAttribute('aria-hidden', 'true')
     await expect(moreMenu).toHaveCSS('opacity', '0')
 
+    await moreBtn.press('ArrowDown')
+    await moreMenu.getByRole('menuitem').first().focus()
+    await page.keyboard.press('Escape')
+    await expect(moreMenu).toHaveCSS('opacity', '0')
+    await expect(moreBtn).toBeFocused()
+
     // 2C. 打开模型选择菜单 -> 点外部关闭
-    const modelBtn = page.getByTestId('topbar-model-pill')
+    const modelBtn = page.getByTestId('composer').getByTestId('composer-model-pill')
     const modelPop = page.locator('.mdl-pop')
     await modelBtn.click()
+    await expect(modelBtn).toHaveAttribute('aria-expanded', 'true')
     await expect(modelPop).toHaveClass(/open/)
     await expect(modelPop).toHaveAttribute('aria-hidden', 'false')
     await expect(modelPop).toHaveCSS('opacity', '1')
     await page.mouse.click(960, 200)
+    await expect(modelBtn).toHaveAttribute('aria-expanded', 'false')
     await expect(modelPop).not.toHaveClass(/open/)
     await expect(modelPop).toHaveAttribute('aria-hidden', 'true')
     await expect(modelPop).toHaveCSS('opacity', '0')
 
-    // 2D. 打开本局记录抽屉 -> 关闭
-    const recordBtn = page.getByTestId('topbar-record-pill')
-    await recordBtn.click()
-    const logPane = page.getByTestId('log-pane')
-    await expect(logPane).toBeVisible()
-    await recordBtn.click()
-    await expect(logPane).toHaveCount(0)
+    await modelBtn.focus()
+    await modelBtn.press('ArrowDown')
+    const firstOption = modelPop.locator('button:enabled').first()
+    await expect(firstOption).toBeVisible()
+    await firstOption.focus()
+    await page.keyboard.press('Escape')
+    await expect(modelPop).toHaveCSS('opacity', '0')
+    await expect(modelBtn).toBeFocused()
+
+    // 2D. 记录已移入对话流。检查按需加载、请求次数、历史内容和读完后的收口。
+    const history = page.getByTestId('chat-scroll').getByTestId('transcript-load-earlier')
+    await expect(history).toHaveCount(0)
+    await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
+      bridge.applyPatch({ host: { hasEarlierMessages: true } })
+    })
+    await expect(history).toBeVisible()
+    await history.click()
+    await expect(page.getByTestId('chat-scroll').getByText('已载入更早的消息')).toBeVisible()
+    await expect(history).toHaveCount(0)
+    await expect(page.getByTestId('current-subtitle')).toContainText('自由交流环节')
+    expect(await page.evaluate(() => {
+      const bridge = (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge
+      return bridge.commands().filter(command => command === 'host.load-earlier-messages').length
+    })).toBe(1)
 
     // 2E. 触发听写进入「已整理」态（Direct Manipulation：写入可编辑 textarea，不再锁死）-> 点击「清空/取消」检查是否能退出并让输入框可聚焦打字
     const startMic = page.getByRole('button', { name: '开始听写' })
@@ -505,6 +541,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const cancelBtn = page.locator('.composer .cancel-btn')
     await expect(cancelBtn).toBeVisible()
     await cancelBtn.click()
+    await expect(input).toBeFocused()
 
     // 检查宿主快照与前端 DOM 状态
     await expect.poll(async () => page.evaluate(() => {

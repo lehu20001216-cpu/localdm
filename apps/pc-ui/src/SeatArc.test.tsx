@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { SeatArc,seatImages } from './SeatArc'
 
@@ -34,4 +34,21 @@ it('人齐只亮一次，刷新和切回不重播，离开只熄灭本人；减�
   expect(container.querySelector('.gleam')).toBeNull()
   unmount()
   expect(render(view(12)).container.querySelector('.gleam')).toBeNull()
+})
+
+it('光带只在入座亮度过渡到顶时回落，不响应子节点或其他属性', () => {
+  const view = (n: number) => <SeatArc active reducedMotion={false}
+    seats={seats.slice(0, 4).map((s, i) => ({...s, joined: i < n}))}/>
+  const {container, rerender} = render(view(3))
+  rerender(view(4))
+  const track = container.querySelector('.arrival-track')!
+  const finish = (target: Element, propertyName: string) =>
+    fireEvent(target, Object.assign(new Event('transitionend', { bubbles: true }), { propertyName }))
+  finish(track.firstElementChild!, 'filter')
+  finish(track, 'opacity')
+  expect(container.querySelector('.gleam')).not.toBeNull()
+  finish(track, 'filter')
+  expect(container.querySelector('.gleam')).toBeNull()
+  rerender(view(4))
+  expect(container.querySelector('.gleam')).toBeNull()
 })

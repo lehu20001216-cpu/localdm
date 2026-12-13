@@ -9,9 +9,9 @@
  *      .press 等类选择器（这些规则照搬，见下）。 */
 
 /* ---------- 外壳（设计稿 .stage 规则，原文） ---------- */
-.dg{--bg:#1B0A0E;--deep:#12060A;--glow:#3A121B;--panel:#2A1016;--high:#3A1820;--ink:#F6EBDD;--ink2:#CDB9A8;--ink3:#9A8274;--line:#4A2229;--brass:#D9B26F;--on-brass:#2A1405;--warn:#F0A08C;--paper:#E8DFCF;--paperInk:#3B2A22;--shade:rgba(0,0,0,.55);--plank1:#5A3420;--plank2:#2A160C;
+.dg{--glow:#3A121B;--brass:#D9B26F;--on-brass:#2A1405;--warn:#F0A08C;--paper:#E8DFCF;--paperInk:#3B2A22;--shade:rgba(0,0,0,.55);--plank1:#5A3420;--plank2:#2A160C;
   position:absolute;left:0;top:0;width:1152px;height:720px;transform-origin:0 0;overflow:hidden;color:var(--ink);font-family:"Noto Sans SC","Microsoft YaHei UI",sans-serif;font-size:14px;user-select:none;-webkit-user-select:none;background:var(--deep)}
-html[data-theme="light"] .dg{--bg:#F3ECE2;--deep:#E9DFD2;--glow:#FFF8EC;--panel:#FFFBF5;--high:#EADCCB;--ink:#2A1517;--ink2:#5E4740;--ink3:#8A7366;--line:#DCCBBB;--brass:#8E2B33;--on-brass:#FFF6EC;--warn:#B3402A;--paper:#FFFDF8;--paperInk:#3B2A22;--shade:rgba(60,30,20,.18);--plank1:#D6BF9E;--plank2:#AD8B66}
+html[data-theme="light"] .dg{--glow:#FFF8EC;--brass:#8E2B33;--on-brass:#FFF6EC;--warn:#B3402A;--paper:#FFFDF8;--paperInk:#3B2A22;--shade:rgba(60,30,20,.18);--plank1:#D6BF9E;--plank2:#AD8B66}
 .dg .bgx{position:absolute;inset:0;background:radial-gradient(60% 55% at 45% 36%,var(--glow),transparent 72%),repeating-linear-gradient(90deg,rgba(0,0,0,.10) 0 1px,transparent 1px 24px),linear-gradient(180deg,var(--bg),var(--deep))}
 html[data-theme="light"] .dg .bgx{background:radial-gradient(60% 55% at 45% 36%,var(--glow),transparent 72%),repeating-linear-gradient(90deg,rgba(120,80,50,.05) 0 1px,transparent 1px 24px),linear-gradient(180deg,var(--bg),var(--deep))}
 .dg .glass{background:color-mix(in srgb,var(--panel) 74%,transparent);backdrop-filter:blur(22px) saturate(1.3);-webkit-backdrop-filter:blur(22px) saturate(1.3);border:1px solid color-mix(in srgb,var(--ink) 9%,transparent);box-shadow:0 18px 50px -18px rgba(0,0,0,.55),inset 0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent)}

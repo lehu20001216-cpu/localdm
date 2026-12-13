@@ -2653,6 +2653,7 @@ const HostComposerDock = memo(function HostComposerDock({
   const composing = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
+  const moreTriggerRef = useRef<HTMLButtonElement>(null)
   const isListeningRef = useRef(isListening)
   isListeningRef.current = isListening
   const dictationAvailableRef = useRef(dictationAvailable)
@@ -2671,16 +2672,20 @@ const HostComposerDock = memo(function HostComposerDock({
   useEffect(() => {
     if (!moreOpen) return
     const onPointerDown = (e: globalThis.PointerEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreOpen(false)
+      const target = e.target as Node
+      if (!moreMenuRef.current?.contains(target) && !moreTriggerRef.current?.contains(target)) setMoreOpen(false)
     }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setMoreOpen(false)
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      setMoreOpen(false)
+      moreTriggerRef.current?.focus()
     }
     window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [moreOpen])
 
@@ -2767,6 +2772,8 @@ const HostComposerDock = memo(function HostComposerDock({
   useEffect(() => () => { onDictatingChange(false) }, [onDictatingChange])
 
   const dictTokenList = dictActive ? dictTokens : null
+  // The live controls disappear on polish. Keep cancel beside the status, without displacing the editor.
+  const cancelAction = <button type="button" className="ghost press cancel-btn" onClick={() => void cancelDictation()}>取消</button>
 
   const handleVoiceToggle = useCallback(async (manual = false) => {
     if (manual) {
@@ -2979,8 +2986,8 @@ const HostComposerDock = memo(function HostComposerDock({
           onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
         />
       )}
-      <div ref={moreMenuRef} className={'dg dg-local dg-state' + (isDictating ? ' is-dictating' : '') + (dictActive ? ' dict' : '') + (isListening ? ' listen' : '') + (dictationProcessing ? ' polish' : '') + (polished ? ' polished' : '') + (moreOpen ? ' open' : '')}>
-        <div className={'more-menu glass' + (moreOpen ? ' open' : '')} role="menu" aria-hidden={!moreOpen} data-testid="more-menu">
+      <div className={'dg dg-local dg-state' + (isDictating ? ' is-dictating' : '') + (dictActive ? ' dict' : '') + (isListening ? ' listen' : '') + (dictationProcessing ? ' polish' : '') + (polished ? ' polished' : '') + (moreOpen ? ' open' : '')}>
+        <div ref={moreMenuRef} className={'more-menu glass' + (moreOpen ? ' open' : '')} role="menu" aria-hidden={!moreOpen} data-testid="more-menu">
           <div className="m-grp">
             <button
               type="button"
@@ -3197,6 +3204,7 @@ const HostComposerDock = memo(function HostComposerDock({
                 : null}
             </div>
             <span className="cmp-tag" data-testid="dictation-status" role="status">{dictationTag}</span>
+            {polished && cancelAction}
           </div>
           <div className="cmp-bot">
             <textarea
@@ -3320,6 +3328,7 @@ const HostComposerDock = memo(function HostComposerDock({
               <button
                 type="button"
                 className={'cmp-ic ic more press' + (moreOpen ? ' on' : '')}
+                ref={moreTriggerRef}
                 aria-label="更多主持操作"
                 aria-expanded={moreOpen}
                 aria-haspopup="menu"
@@ -3377,7 +3386,7 @@ const HostComposerDock = memo(function HostComposerDock({
                   <i key={index} style={{ '--h': `${height}px`, animationDelay: `${delay}s` } as CSSProperties} />
                 ))}
               </div>
-              <button type="button" className="ghost press cancel-btn" onClick={() => void cancelDictation()}>取消</button>
+              {dictActive && cancelAction}
             </div>
           </div>
           {dictationHint && <p className="cmp-hint" role="status">{dictationHint}</p>}
@@ -4563,13 +4572,16 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) setModelMenuOpen(false)
     }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setModelMenuOpen(false)
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      setModelMenuOpen(false)
+      modelMenuRef.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus()
     }
     window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [modelMenuOpen])
   const [effort, setEffort] = useState<'default' | 'low' | 'medium' | 'high' | 'xhigh'>('default')

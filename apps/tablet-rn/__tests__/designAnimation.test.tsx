@@ -26,7 +26,8 @@ import type { DesignAnimationProps, DesignColorPalette } from '../src/theme/desi
  * 真机/浏览器的画面验收仍走 `parity/` 的截图与录屏（ROUND7 交回清单）。
  */
 
-const LEDGER_DIR = path.resolve(__dirname, '../../../docs/ui-redesign/parity/ledger');
+const designRoot: string = require('../scripts/design-source.cjs');
+const LEDGER_DIR = path.join(designRoot, 'parity/ledger');
 
 /** 设计缓动 → 便于比较的四数/关键字。 */
 function easingOf(value: unknown): readonly [number, number, number, number] | string {

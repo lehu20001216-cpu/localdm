@@ -23,7 +23,7 @@ export function SingleSideCardCover({
       style={[
         StyleSheet.absoluteFill,
         {
-          backgroundColor: APP_COLORS.tint1E1115,
+          backgroundColor: APP_COLORS.nightDeep,
           borderWidth: 1,
           borderColor: designAlpha(APP_COLORS.tintE8CC99, 0.34),
           borderRadius: mini ? 6 : compact ? 10 : 14,

@@ -1,4 +1,4 @@
-import { COLORS, alpha, dur } from './design';
+import { COLORS, SURFACE, alpha, dur } from './design';
 import { EASE } from './designEasing';
 import { APP_GLASS } from './appColors';
 export { FONT } from './fonts';
@@ -33,14 +33,14 @@ export interface Palette {
   inkFaint: string;
 }
 
-/** 夜色板：颜色全部来自 spec `night.tokens`（见 designSpec.generated.ts）。 */
+/** 夜色板：产品语义色与设计稿保留色由 design.ts 汇合。 */
 export const NIGHT_PALETTE: Palette = {
   isDark: true,
-  bg: COLORS.night.bg,
-  deep: COLORS.night.deep,
+  bg: SURFACE.night[1],
+  deep: SURFACE.night[0],
   glow: COLORS.night.glow,
-  panel: COLORS.night.panel,
-  high: COLORS.night.high,
+  panel: SURFACE.night[2],
+  high: SURFACE.night[3],
   ink: COLORS.night.ink,
   ink2: COLORS.night.ink2,
   ink3: COLORS.night.ink3,
@@ -67,11 +67,11 @@ export const NIGHT_PALETTE: Palette = {
 /** 日色板：颜色全部来自 spec `day.tokens`。 */
 export const DAY_PALETTE: Palette = {
   isDark: false,
-  bg: COLORS.day.bg,
-  deep: COLORS.day.deep,
+  bg: SURFACE.day[1],
+  deep: SURFACE.day[0],
   glow: COLORS.day.glow,
-  panel: COLORS.day.panel,
-  high: COLORS.day.high,
+  panel: SURFACE.day[2],
+  high: SURFACE.day[3],
   ink: COLORS.day.ink,
   ink2: COLORS.day.ink2,
   ink3: COLORS.day.ink3,

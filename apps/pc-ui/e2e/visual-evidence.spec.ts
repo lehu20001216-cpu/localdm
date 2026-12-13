@@ -141,16 +141,19 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     await expect(page.getByRole('heading', { name: '示例剧目一' })).toBeVisible()
     await capture(`${theme}-01-library`)
 
-    // 2. 主持台默认态（确保记录抽屉与确认条关闭）
+    // 2. 主持台默认态（记录按需展开，确认条关闭）
     await page.evaluate(() => {
       const w = window as unknown as { __setWorstCase: (on: boolean) => void; __setPendingCorrection: (t: string | null) => void }
       w.__setWorstCase(false)
       w.__setPendingCorrection(null)
     })
     await page.getByRole('button', { name: '主持', exact: true }).click()
-    const logBtn = page.getByRole('button', { name: '记录', exact: true })
-    if ((await logBtn.getAttribute('aria-pressed')) === 'true') await logBtn.click()
-    await expect(page.getByRole('heading', { name: '第一轮搜证' })).toBeVisible()
+    const title = page.getByTestId('topbar-timer').locator('strong')
+    const transcript = page.getByTestId('chat-scroll')
+    await expect(title).toBeVisible()
+    await expect(title).toContainText('第一轮搜证')
+    await expect(transcript.getByTestId('current-subtitle')).toBeVisible()
+    await expect(transcript.getByTestId('transcript-load-earlier')).toBeVisible()
     // 视觉锚点守护：防止功能开发或局部 UI 改版时意外改掉主题底色、右侧玻璃场控卡或中央大字幕。
     // 如本次已获用户批准调整视觉风格并确认过前后对比图，请同步更新下方基线常量或传 ALLOW_VISUAL_BASELINE_CHANGE=1。
     if (process.env.ALLOW_VISUAL_BASELINE_CHANGE !== '1') {
@@ -175,16 +178,23 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
 
     // 3. 主持台记录 + 打字 + 确认条
     await page.evaluate(() => (window as unknown as { __setPendingCorrection: (t: string | null) => void }).__setPendingCorrection('把「第二轮搜证」并入「公开讨论」，当前时间偏紧。'))
-    await logBtn.click()
-    await expect(page.getByRole('complementary', { name: '本局记录' })).toBeVisible()
+    await transcript.getByTestId('transcript-load-earlier').click()
+    await expect(transcript.locator('[data-msg-id="history-1"]')).toBeVisible()
+    await expect(transcript.getByTestId('transcript-load-earlier')).toHaveCount(0)
     await expect(page.getByRole('textbox', { name: '主持输入' })).toBeVisible()
     await expect(page.getByRole('region', { name: '流程调整确认' })).toBeVisible()
     await capture(`${theme}-03-host-log-type-propose`)
 
-    // 3b. 主持台最坏情况文案（18字标题 / 260字主持词 / 9环×8字 / 6角色×6字 / 5待发材料）
-    await logBtn.click()
+    // 3b. 主持台最坏情况文案（18字标题 / 260字主持词 / 9环×8字 / 6角色×6字 / 5已公开材料）
     await page.evaluate(() => (window as unknown as { __setWorstCase: (on: boolean) => void }).__setWorstCase(true))
-    await expect(page.getByRole('heading', { name: '第一轮现场搜证期' })).toBeVisible()
+    await expect(title).toContainText('第一轮现场搜证期')
+    await expect(title).toBeVisible()
+    expect((await transcript.getByTestId('current-subtitle').innerText()).length).toBeGreaterThanOrEqual(200)
+    const materials = page.getByTestId('inspector-sec-materials')
+    const expand = materials.locator('[aria-controls="inspector-body-materials"]')
+    if (await expand.getAttribute('aria-expanded') === 'false') await expand.click()
+    await expect(materials.locator('.fy-clue')).toHaveCount(5)
+    await expect(page.locator('[data-testid^="ctrl-seat-"]')).toHaveCount(6)
     await expect(page.getByText('现场线索戊组')).toBeVisible()
     await expect(page.getByText('六号角色己位')).toBeVisible()
     await capture(`${theme}-06-host-worst`)
@@ -249,17 +259,27 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     await expect(page.getByTestId('shelf-detail')).toBeVisible()
   }
   const activateBook = async (name: RegExp) => {
-    const book = page.getByRole('button', { name })
+    const book = page.getByRole('option', { name })
     await book.focus()
     await book.press('Enter')
   }
-  const completeVote = async () => {
-    await page.getByRole('textbox', { name: '投票汇总' }).fill('合成角色 1=1, 合成角色 2=3, 合成角色 5=1')
-    await page.getByRole('button', { name: '提交投票汇总' }).click()
-    await expect(page.getByTestId('vote-reveal')).toBeVisible()
-    await page.waitForTimeout(3800)
-    await page.getByRole('button', { name: '揭晓票型' }).click()
-    await expect(page.locator('.fy-vote-board.is-final')).toBeVisible({ timeout: 10000 })
+  // The host no longer collects votes. A stale vote action must not block a zero-vote reveal.
+  const advanceOffline = async () => {
+    await expect(page.getByRole('textbox', { name: '投票汇总' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '提交投票汇总' })).toHaveCount(0)
+    await expect(page.locator('.fy-vote-board, .fy-vote-control')).toHaveCount(0)
+    const advance = page.getByTestId('flow-cta')
+    await expect(advance).toHaveAccessibleName('进入 · 揭秘')
+    await expect(advance).toBeEnabled()
+    await advance.click()
+    await expect(page.getByRole('button', { name: '公开真相' })).toBeEnabled()
+  }
+  const revealOffline = async () => {
+    await page.getByRole('button', { name: '公开真相' }).click()
+    await expect(page.getByTestId('truth-reveal')).toBeVisible()
+    const commands = await page.evaluate(() =>
+      (window as unknown as { __visualFixture: { sessionCommands: string[] } }).__visualFixture.sessionCommands)
+    expect(commands).toEqual(['session.advance', 'session.reveal'])
   }
   const finishStaticScene = async (scene: typeof sceneIds[number]) => {
     if (scene === 'sA') {
@@ -295,7 +315,8 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     } else if (scene === 'sI') {
       await expect(page.getByTestId('extract-pages')).toHaveAttribute('aria-valuenow', '100')
     } else if (scene === 'sJ') {
-      await completeVote()
+      await advanceOffline()
+      await revealOffline()
     } else if (scene === 'p1s1') {
       await page.getByTestId('shelf-empty-cta').click()
       await expect(page.getByRole('heading', { name: '分清材料' })).toBeVisible()
@@ -387,10 +408,8 @@ test('PC 生产界面离线实测与12个改造场景对照证据', async ({ pag
     } else if (scene === 'sI') {
       await setSceneHook('__startExtraction')
     } else if (scene === 'sJ') {
-      await page.getByRole('textbox', { name: '投票汇总' }).fill('合成角色 1=1, 合成角色 2=3, 合成角色 5=1')
-      await page.getByRole('button', { name: '提交投票汇总' }).click()
-      await expect(page.getByTestId('vote-reveal')).toBeVisible()
-      schedule(4500, async () => { await page.getByRole('button', { name: '揭晓票型' }).click() })
+      schedule(900, advanceOffline)
+      schedule(4500, revealOffline)
     } else if (scene === 'p1s1') {
       schedule(2500, async () => {
         await page.getByTestId('shelf-empty-cta').click()

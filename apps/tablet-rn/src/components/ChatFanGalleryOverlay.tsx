@@ -204,12 +204,12 @@ function GalleryCard({
         style={[
           styles.gface,
           {
-            backgroundColor: APP_COLORS.tint241016,
+            backgroundColor: APP_COLORS.nightPanel,
             borderColor: designAlpha(COLORS.night.brass, 0.42),
           },
           Platform.OS === 'web'
             ? ({
-                backgroundImage: `linear-gradient(160deg, ${APP_COLORS.tint3A1A22}, ${APP_COLORS.tint1A0A0E})`,
+                backgroundImage: `linear-gradient(160deg, ${APP_COLORS.nightHigh}, ${APP_COLORS.nightBg})`,
                 backfaceVisibility: 'hidden',
                 WebkitBackfaceVisibility: 'hidden',
               } as unknown as ViewStyle)

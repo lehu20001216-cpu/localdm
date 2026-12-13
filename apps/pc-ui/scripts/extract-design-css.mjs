@@ -8,9 +8,10 @@
 // 用 git 的 common dir 反推主仓库根目录）。场景到 app 选择器的映射写在 scripts/design-scope.json，
 // 只映射已经移植过的场景；没映射的场景一条规则都不输出，避免规则在 app 里互相覆盖。
 //
-// 生成文件里的规则除选择器前缀外与设计稿一字不差（抽查方式见 src/design-keyframes-guard.test.ts）。
+// 生成文件里的规则除选择器前缀和由产品令牌接管的壳层颜色外与设计稿一字不差（抽查方式见 src/design-keyframes-guard.test.ts）。
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import { productColors } from './semantic-roles.mjs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -182,7 +183,14 @@ export function generate() {
   lines.push('')
   lines.push('/* ---------- 外壳（设计稿 .stage 规则，原文） ---------- */')
   for (const rule of shellRules(rules)) {
-    lines.push(`${renameSurface(rule.selector)}{${tidyBody(rule.body)}}`)
+    const selector = renameSurface(rule.selector)
+    let body = tidyBody(rule.body)
+    // Keep scene declarations verbatim; only the outer shell inherits product colors.
+    if (selector === '.dg' || selector === 'html[data-theme="light"] .dg') {
+      body = body.replace(/--([\w-]+):[^;}]*;?/g, (declaration, key) =>
+        productColors.includes(key) ? '' : declaration)
+    }
+    lines.push(`${selector}{${body}}`)
   }
   lines.push('')
   if (Object.keys(scope).length > 0) {

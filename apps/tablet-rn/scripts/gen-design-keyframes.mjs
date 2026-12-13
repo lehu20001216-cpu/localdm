@@ -20,14 +20,15 @@
  */
 
 import fs from 'node:fs';
+import designRoot from './design-source.cjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(HERE, '..');
-const DESIGN_SRC = path.resolve(APP_ROOT, '../../docs/ui-redesign/_work/all.src.html');
-const TABLET_SRC = path.resolve(APP_ROOT, '../../docs/ui-redesign/LocalDM-平板-界面改造.html');
-const BOOK_SRC = path.resolve(APP_ROOT, '../../docs/ui-redesign/LocalDM-平板-书页与手册.html');
+const DESIGN_SRC = path.join(designRoot, '_work/all.src.html');
+const TABLET_SRC = path.join(designRoot, 'LocalDM-平板-界面改造.html');
+const BOOK_SRC = path.join(designRoot, 'LocalDM-平板-书页与手册.html');
 const OUT = path.join(APP_ROOT, 'src/theme/designKeyframes.generated.ts');
 
 /**

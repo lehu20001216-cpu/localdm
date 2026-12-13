@@ -10,10 +10,11 @@ import path from 'node:path';
  * 1. `designKeyframes.generated.ts` 与生成器输出一字不差（不许手改数据）；
  * 2. 生成文件里每条 `css` 字段与设计稿同名 `@keyframes` 原文逐字相同（不许「接近」设计稿）。
  */
+const designRoot: string = require('../scripts/design-source.cjs');
 const APP_ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(APP_ROOT, 'src/theme/designKeyframes.generated.ts');
 const GEN = path.join(APP_ROOT, 'scripts/gen-design-keyframes.mjs');
-const DESIGN_SRC = path.resolve(APP_ROOT, '../../docs/ui-redesign/_work/all.src.html');
+const DESIGN_SRC = path.join(designRoot, '_work/all.src.html');
 
 function readStyleText(html: string): string {
   const out: string[] = [];

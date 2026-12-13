@@ -606,7 +606,7 @@ export function ConnectScreen({
                 onBlur={() => setFocusedIdx(null)}
                 placeholder="0000"
                 placeholderTextColor={
-                  palette.isDark ? designAlpha(COLORS.night.ink, 0.34) : designAlpha(APP_COLORS.tint362024, 0.34)
+                  palette.isDark ? designAlpha(COLORS.night.ink, 0.34) : designAlpha(APP_COLORS.dayText, 0.34)
                 }
                 keyboardType="number-pad"
                 maxLength={4}
@@ -657,7 +657,7 @@ export function ConnectScreen({
                     onBlur={() => setFocusedIdx((cur) => (cur === idx ? null : cur))}
                     placeholder={PLACEHOLDERS[idx]}
                     placeholderTextColor={
-                      palette.isDark ? designAlpha(COLORS.night.ink, 0.34) : designAlpha(APP_COLORS.tint362024, 0.34)
+                      palette.isDark ? designAlpha(COLORS.night.ink, 0.34) : designAlpha(APP_COLORS.dayText, 0.34)
                     }
                     keyboardType="number-pad"
                     maxLength={MAX_LENGTHS[idx]}

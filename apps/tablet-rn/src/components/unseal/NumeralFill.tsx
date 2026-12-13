@@ -40,7 +40,7 @@ export function NumeralFill({ page, width, height, source, progress, reveal }: {
   return <View style={StyleSheet.absoluteFill} pointerEvents="none">
     {source ? <Animated.View style={[StyleSheet.absoluteFill, imageStyle]}>{blurred}</Animated.View> : null}
     {source ? <Animated.View style={[StyleSheet.absoluteFill, clearStyle]}>{clear}</Animated.View> : null}
-    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: APP_COLORS.tint10080B }, veilStyle]} />
+    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: APP_COLORS.nightDeep }, veilStyle]} />
     <Animated.View style={[StyleSheet.absoluteFill, numberStyle]}>
       <Canvas style={StyleSheet.absoluteFill}>
         <SkiaText x={x} y={y} text={value} font={font} color={COLORS.night.ink} opacity={outlineOpacity} style="stroke" strokeWidth={2} />

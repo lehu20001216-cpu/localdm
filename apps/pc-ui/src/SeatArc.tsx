@@ -30,6 +30,7 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin }: {
     if (!active || !previous.active || reducedMotion || previous.signature !== signature || previous.full ||
         !full || document.hidden) { setLit(false); return }
     setLit(true)
+    // Fallback if the host suspends rendering before transitionend.
     const timer = window.setTimeout(() => setLit(false), 900)
     return () => window.clearTimeout(timer)
   }, [signature, full, reducedMotion, active])
@@ -44,7 +45,9 @@ export function SeatArc({ seats, reducedMotion, active, onAdmin }: {
         y: n < 3 ? 0 : 1 - Math.pow(2 * i / (n - 1) - 1, 2),
       })
       return <div key={row} className="arrival-row" style={{gridTemplateColumns:'repeat(' + Math.max(1,n) + ', minmax(0, 1fr))'}}>
-        <svg className="arrival-track" aria-hidden="true" viewBox="0 0 100 1" preserveAspectRatio="none">
+        <svg className="arrival-track" onTransitionEnd={event => {
+          if (lit && row === 0 && event.target === event.currentTarget && event.propertyName === 'filter') setLit(false)
+        }} aria-hidden="true" viewBox="0 0 100 1" preserveAspectRatio="none">
           {group.slice(0,-1).map((s, i) => {
             const a = point(i), b = point(i+1)
             const c = point(i+.5)

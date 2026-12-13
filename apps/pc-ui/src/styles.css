@@ -6,9 +6,10 @@
 @import "@fontsource/noto-sans-sc/latin-400.css";
 @import "@fontsource/noto-sans-sc/latin-500.css";
 @import "@fontsource/noto-sans-sc/latin-700.css";
-@import "./generated/tokens.css";
 /* 设计稿规格变量：由 parity/tools/spec/gen-pc.mjs 从 parity/spec 生成，不准手改。 */
 @import "./styles/designSpec.generated.css";
+/* Product color roles inherit parity accents and book tones, not stale surface values. */
+@import "./generated/tokens.css";
 @import "tailwindcss";
 /* 叠层阴影用的 --shade 由 designSpec.generated.css 按主题给出。 */
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
@@ -40,9 +41,9 @@
 :root[data-theme=dark] {
 
   /* 语义映射（供基础原语与原型视图复用） */
-  --canvas: var(--bg);
-  --surface: var(--panel);
-  --selected: var(--high);
+  --canvas: var(--surface-1);
+  --surface: var(--surface-2);
+  --selected: var(--surface-3);
   --border: var(--line);
   --muted-text: var(--ink3);
   --text: var(--ink);
@@ -61,7 +62,7 @@
   --disabled: color-mix(in srgb, var(--high) 65%, var(--bg));
   --disabled-text: var(--ink3);
   --scrim: rgb(18 6 10 / 72%);
-  --layer-rail: var(--deep);
+  --layer-rail: var(--surface-0);
   --layer-field: color-mix(in srgb, var(--panel) 88%, var(--bg));
   --layer-hover: var(--high);
   --edge-soft: var(--line);
@@ -121,9 +122,9 @@
 
 :root[data-theme=light] {
 
-  --canvas: var(--bg);
-  --surface: var(--panel);
-  --selected: var(--high);
+  --canvas: var(--surface-1);
+  --surface: var(--surface-2);
+  --selected: var(--surface-3);
   --border: var(--line);
   --muted-text: var(--ink3);
   --text: var(--ink);
@@ -142,7 +143,7 @@
   --disabled: color-mix(in srgb, var(--high) 65%, var(--bg));
   --disabled-text: var(--ink3);
   --scrim: rgb(42 21 23 / 38%);
-  --layer-rail: var(--deep);
+  --layer-rail: var(--surface-0);
   --layer-field: var(--panel);
   --layer-hover: var(--high);
   --edge-soft: var(--line);
@@ -203,7 +204,7 @@
 
 
 
-  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px;
+  --s1: var(--space-1); --s2: var(--space-2); --s3: var(--space-3); --s4: var(--space-4); --s6: var(--space-6); --s8: var(--space-8);
    --line-caption: 18px;
    --line-body: 22px;
    --line-prose: 26px;
@@ -280,7 +281,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 
 h1, h2, h3, p { margin: 0; }
-h1 { font-size: var(--fs-30); line-height: 1.25; font-weight: var(--weight-400); }
+h1 { font-size: var(--type-title); line-height: 1.25; font-weight: var(--weight-400); }
 h2 { font-size: var(--fs-16); line-height: var(--line-prose); font-weight: var(--weight-500); }
 h3 { font-size: var(--fs-14); font-weight: var(--weight-500); line-height: var(--line-body); }
 p { overflow-wrap: anywhere; }
@@ -507,7 +508,7 @@ p { overflow-wrap: anywhere; }
 }
 .fy-chapter h1 {
   font-family: "ZCOOL XiaoWei", "Noto Sans SC", serif;
-  font-size: var(--fs-40);
+  font-size: var(--type-display);
   line-height: 1.25;
   font-weight: var(--weight-400);
   margin-top: 8px;
@@ -836,7 +837,7 @@ p { overflow-wrap: anywhere; }
 @keyframes fySeatPlus { 0% { opacity: 0; transform: translateY(6px); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-16px); } }
 .fy-seat.off { background: transparent; border: 1px dashed color-mix(in srgb, var(--ink) 18%, transparent); color: var(--ink3); box-shadow: none; }
 .fy-seat.off .fy-seat-dot { background: transparent; border: 1px solid var(--ink3); }
-.fy-clue { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: var(--fs-15); }
+.fy-clue { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: var(--type-body); }
 .fy-clue em { display: inline-block; padding: 2px 8px; border-radius: 999px; font-style: normal; color: var(--ink2); font-size: var(--fs-12); transition: all var(--dur-400); }
 .fy-clue.go em { color: var(--brass); background: color-mix(in srgb, var(--brass) 14%, transparent); }
 .fy-clue.is-delivered em { color: var(--ink2); background: transparent; }
@@ -1503,7 +1504,7 @@ select, input:not([type=checkbox]):not([type=search]) { min-width: 0; border: 1p
 .monitor-section .monitor-label { margin-top: var(--s3); color: var(--ink3); font-size: var(--fs-12); }
 .monitor-section .monitor-value { color: var(--ink); font-weight: var(--weight-500); font-variant-numeric: tabular-nums; }
 .monitor-caption, .monitor-section .monitor-caption { color: var(--ink3); font-size: var(--fs-12); line-height: 18px; margin-top: var(--s2); }
-.monitor-pair { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s2); margin-top: var(--s2); font-size: var(--fs-12); color: var(--ink3); }
+.monitor-pair { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s2); margin-top: var(--s2); font-size: var(--type-meta); color: var(--ink3); }
 .monitor-pair > :last-child { text-align: right; color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
 .devices { display: flex; flex-direction: column; margin-top: var(--s2); gap: var(--s2); }
 .device { display: flex; gap: var(--s2); align-items: flex-start; padding: var(--s2); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); }

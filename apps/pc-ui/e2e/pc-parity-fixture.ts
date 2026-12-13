@@ -101,6 +101,7 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
         contextUsage: '上下文 41%',
         countdownStatus: '',
         pendingCorrection: null as string | null,
+        hasEarlierMessages: true,
         messages: [
           { id: 'm1', author: 'DM', text: '好，阅读时间到。请大家把角色本翻到最后一页。', speechState: 'Done', speechNote: '', canReplay: false },
           { id: 'e1', author: '', text: '进入 第一轮搜证', speechState: 'None', speechNote: '', canReplay: false },
@@ -891,8 +892,8 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
             title: '合成演示剧目：雾夜钟楼长标题排版验证',
             phaseTitle: '第一轮现场搜证期',
             phases: worstPhases,
-            pendingMaterials: worstMaterials,
-            releasedMaterials: ['公共背景简报'],
+            pendingMaterials: [],
+            releasedMaterials: worstMaterials,
             actions: [
               { command: 'session.advance', label: '进入公开讨论', enabled: true },
               { command: 'session.pause-resume', label: '暂停', enabled: true },
@@ -991,7 +992,8 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
       },
       writable: false
     })
-    Object.defineProperty(window, '__visualFixture', { value: { scene: visualScene, get libraryCount() { return libraryRows.length } }, writable: false })
+    const sessionCommands: string[] = []
+    Object.defineProperty(window, '__visualFixture', { value: { scene: visualScene, sessionCommands, get libraryCount() { return libraryRows.length } }, writable: false })
     Object.defineProperty(window, '__paletaleMode', { value: 'shell', writable: false })
     Object.defineProperty(window, '__paletaleContext', { value: Object.freeze({ epoch, revision }), writable: false })
     Object.defineProperty(window, 'chrome', {
@@ -1008,6 +1010,12 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
                 listeners.forEach(fn => fn(msg))
                 if (pushSnapshot) setTimeout(emitSnapshot, 0)
               })
+            }
+            if (req.command === 'host.load-earlier-messages') {
+              state.host.messages.unshift({ id: 'history-1', author: 'DM', text: '已加载此前对话。', speechState: 'Done', speechNote: '', canReplay: false })
+              state.host.hasEarlierMessages = false
+              reply({ accepted: true, command: req.command }, true)
+              return
             }
             if (req.command === 'state.get') {
               reply(structuredClone(state))
@@ -1144,7 +1152,18 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
                 }
               }
             }
-            if (req.command === 'session.vote') state.session.revision++
+            if (req.command.startsWith('session.')) sessionCommands.push(req.command)
+            if (visualScene === 'sJ' && req.command === 'session.advance') {
+              state.session.revision++
+              state.session.phaseTitle = state.session.phases[6].title
+              state.session.phases = state.session.phases.map((phase, index) => ({
+                ...phase, isCurrent: index === 6, isPast: index < 6, status: index === 6 ? '进行中' : '已完成',
+              }))
+              state.session.actions = [
+                { command: 'session.reveal', label: '公开真相', enabled: true },
+                { command: 'session.complete', label: '结束本局', enabled: true },
+              ]
+            }
             if (req.command === 'session.start') {
               Object.assign(state.session, {
                 hasSession: true,

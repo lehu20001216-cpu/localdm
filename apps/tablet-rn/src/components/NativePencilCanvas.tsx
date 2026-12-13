@@ -271,7 +271,7 @@ function DraftPaperPattern({
   styleType: DraftPaperStyle;
   isDark: boolean;
 }) {
-  const lineColor = isDark ? designAlpha(APP_COLORS.white, 0.08) : designAlpha(APP_COLORS.tint5A4637, 0.12);
+  const lineColor = isDark ? designAlpha(APP_COLORS.white, 0.08) : designAlpha(APP_COLORS.dayInk2, 0.12);
   const rows = Array.from({ length: 22 }, (_, i) => i);
   const cols = Array.from({ length: 16 }, (_, i) => i);
   return (
@@ -279,7 +279,7 @@ function DraftPaperPattern({
       pointerEvents="none"
       style={[
         StyleSheet.absoluteFill,
-        { backgroundColor: isDark ? designAlpha(APP_COLORS.tint180E11, 0.55) : designAlpha(APP_COLORS.tintFFFCF6, 0.85) },
+        { backgroundColor: isDark ? designAlpha(APP_COLORS.nightBg, 0.55) : designAlpha(APP_COLORS.dayPanel, 0.85) },
       ]}
     >
       {styleType === 'lined' || styleType === 'grid'

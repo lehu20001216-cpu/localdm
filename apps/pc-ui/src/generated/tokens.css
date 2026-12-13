@@ -1,16 +1,17 @@
 /* Generated from design/tokens/paletale.tokens.json. */
+@layer paletale-fallback {
 :root,
 :root[data-theme=dark] {
   --bg: #1B0A0E;
-  --deep: #12060A;
+  --deep: #0A0306;
   --glow: #3A121B;
-  --panel: #2A1016;
-  --high: #3A1820;
+  --panel: #32171E;
+  --high: #46212A;
   --chip: #26121A;
   --ink: #F6EBDD;
-  --ink2: #CDB9A8;
-  --ink3: #9A8274;
-  --line: #4A2229;
+  --ink2: #D9C2AF;
+  --ink3: #BA9E8D;
+  --line: #654049;
   --paper: #E8DFCF;
   --paper-ink: #3B2A22;
   --brass: #D9B26F;
@@ -41,15 +42,15 @@
 }
 :root[data-theme=light] {
   --bg: #F3ECE2;
-  --deep: #E9DFD2;
+  --deep: #EBDCCD;
   --glow: #FFF8EC;
-  --panel: #FFFBF5;
-  --high: #EADCCB;
+  --panel: #FBF4EB;
+  --high: #FFFCF7;
   --chip: #EFE5D8;
   --ink: #2A1517;
   --ink2: #5E4740;
-  --ink3: #8A7366;
-  --line: #DCCBBB;
+  --ink3: #7E655A;
+  --line: #D3BEAB;
   --paper: #FFFDF8;
   --paper-ink: #3B2A22;
   --brass: #8E2B33;
@@ -79,6 +80,29 @@
   --book-tone-5-mid: #E3CFBE;
   --book-tone-5-lo: #D9C0AE;
 }
+}
+/* Product roles */
+:root,
+:root[data-theme=dark] {
+  --bg: #1B0A0E;
+  --deep: #0A0306;
+  --panel: #32171E;
+  --high: #46212A;
+  --ink: #F6EBDD;
+  --ink2: #D9C2AF;
+  --ink3: #BA9E8D;
+  --line: #654049;
+}
+:root[data-theme=light] {
+  --bg: #F3ECE2;
+  --deep: #EBDCCD;
+  --panel: #FBF4EB;
+  --high: #FFFCF7;
+  --ink: #2A1517;
+  --ink2: #5E4740;
+  --ink3: #7E655A;
+  --line: #D3BEAB;
+}
 :root {
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -92,4 +116,28 @@
   --weight-400: 400;
   --weight-500: 500;
   --weight-700: 700;
+  --type-display: 40px;
+  --type-section: 20px;
+  --type-meta: 12px;
+  --type-tabular: 15px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --surface-0: var(--deep);
+  --surface-1: var(--bg);
+  --surface-2: var(--panel);
+  --surface-3: var(--high);
+  --day-bg: #F3ECE2;
+  --day-deep: #EBDCCD;
+  --day-panel: #FBF4EB;
+  --day-high: #FFFCF7;
+  --day-ink: #2A1517;
+  --day-ink2: #5E4740;
+  --day-ink3: #7E655A;
+  --day-line: #D3BEAB;
 }

@@ -135,16 +135,27 @@
 .arrival.multiline .arrival-count { padding-top:0; font-size:var(--fs-18); }
 .fy-pair-av img { width:100%;height:100%;border-radius:50%;object-fit:cover; }
 @media (prefers-reduced-motion:no-preference) {
+  /* Mount from below; cancelling a hold removes the fill immediately. */
   .arrival[data-still=false] .arrival-guest[data-state=charging] .arrival-rim::after {
-    animation:arrival-fill var(--dur-900) var(--ease-linear) both;
+    transform:translateY(0);
+    transition:transform var(--dur-900) var(--ease-linear);
+  }
+  @starting-style {
+    .arrival[data-still=false] .arrival-guest[data-state=charging] .arrival-rim::after {
+      transform:translateY(100%);
+    }
+  }
+  /* A single crest, then release: retain the original 30/70 split without ad hoc keyframes. */
+  .arrival[data-still=false] .arrival-track,
+  .arrival[data-still=false] .arrival-rim {
+    transition:filter calc(var(--dur-900) * .7) var(--ease-ease-out);
   }
   .arrival[data-still=false].gleam .arrival-track,
   .arrival[data-still=false].gleam .arrival-rim {
-    animation:arrival-beam var(--dur-900) var(--ease-ease-out);
+    filter:brightness(1.35) drop-shadow(0 0 10px var(--brass));
+    transition-duration:calc(var(--dur-900) * .3);
   }
 }
-@keyframes arrival-fill { from { transform:translateY(100%); } to { transform:translateY(0); } }
-@keyframes arrival-beam { 30% { filter:brightness(1.35) drop-shadow(0 0 10px var(--brass)); } }
 
 .arrival-rim > span {
   display:-webkit-box;

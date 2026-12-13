@@ -1685,7 +1685,7 @@ export function ReaderScreen({
                       style={[
                         styles.jumpThumbCell,
                         cellSizeStyle,
-                        { backgroundColor: palette.deep ?? APP_COLORS.tint10080B },
+                        { backgroundColor: palette.deep ?? APP_COLORS.nightDeep },
                         active ? { borderWidth: 2.5, borderColor: palette.brass } : null,
                       ]}
                     >
@@ -1718,7 +1718,7 @@ export function ReaderScreen({
                       style={[
                         styles.jumpThumbCell,
                         cellSizeStyle,
-                        { backgroundColor: palette.deep ?? APP_COLORS.tint10080B },
+                        { backgroundColor: palette.deep ?? APP_COLORS.nightDeep },
                       ]}
                     >
                       {src && !app.api ? (
@@ -1742,8 +1742,8 @@ export function ReaderScreen({
                           styles.jseal,
                           {
                             backgroundColor: src && !app.api
-                              ? designAlpha(palette.deep ?? APP_COLORS.tint10080B, 0.68)
-                              : (palette.deep ?? APP_COLORS.tint10080B),
+                              ? designAlpha(palette.deep ?? APP_COLORS.nightDeep, 0.68)
+                              : (palette.deep ?? APP_COLORS.nightDeep),
                           },
                           Platform.OS === 'web'
                             ? ({ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' } as unknown as Record<string, unknown>)
@@ -1829,7 +1829,7 @@ export function ReaderScreen({
                         {
                           backgroundColor: active
                             ? palette.brass
-                            : designAlpha(APP_COLORS.tint10080B, 0.72),
+                            : designAlpha(APP_COLORS.nightDeep, 0.72),
                         },
                       ]}
                     >
@@ -2161,9 +2161,9 @@ function TrioPageSlot({
     : paperTone === 'eye'
       ? APP_COLORS.tintDCE7D3
       : paperTone === 'dark'
-        ? APP_COLORS.tint2A1F22
+        ? APP_COLORS.nightPanel
         : isTruthPage
-          ? (palette.isDark ? APP_COLORS.tintDFE1CE : APP_COLORS.tintF4ECE1)
+          ? (palette.isDark ? APP_COLORS.tintDFE1CE : APP_COLORS.dayBg)
           : palette.paper;
   const radiusStyle = spreadPreviewSide === 'left'
     ? { borderTopLeftRadius: 4, borderBottomLeftRadius: 4, borderTopRightRadius: 0, borderBottomRightRadius: 0 }
@@ -3528,7 +3528,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: designAlpha(APP_COLORS.tint0A0406, 0.96),
+    backgroundColor: designAlpha(APP_COLORS.nightDeep, 0.96),
     zIndex: 50,
     alignItems: 'center',
     justifyContent: 'center',

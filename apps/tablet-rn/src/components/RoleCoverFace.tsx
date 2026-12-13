@@ -64,7 +64,7 @@ export function RoleCoverFace({
           pointerEvents="none"
           style={[
             styles.compactBadge,
-            { backgroundColor: designAlpha(APP_COLORS.tint10080B, 0.78) },
+            { backgroundColor: designAlpha(APP_COLORS.nightDeep, 0.78) },
           ]}
         >
           <Text style={[styles.compactBadgeText, { color: APP_COLORS.tintFFF6E2 }]}>封面</Text>
@@ -129,7 +129,7 @@ export function RoleCoverFace({
           styles.hintPill,
           {
             bottom: Math.max(16, Math.round(22 * scale)),
-            backgroundColor: designAlpha(APP_COLORS.tint10080B, 0.82),
+            backgroundColor: designAlpha(APP_COLORS.nightDeep, 0.82),
             borderColor: designAlpha(palette.brass, 0.42),
           },
         ]}

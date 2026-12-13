@@ -417,7 +417,7 @@ export class ReaderNotes {
     }
     if (this.penColorKey === 'brass') return APP_COLORS.tintC49545;
     if (this.penColorKey === 'warn') return APP_COLORS.tintD96B5A;
-    return APP_COLORS.tint261718;
+    return APP_COLORS.nightText;
   }
 
   beginStroke(page: number, x: number, y: number, width: number, height: number): void {
