@@ -1,0 +1,18 @@
+#!/bin/sh
+# 仅在新建 worktree 初次检出（old_head 全 0 且 branch_checkout=1）时自动触发幂等初始化；
+# 日常切分支零开销。可通过 LOCALDM_SKIP_AUTO_PROVISION=1 临时关闭。
+if [ "${LOCALDM_SKIP_AUTO_PROVISION:-0}" = "1" ]; then
+  exit 0
+fi
+
+OLD_HEAD="$1"
+BRANCH_FLAG="$3"
+ZERO_SHA="0000000000000000000000000000000000000000"
+
+if [ "$OLD_HEAD" = "$ZERO_SHA" ] && [ "$BRANCH_FLAG" = "1" ]; then
+  REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  if [ -f "$REPO_ROOT/scripts/provision-worktree.ps1" ] && command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -File "$REPO_ROOT/scripts/provision-worktree.ps1" -Here "$REPO_ROOT" || true
+  fi
+fi
+exit 0

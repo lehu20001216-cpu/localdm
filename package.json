@@ -1,0 +1,14 @@
+{
+  "name": "localdm-workspace",
+  "private": true,
+  "packageManager": "pnpm@11.22.0",
+  "scripts": {
+    "pc:typecheck": "pnpm --filter localdm-pc-ui run typecheck",
+    "pc:lint": "pnpm --filter localdm-pc-ui run lint",
+    "pc:test": "pnpm --filter localdm-pc-ui run test",
+    "pc:build": "pnpm --filter localdm-pc-ui run build",
+    "tablet:typecheck": "pnpm --filter localdm-tablet run typecheck",
+    "tablet:test": "pnpm --filter localdm-tablet run test",
+    "task:cached": "node scripts/cached-task.mjs"
+  }
+}

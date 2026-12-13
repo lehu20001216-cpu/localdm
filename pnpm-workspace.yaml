@@ -1,0 +1,10 @@
+packages:
+  - 'apps/pc-ui'
+  - 'apps/tablet-rn'
+
+nodeLinker: hoisted
+shamefullyHoist: true
+
+allowBuilds:
+  '@parcel/watcher': true
+  esbuild: true

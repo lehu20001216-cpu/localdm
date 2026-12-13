@@ -92,8 +92,8 @@ foreach ($l in $locks) {
 try {
     Push-Location (Join-Path $repoRoot 'apps/pc-ui')
     try {
-        if (-not (Test-Path 'node_modules/.bin/vite.cmd' -PathType Leaf)) {
-            & npm ci --no-audit --no-fund | Out-Host
+        if (-not (Test-Path 'node_modules/.bin/vite.cmd' -PathType Leaf) -and -not (Test-Path (Join-Path $repoRoot 'node_modules/.bin/vite.cmd') -PathType Leaf)) {
+            & pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'PC 前端锁定依赖安装失败。' }
         }
         if ($CheckPcUi) {
