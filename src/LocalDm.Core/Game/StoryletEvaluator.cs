@@ -204,14 +204,14 @@ public static class StoryletEvaluator
     {
         var audioCue = phase.AudioCues?.FirstOrDefault(c =>
             string.Equals(c.CueId, cue.CueId, StringComparison.Ordinal));
-        if (audioCue?.IsSpoilerCue == true)
-        {
-            return AutonomyActionKind.PlaySpoilerCue;
-        }
-
         if (cue.Target == StoryletCueTarget.PrivateRole || audioCue?.IsPrivateCue == true)
         {
             return AutonomyActionKind.SendPrivateCue;
+        }
+
+        if (audioCue?.IsSpoilerCue == true)
+        {
+            return AutonomyActionKind.PlaySpoilerCue;
         }
 
         return AutonomyActionKind.PlayNonSpoilerCue;

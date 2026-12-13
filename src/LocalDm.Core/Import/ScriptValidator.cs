@@ -103,6 +103,9 @@ public static class ScriptValidator
         };
     }
 
+    /// <summary>对已装配的剧本包执行静态完整性检查（暗室音频角色绑定、阶段材料引用与防卡死规则）。</summary>
+    public static PackageLintReport LintPackage(ScriptPackage package) => PackageLinter.Lint(package);
+
     /// <summary>把模型/工具边界输出清洗成规范段；可见性由程序决定，不接受模型声明。</summary>
     public static CanonicalSegment CreateSegment(
         string segmentId,

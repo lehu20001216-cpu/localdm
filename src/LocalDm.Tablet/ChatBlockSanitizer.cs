@@ -135,6 +135,7 @@ public static class ChatBlockSanitizer
         var seenCardIds = new HashSet<string>(StringComparer.Ordinal);
         var otherBlocks = new List<ChatMessageBlock>();
         var seenLinks = new HashSet<(string TargetType, string TargetId, int? Page)>();
+        var seenAudioCues = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var block in blocks)
         {
@@ -175,13 +176,9 @@ public static class ChatBlockSanitizer
                     otherBlocks.Add(action);
                     break;
 
-                case AudioClipChatBlock audio
-                    when context.IsPrivate
-                        && !string.IsNullOrWhiteSpace(audio.CueId)
-                        && !string.IsNullOrWhiteSpace(audio.Url)
-                        && (string.IsNullOrEmpty(audio.TargetRoleId)
-                            || string.Equals(audio.TargetRoleId, context.RoleId, StringComparison.Ordinal)):
-                    otherBlocks.Add(audio);
+                case AudioClipChatBlock audio when TrySanitizeAudioClip(audio, context, out var sanitizedAudio)
+                    && seenAudioCues.Add(sanitizedAudio.CueId):
+                    otherBlocks.Add(sanitizedAudio);
                     break;
             }
         }
@@ -230,6 +227,39 @@ public static class ChatBlockSanitizer
         };
         combined.AddRange(sanitized);
         return combined;
+    }
+
+    private static bool TrySanitizeAudioClip(
+        AudioClipChatBlock audio,
+        ChatBlockSanitizationContext context,
+        out AudioClipChatBlock sanitized)
+    {
+        sanitized = null!;
+        if (!context.IsPrivate
+            || string.IsNullOrWhiteSpace(context.RoleId)
+            || string.IsNullOrWhiteSpace(audio.CueId)
+            || string.IsNullOrWhiteSpace(audio.Url)
+            || !string.Equals(audio.TargetRoleId, context.RoleId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (context.Package is { } package && context.Session is { } session)
+        {
+            var phase = package.Phases.FirstOrDefault(p =>
+                string.Equals(p.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal));
+            var cue = phase?.AudioCues?.FirstOrDefault(c =>
+                string.Equals(c.CueId, audio.CueId, StringComparison.Ordinal));
+            if (cue is null
+                || !cue.IsPrivateCue
+                || !string.Equals(cue.TargetRoleId, context.RoleId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        sanitized = audio;
+        return true;
     }
 
     private static (CardValidationStatus Status, TabletCatalogItem? Card) ValidateCard(
