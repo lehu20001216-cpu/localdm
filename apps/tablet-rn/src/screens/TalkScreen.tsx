@@ -1246,7 +1246,7 @@ const TalkComposer = React.memo(function TalkComposer({
                     if (hintTopics.length >= 2) {
                       setHintTopicsOpen(true);
                     } else {
-                      void handleRequestHint();
+                      void handleRequestHint(hintTopics[0]);
                     }
                   }}
                   style={[
