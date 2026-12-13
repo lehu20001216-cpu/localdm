@@ -6,9 +6,9 @@ namespace LocalDm.UiTests;
 // 测试只读取仓库中的通用 WPF 源文件，不触碰剧本包和本地私有数据。
 internal static class ModernSource
 {
-    public static string Read(string relative)
+    public static string Read(string relative, [System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
     {
-        var cursor = new DirectoryInfo(AppContext.BaseDirectory);
+        var cursor = new FileInfo(sourceFile).Directory;
         while (cursor is not null)
         {
             var path = Path.Combine(cursor.FullName, relative.Replace('/', Path.DirectorySeparatorChar));
