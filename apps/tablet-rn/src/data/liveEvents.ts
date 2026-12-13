@@ -147,6 +147,33 @@ export class LiveEvents {
     }
   }
 
+  // The host can restart at a lower event ID. Order only within this connection.
+  private connectionDispatch() {
+    let highId = -1;
+    let previewId = -1;
+    return (id: string | null, payload: LiveEventPayload) => {
+      if (this.closed) return;
+      if (id !== null) {
+        const n = Number(id);
+        if (id && Number.isSafeInteger(n)) {
+          if (n > highId) {
+            highId = n;
+            this.lastId = id;
+          }
+          // Older persisted messages may still fill gaps. Preview snapshots cannot.
+          if (payload.type === 'public_stream') {
+            if (n < previewId) return;
+            previewId = n;
+          }
+        } else {
+          this.lastId = id || null;
+          highId = previewId = -1;
+        }
+      }
+      this.onEvent(payload);
+    };
+  }
+
   private async runFetchStream(): Promise<void> {
     const controller = new AbortController();
     this.activeAbort = controller;
@@ -174,6 +201,7 @@ export class LiveEvents {
 
     const reader = response.body?.getReader();
     if (!reader) return;
+    const dispatch = this.connectionDispatch();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let hasEvent = false;
@@ -217,8 +245,8 @@ export class LiveEvents {
           hasEvent = false;
           eventType = null;
           dataLines = [];
-          this.lastId = nextId;
-          this.onEvent(payload);
+          dispatch(nextId, payload);
+          nextId = null;
         }
       }
     }
@@ -228,6 +256,7 @@ export class LiveEvents {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       this.activeXhr = xhr;
+      const dispatch = this.connectionDispatch();
       let connectedNotified = false;
       let processed = 0;
       let buffer = '';
@@ -270,8 +299,8 @@ export class LiveEvents {
             hasEvent = false;
             eventType = null;
             dataLines = [];
-            this.lastId = nextId;
-            this.onEvent(payload);
+            dispatch(nextId, payload);
+            nextId = null;
           }
         }
       };
@@ -282,6 +311,7 @@ export class LiveEvents {
       }
 
       xhr.onreadystatechange = () => {
+        if (this.closed || this.activeXhr !== xhr) return;
         if (xhr.readyState >= 2 && !connectedNotified) {
           clearTimeout(connectTimer);
           if (xhr.status !== 200) {
@@ -300,8 +330,8 @@ export class LiveEvents {
         }
       };
 
-      xhr.onprogress = () => {
-        resetIdle();
+      const drain = () => {
+        if (this.closed || this.activeXhr !== xhr || !connectedNotified) return;
         const text = xhr.responseText ?? '';
         if (text.length > processed) {
           consumeText(text.slice(processed));
@@ -309,7 +339,14 @@ export class LiveEvents {
         }
       };
 
+      xhr.onprogress = () => {
+        if (this.closed || this.activeXhr !== xhr || !connectedNotified) return;
+        resetIdle();
+        drain();
+      };
+
       xhr.onload = () => {
+        drain();
         clearTimeout(connectTimer);
         if (idleTimer) clearTimeout(idleTimer);
         resolve();
