@@ -22,6 +22,14 @@ const common = {
 const motion = {
   displayName: 'motion',
   preset: 'jest-expo/web',
+  // Hoisted web components must share the renderer's React dispatcher under pnpm.
+  moduleNameMapper: {
+    '^react$': require.resolve('react'),
+    '^react/jsx-runtime$': require.resolve('react/jsx-runtime'),
+    '^react/jsx-dev-runtime$': require.resolve('react/jsx-dev-runtime'),
+    '^react-dom$': require.resolve('react-dom'),
+    '^react-dom/client$': require.resolve('react-dom/client'),
+  },
   setupFiles: ['<rootDir>/jest.motion.setup.js'],
   testMatch: ['**/__tests__/motionSpec.test.tsx', '**/__tests__/designAnimation.test.tsx', '**/__tests__/cssMotion.test.tsx'],
   transformIgnorePatterns: [
