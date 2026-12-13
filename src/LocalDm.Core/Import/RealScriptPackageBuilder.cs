@@ -103,6 +103,9 @@ public static class RealScriptPackageBuilder
 
         /// <summary>内容指纹：来源 + 玩法配置 + 规范化流程。</summary>
         public string ContentHash { get; init; } = string.Empty;
+
+        /// <summary>静态检查发现的问题与告警（暗室音频角色绑定、阶段材料引用、防卡死规则等）。</summary>
+        public IReadOnlyList<PackageLintIssue> LintIssues { get; init; } = [];
     }
 
     public static BuildResult Build(
@@ -332,7 +335,7 @@ public static class RealScriptPackageBuilder
             Storylets = flow?.Storylets,
         };
 
-        var lintReport = PackageStaticLinter.Lint(package);
+        var lintReport = PackageLinter.Lint(package);
         foreach (var error in lintReport.Errors)
         {
             if (error.Code.StartsWith("UNKNOWN_PHASE_MATERIAL:", StringComparison.Ordinal))
@@ -364,6 +367,7 @@ public static class RealScriptPackageBuilder
             StepsNeedingReview = flow?.StepsNeedingReview ?? [],
             ReferenceIssues = referenceIssues,
             ContentHash = contentHash,
+            LintIssues = lintReport.Issues,
         };
     }
 
